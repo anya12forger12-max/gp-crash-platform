@@ -26,8 +26,8 @@ const up = (pgm) => {
     },
     { ifNotExists: true },
   );
-  pgm.createIndex("referral_relations_referrer_idx", "referral_relations", ["referrer_id"]);
-  pgm.createIndex("referral_relations_referred_idx", "referral_relations", ["referred_id"]);
+  pgm.createIndex("referral_relations", ["referrer_id"], { name: "referral_relations_referrer_idx" });
+  pgm.createIndex("referral_relations", ["referred_id"], { name: "referral_relations_referred_idx" });
 
   // UNIQUE(bet_id, referrer_id) makes commission crediting idempotent under the
   // event bus's at-least-once redelivery.
@@ -46,9 +46,9 @@ const up = (pgm) => {
     },
     { ifNotExists: true },
   );
-  pgm.addConstraint("referral_commissions_unique", "UNIQUE (bet_id, referrer_id)");
-  pgm.createIndex("referral_commissions_referrer_idx", "referral_commissions", ["referrer_id", "created_at"]);
-  pgm.createIndex("referral_commissions_uncredited_idx", "referral_commissions", ["credited"]);
+  pgm.addConstraint("referral_commissions", "referral_commissions_unique", "UNIQUE (bet_id, referrer_id)");
+  pgm.createIndex("referral_commissions", ["referrer_id", "created_at"], { name: "referral_commissions_referrer_idx" });
+  pgm.createIndex("referral_commissions", ["credited"], { name: "referral_commissions_uncredited_idx" });
 };
 
 const down = (pgm) => {

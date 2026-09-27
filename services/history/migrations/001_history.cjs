@@ -24,10 +24,10 @@ const up = (pgm) => {
     },
     { ifNotExists: true },
   );
-  pgm.createIndex("bet_history_user_idx", "bet_history", ["user_id", "placed_at"]);
-  pgm.createIndex("bet_history_round_idx", "bet_history", ["round_id"]);
+  pgm.createIndex("bet_history", ["user_id", "placed_at"], { name: "bet_history_user_idx" });
+  pgm.createIndex("bet_history", ["round_id"], { name: "bet_history_round_idx" });
   // leaderboard aggregates by settled_at for the daily/weekly windows
-  pgm.createIndex("bet_history_settled_idx", "bet_history", ["settled_at"]);
+  pgm.createIndex("bet_history", ["settled_at"], { name: "bet_history_settled_idx" });
 
   // daily rollup so the leaderboard does not scan the whole ledger each request
   pgm.createTable(
@@ -43,7 +43,7 @@ const up = (pgm) => {
     },
     { ifExists: false, primaryKey: ["day", "user_id"] },
   );
-  pgm.createIndex("leaderboard_daily_rank_idx", "leaderboard_daily", ["day", "total_payout"]);
+  pgm.createIndex("leaderboard_daily", ["day", "total_payout"], { name: "leaderboard_daily_rank_idx" });
 };
 
 const down = (pgm) => {

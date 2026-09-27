@@ -1,18 +1,16 @@
 import { randomUUID } from "node:crypto";
-import type { RakebackClaim, VipRepository } from "../src/repo.js";
+import type { RakebackClaim, TierChange, VipRepository } from "../src/repo.js";
 import type { ProgressRow, TierRow } from "../src/vip.js";
+import { defaultTiers } from "../src/tiers.js";
 
-export const DEFAULT_TIERS: TierRow[] = [
-  { id: 1, name: "Bronze", level: 1, minWager: "0", rakebackPercent: "1.00", loyaltyCoinRate: "0.10" },
-  { id: 2, name: "Silver", level: 2, minWager: "1000", rakebackPercent: "2.00", loyaltyCoinRate: "0.20" },
-  { id: 3, name: "Gold", level: 3, minWager: "10000", rakebackPercent: "3.00", loyaltyCoinRate: "0.30" },
-  { id: 4, name: "Platinum", level: 4, minWager: "100000", rakebackPercent: "5.00", loyaltyCoinRate: "0.50" },
-];
+/** The configured ladder, not a hand-written copy, so tests match production. */
+export const DEFAULT_TIERS: TierRow[] = defaultTiers();
 
 export class FakeVipRepository implements VipRepository {
   tiers: TierRow[] = [...DEFAULT_TIERS];
   progress = new Map<string, ProgressRow>();
   claims: RakebackClaim[] = [];
+  history: TierChange[] = [];
 
   private row(userId: string): ProgressRow | undefined {
     return this.progress.get(userId);
@@ -76,5 +74,32 @@ export class FakeVipRepository implements VipRepository {
     };
     this.claims.push(claim);
     return { ...claim };
+  }
+
+  async applyTierChange(input: {
+    userId: string;
+    toTierId: number;
+    totalWagered: string;
+  }): Promise<TierChange | null> {
+    const current = this.progress.get(input.userId);
+    if (current && current.tierId === input.toTierId) return null;
+    const change: TierChange = {
+      userId: input.userId,
+      fromTierId: current?.tierId ?? null,
+      toTierId: input.toTierId,
+      totalWagered: input.totalWagered,
+      changedAt: new Date(0).toISOString(),
+    };
+    this.history.push(change);
+    const updated = current
+      ? { ...current, tierId: input.toTierId, totalWagered: input.totalWagered }
+      : { userId: input.userId, tierId: input.toTierId, totalWagered: input.totalWagered,
+          rakebackAccrued: "0", loyaltyCoins: "0" };
+    this.progress.set(input.userId, updated);
+    return change;
+  }
+
+  async listTierHistory(userId: string, limit = 20): Promise<TierChange[]> {
+    return this.history.filter((h) => h.userId === userId).slice(-limit).reverse();
   }
 }

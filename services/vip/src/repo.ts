@@ -19,19 +19,58 @@ export interface VipRepository {
   addRakeback(userId: string, amount: string): Promise<ProgressRow>;
   setRakebackAccrued(userId: string, amount: string): Promise<ProgressRow>;
   addLoyaltyCoins(userId: string, amount: string): Promise<ProgressRow>;
+  /**
+   * Persist a tier change and append a vip_tier_history row, atomically.
+   * Returns null when the stored tier already matches, so an upgrade is recorded
+   * once rather than on every wager.
+   */
+  applyTierChange(input: { userId: string; toTierId: number; totalWagered: string }): Promise<TierChange | null>;
+  /** Newest-first tier history for an account. */
+  listTierHistory(userId: string, limit?: number): Promise<TierChange[]>;
   createClaim(input: { userId: string; amount: string; loyaltyCoins: string; walletIdempotencyKey: string }): Promise<RakebackClaim | null>;
+}
+
+export interface TierChange {
+  userId: string;
+  fromTierId: number | null;
+  toTierId: number;
+  totalWagered: string;
+  changedAt: string;
 }
 
 const TIER_COLUMNS = `id, name, level, min_wager::text AS "minWager",
                       rakeback_percent::text AS "rakebackPercent",
                       loyalty_coin_rate::text AS "loyaltyCoinRate"`;
+const HISTORY_COLUMNS = `user_id AS "userId", from_tier_id AS "fromTierId",
+                         to_tier_id AS "toTierId", total_wagered::text AS "totalWagered",
+                         changed_at AS "changedAt"`;
 const PROGRESS_COLUMNS = `user_id AS "userId", tier_id AS "tierId",
                           total_wagered::text AS "totalWagered",
                           rakeback_accrued::text AS "rakebackAccrued",
                           loyalty_coins::text AS "loyaltyCoins"`;
 
+export class VipRowMissingError extends Error {
+  constructor(public readonly userId: string, public readonly operation: string) {
+    super(
+      `vip: ${operation} found no vip_progress row for ${userId}; ` +
+        "call ensureProgress first (the activity handler does this before accumulating)",
+    );
+    this.name = "VipRowMissingError";
+  }
+}
+
 export class PgVipRepository implements VipRepository {
   constructor(private readonly pool: Pool) {}
+
+  /**
+   * `UPDATE ... RETURNING` yields no row when the account has no progress row, so
+   * `rows[0]!` was a lie that surfaced later as an undefined-property
+   * TypeError. Fail here instead, naming the operation that was out of order.
+   */
+  private static expect<T>(rows: T[], userId: string, operation: string): T {
+    if (rows.length === 0) throw new VipRowMissingError(userId, operation);
+    return rows[0]!;
+  }
 
   async listTiers(): Promise<TierRow[]> {
     const res = await this.pool.query<TierRow>(`SELECT ${TIER_COLUMNS} FROM vip_tiers ORDER BY level ASC`);
@@ -53,7 +92,7 @@ export class PgVipRepository implements VipRepository {
        RETURNING ${PROGRESS_COLUMNS}`,
       [userId, baseTierId],
     );
-    return res.rows[0]!;
+    return PgVipRepository.expect(res.rows, userId, "addWagered");
   }
 
   async addWagered(userId: string, amount: string): Promise<ProgressRow> {
@@ -62,7 +101,7 @@ export class PgVipRepository implements VipRepository {
         WHERE user_id = $1 RETURNING ${PROGRESS_COLUMNS}`,
       [userId, amount],
     );
-    return res.rows[0]!;
+    return PgVipRepository.expect(res.rows, userId, "addRakeback");
   }
 
   async addRakeback(userId: string, amount: string): Promise<ProgressRow> {
@@ -71,7 +110,7 @@ export class PgVipRepository implements VipRepository {
         WHERE user_id = $1 RETURNING ${PROGRESS_COLUMNS}`,
       [userId, amount],
     );
-    return res.rows[0]!;
+    return PgVipRepository.expect(res.rows, userId, "setRakebackAccrued");
   }
 
   async setRakebackAccrued(userId: string, amount: string): Promise<ProgressRow> {
@@ -80,7 +119,7 @@ export class PgVipRepository implements VipRepository {
         WHERE user_id = $1 RETURNING ${PROGRESS_COLUMNS}`,
       [userId, amount],
     );
-    return res.rows[0]!;
+    return PgVipRepository.expect(res.rows, userId, "addLoyaltyCoins");
   }
 
   async addLoyaltyCoins(userId: string, amount: string): Promise<ProgressRow> {
@@ -89,7 +128,7 @@ export class PgVipRepository implements VipRepository {
         WHERE user_id = $1 RETURNING ${PROGRESS_COLUMNS}`,
       [userId, amount],
     );
-    return res.rows[0]!;
+    return PgVipRepository.expect(res.rows, userId, "addLoyaltyCoins");
   }
 
   async createClaim(input: {
@@ -109,5 +148,52 @@ export class PgVipRepository implements VipRepository {
       [input.userId, input.amount, input.loyaltyCoins, input.walletIdempotencyKey],
     );
     return res.rows[0] ?? null;
+  }
+
+  async applyTierChange(input: {
+    userId: string;
+    toTierId: number;
+    totalWagered: string;
+  }): Promise<TierChange | null> {
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      // lock the row so two concurrent wagers cannot both record the upgrade
+      const current = await client.query<{ tierId: number }>(
+        "SELECT tier_id AS \"tierId\" FROM vip_progress WHERE user_id = $1 FOR UPDATE",
+        [input.userId],
+      );
+      const fromTierId = current.rows[0]?.tierId ?? null;
+      if (fromTierId === input.toTierId) {
+        await client.query("COMMIT");
+        return null;
+      }
+      await client.query(
+        "UPDATE vip_progress SET tier_id = $2, total_wagered = $3, updated_at = now() WHERE user_id = $1",
+        [input.userId, input.toTierId, input.totalWagered],
+      );
+      const history = await client.query<TierChange>(
+        `INSERT INTO vip_tier_history (user_id, from_tier_id, to_tier_id, total_wagered)
+         VALUES ($1, $2, $3, $4::numeric)
+         RETURNING ${HISTORY_COLUMNS}`,
+        [input.userId, fromTierId, input.toTierId, input.totalWagered],
+      );
+      await client.query("COMMIT");
+      return history.rows[0]!;
+    } catch (err) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+
+  async listTierHistory(userId: string, limit = 20): Promise<TierChange[]> {
+    const res = await this.pool.query<TierChange>(
+      `SELECT ${HISTORY_COLUMNS} FROM vip_tier_history WHERE user_id = $1
+       ORDER BY changed_at DESC, id DESC LIMIT $2`,
+      [userId, limit],
+    );
+    return res.rows;
   }
 }

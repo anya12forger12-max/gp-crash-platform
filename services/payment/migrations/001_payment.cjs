@@ -26,11 +26,11 @@ const up = (pgm) => {
     },
     { ifNotExists: true },
   );
-  pgm.createIndex("payments_user_idx", "payments", ["user_id", "created_at"]);
-  pgm.createIndex("payments_status_idx", "payments", ["status"]);
+  pgm.createIndex("payments", ["user_id", "created_at"], { name: "payments_user_idx" });
+  pgm.createIndex("payments", ["status"], { name: "payments_status_idx" });
   // one payment per idempotency key: a retried request must not mint a second
   // deposit address or a second payout
-  pgm.addConstraint("payments_idempotency_unique", "UNIQUE (idempotency_key)");
+  pgm.addConstraint("payments", "payments_idempotency_unique", "UNIQUE (idempotency_key)");
 
   // per-user derived address (BIP-44 index in a real deployment; here the index
   // is the deterministic count of that user's existing addresses)
@@ -47,7 +47,7 @@ const up = (pgm) => {
     },
     { ifNotExists: true },
   );
-  pgm.createIndex("crypto_addresses_user_idx", "crypto_addresses", ["user_id", "coin", "network"]);
+  pgm.createIndex("crypto_addresses", ["user_id", "coin", "network"], { name: "crypto_addresses_user_idx" });
 
   // provider webhook dedupe: providers retry, and a replayed callback must not
   // credit a wallet twice

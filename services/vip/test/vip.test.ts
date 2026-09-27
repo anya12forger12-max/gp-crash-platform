@@ -3,6 +3,8 @@ import { vipEnvSchema, type VipEnv } from "../src/env.js";
 import { buildVipService } from "../src/app.js";
 import { FakeVipRepository } from "./fake-repo.js";
 import { currentTier, loyaltyFor, progressTo, rakebackFor } from "../src/vip.js";
+import { defaultTiers } from "../src/tiers.js";
+import { DEFAULT_TIERS } from "./fake-repo.js";
 
 const env: VipEnv = vipEnvSchema.parse({
   NODE_ENV: "test",
@@ -79,7 +81,11 @@ describe("vip service HTTP", () => {
   it("lists tiers", async () => {
     const app = await build();
     const res = await app.inject({ method: "GET", url: "/v1/vip/tiers" });
-    expect(res.json().data.items).toHaveLength(4);
+    // asserted against the canonical config, not a hardcoded count: pinning "4"
+    // here is exactly how the test drifted away from the spec's 5-tier ladder
+    const items = res.json().data.items;
+    expect(items).toHaveLength(defaultTiers().length);
+    expect(items.map((t: { name: string }) => t.name)).toEqual(DEFAULT_TIERS.map((t) => t.name));
     await app.close();
   });
 
@@ -173,6 +179,107 @@ describe("vip service HTTP", () => {
     const app = await build();
     expect((await app.inject({ method: "GET", url: "/v1/vip/status" })).statusCode).toBe(401);
     expect((await app.inject({ method: "POST", url: "/internal/vip/activity", payload: {} })).statusCode).toBe(401);
+    await app.close();
+  });
+});
+
+describe("tier ladder is seeded from config", () => {
+  let repo: FakeVipRepository;
+  let build: (withWallet?: boolean) => ReturnType<typeof buildVipService>;
+
+  beforeEach(() => {
+    repo = new FakeVipRepository();
+    build = (withWallet = true) =>
+      buildVipService({
+        env,
+        repo,
+        wallet: withWallet
+          ? { credit: async () => true }
+          : null,
+      });
+  });
+
+  it("the test fake serves the same ladder the migration seeds", () => {
+    // guards the single-source-of-truth property whose absence let tests and
+    // production diverge: the fake used to hardcode 4 tiers while the spec
+    // called for 5 and the database had none at all
+    expect(DEFAULT_TIERS).toEqual(defaultTiers());
+  });
+
+  it("the configured ladder is the spec's five tiers, ascending", () => {
+    const tiers = defaultTiers();
+    expect(tiers.map((t) => t.name)).toEqual(["Bronze", "Silver", "Gold", "Platinum", "Diamond"]);
+    expect(tiers.map((t) => t.level)).toEqual([1, 2, 3, 4, 5]);
+    expect(tiers[0]!.minWager).toBe("0");
+  });
+
+  it("thresholds strictly increase so currentTier cannot misassign", () => {
+    const mins = defaultTiers().map((t) => Number(t.minWager));
+    for (let i = 1; i < mins.length; i++) {
+      expect(mins[i]!).toBeGreaterThan(mins[i - 1]!);
+    }
+  });
+
+  it("persists a tier upgrade and records it in history", async () => {
+    const silver = defaultTiers()[1]!;
+    const app = await build();
+    // the activity handler calls ensure() before accumulating, so mirror that
+    await repo.ensureProgress("user-1", defaultTiers()[0]!.id);
+    await repo.addWagered("user-1", silver.minWager);
+
+    const res = await app.inject({ method: "GET", url: "/v1/vip/status", headers: user });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().data.tier.name).toBe(silver.name);
+
+    // stored, not merely computed for that one response
+    const stored = await repo.getProgress("user-1");
+    expect(stored?.tierId).toBe(silver.id);
+
+    const history = await repo.listTierHistory("user-1");
+    expect(history).toHaveLength(1);
+    expect(history[0]!.fromTierId).toBe(defaultTiers()[0]!.id);
+    expect(history[0]!.toTierId).toBe(silver.id);
+    await app.close();
+  });
+
+  it("records a tier change once, not on every read", async () => {
+    const app = await build();
+    await repo.ensureProgress("user-1", defaultTiers()[0]!.id);
+    await repo.addWagered("user-1", "1000");
+    for (let i = 0; i < 4; i++) {
+      const res = await app.inject({ method: "GET", url: "/v1/vip/status", headers: user });
+      expect(res.statusCode).toBe(200);
+    }
+    expect(await repo.listTierHistory("user-1")).toHaveLength(1);
+    await app.close();
+  });
+
+  it("an upgrade writes a second history row, not an overwrite", async () => {
+    const tiers = defaultTiers();
+    const app = await build();
+    await repo.ensureProgress("user-1", tiers[0]!.id);
+    await repo.addWagered("user-1", tiers[1]!.minWager);
+    await app.inject({ method: "GET", url: "/v1/vip/status", headers: user });
+    await repo.addWagered("user-1", String(Number(tiers[2]!.minWager) - Number(tiers[1]!.minWager)));
+    await app.inject({ method: "GET", url: "/v1/vip/status", headers: user });
+
+    const history = await repo.listTierHistory("user-1");
+    expect(history).toHaveLength(2);
+    // newest first, matching the pg repo's ORDER BY changed_at DESC, id DESC
+    expect(history.map((h) => h.toTierId)).toEqual([tiers[2]!.id, tiers[1]!.id]);
+    // and the chain is linked, not two unrelated rows
+    expect(history[1]!.toTierId).toBe(history[0]!.fromTierId);
+    await app.close();
+  });
+
+  it("reports not-ready rather than healthy when the ladder is unseeded", async () => {
+    // an unseeded database used to 500 every authenticated VIP route while
+    // /ready still answered 200
+    repo.tiers = [];
+    const app = await build();
+    const ready = await app.inject({ method: "GET", url: "/ready" });
+    expect(ready.statusCode).toBe(503);
+    expect(ready.json().status).toBe("not_ready");
     await app.close();
   });
 });

@@ -10,7 +10,7 @@
     "typecheck": "tsc --noEmit",
     "build": "tsc -p tsconfig.build.json",
     "test": "vitest run",
-    "migrate": "node-pg-migrate -m migrations -t pgm_migrations --schema wallet"
+    "migrate": "node-pg-migrate -m migrations -t pgm_migrations --schema wallet --create-schema up"
   },
   "dependencies": {
     "@fastify/cors": "9.0.1",

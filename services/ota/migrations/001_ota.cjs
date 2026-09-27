@@ -20,10 +20,23 @@ const up = (pgm) => {
     { ifNotExists: true },
   );
   // the "latest active" lookup the client makes on every launch
-  pgm.createIndex("app_bundles_active_idx", "app_bundles", ["active", "min_native_version"]);
+  pgm.createIndex("app_bundles", ["active", "min_native_version"], { name: "app_bundles_active_idx" });
 
   // Phase 8: "Only one active bundle per native-version range".
-  pgm.addConstraint("app_bundles_single_active_per_native", "UNIQUE (min_native_version) WHERE active");
+  //
+  // This has to be a partial UNIQUE INDEX, not a table constraint: Postgres
+  // rejects `ADD CONSTRAINT ... UNIQUE (col) WHERE cond` with a syntax error at
+  // "WHERE". The predicate form is the supported way to say "at most one active
+  // row per group", and it is the right shape here because a range is
+  // identified by min_native_version -- two bundles for *different* ranges (1.0.0
+  // and 1.2.0) may both be active, which a plain UNIQUE would forbid.
+  //
+  // The service also enforces this in application logic on activate(); this
+  // index is the guard against two concurrent activations racing past that.
+  pgm.sql(
+    "CREATE UNIQUE INDEX IF NOT EXISTS app_bundles_single_active_per_native " +
+      "ON app_bundles (min_native_version) WHERE active",
+  );
 };
 
 const down = (pgm) => {

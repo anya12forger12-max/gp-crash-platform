@@ -64,3 +64,38 @@ versioning rules in `docs/OPENCODE_VERSION_CONTROL_PROMPT.md`.
   `rules:bands`, and refuses to present its near-perfect model scores as
   production-ready: `separability` is measured and reported, and an optimistic
   corpus is flagged in both the CLI and the HTML report.
+- **Migration integrity** — every service migration now actually runs, verified
+  against a throwaway Postgres by `pnpm migrate:check`.
+
+  Five of nine services could not migrate at all, and nothing in `lint`,
+  `typecheck` or `pnpm -r test` had ever noticed, because all three mistakes
+  produce plausible-looking JavaScript and only fail on execution:
+
+    * `pgm.createIndex` is `(table, columns, {name})`; the 3-arg
+      `(name, table, columns)` form silently treats the *index name* as the
+      table and emits `CREATE INDEX "x_y_index" ON "x" ("y")`. 15 call sites
+      across history, ota, payment, referral and vip were affected.
+    * `pgm.addConstraint` is `(table, name, expr)`; the same swap broke the
+      uniqueness guarantees in ota, payment and referral.
+    * `ADD CONSTRAINT ... UNIQUE (col) WHERE cond` is invalid SQL — a partial
+      unique has to be a `CREATE UNIQUE INDEX ... WHERE`, so the one-active-
+      bundle-per-native-range guarantee never existed.
+    * `pgm.sql` in 7.9.0 transforms `{key}` from an *object* mapping; passing
+      `$1` with an array builds `new RegExp("{0}")` and throws "Nothing to
+      repeat", while its `literal()` renders strings double-quoted so Postgres
+      reads `Bronze` as a column name.
+
+  Also fixed: the auth, wallet and game `migrate` scripts were missing the `up`
+  argument and `--create-schema`, so they printed usage and did nothing.
+
+- **VIP tier ladder** — the spec's five tiers are now seeded, and the ladder
+  lives in one canonical `config/tiers.json` read by the migration, the service
+  and the tests. Previously the migration created `vip_tiers` empty while
+  `ensure()` threw "no vip tiers configured", so every authenticated VIP route
+  500'd on a fresh database; the tests passed because the fake hardcoded its own
+  four-tier ladder and drifted from the spec's five.
+- **Tier upgrades are now persisted** — `vip_progress.tier_id` was recomputed on
+  every read and never written, and the spec's `vip_tier_history` table did not
+  exist. Upgrades are stored and appended to history once, under a row lock, with
+  a ready check that reports `not_ready` when the ladder is unseeded instead of
+  answering healthy.

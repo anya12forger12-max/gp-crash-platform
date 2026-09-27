@@ -5,6 +5,7 @@ import Decimal from "decimal.js";
 import { ERROR_CODES, type ApiErrorResponse, type ApiSuccessResponse, type InternalEventType } from "@gp/shared-types";
 import type { VipEnv } from "./env.js";
 import type { VipRepository } from "./repo.js";
+import type { ProgressRow } from "./vip.js";
 import { currentTier, loyaltyFor, progressTo } from "./vip.js";
 
 function headerString(headers: Record<string, unknown>, name: string): string | null {
@@ -49,19 +50,58 @@ export async function buildVipService(deps: VipAppDeps): Promise<FastifyInstance
   };
   const userOf = (req: FastifyRequest): string => headerString(req.headers, "x-user-id")!;
 
+  /**
+   * The configured ladder.
+   *
+   * `vip_tiers` is seeded by migration 002, so this is a safety net rather than
+   * the normal path: if the rows are missing we refuse to 500 every VIP route,
+   * because "no vip tiers configured" turned a seeding problem into an outage.
+   */
+  const ladder = async () => {
+    const tiers = await repo.listTiers();
+    if (tiers.length > 0) return tiers;
+    throw Object.assign(new Error("vip tier ladder is empty: run migrations (002_seed_tiers)"), {
+      statusCode: 503,
+    });
+  };
+
   /** Ensure a progress row exists, seeded on the lowest tier. */
   const ensure = async (userId: string) => {
-    const tiers = await repo.listTiers();
-    const base = tiers[0];
-    if (!base) throw new Error("no vip tiers configured");
+    const tiers = await ladder();
+    const base = tiers[0]!;
     const existing = await repo.getProgress(userId);
     return existing ?? repo.ensureProgress(userId, base.id);
+  };
+
+  /**
+   * Persist a tier upgrade and record it in vip_tier_history.
+   *
+   * The tier used to be recomputed on every read and never stored, so
+   * `vip_progress.tier_id` stayed on Bronze forever and the history table the
+   * spec asks for was never written. `ensure` also routes through this so a
+   * player who crosses a threshold between requests is upgraded on their next
+   * read as well as on a settled bet.
+   */
+  const syncTier = async (userId: string, progress: ProgressRow) => {
+    const tiers = await ladder();
+    const target = currentTier(tiers, progress.totalWagered);
+    if (target.id === progress.tierId) return progress;
+    try {
+      await repo.applyTierChange({ userId, toTierId: target.id, totalWagered: progress.totalWagered });
+    } catch (err) {
+      // a history write must not break the read that triggered it
+      app.log.error({ err, userId }, "vip tier sync failed");
+    }
+    return { ...progress, tierId: target.id };
   };
 
   app.get("/health", async () => ({ status: "ok", service: "vip" }));
   app.get("/ready", async (_req, reply) => {
     try {
-      await repo.listTiers();
+      const tiers = await repo.listTiers();
+      if (tiers.length === 0) {
+        return reply.code(503).send({ status: "not_ready", reason: "vip tier ladder is empty" });
+      }
       return reply.code(200).send({ status: "ready" });
     } catch {
       return deny(reply, 503, ERROR_CODES.SERVICE_UNAVAILABLE, "database unavailable");
@@ -78,7 +118,7 @@ export async function buildVipService(deps: VipAppDeps): Promise<FastifyInstance
   app.get("/v1/vip/status", { preHandler: requireUser }, async (req, reply) => {
     const userId = userOf(req);
     const tiers = await repo.listTiers();
-    const progress = await ensure(userId);
+    const progress = await syncTier(userId, await ensure(userId));
     const view = progressTo(tiers, progress.totalWagered);
     return reply.code(200).send(
       success(

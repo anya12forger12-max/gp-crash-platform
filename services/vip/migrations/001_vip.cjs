@@ -28,7 +28,7 @@ const up = (pgm) => {
     },
     { ifNotExists: true },
   );
-  pgm.createIndex("vip_progress_tier_idx", "vip_progress", ["tier_id"]);
+  pgm.createIndex("vip_progress", ["tier_id"], { name: "vip_progress_tier_idx" });
 
   // rakeback_claims keeps the claim idempotent under a double tap / retry
   pgm.createTable(
@@ -43,7 +43,7 @@ const up = (pgm) => {
     },
     { ifNotExists: true },
   );
-  pgm.createIndex("rakeback_claims_user_idx", "rakeback_claims", ["user_id", "created_at"]);
+  pgm.createIndex("rakeback_claims", ["user_id", "created_at"], { name: "rakeback_claims_user_idx" });
 };
 
 const down = (pgm) => {
