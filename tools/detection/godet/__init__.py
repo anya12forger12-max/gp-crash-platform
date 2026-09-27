@@ -7,6 +7,18 @@ our own admin-risk rules cover the patterns they are meant to catch.
 
 from .synth import GeneratorConfig, generate
 from .features import FEATURE_COLUMNS, build_features, rule_flags
+from .adversarial import (
+    ClientIdentity,
+    LoadPlan,
+    ReplayAttempt,
+    assert_not_synthetic,
+    check_target_safety,
+    detect_structuring,
+    is_synthetic_user,
+    replay_attempts,
+    synthetic_user_id,
+    synthetic_volume,
+)
 from .scorer import (
     Evaluation,
     evaluate,
@@ -19,6 +31,18 @@ from .scorer import (
 )
 
 __all__ = [
+    # adversarial / red-team (bounded: synthetic namespace, negative header
+    # tests, and evasion *detection* — never masking of real transactions)
+    "ClientIdentity",
+    "LoadPlan",
+    "ReplayAttempt",
+    "assert_not_synthetic",
+    "check_target_safety",
+    "detect_structuring",
+    "is_synthetic_user",
+    "replay_attempts",
+    "synthetic_user_id",
+    "synthetic_volume",
     "GeneratorConfig",
     "generate",
     "FEATURE_COLUMNS",

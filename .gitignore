@@ -31,3 +31,4 @@ __pycache__/
 tools/detection/.venv/
 tools/detection/datasets/
 tools/detection/scored.csv
+tools/detection/reports/

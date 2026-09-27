@@ -43,3 +43,24 @@ versioning rules in `docs/OPENCODE_VERSION_CONTROL_PROMPT.md`.
 - **Detection analytics (`tools/detection`)** — labelled synthetic traffic,
   risk features, and a red-team harness that scores our own admin-risk rules
   against a scikit-learn baseline.
+- **Red-team & detection analytics** (`tools/detection`) — all ten brief
+  capabilities: synthetic player volume, transaction-evasion transforms,
+  reserved-address spoofing, evasion analysis with countermeasures, synthetic
+  user behaviour, real-world event simulation, an algorithm bake-off, offline
+  HTML reporting, real-time alerting, and traffic analytics.
+
+  Three interlocks make the safe formulation safe, each enforced in code rather
+  than by convention: transforms refuse any frame not tagged synthetic, generated
+  addresses are drawn only from IANA-reserved ranges, and the alert sink has no
+  default destination.
+
+  Two of the six simulated evasions break our own detector — `identity_rotation`
+  drops recall to exactly 0.000 (every feature we compute is per-account) and
+  `amount_splitting` drops it to 0.031 (our 1000-unit withdrawal hold is a
+  per-transaction check). Both are documented with concrete fixes in the README,
+  and `evasion --max-recall-cost` gates the regression in CI.
+
+  The bake-off also independently confirms the `round_amounts` blind spot in
+  `rules:bands`, and refuses to present its near-perfect model scores as
+  production-ready: `separability` is measured and reported, and an optimistic
+  corpus is flagged in both the CLI and the HTML report.
