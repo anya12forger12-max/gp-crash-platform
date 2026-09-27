@@ -25,3 +25,9 @@ dist-artifacts/
 __pycache__/
 *.py[cod]
 .pytest_cache/
+
+# Python venvs + generated datasets
+.venv/
+tools/detection/.venv/
+tools/detection/datasets/
+tools/detection/scored.csv

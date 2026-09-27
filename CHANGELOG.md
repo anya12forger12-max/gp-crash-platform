@@ -37,3 +37,9 @@ versioning rules in `docs/OPENCODE_VERSION_CONTROL_PROMPT.md`.
 - Daily leaderboard window was empty, so the board never returned a row.
 - Superadmin config changes were discarded by the game engine instead of applied.
 - Multi-account clustering flagged at `> 1` account and only the triggering user.
+- **Asset/OTA and VIP services** — bundle registry gated on the native wrapper
+  version, with checksum and filename validation and one-active-per-range
+  activation; tier progression with rakeback accrual and an idempotent claim.
+- **Detection analytics (`tools/detection`)** — labelled synthetic traffic,
+  risk features, and a red-team harness that scores our own admin-risk rules
+  against a scikit-learn baseline.

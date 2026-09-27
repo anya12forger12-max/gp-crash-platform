@@ -1,0 +1,161 @@
+import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
+import cors, { type FastifyCorsOptions } from "@fastify/cors";
+import { randomUUID } from "node:crypto";
+import Decimal from "decimal.js";
+import { ERROR_CODES, type ApiErrorResponse, type ApiSuccessResponse, type InternalEventType } from "@gp/shared-types";
+import type { VipEnv } from "./env.js";
+import type { VipRepository } from "./repo.js";
+import { currentTier, loyaltyFor, progressTo } from "./vip.js";
+
+function headerString(headers: Record<string, unknown>, name: string): string | null {
+  const value = headers[name];
+  return typeof value === "string" && value.length > 0 ? value : null;
+}
+function success<T>(data: T, requestId: string): ApiSuccessResponse<T> {
+  return { request_id: requestId, success: true, data };
+}
+function deny(reply: FastifyReply, status: number, code: string, message: string): FastifyReply {
+  const requestId = String(reply.getHeader("x-request-id") ?? "");
+  const body: ApiErrorResponse = { request_id: requestId, error: { code, message } };
+  return reply.code(status).send(body);
+}
+
+export interface VipAppDeps {
+  env: VipEnv;
+  repo: VipRepository;
+  wallet?: { credit(input: { userId: string; amount: string; type: string; referenceType: string; referenceId: string; idempotencyKey: string }): Promise<boolean> } | null;
+  publish?: (type: InternalEventType, payload: Record<string, unknown>) => Promise<unknown>;
+}
+
+export async function buildVipService(deps: VipAppDeps): Promise<FastifyInstance> {
+  const { env, repo } = deps;
+  const app = Fastify({ logger: { level: env.LOG_LEVEL }, genReqId: () => randomUUID() });
+  await app.register(cors, { origin: true, credentials: true } satisfies FastifyCorsOptions);
+
+  app.addHook("onRequest", async (req, reply) => {
+    const requestId = req.headers["x-request-id"] ?? randomUUID();
+    req.headers["x-request-id"] = requestId;
+    reply.header("x-request-id", requestId);
+  });
+  const reqId = (req: FastifyRequest): string => String(req.headers["x-request-id"] ?? "");
+
+  const requireUser = async (req: FastifyRequest, reply: FastifyReply): Promise<void> => {
+    const userId = headerString(req.headers, "x-user-id");
+    if (!userId) {
+      void deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "missing user context");
+      return;
+    }
+    req.headers["x-user-id"] = userId;
+  };
+  const userOf = (req: FastifyRequest): string => headerString(req.headers, "x-user-id")!;
+
+  /** Ensure a progress row exists, seeded on the lowest tier. */
+  const ensure = async (userId: string) => {
+    const tiers = await repo.listTiers();
+    const base = tiers[0];
+    if (!base) throw new Error("no vip tiers configured");
+    const existing = await repo.getProgress(userId);
+    return existing ?? repo.ensureProgress(userId, base.id);
+  };
+
+  app.get("/health", async () => ({ status: "ok", service: "vip" }));
+  app.get("/ready", async (_req, reply) => {
+    try {
+      await repo.listTiers();
+      return reply.code(200).send({ status: "ready" });
+    } catch {
+      return deny(reply, 503, ERROR_CODES.SERVICE_UNAVAILABLE, "database unavailable");
+    }
+  });
+
+  // ---- GET /v1/vip/tiers ----
+  app.get("/v1/vip/tiers", async (req, reply) => {
+    const tiers = await repo.listTiers();
+    return reply.code(200).send(success({ items: tiers }, reqId(req)));
+  });
+
+  // ---- GET /v1/vip/status ----
+  app.get("/v1/vip/status", { preHandler: requireUser }, async (req, reply) => {
+    const userId = userOf(req);
+    const tiers = await repo.listTiers();
+    const progress = await ensure(userId);
+    const view = progressTo(tiers, progress.totalWagered);
+    return reply.code(200).send(
+      success(
+        {
+          tier: { id: view.tier.id, name: view.tier.name, level: view.tier.level, rakebackPercent: view.tier.rakebackPercent },
+          nextTier: view.next ? { id: view.next.id, name: view.next.name, level: view.next.level, minWager: view.next.minWager } : null,
+          totalWagered: progress.totalWagered,
+          percentToNext: view.percentToNext,
+          wageredToNext: view.wageredToNext,
+          rakebackAccrued: progress.rakebackAccrued,
+          loyaltyCoins: progress.loyaltyCoins,
+        },
+        reqId(req),
+      ),
+    );
+  });
+
+  // ---- POST /v1/vip/rakeback/claim ----
+  app.post("/v1/vip/rakeback/claim", { preHandler: requireUser }, async (req, reply) => {
+    const userId = userOf(req);
+    if (!deps.wallet) {
+      return deny(reply, 503, ERROR_CODES.SERVICE_UNAVAILABLE, "wallet service not configured");
+    }
+    const progress = await ensure(userId);
+    const accrued = new Decimal(progress.rakebackAccrued || "0");
+    if (accrued.lte(0)) {
+      return deny(reply, 422, ERROR_CODES.VALIDATION_ERROR, "no rakeback to claim");
+    }
+    const tiers = await repo.listTiers();
+    const tier = currentTier(tiers, progress.totalWagered);
+    const coins = loyaltyFor(accrued.toFixed(8), tier.loyaltyCoinRate);
+    const amount = accrued.toFixed(8);
+
+    const credited = await deps.wallet.credit({
+      userId,
+      amount,
+      type: "rakeback",
+      referenceType: "vip",
+      referenceId: userId,
+      idempotencyKey: `rakeback:${userId}:${progress.rakebackAccrued}`,
+    });
+    if (!credited) return deny(reply, 502, ERROR_CODES.SERVICE_UNAVAILABLE, "wallet rejected the credit");
+
+    // claim row is the dedupe: a double tap replays instead of paying twice
+    const claim = await repo.createClaim({
+      userId,
+      amount,
+      loyaltyCoins: coins,
+      walletIdempotencyKey: `rakeback:${userId}:${progress.rakebackAccrued}`,
+    });
+    await repo.setRakebackAccrued(userId, "0");
+    if (claim) await repo.addLoyaltyCoins(userId, coins);
+    return reply.code(200).send(success({ claimed: amount, loyaltyCoins: coins }, reqId(req)));
+  });
+
+  // ---- internal: the game service reports settled wagers ----
+  app.post<{ Body: { userId?: string; wageredAmount?: string; rakebackAmount?: string } }>(
+    "/internal/vip/activity",
+    async (req, reply) => {
+      const token = headerString(req.headers, "x-service-token");
+      if (token !== env.SERVICE_TOKEN) {
+        return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "invalid service token");
+      }
+      const { userId, wageredAmount, rakebackAmount } = req.body ?? {};
+      if (!userId || !wageredAmount) {
+        return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "userId and wageredAmount are required");
+      }
+      await ensure(userId);
+      if (rakebackAmount) await repo.addRakeback(userId, rakebackAmount);
+      const progress = await repo.addWagered(userId, wageredAmount);
+      // re-tier as soon as the floor is crossed, so status is never stale
+      const tiers = await repo.listTiers();
+      const tier = currentTier(tiers, progress.totalWagered);
+      await deps.publish?.("wallet.updated", { userId, reason: "vip_tier_changed", tierLevel: tier.level, tierName: tier.name });
+      return reply.code(200).send(success({ totalWagered: progress.totalWagered, tierLevel: tier.level }, reqId(req)));
+    },
+  );
+
+  return app;
+}

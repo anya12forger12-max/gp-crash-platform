@@ -1,0 +1,165 @@
+openapi: 3.0.3
+info:
+  title: Asset / OTA Update Service
+  description: >-
+    Bundle registry for the WebView SPA. Bundles live in object storage; this
+    service stores metadata and SHA-256 checksums and decides which bundle a given
+    wrapper version should be offered. A bundle must be active and the client's
+    native wrapper must be at least the bundle's `min_native_version`, so the SPA
+    is never offered code its shell cannot run. Registering a bundle does NOT make
+    it available — it must be activated explicitly. See
+    docs/OPENCODE_MASTER_APK_PROMPT.md Phase 8.
+  version: 0.1.0
+servers:
+  - url: http://localhost:3009
+paths:
+  /health:
+    get:
+      summary: Liveness probe
+      operationId: otaHealth
+      security: []
+      responses:
+        "200": { description: Service is up }
+  /ready:
+    get:
+      summary: Readiness probe
+      operationId: otaReady
+      security: []
+      responses:
+        "200": { description: Database reachable }
+        "503": { description: Database unreachable }
+  /v1/app/version:
+    get:
+      summary: The bundle a client should install, if any
+      description: >-
+        Public — the splash screen calls this before the user is signed in. When no
+        bundle is eligible this returns `updateAvailable: false` rather than an
+        error, because "keep what you have" is the normal case.
+      operationId: appVersion
+      parameters:
+        - in: query
+          name: current
+          required: true
+          schema: { type: string }
+          description: SPA bundle version the client already has.
+        - in: query
+          name: native
+          required: true
+          schema: { type: string }
+          description: Native wrapper version, used to gate `min_native_version`.
+      responses:
+        "200":
+          description: Version decision
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiSuccess"
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        required: [updateAvailable, version, bundleUrl, checksum, mandatory]
+                        properties:
+                          updateAvailable: { type: boolean }
+                          version: { type: string }
+                          bundleUrl: { type: string }
+                          checksum:
+                            type: string
+                            description: SHA-256 of the zip, verified by the client before swapping.
+                          mandatory: { type: boolean }
+                          minNativeVersion: { type: string }
+  /internal/bundles:
+    get:
+      summary: List all registered bundles
+      operationId: listBundles
+      security:
+        - ServiceToken: []
+      responses:
+        "200": { description: Bundles, newest first }
+        "401": { description: Invalid service token }
+    post:
+      summary: Register a new bundle (stays inactive)
+      description: >-
+        The checksum must be a 64-character SHA-256 hex digest and the filename
+        must not contain path separators, so a hostile filename cannot escape the
+        CDN prefix.
+      operationId: registerBundle
+      security:
+        - ServiceToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [version, filename, checksum, minNativeVersion]
+              properties:
+                version: { type: string, example: 1.2.5 }
+                filename: { type: string, example: web-1.2.5.zip }
+                checksum: { type: string, pattern: "^[0-9a-fA-F]{64}$" }
+                minNativeVersion: { type: string, example: 1.0.0 }
+                mandatory: { type: boolean, default: false }
+      responses:
+        "201": { description: Registered, inactive }
+        "400": { description: Bad checksum, unsafe filename, or missing field }
+        "401": { description: Invalid service token }
+        "409": { description: Version already registered }
+  /internal/bundles/{id}:
+    patch:
+      summary: Activate a bundle, or deactivate it to roll back
+      description: >-
+        Activating retires the previously active bundle for the same
+        `min_native_version` range, so only one bundle is ever live per wrapper.
+      operationId: setBundleActive
+      security:
+        - ServiceToken: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [active]
+              properties:
+                active: { type: boolean }
+      responses:
+        "200": { description: Updated bundle }
+        "400": { description: id is not an integer }
+        "404": { description: Bundle not found }
+components:
+  schemas:
+    ApiSuccess:
+      type: object
+      required: [request_id, success, data]
+      properties:
+        request_id: { type: string }
+        success: { const: true }
+        data: {}
+    ApiError:
+      type: object
+      required: [request_id, error]
+      properties:
+        request_id: { type: string }
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: { type: string }
+            message: { type: string }
+  securitySchemes:
+    PlayerBearer:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Player access token. The gateway verifies it and injects X-User-Id.
+    ServiceToken:
+      type: apiKey
+      in: header
+      name: x-service-token
+      description: Shared internal secret.
