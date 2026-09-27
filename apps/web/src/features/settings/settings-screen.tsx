@@ -1,0 +1,100 @@
+import { useDispatch, useSelector } from "react-redux";
+import { Button, Card, SectionTitle, Badge } from "@gp/ui";
+import { LogOut, Copy, Check } from "lucide-react";
+import { useState } from "react";
+import { useNavigate } from "react-router-dom";
+import type { AppDispatch, RootState } from "../../app/store.js";
+import { sessionCleared } from "../../app/store.js";
+import { ThemeSettings, MultiplierLegend } from "./theme-settings.js";
+
+export function SettingsScreen() {
+  const dispatch = useDispatch<AppDispatch>();
+  const { user, theme } = useSelector((s: RootState) => s.session);
+  const navigate = useNavigate();
+  const [confirmLogout, setConfirmLogout] = useState(false);
+  const [copied, setCopied] = useState(false);
+
+  return (
+    <div className="flex flex-col gap-4 p-3">
+      <ThemeSettings />
+      <MultiplierLegend />
+
+      <Card className="flex flex-col gap-3 p-3">
+        <SectionTitle>Account</SectionTitle>
+        <Row label="Username" value={user?.username ?? "—"} />
+        <Row label="Role" value={user?.role ?? "player"} />
+        <Row
+          label="Your referral code"
+          value={
+            <button
+              type="button"
+              className="inline-flex min-h-11 items-center gap-2 rounded-[var(--radius-input)] border border-[var(--border)] px-3"
+              onClick={() => {
+                const code = (user?.username ?? "").toUpperCase().slice(0, 8);
+                void navigator.clipboard?.writeText(code);
+                setCopied(true);
+                setTimeout(() => setCopied(false), 1500);
+              }}
+            >
+              <span className="tabular-nums font-bold">{(user?.username ?? "").toUpperCase().slice(0, 8)}</span>
+              {copied ? <Check size={14} /> : <Copy size={14} />}
+            </button>
+          }
+        />
+      </Card>
+
+      <Card className="flex flex-col gap-3 p-3">
+        <SectionTitle>Play responsibly</SectionTitle>
+        <p className="text-[var(--text-sm)] leading-relaxed text-[var(--text-muted)]">
+          Every round is provably fair — verify any result before you play. Set deposit limits, take
+          breaks, and never chase a loss. If gambling stops being fun, take a break.
+        </p>
+        <div className="flex flex-wrap gap-2">
+          <Badge tone="info">18+ only</Badge>
+          <Badge tone="warning">Odds are always visible</Badge>
+          <Badge tone="success">Provably fair</Badge>
+        </div>
+      </Card>
+
+      <Card className="flex flex-col gap-2 p-3">
+        <SectionTitle>App</SectionTitle>
+        <Row label="Version" value="1.0.0" />
+        <Row label="Theme" value={theme} />
+      </Card>
+
+      {confirmLogout ? (
+        <Card className="flex flex-col gap-3 p-3">
+          <p className="text-[var(--text-sm)] font-semibold">Log out of GP Crash?</p>
+          <div className="flex gap-2">
+            <Button variant="ghost" className="flex-1" onClick={() => setConfirmLogout(false)}>
+              Cancel
+            </Button>
+            <Button
+              variant="danger"
+              className="flex-1"
+              onClick={() => {
+                dispatch(sessionCleared());
+                navigate("/login");
+              }}
+            >
+              <LogOut size={16} /> Log out
+            </Button>
+          </div>
+        </Card>
+      ) : (
+        <Button variant="ghost" fullWidth onClick={() => setConfirmLogout(true)}>
+          <LogOut size={16} /> Log out
+        </Button>
+      )}
+    </div>
+  );
+}
+
+function Row({ label, value }: { label: string; value: React.ReactNode }) {
+  return (
+    <div className="flex min-h-[var(--tap-min)] items-center justify-between border-b border-[var(--border)] pb-2 last:border-0 last:pb-0">
+      <span className="text-[var(--text-sm)] text-[var(--text-muted)]">{label}</span>
+      <span className="text-[var(--text-sm)] font-semibold text-[var(--text)]">{value}</span>
+    </div>
+  );
+}

@@ -1,0 +1,281 @@
+openapi: 3.0.3
+info:
+  title: Admin & Risk Service
+  description: >-
+    Operator back-office API. Every endpoint requires an admin JWT (Bearer) minted by
+    POST /v1/admin/auth/login (email + password + TOTP). Tokens expire after 15 minutes
+    and are bound to the client IP + User-Agent. Roles: superadmin, finance, risk,
+    support (see docs/OPENCODE_ADMIN_FINANCIAL_SECURITY_PROMPT.md). Only reachable from
+    the internal network/VPN.
+  version: 0.1.0
+servers:
+  - url: http://localhost:3010
+security:
+  - AdminBearer: []
+paths:
+  /health:
+    get:
+      summary: Liveness probe
+      operationId: adminHealth
+      security: []
+      responses:
+        "200":
+          description: Service is up
+          content:
+            application/json:
+              schema:
+                type: object
+                properties: { status: { type: string, example: ok }, service: { type: string, example: admin-risk } }
+  /ready:
+    get:
+      summary: Readiness probe
+      operationId: adminReady
+      security: []
+      responses:
+        "200": { description: DB reachable }
+        "503": { description: DB unreachable }
+  /v1/admin/auth/login:
+    post:
+      summary: Email + password + TOTP login, returns an admin JWT
+      operationId: adminLogin
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password, totp]
+              properties:
+                email: { type: string, format: email }
+                password: { type: string }
+                totp: { type: string, description: RFC 6238 6-digit code, example: "123456" }
+      responses:
+        "200":
+          description: Token pair
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiSuccess"
+        "401": { description: INVALID_CREDENTIALS / INVALID_OTP / inactive account }
+  /v1/admin/dashboard:
+    get:
+      summary: "Dashboard aggregates (roles: all)"
+      operationId: adminDashboard
+      responses:
+        "200":
+          description: Live aggregates
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiSuccess" }
+        "403": { description: FORBIDDEN — insufficient role }
+  /v1/admin/exposure:
+    get:
+      summary: "Current round liability (roles: risk, superadmin)"
+      operationId: adminExposure
+      responses:
+        "200":
+          description: Exposure snapshot
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiSuccess" }
+        "401": { description: UNAUTHORIZED }
+        "403": { description: FORBIDDEN }
+  /v1/admin/withdrawals:
+    get:
+      summary: "List withdrawals by status, default pending (roles: finance, superadmin)"
+      operationId: adminListWithdrawals
+      parameters:
+        - name: status
+          in: query
+          schema: { type: string, default: pending }
+      responses:
+        "200": { description: Withdrawals }
+        "503": { description: SERVICE_UNAVAILABLE — payment service not configured/unreachable }
+  /v1/admin/withdrawals/{id}/approve:
+    post:
+      summary: "Approve a withdrawal (roles: finance, superadmin)"
+      operationId: adminApproveWithdrawal
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200": { description: Approved; publishes withdrawal.reviewed }
+  /v1/admin/withdrawals/{id}/reject:
+    post:
+      summary: "Reject a withdrawal (roles: finance, superadmin)"
+      operationId: adminRejectWithdrawal
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200": { description: Rejected; publishes withdrawal.reviewed }
+  /v1/admin/risk/flags:
+    get:
+      summary: "List risk flags (roles: risk, superadmin)"
+      operationId: adminListRiskFlags
+      parameters:
+        - { name: status, in: query, schema: { type: string, enum: [open, reviewed, dismissed] } }
+        - { name: type, in: query, schema: { type: string, enum: [multi_account, shared_device, shared_ip, abnormal_win] } }
+        - { name: limit, in: query, schema: { type: integer, default: 50, maximum: 200 } }
+      responses:
+        "200":
+          description: Flags
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiSuccess" }
+  /v1/admin/risk/flags/{id}:
+    patch:
+      summary: "Mark a flag reviewed/dismissed (roles: risk, superadmin)"
+      operationId: adminUpdateRiskFlag
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status: { type: string, enum: [reviewed, dismissed] }
+      responses:
+        "200": { description: Updated flag }
+        "400": { description: VALIDATION_ERROR }
+        "404": { description: NOT_FOUND }
+  /v1/admin/users/{id}:
+    get:
+      summary: "User detail — devices, wallet, bets, payments (roles: support+)"
+      operationId: adminGetUser
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200": { description: User detail }
+        "404": { description: NOT_FOUND }
+  /v1/admin/users/{id}/status:
+    patch:
+      summary: "Suspend/activate a user (roles: risk, superadmin)"
+      operationId: adminSetUserStatus
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status: { type: string, enum: [active, suspended] }
+      responses:
+        "200": { description: Updated status }
+        "404": { description: NOT_FOUND }
+  /v1/admin/users/{id}/logout-all:
+    post:
+      summary: "Force logout (revoke all sessions) — roles: risk, superadmin"
+      operationId: adminLogoutAll
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200": { description: Sessions revoked }
+  /v1/admin/config:
+    get:
+      summary: "All platform config (roles: superadmin)"
+      operationId: adminListConfig
+      responses:
+        "200":
+          description: Config map
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiSuccess" }
+  /v1/admin/config/{key}:
+    patch:
+      summary: "Update a config value; publishes config.updated (roles: superadmin)"
+      operationId: adminUpdateConfig
+      parameters:
+        - { name: key, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [value]
+              properties:
+                value: {}
+      responses:
+        "200": { description: Updated; publishes config.updated }
+  /v1/admin/bundles:
+    get:
+      summary: "List OTA bundles (roles: superadmin)"
+      operationId: adminListBundles
+      responses:
+        "200": { description: Bundles }
+        "503": { description: ota service not configured }
+    post:
+      summary: "Register an OTA bundle (roles: superadmin)"
+      operationId: adminPublishBundle
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [bundle]
+              properties:
+                bundle: {}
+      responses:
+        "200": { description: Registered }
+  /v1/admin/bundles/{id}:
+    patch:
+      summary: "Activate/deactivate an OTA bundle (roles: superadmin)"
+      operationId: adminSetBundleActive
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [active]
+              properties:
+                active: { type: boolean }
+      responses:
+        "200": { description: Updated }
+  /v1/admin/audit-log:
+    get:
+      summary: "Paginated hash-chained admin audit log (roles: superadmin)"
+      operationId: adminAuditLog
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, default: 50, maximum: 500 } }
+      responses:
+        "200":
+          description: Audit entries (newest first)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiSuccess" }
+components:
+  schemas:
+    ApiSuccess:
+      type: object
+      required: [request_id, success, data]
+      properties:
+        request_id: { type: string }
+        success: { const: true }
+        data: {}
+    ApiError:
+      type: object
+      required: [request_id, error]
+      properties:
+        request_id: { type: string }
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: { type: string }
+            message: { type: string }
+  securitySchemes:
+    AdminBearer:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Admin JWT from /v1/admin/auth/login — 15-minute expiry, bound to client IP + User-Agent.

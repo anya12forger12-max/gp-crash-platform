@@ -1,0 +1,255 @@
+openapi: 3.0.3
+info:
+  title: Referral & Earn Service
+  description: >-
+    Multi-tier referral commissions. A user is issued a unique code on
+    registration; when a referred user's bet is cashed out, every referrer up the
+    chain is credited a percentage of the stake as commission. The relation is
+    permanent once created, self-referral (and same-device referral) is rejected,
+    and commission is keyed unique per (bet, referrer) so redelivered events
+    cannot pay twice. See docs/OPENCODE_FINANCIAL_INFRASTRUCTURE_PROMPT.md section E.
+  version: 0.1.0
+servers:
+  - url: http://localhost:3008
+security:
+  - PlayerBearer: []
+paths:
+  /health:
+    get:
+      summary: Liveness probe
+      operationId: referralHealth
+      security: []
+      responses:
+        "200":
+          description: Service is up
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: ok }
+                  service: { type: string, example: referral }
+  /ready:
+    get:
+      summary: Readiness probe
+      operationId: referralReady
+      security: []
+      responses:
+        "200": { description: Database reachable }
+        "503": { description: Database unreachable }
+  /v1/referral/code:
+    get:
+      summary: The caller's referral code, share link and APK deep link
+      description: >-
+        The code is created on first call and is stable thereafter. `link` is a
+        landing-page URL carrying the code as a tracking parameter; `deepLink`
+        uses the app://r/<code> custom scheme the installed APK registers, so the
+        code reaches the app on first launch.
+      operationId: referralCode
+      responses:
+        "200":
+          description: Code issued
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiSuccess"
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        required: [code, link, deepLink]
+                        properties:
+                          code: { type: string, pattern: "^[A-Z0-9]{8}$" }
+                          link: { type: string, format: uri }
+                          deepLink: { type: string, example: "app://r/AB3K9XYZ" }
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /v1/referral/stats:
+    get:
+      summary: Referred count and commission per tier
+      operationId: referralStats
+      responses:
+        "200":
+          description: Tier breakdown
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiSuccess"
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        required: [tiers, totalEarned, pendingClaim]
+                        properties:
+                          tiers:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                tierLevel: { type: integer, minimum: 1 }
+                                referredCount: { type: integer }
+                                commissionPercent: { type: string, example: "5.00" }
+                                earned: { $ref: "#/components/schemas/Money" }
+                          totalEarned: { $ref: "#/components/schemas/Money" }
+                          pendingClaim:
+                            allOf: [{ $ref: "#/components/schemas/Money" }]
+                            description: Accrued but not yet moved into the spendable balance.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /v1/referral/commissions:
+    get:
+      summary: Paginated commission history
+      operationId: referralCommissions
+      parameters:
+        - in: query
+          name: limit
+          schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+        - in: query
+          name: offset
+          schema: { type: integer, minimum: 0, default: 0 }
+      responses:
+        "200":
+          description: Commission rows, newest first
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiSuccess"
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        required: [items, total, limit, offset]
+                        properties:
+                          items:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                id: { type: string, format: uuid }
+                                tierLevel: { type: integer }
+                                amount: { $ref: "#/components/schemas/Money" }
+                                credited: { type: boolean }
+                                referredId: { type: string, format: uuid }
+                                createdAt: { type: string, format: date-time }
+                          total: { type: integer }
+                          limit: { type: integer }
+                          offset: { type: integer }
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /v1/referral/claim:
+    post:
+      summary: Move accrued commission into the spendable balance
+      description: >-
+        Credits the wallet with every uncredited commission for the caller using
+        one idempotency key per batch, so a retried request replays instead of
+        paying twice. A second call with nothing accrued returns 422.
+      operationId: referralClaim
+      responses:
+        "200":
+          description: Claimed
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiSuccess"
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          claimed: { $ref: "#/components/schemas/Money" }
+                          count: { type: integer }
+        "422": { description: Nothing to claim }
+        "502": { description: Wallet rejected the credit }
+        "503": { description: Wallet service not configured }
+  /internal/referrals/attach:
+    post:
+      summary: Map a new user's referral chain
+      description: >-
+        Internal, service-token authenticated. Called by the `user.registered`
+        consumer, which is also the path used in production, so registration is
+        never blocked by this service being briefly unavailable. Business
+        rejections (unknown code, self-referral, same device, already referred)
+        return 200 with `attached: false` and a `reason` — a mistyped referral
+        code must not stop someone registering.
+      operationId: referralAttach
+      security:
+        - ServiceToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [userId, referralCode]
+              properties:
+                userId: { type: string, format: uuid }
+                referralCode: { type: string }
+                deviceId: { type: string }
+      responses:
+        "200":
+          description: Attach outcome
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiSuccess"
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          attached: { type: boolean }
+                          tiers: { type: integer }
+                          reason:
+                            type: string
+                            enum:
+                              [invalid_code, unknown_code, self_referral, same_device, already_referred, missing_input]
+        "400": { description: userId and referralCode are required }
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+components:
+  schemas:
+    Money:
+      type: string
+      pattern: "^-?\\d+(\\.\\d{1,8})?$"
+      description: Canonical NUMERIC(20,8) decimal string, never a JSON number.
+      example: "5.00000000"
+    ApiSuccess:
+      type: object
+      required: [request_id, success, data]
+      properties:
+        request_id: { type: string }
+        success: { const: true }
+        data: {}
+    ApiError:
+      type: object
+      required: [request_id, error]
+      properties:
+        request_id: { type: string }
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: { type: string }
+            message: { type: string }
+  responses:
+    Unauthorized:
+      description: Missing player context or invalid service token
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ApiError" }
+  securitySchemes:
+    PlayerBearer:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Player access token. The gateway verifies it and injects X-User-Id.
+    ServiceToken:
+      type: apiKey
+      in: header
+      name: x-service-token
+      description: Shared internal secret, presented as the x-service-token header.

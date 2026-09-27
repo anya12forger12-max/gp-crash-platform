@@ -1,0 +1,352 @@
+openapi: 3.0.3
+info:
+  title: Payment Service
+  description: >-
+    Crypto and fiat deposit / withdrawal rails. A deposit is credited only after a
+    provider webhook passes HMAC verification **and** the required confirmation
+    depth is reached; every webhook is deduped by event id, and every wallet
+    credit uses an idempotency key derived from the payment id. Withdrawals at or
+    above `WITHDRAW_REVIEW_THRESHOLD` are held as `awaiting_approval` for the risk
+    engine and are only debited once approved. See
+    docs/OPENCODE_FINANCIAL_INFRASTRUCTURE_PROMPT.md.
+  version: 0.1.0
+servers:
+  - url: http://localhost:3006
+security:
+  - PlayerBearer: []
+paths:
+  /health:
+    get:
+      summary: Liveness probe
+      operationId: paymentHealth
+      security: []
+      responses:
+        "200": { description: Service is up }
+  /ready:
+    get:
+      summary: Readiness probe
+      operationId: paymentReady
+      security: []
+      responses:
+        "200": { description: Database reachable }
+        "503": { description: Database unreachable }
+  /v1/payments/deposit/crypto:
+    post:
+      summary: Create a crypto deposit and receive a unique address
+      operationId: depositCrypto
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [coin, network]
+              properties:
+                coin: { type: string, enum: [BTC, ETH, USDT, SOL] }
+                network: { type: string, example: TRC20 }
+      responses:
+        "201":
+          description: Deposit created
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiSuccess"
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        required: [paymentId, address, qrData, requiredConfirmations]
+                        properties:
+                          paymentId: { type: string, format: uuid }
+                          address: { type: string }
+                          qrData: { type: string, description: "coin:network:address" }
+                          requiredConfirmations: { type: integer }
+                          expiresInSeconds: { type: integer }
+        "400": { description: Unsupported coin or network }
+  /v1/payments/deposit/fiat:
+    post:
+      summary: Create a fiat deposit and return the provider checkout URL
+      operationId: depositFiat
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [amount]
+              properties:
+                amount: { $ref: "#/components/schemas/Money" }
+                currency: { type: string, example: INR }
+                provider: { type: string, example: p2p }
+      responses:
+        "201":
+          description: Deposit created
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiSuccess"
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          paymentId: { type: string, format: uuid }
+                          redirectUrl: { type: string, format: uri }
+        "400": { description: amount must be positive }
+  /v1/payments/withdraw:
+    post:
+      summary: Request a withdrawal
+      description: >-
+        Large amounts are held for review. The wallet debit happens on approval,
+        not here, so a rejected withdrawal never removes the balance.
+      operationId: createWithdrawal
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [amount, destination]
+              properties:
+                method: { type: string, enum: [crypto, fiat], default: crypto }
+                amount: { $ref: "#/components/schemas/Money" }
+                currency: { type: string, example: USDT }
+                destination:
+                  type: object
+                  description: Provider-specific payout details. Never returned in a read response.
+      responses:
+        "201":
+          description: Withdrawal created
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiSuccess"
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          paymentId: { type: string, format: uuid }
+                          status:
+                            type: string
+                            enum: [approved, awaiting_approval]
+                          requiresApproval: { type: boolean }
+        "400": { description: amount must be positive, or destination missing }
+  /v1/payments/{id}:
+    get:
+      summary: Payment status
+      operationId: getPayment
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: Payment detail (destination intentionally omitted)
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiSuccess"
+                  - type: object
+                    properties:
+                      data: { $ref: "#/components/schemas/Payment" }
+        "404": { description: Payment not found, including another user's payment }
+  /v1/payments:
+    get:
+      summary: The caller's payments
+      operationId: listPayments
+      parameters:
+        - in: query
+          name: limit
+          schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+        - in: query
+          name: offset
+          schema: { type: integer, minimum: 0, default: 0 }
+      responses:
+        "200":
+          description: Payment list
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiSuccess"
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          items:
+                            type: array
+                            items: { $ref: "#/components/schemas/Payment" }
+  /v1/payments/webhook/crypto:
+    post:
+      summary: Crypto provider callback
+      description: >-
+        Public route authenticated by HMAC-SHA256 over the raw body
+        (`x-signature` header), not by JWT. Below the required confirmation depth
+        the payment stays `pending` and nothing is credited. A replayed
+        `eventId` is ignored so a provider retry cannot credit twice.
+      operationId: cryptoWebhook
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [eventId]
+              properties:
+                eventId: { type: string }
+                paymentId: { type: string, format: uuid }
+                amount: { $ref: "#/components/schemas/Money" }
+                confirmations: { type: integer }
+                network: { type: string }
+                txHash: { type: string }
+      responses:
+        "200":
+          description: Processing outcome
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiSuccess"
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          processed: { type: boolean }
+                          credited: { type: boolean }
+                          reason: { type: string }
+        "401": { description: Invalid webhook signature }
+  /v1/payments/webhook/fiat:
+    post:
+      summary: Fiat gateway callback
+      operationId: fiatWebhook
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [eventId, paymentId, status]
+              properties:
+                eventId: { type: string }
+                paymentId: { type: string, format: uuid }
+                status: { $ref: "#/components/schemas/PaymentStatus" }
+                providerRef: { type: string }
+      responses:
+        "200": { description: Processing outcome }
+        "401": { description: Invalid webhook signature }
+  /internal/payments:
+    get:
+      summary: List payments by status (called by the admin risk service)
+      operationId: internalListPayments
+      security:
+        - ServiceToken: []
+      parameters:
+        - in: query
+          name: status
+          required: true
+          schema: { $ref: "#/components/schemas/PaymentStatus" }
+        - in: query
+          name: limit
+          schema: { type: integer, default: 50 }
+      responses:
+        "200": { description: Matching payments }
+        "401": { description: Invalid service token }
+  /internal/payments/{id}/review:
+    post:
+      summary: Approve or reject a held withdrawal
+      operationId: internalReviewPayment
+      security:
+        - ServiceToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [decision]
+              properties:
+                decision: { type: string, enum: [approved, rejected] }
+                adminId: { type: string, format: uuid }
+      responses:
+        "200": { description: New status }
+        "400": { description: Bad decision, or the payment is not a withdrawal }
+        "404": { description: Payment not found }
+components:
+  parameters:
+    IdempotencyKey:
+      in: header
+      name: Idempotency-Key
+      required: false
+      schema: { type: string, maxLength: 120 }
+      description: >-
+        Replaying the same key returns the original payment instead of creating a
+        second one (OPENCODE_REST_API_MASTER_PROMPT.md section 1).
+  schemas:
+    Money:
+      type: string
+      pattern: "^-?\\d+(\\.\\d{1,8})?$"
+      description: Canonical NUMERIC(20,8) decimal string, never a JSON number.
+      example: "25.00000000"
+    PaymentStatus:
+      type: string
+      enum: [pending, confirmed, awaiting_approval, approved, rejected, failed, completed]
+    Payment:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        direction: { type: string, enum: [deposit, withdrawal] }
+        method: { type: string, enum: [crypto, fiat] }
+        currency: { type: string }
+        amount: { $ref: "#/components/schemas/Money" }
+        status: { $ref: "#/components/schemas/PaymentStatus" }
+        provider: { type: string }
+        cryptoAddress: { type: string, nullable: true }
+        txHash: { type: string, nullable: true }
+        confirmations: { type: integer }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    ApiSuccess:
+      type: object
+      required: [request_id, success, data]
+      properties:
+        request_id: { type: string }
+        success: { const: true }
+        data: {}
+    ApiError:
+      type: object
+      required: [request_id, error]
+      properties:
+        request_id: { type: string }
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: { type: string }
+            message: { type: string }
+  securitySchemes:
+    PlayerBearer:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Player access token. The gateway verifies it and injects X-User-Id.
+    ServiceToken:
+      type: apiKey
+      in: header
+      name: x-service-token
+      description: Shared internal secret.

@@ -1,0 +1,145 @@
+import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
+import cors, { type FastifyCorsOptions } from "@fastify/cors";
+import { randomUUID } from "node:crypto";
+import { ERROR_CODES, type ApiErrorResponse, type ApiSuccessResponse } from "@gp/shared-types";
+import type { HistoryEnv } from "./env.js";
+import type { HistoryRepository, BetHistoryRow } from "./repo.js";
+import { isBetStatus, periodWindow, rankWinners, summarise, type LeaderboardPeriod } from "./history.js";
+
+declare module "fastify" {
+  interface FastifyRequest {
+    history?: { userId: string };
+  }
+}
+
+function headerString(headers: Record<string, unknown>, name: string): string | null {
+  const value = headers[name];
+  return typeof value === "string" && value.length > 0 ? value : null;
+}
+
+function success<T>(data: T, requestId: string): ApiSuccessResponse<T> {
+  return { request_id: requestId, success: true, data };
+}
+
+function deny(reply: FastifyReply, status: number, code: string, message: string): FastifyReply {
+  const requestId = String(reply.getHeader("x-request-id") ?? "");
+  const body: ApiErrorResponse = { request_id: requestId, error: { code, message } };
+  return reply.code(status).send(body);
+}
+
+function publicBet(row: BetHistoryRow) {
+  return {
+    betId: row.betId,
+    roundId: row.roundId,
+    game: row.game,
+    amount: row.amount,
+    multiplier: row.multiplier,
+    payout: row.payout,
+    status: row.status,
+    serverSeedHash: row.serverSeedHash,
+    clientSeed: row.clientSeed,
+    nonce: row.nonce,
+    placedAt: row.placedAt,
+    settledAt: row.settledAt,
+  };
+}
+
+export interface HistoryAppDeps {
+  env: HistoryEnv;
+  repo: HistoryRepository;
+}
+
+export async function buildHistoryService(deps: HistoryAppDeps): Promise<FastifyInstance> {
+  const { env, repo } = deps;
+  const app = Fastify({ logger: { level: env.LOG_LEVEL }, genReqId: () => randomUUID() });
+
+  await app.register(cors, { origin: true, credentials: true } satisfies FastifyCorsOptions);
+
+  app.addHook("onRequest", async (req, reply) => {
+    const requestId = req.headers["x-request-id"] ?? randomUUID();
+    req.headers["x-request-id"] = requestId;
+    reply.header("x-request-id", requestId);
+  });
+
+  const reqId = (req: FastifyRequest): string => String(req.headers["x-request-id"] ?? "");
+
+  const requireUser = async (req: FastifyRequest, reply: FastifyReply): Promise<void> => {
+    const userId = headerString(req.headers, "x-user-id");
+    if (!userId) {
+      void deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "missing user context");
+      return;
+    }
+    req.history = { userId };
+  };
+
+  app.get("/health", async () => ({ status: "ok", service: "history" }));
+  app.get("/ready", async (_req, reply) => {
+    try {
+      await repo.recentForUser("00000000-0000-0000-0000-000000000000", 1);
+      return reply.code(200).send({ status: "ready" });
+    } catch {
+      return deny(reply, 503, ERROR_CODES.SERVICE_UNAVAILABLE, "database unavailable");
+    }
+  });
+
+  // ---- GET /v1/history/bets ----
+  app.get("/v1/history/bets", { preHandler: requireUser }, async (req, reply) => {
+    const q = req.query as { game?: string; status?: string; from?: string; to?: string; limit?: string; offset?: string };
+    if (q.status && !isBetStatus(q.status)) {
+      return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "status must be cashed_out, lost or cancelled");
+    }
+    const limit = Math.min(100, Math.max(1, Number(q.limit ?? 20) || 20));
+    const offset = Math.max(0, Number(q.offset ?? 0) || 0);
+    const filter = {
+      userId: req.history!.userId,
+      game: q.game,
+      status: q.status as never,
+      from: q.from,
+      to: q.to,
+    };
+    const [rows, total] = await Promise.all([
+      repo.listBets({ ...filter, limit, offset }),
+      repo.countBets(filter),
+    ]);
+    return reply.code(200).send(
+      success({ items: rows.map(publicBet), total, limit, offset, summary: summarise(rows) }, reqId(req)),
+    );
+  });
+
+  // ---- GET /v1/history/bets/:id ----
+  app.get<{ Params: { id: string } }>("/v1/history/bets/:id", { preHandler: requireUser }, async (req, reply) => {
+    const row = await repo.findBet(req.params.id);
+    // 404 for another user's bet rather than 403: do not confirm it exists
+    if (!row || row.userId !== req.history!.userId) {
+      return deny(reply, 404, ERROR_CODES.NOT_FOUND, "bet not found");
+    }
+    return reply.code(200).send(
+      success({ ...publicBet(row), verifyPath: `/fairness/verify/${row.roundId}` }, reqId(req)),
+    );
+  });
+
+  // ---- GET /v1/leaderboard ----
+  app.get("/v1/leaderboard", async (req, reply) => {
+    const q = req.query as { period?: string };
+    const period: LeaderboardPeriod = q.period === "weekly" ? "weekly" : "daily";
+    const { from, to } = periodWindow(period, new Date());
+    const rows = await repo.leaderboard(from, to, 50);
+    return reply.code(200).send(
+      success({ period, from: from.toISOString(), to: to.toISOString(), entries: rankWinners(rows, { limit: 50, mask: env.LEADERBOARD_MASK }) }, reqId(req)),
+    );
+  });
+
+  // ---- internal, for the admin user-detail screen ----
+  app.get<{ Params: { id: string } }>("/internal/users/:id/bets", async (req, reply) => {
+    const token = headerString(req.headers, "x-service-token");
+    if (token !== env.SERVICE_TOKEN) {
+      return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "invalid service token");
+    }
+    const q = req.query as { limit?: string };
+    const limit = Math.min(200, Math.max(1, Number(q.limit ?? 20) || 20));
+    const rows = await repo.recentForUser(req.params.id, limit);
+    return reply.code(200).send(success({ items: rows.map(publicBet) }, reqId(req)));
+  });
+
+  return app;
+}

@@ -1,0 +1,458 @@
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import jwt from "jsonwebtoken";
+import Redis from "ioredis-mock";
+import { gatewayEnvSchema } from "../src/env.js";
+import { buildGateway } from "../src/app.js";
+
+const ADMIN_JWT_SECRET = "fedcba9876543210";
+
+const env = gatewayEnvSchema.parse({
+  NODE_ENV: "test",
+  SERVICE_TOKEN: "0123456789abcdef",
+  JWT_ACCESS_SECRET: "0123456789abcdef",
+  JWT_REFRESH_SECRET: "0123456789abcdef",
+  ADMIN_JWT_SECRET,
+  AUTH_URL: "http://auth:3001",
+  WALLET_URL: "http://wallet:3002",
+  GAME_URL: "http://game:3003",
+  REALTIME_URL: "http://realtime:3004",
+  HISTORY_URL: "http://history:3005",
+  PAYMENT_URL: "http://payment:3006",
+  VIP_URL: "http://vip:3007",
+  REFERRAL_URL: "http://referral:3008",
+  OTA_URL: "http://ota:3009",
+  ADMIN_RISK_URL: "http://admin-risk:3010",
+});
+
+const playerToken = jwt.sign(
+  { sub: "user-123", role: "player", deviceId: "dev-1" },
+  env.JWT_ACCESS_SECRET,
+  { algorithm: "HS256" },
+);
+
+/** An admin token as minted by the admin-risk service (ADMIN_JWT_SECRET + type/role/issuer). */
+const adminToken = (role = "risk", sub = "admin-1") =>
+  jwt.sign(
+    { type: "admin_access", role, fp: "fingerprint" },
+    ADMIN_JWT_SECRET,
+    { algorithm: "HS256", subject: sub, issuer: "gp-admin" },
+  );
+
+type ProxyFn = (url: string, init: RequestInit) => Promise<{ status: number; headers: Headers; body: string }>;
+
+function fakeUpstream(reply: { status?: number; headers?: Record<string, string>; body?: string }): ProxyFn {
+  return vi.fn(async (_url: string) => {
+    return {
+      status: reply.status ?? 200,
+      headers: new Headers(reply.headers ?? {}),
+      body: reply.body ?? JSON.stringify({ ok: true }),
+    };
+  }) as unknown as ProxyFn;
+}
+
+describe("api-gateway", () => {
+  beforeEach(async () => {
+    await new Redis().flushall();
+  });
+
+  it("responds on /v1/health (redis up)", async () => {
+    const app = await buildGateway({ env, redis: new Redis() });
+    const res = await app.inject({ method: "GET", url: "/v1/health" });
+    expect(res.statusCode).toBe(200);
+    const body = res.json();
+    expect(body.success).toBe(true);
+    expect(body.data.redis).toBe("up");
+    expect(res.headers["x-request-id"]).toBeDefined();
+    await app.close();
+  });
+
+  it("reports /v1/health with redis down", async () => {
+    const proxy = fakeUpstream({});
+    const app = await buildGateway({ env, redis: { ping: async () => { throw new Error("down"); } } as never, proxy });
+    const res = await app.inject({ method: "GET", url: "/v1/health" });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().data.redis).toBe("down");
+    await app.close();
+  });
+
+  it("returns 401 when the bearer token is missing", async () => {
+    const app = await buildGateway({ env, redis: new Redis() });
+    const res = await app.inject({ method: "GET", url: "/v1/auth/me" });
+    expect(res.statusCode).toBe(401);
+    expect(res.json().error.code).toBe("UNAUTHORIZED");
+    expect(res.headers["x-request-id"]).toBeDefined();
+    await app.close();
+  });
+
+  it("returns 401 on an invalid JWT", async () => {
+    const app = await buildGateway({ env, redis: new Redis() });
+    const res = await app.inject({ method: "GET", url: "/v1/auth/me", headers: { authorization: "Bearer nope.not.jwt" } });
+    expect(res.statusCode).toBe(401);
+    await app.close();
+  });
+
+  it("proxies a public route without authentication", async () => {
+    const proxy = fakeUpstream({ body: JSON.stringify({ version: "1.0.0" }) });
+    const app = await buildGateway({ env, redis: new Redis(), proxy });
+    const res = await app.inject({ method: "GET", url: "/v1/app/version" });
+    expect(res.statusCode).toBe(200);
+    expect(proxy).toHaveBeenCalledOnce();
+    const calls = (proxy as ReturnType<typeof vi.fn>).mock.calls as [string, RequestInit][];
+    expect(calls[0]?.[0]).toContain("/v1/app/version");
+    await app.close();
+  });
+
+  it("injects X-User-Id/X-Device-Id/X-Role for authenticated requests", async () => {
+    const proxy = fakeUpstream({});
+    const app = await buildGateway({ env, redis: new Redis(), proxy });
+    const res = await app.inject({
+      method: "GET",
+      url: "/v1/wallet/balance",
+      headers: { authorization: `Bearer ${playerToken}` },
+    });
+    expect(res.statusCode).toBe(200);
+    const calls = (proxy as ReturnType<typeof vi.fn>).mock.calls as [string, RequestInit][];
+    const [, init] = calls[0] ?? ["", {} as RequestInit];
+    const headers = init.headers as Record<string, string>;
+    expect(headers["x-user-id"]).toBe("user-123");
+    expect(headers["x-device-id"]).toBe("dev-1");
+    expect(headers["x-user-role"]).toBe("player");
+    await app.close();
+  });
+
+  it("rejects a player access token on /v1/admin/*", async () => {
+    const proxy = fakeUpstream({});
+    const app = await buildGateway({ env, redis: new Redis(), proxy });
+    const res = await app.inject({
+      method: "GET",
+      url: "/v1/admin/risk/summary",
+      headers: { authorization: `Bearer ${playerToken}` },
+    });
+    expect(res.statusCode).toBe(401);
+    expect(res.json().error.code).toBe("UNAUTHORIZED");
+    expect(proxy).not.toHaveBeenCalled();
+    await app.close();
+  });
+
+  it("forwards an admin token to admin-risk without player identity headers", async () => {
+    const proxy = fakeUpstream({ body: JSON.stringify({ summary: {} }) });
+    const app = await buildGateway({ env, redis: new Redis(), proxy });
+    const token = adminToken("risk");
+    const res = await app.inject({
+      method: "GET",
+      url: "/v1/admin/risk/summary",
+      headers: { authorization: `Bearer ${token}` },
+    });
+    expect(res.statusCode).toBe(200);
+    const calls = (proxy as ReturnType<typeof vi.fn>).mock.calls as [string, RequestInit][];
+    const [url, init] = calls[0] ?? ["", {} as RequestInit];
+    expect(url).toContain("http://admin-risk:3010/v1/admin/risk/summary");
+    const headers = init.headers as Record<string, string>;
+    // the admin-risk service re-verifies the token + its ip/user-agent binding
+    expect(headers["authorization"]).toBe(`Bearer ${token}`);
+    expect(headers["x-user-id"]).toBeUndefined();
+    expect(headers["x-user-role"]).toBeUndefined();
+    await app.close();
+  });
+
+  it("rejects an admin token signed with the wrong secret", async () => {
+    const proxy = fakeUpstream({});
+    const app = await buildGateway({ env, redis: new Redis(), proxy });
+    const forged = jwt.sign({ type: "admin_access", role: "superadmin" }, "wrong-secret-value", {
+      algorithm: "HS256",
+      subject: "admin-1",
+      issuer: "gp-admin",
+    });
+    const res = await app.inject({
+      method: "GET",
+      url: "/v1/admin/config",
+      headers: { authorization: `Bearer ${forged}` },
+    });
+    expect(res.statusCode).toBe(401);
+    expect(proxy).not.toHaveBeenCalled();
+    await app.close();
+  });
+
+  it("rejects a player token that claims an admin role", async () => {
+    const proxy = fakeUpstream({});
+    const app = await buildGateway({ env, redis: new Redis(), proxy });
+    const escalated = jwt.sign(
+      { sub: "user-123", type: "admin_access", role: "superadmin" },
+      env.JWT_ACCESS_SECRET,
+      { algorithm: "HS256", issuer: "gp-admin" },
+    );
+    const res = await app.inject({
+      method: "GET",
+      url: "/v1/admin/config",
+      headers: { authorization: `Bearer ${escalated}` },
+    });
+    expect(res.statusCode).toBe(401);
+    expect(proxy).not.toHaveBeenCalled();
+    await app.close();
+  });
+
+  it("rejects an admin token with an unknown role", async () => {
+    const proxy = fakeUpstream({});
+    const app = await buildGateway({ env, redis: new Redis(), proxy });
+    const res = await app.inject({
+      method: "GET",
+      url: "/v1/admin/config",
+      headers: { authorization: `Bearer ${adminToken("root")}` },
+    });
+    expect(res.statusCode).toBe(401);
+    expect(proxy).not.toHaveBeenCalled();
+    await app.close();
+  });
+
+  it("returns 401 when an admin route is called without a bearer token", async () => {
+    const proxy = fakeUpstream({});
+    const app = await buildGateway({ env, redis: new Redis(), proxy });
+    const res = await app.inject({ method: "GET", url: "/v1/admin/config" });
+    expect(res.statusCode).toBe(401);
+    expect(proxy).not.toHaveBeenCalled();
+    await app.close();
+  });
+
+  it("503s admin routes when ADMIN_JWT_SECRET is unset", async () => {
+    const proxy = fakeUpstream({});
+    const unconfigured = { ...env, ADMIN_JWT_SECRET: undefined };
+    const app = await buildGateway({ env: unconfigured, redis: new Redis(), proxy });
+    const res = await app.inject({
+      method: "GET",
+      url: "/v1/admin/config",
+      headers: { authorization: `Bearer ${adminToken("superadmin")}` },
+    });
+    expect(res.statusCode).toBe(503);
+    expect(res.json().error.code).toBe("SERVICE_UNAVAILABLE");
+    expect(proxy).not.toHaveBeenCalled();
+    await app.close();
+  });
+
+  it("lets /v1/admin/auth/login through without a bearer token", async () => {
+    const proxy = fakeUpstream({ body: JSON.stringify({ token: "t", success: true }) });
+    const app = await buildGateway({ env, redis: new Redis(), proxy });
+    const res = await app.inject({
+      method: "POST",
+      url: "/v1/admin/auth/login",
+      payload: { email: "root@gp.test", password: "pw", totp: "123456" },
+    });
+    expect(res.statusCode).toBe(200);
+    const calls = (proxy as ReturnType<typeof vi.fn>).mock.calls as [string, RequestInit][];
+    expect(calls[0]?.[0]).toContain("http://admin-risk:3010/v1/admin/auth/login");
+    await app.close();
+  });
+
+  describe("public path rate limiting", () => {
+    const attempt = (url: string, ip?: string) => ({
+      method: "POST" as const,
+      url,
+      payload: {},
+      ...(ip ? { headers: { "x-forwarded-for": ip } } : {}),
+    });
+
+    it("rate limits /v1/auth/login per IP", async () => {
+      const proxy = fakeUpstream({ body: JSON.stringify({ success: true }) });
+      const app = await buildGateway({
+        env: { ...env, PUBLIC_RATE_LIMIT_MAX_REQUESTS: 3 },
+        redis: new Redis(),
+        proxy,
+      });
+      const first = await app.inject(attempt("/v1/auth/login", "198.51.100.1"));
+      const second = await app.inject(attempt("/v1/auth/login", "198.51.100.1"));
+      const third = await app.inject(attempt("/v1/auth/login", "198.51.100.1"));
+      const fourth = await app.inject(attempt("/v1/auth/login", "198.51.100.1"));
+      expect([first.statusCode, second.statusCode, third.statusCode]).toEqual([200, 200, 200]);
+      expect(fourth.statusCode).toBe(429);
+      expect(fourth.json().error.code).toBe("RATE_LIMITED");
+      expect(Number(fourth.headers["retry-after"])).toBeGreaterThan(0);
+      // the limiter blocks before the upstream is ever called
+      expect(proxy).toHaveBeenCalledTimes(3);
+      await app.close();
+    });
+
+    it("keeps a separate budget per client IP", async () => {
+      const proxy = fakeUpstream({ body: JSON.stringify({ success: true }) });
+      const app = await buildGateway({
+        env: { ...env, PUBLIC_RATE_LIMIT_MAX_REQUESTS: 2 },
+        redis: new Redis(),
+        proxy,
+      });
+      for (let i = 0; i < 2; i++) expect((await app.inject(attempt("/v1/auth/login", "198.51.100.1"))).statusCode).toBe(200);
+      expect((await app.inject(attempt("/v1/auth/login", "198.51.100.1"))).statusCode).toBe(429);
+      // a different client is unaffected by the first client's exhausted budget
+      expect((await app.inject(attempt("/v1/auth/login", "198.51.100.2"))).statusCode).toBe(200);
+      await app.close();
+    });
+
+    it("rate limits /v1/admin/auth/login per IP", async () => {
+      const proxy = fakeUpstream({ body: JSON.stringify({ token: "t" }) });
+      const app = await buildGateway({
+        env: { ...env, PUBLIC_RATE_LIMIT_MAX_REQUESTS: 1 },
+        redis: new Redis(),
+        proxy,
+      });
+      expect((await app.inject(attempt("/v1/admin/auth/login", "198.51.100.3"))).statusCode).toBe(200);
+      const blocked = await app.inject(attempt("/v1/admin/auth/login", "198.51.100.3"));
+      expect(blocked.statusCode).toBe(429);
+      await app.close();
+    });
+
+    it("does not rate limit payment webhooks (bursty, signature-authenticated machine traffic)", async () => {
+      const proxy = fakeUpstream({ body: JSON.stringify({ success: true }) });
+      const app = await buildGateway({
+        env: { ...env, PUBLIC_RATE_LIMIT_MAX_REQUESTS: 2 },
+        redis: new Redis(),
+        proxy,
+      });
+      for (let i = 0; i < 12; i++) {
+        const res = await app.inject({
+          method: "POST",
+          url: "/v1/payments/webhook/crypto",
+          headers: { "x-forwarded-for": "198.51.100.4" },
+          payload: { txid: `t${i}` },
+        });
+        expect(res.statusCode).toBe(200);
+      }
+      expect(proxy).toHaveBeenCalledTimes(12);
+      await app.close();
+    });
+
+    it("does not rate limit /v1/app/version (unauthenticated, NAT fan-out)", async () => {
+      const proxy = fakeUpstream({ body: JSON.stringify({ version: "1.0.0" }) });
+      const app = await buildGateway({
+        env: { ...env, PUBLIC_RATE_LIMIT_MAX_REQUESTS: 2 },
+        redis: new Redis(),
+        proxy,
+      });
+      for (let i = 0; i < 12; i++) {
+        const res = await app.inject({
+          method: "GET",
+          url: "/v1/app/version",
+          headers: { "x-forwarded-for": "198.51.100.5" },
+        });
+        expect(res.statusCode).toBe(200);
+      }
+      await app.close();
+    });
+
+    it("keeps the public budget separate from the authenticated one", async () => {
+      const proxy = fakeUpstream({ body: JSON.stringify({ success: true }) });
+      const app = await buildGateway({
+        env: { ...env, PUBLIC_RATE_LIMIT_MAX_REQUESTS: 1, RATE_LIMIT_MAX_REQUESTS: 5 },
+        redis: new Redis(),
+        proxy,
+      });
+      // exhaust the public budget from this IP
+      expect((await app.inject(attempt("/v1/auth/login", "198.51.100.6"))).statusCode).toBe(200);
+      expect((await app.inject(attempt("/v1/auth/login", "198.51.100.6"))).statusCode).toBe(429);
+      // authenticated traffic from the same IP still has its own budget
+      const authed = await app.inject({
+        method: "GET",
+        url: "/v1/wallet/balance",
+        headers: { authorization: `Bearer ${playerToken}`, "x-forwarded-for": "198.51.100.6" },
+      });
+      expect(authed.statusCode).toBe(200);
+      await app.close();
+    });
+  });
+
+  it("rate limits admin traffic per IP on its own budget", async () => {
+    const proxy = fakeUpstream({});
+    const app = await buildGateway({
+      env: { ...env, ADMIN_RATE_LIMIT_MAX_REQUESTS: 2 },
+      redis: new Redis(),
+      proxy,
+    });
+    const target = {
+      method: "GET" as const,
+      url: "/v1/admin/risk/flags",
+      headers: { authorization: `Bearer ${adminToken("risk")}` },
+    };
+    expect((await app.inject(target)).statusCode).toBe(200);
+    expect((await app.inject(target)).statusCode).toBe(200);
+    const third = await app.inject(target);
+    expect(third.statusCode).toBe(429);
+    expect(third.json().error.code).toBe("RATE_LIMITED");
+    expect(Number(third.headers["retry-after"])).toBeGreaterThan(0);
+    // the player budget is untouched by admin traffic
+    const player = await app.inject({
+      method: "GET",
+      url: "/v1/wallet/balance",
+      headers: { authorization: `Bearer ${playerToken}` },
+    });
+    expect(player.statusCode).toBe(200);
+    await app.close();
+  });
+
+  it("routes /v1/user to the auth service (profile/settings are auth-owned)", async () => {
+    const proxy = fakeUpstream({ body: JSON.stringify({ success: true, data: {} }) });
+    const app = await buildGateway({ env, redis: new Redis(), proxy });
+    const res = await app.inject({
+      method: "GET",
+      url: "/v1/user/profile",
+      headers: { authorization: `Bearer ${playerToken}` },
+    });
+    expect(res.statusCode).toBe(200);
+    const calls = (proxy as ReturnType<typeof vi.fn>).mock.calls as [string, RequestInit][];
+    expect(calls[0]?.[0]).toContain("http://auth:3001/v1/user/profile");
+    await app.close();
+  });
+
+  it("routes /v1/leaderboard to the history service", async () => {
+    const proxy = fakeUpstream({ body: JSON.stringify({ success: true, data: [] }) });
+    const app = await buildGateway({ env, redis: new Redis(), proxy });
+    const res = await app.inject({
+      method: "GET",
+      url: "/v1/leaderboard?period=daily",
+      headers: { authorization: `Bearer ${playerToken}` },
+    });
+    expect(res.statusCode).toBe(200);
+    const calls = (proxy as ReturnType<typeof vi.fn>).mock.calls as [string, RequestInit][];
+    expect(calls[0]?.[0]).toContain("http://history:3005/v1/leaderboard");
+    await app.close();
+  });
+
+  it("returns 429 with Retry-After when the rate limit is exceeded", async () => {
+    const proxy = fakeUpstream({});
+    const app = await buildGateway({
+      env: { ...env, RATE_LIMIT_MAX_REQUESTS: 2 },
+      redis: new Redis(),
+      proxy,
+    });
+    const target = { method: "GET" as const, url: "/v1/wallet/balance", headers: { authorization: `Bearer ${playerToken}` } };
+    const first = await app.inject(target);
+    const second = await app.inject(target);
+    const third = await app.inject(target);
+    expect(first.statusCode).toBe(200);
+    expect(second.statusCode).toBe(200);
+    expect(third.statusCode).toBe(429);
+    expect(third.json().error.code).toBe("RATE_LIMITED");
+    expect(third.headers["retry-after"]).toBeDefined();
+    expect(Number(third.headers["retry-after"])).toBeGreaterThan(0);
+    await app.close();
+  });
+
+  it("returns 404 for an unknown route (authenticated)", async () => {
+    const app = await buildGateway({ env, redis: new Redis() });
+    const res = await app.inject({ method: "GET", url: "/v1/nope", headers: { authorization: `Bearer ${playerToken}` } });
+    expect(res.statusCode).toBe(404);
+    await app.close();
+  });
+
+  it("returns 502 when the upstream is unreachable, only when it has a route", async () => {
+    const proxy = vi.fn(async () => { throw new Error("ECONNREFUSED"); });
+    const app = await buildGateway({ env, redis: new Redis(), proxy });
+    const res = await app.inject({ method: "GET", url: "/v1/auth/me", headers: { authorization: `Bearer ${playerToken}` } });
+    expect(res.statusCode).toBe(502);
+    await app.close();
+  });
+
+  it("mirrors the upstream status code and body", async () => {
+    const proxy = fakeUpstream({ status: 422, body: JSON.stringify({ error: { code: "VALIDATION_ERROR", message: "bad" } }) });
+    const app = await buildGateway({ env, redis: new Redis(), proxy });
+    const res = await app.inject({ method: "POST", url: "/v1/auth/login", headers: { authorization: `Bearer ${playerToken}` }, payload: {} });
+    expect(res.statusCode).toBe(422);
+    expect(res.json().error.code).toBe("VALIDATION_ERROR");
+    await app.close();
+  });
+});

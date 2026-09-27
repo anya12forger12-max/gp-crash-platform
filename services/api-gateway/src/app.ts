@@ -1,0 +1,353 @@
+import { randomUUID } from "node:crypto";
+import Fastify, { type FastifyInstance, type FastifyReply } from "fastify";
+import cors, { type FastifyCorsOptions } from "@fastify/cors";
+import jwt from "jsonwebtoken";
+import type { Redis } from "ioredis";
+import { allowedOrigin, parseOrigins, type CorsConfig } from "./cors.js";
+import { checkRateLimit } from "./ratelimit.js";
+import type { GatewayEnv } from "./env.js";
+import {
+  ADMIN_TOKEN_ISSUER,
+  ADMIN_TOKEN_TYPE,
+  ERROR_CODES,
+  isAdminRole,
+  type AdminRole,
+  type ApiErrorResponse,
+  type ApiSuccessResponse,
+} from "@gp/shared-types";
+
+declare module "fastify" {
+  interface FastifyRequest {
+    gateway?: GatewayContext;
+  }
+}
+
+const PUBLIC_PATHS = new Set<string>([
+  "/v1/auth/register",
+  "/v1/auth/login",
+  "/v1/auth/refresh",
+  "/v1/app/version",
+  "/v1/payments/webhook/crypto",
+  "/v1/payments/webhook/fiat",
+  // Admin login mints the admin JWT from email+password+TOTP (no bearer yet).
+  "/v1/admin/auth/login",
+]);
+
+/**
+ * Public paths that carry credentials and therefore get the tight per-IP
+ * budget (admin prompt §B.1: public endpoints 10 req/min per IP).
+ *
+ * Deliberately excluded:
+ * - `/v1/payments/webhook/*` — machine-to-machine provider callbacks that are
+ *   bursty by design and authenticated by provider signature, not by a
+ *   user credential. A login-rate limiter here would silently drop real
+ *   payment callbacks (i.e. lose deposits) during a provider burst.
+ * - `/v1/app/version` — unauthenticated, returns no secret, and is called once
+ *   per app launch. Behind carrier-grade NAT many players share one public IP,
+ *   so a 10/min cap would throttle ordinary users.
+ */
+const RATE_LIMITED_PUBLIC_PATHS = new Set<string>([
+  "/v1/auth/register",
+  "/v1/auth/login",
+  "/v1/auth/refresh",
+  "/v1/admin/auth/login",
+]);
+
+/**
+ * 02_API.md §Gateway + OPENCODE_REST_API_MASTER_PROMPT.md §2 — route prefix →
+ * upstream service. `/v1/user` (auth-owned profile/settings) and
+ * `/v1/leaderboard` (history-owned) are distinct prefixes that both used to 404
+ * because only the bare service name was mapped.
+ */
+const ROUTE_MAP: Record<string, keyof Pick<
+  GatewayEnv,
+  | "AUTH_URL" | "WALLET_URL" | "GAME_URL" | "REALTIME_URL"
+  | "HISTORY_URL" | "PAYMENT_URL" | "VIP_URL" | "REFERRAL_URL"
+  | "OTA_URL" | "ADMIN_RISK_URL"
+>> = {
+  auth: "AUTH_URL",
+  // auth also owns the player profile/settings surface
+  user: "AUTH_URL",
+  wallet: "WALLET_URL",
+  games: "GAME_URL",
+  realtime: "REALTIME_URL",
+  history: "HISTORY_URL",
+  // leaderboard is served by the history service
+  leaderboard: "HISTORY_URL",
+  payments: "PAYMENT_URL",
+  vip: "VIP_URL",
+  referral: "REFERRAL_URL",
+  app: "OTA_URL",
+  admin: "ADMIN_RISK_URL",
+};
+
+function mintRequestId(): string {
+  return randomUUID();
+}
+
+/**
+ * @fastify/cors origin matcher (9.x OriginFunction). Non-browser requests
+ * (no Origin header) get no ACAO header (fine for curl); browser Origins must
+ * be allowlisted via allowedOrigin() or they get no ACAO header either.
+ */
+function matchOrigin(cfg: CorsConfig) {
+  return (origin: string | undefined, callback: (err: Error | null, origin: string | boolean | RegExp) => void) => {
+    if (origin === undefined) return callback(null, false);
+    callback(null, allowedOrigin(origin, cfg) ?? false);
+  };
+}
+
+function isPublic(path: string): boolean {
+  return PUBLIC_PATHS.has(path);
+}
+
+function extractBearer(authorization: string | undefined): string | null {
+  if (!authorization || !authorization.startsWith("Bearer ")) return null;
+  const token = authorization.slice("Bearer ".length).trim();
+  return token.length > 0 ? token : null;
+}
+
+type VerifiedJwt =
+  | { ok: true; userId: string; deviceId: string | null; role: string }
+  | { ok: false };
+
+function verifyJwt(token: string, secret: string): VerifiedJwt {
+  try {
+    const decoded = jwt.verify(token, secret, { algorithms: ["HS256"] });
+    if (typeof decoded === "string" || typeof decoded.sub !== "string") {
+      return { ok: false };
+    }
+    const userId = decoded.sub;
+    const role = typeof decoded.role === "string" ? decoded.role : "player";
+    const deviceId = typeof decoded.deviceId === "string" ? decoded.deviceId : null;
+    return { ok: true, userId, deviceId, role };
+  } catch {
+    return { ok: false };
+  }
+}
+
+type VerifiedAdminJwt =
+  | { ok: true; adminId: string; role: AdminRole }
+  | { ok: false };
+
+/**
+ * Admin tokens are issued by the admin-risk service with `ADMIN_JWT_SECRET`
+ * (not the player `JWT_ACCESS_SECRET`) and carry a `type: "admin_access"`
+ * discriminator plus a role claim (02_API.md L28). The gateway only checks that
+ * the token is a well-formed, unexpired admin token with a known role —
+ * per-endpoint RBAC is enforced by the admin-risk service, which additionally
+ * re-checks the ip/user-agent session binding.
+ */
+function verifyAdminJwt(token: string, secret: string): VerifiedAdminJwt {
+  try {
+    const decoded = jwt.verify(token, secret, {
+      algorithms: ["HS256"],
+      issuer: ADMIN_TOKEN_ISSUER,
+    });
+    if (typeof decoded === "string" || decoded.type !== ADMIN_TOKEN_TYPE) {
+      return { ok: false };
+    }
+    if (typeof decoded.sub !== "string" || !isAdminRole(decoded.role)) {
+      return { ok: false };
+    }
+    return { ok: true, adminId: decoded.sub, role: decoded.role };
+  } catch {
+    return { ok: false };
+  }
+}
+
+function success<T>(data: T, requestId: string | undefined): ApiSuccessResponse<T> {
+  return { request_id: requestId ?? "", success: true, data };
+}
+
+function deny(
+  reply: FastifyReply,
+  status: number,
+  code: string,
+  message: string,
+  retryAfterMs?: number,
+): FastifyReply {
+  const requestId = String(reply.getHeader("x-request-id") ?? "");
+  const body: ApiErrorResponse = {
+    request_id: requestId,
+    error: {
+      code,
+      message,
+      ...(retryAfterMs !== undefined
+        ? { retryAfter: Math.ceil(retryAfterMs / 1000) }
+        : {}),
+    },
+  };
+  return reply.code(status).send(body);
+}
+
+/** Outbound fetch-based proxy (overridable in tests via opts.proxy). */
+async function defaultProxy(
+  url: string,
+  init: RequestInit,
+): Promise<{ status: number; headers: Headers; body: string }> {
+  const res = await fetch(url, init);
+  return { status: res.status, headers: res.headers, body: await res.text() };
+}
+
+export interface GatewayBuildOptions {
+  env: GatewayEnv;
+  /** Injected Redis — ioredis-mock in tests, real ioredis in prod. */
+  redis: Redis;
+  /** Override for outbound proxying (defaults to global fetch). */
+  proxy?: (url: string, init: RequestInit) => Promise<{ status: number; headers: Headers; body: string }>;
+}
+
+export interface GatewayContext {
+  userId: string;
+  deviceId: string | null;
+  role: string;
+  requestId: string;
+}
+
+export async function buildGateway(opts: GatewayBuildOptions): Promise<FastifyInstance> {
+  const { env, redis } = opts;
+  const corsOrigins = parseOrigins(env.CORS_ORIGIN, env.NODE_ENV === "production");
+  const proxy = opts.proxy ?? defaultProxy;
+  const app = Fastify({
+    logger: { level: env.LOG_LEVEL },
+    genReqId: mintRequestId,
+    // The deployment spec fronts the gateway with nginx, which sets
+    // X-Forwarded-For (09_DEPLOYMENT.md L103-105). Without this, req.ip is the
+    // proxy's address, so per-IP rate limiting would collapse into a single
+    // shared bucket for every client.
+    trustProxy: true,
+  });
+
+  await app.register(cors, { origin: matchOrigin(corsOrigins), credentials: true } satisfies FastifyCorsOptions);
+
+  app.addHook("onRequest", async (req, reply) => {
+    const requestId = req.headers["x-request-id"] ?? mintRequestId();
+    req.headers["x-request-id"] = requestId;
+    reply.header("x-request-id", requestId);
+  });
+
+  app.addHook("preHandler", async (req, reply) => {
+    const path = req.url.split("?")[0] ?? req.url;
+    if (path === "/v1/health") return;
+    if (isPublic(path)) {
+      // Public paths need no JWT, but credential-bearing ones are still rate
+      // limited per IP so password/TOTP guessing is not free (admin prompt §B.1).
+      if (!RATE_LIMITED_PUBLIC_PATHS.has(path)) return;
+      const decision = await checkRateLimit(redis, null, req.ip, env.PUBLIC_RATE_LIMIT_MAX_REQUESTS, env.PUBLIC_RATE_LIMIT_WINDOW_MS);
+      if (!decision.allowed) {
+        reply.header("retry-after", String(Math.ceil(decision.retryAfterMs / 1000)));
+        return deny(reply, 429, ERROR_CODES.RATE_LIMITED, "rate limit exceeded", decision.retryAfterMs);
+      }
+      return;
+    }
+
+    // Admin routes authenticate with the admin JWT (ADMIN_JWT_SECRET), never the
+    // player access token, and are rate-limited per client IP (admin prompt §B.1).
+    if (path.startsWith("/v1/admin/")) {
+      if (!env.ADMIN_JWT_SECRET) {
+        return deny(reply, 503, ERROR_CODES.SERVICE_UNAVAILABLE, "admin api not configured (ADMIN_JWT_SECRET unset)");
+      }
+      const token = extractBearer(req.headers.authorization);
+      if (!token) return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "missing bearer token");
+      const admin = verifyAdminJwt(token, env.ADMIN_JWT_SECRET);
+      if (!admin.ok) return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "invalid or expired admin token");
+
+      const decision = await checkRateLimit(redis, `admin:ip:${req.ip}`, req.ip, env.ADMIN_RATE_LIMIT_MAX_REQUESTS, env.ADMIN_RATE_LIMIT_WINDOW_MS);
+      if (!decision.allowed) {
+        reply.header("retry-after", String(Math.ceil(decision.retryAfterMs / 1000)));
+        return deny(reply, 429, ERROR_CODES.RATE_LIMITED, "rate limit exceeded", decision.retryAfterMs);
+      }
+
+      req.gateway = {
+        userId: admin.adminId,
+        deviceId: null,
+        role: admin.role,
+        requestId: String(req.headers["x-request-id"]),
+      };
+      return;
+    }
+
+    const token = extractBearer(req.headers.authorization);
+    if (!token) return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "missing bearer token");
+    const verified = verifyJwt(token, env.JWT_ACCESS_SECRET);
+    if (!verified.ok) return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "invalid or expired token");
+
+    const scopeKey = verified.userId;
+    const decision = await checkRateLimit(redis, scopeKey, req.ip, env.RATE_LIMIT_MAX_REQUESTS, env.RATE_LIMIT_WINDOW_MS);
+    if (!decision.allowed) {
+      reply.header("retry-after", String(Math.ceil(decision.retryAfterMs / 1000)));
+      return deny(reply, 429, ERROR_CODES.RATE_LIMITED, "rate limit exceeded", decision.retryAfterMs);
+    }
+
+    req.gateway = {
+      userId: verified.userId,
+      deviceId: verified.deviceId,
+      role: verified.role,
+      requestId: String(req.headers["x-request-id"]),
+    };
+  });
+
+  app.get("/v1/health", async (_req, reply) => {
+    let redisOk = true;
+    try { await redis.ping(); } catch { redisOk = false; }
+    return reply.code(200).send(success({ status: "ok", redis: redisOk ? "up" : "down" }, undefined));
+  });
+
+  app.all("/v1/*", async (req, reply) => {
+    const path = req.url.split("?")[0] ?? req.url;
+    if (path === "/v1/health") return;
+    const [, , prefix] = path.split("/");
+    if (prefix && ROUTE_MAP[prefix] && env[ROUTE_MAP[prefix]]) {
+      const upstream = env[ROUTE_MAP[prefix]];
+      const isAdminPath = prefix === "admin";
+      const target = new URL(`${upstream}${path}`);
+      const headers: Record<string, string> = {
+        "content-type": req.headers["content-type"] ?? "application/json",
+        "x-request-id": String(req.headers["x-request-id"] ?? ""),
+        "authorization": req.headers.authorization ?? "",
+      };
+      // Player identity headers are only meaningful for player-scoped upstreams;
+      // admin-risk derives its own identity from the admin JWT and must receive
+      // the bearer token untouched so its ip/user-agent binding check still holds.
+      if (req.gateway && !isAdminPath) {
+        headers["x-user-id"] = req.gateway.userId;
+        headers["x-device-id"] = req.gateway.deviceId ?? "";
+        // header name per OPENCODE_REST_API_MASTER_PROMPT.md §2 ("X-User-Role")
+        headers["x-user-role"] = req.gateway.role;
+      }
+      // Downstream services need the real client address: admin-risk binds admin
+      // sessions to it and records it in the hash-chained audit log, and the
+      // player services log it for abuse tracking. Forward the edge-set chain
+      // untouched (leftmost hop = originating client) rather than the gateway's
+      // own socket address, which would make every request look identical.
+      const inboundFwd = req.headers["x-forwarded-for"];
+      if (typeof inboundFwd === "string" && inboundFwd.length > 0) {
+        headers["x-forwarded-for"] = inboundFwd;
+      } else {
+        const peer = req.socket.remoteAddress;
+        if (peer) headers["x-forwarded-for"] = peer;
+      }
+      const userAgent = req.headers["user-agent"];
+      if (typeof userAgent === "string" && userAgent.length > 0) {
+        headers["user-agent"] = userAgent;
+      }
+      const body = req.body === undefined ? undefined : JSON.stringify(req.body);
+      try {
+        const res = await proxy(target.toString(), {
+          method: req.method,
+          headers,
+          body: ["GET", "HEAD"].includes(req.method) ? undefined : body,
+        });
+        const text = await res.body;
+        const respBody = text ? JSON.parse(text) : undefined;
+        return reply.code(res.status).headers(Object.fromEntries(res.headers)).send(respBody);
+      } catch {
+        return deny(reply, 502, ERROR_CODES.SERVICE_UNAVAILABLE, "upstream unreachable");
+      }
+    }
+    return deny(reply, 404, ERROR_CODES.NOT_FOUND, "no route for " + path);
+  });
+
+  return app;
+}

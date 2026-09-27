@@ -1,0 +1,334 @@
+import { describe, it, expect, beforeEach } from "vitest";
+import TypeRedis from "ioredis";
+import RedisMock from "ioredis-mock";
+import { walletEnvSchema, type WalletEnv } from "../src/env.js";
+import { buildWalletService, type WalletService } from "../src/app.js";
+import { FakeWalletRepository } from "./fake-repo.js";
+
+const env: WalletEnv = walletEnvSchema.parse({
+  NODE_ENV: "test",
+  SERVICE_TOKEN: "0123456789abcdef0123456789",
+  DATABASE_URL: "postgres://gp:gp_dev_password@localhost:5432/gp",
+});
+
+function makeRedis(): TypeRedis {
+  return new RedisMock() as unknown as TypeRedis;
+}
+
+describe("wallet-service", () => {
+  let repo: FakeWalletRepository;
+  let redis: TypeRedis;
+  let published: Array<{ type: string; payload: Record<string, unknown> }>;
+
+  beforeEach(async () => {
+    repo = new FakeWalletRepository();
+    redis = makeRedis();
+    await redis.flushall();
+    published = [];
+  });
+
+  const buildApp = async (): Promise<WalletService> =>
+    await buildWalletService({
+      env,
+      repo,
+      redis,
+      publish: async (type, payload) => {
+        published.push({ type, payload });
+        return { streamKey: "events:" + type, id: "1" };
+      },
+    });
+
+  const auth = { "x-user-id": "a1b2c3d4-0000-4000-8000-000000000001" };
+  const svc = { "x-service-token": env.SERVICE_TOKEN };
+
+  it("returns 401 on public routes without x-user-id", async () => {
+    const app = await buildApp();
+    const res = await app.inject({ method: "GET", url: "/v1/wallet/balance" });
+    expect(res.statusCode).toBe(401);
+    expect(res.json().error.code).toBe("UNAUTHORIZED");
+    await app.close();
+  });
+
+  it("returns 404 balance when no wallet exists yet", async () => {
+    const app = await buildApp();
+    const res = await app.inject({ method: "GET", url: "/v1/wallet/balance", headers: auth });
+    expect(res.statusCode).toBe(404);
+    expect(res.json().error.code).toBe("NOT_FOUND");
+    await app.close();
+  });
+
+  it("createWallet via user.registered handler; balance reads 0", async () => {
+    const app = await buildApp();
+    await app.handleUserRegistered({ userId: auth["x-user-id"]! });
+    const res = await app.inject({ method: "GET", url: "/v1/wallet/balance", headers: auth });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().data.balance).toBe("0");
+    expect(res.json().data.currency).toBe("INR");
+    await app.close();
+  });
+
+  it("debits then credits with idempotency; balance math is exact", async () => {
+    const app = await buildApp();
+    await app.handleUserRegistered({ userId: auth["x-user-id"]! });
+
+    // credit 100.50
+    const credit = await app.inject({
+      method: "POST",
+      url: "/internal/wallet/credit",
+      headers: svc,
+      payload: {
+        userId: auth["x-user-id"],
+        amount: "100.50",
+        type: "deposit",
+        referenceType: "payment",
+        referenceId: "pppppppp-0000-4000-8000-000000000001",
+        idempotencyKey: "dep-1-0001",
+      },
+    });
+    expect(credit.statusCode).toBe(200);
+    expect(credit.json().data.balance).toBe("100.5");
+
+    // replay credit — no double-count, same balance
+    const creditReplay = await app.inject({
+      method: "POST",
+      url: "/internal/wallet/credit",
+      headers: svc,
+      payload: {
+        userId: auth["x-user-id"],
+        amount: "100.50",
+        type: "deposit",
+        referenceType: "payment",
+        referenceId: "pppppppp-0000-4000-8000-000000000001",
+        idempotencyKey: "dep-1-0001",
+      },
+    });
+    expect(creditReplay.statusCode).toBe(200);
+    expect(creditReplay.json().data.balance).toBe("100.5");
+
+    // debit 30.25
+    const debit = await app.inject({
+      method: "POST",
+      url: "/internal/wallet/debit",
+      headers: svc,
+      payload: {
+        userId: auth["x-user-id"],
+        amount: "30.25",
+        type: "bet",
+        referenceType: "bet",
+        referenceId: "bbbbbbbb-0000-4000-8000-000000000001",
+        idempotencyKey: "bet-1-0001",
+      },
+    });
+    expect(debit.statusCode).toBe(200);
+    expect(debit.json().data.balance).toBe("70.25");
+
+    // replay debit — no double-spend
+    const debitReplay = await app.inject({
+      method: "POST",
+      url: "/internal/wallet/debit",
+      headers: svc,
+      payload: {
+        userId: auth["x-user-id"],
+        amount: "30.25",
+        type: "bet",
+        referenceType: "bet",
+        referenceId: "bbbbbbbb-0000-4000-8000-000000000001",
+        idempotencyKey: "bet-1-0001",
+      },
+    });
+    expect(debitReplay.statusCode).toBe(200);
+    expect(debitReplay.json().data.balance).toBe("70.25");
+
+    const finalBalance = await app.inject({ method: "GET", url: "/v1/wallet/balance", headers: auth });
+    expect(finalBalance.json().data.balance).toBe("70.25");
+    await app.close();
+  });
+
+  it("rejects debit with insufficient funds (422 INSUFFICIENT_FUNDS)", async () => {
+    const app = await buildApp();
+    await repo.createWallet(auth["x-user-id"]!);
+    const res = await app.inject({
+      method: "POST",
+      url: "/internal/wallet/debit",
+      headers: svc,
+      payload: {
+        userId: auth["x-user-id"],
+        amount: "5.00",
+        type: "bet",
+        referenceType: "bet",
+        referenceId: "bbbbbbbb-0000-4000-8000-000000000099",
+        idempotencyKey: "bet-99-0001",
+      },
+    });
+    expect(res.statusCode).toBe(422);
+    expect(res.json().error.code).toBe("INSUFFICIENT_FUNDS");
+    expect(await repo.findWalletByUser(auth["x-user-id"]!)).toEqual({
+      ...(await repo.findWalletByUser(auth["x-user-id"]!))!,
+    });
+    expect(repo.txs.length).toBe(0);
+    await app.close();
+  });
+
+  it("publishes wallet.updated after each movement", async () => {
+    const app = await buildApp();
+    await repo.createWallet(auth["x-user-id"]!);
+    await app.inject({
+      method: "POST",
+      url: "/internal/wallet/credit",
+      headers: svc,
+      payload: {
+        userId: auth["x-user-id"],
+        amount: "10.00",
+        type: "deposit",
+        referenceType: "payment",
+        referenceId: "pppppppp-0000-4000-8000-000000000002",
+        idempotencyKey: "dep-2-0001",
+      },
+    });
+    expect(published.some((e) => e.type === "wallet.updated" && e.payload.balance === "10")).toBe(true);
+    await app.close();
+  });
+
+  it("rejects internal routes without a valid service token", async () => {
+    const app = await buildApp();
+    const res = await app.inject({
+      method: "POST",
+      url: "/internal/wallet/credit",
+      headers: { "x-service-token": "wrong-token" },
+      payload: {
+        userId: auth["x-user-id"],
+        amount: "10.00",
+        type: "deposit",
+        referenceType: "payment",
+        referenceId: "pppppppp-0000-4000-8000-000000000003",
+        idempotencyKey: "dep-3-0001",
+      },
+    });
+    expect(res.statusCode).toBe(401);
+    await app.close();
+  });
+
+  it("rejects replaying an idempotency key across a different user (409 IDEMPOTENCY_CONFLICT)", async () => {
+    const app = await buildApp();
+    const otherUser = "f5e6d7c8-0000-4000-8000-000000000002";
+    await repo.createWallet(auth["x-user-id"]!);
+    await repo.createWallet(otherUser);
+    await app.inject({
+      method: "POST",
+      url: "/internal/wallet/credit",
+      headers: svc,
+      payload: {
+        userId: auth["x-user-id"],
+        amount: "10.00",
+        type: "deposit",
+        referenceType: "payment",
+        referenceId: "pppppppp-0000-4000-8000-000000000003",
+        idempotencyKey: "dep-xuser-0001119",
+      },
+    });
+    const res = await app.inject({
+      method: "POST",
+      url: "/internal/wallet/credit",
+      headers: svc,
+      payload: {
+        userId: otherUser,
+        amount: "10.00",
+        type: "deposit",
+        referenceType: "payment",
+        referenceId: "pppppppp-0000-4000-8000-000000000003",
+        idempotencyKey: "dep-xuser-0001119",
+      },
+    });
+    expect(res.statusCode).toBe(409);
+    expect(res.json().error.code).toBe("IDEMPOTENCY_CONFLICT");
+    await app.close();
+  });
+
+  it("lists transactions with type filter; newest first", async () => {
+    const app = await buildApp();
+    await repo.createWallet(auth["x-user-id"]!);
+    const movements: Array<{ type: string; amount: string; key: string }> = [
+      { type: "deposit", amount: "10.00", key: "dep-10-0001" },
+      { type: "bet", amount: "2.00", key: "bet-10-0001" },
+      { type: "deposit", amount: "5.00", key: "dep-11-0001" },
+      { type: "payout", amount: "8.00", key: "payout-10-0001" },
+    ];
+    for (const m of movements) {
+      const isDebit = m.type === "bet";
+      await app.inject({
+        method: "POST",
+        url: isDebit ? "/internal/wallet/debit" : "/internal/wallet/credit",
+        headers: svc,
+        payload: {
+          userId: auth["x-user-id"],
+          amount: m.amount,
+          type: m.type as "bet" | "deposit" | "payout",
+          referenceType: "bet",
+          referenceId: "bbbbbbbb-0000-4000-8000-0000000000aa",
+          idempotencyKey: m.key,
+        },
+      });
+    }
+    const all = await app.inject({ method: "GET", url: "/v1/wallet/transactions?limit=50", headers: auth });
+    expect(all.statusCode).toBe(200);
+    expect(all.json().data.items.length).toBe(4);
+    const filtered = await app.inject({ method: "GET", url: "/v1/wallet/transactions?limit=50&type=deposit", headers: auth });
+    const depItems = filtered.json().data.items as Array<{ type: string }>;
+    expect(depItems.length).toBe(2);
+    expect(depItems.every((i) => i.type === "deposit")).toBe(true);
+    await app.close();
+  });
+
+  it("listTransactions returns a nextCursor on the second page", async () => {
+    const app = await buildApp();
+    await repo.createWallet(auth["x-user-id"]!);
+    for (let i = 0; i < 5; i++) {
+      await app.inject({
+        method: "POST",
+        url: "/internal/wallet/credit",
+        headers: svc,
+        payload: {
+          userId: auth["x-user-id"],
+          amount: "1.00",
+          type: "deposit",
+          referenceType: "payment",
+          referenceId: "pppppppp-0000-4000-8000-0000000000ab",
+          idempotencyKey: `dep-page-${i}-0001`,
+        },
+      });
+    }
+    const page1 = await app.inject({ method: "GET", url: "/v1/wallet/transactions?limit=2", headers: auth });
+    const body1 = page1.json().data as { items: unknown[]; nextCursor: string | null };
+    expect(body1.items.length).toBe(2);
+    expect(body1.nextCursor).toBeTruthy();
+    const page2 = await app.inject({
+      method: "GET",
+      url: `/v1/wallet/transactions?limit=2&cursor=${encodeURIComponent(body1.nextCursor!)}`,
+      headers: auth,
+    });
+    const body2 = page2.json().data as { items: unknown[]; nextCursor: string | null };
+    expect(body2.items.length).toBe(2);
+    expect(body2.nextCursor).toBeTruthy();
+    await app.close();
+  });
+
+  it("internal /internal/wallet/:userId returns wallet and transactions", async () => {
+    const app = await buildApp();
+    await repo.createWallet(auth["x-user-id"]!);
+    const res = await app.inject({ method: "GET", url: `/internal/wallet/${auth["x-user-id"]}`, headers: svc });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().data.wallet.userId).toBe(auth["x-user-id"]);
+    const txs = await app.inject({ method: "GET", url: `/internal/wallet/${auth["x-user-id"]}/transactions?limit=10`, headers: svc });
+    expect(txs.statusCode).toBe(200);
+    expect(txs.json().data.items).toEqual([]);
+    await app.close();
+  });
+
+  it("health route is public and returns ok", async () => {
+    const app = await buildApp();
+    const res = await app.inject({ method: "GET", url: "/health" });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().status).toBe("ok");
+    await app.close();
+  });
+});

@@ -1,0 +1,18 @@
+import { it, expect } from "vitest";
+import Redis from "ioredis-mock";
+import { checkRateLimit } from "../src/ratelimit.js";
+
+it("rate limiter: 3 requests against max 2 – third blocked", async () => {
+  const redis = new Redis();
+  const r1 = await checkRateLimit(redis, "user-123", "1.1.1.1", 2, 60_000);
+  const r2 = await checkRateLimit(redis, "user-123", "1.1.1.1", 2, 60_000);
+  const r3 = await checkRateLimit(redis, "user-123", "1.1.1.1", 2, 60_000);
+  console.log("R1", r1, "R2", r2, "R3", r3);
+  expect(r1.allowed).toBe(true);
+  expect(r2.allowed).toBe(true);
+  expect(r3.allowed).toBe(false);
+  const ttl = await redis.pttl("ratelimit:user-123");
+  console.log("TTL", ttl);
+  expect(ttl).toBeGreaterThan(0);
+  expect(ttl).toBeLessThanOrEqual(60_000);
+});

@@ -1,0 +1,224 @@
+import { describe, it, expect, beforeEach } from "vitest";
+import { randomUUID } from "node:crypto";
+import TypeRedis from "ioredis";
+import RedisMock from "ioredis-mock";
+import { CrashRoundEngine, type RoundEngineConfig, ROUND_BETS_KEY, ROUND_EXPOSURE_KEY } from "../src/engine.js";
+import { FakeGameRepository } from "./fake-repo.js";
+import { FakeWalletClient } from "./fake-wallet.js";
+import { computeCrashPoint, crashToMoney, multiplierAtElapsedMs, serverSeedHash } from "@gp/shared-types";
+
+const config: RoundEngineConfig = {
+  gameCode: "crash",
+  bettingWindowMs: 5000,
+  tickIntervalMs: 100,
+  houseEdge: 0.01,
+  minBet: "1",
+  maxBet: "1000000",
+  maxPayout: "1000000",
+  gapMs: 1,
+};
+
+const USER_ID = "00000000-0000-4000-8000-000000000002";
+
+interface TestBet {
+  userId: string;
+  amount: string;
+  autoCashout: string | null;
+}
+
+class Harness {
+  repo = new FakeGameRepository();
+  redis = new RedisMock() as unknown as TypeRedis;
+  wallet = new FakeWalletClient();
+  published: Array<{ type: string; payload: Record<string, unknown> }> = [];
+
+  async reset() {
+    this.repo = new FakeGameRepository();
+    this.redis = new RedisMock() as unknown as TypeRedis;
+    await this.redis.flushall();
+    this.wallet = new FakeWalletClient();
+    this.published = [];
+  }
+
+  /**
+   * Run one round; bets are injected during the WAITING sleep into the LIVE round
+   * (the same hook the HTTP bet route uses).
+   */
+  async runOnce(opts: {
+    wallet?: FakeWalletClient;
+    bets: TestBet[];
+    seed?: { seed: string };
+  }): Promise<{ crashPoint: string; seedId: string }> {
+    let t = 0;
+    const base = Date.now();
+    if (opts.seed) await this.repo.createServerSeed(opts.seed.seed);
+    const engine = new CrashRoundEngine({
+      repo: this.repo,
+      redis: this.redis,
+      config,
+      wallet: opts.wallet ?? this.wallet,
+      publish: async (type, payload) => {
+        this.published.push({ type, payload });
+        return { streamKey: "events:" + type, id: "1" };
+      },
+      now: () => base + t,
+      sleep: async (ms) => {
+        if (ms === config.bettingWindowMs && opts.bets.length > 0) {
+          const roundId = engine.currentRound?.roundId;
+          if (roundId && engine.currentRound?.crashPoint) {
+            let exposure = "0";
+            for (const b of opts.bets) {
+              const betId = randomUUID();
+              await this.repo.insertBet({
+                id: betId,
+                userId: b.userId,
+                roundId,
+                gameId: 1,
+                amount: b.amount,
+                autoCashout: b.autoCashout,
+                clientSeed: "chg" + betId.slice(0, 6),
+                nonce: "1",
+                idempotencyKey: `bet-${betId}`,
+              });
+              await this.redis.hset(ROUND_BETS_KEY(roundId), betId, JSON.stringify({ betId, userId: b.userId, amount: b.amount, autoCashout: b.autoCashout, status: "placed" }));
+              exposure = String(Number(exposure) + Number(b.amount));
+            }
+            await this.redis.incrbyfloat(ROUND_EXPOSURE_KEY(roundId), exposure);
+          }
+        }
+        await new Promise((r) => setTimeout(r, 0));
+        t += ms;
+      },
+    });
+    const round = await engine.runOneRound();
+    return { crashPoint: round.crashPoint, seedId: String(round.serverSeedHash) };
+  }
+}
+
+describe("crash engine round lifecycle", () => {
+  let h: Harness;
+
+  beforeEach(async () => {
+    h = new Harness();
+    await h.reset();
+  });
+
+  it("runs WAITING->RUNNING->CRASHED->SETTLED and the crash point matches the committed seed pair", async () => {
+    // Crash point depends on a random per-round client seed; a crash of exactly
+    // 1.00 crashes instantly without a tick, so re-run until a live round exists.
+    let ran = false;
+    for (let i = 0; i < 60 && !ran; i += 1) {
+      await h.reset();
+      const seed = randomUUID().replace(/-/g, "") + randomUUID().replace(/-/g, "");
+      await h.runOnce({ bets: [], seed: { seed } });
+      const types = h.published.map((e) => e.type);
+      if (types.includes("round.tick")) {
+        ran = true;
+        expect(types).toContain("round.waiting");
+        expect(types).toContain("round.started");
+        expect(types).toContain("round.crashed");
+        expect(h.published.filter((e) => e.type === "bet.settled").length).toBe(0);
+
+        const rounds = h.repo.rounds;
+        expect(rounds.length).toBe(1);
+        const round = rounds[0]!;
+        const serverSeed = (await h.repo.getServerSeed(round.serverSeedId))!;
+        const expected = crashToMoney(computeCrashPoint(serverSeed.seed, round.clientSeed, Number(round.nonce), config.houseEdge));
+        expect(round.crashPoint).toBe(expected);
+        expect(round.seedHash).toBe(serverSeedHash(serverSeed.seed));
+        expect(round.status).toBe("settled");
+      }
+    }
+    expect(ran).toBe(true);
+  });
+
+  it("marks placed bets lost on crash and publishes one bet.settled per bet", async () => {
+    await h.runOnce({ bets: [{ userId: USER_ID, amount: "50", autoCashout: null }] });
+
+    const bet = h.repo.bets[0]!;
+    expect(bet.status).toBe("lost");
+    expect(bet.payout).toBe("0");
+    const settled = h.published.filter((e) => e.type === "bet.settled");
+    expect(settled.length).toBe(1);
+    expect(settled[0]!.payload).toMatchObject({ betId: bet.id, payout: "0", status: "lost", amount: "50" });
+    expect(h.repo.rounds[0]!.status).toBe("settled");
+  });
+
+  it("credits the wallet for a bet that cashes out before the crash; other placed bets go lost", async () => {
+    // Crash point is random: keep running rounds until one holds long enough for
+    // the 2.00 auto-cashout (P(crash >= 2) ~ 0.49, so a few rounds usually suffice).
+    let hit: { bet: (typeof h.repo.bets)[number]; wallet: FakeWalletClient } | null = null;
+    for (let i = 0; i < 60 && !hit; i += 1) {
+      await h.reset();
+      const w = new FakeWalletClient({ [USER_ID]: "1000" });
+      await h.runOnce({
+        wallet: w,
+        bets: [
+          { userId: USER_ID, amount: "100", autoCashout: "2.00" },
+          { userId: "99999999-0000-4000-8000-0000000000aa", amount: "25", autoCashout: null },
+        ],
+      });
+      const cashed = h.repo.bets.find((b) => b.status === "cashed_out");
+      if (cashed && h.repo.bets.every((b) => b.status === "cashed_out" || b.status === "lost")) {
+        hit = { bet: cashed, wallet: w };
+      }
+    }
+    expect(hit).not.toBeNull();
+    if (!hit) return;
+    const { bet, wallet } = hit;
+    expect(bet.cashoutMultiplier).toBe("2.00");
+    expect(bet.payout).toBe("200");
+
+    // Wallet math: started 1000, cashed bet of 100 at 2.00 -> +200 credit.
+    expect(wallet.balances.get(USER_ID)).toBe("1200");
+
+    const loser = h.repo.bets.find((b) => b.id !== bet.id)!;
+    expect(loser.status).toBe("lost");
+    expect(loser.payout).toBe("0");
+    const settled = h.published.filter((e) => e.type === "bet.settled");
+    expect(settled.length).toBe(2);
+    const items = settled.map((e) => e.payload);
+    expect(items.some((p) => p.status === "cashed_out" && p.payout === "200")).toBe(true);
+    expect(items.some((p) => p.status === "lost" && p.payout === "0")).toBe(true);
+  });
+
+  it("does not record a cashout when the wallet credit fails (bet ends lost, no ledger entry)", async () => {
+    // The wallet service is unavailable during settlement, so the auto-cashout
+    // credit always fails: the bet can never be cashed_out regardless of the
+    // random crash point; it must end lost with nothing recorded in the ledger.
+    await h.reset();
+    await h.runOnce({
+      wallet: new FakeWalletClient({ [USER_ID]: "1000" }, { failCredit: true }),
+      bets: [{ userId: USER_ID, amount: "10", autoCashout: "1.20" }],
+    });
+    const bet = h.repo.bets[0]!;
+    expect(bet.status).toBe("lost");
+    expect(bet.payout).toBe("0");
+    expect(h.repo.rounds[0]!.status).toBe("settled");
+  });
+
+  it("auto-cashout above the crash point can never pay out (bet lost, nothing credited)", async () => {
+    let found = false;
+    for (let i = 0; i < 60 && !found; i += 1) {
+      await h.reset();
+      const w = new FakeWalletClient({ [USER_ID]: "100" });
+      await h.runOnce({ wallet: w, bets: [{ userId: USER_ID, amount: "10", autoCashout: "1000" }] });
+      const bet = h.repo.bets[0]!;
+      if (bet.status === "lost") {
+        found = true;
+        expect(bet.payout).toBe("0");
+        expect(w.balances.get(USER_ID)).toBe("100");
+      }
+    }
+    expect(found).toBe(true);
+  });
+
+  it("multiplierAtElapsedMs reproduces the accepted formula at key points", () => {
+    expect(multiplierAtElapsedMs(0)).toBe("1");
+    expect(multiplierAtElapsedMs(100)).toBe("1");
+    expect(multiplierAtElapsedMs(20000)).toBe("3.32");
+    const distinct = new Set<number>();
+    for (let ms = 0; ms < 60000; ms += 500) distinct.add(Number(multiplierAtElapsedMs(ms)));
+    expect(distinct.size).toBeGreaterThan(20);
+  });
+});

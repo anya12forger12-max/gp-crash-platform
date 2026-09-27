@@ -1,0 +1,27 @@
+node_modules/
+dist/
+build/
+coverage/
+*.log
+.env
+.env.local
+*.tsbuildinfo
+.DS_Store
+apps/mobile/android/
+apps/mobile/ios/
+*.jks
+*.keystore
+keystore.properties
+bundles/*.zip
+
+# Android build outputs + signing secrets (never commit)
+key.properties
+local.properties
+dist-artifacts/
+*.apk
+*.aab
+
+# Python bytecode (the landing server)
+__pycache__/
+*.py[cod]
+.pytest_cache/

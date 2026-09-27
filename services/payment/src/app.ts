@@ -1,0 +1,398 @@
+import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
+import cors, { type FastifyCorsOptions } from "@fastify/cors";
+import { randomUUID } from "node:crypto";
+import { ERROR_CODES, type ApiErrorResponse, type ApiSuccessResponse, type InternalEventType } from "@gp/shared-types";
+import type { PaymentEnv } from "./env.js";
+import { confirmationRequirements } from "./env.js";
+import type { PaymentRepository, PaymentRow } from "./repo.js";
+import {
+  canonicalNetwork,
+  deriveDepositAddress,
+  isFullyConfirmed,
+  isPaymentStatus,
+  isPositiveAmount,
+  normaliseAmount,
+  resolveNetwork,
+  verifyWebhookSignature,
+  walletCreditKey,
+  withdrawalStatus,
+} from "./payment.js";
+
+declare module "fastify" {
+  interface FastifyRequest {
+    payment?: { userId: string };
+  }
+}
+
+function headerString(headers: Record<string, unknown>, name: string): string | null {
+  const value = headers[name];
+  return typeof value === "string" && value.length > 0 ? value : null;
+}
+
+function success<T>(data: T, requestId: string): ApiSuccessResponse<T> {
+  return { request_id: requestId, success: true, data };
+}
+
+function deny(reply: FastifyReply, status: number, code: string, message: string): FastifyReply {
+  const requestId = String(reply.getHeader("x-request-id") ?? "");
+  const body: ApiErrorResponse = { request_id: requestId, error: { code, message } };
+  return reply.code(status).send(body);
+}
+
+/** Never leak a full destination (bank/crypto address) into list responses. */
+function publicPayment(row: PaymentRow) {
+  return {
+    id: row.id,
+    direction: row.direction,
+    method: row.method,
+    currency: row.currency,
+    amount: row.amount,
+    status: row.status,
+    provider: row.provider,
+    cryptoAddress: row.cryptoAddress,
+    txHash: row.txHash,
+    confirmations: row.confirmations,
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
+  };
+}
+
+export interface PaymentAppDeps {
+  env: PaymentEnv;
+  repo: PaymentRepository;
+  /** Wallet internal client. Required before any deposit can credit. */
+  wallet?: { credit(input: { userId: string; amount: string; type: string; referenceType: string; referenceId: string; idempotencyKey: string }): Promise<boolean> } | null;
+  publish?: (type: InternalEventType, payload: Record<string, unknown>) => Promise<unknown>;
+  /** Seed for address derivation; injected so tests are deterministic. */
+  addressSeed?: string;
+}
+
+export async function buildPaymentService(deps: PaymentAppDeps): Promise<FastifyInstance> {
+  const { env, repo } = deps;
+  const required = confirmationRequirements(env.CRYPTO_CONFIRMATIONS);
+  const seed = deps.addressSeed ?? env.SERVICE_TOKEN;
+  const app = Fastify({ logger: { level: env.LOG_LEVEL }, genReqId: () => randomUUID() });
+
+  await app.register(cors, { origin: true, credentials: true } satisfies FastifyCorsOptions);
+
+  app.addHook("onRequest", async (req, reply) => {
+    const requestId = req.headers["x-request-id"] ?? randomUUID();
+    req.headers["x-request-id"] = requestId;
+    reply.header("x-request-id", requestId);
+  });
+
+  const reqId = (req: FastifyRequest): string => String(req.headers["x-request-id"] ?? "");
+
+  const requireUser = async (req: FastifyRequest, reply: FastifyReply): Promise<void> => {
+    const userId = headerString(req.headers, "x-user-id");
+    if (!userId) {
+      void deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "missing user context");
+      return;
+    }
+    req.payment = { userId };
+  };
+
+  /** Replay-safe: the same Idempotency-Key returns the original payment. */
+  const withIdempotency = async (
+    key: string | null,
+    build: () => Promise<PaymentRow>,
+  ): Promise<PaymentRow> => {
+    if (!key) return build();
+    const existing = await repo.findByIdempotencyKey(key);
+    return existing ?? build();
+  };
+
+  app.get("/health", async () => ({ status: "ok", service: "payment" }));
+  app.get("/ready", async (_req, reply) => {
+    try {
+      await repo.listByStatus("pending", 1);
+      return reply.code(200).send({ status: "ready" });
+    } catch {
+      return deny(reply, 503, ERROR_CODES.SERVICE_UNAVAILABLE, "database unavailable");
+    }
+  });
+
+  // ---- POST /v1/payments/deposit/crypto ----
+  app.post<{ Body: { coin?: string; network?: string; idempotencyKey?: string } }>(
+    "/v1/payments/deposit/crypto",
+    { preHandler: requireUser },
+    async (req, reply) => {
+      const body = req.body ?? {};
+      const resolved = resolveNetwork(String(body.coin ?? ""), String(body.network ?? ""));
+      if (!resolved) {
+        return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "unsupported coin or network");
+      }
+      const index = await repo.countAddressForUser(req.payment!.userId, resolved.coin, resolved.network);
+      const address = deriveDepositAddress(req.payment!.userId, resolved.coin, resolved.network, index, seed);
+      await repo.addAddress({ userId: req.payment!.userId, ...resolved, address, derivationIndex: index });
+
+      const payment = await withIdempotency(body.idempotencyKey ?? null, () =>
+        repo.create({
+          userId: req.payment!.userId,
+          direction: "deposit",
+          method: "crypto",
+          currency: resolved.coin,
+          amount: "0", // the real amount arrives with the confirmed tx
+          status: "pending",
+          provider: "crypto",
+          cryptoAddress: address,
+          // must be persisted, otherwise the replay lookup finds nothing and a
+          // retry mints a second payment (and a second address)
+          idempotencyKey: body.idempotencyKey ?? null,
+        }),
+      );
+      return reply.code(201).send(
+        success(
+          {
+            paymentId: payment.id,
+            address,
+            // QR payload: coin + network + address, so a wallet can pre-fill
+            qrData: `${resolved.coin}:${resolved.network}:${address}`,
+            requiredConfirmations: required[canonicalNetwork(resolved.network)] ?? 3,
+            expiresInSeconds: 3600,
+          },
+          reqId(req),
+        ),
+      );
+    },
+  );
+
+  // ---- POST /v1/payments/deposit/fiat ----
+  app.post<{ Body: { amount?: string; currency?: string; provider?: string; idempotencyKey?: string } }>(
+    "/v1/payments/deposit/fiat",
+    { preHandler: requireUser },
+    async (req, reply) => {
+      const body = req.body ?? {};
+      const amount = normaliseAmount(String(body.amount ?? "0"));
+      if (!isPositiveAmount(amount)) {
+        return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "amount must be positive");
+      }
+      const provider = String(body.provider ?? "p2p");
+      const payment = await withIdempotency(body.idempotencyKey ?? null, () =>
+        repo.create({
+          userId: req.payment!.userId,
+          direction: "deposit",
+          method: "fiat",
+          currency: String(body.currency ?? "INR").toUpperCase(),
+          amount,
+          status: "pending",
+          provider,
+          idempotencyKey: body.idempotencyKey ?? null,
+        }),
+      );
+      return reply.code(201).send(
+        success(
+          {
+            paymentId: payment.id,
+            // the provider page is opened in the in-app browser (APK prompt)
+            redirectUrl: `https://pay.${provider}.example/checkout/${payment.id}`,
+          },
+          reqId(req),
+        ),
+      );
+    },
+  );
+
+  // ---- POST /v1/payments/withdraw ----
+  app.post<{ Body: { method?: string; amount?: string; currency?: string; destination?: Record<string, unknown>; idempotencyKey?: string } }>(
+    "/v1/payments/withdraw",
+    { preHandler: requireUser },
+    async (req, reply) => {
+      const body = req.body ?? {};
+      const amount = normaliseAmount(String(body.amount ?? "0"));
+      if (!isPositiveAmount(amount)) {
+        return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "amount must be positive");
+      }
+      if (!body.destination || typeof body.destination !== "object") {
+        return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "destination is required");
+      }
+      const method = body.method === "fiat" ? "fiat" : "crypto";
+      // amount above the threshold waits for the risk engine / admin review
+      const status = withdrawalStatus(amount, env.WITHDRAW_REVIEW_THRESHOLD);
+      const payment = await withIdempotency(body.idempotencyKey ?? null, () =>
+        repo.create({
+          userId: req.payment!.userId,
+          direction: "withdrawal",
+          method,
+          currency: String(body.currency ?? "INR").toUpperCase(),
+          amount,
+          status,
+          provider: method,
+          destination: body.destination ?? null,
+          idempotencyKey: body.idempotencyKey ?? null,
+        }),
+      );
+      return reply.code(201).send(
+        success(
+          {
+            paymentId: payment.id,
+            status: payment.status,
+            // the wallet debit happens on approval, not here, so a rejected
+            // withdrawal never takes the money out of the balance
+            requiresApproval: payment.status === "awaiting_approval",
+          },
+          reqId(req),
+        ),
+      );
+    },
+  );
+
+  // ---- GET /v1/payments/:id ----
+  app.get<{ Params: { id: string } }>("/v1/payments/:id", { preHandler: requireUser }, async (req, reply) => {
+    const row = await repo.findById(req.params.id);
+    // 404 rather than 403 for someone else's payment: do not confirm it exists
+    if (!row || row.userId !== req.payment!.userId) {
+      return deny(reply, 404, ERROR_CODES.NOT_FOUND, "payment not found");
+    }
+    return reply.code(200).send(success(publicPayment(row), reqId(req)));
+  });
+
+  // ---- GET /v1/payments ----
+  app.get("/v1/payments", { preHandler: requireUser }, async (req, reply) => {
+    const query = req.query as { limit?: string; offset?: string };
+    const limit = Math.min(100, Math.max(1, Number(query.limit ?? 20) || 20));
+    const offset = Math.max(0, Number(query.offset ?? 0) || 0);
+    const rows = await repo.listByUser(req.payment!.userId, limit, offset);
+    return reply.code(200).send(success({ items: rows.map(publicPayment), limit, offset }, reqId(req)));
+  });
+
+  // ---- POST /v1/payments/webhook/crypto ----
+  // Public route (no JWT): the provider calls it. Authenticated by HMAC instead.
+  app.post("/v1/payments/webhook/crypto", async (req, reply) => {
+    const raw = JSON.stringify(req.body ?? {});
+    const signature = headerString(req.headers, "x-signature") ?? headerString(req.headers, "x-provider-signature");
+    if (!verifyWebhookSignature(raw, signature, env.CRYPTO_WEBHOOK_SECRET)) {
+      return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "invalid webhook signature");
+    }
+    const body = req.body as {
+      eventId?: string;
+      paymentId?: string;
+      address?: string;
+      txHash?: string;
+      amount?: string;
+      confirmations?: number;
+      network?: string;
+    };
+    if (!body.eventId) {
+      return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "eventId is required");
+    }
+    // providers retry; the unique event id makes a replay a no-op
+    const fresh = await repo.recordWebhook({
+      provider: "crypto",
+      eventId: body.eventId,
+      payload: body as Record<string, unknown>,
+    });
+    if (!fresh) {
+      return reply.code(200).send(success({ processed: false, reason: "duplicate_event" }, reqId(req)));
+    }
+
+    const row = body.paymentId ? await repo.findById(body.paymentId) : null;
+    if (!row) return reply.code(200).send(success({ processed: false, reason: "unknown_payment" }, reqId(req)));
+
+    const confirmations = Number(body.confirmations ?? 0);
+    const network = String(body.network ?? "").toUpperCase();
+    // store progress even below the threshold so the client can show n/N
+    const enough = isFullyConfirmed(confirmations, network, required);
+    const amount = normaliseAmount(String(body.amount ?? row.amount));
+    if (!enough) {
+      await repo.setStatus(row.id, "pending", { txHash: body.txHash, confirmations });
+      return reply.code(200).send(success({ processed: true, credited: false, confirmations }, reqId(req)));
+    }
+
+    // final state first, then credit: a crash between them leaves a confirmed
+    // payment that the reconciliation pass can finish, never a wallet credit
+    // with no record of it
+    await repo.setStatus(row.id, "confirmed", { txHash: body.txHash, confirmations });
+    if (!deps.wallet) {
+      return reply.code(200).send(success({ processed: true, credited: false, reason: "wallet_not_configured" }, reqId(req)));
+    }
+    const credited = await deps.wallet.credit({
+      userId: row.userId,
+      amount,
+      type: "deposit",
+      referenceType: "payment",
+      referenceId: row.id,
+      idempotencyKey: walletCreditKey(row.id),
+    });
+    return reply.code(200).send(success({ processed: true, credited, confirmations }, reqId(req)));
+  });
+
+  // ---- POST /v1/payments/webhook/fiat ----
+  app.post("/v1/payments/webhook/fiat", async (req, reply) => {
+    const raw = JSON.stringify(req.body ?? {});
+    const signature = headerString(req.headers, "x-signature") ?? headerString(req.headers, "x-provider-signature");
+    if (!verifyWebhookSignature(raw, signature, env.FIAT_WEBHOOK_SECRET)) {
+      return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "invalid webhook signature");
+    }
+    const body = req.body as { eventId?: string; paymentId?: string; status?: string; providerRef?: string };
+    if (!body.eventId) {
+      return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "eventId is required");
+    }
+    const fresh = await repo.recordWebhook({
+      provider: "fiat",
+      eventId: body.eventId,
+      payload: body as Record<string, unknown>,
+    });
+    if (!fresh) {
+      return reply.code(200).send(success({ processed: false, reason: "duplicate_event" }, reqId(req)));
+    }
+    const row = body.paymentId ? await repo.findById(body.paymentId) : null;
+    if (!row) return reply.code(200).send(success({ processed: false, reason: "unknown_payment" }, reqId(req)));
+    if (!isPaymentStatus(body.status)) {
+      return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "unknown status");
+    }
+    const updated = await repo.setStatus(row.id, body.status, { providerRef: body.providerRef });
+    if (body.status === "confirmed" && deps.wallet) {
+      await deps.wallet.credit({
+        userId: row.userId,
+        amount: row.amount,
+        type: "deposit",
+        referenceType: "payment",
+        referenceId: row.id,
+        idempotencyKey: walletCreditKey(row.id),
+      });
+    }
+    await deps.publish?.("payment.confirmed", { paymentId: row.id, userId: row.userId, amount: row.amount });
+    return reply.code(200).send(success({ processed: true, status: updated?.status }, reqId(req)));
+  });
+
+  // ---- internal, called by the admin risk service ----
+  app.get("/internal/payments", async (req, reply) => {
+    const token = headerString(req.headers, "x-service-token");
+    if (token !== env.SERVICE_TOKEN) {
+      return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "invalid service token");
+    }
+    const query = req.query as { status?: string; limit?: string };
+    const status = query.status;
+    if (!isPaymentStatus(status)) {
+      return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "status is required");
+    }
+    const limit = Math.min(200, Math.max(1, Number(query.limit ?? 50) || 50));
+    const rows = await repo.listByStatus(status, limit);
+    return reply.code(200).send(success({ items: rows.map(publicPayment) }, reqId(req)));
+  });
+
+  app.post<{ Params: { id: string }; Body: { decision?: string; adminId?: string } }>(
+    "/internal/payments/:id/review",
+    async (req, reply) => {
+      const token = headerString(req.headers, "x-service-token");
+      if (token !== env.SERVICE_TOKEN) {
+        return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "invalid service token");
+      }
+      const decision = req.body?.decision;
+      if (decision !== "approved" && decision !== "rejected") {
+        return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "decision must be approved or rejected");
+      }
+      const row = await repo.findById(req.params.id);
+      if (!row) return deny(reply, 404, ERROR_CODES.NOT_FOUND, "payment not found");
+      if (row.direction !== "withdrawal") {
+        return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "only withdrawals are reviewed");
+      }
+      if (req.body?.adminId) await repo.setReviewedBy(row.id, req.body.adminId);
+      const updated = await repo.setStatus(row.id, decision, { providerRef: decision });
+      return reply.code(200).send(success({ status: updated?.status }, reqId(req)));
+    },
+  );
+
+  return app;
+}

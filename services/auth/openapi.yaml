@@ -1,0 +1,488 @@
+openapi: 3.0.3
+info:
+  title: Auth Service
+  description: Users, sessions, devices, profile/settings. Internal endpoints are service-to-service only (X-Service-Token).
+  version: 0.1.0
+servers:
+  - url: /v1
+tags:
+  - name: auth
+  - name: user
+  - name: internal
+
+components:
+  securitySchemes:
+    serviceToken:
+      type: apiKey
+      in: header
+      name: X-Service-Token
+    userIdHeader:
+      type: apiKey
+      in: header
+      name: X-User-Id
+      description: Injected by the gateway after JWT validation (downstream auth).
+  schemas:
+    User:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        username: { type: string, maxLength: 20 }
+        email: { type: string, nullable: true, format: email }
+        phone: { type: string, nullable: true }
+        status: { type: string, enum: [active, suspended] }
+        role: { type: string }
+        language: { type: string }
+        theme: { type: string }
+        avatarUrl: { type: string, nullable: true }
+        vipTier: { type: string, nullable: true }
+        referralCode: { type: string, nullable: true }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    TokenPair:
+      type: object
+      properties:
+        accessToken: { type: string }
+        refreshToken: { type: string }
+    SessionInfo:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        deviceId: { type: string, nullable: true, format: uuid }
+        createdAt: { type: string, format: date-time }
+        expiresAt: { type: string, format: date-time }
+        current: { type: boolean }
+    ApiError:
+      type: object
+      properties:
+        request_id: { type: string }
+        error:
+          type: object
+          properties:
+            code: { type: string }
+            message: { type: string }
+    RegisterBody:
+      type: object
+      required: [username, password, deviceId, appVersion]
+      properties:
+        username: { type: string, minLength: 3, maxLength: 20 }
+        email: { type: string, format: email }
+        phone: { type: string, minLength: 7, maxLength: 20 }
+        password: { type: string, minLength: 8, maxLength: 128 }
+        deviceId: { type: string, minLength: 8, maxLength: 128 }
+        appVersion: { type: string, minLength: 1, maxLength: 32 }
+        referralCode: { type: string }
+    LoginBody:
+      type: object
+      required: [login, password, deviceId, appVersion]
+      properties:
+        login: { type: string }
+        password: { type: string }
+        deviceId: { type: string, minLength: 8, maxLength: 128 }
+        appVersion: { type: string, minLength: 1, maxLength: 32 }
+    RefreshBody:
+      type: object
+      required: [refreshToken]
+      properties:
+        refreshToken: { type: string }
+    ForgotPasswordBody:
+      type: object
+      required: [login]
+      properties:
+        login: { type: string }
+    ResetPasswordBody:
+      type: object
+      required: [login, otp, newPassword]
+      properties:
+        login: { type: string }
+        otp: { type: string, pattern: '^\d{6}$' }
+        newPassword: { type: string, minLength: 8, maxLength: 128 }
+    ChangePasswordBody:
+      type: object
+      required: [currentPassword, newPassword]
+      properties:
+        currentPassword: { type: string }
+        newPassword: { type: string, minLength: 8, maxLength: 128 }
+    AuthResponse:
+      type: object
+      properties:
+        request_id: { type: string }
+        success: { type: boolean, example: true }
+        data:
+          type: object
+          properties:
+            user: { $ref: '#/components/schemas/User' }
+            tokens: { $ref: '#/components/schemas/TokenPair' }
+            sessionId: { type: string, format: uuid }
+    ProfilePatch:
+      type: object
+      properties:
+        username: { type: string, minLength: 3, maxLength: 20 }
+        avatarUrl: { type: string, nullable: true }
+    SettingsPatch:
+      type: object
+      properties:
+        language: { type: string, minLength: 2, maxLength: 8 }
+        theme: { type: string, enum: [dark, light, system] }
+
+paths:
+  /health:
+    get:
+      tags: [auth]
+      summary: Liveness probe
+      responses:
+        '200':
+          description: Ok
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, enum: [ok] }
+                  service: { type: string }
+
+  /auth/register:
+    post:
+      tags: [auth]
+      summary: Create an account and start a session
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RegisterBody' }
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AuthResponse' }
+        '400': { description: VALIDATION_ERROR }
+        '409': { description: DUPLICATE — username/email/phone taken }
+        '429': { description: RATE_LIMITED }
+
+  /auth/login:
+    post:
+      tags: [auth]
+      summary: Log in and receive an access + refresh pair
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LoginBody' }
+      responses:
+        '200':
+          description: Ok
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AuthResponse' }
+        '400': { description: VALIDATION_ERROR }
+        '401': { description: INVALID_CREDENTIALS }
+        '403': { description: ACCOUNT_SUSPENDED }
+        '429': { description: RATE_LIMITED }
+
+  /auth/refresh:
+    post:
+      tags: [auth]
+      summary: Rotate a refresh token (old token is invalidated)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RefreshBody' }
+      responses:
+        '200':
+          description: New token pair
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  request_id: { type: string }
+                  success: { type: boolean }
+                  data:
+                    type: object
+                    properties:
+                      user: { $ref: '#/components/schemas/User' }
+                      tokens: { $ref: '#/components/schemas/TokenPair' }
+                      sessionId: { type: string, format: uuid }
+        '400': { description: VALIDATION_ERROR }
+        '401': { description: UNAUTHORIZED — invalid/revoked/expired refresh token }
+
+  /auth/logout:
+    post:
+      tags: [auth]
+      summary: Revoke the current session (X-Session-Id) or all sessions when absent
+      security:
+        - userIdHeader: []
+      responses:
+        '200':
+          description: Ok
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  request_id: { type: string }
+                  success: { type: boolean }
+                  data: { type: object }
+        '401': { description: UNAUTHORIZED }
+
+  /auth/logout-all:
+    post:
+      tags: [auth]
+      summary: Revoke all sessions of the current user
+      security:
+        - userIdHeader: []
+      responses:
+        '200': { description: Ok }
+        '401': { description: UNAUTHORIZED }
+
+  /auth/me:
+    get:
+      tags: [auth]
+      summary: Current user
+      security:
+        - userIdHeader: []
+      responses:
+        '200':
+          description: Ok
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  request_id: { type: string }
+                  success: { type: boolean }
+                  data:
+                    type: object
+                    properties:
+                      user: { $ref: '#/components/schemas/User' }
+        '401': { description: UNAUTHORIZED }
+
+  /auth/sessions:
+    get:
+      tags: [auth]
+      summary: List the current user's active sessions
+      security:
+        - userIdHeader: []
+      responses:
+        '200':
+          description: Ok
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  request_id: { type: string }
+                  success: { type: boolean }
+                  data:
+                    type: object
+                    properties:
+                      sessions:
+                        type: array
+                        items: { $ref: '#/components/schemas/SessionInfo' }
+        '401': { description: UNAUTHORIZED }
+
+  /auth/password/forgot:
+    post:
+      tags: [auth]
+      summary: Send a 6-digit OTP (always 200; rate-limited per login)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ForgotPasswordBody' }
+      responses:
+        '200': { description: Always Ok (do not reveal whether the account exists) }
+        '400': { description: VALIDATION_ERROR }
+        '429': { description: RATE_LIMITED }
+
+  /auth/password/reset:
+    post:
+      tags: [auth]
+      summary: Reset the password with the OTP and revoke all sessions
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ResetPasswordBody' }
+      responses:
+        '200': { description: Ok }
+        '400': { description: VALIDATION_ERROR }
+        '422': { description: INVALID_OTP / OTP_EXPIRED / OTP_TOO_MANY_ATTEMPTS }
+
+  /auth/password/change:
+    post:
+      tags: [auth]
+      summary: Change the password for an authenticated user
+      security:
+        - userIdHeader: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ChangePasswordBody' }
+      responses:
+        '200': { description: Ok }
+        '400': { description: VALIDATION_ERROR }
+        '401': { description: UNAUTHORIZED }
+        '422': { description: INVALID_CREDENTIALS — current password mismatch }
+
+  /user/profile:
+    get:
+      tags: [user]
+      summary: Current profile
+      security:
+        - userIdHeader: []
+      responses:
+        '200':
+          description: Ok
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  request_id: { type: string }
+                  success: { type: boolean }
+                  data:
+                    type: object
+                    properties:
+                      profile: { $ref: '#/components/schemas/User' }
+        '401': { description: UNAUTHORIZED }
+
+    patch:
+      tags: [user]
+      summary: Update username / avatar
+      security:
+        - userIdHeader: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ProfilePatch' }
+      responses:
+        '200':
+          description: Ok
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  request_id: { type: string }
+                  success: { type: boolean }
+                  data:
+                    type: object
+                    properties:
+                      profile: { $ref: '#/components/schemas/User' }
+        '400': { description: VALIDATION_ERROR }
+        '401': { description: UNAUTHORIZED }
+        '409': { description: DUPLICATE }
+
+  /user/settings:
+    patch:
+      tags: [user]
+      summary: Update language / theme
+      security:
+        - userIdHeader: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SettingsPatch' }
+      responses:
+        '200':
+          description: Ok
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  request_id: { type: string }
+                  success: { type: boolean }
+                  data:
+                    type: object
+                    properties:
+                      user: { $ref: '#/components/schemas/User' }
+        '400': { description: VALIDATION_ERROR }
+        '401': { description: UNAUTHORIZED }
+
+  /internal/users/{id}:
+    get:
+      tags: [internal]
+      summary: Fetch a user by id (service-to-service)
+      security:
+        - serviceToken: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Ok
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  request_id: { type: string }
+                  success: { type: boolean }
+                  data:
+                    type: object
+                    properties:
+                      user: { $ref: '#/components/schemas/User' }
+        '401': { description: UNAUTHORIZED — missing/invalid service token }
+        '404': { description: NOT_FOUND }
+
+  /internal/users/{id}/status:
+    patch:
+      tags: [internal]
+      summary: Set account status (suspend/activate); suspending revokes all sessions
+      security:
+        - serviceToken: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status: { type: string, enum: [active, suspended] }
+      responses:
+        '200': { description: Ok }
+        '400': { description: VALIDATION_ERROR }
+        '401': { description: UNAUTHORIZED }
+
+  /internal/devices/{deviceId}/users:
+    get:
+      tags: [internal]
+      summary: List user ids that used a device (anti-fraud)
+      security:
+        - serviceToken: []
+      parameters:
+        - in: path
+          name: deviceId
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Ok
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  request_id: { type: string }
+                  success: { type: boolean }
+                  data:
+                    type: object
+                    properties:
+                      userIds:
+                        type: array
+                        items: { type: string, format: uuid }
+        '401': { description: UNAUTHORIZED }

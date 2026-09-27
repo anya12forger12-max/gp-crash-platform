@@ -1,0 +1,43 @@
+import { z } from "zod";
+import { canonicalNetwork } from "./payment.js";
+
+/**
+ * Payment service env.
+ *
+ * Deposit crediting is deliberately *not* automatic: a deposit only credits the
+ * wallet once a provider webhook has been signature-verified AND the required
+ * number of confirmations has been reached (financial prompt §A).
+ */
+export const paymentEnvSchema = z.object({
+  NODE_ENV: z.enum(["development", "test", "production", "staging"]).default("development"),
+  PORT: z.coerce.number().int().positive().default(3006),
+  DATABASE_URL: z.string().min(1).url(),
+  REDIS_URL: z.string().min(1).url(),
+  SERVICE_TOKEN: z.string().min(16),
+  /** Block confirmations per network (financial prompt §A). */
+  CRYPTO_CONFIRMATIONS: z.string().default("BTC:3,ETH:12,TRX:20,SOL:31"),
+  /** Withdrawals at or above this go to `awaiting_approval` for the risk engine. */
+  WITHDRAW_REVIEW_THRESHOLD: z.string().default("1000"),
+  /** HMAC secret shared with the crypto provider's webhook sender. */
+  CRYPTO_WEBHOOK_SECRET: z.string().min(16).optional(),
+  FIAT_WEBHOOK_SECRET: z.string().min(16).optional(),
+  WALLET_URL: z.string().url().optional(),
+  LOG_LEVEL: z.enum(["fatal", "error", "warn", "info", "debug", "trace", "silent"]).default("info"),
+});
+
+export type PaymentEnv = z.output<typeof paymentEnvSchema>;
+
+/**
+ * Required confirmations per network, defaults per
+ * OPENCODE_FINANCIAL_INFRASTRUCTURE_PROMPT.md section A. Keys are canonicalised
+ * (TRX -> TRC20) so a config value and a network name always meet on the same key.
+ */
+export function confirmationRequirements(raw: string): Record<string, number> {
+  const out: Record<string, number> = { BTC: 3, ETH: 12, TRC20: 20, SOL: 31 };
+  for (const part of raw.split(",")) {
+    const [coin, depth] = part.split(":").map((s) => s.trim());
+    if (!coin || !depth || !/^\d+$/.test(depth)) continue;
+    out[canonicalNetwork(coin)] = Number(depth);
+  }
+  return out;
+}

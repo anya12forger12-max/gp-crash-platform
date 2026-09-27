@@ -1,0 +1,171 @@
+import { useState } from "react";
+import { useNavigate } from "react-router-dom";
+import { useSelector } from "react-redux";
+import { Button, Card, Money, Chip, EmptyState, SectionTitle, Badge, MovementAmount } from "@gp/ui";
+import { Bitcoin, Banknote, ArrowDownToLine, ArrowUpFromLine } from "lucide-react";
+import type { RootState } from "../../app/store.js";
+import type { WalletTransaction } from "../../api/client.js";
+
+type Tab = "deposit" | "withdraw" | "transactions";
+
+const FILTERS = [
+  { id: "all", label: "All", icon: "🧾" },
+  { id: "deposit", label: "Deposits", icon: "⬇️" },
+  { id: "withdraw", label: "Withdrawals", icon: "⬆️" },
+  { id: "bet", label: "Bets", icon: "🎲" },
+  { id: "payout", label: "Payouts", icon: "💰" },
+] as const;
+
+export function WalletScreen() {
+  const { balance, currency } = useSelector((s: RootState) => s.session);
+  const navigate = useNavigate();
+  const [tab, setTab] = useState<Tab>("deposit");
+  const [method, setMethod] = useState<"crypto" | "fiat">("crypto");
+  const [rows] = useState<WalletTransaction[]>([]);
+
+  return (
+    <div className="flex flex-col gap-4 p-3">
+      <Card
+        className="p-4"
+        style={{ background: "linear-gradient(135deg, color-mix(in srgb, var(--success) 18%, var(--surface)), var(--surface))" }}
+      >
+        <p className="text-[var(--text-xs)] font-semibold uppercase tracking-widest text-[var(--text-muted)]">
+          Available
+        </p>
+        <Money value={balance} currency={currency} size="xl" sign="none" />
+        <div className="mt-1 text-[var(--text-xs)] text-[var(--text-muted)]">
+          Held in escrow: <Money value="0" size="sm" sign="none" />
+        </div>
+      </Card>
+
+      <div className="flex gap-2">
+        {(["deposit", "withdraw", "transactions"] as const).map((t) => (
+          <Chip key={t} active={tab === t} onClick={() => setTab(t)} className="flex-1 capitalize">
+            {t}
+          </Chip>
+        ))}
+      </div>
+
+      {tab === "deposit" ? (
+        <Card className="flex flex-col gap-3 p-3">
+          <div className="grid grid-cols-2 gap-2">
+            <MethodTile
+              active={method === "crypto"}
+              onClick={() => setMethod("crypto")}
+              icon={<Bitcoin size={20} />}
+              title="Crypto"
+              hint="USDT, BTC, SOL"
+              gradient="linear-gradient(135deg, var(--warning), var(--primary))"
+            />
+            <MethodTile
+              active={method === "fiat"}
+              onClick={() => setMethod("fiat")}
+              icon={<Banknote size={20} />}
+              title="Fiat"
+              hint="UPI, Bank"
+              gradient="linear-gradient(135deg, var(--success), var(--info))"
+            />
+          </div>
+          <Button fullWidth size="lg" onClick={() => navigate(method === "crypto" ? "/wallet/deposit/crypto" : "/wallet/deposit/fiat")}>
+            Continue
+          </Button>
+        </Card>
+      ) : null}
+
+      {tab === "withdraw" ? (
+        <Card className="flex flex-col gap-3 p-3">
+          <EmptyState
+            icon="🏦"
+            title="Withdraw your winnings"
+            message="Withdrawals are reviewed by our risk engine. Larger amounts may need a manual approval."
+            action={
+              <Button onClick={() => navigate("/wallet/withdraw")}>
+                <ArrowUpFromLine size={16} /> Start a withdrawal
+              </Button>
+            }
+          />
+        </Card>
+      ) : null}
+
+      {tab === "transactions" ? (
+        <section>
+          <SectionTitle>History</SectionTitle>
+          <div className="no-scrollbar mb-3 flex gap-2 overflow-x-auto">
+            {FILTERS.map((f) => (
+              <Chip key={f.id} onClick={() => undefined}>
+                {f.icon} {f.label}
+              </Chip>
+            ))}
+          </div>
+          <Card>
+            {rows.length === 0 ? (
+              <EmptyState icon="🧾" title="No transactions yet" message="Your deposits, bets and payouts will appear here." />
+            ) : (
+              rows.map((r) => (
+                <div key={r.id} className="flex items-center gap-3 border-b border-[var(--border)] p-3 last:border-0">
+                  <span aria-hidden className="text-xl">
+                    {r.type.includes("bet") ? "🎲" : r.type.includes("payout") ? "💰" : "⬇️"}
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-[var(--text-sm)] font-semibold capitalize">{r.type.replace(/_/g, " ")}</p>
+                    <p className="text-[var(--text-xs)] text-[var(--text-muted)]">{new Date(r.createdAt).toLocaleString()}</p>
+                  </div>
+                  <div className="text-right">
+                    <MovementAmount type={r.type} amount={r.amount} size="sm" />
+                    <p className="text-[var(--text-xs)] text-[var(--text-muted)]">
+                      bal <Money value={r.balanceAfter} size="sm" sign="none" />
+                    </p>
+                  </div>
+                </div>
+              ))
+            )}
+          </Card>
+        </section>
+      ) : null}
+
+      <p className="flex items-center justify-center gap-2 pb-2 text-center text-[var(--text-xs)] text-[var(--text-muted)]">
+        <ArrowDownToLine size={12} />
+        Deposits are credited only after network confirmation.
+        <Badge tone="info">provably fair</Badge>
+      </p>
+    </div>
+  );
+}
+
+function MethodTile({
+  active,
+  onClick,
+  icon,
+  title,
+  hint,
+  gradient,
+}: {
+  active: boolean;
+  onClick: () => void;
+  icon: React.ReactNode;
+  title: string;
+  hint: string;
+  gradient: string;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-pressed={active}
+      className="relative overflow-hidden rounded-[var(--radius-card)] border p-3 text-left transition-transform active:scale-[0.98]"
+      style={{
+        borderColor: active ? "var(--primary)" : "var(--border)",
+        background: active ? gradient : "var(--surface-2)",
+        color: active ? "#fff" : "var(--text)",
+      }}
+    >
+      <div className="flex items-center gap-2">
+        {icon}
+        <div>
+          <p className="text-[var(--text-sm)] font-bold">{title}</p>
+          <p className="text-[var(--text-xs)] opacity-80">{hint}</p>
+        </div>
+      </div>
+    </button>
+  );
+}

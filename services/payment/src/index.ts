@@ -1,0 +1,68 @@
+import { Redis } from "ioredis";
+import pg from "pg";
+import { loadEnv } from "@gp/config";
+import { EventBus } from "@gp/event-bus";
+import { paymentEnvSchema } from "./env.js";
+import { PgPaymentRepository } from "./repo.js";
+import { buildPaymentService } from "./app.js";
+
+const env = loadEnv(paymentEnvSchema);
+const { PORT, DATABASE_URL } = env;
+
+const pool = new pg.Pool({ connectionString: DATABASE_URL, max: 10 });
+const redis = new Redis(env.REDIS_URL, { maxRetriesPerRequest: 3 });
+const bus = new EventBus(env.REDIS_URL);
+const repo = new PgPaymentRepository(pool);
+
+const wallet = env.WALLET_URL
+  ? {
+      credit: async (input: {
+        userId: string;
+        amount: string;
+        type: string;
+        referenceType: string;
+        referenceId: string;
+        idempotencyKey: string;
+      }): Promise<boolean> => {
+        try {
+          const res = await fetch(`${env.WALLET_URL}/internal/wallet/credit`, {
+            method: "POST",
+            headers: { "content-type": "application/json", "x-service-token": env.SERVICE_TOKEN },
+            body: JSON.stringify(input),
+          });
+          return res.ok;
+        } catch {
+          return false;
+        }
+      },
+    }
+  : null;
+
+const app = await buildPaymentService({
+  env,
+  repo,
+  wallet,
+  publish: (type, payload) => bus.publish(type, payload),
+});
+
+const stop = async (): Promise<void> => {
+  await app.close();
+  await pool.end();
+  redis.disconnect();
+  await bus.close();
+};
+
+process.on("SIGTERM", () => void stop().then(() => process.exit(0)));
+process.on("SIGINT", () => void stop().then(() => process.exit(0)));
+
+try {
+  await app.listen({ port: PORT, host: "0.0.0.0" });
+} catch (err) {
+  app.log.error({ err }, "payment service failed to start");
+  redis.disconnect();
+  process.exit(1);
+}
+
+export type { PaymentEnv } from "./env.js";
+export { paymentEnvSchema } from "./env.js";
+export { buildPaymentService, type PaymentAppDeps } from "./app.js";

@@ -1,0 +1,54 @@
+// 03_DATABASE.md — History schema: bet ledger + leaderboard source.
+// Run with `--schema history` (see package.json migrate script).
+const up = (pgm) => {
+  // The history service is the read model for bets: written from bet.settled and
+  // queried by the player's history screens and the leaderboard. bet_id is the
+  // PK, so a redelivered settlement cannot double-insert.
+  pgm.createTable(
+    "bet_history",
+    {
+      bet_id: { type: "uuid", primaryKey: true },
+      user_id: { type: "uuid", notNull: true },
+      username: { type: "varchar(32)" },
+      round_id: { type: "uuid", notNull: true },
+      game: { type: "varchar(32)", notNull: true },
+      amount: { type: "numeric(20,8)", notNull: true },
+      multiplier: { type: "numeric(10,2)" },
+      payout: { type: "numeric(20,8)", notNull: true, default: 0 },
+      status: { type: "varchar(16)", notNull: true }, // cashed_out | lost | cancelled
+      server_seed_hash: { type: "varchar(64)" },
+      client_seed: { type: "varchar(64)" },
+      nonce: { type: "bigint" },
+      placed_at: { type: "timestamptz", notNull: true, default: pgm.func("now()") },
+      settled_at: { type: "timestamptz" },
+    },
+    { ifNotExists: true },
+  );
+  pgm.createIndex("bet_history_user_idx", "bet_history", ["user_id", "placed_at"]);
+  pgm.createIndex("bet_history_round_idx", "bet_history", ["round_id"]);
+  // leaderboard aggregates by settled_at for the daily/weekly windows
+  pgm.createIndex("bet_history_settled_idx", "bet_history", ["settled_at"]);
+
+  // daily rollup so the leaderboard does not scan the whole ledger each request
+  pgm.createTable(
+    "leaderboard_daily",
+    {
+      day: { type: "date", notNull: true },
+      user_id: { type: "uuid", notNull: true },
+      username: { type: "varchar(32)" },
+      total_payout: { type: "numeric(20,8)", notNull: true, default: 0 },
+      total_wagered: { type: "numeric(20,8)", notNull: true, default: 0 },
+      best_multiplier: { type: "numeric(10,2)", notNull: true, default: 0 },
+      bets: { type: "integer", notNull: true, default: 0 },
+    },
+    { ifExists: false, primaryKey: ["day", "user_id"] },
+  );
+  pgm.createIndex("leaderboard_daily_rank_idx", "leaderboard_daily", ["day", "total_payout"]);
+};
+
+const down = (pgm) => {
+  pgm.dropTable("leaderboard_daily", { ifExists: true });
+  pgm.dropTable("bet_history", { ifExists: true });
+};
+
+module.exports = { up, down };

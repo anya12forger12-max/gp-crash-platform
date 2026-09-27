@@ -1,0 +1,473 @@
+import Fastify, { type FastifyInstance, type FastifyReply } from "fastify";
+import type { Redis } from "ioredis";
+import {
+  changePasswordBodySchema,
+  forgotPasswordBodySchema,
+  ERROR_CODES,
+  loginBodySchema,
+  refreshBodySchema,
+  registerBodySchema,
+  resetPasswordBodySchema,
+  type UserPublic,
+  type TokenPair,
+  type AuthSessionInfo,
+} from "@gp/shared-types";
+import type { InternalEventType } from "@gp/shared-types";
+import { EventBus } from "@gp/event-bus";
+import type { AuthEnv } from "./env.js";
+import type { AuthRepository, AuthUserRow, AuthSessionRow } from "./repo.js";
+import { newUuid, hashPassword, verifyPassword, generateOtp, hashOtp } from "./crypto.js";
+import {
+  hashRefreshToken,
+  mintRefreshTokenPair,
+  verifyRefreshToken,
+} from "./tokens.js";
+
+const RESET_OTP_MAX_ATTEMPTS = 5;
+const RESET_OTP_TTL_MS = 10 * 60 * 1000;
+
+export type PublishEvent = (type: InternalEventType, payload: Record<string, unknown>) => Promise<unknown>;
+export type OtpSender = (userId: string, code: string) => Promise<void>;
+
+export interface AuthBuildOptions {
+  env: AuthEnv;
+  repo: AuthRepository;
+  redis: Redis;
+  /** Event publisher. Defaults to a real EventBus over env.REDIS_URL. */
+  publish?: PublishEvent;
+  /** OTP delivery adapter (console/mock for local per 05_SERVICE_LOGIC.md). */
+  sendOtp?: OtpSender;
+}
+
+function toUserPublic(row: AuthUserRow): UserPublic {
+  return {
+    id: row.id,
+    username: row.username,
+    email: row.email,
+    phone: row.phone,
+    status: row.status,
+    role: row.role,
+    language: row.language,
+    theme: row.theme,
+    avatarUrl: row.avatarUrl,
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
+  };
+}
+
+function toSessionInfo(row: AuthSessionRow): AuthSessionInfo {
+  return {
+    id: row.id,
+    deviceId: row.deviceId,
+    createdAt: row.createdAt,
+    expiresAt: row.expiresAt,
+    current: false,
+  };
+}
+
+export async function buildAuthService(opts: AuthBuildOptions): Promise<FastifyInstance> {
+  const { env, repo, redis, sendOtp } = opts;
+  const publish: PublishEvent = opts.publish ?? (async (type, payload) => new EventBus(env.REDIS_URL).publish(type, payload));
+  const otpSend: OtpSender = sendOtp ?? (async (userId, code) => console.log(`[auth] OTP for ${userId}: ${code}`));
+
+  const app = Fastify({ logger: { level: env.LOG_LEVEL } });
+  const sessionKey = (sid: string): string => `session:${sid}`;
+
+  app.get("/health", async (_req, reply) => {
+    return reply.code(200).send({ status: "ok", service: "auth" });
+  });
+
+  const deny = (reply: FastifyReply, status: number, code: string, message: string): FastifyReply =>
+    reply.code(status).send({ request_id: "", error: { code, message } });
+
+  const publicSend = (req: { headers: Record<string, unknown> }, data: Record<string, unknown>): Record<string, unknown> => ({
+    request_id: String(req.headers["x-request-id"] ?? ""),
+    success: true,
+    data,
+  });
+
+  const headerString = (headers: Record<string, unknown>, name: string): string | null => {
+    const v = headers[name];
+    return typeof v === "string" && v.length > 0 ? v : null;
+  };
+
+  /** Authenticated caller: the gateway injects X-User-Id / X-Device-Id after JWT validation. */
+  const authedUser = async (req: { headers: Record<string, unknown> }): Promise<{ user: AuthUserRow; deviceId: string | null } | null> => {
+    const userId = headerString(req.headers, "x-user-id");
+    if (!userId) return null;
+    const user = await repo.findById(userId);
+    if (!user) return null;
+    return { user, deviceId: headerString(req.headers, "x-device-id") };
+  };
+
+  const issueTokens = async (
+    user: AuthUserRow,
+    deviceString: string | null,
+    ip: string | null,
+    appVersion: string | null,
+  ): Promise<{ tokens: TokenPair; sessionId: string; deviceRowId: string | null }> => {
+    const nowMs = Date.now();
+    const pair = mintRefreshTokenPair(
+      env.JWT_REFRESH_SECRET,
+      user.id,
+      deviceString,
+      user.role,
+      env.REFRESH_TOKEN_TTL_MS,
+      env.ACCESS_TOKEN_TTL_MS,
+      nowMs,
+    );
+    let deviceRowId: string | null = null;
+    if (deviceString !== null) {
+      const device = await repo.upsertDevice({
+        userId: user.id,
+        deviceId: deviceString,
+        appVersion: appVersion ?? "",
+        ipAddress: ip,
+      });
+      deviceRowId = device.id;
+    }
+    await repo.createSession({
+      id: pair.sessionId,
+      userId: user.id,
+      deviceId: deviceRowId,
+      refreshTokenHash: hashRefreshToken(pair.refreshToken),
+      expiresAt: new Date(nowMs + env.REFRESH_TOKEN_TTL_MS).toISOString(),
+    });
+    await redis.set(sessionKey(pair.sessionId), user.id, "PX", env.REDIS_SESSION_TTL_MS);
+    return {
+      tokens: { accessToken: pair.accessToken, refreshToken: pair.refreshToken },
+      sessionId: pair.sessionId,
+      deviceRowId,
+    };
+  };
+
+  const revokeAllUserSessions = async (userId: string): Promise<void> => {
+    const sessions = await repo.listSessionsByUser(userId);
+    await repo.revokeAllSessions(userId);
+    for (const s of sessions) await redis.del(sessionKey(s.id));
+  };
+
+  // ---------- Public: register ----------
+  app.post("/v1/auth/register", async (req, reply) => {
+    const parsed = registerBodySchema.safeParse(req.body);
+    if (!parsed.success) {
+      return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "invalid register payload");
+    }
+    const body = parsed.data;
+
+    if (await repo.usernameExists(body.username)) {
+      return deny(reply, 409, ERROR_CODES.DUPLICATE, "username already taken");
+    }
+    if (body.email && (await repo.emailExists(body.email))) {
+      return deny(reply, 409, ERROR_CODES.DUPLICATE, "email already in use");
+    }
+    if (body.phone && (await repo.phoneExists(body.phone))) {
+      return deny(reply, 409, ERROR_CODES.DUPLICATE, "phone already in use");
+    }
+
+    const user = await repo.createUser({
+      id: newUuid(),
+      username: body.username,
+      email: body.email ?? null,
+      phone: body.phone ?? null,
+      passwordHash: await hashPassword(body.password),
+      language: "en",
+      theme: "dark",
+    });
+
+    const issued = await issueTokens(user, body.deviceId, req.ip, body.appVersion);
+
+    await publish("user.registered", {
+      userId: user.id,
+      username: user.username,
+      referralCode: body.referralCode,
+      deviceId: body.deviceId,
+    });
+
+    return reply.code(201).send(
+      publicSend(req, { user: toUserPublic(user), tokens: issued.tokens }),
+    );
+  });
+
+  // ---------- Public: login ----------
+  app.post("/v1/auth/login", async (req, reply) => {
+    const parsed = loginBodySchema.safeParse(req.body);
+    if (!parsed.success) {
+      return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "invalid login payload");
+    }
+    const body = parsed.data;
+    const user = await repo.findByLogin(body.login);
+    if (!user || !(await verifyPassword(body.password, user.passwordHash))) {
+      return deny(reply, 401, ERROR_CODES.INVALID_CREDENTIALS, "wrong login or password");
+    }
+    if (user.status !== "active") {
+      return deny(reply, 403, ERROR_CODES.ACCOUNT_SUSPENDED, "account is suspended");
+    }
+
+    const issued = await issueTokens(user, body.deviceId, req.ip, body.appVersion);
+
+    await publish("user.login", { userId: user.id, deviceId: body.deviceId, ip: req.ip });
+
+    return reply.code(200).send(
+      publicSend(req, { user: toUserPublic(user), tokens: issued.tokens, sessionId: issued.sessionId }),
+    );
+  });
+
+  // ---------- Public: refresh (hash lookup + rotation) ----------
+  app.post("/v1/auth/refresh", async (req, reply) => {
+    const parsed = refreshBodySchema.safeParse(req.body);
+    if (!parsed.success) {
+      return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "invalid refresh payload");
+    }
+    const result = verifyRefreshToken(env.JWT_REFRESH_SECRET, parsed.data.refreshToken);
+    if (!result.ok) {
+      return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "invalid refresh token");
+    }
+    const session = await repo.findSessionByRefreshHash(hashRefreshToken(parsed.data.refreshToken));
+    if (!session || session.revoked || new Date(session.expiresAt).getTime() < Date.now()) {
+      return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "refresh token revoked or expired");
+    }
+    const user = await repo.findById(session.userId);
+    if (!user || user.status !== "active") {
+      return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "session user unavailable");
+    }
+
+    const nowMs = Date.now();
+    const pair = mintRefreshTokenPair(
+      env.JWT_REFRESH_SECRET,
+      user.id,
+      null,
+      user.role,
+      env.REFRESH_TOKEN_TTL_MS,
+      env.ACCESS_TOKEN_TTL_MS,
+      nowMs,
+      session.id,
+    );
+    await repo.rotateSession(session.id, hashRefreshToken(pair.refreshToken), new Date(nowMs + env.REFRESH_TOKEN_TTL_MS).toISOString());
+    // same session id stays authoritative for revoke-all; refresh its Redis TTL
+    await redis.set(sessionKey(session.id), user.id, "PX", env.REDIS_SESSION_TTL_MS);
+
+    return reply.code(200).send(
+      publicSend(req, { user: toUserPublic(user), tokens: { accessToken: pair.accessToken, refreshToken: pair.refreshToken }, sessionId: session.id }),
+    );
+  });
+
+  // ---------- Authenticated: logout / logout-all / me / sessions ----------
+  app.post("/v1/auth/logout", async (req, reply) => {
+    const auth = await authedUser(req);
+    if (!auth) return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "missing or invalid x-user-id");
+    const sid = headerString(req.headers, "x-session-id");
+    if (sid) {
+      const session = await repo.findSessionById(sid);
+      if (session && session.userId === auth.user.id) {
+        await repo.revokeSession(sid);
+        await redis.del(sessionKey(sid));
+      }
+    } else {
+      await revokeAllUserSessions(auth.user.id);
+    }
+    return reply.code(200).send(publicSend(req, { ok: true }));
+  });
+
+  app.post("/v1/auth/logout-all", async (req, reply) => {
+    const auth = await authedUser(req);
+    if (!auth) return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "missing or invalid x-user-id");
+    await revokeAllUserSessions(auth.user.id);
+    await publish("session.revoked", { userId: auth.user.id });
+    return reply.code(200).send(publicSend(req, { ok: true }));
+  });
+
+  app.get("/v1/auth/me", async (req, reply) => {
+    const auth = await authedUser(req);
+    if (!auth) return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "missing or invalid x-user-id");
+    return reply.code(200).send(publicSend(req, { user: toUserPublic(auth.user) }));
+  });
+
+  app.get("/v1/auth/sessions", async (req, reply) => {
+    const auth = await authedUser(req);
+    if (!auth) return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "missing or invalid x-user-id");
+    const sessions = await repo.listSessionsByUser(auth.user.id);
+    let currentDeviceRowId: string | null = null;
+    if (auth.deviceId) {
+      const dev = await repo.findDeviceByKey(auth.user.id, auth.deviceId);
+      currentDeviceRowId = dev?.id ?? null;
+    }
+    const infos: AuthSessionInfo[] = await Promise.all(
+      sessions.map(async (s) => {
+        const live = await redis.get(sessionKey(s.id));
+        const info = toSessionInfo(s);
+        info.current = live !== null && currentDeviceRowId !== null && s.deviceId === currentDeviceRowId;
+        return info;
+      }),
+    );
+    return reply.code(200).send(publicSend(req, { sessions: infos }));
+  });
+
+  // ---------- Authenticated: password change ----------
+  app.post("/v1/auth/password/change", async (req, reply) => {
+    const parsed = changePasswordBodySchema.safeParse(req.body);
+    if (!parsed.success) {
+      return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "invalid payload");
+    }
+    const auth = await authedUser(req);
+    if (!auth) return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "missing or invalid x-user-id");
+    if (!(await verifyPassword(parsed.data.currentPassword, auth.user.passwordHash))) {
+      return deny(reply, 401, ERROR_CODES.INVALID_CREDENTIALS, "current password is wrong");
+    }
+    await repo.updatePassword(auth.user.id, await hashPassword(parsed.data.newPassword));
+    return reply.code(200).send(publicSend(req, { ok: true }));
+  });
+
+  // ---------- Public: password forgot/reset ----------
+  app.post("/v1/auth/password/forgot", async (req, reply) => {
+    const parsed = forgotPasswordBodySchema.safeParse(req.body);
+    if (!parsed.success) {
+      return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "invalid payload");
+    }
+    const user = await repo.findByLogin(parsed.data.login);
+    const already = await redis.get(`otp:ratelimit:${parsed.data.login}`);
+    if (already) {
+      return reply.code(200).send(publicSend(req, { ok: true }));
+    }
+    if (user) {
+      const otp = generateOtp();
+      await repo.createPasswordReset({
+        id: newUuid(),
+        userId: user.id,
+        otpHash: hashOtp(otp),
+        expiresAt: new Date(Date.now() + RESET_OTP_TTL_MS).toISOString(),
+      });
+      await otpSend(user.id, otp);
+      await redis.set(`otp:ratelimit:${parsed.data.login}`, "1", "PX", 60_000);
+    }
+    return reply.code(200).send(publicSend(req, { ok: true }));
+  });
+
+  app.post("/v1/auth/password/reset", async (req, reply) => {
+    const parsed = resetPasswordBodySchema.safeParse(req.body);
+    if (!parsed.success) {
+      return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "invalid payload");
+    }
+    const user = await repo.findByLogin(parsed.data.login);
+    if (!user) {
+      return deny(reply, 401, ERROR_CODES.INVALID_CREDENTIALS, "unknown account");
+    }
+    const resets = await repo.listOpenResetsByUser(user.id);
+    const reset = resets[0];
+    if (!reset || reset.used || new Date(reset.expiresAt).getTime() < Date.now()) {
+      return deny(reply, 422, ERROR_CODES.INVALID_OTP, "OTP expired or not requested");
+    }
+    if (reset.attempts >= RESET_OTP_MAX_ATTEMPTS) {
+      return deny(reply, 422, ERROR_CODES.INVALID_OTP, "too many attempts");
+    }
+    if (!timingSafeEq(reset.otpHash, hashOtp(parsed.data.otp))) {
+      await repo.incrementResetAttempts(reset.id, reset.attempts + 1);
+      return deny(reply, 422, ERROR_CODES.INVALID_OTP, "wrong OTP");
+    }
+    await repo.markResetUsed(reset.id);
+    await repo.updatePassword(user.id, await hashPassword(parsed.data.newPassword));
+    await revokeAllUserSessions(user.id);
+    await publish("session.revoked", { userId: user.id });
+    return reply.code(200).send(publicSend(req, { ok: true }));
+  });
+
+  // ---------- User profile ----------
+  app.get("/v1/user/profile", async (req, reply) => {
+    const auth = await authedUser(req);
+    if (!auth) return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "missing or invalid x-user-id");
+    return reply.code(200).send(publicSend(req, { profile: toUserPublic(auth.user) }));
+  });
+
+  app.patch("/v1/user/profile", async (req, reply) => {
+    const auth = await authedUser(req);
+    if (!auth) return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "missing or invalid x-user-id");
+    const body = (req.body ?? {}) as { username?: string; avatarUrl?: string | null };
+    if (body.username !== undefined) {
+      if (typeof body.username !== "string" || !/^[a-zA-Z0-9_]{3,20}$/.test(body.username)) {
+        return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "invalid username");
+      }
+      if (body.username !== auth.user.username && (await repo.usernameExists(body.username))) {
+        return deny(reply, 409, ERROR_CODES.DUPLICATE, "username already taken");
+      }
+    }
+    const updated = await repo.updateProfile(auth.user.id, body);
+    return reply.code(200).send(publicSend(req, { profile: updated ? toUserPublic(updated) : null }));
+  });
+
+  app.patch("/v1/user/settings", async (req, reply) => {
+    const auth = await authedUser(req);
+    if (!auth) return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "missing or invalid x-user-id");
+    const body = (req.body ?? {}) as { language?: string; theme?: string };
+    const updated = await repo.updateSettings(auth.user.id, body);
+    return reply.code(200).send(publicSend(req, { user: updated ? toUserPublic(updated) : null }));
+  });
+
+  // ---------- Internal (service token) ----------
+  const internalAuth = (req: { headers: Record<string, unknown> }): boolean => {
+    const token = headerString(req.headers, "x-service-token");
+    return token !== null && timingSafeEq(token, env.SERVICE_TOKEN);
+  };
+
+  app.get("/internal/users/:id", async (req, reply) => {
+    if (!internalAuth(req)) return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "service token required");
+    const { id } = req.params as { id: string };
+    const user = await repo.findById(id);
+    if (!user) return deny(reply, 404, ERROR_CODES.NOT_FOUND, "user not found");
+    return reply.code(200).send(publicSend(req, { user: toUserPublic(user) }));
+  });
+
+  app.get("/internal/users/:id/devices", async (req, reply) => {
+    if (!internalAuth(req)) return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "service token required");
+    const { id } = req.params as { id: string };
+    const user = await repo.findById(id);
+    if (!user) return deny(reply, 404, ERROR_CODES.NOT_FOUND, "user not found");
+    const devices = await repo.listDevicesForUser(id);
+    return reply.code(200).send(publicSend(req, { devices }));
+  });
+
+  app.patch("/internal/users/:id/status", async (req, reply) => {
+    if (!internalAuth(req)) return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "service token required");
+    const { id } = req.params as { id: string };
+    const body = (req.body ?? {}) as { status?: string };
+    if (body.status !== "active" && body.status !== "suspended") {
+      return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "status must be active or suspended");
+    }
+    await repo.updateStatus(id, body.status);
+    if (body.status === "suspended") {
+      await revokeAllUserSessions(id);
+      await publish("session.revoked", { userId: id });
+    }
+    return reply.code(200).send(publicSend(req, { ok: true }));
+  });
+
+  app.get("/internal/devices/:deviceId/users", async (req, reply) => {
+    if (!internalAuth(req)) return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "service token required");
+    const { deviceId } = req.params as { deviceId: string };
+    const userIds = await repo.findUsersForDevice(deviceId);
+    return reply.code(200).send(publicSend(req, { userIds }));
+  });
+
+  // Used by the admin-risk service (POST /v1/admin/users/:id/logout-all →
+  // Auth internal): revoke every active session of a user, publish
+  // session.revoked, and drop the Redis liveness keys.
+  app.post("/internal/users/:id/logout-all", async (req, reply) => {
+    if (!internalAuth(req)) return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "service token required");
+    const { id } = req.params as { id: string };
+    const user = await repo.findById(id);
+    if (!user) return deny(reply, 404, ERROR_CODES.NOT_FOUND, "user not found");
+    await revokeAllUserSessions(id);
+    await publish("session.revoked", { userId: id });
+    return reply.code(200).send(publicSend(req, { ok: true }));
+  });
+
+  return app;
+}
+
+function timingSafeEq(a: string, b: string): boolean {
+  if (Buffer.byteLength(a) !== Buffer.byteLength(b)) return false;
+  const ab = Buffer.from(a, "utf8");
+  const bb = Buffer.from(b, "utf8");
+  let diff = 0;
+  for (let i = 0; i < ab.length; i++) diff |= ab[i]! ^ bb[i]!;
+  return diff === 0;
+}

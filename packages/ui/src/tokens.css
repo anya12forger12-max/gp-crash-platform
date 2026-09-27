@@ -1,0 +1,76 @@
+/*
+ * Design tokens — 06_FRONTEND.md Part 1. Values are verbatim from the spec table.
+ * Dark is the default; `[data-theme="light"]` overrides the semantic colours only,
+ * so multiplier hues stay identical in both themes as the spec requires.
+ */
+:root {
+  color-scheme: dark;
+
+  --bg: #0b0e14;
+  --surface: #141923;
+  --surface-2: #1c2330;
+  --border: #262f3f;
+  --text: #e8ecf2;
+  --text-muted: #8a94a6;
+
+  --primary: #e5383b;
+  --success: #22c55e;
+  --warning: #f59e0b;
+  --danger: #ef4444;
+  --info: #3b82f6;
+
+  /* crash multiplier ranges — identical in both themes per spec */
+  --mult-low: #3b82f6;
+  --mult-mid: #a855f7;
+  --mult-high: #ec4899;
+
+  /* type scale: 12 / 14 / 16 / 20 / 24 / 32 / 56 */
+  --text-xs: 12px;
+  --text-sm: 14px;
+  --text-base: 16px;
+  --text-lg: 20px;
+  --text-xl: 24px;
+  --text-2xl: 32px;
+  --text-multiplier: 56px;
+
+  /* 4px grid */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-6: 24px;
+  --space-8: 32px;
+
+  --radius-input: 8px;
+  --radius-card: 12px;
+  --radius-chip: 999px;
+
+  --dur-press: 150ms;
+  --dur-sheet: 250ms;
+  --ease: cubic-bezier(0.16, 1, 0.3, 1);
+
+  --topbar-h: 56px;
+  --bottomnav-h: 64px;
+  --tap-min: 44px;
+
+  /* plane/curve accents used by the crash canvas */
+  --curve-glow: color-mix(in srgb, var(--primary) 55%, transparent);
+  --grid-line: color-mix(in srgb, var(--text) 8%, transparent);
+}
+
+[data-theme="light"] {
+  color-scheme: light;
+
+  --bg: #f5f7fa;
+  --surface: #ffffff;
+  --surface-2: #eef1f5;
+  --border: #dce1e8;
+  --text: #111827;
+  --text-muted: #5b6472;
+
+  --primary: #d62828;
+  --success: #16a34a;
+  --warning: #d97706;
+  --danger: #dc2626;
+  --info: #2563eb;
+}

@@ -1,0 +1,230 @@
+import { randomUUID } from "node:crypto";
+import type {
+  GameRepository,
+  GameRow,
+  ServerSeedRow,
+  UserSeedRow,
+  RoundRow,
+  BetRow,
+  CreateRoundInput,
+  InsertBetInput,
+} from "../src/repo.js";
+import type { Money } from "@gp/shared-types";
+import { serverSeedHash, toMoney } from "@gp/shared-types";
+
+let seq = 0;
+const nextId = (): string => `00000000-0000-4000-8000-${String(++seq).padStart(12, "0")}`;
+const now = (): string => new Date().toISOString();
+
+export class FakeGameRepository implements GameRepository {
+  games: GameRow[] = [{ id: 1, code: "crash", name: "Crash", enabled: true }];
+  serverSeeds: ServerSeedRow[] = [];
+  userSeeds: UserSeedRow[] = [];
+  rounds: RoundRow[] = [];
+  bets: BetRow[] = [];
+  config: Map<string, unknown> = new Map([
+    ["min_bet", "1"],
+    ["max_bet", "1000000"],
+    ["max_payout", "1000000"],
+    ["house_edge", "0.01"],
+    ["betting_window_ms", "5000"],
+    ["tick_interval_ms", "100"],
+  ]);
+
+  async listGames(): Promise<GameRow[]> {
+    return [...this.games];
+  }
+
+  async getGameByCode(code: string): Promise<GameRow | null> {
+    return this.games.find((g) => g.code === code) ?? null;
+  }
+
+  async createServerSeed(seed: string): Promise<ServerSeedRow> {
+    const row: ServerSeedRow = {
+      id: randomUUID(),
+      seed,
+      seedHash: serverSeedHash(seed),
+      revealed: false,
+      revealedAt: null,
+      createdAt: now(),
+    };
+    this.serverSeeds.push(row);
+    return row;
+  }
+
+  async getActiveServerSeed(): Promise<ServerSeedRow | null> {
+    return (
+      this.serverSeeds
+        .filter((s) => !s.revealed)
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0] ?? null
+    );
+  }
+
+  async getServerSeed(id: string): Promise<ServerSeedRow | null> {
+    return this.serverSeeds.find((s) => s.id === id) ?? null;
+  }
+
+  async revealServerSeed(id: string): Promise<void> {
+    const seed = this.serverSeeds.find((s) => s.id === id);
+    if (seed) {
+      seed.revealed = true;
+      seed.revealedAt = now();
+    }
+  }
+
+  async getUserSeed(userId: string, serverSeedId: string): Promise<UserSeedRow | null> {
+    return (
+      this.userSeeds
+        .filter((s) => s.userId === userId && s.serverSeedId === serverSeedId && s.active)
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0] ?? null
+    );
+  }
+
+  async getUserSeeds(userId: string): Promise<UserSeedRow[]> {
+    return this.userSeeds.filter((s) => s.userId === userId);
+  }
+
+  async getOrCreateUserSeed(userId: string, serverSeedId: string, clientSeed: string, nonce: string): Promise<UserSeedRow> {
+    const existing = await this.getUserSeed(userId, serverSeedId);
+    if (existing) return existing;
+    const row: UserSeedRow = {
+      id: nextId(),
+      userId,
+      serverSeedId,
+      clientSeed,
+      nonce,
+      active: true,
+      createdAt: now(),
+    };
+    this.userSeeds.push(row);
+    return row;
+  }
+
+  async setUserSeedClientSeed(userId: string, serverSeedId: string, clientSeed: string): Promise<UserSeedRow> {
+    return this.getOrCreateUserSeed(userId, serverSeedId, clientSeed, "0");
+  }
+
+  async nextUserSeedNonce(userId: string, serverSeedId: string): Promise<string> {
+    const existing = await this.getUserSeed(userId, serverSeedId);
+    if (!existing) {
+      await this.getOrCreateUserSeed(userId, serverSeedId, "changeme", "0");
+      return "1";
+    }
+    const next = String(Number(existing.nonce) + 1);
+    existing.nonce = next;
+    return next;
+  }
+
+  async createRound(input: CreateRoundInput): Promise<RoundRow> {
+    const row: RoundRow = {
+      id: input.id,
+      gameId: input.gameId,
+      roundNumber: input.roundNumber,
+      serverSeedId: input.serverSeedId,
+      seedHash: input.seedHash,
+      clientSeed: input.clientSeed,
+      nonce: input.nonce,
+      crashPoint: input.crashPoint,
+      status: "waiting",
+      startedAt: null,
+      endedAt: null,
+      createdAt: now(),
+    };
+    this.rounds.push(row);
+    return row;
+  }
+
+  async getRound(id: string): Promise<RoundRow | null> {
+    return this.rounds.find((r) => r.id === id) ?? null;
+  }
+
+  async getLatestRoundNumber(gameId: number): Promise<string> {
+    const numbers = this.rounds.filter((r) => r.gameId === gameId).map((r) => Number(r.roundNumber));
+    return numbers.length ? String(Math.max(...numbers)) : "0";
+  }
+
+  async setRoundStatus(id: string, status: RoundRow["status"], extra?: { startedAt?: string; endedAt?: string }): Promise<void> {
+    const round = this.rounds.find((r) => r.id === id);
+    if (!round) return;
+    round.status = status;
+    if (extra?.startedAt) round.startedAt = extra.startedAt;
+    if (extra?.endedAt) round.endedAt = extra.endedAt;
+    if ((status === "crashed" || status === "settled") && !round.endedAt) round.endedAt = now();
+  }
+
+  async listRecentRounds(gameId: number, limit: number): Promise<RoundRow[]> {
+    return this.rounds
+      .filter((r) => r.gameId === gameId)
+      .sort((a, b) => Number(b.roundNumber) - Number(a.roundNumber))
+      .slice(0, limit);
+  }
+
+  async insertBet(input: InsertBetInput): Promise<BetRow> {
+    const row: BetRow = {
+      id: input.id,
+      userId: input.userId,
+      roundId: input.roundId,
+      gameId: input.gameId,
+      amount: toMoney(input.amount),
+      autoCashout: input.autoCashout,
+      cashoutMultiplier: null,
+      payout: toMoney(0),
+      status: "placed",
+      clientSeed: input.clientSeed,
+      nonce: input.nonce,
+      idempotencyKey: input.idempotencyKey,
+      settledAt: null,
+      createdAt: now(),
+    };
+    this.bets.push(row);
+    return row;
+  }
+
+  async getBet(id: string): Promise<BetRow | null> {
+    return this.bets.find((b) => b.id === id) ?? null;
+  }
+
+  async findBetByIdempotencyKey(key: string): Promise<BetRow | null> {
+    return this.bets.find((b) => b.idempotencyKey === key) ?? null;
+  }
+
+  async listRoundBets(roundId: string): Promise<BetRow[]> {
+    return this.bets.filter((b) => b.roundId === roundId);
+  }
+
+  async setBetCashout(betId: string, multiplier: Money, payout: Money): Promise<void> {
+    const bet = this.bets.find((b) => b.id === betId);
+    if (bet) {
+      bet.status = "cashed_out";
+      bet.cashoutMultiplier = multiplier;
+      bet.payout = payout;
+      bet.settledAt = now();
+    }
+  }
+
+  async setBetLost(betId: string): Promise<void> {
+    const bet = this.bets.find((b) => b.id === betId);
+    if (bet) {
+      bet.status = "lost";
+      bet.payout = toMoney(0);
+      bet.settledAt = now();
+    }
+  }
+
+  async setBetCancelled(betId: string): Promise<void> {
+    const bet = this.bets.find((b) => b.id === betId);
+    if (bet) {
+      bet.status = "cancelled";
+      bet.payout = toMoney(0);
+      bet.settledAt = now();
+    }
+  }
+
+  async getConfig(key: string): Promise<unknown | null> {
+    return this.config.get(key) ?? null;
+  }
+
+  async setConfig(key: string, value: unknown): Promise<void> {
+    this.config.set(key, value);
+  }
+}

@@ -1,0 +1,181 @@
+import type { AuthRepository, AuthUserRow, AuthDeviceRow, AuthSessionRow, PasswordResetRow, UserStatus } from "../src/repo.js";
+import { newUuid } from "../src/crypto.js";
+
+const now = () => new Date().toISOString();
+
+export class FakeAuthRepository implements AuthRepository {
+  users: AuthUserRow[] = [];
+  devices: AuthDeviceRow[] = [];
+  sessions: AuthSessionRow[] = [];
+  resets: PasswordResetRow[] = [];
+
+  async findByLogin(login: string): Promise<AuthUserRow | null> {
+    return (
+      this.users.find((u) => u.username === login || u.email === login || u.phone === login) ?? null
+    );
+  }
+
+  async findById(id: string): Promise<AuthUserRow | null> {
+    return this.users.find((u) => u.id === id) ?? null;
+  }
+
+  async createUser(input: { id: string; username: string; email: string | null; phone: string | null; passwordHash: string; language: string; theme: string }): Promise<AuthUserRow> {
+    const row: AuthUserRow = {
+      id: input.id,
+      username: input.username,
+      email: input.email,
+      phone: input.phone,
+      passwordHash: input.passwordHash,
+      status: "active",
+      role: "player",
+      language: input.language,
+      theme: input.theme,
+      avatarUrl: null,
+      createdAt: now(),
+      updatedAt: now(),
+    };
+    this.users.push(row);
+    return row;
+  }
+
+  async updatePassword(userId: string, passwordHash: string): Promise<void> {
+    const u = this.users.find((x) => x.id === userId);
+    if (u) { u.passwordHash = passwordHash; u.updatedAt = now(); }
+  }
+
+  async updateProfile(userId: string, patch: { username?: string; avatarUrl?: string | null }): Promise<AuthUserRow | null> {
+    const u = this.users.find((x) => x.id === userId);
+    if (!u) return null;
+    if (patch.username !== undefined) u.username = patch.username;
+    if (patch.avatarUrl !== undefined) u.avatarUrl = patch.avatarUrl;
+    u.updatedAt = now();
+    return u;
+  }
+
+  async updateSettings(userId: string, patch: { language?: string; theme?: string }): Promise<AuthUserRow | null> {
+    const u = this.users.find((x) => x.id === userId);
+    if (!u) return null;
+    if (patch.language !== undefined) u.language = patch.language;
+    if (patch.theme !== undefined) u.theme = patch.theme;
+    u.updatedAt = now();
+    return u;
+  }
+
+  async updateStatus(userId: string, status: UserStatus): Promise<void> {
+    const u = this.users.find((x) => x.id === userId);
+    if (u) { u.status = status; u.updatedAt = now(); }
+  }
+
+  async usernameExists(username: string): Promise<boolean> {
+    return this.users.some((u) => u.username === username);
+  }
+
+  async emailExists(email: string): Promise<boolean> {
+    return this.users.some((u) => u.email === email);
+  }
+
+  async phoneExists(phone: string): Promise<boolean> {
+    return this.users.some((u) => u.phone === phone);
+  }
+
+  async upsertDevice(input: { userId: string; deviceId: string; appVersion: string; ipAddress: string | null }): Promise<AuthDeviceRow> {
+    const existing = this.devices.find((d) => d.userId === input.userId && d.deviceId === input.deviceId);
+    if (existing) {
+      existing.appVersion = input.appVersion;
+      existing.ipAddress = input.ipAddress;
+      existing.lastSeenAt = now();
+      return existing;
+    }
+    const row: AuthDeviceRow = {
+      id: newUuid(),
+      userId: input.userId,
+      deviceId: input.deviceId,
+      appVersion: input.appVersion,
+      ipAddress: input.ipAddress,
+      lastSeenAt: now(),
+      createdAt: now(),
+    };
+    this.devices.push(row);
+    return row;
+  }
+
+  async findDeviceByKey(userId: string, deviceId: string): Promise<AuthDeviceRow | null> {
+    return this.devices.find((d) => d.userId === userId && d.deviceId === deviceId) ?? null;
+  }
+
+  async findUsersForDevice(deviceId: string): Promise<string[]> {
+    return [...new Set(this.devices.filter((d) => d.deviceId === deviceId).map((d) => d.userId))];
+  }
+
+  async listDevicesForUser(userId: string): Promise<AuthDeviceRow[]> {
+    return this.devices.filter((d) => d.userId === userId);
+  }
+
+  async createSession(input: { id: string; userId: string; deviceId: string | null; refreshTokenHash: string; expiresAt: string }): Promise<AuthSessionRow> {
+    const row: AuthSessionRow = {
+      id: input.id,
+      userId: input.userId,
+      deviceId: input.deviceId,
+      refreshTokenHash: input.refreshTokenHash,
+      expiresAt: input.expiresAt,
+      revoked: false,
+      createdAt: now(),
+    };
+    this.sessions.push(row);
+    return row;
+  }
+
+  async findSessionByRefreshHash(refreshTokenHash: string): Promise<AuthSessionRow | null> {
+    return this.sessions.find((s) => s.refreshTokenHash === refreshTokenHash) ?? null;
+  }
+
+  async findSessionById(id: string): Promise<AuthSessionRow | null> {
+    return this.sessions.find((s) => s.id === id) ?? null;
+  }
+
+  async listSessionsByUser(userId: string): Promise<AuthSessionRow[]> {
+    return this.sessions.filter((s) => s.userId === userId);
+  }
+
+  async rotateSession(id: string, refreshTokenHash: string, expiresAt: string): Promise<void> {
+    const s = this.sessions.find((x) => x.id === id);
+    if (s) { s.refreshTokenHash = refreshTokenHash; s.expiresAt = expiresAt; }
+  }
+
+  async revokeSession(id: string): Promise<void> {
+    const s = this.sessions.find((x) => x.id === id);
+    if (s) s.revoked = true;
+  }
+
+  async revokeAllSessions(userId: string): Promise<void> {
+    for (const s of this.sessions) if (s.userId === userId) s.revoked = true;
+  }
+
+  async createPasswordReset(input: { id: string; userId: string; otpHash: string; expiresAt: string }): Promise<PasswordResetRow> {
+    const row: PasswordResetRow = {
+      id: input.id,
+      userId: input.userId,
+      otpHash: input.otpHash,
+      attempts: 0,
+      expiresAt: input.expiresAt,
+      used: false,
+      createdAt: now(),
+    };
+    this.resets.push(row);
+    return row;
+  }
+
+  async listOpenResetsByUser(userId: string): Promise<PasswordResetRow[]> {
+    return this.resets.filter((r) => r.userId === userId).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  }
+
+  async markResetUsed(id: string): Promise<void> {
+    const r = this.resets.find((x) => x.id === id);
+    if (r) r.used = true;
+  }
+
+  async incrementResetAttempts(id: string, attempts: number): Promise<void> {
+    const r = this.resets.find((x) => x.id === id);
+    if (r) r.attempts = attempts;
+  }
+}

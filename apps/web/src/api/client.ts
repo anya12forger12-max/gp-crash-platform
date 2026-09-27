@@ -1,0 +1,130 @@
+import type { RootState, AppDispatch } from "../app/store.js";
+
+/**
+ * Thin fetch wrapper against the api-gateway (02_API.md). The gateway verifies
+ * the player JWT and injects X-User-Id / X-Device-Id / X-User-Role downstream, so
+ * this client only has to present the bearer token.
+ */
+const BASE = import.meta.env.VITE_API_URL ?? "";
+
+export class ApiError extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: string,
+    message: string,
+    readonly retryAfter?: number,
+  ) {
+    super(message);
+    this.name = "ApiError";
+  }
+}
+
+type TokenReader = () => string | null;
+
+let readToken: TokenReader = () => null;
+let onUnauthorized: () => void = () => {};
+
+/** Wire the client to the store without importing it directly (avoids a cycle). */
+export function bindApi(store: { getState: () => RootState; dispatch: AppDispatch }) {
+  readToken = () => store.getState().session.accessToken;
+  onUnauthorized = () => {
+    if (store.getState().session.status === "authenticated") {
+      store.dispatch({ type: "session/sessionCleared" });
+    }
+  };
+}
+
+export interface RequestOptions {
+  method?: "GET" | "POST" | "PATCH" | "PUT" | "DELETE";
+  body?: unknown;
+  /** skip the bearer token (login/register) */
+  anonymous?: boolean;
+  signal?: AbortSignal;
+}
+
+export async function api<T>(path: string, opts: RequestOptions = {}): Promise<T> {
+  const token = opts.anonymous ? null : readToken();
+  const res = await fetch(`${BASE}${path}`, {
+    method: opts.method ?? "GET",
+    headers: {
+      "content-type": "application/json",
+      ...(token ? { authorization: `Bearer ${token}` } : {}),
+    },
+    body: opts.body === undefined ? undefined : JSON.stringify(opts.body),
+    signal: opts.signal,
+  });
+
+  const text = await res.text();
+  const parsed = text ? (JSON.parse(text) as { data?: T; error?: { code: string; message: string } }) : {};
+
+  if (!res.ok) {
+    const code = parsed.error?.code ?? "UNKNOWN";
+    const message = parsed.error?.message ?? `Request failed (${res.status})`;
+    // 401 -> drop the session; the spec's silent-refresh happens at the caller
+    if (res.status === 401 && !opts.anonymous) onUnauthorized();
+    const retryAfter = res.headers.get("retry-after");
+    throw new ApiError(res.status, code, message, retryAfter ? Number(retryAfter) : undefined);
+  }
+  return (parsed.data ?? (parsed as unknown)) as T;
+}
+
+/* ---------- typed endpoints (02_API.md) ---------- */
+
+export interface WalletBalance {
+  balance: string;
+  bonus: string;
+  escrow: string;
+  currency: string;
+}
+
+export interface WalletTransaction {
+  id: string;
+  type: string;
+  amount: string;
+  balanceAfter: string;
+  createdAt: string;
+  referenceType?: string;
+  referenceId?: string;
+}
+
+export interface CrashRoundSnapshot {
+  roundId: string;
+  status: "waiting" | "running" | "crashed";
+  startedAt: string | null;
+  crashPoint?: number;
+  serverSeedHash?: string;
+  nextRoundIn?: number;
+}
+
+export const endpoints = {
+  login: (body: { login: string; password: string; deviceId: string }) =>
+    api<{ user: { id: string; username: string; role: string }; accessToken: string; refreshToken: string }>(
+      "/v1/auth/login",
+      { method: "POST", body, anonymous: true },
+    ),
+  register: (body: { username: string; email?: string; password: string; deviceId: string; referralCode?: string }) =>
+    api<{ user: { id: string; username: string; role: string }; accessToken: string; refreshToken: string }>(
+      "/v1/auth/register",
+      { method: "POST", body, anonymous: true },
+    ),
+  me: () => api<{ id: string; username: string; email?: string; role: string }>("/v1/auth/me"),
+  profile: () => api<{ username: string; email?: string; phone?: string; createdAt?: string }>("/v1/user/profile"),
+  balance: () => api<WalletBalance>("/v1/wallet/balance"),
+  transactions: (cursor?: string, limit = 20) => {
+    const q = new URLSearchParams({ limit: String(limit) });
+    if (cursor) q.set("cursor", cursor);
+    return api<{ items: WalletTransaction[]; nextCursor: string | null }>(`/v1/wallet/transactions?${q}`);
+  },
+  games: () => api<Array<{ code: string; name: string; enabled: boolean }>>("/v1/games"),
+  crashCurrent: () => api<CrashRoundSnapshot>("/v1/games/crash/current"),
+  crashRounds: (limit = 20) => api<{ rounds: Array<{ roundId: string; crashPoint: number }> }>(`/v1/games/crash/rounds?limit=${limit}`),
+  fairnessSeeds: () =>
+    api<{ clientSeed: string; serverSeedHash: string; nonce: number }>("/v1/games/fairness/seeds"),
+  setClientSeed: (clientSeed: string) => api<{ ok: boolean }>("/v1/games/fairness/client-seed", { method: "POST", body: { clientSeed } }),
+  rotateSeed: () => api<{ revealed: string | null }>("/v1/games/fairness/rotate", { method: "POST" }),
+  appVersion: (current: string, native: string) =>
+    api<{ updateAvailable: boolean; version: string; mandatory: boolean }>(
+      `/v1/app/version?current=${encodeURIComponent(current)}&native=${encodeURIComponent(native)}`,
+      { anonymous: true },
+    ),
+};

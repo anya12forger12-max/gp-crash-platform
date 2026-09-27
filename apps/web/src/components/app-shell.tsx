@@ -1,0 +1,204 @@
+import { NavLink, useNavigate } from "react-router-dom";
+import { useDispatch, useSelector } from "react-redux";
+import { useEffect, useState } from "react";
+import { Money, OfflineBanner, Badge } from "@gp/ui";
+import { Home, Plane, Wallet as WalletIcon, History, Menu as MenuIcon, LogOut, User as UserIcon } from "lucide-react";
+import type { RootState, AppDispatch } from "../app/store.js";
+import { connectivityChanged, sessionCleared, themeChanged } from "../app/store.js";
+
+const NAV = [
+  { to: "/", label: "Home", icon: Home },
+  { to: "/crash", label: "Crash", icon: Plane },
+  { to: "/wallet", label: "Wallet", icon: WalletIcon },
+  { to: "/history", label: "History", icon: History },
+] as const;
+
+const DRAWER_LINKS = [
+  { to: "/profile", label: "Profile", icon: UserIcon },
+  { to: "/wallet", label: "Wallet & Transactions", icon: WalletIcon },
+  { to: "/history", label: "Bet History", icon: History },
+  { to: "/fairness", label: "Provably Fair", icon: UserIcon },
+  { to: "/vip", label: "VIP Club", icon: UserIcon },
+  { to: "/referral", label: "Refer & Earn", icon: UserIcon },
+  { to: "/leaderboard", label: "Leaderboard", icon: UserIcon },
+  { to: "/settings", label: "Settings", icon: UserIcon },
+] as const;
+
+export function AppShell({ children }: { children: React.ReactNode }) {
+  const dispatch = useDispatch<AppDispatch>();
+  const { balance, currency, online, user, theme } = useSelector((s: RootState) => s.session);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const navigate = useNavigate();
+
+  // connectivity drives the offline banner and disables money actions
+  useEffect(() => {
+    const on = () => dispatch(connectivityChanged(true));
+    const off = () => dispatch(connectivityChanged(false));
+    window.addEventListener("online", on);
+    window.addEventListener("offline", off);
+    return () => {
+      window.removeEventListener("online", on);
+      window.removeEventListener("offline", off);
+    };
+  }, [dispatch]);
+
+  useEffect(() => {
+    const resolved =
+      theme === "system"
+        ? window.matchMedia("(prefers-color-scheme: light)").matches
+          ? "light"
+          : "dark"
+        : theme;
+    document.documentElement.dataset.theme = resolved;
+  }, [theme]);
+
+  return (
+    <div className="flex h-full flex-col bg-[var(--bg)]">
+      <header className="safe-top sticky top-0 z-30 border-b border-[var(--border)] bg-[var(--surface)]">
+        <div className="flex h-[var(--topbar-h)] items-center gap-2 px-3">
+          <button
+            type="button"
+            aria-label="Open menu"
+            onClick={() => setDrawerOpen(true)}
+            className="flex h-11 w-11 items-center justify-center rounded-[var(--radius-input)] text-[var(--text)]"
+          >
+            <MenuIcon size={22} />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => navigate("/")}
+            className="flex items-center gap-2 text-[var(--text-lg)] font-extrabold tracking-tight"
+          >
+            <span
+              aria-hidden
+              className="grid h-9 w-9 place-items-center rounded-xl text-lg"
+              style={{ background: "linear-gradient(135deg, var(--primary), var(--mult-high))" }}
+            >
+              ✈️
+            </span>
+            <span>
+              GP<span style={{ color: "var(--primary)" }}>CRASH</span>
+            </span>
+          </button>
+
+          <div className="flex-1" />
+
+          <button
+            type="button"
+            onClick={() => navigate("/wallet")}
+            className="flex h-11 items-center gap-2 rounded-[var(--radius-chip)] border border-[var(--border)] bg-[var(--surface-2)] px-3"
+          >
+            <Money value={balance} currency={currency} size="sm" sign="none" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => navigate("/wallet/deposit/crypto")}
+            className="h-11 rounded-[var(--radius-chip)] px-4 text-[var(--text-sm)] font-bold text-white"
+            style={{ background: "var(--success)" }}
+          >
+            Deposit
+          </button>
+        </div>
+        <OfflineBanner online={online} />
+      </header>
+
+      <main className="no-scrollbar flex-1 overflow-y-auto pb-[calc(var(--bottomnav-h)+env(safe-area-inset-bottom,0px))]">
+        {children}
+      </main>
+
+      <nav className="safe-bottom fixed inset-x-0 bottom-0 z-30 border-t border-[var(--border)] bg-[var(--surface)]">
+        <div className="grid h-[var(--bottomnav-h)] grid-cols-5">
+          {NAV.map(({ to, label, icon: Icon }) => (
+            <NavLink
+              key={to}
+              to={to}
+              end={to === "/"}
+              className={({ isActive }) =>
+                `flex min-h-[var(--tap-min)] flex-col items-center justify-center gap-0.5 text-[var(--text-xs)] font-semibold ${
+                  isActive ? "text-[var(--primary)]" : "text-[var(--text-muted)]"
+                }`
+              }
+            >
+              <Icon size={20} />
+              {label}
+            </NavLink>
+          ))}
+          <button
+            type="button"
+            onClick={() => setDrawerOpen(true)}
+            className="flex min-h-[var(--tap-min)] flex-col items-center justify-center gap-0.5 text-[var(--text-xs)] font-semibold text-[var(--text-muted)]"
+          >
+            <MenuIcon size={20} />
+            Menu
+          </button>
+        </div>
+      </nav>
+
+      {drawerOpen ? (
+        <div className="fixed inset-0 z-50">
+          <button
+            type="button"
+            aria-label="Close menu"
+            onClick={() => setDrawerOpen(false)}
+            className="absolute inset-0 bg-black/60"
+          />
+          <aside
+            className="absolute inset-y-0 left-0 flex w-[82%] max-w-xs flex-col border-r border-[var(--border)] bg-[var(--surface)]"
+            style={{ animation: "sheet-in var(--dur-sheet) var(--ease)" }}
+          >
+            <div className="safe-top flex items-center gap-3 border-b border-[var(--border)] p-4">
+              <div
+                aria-hidden
+                className="grid h-12 w-12 place-items-center rounded-full text-xl"
+                style={{ background: "linear-gradient(135deg, var(--primary), var(--mult-mid))" }}
+              >
+                🤑
+              </div>
+              <div className="min-w-0">
+                <p className="truncate text-[var(--text-base)] font-bold">{user?.username ?? "Guest"}</p>
+                <Badge tone="warning">{user?.vipTier ?? "Bronze"} VIP</Badge>
+              </div>
+            </div>
+
+            <nav className="flex-1 overflow-y-auto p-2">
+              {DRAWER_LINKS.map(({ to, label, icon: Icon }) => (
+                <NavLink
+                  key={to}
+                  to={to}
+                  onClick={() => setDrawerOpen(false)}
+                  className="flex min-h-[var(--tap-min)] items-center gap-3 rounded-[var(--radius-input)] px-3 text-[var(--text-base)] font-semibold text-[var(--text)] hover:bg-[var(--surface-2)]"
+                >
+                  <Icon size={18} className="text-[var(--text-muted)]" />
+                  {label}
+                </NavLink>
+              ))}
+              <button
+                type="button"
+                onClick={() => dispatch(themeChanged(theme === "dark" ? "light" : "dark"))}
+                className="flex min-h-[var(--tap-min)] w-full items-center gap-3 rounded-[var(--radius-input)] px-3 text-[var(--text-base)] font-semibold hover:bg-[var(--surface-2)]"
+              >
+                <span aria-hidden>{theme === "dark" ? "🌙" : "☀️"}</span>
+                {theme === "dark" ? "Dark" : "Light"} theme
+              </button>
+            </nav>
+
+            <button
+              type="button"
+              onClick={() => {
+                dispatch(sessionCleared());
+                setDrawerOpen(false);
+                navigate("/login");
+              }}
+              className="safe-bottom flex min-h-[var(--tap-min)] items-center gap-3 border-t border-[var(--border)] px-4 text-[var(--text-base)] font-bold text-[var(--danger)]"
+            >
+              <LogOut size={18} />
+              Logout
+            </button>
+          </aside>
+        </div>
+      ) : null}
+    </div>
+  );
+}

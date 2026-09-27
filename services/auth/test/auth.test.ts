@@ -1,0 +1,336 @@
+import { describe, it, expect, beforeEach } from "vitest";
+import TypeRedis from "ioredis";
+import RedisMock from "ioredis-mock";
+import jwt from "jsonwebtoken";
+import { hashRefreshToken } from "../src/tokens.js";
+import { authEnvSchema, type AuthEnv } from "../src/env.js";
+import { buildAuthService } from "../src/app.js";
+import { FakeAuthRepository } from "./fake-repo.js";
+
+const env: AuthEnv = authEnvSchema.parse({
+  NODE_ENV: "test",
+  SERVICE_TOKEN: "0123456789abcdef0123456789",
+  JWT_ACCESS_SECRET: "0123456789abcdef1234567890",
+  JWT_REFRESH_SECRET: "fedcba98765432101234567890",
+});
+
+function makeRedis(): TypeRedis {
+  return new RedisMock() as unknown as TypeRedis;
+}
+
+describe("auth-service", () => {
+  let repo: FakeAuthRepository;
+  let redis: TypeRedis;
+  let published: Array<{ type: string; payload: Record<string, unknown> }>;
+  let otpCodes: string[];
+
+  const sendOtp = async (_userId: string, code: string) => {
+    otpCodes.push(code);
+  };
+
+  beforeEach(async () => {
+    repo = new FakeAuthRepository();
+    redis = makeRedis();
+    await redis.flushall();
+    published = [];
+    otpCodes = [];
+  });
+
+  const buildApp = () =>
+    buildAuthService({
+      env,
+      repo,
+      redis,
+      publish: async (type, payload) => {
+        published.push({ type, payload });
+        return { streamKey: "events:" + type, id: "1" };
+      },
+      sendOtp,
+    });
+
+  const registerBody = {
+    username: "alice",
+    email: "alice@example.com",
+    password: "supersecret1",
+    deviceId: "device-1",
+    appVersion: "1.0.0",
+  };
+
+  it("registers a user, returns tokens, publishes user.registered", async () => {
+    const app = await buildApp();
+    const res = await app.inject({ method: "POST", url: "/v1/auth/register", payload: registerBody });
+    expect(res.statusCode).toBe(201);
+    const body = res.json();
+    expect(body.success).toBe(true);
+    expect(body.data.user.username).toBe("alice");
+    expect(body.data.tokens.accessToken).toBeTruthy();
+    expect(body.data.tokens.refreshToken).toBeTruthy();
+    expect(published.some((e) => e.type === "user.registered" && e.payload.username === "alice")).toBe(true);
+    // session persisted + Redis key set
+    expect(repo.sessions.length).toBe(1);
+    const sid = jwt.decode(body.data.tokens.refreshToken) as { sid?: string };
+    expect(sid.sid).toBe(repo.sessions[0]!.id);
+    expect(await redis.get(`session:${sid.sid}`)).toBe(body.data.user.id);
+    await app.close();
+  });
+
+  it("rejects a duplicate username with 409 DUPLICATE", async () => {
+    const app = await buildApp();
+    await app.inject({ method: "POST", url: "/v1/auth/register", payload: registerBody });
+    const res = await app.inject({ method: "POST", url: "/v1/auth/register", payload: { ...registerBody, email: "other@example.com" } });
+    expect(res.statusCode).toBe(409);
+    expect(res.json().error.code).toBe("DUPLICATE");
+    await app.close();
+  });
+
+  it("logs in with valid credentials and injects the session into Redis", async () => {
+    const app = await buildApp();
+    await app.inject({ method: "POST", url: "/v1/auth/register", payload: registerBody });
+    const res = await app.inject({
+      method: "POST",
+      url: "/v1/auth/login",
+      payload: { login: "alice", password: "supersecret1", deviceId: "device-1", appVersion: "1.0.0" },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().data.user.username).toBe("alice");
+    expect(published.some((e) => e.type === "user.login")).toBe(true);
+    await app.close();
+  });
+
+  it("returns 401 INVALID_CREDENTIALS for a wrong password", async () => {
+    const app = await buildApp();
+    await app.inject({ method: "POST", url: "/v1/auth/register", payload: registerBody });
+    const res = await app.inject({
+      method: "POST",
+      url: "/v1/auth/login",
+      payload: { login: "alice", password: "wrongpassword", deviceId: "device-1", appVersion: "1.0.0" },
+    });
+    expect(res.statusCode).toBe(401);
+    expect(res.json().error.code).toBe("INVALID_CREDENTIALS");
+    await app.close();
+  });
+
+  it("blocks suspended users at login with ACCOUNT_SUSPENDED", async () => {
+    const app = await buildApp();
+    await app.inject({ method: "POST", url: "/v1/auth/register", payload: registerBody });
+    const userId = repo.users[0]!.id;
+    await repo.updateStatus(userId, "suspended");
+    const res = await app.inject({
+      method: "POST",
+      url: "/v1/auth/login",
+      payload: { login: "alice", password: "supersecret1", deviceId: "device-1", appVersion: "1.0.0" },
+    });
+    expect(res.statusCode).toBe(403);
+    expect(res.json().error.code).toBe("ACCOUNT_SUSPENDED");
+    await app.close();
+  });
+
+  it("refreshes a token pair, rotating the stored hash", async () => {
+    const app = await buildApp();
+    await app.inject({ method: "POST", url: "/v1/auth/register", payload: registerBody });
+    const login = await app.inject({
+      method: "POST",
+      url: "/v1/auth/login",
+      payload: { login: "alice", password: "supersecret1", deviceId: "device-1", appVersion: "1.0.0" },
+    });
+    const oldRefresh = login.json().data.tokens.refreshToken;
+    const oldSession = repo.sessions.find((s) => s.refreshTokenHash === hashRefreshToken(oldRefresh))!;
+    const oldHash = oldSession.refreshTokenHash;
+    const res = await app.inject({
+      method: "POST",
+      url: "/v1/auth/refresh",
+      payload: { refreshToken: oldRefresh },
+    });
+    expect(res.statusCode).toBe(200);
+    const newRefresh = res.json().data.tokens.refreshToken;
+    expect(newRefresh).not.toBe(oldRefresh);
+    expect(oldSession.refreshTokenHash).not.toBe(oldHash);
+    // old token no longer usable
+    const again = await app.inject({ method: "POST", url: "/v1/auth/refresh", payload: { refreshToken: oldRefresh } });
+    expect(again.statusCode).toBe(401);
+    await app.close();
+  });
+
+  it("rejects an unauthenticated call to /v1/auth/me", async () => {
+    const app = await buildApp();
+    const res = await app.inject({ method: "GET", url: "/v1/auth/me" });
+    expect(res.statusCode).toBe(401);
+    await app.close();
+  });
+
+  it("returns the user for /v1/auth/me when x-user-id is present", async () => {
+    const app = await buildApp();
+    await app.inject({ method: "POST", url: "/v1/auth/register", payload: registerBody });
+    const res = await app.inject({ method: "GET", url: "/v1/auth/me", headers: { "x-user-id": repo.users[0]!.id } });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().data.user.username).toBe("alice");
+    await app.close();
+  });
+
+  it("changes the password and the old password no longer logs in", async () => {
+    const app = await buildApp();
+    await app.inject({ method: "POST", url: "/v1/auth/register", payload: registerBody });
+    const res = await app.inject({
+      method: "POST",
+      url: "/v1/auth/password/change",
+      headers: { "x-user-id": repo.users[0]!.id },
+      payload: { currentPassword: "supersecret1", newPassword: "newpassword1" },
+    });
+    expect(res.statusCode).toBe(200);
+    const badLogin = await app.inject({
+      method: "POST",
+      url: "/v1/auth/login",
+      payload: { login: "alice", password: "supersecret1", deviceId: "device-1", appVersion: "1.0.0" },
+    });
+    expect(badLogin.statusCode).toBe(401);
+    await app.close();
+  });
+
+  it("sends an OTP on forgot, resets the password with the code, revokes old sessions", async () => {
+    const app = await buildApp();
+    await app.inject({ method: "POST", url: "/v1/auth/register", payload: registerBody });
+    const login = await app.inject({
+      method: "POST",
+      url: "/v1/auth/login",
+      payload: { login: "alice", password: "supersecret1", deviceId: "device-1", appVersion: "1.0.0" },
+    });
+    expect(login.statusCode).toBe(200);
+
+    const forgot = await app.inject({ method: "POST", url: "/v1/auth/password/forgot", payload: { login: "alice" } });
+    expect(forgot.statusCode).toBe(200);
+    const otp = otpCodes[0]!;
+
+    const reset = await app.inject({
+      method: "POST",
+      url: "/v1/auth/password/reset",
+      payload: { login: "alice", otp, newPassword: "password123" },
+    });
+    expect(reset.statusCode).toBe(200);
+
+    const oldLogin = await app.inject({
+      method: "POST",
+      url: "/v1/auth/login",
+      payload: { login: "alice", password: "supersecret1", deviceId: "device-1", appVersion: "1.0.0" },
+    });
+    expect(oldLogin.statusCode).toBe(401);
+    const newLogin = await app.inject({
+      method: "POST",
+      url: "/v1/auth/login",
+      payload: { login: "alice", password: "password123", deviceId: "device-1", appVersion: "1.0.0" },
+    });
+    expect(newLogin.statusCode).toBe(200);
+    await app.close();
+  });
+
+  it("rejects a wrong OTP at reset", async () => {
+    const app = await buildApp();
+    await app.inject({ method: "POST", url: "/v1/auth/register", payload: registerBody });
+    await app.inject({ method: "POST", url: "/v1/auth/password/forgot", payload: { login: "alice" } });
+    const res = await app.inject({
+      method: "POST",
+      url: "/v1/auth/password/reset",
+      payload: { login: "alice", otp: "000000", newPassword: "password123" },
+    });
+    expect(res.statusCode).toBe(422);
+    expect(res.json().error.code).toBe("INVALID_OTP");
+    expect(repo.resets[0]!.attempts).toBe(1);
+    await app.close();
+  });
+
+  it("updates profile and settings for an authenticated user", async () => {
+    const app = await buildApp();
+    await app.inject({ method: "POST", url: "/v1/auth/register", payload: registerBody });
+    const headers = { "x-user-id": repo.users[0]!.id };
+    const prof = await app.inject({
+      method: "PATCH",
+      url: "/v1/user/profile",
+      headers,
+      payload: { username: "alice2", avatarUrl: "https://cdn/avatar.png" },
+    });
+    expect(prof.statusCode).toBe(200);
+    expect(prof.json().data.profile.username).toBe("alice2");
+    const settings = await app.inject({
+      method: "PATCH",
+      url: "/v1/user/settings",
+      headers,
+      payload: { language: "fr", theme: "light" },
+    });
+    expect(settings.statusCode).toBe(200);
+    expect(settings.json().data.user.language).toBe("fr");
+    await app.close();
+  });
+
+  it("requires the service token on /internal endpoints", async () => {
+    const app = await buildApp();
+    const noToken = await app.inject({ method: "GET", url: "/internal/users/some-id" });
+    expect(noToken.statusCode).toBe(401);
+    await app.close();
+  });
+
+  it("returns a user body on /internal/users/:id with the service token", async () => {
+    const app = await buildApp();
+    await app.inject({ method: "POST", url: "/v1/auth/register", payload: registerBody });
+    const res = await app.inject({
+      method: "GET",
+      url: `/internal/users/${repo.users[0]!.id}`,
+      headers: { "x-service-token": env.SERVICE_TOKEN },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().data.user.username).toBe("alice");
+    await app.close();
+  });
+
+  it("lists all users seen on a device via /internal/devices/:deviceId/users", async () => {
+    const app = await buildApp();
+    await app.inject({ method: "POST", url: "/v1/auth/register", payload: registerBody });
+    const res = await app.inject({
+      method: "GET",
+      url: "/internal/devices/device-1/users",
+      headers: { "x-service-token": env.SERVICE_TOKEN },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().data.userIds).toContain(repo.users[0]!.id);
+    await app.close();
+  });
+
+  it("suspends a user via /internal/users/:id/status and revokes their sessions", async () => {
+    const app = await buildApp();
+    await app.inject({ method: "POST", url: "/v1/auth/register", payload: registerBody });
+    const sid = repo.sessions[0]!.id;
+    const res = await app.inject({
+      method: "PATCH",
+      url: `/internal/users/${repo.users[0]!.id}/status`,
+      headers: { "x-service-token": env.SERVICE_TOKEN },
+      payload: { status: "suspended" },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(repo.sessions[0]!.revoked).toBe(true);
+    expect(await redis.get(`session:${sid}`)).toBeNull();
+    expect(published.some((e) => e.type === "session.revoked")).toBe(true);
+    await app.close();
+  });
+
+  it("returns 401 on a bad service token", async () => {
+    const app = await buildApp();
+    await app.inject({ method: "POST", url: "/v1/auth/register", payload: registerBody });
+    const res = await app.inject({
+      method: "GET",
+      url: `/internal/users/${repo.users[0]!.id}`,
+      headers: { "x-service-token": "wrong-token" },
+    });
+    expect(res.statusCode).toBe(401);
+    await app.close();
+  });
+
+  it("validates register payloads (400 VALIDATION_ERROR)", async () => {
+    const app = await buildApp();
+    const res = await app.inject({
+      method: "POST",
+      url: "/v1/auth/register",
+      payload: { username: "ab", password: "short", deviceId: "d", appVersion: "" },
+    });
+    expect(res.statusCode).toBe(400);
+    expect(res.json().error.code).toBe("VALIDATION_ERROR");
+    await app.close();
+  });
+});

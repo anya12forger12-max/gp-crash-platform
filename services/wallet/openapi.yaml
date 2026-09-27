@@ -1,0 +1,262 @@
+openapi: 3.0.3
+info:
+  title: Wallet Service
+  description: Balances ledger (source of truth for money). Only called by the API gateway (public) or other internal services (internal).
+  version: 0.1.0
+servers:
+  - url: http://localhost:3002
+paths:
+  /health:
+    get:
+      summary: Liveness probe
+      operationId: walletHealth
+      responses:
+        "200":
+          description: Service is up
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: ok
+                  service:
+                    type: string
+                    example: wallet
+  /v1/wallet/balance:
+    get:
+      summary: Current wallet balance for the authenticated user
+      security:
+        - GatewayUserHeader: []
+      operationId: getBalance
+      responses:
+        "200":
+          description: Balance
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiSuccess"
+        "401":
+          description: Missing x-user-id
+        "404":
+          description: No wallet yet
+  /v1/wallet/transactions:
+    get:
+      summary: Paginated transaction history, optional type filter
+      security:
+        - GatewayUserHeader: []
+      operationId: listTransactions
+      parameters:
+        - name: cursor
+          in: query
+          schema:
+            type: string
+        - name: limit
+          in: query
+          schema:
+            type: integer
+          default: 20
+        - name: type
+          in: query
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Paginated ledger entries
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiSuccess"
+        "401":
+          description: Missing x-user-id
+  /internal/wallet/debit:
+    post:
+      summary: Debit a user's balance (only other internal services)
+      security:
+        - ServiceToken: []
+      operationId: debit
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/WalletDebit"
+      responses:
+        "200":
+          description: Movement applied (or idempotently replayed)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiSuccess"
+        "401":
+          description: Bad service token
+        "404":
+          description: No wallet
+        "422":
+          description: INSUFFICIENT_FUNDS
+  /internal/wallet/credit:
+    post:
+      summary: Credit a user's balance (only other internal services)
+      security:
+        - ServiceToken: []
+      operationId: credit
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/WalletCredit"
+      responses:
+        "200":
+          description: Movement applied (or idempotently replayed)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiSuccess"
+        "401":
+          description: Bad service token
+        "404":
+          description: No wallet
+  /internal/wallet/{userId}:
+    get:
+      summary: Wallet row for internal consumers (audit, admin tooling)
+      security:
+        - ServiceToken: []
+      operationId: getInternalWallet
+      parameters:
+        - name: userId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Wallet
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiSuccess"
+        "401":
+          description: Bad service token
+        "404":
+          description: No wallet
+  /internal/wallet/{userId}/transactions:
+    get:
+      summary: Ledger for internal consumers
+      security:
+        - ServiceToken: []
+      operationId: getInternalLedger
+      parameters:
+        - name: userId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: limit
+          in: query
+          schema:
+            type: integer
+          default: 50
+      responses:
+        "200":
+          description: Ledger entries
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiSuccess"
+        "401":
+          description: Bad service token
+components:
+  securitySchemes:
+    ServiceToken:
+      type: apiKey
+      in: header
+      name: x-service-token
+    GatewayUserHeader:
+      type: apiKey
+      in: header
+      name: x-user-id
+  schemas:
+    WalletState:
+      type: object
+      required: [balance, currency]
+      properties:
+        balance:
+          type: string
+          description: 8dp money string
+        currency:
+          type: string
+          example: INR
+    LedgerEntry:
+      type: object
+      required: [id, type, amount, balanceAfter, referenceType, referenceId, createdAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        type:
+          type: string
+        amount:
+          type: string
+        balanceAfter:
+          type: string
+        referenceType:
+          type: string
+          nullable: true
+        referenceId:
+          type: string
+          format: uuid
+          nullable: true
+        createdAt:
+          type: string
+          format: date-time
+    WalletMovementBase:
+      type: object
+      required: [userId, amount, type, referenceType, idempotencyKey]
+      properties:
+        userId:
+          type: string
+          format: uuid
+        amount:
+          type: string
+        referenceType:
+          type: string
+          enum: [bet, payment, vip, referral, admin]
+        referenceId:
+          type: string
+          format: uuid
+        idempotencyKey:
+          type: string
+          minLength: 8
+          maxLength: 128
+    WalletDebit:
+      allOf:
+        - $ref: "#/components/schemas/WalletMovementBase"
+        - type: object
+          required: [type]
+          properties:
+            type:
+              type: string
+              enum: [bet, withdrawal]
+    WalletCredit:
+      allOf:
+        - $ref: "#/components/schemas/WalletMovementBase"
+        - type: object
+          required: [type]
+          properties:
+            type:
+              type: string
+              enum: [payout, deposit, bet_refund, rakeback, referral_commission, withdrawal_reversal, adjustment]
+    ApiSuccess:
+      type: object
+      properties:
+        request_id:
+          type: string
+        success:
+          type: boolean
+          example: true
+        data:
+          type: object

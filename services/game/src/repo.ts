@@ -1,0 +1,364 @@
+import { randomUUID } from "node:crypto";
+import type { Pool } from "pg";
+import type { Money } from "@gp/shared-types";
+import { serverSeedHash } from "@gp/shared-types";
+
+export interface GameRow {
+  id: number;
+  code: string;
+  name: string;
+  enabled: boolean;
+}
+
+export interface ServerSeedRow {
+  id: string;
+  seed: string;
+  seedHash: string;
+  revealed: boolean;
+  revealedAt: string | null;
+  createdAt: string;
+}
+
+export interface UserSeedRow {
+  id: string;
+  userId: string;
+  serverSeedId: string;
+  clientSeed: string;
+  nonce: string;
+  active: boolean;
+  createdAt: string;
+}
+
+export interface RoundRow {
+  id: string;
+  gameId: number;
+  roundNumber: string;
+  serverSeedId: string;
+  seedHash: string;
+  clientSeed: string;
+  nonce: string;
+  crashPoint: Money;
+  status: "waiting" | "running" | "crashed" | "settled";
+  startedAt: string | null;
+  endedAt: string | null;
+  createdAt: string;
+}
+
+export interface BetRow {
+  id: string;
+  userId: string;
+  roundId: string;
+  gameId: number;
+  amount: Money;
+  autoCashout: Money | null;
+  cashoutMultiplier: Money | null;
+  payout: Money;
+  status: "placed" | "cashed_out" | "lost" | "cancelled";
+  clientSeed: string;
+  nonce: string;
+  idempotencyKey: string;
+  settledAt: string | null;
+  createdAt: string;
+}
+
+export interface CreateRoundInput {
+  id: string;
+  gameId: number;
+  roundNumber: string;
+  serverSeedId: string;
+  seedHash: string;
+  clientSeed: string;
+  nonce: string;
+  crashPoint: Money;
+}
+
+export interface InsertBetInput {
+  id: string;
+  userId: string;
+  roundId: string;
+  gameId: number;
+  amount: Money;
+  autoCashout: Money | null;
+  clientSeed: string;
+  nonce: string;
+  idempotencyKey: string;
+}
+
+export interface GameRepository {
+  // games
+  listGames(): Promise<GameRow[]>;
+  getGameByCode(code: string): Promise<GameRow | null>;
+
+  // server seeds
+  createServerSeed(seed: string): Promise<ServerSeedRow>;
+  getActiveServerSeed(): Promise<ServerSeedRow | null>;
+  getServerSeed(id: string): Promise<ServerSeedRow | null>;
+  revealServerSeed(id: string): Promise<void>;
+
+  // user seeds
+  getUserSeed(userId: string, serverSeedId: string): Promise<UserSeedRow | null>;
+  getUserSeeds(userId: string): Promise<UserSeedRow[]>;
+  getOrCreateUserSeed(userId: string, serverSeedId: string, clientSeed: string, nonce: string): Promise<UserSeedRow>;
+  setUserSeedClientSeed(userId: string, serverSeedId: string, clientSeed: string): Promise<UserSeedRow>;
+  nextUserSeedNonce(userId: string, serverSeedId: string): Promise<string>;
+
+  // rounds
+  createRound(input: CreateRoundInput): Promise<RoundRow>;
+  getRound(id: string): Promise<RoundRow | null>;
+  getLatestRoundNumber(gameId: number): Promise<string>;
+  setRoundStatus(id: string, status: RoundRow["status"], extra?: { startedAt?: string; endedAt?: string }): Promise<void>;
+  listRecentRounds(gameId: number, limit: number): Promise<RoundRow[]>;
+
+  // bets
+  insertBet(input: InsertBetInput): Promise<BetRow>;
+  getBet(id: string): Promise<BetRow | null>;
+  findBetByIdempotencyKey(key: string): Promise<BetRow | null>;
+  listRoundBets(roundId: string): Promise<BetRow[]>;
+  setBetCashout(betId: string, multiplier: Money, payout: Money): Promise<void>;
+  setBetLost(betId: string): Promise<void>;
+  setBetCancelled(betId: string): Promise<void>;
+
+  // platform config
+  getConfig(key: string): Promise<unknown | null>;
+  setConfig(key: string, value: unknown): Promise<void>;
+}
+
+function numToMoney(v: string): Money {
+  return v === null || v === undefined ? "0" : String(v);
+}
+
+export class PgGameRepository implements GameRepository {
+  private readonly pool: Pool;
+
+  constructor(pool: Pool) {
+    this.pool = pool;
+  }
+
+  private async one<T>(q: string, params: unknown[] = []): Promise<T | null> {
+    const res = await this.pool.query(q, params);
+    const row = res.rows[0];
+    return (row === undefined || row === null ? null : (row as T));
+  }
+
+  async listGames(): Promise<GameRow[]> {
+    const res = await this.pool.query<GameRow>("SELECT * FROM games ORDER BY id");
+    return res.rows;
+  }
+
+  async getGameByCode(code: string): Promise<GameRow | null> {
+    return this.one<GameRow>("SELECT * FROM games WHERE code = $1", [code]);
+  }
+
+  async createServerSeed(seed: string): Promise<ServerSeedRow> {
+    const id = randomUUID();
+    return this.one<ServerSeedRow>(
+      `INSERT INTO server_seeds (id, seed, seed_hash) VALUES ($1, $2, $3)
+       RETURNING id, seed, seed_hash AS "seedHash", revealed, revealed_at AS "revealedAt", created_at AS "createdAt"`,
+      [id, seed, serverSeedHash(seed)],
+    ).then((r) => r as ServerSeedRow);
+  }
+
+  async getActiveServerSeed(): Promise<ServerSeedRow | null> {
+    return this.one<ServerSeedRow>(
+      `SELECT id, seed, seed_hash AS "seedHash", revealed, revealed_at AS "revealedAt", created_at AS "createdAt"
+       FROM server_seeds WHERE revealed = false ORDER BY created_at DESC LIMIT 1`,
+    );
+  }
+
+  async getServerSeed(id: string): Promise<ServerSeedRow | null> {
+    return this.one<ServerSeedRow>(
+      `SELECT id, seed, seed_hash AS "seedHash", revealed, revealed_at AS "revealedAt", created_at AS "createdAt"
+       FROM server_seeds WHERE id = $1`,
+      [id],
+    );
+  }
+
+  async revealServerSeed(id: string): Promise<void> {
+    await this.pool.query(`UPDATE server_seeds SET revealed = true, revealed_at = now() WHERE id = $1`, [id]);
+  }
+
+  async getUserSeed(userId: string, serverSeedId: string): Promise<UserSeedRow | null> {
+    return this.one<UserSeedRow>(
+      `SELECT id, user_id AS "userId", server_seed_id AS "serverSeedId", client_seed AS "clientSeed",
+              nonce, active, created_at AS "createdAt"
+       FROM user_seeds WHERE user_id = $1 AND server_seed_id = $2 AND active = true ORDER BY created_at DESC LIMIT 1`,
+      [userId, serverSeedId],
+    );
+  }
+
+  async getUserSeeds(userId: string): Promise<UserSeedRow[]> {
+    const res = await this.pool.query<UserSeedRow>(
+      `SELECT id, user_id AS "userId", server_seed_id AS "serverSeedId", client_seed AS "clientSeed",
+              nonce, active, created_at AS "createdAt"
+       FROM user_seeds WHERE user_id = $1 ORDER BY created_at DESC`,
+      [userId],
+    );
+    return res.rows;
+  }
+
+  async getOrCreateUserSeed(userId: string, serverSeedId: string, clientSeed: string, nonce: string): Promise<UserSeedRow> {
+    const existing = await this.getUserSeed(userId, serverSeedId);
+    if (existing) return existing;
+    const id = randomUUID();
+    return this.one<UserSeedRow>(
+      `INSERT INTO user_seeds (id, user_id, server_seed_id, client_seed, nonce) VALUES ($1, $2, $3, $4, $5)
+       RETURNING id, user_id AS "userId", server_seed_id AS "serverSeedId", client_seed AS "clientSeed",
+                 nonce, active, created_at AS "createdAt"`,
+      [id, userId, serverSeedId, clientSeed, nonce],
+    ).then((r) => r as UserSeedRow);
+  }
+
+  async setUserSeedClientSeed(userId: string, serverSeedId: string, clientSeed: string): Promise<UserSeedRow> {
+    return this.getOrCreateUserSeed(userId, serverSeedId, clientSeed, "0");
+  }
+
+  async nextUserSeedNonce(userId: string, serverSeedId: string): Promise<string> {
+    await this.pool.query(
+      `INSERT INTO user_seeds (id, user_id, server_seed_id, client_seed, nonce)
+       SELECT $1, $2, $3, 'changeme', 1
+       WHERE NOT EXISTS (SELECT 1 FROM user_seeds WHERE user_id = $2 AND server_seed_id = $3 AND active = true)`,
+      [randomUUID(), userId, serverSeedId],
+    );
+    const res = await this.pool.query(
+      `UPDATE user_seeds SET nonce = nonce + 1, active = true
+       WHERE user_id = $1 AND server_seed_id = $2 AND active = true
+       RETURNING nonce`,
+      [userId, serverSeedId],
+    );
+    if (res.rows.length === 0) {
+      await this.pool.query(
+        `INSERT INTO user_seeds (id, user_id, server_seed_id, client_seed, nonce) VALUES ($1, $2, $3, 'changeme', 1)`,
+        [randomUUID(), userId, serverSeedId],
+      );
+      return "1";
+    }
+    return String(res.rows[0].nonce);
+  }
+
+  async createRound(input: CreateRoundInput): Promise<RoundRow> {
+    return this.one<RoundRow>(
+      `INSERT INTO game_rounds (id, game_id, round_number, server_seed_id, seed_hash, client_seed, nonce, crash_point, status)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'waiting')
+       RETURNING id, game_id AS "gameId", round_number AS "roundNumber", server_seed_id AS "serverSeedId",
+                 seed_hash AS "seedHash", client_seed AS "clientSeed", nonce, crash_point AS "crashPoint",
+                 status, started_at AS "startedAt", ended_at AS "endedAt", created_at AS "createdAt"`,
+      [input.id, input.gameId, input.roundNumber, input.serverSeedId, input.seedHash, input.clientSeed, input.nonce, input.crashPoint],
+    ).then((r) => r as RoundRow);
+  }
+
+  async getRound(id: string): Promise<RoundRow | null> {
+    return this.one<RoundRow>(
+      `SELECT id, game_id AS "gameId", round_number AS "roundNumber", server_seed_id AS "serverSeedId",
+              seed_hash AS "seedHash", client_seed AS "clientSeed", nonce, crash_point AS "crashPoint",
+              status, started_at AS "startedAt", ended_at AS "endedAt", created_at AS "createdAt"
+       FROM game_rounds WHERE id = $1`,
+      [id],
+    );
+  }
+
+  async getLatestRoundNumber(gameId: number): Promise<string> {
+    const row = await this.one<{ n: string }>("SELECT COALESCE(MAX(round_number), 0) AS n FROM game_rounds WHERE game_id = $1", [gameId]);
+    return row?.n ?? "0";
+  }
+
+  async setRoundStatus(id: string, status: RoundRow["status"], extra?: { startedAt?: string; endedAt?: string }): Promise<void> {
+    const started = extra?.startedAt ?? (status === "running" ? "now()" : null);
+    await this.pool.query(
+      `UPDATE game_rounds SET status = $2, started_at = COALESCE($3, started_at), ended_at = $4 WHERE id = $1`,
+      [
+        id,
+        status,
+        status === "running" ? (started ?? "now()") : null,
+        status === "crashed" || status === "settled" ? "now()" : null,
+      ],
+    );
+  }
+
+  async listRecentRounds(gameId: number, limit: number): Promise<RoundRow[]> {
+    const res = await this.pool.query<RoundRow>(
+      `SELECT id, game_id AS "gameId", round_number AS "roundNumber", server_seed_id AS "serverSeedId",
+              seed_hash AS "seedHash", client_seed AS "clientSeed", nonce, crash_point AS "crashPoint",
+              status, started_at AS "startedAt", ended_at AS "endedAt", created_at AS "createdAt"
+       FROM game_rounds WHERE game_id = $1 ORDER BY round_number DESC LIMIT $2`,
+      [gameId, limit],
+    );
+    return res.rows;
+  }
+
+  async insertBet(input: InsertBetInput): Promise<BetRow> {
+    return this.one<BetRow>(
+      `INSERT INTO bets (id, user_id, round_id, game_id, amount, auto_cashout, client_seed, nonce, idempotency_key)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+       RETURNING id, user_id AS "userId", round_id AS "roundId", game_id AS "gameId", amount AS "amount",
+                 auto_cashout AS "autoCashout", cashout_multiplier AS "cashoutMultiplier", payout,
+                 status, client_seed AS "clientSeed", nonce, idempotency_key AS "idempotencyKey",
+                 settled_at AS "settledAt", created_at AS "createdAt"`,
+      [input.id, input.userId, input.roundId, input.gameId, input.amount, input.autoCashout, input.clientSeed, input.nonce, input.idempotencyKey],
+    ).then((r) => r as BetRow);
+  }
+
+  async getBet(id: string): Promise<BetRow | null> {
+    return this.one<BetRow>(
+      `SELECT id, user_id AS "userId", round_id AS "roundId", game_id AS "gameId", amount AS "amount",
+              auto_cashout AS "autoCashout", cashout_multiplier AS "cashoutMultiplier", payout,
+              status, client_seed AS "clientSeed", nonce, idempotency_key AS "idempotencyKey",
+              settled_at AS "settledAt", created_at AS "createdAt"
+       FROM bets WHERE id = $1`,
+      [id],
+    );
+  }
+
+  async findBetByIdempotencyKey(key: string): Promise<BetRow | null> {
+    return this.one<BetRow>(
+      `SELECT id, user_id AS "userId", round_id AS "roundId", game_id AS "gameId", amount AS "amount",
+              auto_cashout AS "autoCashout", cashout_multiplier AS "cashoutMultiplier", payout,
+              status, client_seed AS "clientSeed", nonce, idempotency_key AS "idempotencyKey",
+              settled_at AS "settledAt", created_at AS "createdAt"
+       FROM bets WHERE idempotency_key = $1`,
+      [key],
+    );
+  }
+
+  async listRoundBets(roundId: string): Promise<BetRow[]> {
+    const res = await this.pool.query<BetRow>(
+      `SELECT id, user_id AS "userId", round_id AS "roundId", game_id AS "gameId", amount AS "amount",
+              auto_cashout AS "autoCashout", cashout_multiplier AS "cashoutMultiplier", payout,
+              status, client_seed AS "clientSeed", nonce, idempotency_key AS "idempotencyKey",
+              settled_at AS "settledAt", created_at AS "createdAt"
+       FROM bets WHERE round_id = $1`,
+      [roundId],
+    );
+    return res.rows;
+  }
+
+  async setBetCashout(betId: string, multiplier: Money, payout: Money): Promise<void> {
+    await this.pool.query(
+      `UPDATE bets SET status = 'cashed_out', cashout_multiplier = $2, payout = $3, settled_at = now() WHERE id = $1`,
+      [betId, multiplier, payout],
+    );
+  }
+
+  async setBetLost(betId: string): Promise<void> {
+    await this.pool.query(`UPDATE bets SET status = 'lost', payout = 0, settled_at = now() WHERE id = $1`, [betId]);
+  }
+
+  async setBetCancelled(betId: string): Promise<void> {
+    await this.pool.query(`UPDATE bets SET status = 'cancelled', payout = 0, settled_at = now() WHERE id = $1`, [betId]);
+  }
+
+  async getConfig(key: string): Promise<unknown | null> {
+    const row = await this.one<{ value: unknown }>("SELECT value FROM platform_config WHERE key = $1", [key]);
+    return row?.value ?? null;
+  }
+
+  async setConfig(key: string, value: unknown): Promise<void> {
+    await this.pool.query(
+      `INSERT INTO platform_config (key, value) VALUES ($1, $2)
+       ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`,
+      [key, JSON.stringify(value)],
+    );
+  }
+}
+
+// ---- PostgreSQL numeric columns come back as strings/lookups; tidy for domain use ----
+export { numToMoney };

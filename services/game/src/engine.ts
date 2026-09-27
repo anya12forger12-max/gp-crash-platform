@@ -1,0 +1,417 @@
+import { randomUUID } from "node:crypto";
+import { toMoney, toDecimal, monoidUlid, type InternalEventType } from "@gp/shared-types";
+import { computeCrashPoint, crashToMoney, multiplierAtElapsedMs } from "@gp/shared-types";
+import type { Redis } from "ioredis";
+import type { GameRepository } from "./repo.js";
+import type { Money } from "@gp/shared-types";
+import type { WalletClient } from "./wallet.js";
+
+export type PublishEvent = (type: InternalEventType, payload: Record<string, unknown>) => Promise<unknown>;
+
+export interface RoundEngineConfig {
+  gameCode: string;
+  bettingWindowMs: number;
+  tickIntervalMs: number;
+  houseEdge: number;
+  minBet: Money;
+  maxBet: Money;
+  maxPayout: Money;
+  /** interval between consecutive rounds (after settle, before next waiting) */
+  gapMs: number;
+}
+
+export interface LiveRound {
+  roundId: string;
+  game: string;
+  status: "waiting" | "running" | "crashed" | "settled";
+  roundNumber: string;
+  serverSeedHash: string;
+  startsAt: string | null;
+  startedAt: string | null;
+  crashPoint: Money;
+  multiplier: Money | null;
+}
+
+export interface EngineDeps {
+  repo: GameRepository;
+  redis: Redis;
+  config: RoundEngineConfig;
+  wallet: WalletClient;
+  publish: PublishEvent;
+  now?: () => number;
+  sleep?: (ms: number) => Promise<void>;
+  log?: (msg: string) => void;
+}
+
+const ROUND_CURRENT_KEY = "round:current:crash";
+const ROUND_BETS_KEY = (roundId: string) => `round:${roundId}:bets`;
+const ROUND_EXPOSURE_KEY = (roundId: string) => `round:${roundId}:exposure`;
+const LEADER_LOCK_KEY = "lock:round-leader";
+
+function iso(ms: number): string {
+  return new Date(ms).toISOString();
+}
+
+/** In-memory bet snapshot kept so the tick loop can auto-cashout without a DB hit. */
+export interface LiveBet {
+  betId: string;
+  userId: string;
+  amount: Money;
+  autoCashout: Money | null;
+  status: "placed" | "cashed_out" | "lost" | "cancelled";
+}
+
+/**
+ * Crash round engine (single leader; Redis lock `lock:round-leader`).
+ *
+ * The leader owns the full round lifecycle: create round + seed commitment,
+ * wait the betting window, tick out the multiplier, auto-cashout bets, crash
+ * when the multiplier crosses the pre-computed crash point, then settle.
+ * Followers serve reads and (via HTTP) bet placement/cashout from the shared
+ * Redis hash + Postgres state, so only one instance ever advances rounds.
+ */
+export class CrashRoundEngine {
+  private readonly repo: GameRepository;
+  private readonly redis: Redis;
+  private readonly config: RoundEngineConfig;
+  private readonly wallet: WalletClient;
+  private readonly publish: PublishEvent;
+  private readonly now: () => number;
+  private readonly sleep: (ms: number) => Promise<void>;
+  private readonly log: (msg: string) => void;
+
+  private stopped = false;
+  private leader = false;
+  private current: LiveRound | null = null;
+  private leaderLockValue: string | null = null;
+
+  constructor(deps: EngineDeps) {
+    this.repo = deps.repo;
+    this.redis = deps.redis;
+    this.config = deps.config;
+    this.wallet = deps.wallet;
+    this.publish = deps.publish;
+    this.now = deps.now ?? (() => Date.now());
+    this.sleep = deps.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
+    this.log = deps.log ?? ((msg) => console.log(`[game] ${msg}`));
+  }
+
+  get currentRound(): LiveRound | null {
+    return this.current;
+  }
+
+  get isLeader(): boolean {
+    return this.leader;
+  }
+
+  /** Swap engine-relevant config live (fed by config.updated events). */
+  updateConfig(cfg: RoundEngineConfig): void {
+    this.config.bettingWindowMs = cfg.bettingWindowMs;
+    this.config.tickIntervalMs = cfg.tickIntervalMs;
+    this.config.houseEdge = cfg.houseEdge;
+    this.config.minBet = cfg.minBet;
+    this.config.maxBet = cfg.maxBet;
+    this.config.maxPayout = cfg.maxPayout;
+    this.config.gapMs = cfg.gapMs;
+    this.log(
+      `config updated: bettingWindowMs=${cfg.bettingWindowMs} tickIntervalMs=${cfg.tickIntervalMs} houseEdge=${cfg.houseEdge}`,
+    );
+  }
+
+  async start(): Promise<void> {
+    this.stopped = false;
+    this.log(`starting crash engine (game=${this.config.gameCode})`);
+    // No need to await leadership — the loop re-checks every gap. Return once
+    // the loop is scheduled so index.ts can start serving HTTP.
+    void this.runLoop();
+  }
+
+  async stop(): Promise<void> {
+    this.stopped = true;
+    if (this.leaderLockValue) {
+      await this.redis.del(LEADER_LOCK_KEY).catch(() => undefined);
+      this.leaderLockValue = null;
+    }
+  }
+
+  private async runLoop(): Promise<void> {
+    while (!this.stopped) {
+      try {
+        if (!this.awaitLeadership()) {
+          await this.sleep(this.config.gapMs);
+          continue;
+        }
+        await this.runOneRound();
+      } catch (err) {
+        this.log(`round error: ${err instanceof Error ? err.message : String(err)}`);
+        await this.sleep(this.config.gapMs);
+      }
+    }
+  }
+
+  private async awaitLeadership(): Promise<boolean> {
+    if (this.leader) return true;
+    const value = monoidUlid();
+    const ok = await this.redis.set(LEADER_LOCK_KEY, value, "EX", 30, "NX");
+    if (ok) {
+      this.leader = true;
+      this.leaderLockValue = value;
+      this.log("acquired leader lock");
+      // keep the lock alive while rounds advance
+      void this.renewLock();
+    } else {
+      this.leader = false;
+    }
+    return this.leader;
+  }
+
+  private async renewLock(): Promise<void> {
+    while (this.leader && !this.stopped) {
+      await this.sleep(10000);
+      if (this.leaderLockValue) {
+        const got = await this.redis.get(LEADER_LOCK_KEY);
+        if (got === this.leaderLockValue) {
+          await this.redis.set(LEADER_LOCK_KEY, this.leaderLockValue, "EX", 30);
+        } else {
+          this.leader = false;
+          this.leaderLockValue = null;
+          return;
+        }
+      }
+    }
+  }
+
+  /** One full lifecycle: WAITING -> RUNNING -> CRASHED -> SETTLED. */
+  async runOneRound(): Promise<LiveRound> {
+    const game = await this.repo.getGameByCode(this.config.gameCode);
+    if (!game || !game.enabled) {
+      throw new Error(`game '${this.config.gameCode}' missing or disabled`);
+    }
+
+    // --- seed ---
+    let serverSeed = await this.repo.getActiveServerSeed();
+    if (!serverSeed) {
+      const seed = randomBytesHex();
+      serverSeed = await this.repo.createServerSeed(seed);
+      this.log(`created initial server seed ${serverSeed.id}`);
+    }
+    const nonce = (Number(await this.repo.getLatestRoundNumber(game.id)) + 1).toString();
+    const clientSeed = randomBytesHex(); // per-round salt
+    const crashPoint = crashToMoney(computeCrashPoint(serverSeed.seed, clientSeed, Number(nonce), this.config.houseEdge));
+
+    // --- wait state ---
+    const roundId = randomUUID();
+    const startsAt = this.now() + this.config.bettingWindowMs;
+    await this.repo.createRound({
+      id: roundId,
+      gameId: game.id,
+      roundNumber: nonce,
+      serverSeedId: serverSeed.id,
+      seedHash: serverSeed.seedHash,
+      clientSeed,
+      nonce,
+      crashPoint,
+    });
+
+    const waiting: LiveRound = {
+      roundId,
+      game: game.code,
+      status: "waiting",
+      roundNumber: nonce,
+      serverSeedHash: serverSeed.seedHash,
+      startsAt: iso(startsAt),
+      startedAt: null,
+      crashPoint,
+      multiplier: null,
+    };
+    this.current = waiting;
+
+    await this.redis.hset(ROUND_CURRENT_KEY, this.liveRoundToHash(waiting));
+    await this.publish("round.waiting", {
+      roundId,
+      game: game.code,
+      serverSeedHash: serverSeed.seedHash,
+      startsAt: waiting.startsAt,
+    });
+
+    await this.sleep(this.config.bettingWindowMs);
+    if (this.stopped) return waiting;
+
+    // --- running ---
+    const startedAtMs = this.now();
+    const startedAt = iso(startedAtMs);
+    await this.repo.setRoundStatus(roundId, "running", { startedAt });
+    const running: LiveRound = { ...waiting, status: "running", startedAt, multiplier: "1" };
+    this.current = running;
+    await this.redis.hset(ROUND_CURRENT_KEY, this.liveRoundToHash(running));
+    await this.publish("round.started", { roundId, startedAt });
+
+    const crashDecimal = toDecimal(crashPoint);
+    const round = running;
+    while (true) {
+      if (this.stopped) return round;
+      const elapsedMs = this.now() - startedAtMs;
+      const multiplier = multiplierAtElapsedMs(elapsedMs);
+      await this.processAutoCashouts(roundId, multiplier);
+      const multDecimal = toDecimal(multiplier);
+      if (multDecimal.gte(crashDecimal)) break;
+
+      await this.publish("round.tick", { roundId, multiplier, elapsedMs });
+      const ticked: LiveRound = { ...round, multiplier };
+      this.current = ticked;
+      await this.redis.hset(ROUND_CURRENT_KEY, this.liveRoundToHash(ticked));
+      await this.sleep(this.config.tickIntervalMs);
+    }
+
+    // --- crashed + settled ---
+    await this.repo.setRoundStatus(roundId, "crashed");
+    await this.repo.setRoundStatus(roundId, "settled");
+    const settled: LiveRound = { ...round, status: "crashed", multiplier: crashPoint };
+    this.current = settled;
+    await this.redis.hset(ROUND_CURRENT_KEY, this.liveRoundToHash(settled));
+
+    await this.publish("round.crashed", { roundId, crashPoint });
+    await this.settleBets(roundId, crashPoint);
+    this.log(`round ${roundId} crashed at ${crashPoint} (nonce ${nonce})`);
+    await this.sleep(this.config.gapMs);
+    return settled;
+  }
+
+  /** Mark ALL still-placed bets lost and publish one bet.settled per bet. */
+  private async settleBets(roundId: string, crashPoint: Money): Promise<void> {
+    const bets = await this.redis.hgetall(ROUND_BETS_KEY(roundId));
+    for (const [betId, raw] of Object.entries(bets)) {
+      const bet = JSON.parse(raw) as LiveBet;
+      if (bet.status === "placed") {
+        await this.repo.setBetLost(betId);
+        bet.status = "lost";
+        await this.redis.hset(ROUND_BETS_KEY(roundId), betId, JSON.stringify(bet));
+        await this.publish("bet.settled", {
+          betId,
+          userId: bet.userId,
+          roundId,
+          game: this.config.gameCode,
+          amount: bet.amount,
+          multiplier: crashPoint,
+          payout: "0",
+          status: "lost",
+        });
+      }
+    }
+    await this.redis.hdel(ROUND_CURRENT_KEY, "multiplier");
+  }
+
+  private async processAutoCashouts(roundId: string, multiplier: Money): Promise<void> {
+    const bets = await this.redis.hgetall(ROUND_BETS_KEY(roundId));
+    const mult2 = toDecimal(multiplier);
+    for (const raw of Object.values(bets)) {
+      const bet = JSON.parse(raw) as LiveBet;
+      if (bet.status !== "placed" || bet.autoCashout === null) continue;
+      const auto = toDecimal(bet.autoCashout);
+      if (mult2.gte(auto)) {
+        const payout = toMoney(toDecimal(bet.amount).times(auto));
+        await this.autoCashOut(roundId, bet, payout, bet.autoCashout);
+      }
+    }
+  }
+
+  /** Auto-cashout: wallet credit first, then record. No double credit vs the manual route (per-bet idempotency key). */
+  private async autoCashOut(roundId: string, bet: LiveBet, payout: Money, multiplier: Money): Promise<void> {
+    const wm = await this.wallet.credit({
+      userId: bet.userId,
+      amount: payout,
+      type: "payout",
+      idempotencyKey: `cashout:${bet.betId}`,
+    });
+    if (!wm.ok) {
+      this.log(`auto-cashout credit failed for bet ${bet.betId}: ${wm.code} ${wm.message ?? ""}`);
+      return;
+    }
+    await this.cashOutBet(roundId, bet, payout, multiplier);
+  }
+
+  /**
+   * Record a settled cashout (DB + live Redis + event). Callers are responsible
+   * for having credited the wallet first — the manual route and the auto-cashout
+   * path both use the same `cashout:{betId}` idempotency key, so a retried credit
+   * is a no-op and a bet can never be paid twice.
+   */
+  async cashOutBet(roundId: string, bet: LiveBet, payout: Money, multiplier: Money): Promise<void> {
+    await this.repo.setBetCashout(bet.betId, multiplier, payout);
+    await this.redis.hset(ROUND_BETS_KEY(roundId), bet.betId, JSON.stringify({ ...bet, status: "cashed_out" }));
+    await this.publish("bet.settled", {
+      betId: bet.betId,
+      userId: bet.userId,
+      roundId,
+      game: this.config.gameCode,
+      amount: bet.amount,
+      multiplier,
+      payout,
+      status: "cashed_out",
+    });
+  }
+
+  // ---------- helpers shared with the HTTP layer ----------
+
+  liveRoundToHash(r: LiveRound): Record<string, string> {
+    return {
+      roundId: r.roundId,
+      game: r.game,
+      status: r.status,
+      roundNumber: r.roundNumber,
+      serverSeedHash: r.serverSeedHash,
+      startsAt: r.startsAt ?? "",
+      startedAt: r.startedAt ?? "",
+      crashPoint: r.crashPoint,
+      multiplier: r.multiplier ?? "",
+    };
+  }
+
+  static liveRoundFromHash(hash: Record<string, string>): LiveRound | null {
+    if (!hash.roundId) return null;
+    return {
+      roundId: hash.roundId,
+      game: hash.game ?? "crash",
+      status: (hash.status as LiveRound["status"]) ?? "waiting",
+      roundNumber: hash.roundNumber ?? "0",
+      serverSeedHash: hash.serverSeedHash ?? "",
+      startsAt: hash.startsAt || null,
+      startedAt: hash.startedAt || null,
+      crashPoint: hash.crashPoint ?? "1",
+      multiplier: hash.multiplier || null,
+    };
+  }
+
+  async readCurrentRound(): Promise<LiveRound | null> {
+    const hash = await this.redis.hgetall(ROUND_CURRENT_KEY);
+    return CrashRoundEngine.liveRoundFromHash(hash);
+  }
+
+  async addLiveBet(roundId: string, bet: LiveBet): Promise<void> {
+    await this.redis.hset(ROUND_BETS_KEY(roundId), bet.betId, JSON.stringify(bet));
+    await this.redis.incrbyfloat(ROUND_EXPOSURE_KEY(roundId), toDecimal(bet.amount).toString());
+  }
+
+  async removeLiveBet(roundId: string, betId: string, amount: Money): Promise<void> {
+    await this.redis.hdel(ROUND_BETS_KEY(roundId), betId);
+    await this.redis.incrbyfloat(ROUND_EXPOSURE_KEY(roundId), toDecimal(amount).times(-1).toString());
+  }
+
+  async getRoundExposure(roundId: string): Promise<Money> {
+    const raw = await this.redis.get(ROUND_EXPOSURE_KEY(roundId));
+    return raw ?? "0";
+  }
+
+  async countLiveBets(roundId: string): Promise<number> {
+    const bets = await this.redis.hgetall(ROUND_BETS_KEY(roundId));
+    return bets === null ? 0 : Object.keys(bets).length;
+  }
+}
+
+export { ROUND_CURRENT_KEY, ROUND_BETS_KEY, ROUND_EXPOSURE_KEY, LEADER_LOCK_KEY };
+
+function randomBytesHex(): string {
+  return randomUUID().replace(/-/g, "") + randomUUID().replace(/-/g, "");
+}
+
+export type { RoundRow } from "./repo.js";

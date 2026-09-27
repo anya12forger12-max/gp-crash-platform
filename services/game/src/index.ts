@@ -1,0 +1,73 @@
+import { Redis } from "ioredis";
+import pg from "pg";
+import { loadEnv } from "@gp/config";
+import { EventBus } from "@gp/event-bus";
+import { gameEnvSchema } from "./env.js";
+import { PgGameRepository } from "./repo.js";
+import { CrashRoundEngine, type PublishEvent } from "./engine.js";
+import { HttpWalletClient } from "./wallet.js";
+import { buildGameService } from "./app.js";
+import { loadEngineConfig, syncEngineConfig } from "./config-sync.js";
+
+const env = loadEnv(gameEnvSchema);
+const { PORT, DATABASE_URL } = env;
+
+const pool = new pg.Pool({ connectionString: DATABASE_URL, max: 20 });
+const redis = new Redis(env.REDIS_URL, { maxRetriesPerRequest: 3 });
+const bus = new EventBus(env.REDIS_URL);
+const publish: PublishEvent = (type, payload) => bus.publish(type, payload);
+
+const repo = new PgGameRepository(pool);
+const wallet = new HttpWalletClient(env.WALLET_URL, env.SERVICE_TOKEN);
+
+const engine = new CrashRoundEngine({
+  repo,
+  redis,
+  config: await loadEngineConfig(repo),
+  wallet,
+  publish,
+});
+
+const app = await buildGameService({ env, repo, redis, engine, wallet, publish });
+
+// Follow `config.updated` (published by admin services) and reflect game-affecting
+// changes the next round by re-deriving engine config. Round lifecycle is owned by
+// the running loop; keys that only affect bet sizing are read live by the routes.
+const stopConsuming = await bus.subscribe(
+  async (envelope) => {
+    // awaited (not fire-and-forget) so a failed mirror is retried by the bus and
+    // ultimately dead-lettered, instead of being lost with a success log line
+    const applied = await syncEngineConfig(repo, engine, envelope.payload as { key?: unknown; value?: unknown });
+    if (applied) {
+      app.log.info(`game config updated via config.updated (key=${String((envelope.payload as { key?: unknown }).key)})`);
+    }
+  },
+  ["config.updated"],
+  {
+    group: "game-consumers",
+    consumer: `game-${process.pid}`,
+    maxRetries: 5,
+    blockMs: 5000,
+  },
+);
+
+const start = async () => {
+  try {
+    await app.listen({ port: PORT, host: "0.0.0.0" });
+    await engine.start();
+  } catch (e) {
+    app.log.fatal(e, "game service failed to start");
+    await stopConsuming();
+    await app.close();
+    await pool.end();
+    redis.disconnect();
+    await bus.close();
+    process.exit(1);
+  }
+};
+
+void start();
+
+export type { GameBuildOptions } from "./app.js";
+export { buildGameService } from "./app.js";
+export { gameEnvSchema, type GameEnv } from "./env.js";

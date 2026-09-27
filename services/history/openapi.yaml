@@ -1,0 +1,215 @@
+openapi: 3.0.3
+info:
+  title: History Service
+  description: >-
+    Bet ledger read model and leaderboard. Rows arrive from the `bet.settled`
+    event, keyed on bet_id so a redelivered settlement cannot double-insert.
+    The leaderboard ranks settled wins only and masks usernames by default so the
+    board cannot be scraped for handles.
+  version: 0.1.0
+servers:
+  - url: http://localhost:3005
+security:
+  - PlayerBearer: []
+paths:
+  /health:
+    get:
+      summary: Liveness probe
+      operationId: historyHealth
+      security: []
+      responses:
+        "200": { description: Service is up }
+  /ready:
+    get:
+      summary: Readiness probe
+      operationId: historyReady
+      security: []
+      responses:
+        "200": { description: Database reachable }
+        "503": { description: Database unreachable }
+  /v1/history/bets:
+    get:
+      summary: The caller's bet ledger
+      operationId: listBets
+      parameters:
+        - in: query
+          name: game
+          schema: { type: string, example: crash }
+        - in: query
+          name: status
+          schema: { $ref: "#/components/schemas/BetStatus" }
+        - in: query
+          name: from
+          schema: { type: string, format: date-time }
+        - in: query
+          name: to
+          schema: { type: string, format: date-time }
+        - in: query
+          name: limit
+          schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+        - in: query
+          name: offset
+          schema: { type: integer, minimum: 0, default: 0 }
+      responses:
+        "200":
+          description: Bets, newest first, with a summary of the loaded page
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiSuccess"
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        required: [items, total, limit, offset, summary]
+                        properties:
+                          items:
+                            type: array
+                            items: { $ref: "#/components/schemas/Bet" }
+                          total: { type: integer }
+                          limit: { type: integer }
+                          offset: { type: integer }
+                          summary: { $ref: "#/components/schemas/Summary" }
+        "400": { description: Unknown status filter }
+  /v1/history/bets/{id}:
+    get:
+      summary: Single bet detail
+      description: Includes the round seeds needed to verify the outcome.
+      operationId: getBet
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: Bet detail
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiSuccess"
+                  - type: object
+                    properties:
+                      data:
+                        allOf:
+                          - $ref: "#/components/schemas/Bet"
+                          - type: object
+                            properties:
+                              verifyPath: { type: string, example: "/fairness/verify/<roundId>" }
+        "404": { description: Bet not found, including another player's bet }
+  /v1/leaderboard:
+    get:
+      summary: Top 50 winners for a period
+      description: Whole-UTC-day windows, always including the current day. Only settled wins rank.
+      operationId: leaderboard
+      parameters:
+        - in: query
+          name: period
+          schema: { type: string, enum: [daily, weekly], default: daily }
+      responses:
+        "200":
+          description: Ranked winners
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiSuccess"
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        required: [period, from, to, entries]
+                        properties:
+                          period: { type: string, enum: [daily, weekly] }
+                          from: { type: string, format: date-time }
+                          to: { type: string, format: date-time }
+                          entries:
+                            type: array
+                            items: { $ref: "#/components/schemas/LeaderboardEntry" }
+  /internal/users/{id}/bets:
+    get:
+      summary: A user's recent bets (admin user detail)
+      operationId: internalUserBets
+      security:
+        - ServiceToken: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+        - in: query
+          name: limit
+          schema: { type: integer, default: 20, maximum: 200 }
+      responses:
+        "200": { description: Recent bets }
+        "401": { description: Invalid service token }
+components:
+  schemas:
+    Money:
+      type: string
+      pattern: "^-?\\d+(\\.\\d{1,8})?$"
+      description: Canonical NUMERIC(20,8) decimal string, never a JSON number.
+      example: "45.50000000"
+    BetStatus:
+      type: string
+      enum: [cashed_out, lost, cancelled]
+    Bet:
+      type: object
+      properties:
+        betId: { type: string, format: uuid }
+        roundId: { type: string, format: uuid }
+        game: { type: string, example: crash }
+        amount: { $ref: "#/components/schemas/Money" }
+        multiplier: { type: string, nullable: true, example: "2.28" }
+        payout: { $ref: "#/components/schemas/Money" }
+        status: { $ref: "#/components/schemas/BetStatus" }
+        serverSeedHash: { type: string, nullable: true }
+        clientSeed: { type: string, nullable: true }
+        nonce: { type: string, nullable: true }
+        placedAt: { type: string, format: date-time }
+        settledAt: { type: string, format: date-time, nullable: true }
+    Summary:
+      type: object
+      properties:
+        totalWagered: { $ref: "#/components/schemas/Money" }
+        totalPayout: { $ref: "#/components/schemas/Money" }
+        net: { $ref: "#/components/schemas/Money" }
+    LeaderboardEntry:
+      type: object
+      properties:
+        rank: { type: integer, minimum: 1 }
+        userId: { type: string, format: uuid }
+        username: { type: string, description: Masked unless LEADERBOARD_MASK is disabled. }
+        totalPayout: { $ref: "#/components/schemas/Money" }
+        bestMultiplier: { type: string, example: "9.90" }
+    ApiSuccess:
+      type: object
+      required: [request_id, success, data]
+      properties:
+        request_id: { type: string }
+        success: { const: true }
+        data: {}
+    ApiError:
+      type: object
+      required: [request_id, error]
+      properties:
+        request_id: { type: string }
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: { type: string }
+            message: { type: string }
+  securitySchemes:
+    PlayerBearer:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Player access token. The gateway verifies it and injects X-User-Id.
+    ServiceToken:
+      type: apiKey
+      in: header
+      name: x-service-token
+      description: Shared internal secret.

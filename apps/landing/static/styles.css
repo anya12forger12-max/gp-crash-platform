@@ -1,0 +1,142 @@
+/*
+ * Landing page styles. Colours mirror packages/ui/src/tokens.css so the download
+ * page and the installed app read as one product.
+ */
+:root {
+  --bg: #0b0e14;
+  --surface: #141923;
+  --surface-2: #1c2330;
+  --border: #262f3f;
+  --text: #e8ecf2;
+  --text-muted: #8a94a6;
+  --primary: #e5383b;
+  --success: #22c55e;
+  --warning: #f59e0b;
+  --danger: #ef4444;
+  --info: #3b82f6;
+  --mult-low: #3b82f6;
+  --mult-mid: #a855f7;
+  --mult-high: #ec4899;
+  --radius-input: 8px;
+  --radius-card: 12px;
+  --ease: cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+[data-theme="light"] {
+  --bg: #f5f7fa;
+  --surface: #ffffff;
+  --surface-2: #eef1f5;
+  --border: #dce1e8;
+  --text: #111827;
+  --text-muted: #5b6472;
+  --primary: #d62828;
+  --success: #16a34a;
+  --warning: #d97706;
+  --danger: #dc2626;
+  --info: #2563eb;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  background: var(--bg);
+  color: var(--text);
+  font-family: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  -webkit-font-smoothing: antialiased;
+  line-height: 1.55;
+}
+
+/* soft colour wash behind the hero */
+.glow { position: fixed; border-radius: 50%; filter: blur(90px); opacity: 0.22; pointer-events: none; z-index: 0; }
+.glow-a { width: 420px; height: 420px; background: var(--primary); top: -140px; right: -120px; }
+.glow-b { width: 380px; height: 380px; background: var(--mult-high); bottom: -160px; left: -140px; }
+
+header, main, footer { position: relative; z-index: 1; }
+
+.site-head {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: max(16px, env(safe-area-inset-top)) 20px 8px;
+  max-width: 720px; margin: 0 auto;
+}
+.brand { display: flex; align-items: center; gap: 10px; font-size: 20px; font-weight: 800; text-decoration: none; color: var(--text); }
+.brand b { color: var(--primary); }
+.brand-mark {
+  display: grid; place-items: center; width: 38px; height: 38px; border-radius: 12px; font-size: 19px;
+  background: linear-gradient(135deg, var(--primary), var(--mult-high));
+}
+.icon-btn {
+  min-width: 44px; min-height: 44px; border-radius: var(--radius-input);
+  border: 1px solid var(--border); background: var(--surface); color: var(--text); font-size: 18px; cursor: pointer;
+}
+
+main { max-width: 720px; margin: 0 auto; padding: 8px 20px 40px; display: flex; flex-direction: column; gap: 18px; }
+
+.hero { text-align: center; padding: 18px 0 6px; }
+.eyebrow {
+  display: inline-block; margin: 0 0 12px; padding: 6px 14px; border-radius: 999px;
+  background: var(--surface-2); border: 1px solid var(--border);
+  color: var(--text-muted); font-size: 12px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase;
+}
+h1 { margin: 0 0 12px; font-size: clamp(30px, 8vw, 46px); line-height: 1.08; letter-spacing: -0.02em; }
+.grad {
+  background: linear-gradient(135deg, var(--primary), var(--mult-high));
+  -webkit-background-clip: text; background-clip: text; color: transparent;
+}
+.lede { margin: 0 auto 20px; max-width: 46ch; color: var(--text-muted); font-size: 15px; }
+
+.ref-banner {
+  margin: 0 0 16px; padding: 10px 14px; border-radius: var(--radius-input);
+  border: 1px solid var(--success); background: color-mix(in srgb, var(--success) 14%, transparent);
+  font-size: 14px; font-weight: 600;
+}
+.link-btn {
+  margin-left: 8px; min-height: 32px; padding: 0 10px; border-radius: 8px; cursor: pointer;
+  border: 1px solid var(--border); background: var(--surface); color: var(--info); font-size: 12px; font-weight: 700;
+}
+
+.cta {
+  display: flex; align-items: center; justify-content: center; gap: 12px;
+  min-height: 60px; margin: 0 auto; max-width: 420px; padding: 12px 22px;
+  border-radius: var(--radius-card); text-decoration: none; color: #fff;
+  background: linear-gradient(135deg, var(--primary), var(--mult-high));
+  box-shadow: 0 10px 30px -12px color-mix(in srgb, var(--primary) 70%, transparent);
+  transition: transform 150ms var(--ease), filter 150ms var(--ease);
+}
+.cta:hover { filter: brightness(1.07); }
+.cta:active { transform: scale(0.98); }
+.cta b { display: block; font-size: 17px; }
+.cta-emoji { font-size: 24px; }
+.cta-sub { display: block; font-size: 12px; opacity: 0.85; font-weight: 500; }
+.cta-ghost { margin-top: 10px; background: transparent; color: var(--text); border: 1px solid var(--border); box-shadow: none; }
+.cta[aria-disabled="true"] { opacity: 0.5; pointer-events: none; }
+
+.pills { list-style: none; display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; padding: 0; margin: 22px 0 0; }
+.pills li { padding: 6px 12px; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--border); font-size: 12px; color: var(--text-muted); font-weight: 600; }
+
+.card { padding: 18px; border-radius: var(--radius-card); border: 1px solid var(--border); background: var(--surface); }
+.card h2 { margin: 0 0 8px; font-size: 18px; display: flex; align-items: center; gap: 8px; }
+.card.warn { border-color: color-mix(in srgb, var(--warning) 45%, var(--border)); }
+.muted { color: var(--text-muted); font-size: 14px; margin: 0 0 12px; }
+.muted.small { font-size: 12px; margin: 10px 0 0; }
+code, .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+code { padding: 2px 6px; border-radius: 6px; background: var(--surface-2); }
+
+.kv { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 9px 0; border-top: 1px solid var(--border); font-size: 14px; }
+.kv > span:first-child { color: var(--text-muted); }
+.kv b { font-weight: 600; }
+.kv-hash { flex-wrap: wrap; }
+.kv-hash b { max-width: 100%; }
+.wrap { word-break: break-all; }
+
+.steps, .bullets { margin: 0; padding-left: 20px; color: var(--text-muted); font-size: 14px; }
+.steps li, .bullets li { margin-bottom: 10px; }
+.steps b, .bullets b { color: var(--text); }
+.bullets a { color: var(--info); }
+
+.site-foot { text-align: center; padding: 10px 20px 28px; color: var(--text-muted); font-size: 12px; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; }
+}

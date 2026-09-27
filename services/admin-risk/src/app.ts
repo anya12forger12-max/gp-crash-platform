@@ -1,0 +1,517 @@
+import Fastify, { type FastifyInstance, type FastifyReply } from "fastify";
+import bcrypt from "bcryptjs";
+import { randomUUID } from "node:crypto";
+import type { Redis } from "ioredis";
+import { EventBus } from "@gp/event-bus";
+import type { InternalEventType } from "@gp/shared-types";
+import { ERROR_CODES } from "@gp/shared-types";
+import type { AdminRiskEnv } from "./env.js";
+import type { AdminRiskRepository, RiskFlagRow, RiskFlagStatus } from "./repo.js";
+import { verifyTotp } from "./totp.js";
+import { mintAdminToken, verifyAdminToken, type AdminRole } from "./tokens.js";
+
+export interface AdminAppBuildOptions {
+  env: AdminRiskEnv;
+  repo: AdminRiskRepository;
+  redis: Redis;
+  bus?: EventBus;
+  publish?: (type: InternalEventType, payload: Record<string, unknown>) => Promise<unknown>;
+}
+
+export interface HttpAdapter {
+  get<T = unknown>(path: string, query?: Record<string, string>): Promise<T | null>;
+  post<T = unknown>(path: string, body?: unknown): Promise<T | null>;
+  patch<T = unknown>(path: string, body?: unknown): Promise<T | null>;
+}
+
+function deny(reply: FastifyReply, status: number, code: string, message: string): FastifyReply {
+  return reply.code(status).send({ request_id: "", error: { code, message } });
+}
+
+function pub(reply: FastifyReply, data: object): FastifyReply {
+  return reply.code(200).send({ request_id: "", success: true, data });
+}
+
+const ROLE_LEVELS: Record<AdminRole, number> = { superadmin: 4, finance: 3, risk: 2, support: 1 };
+
+function clientIp(req: { headers: Record<string, unknown>; socket?: { remoteAddress?: string } }): string {
+  const fwd = req.headers["x-forwarded-for"];
+  if (typeof fwd === "string" && fwd.length > 0) return fwd.split(",")[0]!.trim();
+  return req.socket?.remoteAddress ?? "unknown";
+}
+
+function clientUa(req: { headers: Record<string, unknown> }): string {
+  const ua = req.headers["user-agent"];
+  return typeof ua === "string" ? ua : "unknown";
+}
+
+function headerString(headers: Record<string, unknown>, name: string): string | null {
+  const v = headers[name];
+  return typeof v === "string" && v.length > 0 ? v : null;
+}
+
+export async function buildAdminService(opts: AdminAppBuildOptions): Promise<FastifyInstance> {
+  const { env, repo, redis } = opts;
+  void redis;
+  const publish = opts.publish ?? ((type: InternalEventType, payload: Record<string, unknown>) => new EventBus(env.REDIS_URL).publish(type, payload));
+  const app = Fastify({ logger: { level: env.LOG_LEVEL } });
+
+  const authApi = new AuthInternalClient(env.AUTH_URL, env.SERVICE_TOKEN);
+  const walletApi = env.WALLET_URL ? new WalletInternalClient(env.WALLET_URL, env.SERVICE_TOKEN) : null;
+  const gameApi = env.GAME_URL ? new GameInternalClient(env.GAME_URL, env.SERVICE_TOKEN) : null;
+  const paymentApi = env.PAYMENT_URL ? new PaymentInternalClient(env.PAYMENT_URL, env.SERVICE_TOKEN) : null;
+  const otaApi = env.OTA_URL ? new OtaInternalClient(env.OTA_URL, env.SERVICE_TOKEN) : null;
+
+  /**
+   * Append to the hash-chained audit trail.
+   *
+   * `required: true` (every state-changing action) re-throws so the route fails:
+   * a financial action that cannot be recorded must never be reported as a
+   * success, because the trail is the only evidence it happened. Read actions
+   * pass `required: false` and only log — losing a read record must not take the
+   * admin console down. Note the side effect has already been applied when this
+   * throws, so the 500 tells the operator the action took effect but could not
+   * be recorded, rather than inviting a blind retry.
+   */
+  const audit = async (adminId: string, ip: string, ua: string, input: {
+    action: string;
+    targetResource: string;
+    targetId?: string;
+    beforeState?: Record<string, unknown> | null;
+    afterState?: Record<string, unknown> | null;
+    required?: boolean;
+  }): Promise<void> => {
+    const { required = false, ...row } = input;
+    try {
+      await repo.audit({ adminId, ipAddress: ip, userAgent: ua, ...row });
+    } catch (err) {
+      app.log.error({ err, action: input.action, adminId }, "audit write failed");
+      if (required) throw err;
+    }
+  };
+
+  // ---------- Auth helpers ----------
+  const bearerToken = (req: { headers: Record<string, unknown> }): string | null => {
+    const h = headerString(req.headers, "authorization");
+    if (!h || !h.startsWith("Bearer ")) return null;
+    const t = h.slice("Bearer ".length).trim();
+    return t.length > 0 ? t : null;
+  };
+
+  const requireRole = (roles: AdminRole[] | "all") => async (req: { headers: Record<string, unknown> }, reply: FastifyReply) => {
+    const token = bearerToken(req);
+    if (!token) return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "missing bearer token");
+    const result = verifyAdminToken(env.ADMIN_JWT_SECRET, token, clientIp(req), clientUa(req));
+    if (!result.ok) return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, result.reason);
+    const caretaker = await repo.findById(result.adminId);
+    if (!caretaker || !caretaker.active) return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "admin account inactive");
+    if (roles !== "all" && !roles.includes(caretaker.role)) {
+      return deny(reply, 403, ERROR_CODES.FORBIDDEN, "insufficient role for this operation");
+    }
+    (req.headers as Record<string, unknown>)["x-admin"] = JSON.stringify({
+      id: caretaker.id,
+      role: caretaker.role,
+      ip: clientIp(req),
+      ua: clientUa(req),
+    });
+    return undefined;
+  };
+
+  const adminOf = (req: { headers: Record<string, unknown> }): { id: string; role: AdminRole; ip: string; ua: string } => {
+    const raw = req.headers["x-admin"];
+    return typeof raw === "string" ? (JSON.parse(raw) as { id: string; role: AdminRole; ip: string; ua: string }) : { id: "unknown", role: "support" as AdminRole, ip: "unknown", ua: "unknown" };
+  };
+
+  // ---------- Public: login ----------
+  app.post<{ Body: { email?: string; password?: string; totp?: string } }>("/v1/admin/auth/login", async (req, reply) => {
+    const { email, password, totp } = req.body ?? {};
+    if (!email || !password || !totp) {
+      return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "email, password and totp are required");
+    }
+    const caretaker = await repo.findByEmail(email.toLowerCase().trim());
+    if (!caretaker || !caretaker.active) {
+      return deny(reply, 401, ERROR_CODES.INVALID_CREDENTIALS, "invalid credentials");
+    }
+    const ok = await bcrypt.compare(password, caretaker.passwordHash);
+    if (!ok) return deny(reply, 401, ERROR_CODES.INVALID_CREDENTIALS, "invalid credentials");
+    if (!caretaker.totpSecret || !verifyTotp(caretaker.totpSecret, totp)) {
+      return deny(reply, 401, ERROR_CODES.INVALID_OTP, "invalid TOTP code");
+    }
+    const ip = clientIp(req);
+    const ua = clientUa(req);
+    const token = mintAdminToken(env.ADMIN_JWT_SECRET, { adminId: caretaker.id, role: caretaker.role, ip, userAgent: ua }, env.ADMIN_JWT_TTL_MS);
+    // Deliberately not `required`: an audit-table outage must not lock every
+    // operator out of the console. An unrecorded login cannot cause an
+    // unrecorded money movement, because every state-changing route below is
+    // `required` and fails closed.
+    await audit(caretaker.id, ip, ua, { action: "ADMIN_LOGIN", targetResource: "admin", targetId: caretaker.id });
+
+    return pub(reply, {
+      token,
+      tokenType: "Bearer",
+      expiresInMs: env.ADMIN_JWT_TTL_MS,
+      admin: { id: caretaker.id, email: caretaker.email, role: caretaker.role },
+    });
+  });
+
+  // ---------- Dashboard ----------
+  app.get("/v1/admin/dashboard", { preHandler: requireRole("all") }, async (req, reply) => {
+    const admin = adminOf(req);
+    const live = gameApi ? await gameApi.getLiveStats() : null;
+    const liveBets = live?.roundId && gameApi ? await gameApi.countRoundBets(live.roundId).catch(() => null) : null;
+    return pub(reply, {
+      activeUsers: null,                            // active-user count aggregates in realtime (not yet built)
+      onlineSockets: null,                          // realtime service (not yet built) owns socket counts
+      liveBets,
+      currentRound: live?.roundId ?? null,
+      totalExposure: live?.totalExposure ?? null,
+      depositsToday: null,                          // payment service (not yet built) owns deposits
+      withdrawalsToday: null,
+      auditedAt: new Date().toISOString(),
+      actingAdmin: admin.role,
+    });
+  });
+
+  // ---------- Exposure ----------
+  app.get("/v1/admin/exposure", { preHandler: requireRole(["risk", "superadmin"]) }, async (req, reply) => {
+    const admin = adminOf(req);
+    const live = gameApi ? await gameApi.getLiveStats() : null;
+    const roundId = live?.roundId ?? null;
+    if (!roundId) return pub(reply, { roundId: null, totalExposure: "0", activeBets: 0 });
+    let running = "0";
+    let bets = 0;
+    if (gameApi) {
+      const e = await gameApi.getRoundExposure(roundId);
+      if (e !== null) running = e;
+      const c = await gameApi.countRoundBets(roundId);
+      if (c !== null) bets = c;
+    }
+    await audit(admin.id, admin.ip, admin.ua, { action: "EXPOSURE_VIEW", targetResource: "exposure", targetId: roundId });
+    return pub(reply, { roundId, totalExposure: running, activeBets: bets, liveExposure: live?.totalExposure ?? null });
+  });
+
+  // ---------- Withdrawals (finance) ----------
+  app.get("/v1/admin/withdrawals", { preHandler: requireRole(["finance", "superadmin"]) }, async (req, reply) => {
+    const admin = adminOf(req);
+    const status = (req.query as { status?: string }).status ?? "pending";
+    if (!paymentApi) return deny(reply, 503, ERROR_CODES.SERVICE_UNAVAILABLE, "payment service not configured");
+    const w = await paymentApi.listWithdrawals(status);
+    if (!w) return deny(reply, 503, ERROR_CODES.SERVICE_UNAVAILABLE, "payment service unreachable");
+    await audit(admin.id, admin.ip, admin.ua, { action: "WITHDRAWAL_LIST", targetResource: "withdrawal" });
+    return pub(reply, { withdrawals: w });
+  });
+
+  app.post("/v1/admin/withdrawals/:id/approve", { preHandler: requireRole(["finance", "superadmin"]) }, async (req, reply) => {
+    const admin = adminOf(req);
+    const { id } = req.params as { id: string };
+    if (!paymentApi) return deny(reply, 503, ERROR_CODES.SERVICE_UNAVAILABLE, "payment service not configured");
+    const before = await paymentApi.getWithdrawal(id);
+    const res = await paymentApi.approveWithdrawal(id, admin.id);
+    if (!res) return deny(reply, 502, ERROR_CODES.SERVICE_UNAVAILABLE, "payment service approval failed");
+    await audit(admin.id, admin.ip, admin.ua, {
+      action: "WITHDRAWAL_APPROVAL", required: true,
+      targetResource: "withdrawal",
+      targetId: id,
+      beforeState: before,
+      afterState: { decision: "approved", adminId: admin.id },
+    });
+    await publish("withdrawal.reviewed", { paymentId: id, decision: "approved", adminId: admin.id });
+    return pub(reply, { id, decision: "approved" });
+  });
+
+  app.post("/v1/admin/withdrawals/:id/reject", { preHandler: requireRole(["finance", "superadmin"]) }, async (req, reply) => {
+    const admin = adminOf(req);
+    const { id } = req.params as { id: string };
+    if (!paymentApi) return deny(reply, 503, ERROR_CODES.SERVICE_UNAVAILABLE, "payment service not configured");
+    const before = await paymentApi.getWithdrawal(id);
+    const res = await paymentApi.rejectWithdrawal(id, admin.id);
+    if (!res) return deny(reply, 502, ERROR_CODES.SERVICE_UNAVAILABLE, "payment service rejection failed");
+    await audit(admin.id, admin.ip, admin.ua, {
+      action: "WITHDRAWAL_REJECT", required: true,
+      targetResource: "withdrawal",
+      targetId: id,
+      beforeState: before,
+      afterState: { decision: "rejected", adminId: admin.id },
+    });
+    await publish("withdrawal.reviewed", { paymentId: id, decision: "rejected", adminId: admin.id });
+    return pub(reply, { id, decision: "rejected" });
+  });
+
+  // ---------- Risk flags ----------
+  app.get("/v1/admin/risk/flags", { preHandler: requireRole(["risk", "superadmin"]) }, async (req, reply) => {
+    const admin = adminOf(req);
+    const q = req.query as { status?: string; type?: string; limit?: string };
+    const flags = await repo.listFlags({
+      status: (q.status as RiskFlagStatus) ?? undefined,
+      type: (q.type as RiskFlagRow["type"]) ?? undefined,
+      limit: Math.min(Math.max(Number(q.limit ?? 50), 1), 200),
+    });
+    await audit(admin.id, admin.ip, admin.ua, { action: "RISK_FLAGS_LIST", targetResource: "risk_flag" });
+    return pub(reply, { flags });
+  });
+
+  app.patch<{ Params: { id: string }; Body: { status?: string } }>("/v1/admin/risk/flags/:id", { preHandler: requireRole(["risk", "superadmin"]) }, async (req, reply) => {
+    const admin = adminOf(req);
+    const { id } = req.params as { id: string };
+    const status = (req.body ?? {}).status;
+    if (status !== "reviewed" && status !== "dismissed") {
+      return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "status must be reviewed or dismissed");
+    }
+    const before = await repo.getFlag(id);
+    if (!before) return deny(reply, 404, ERROR_CODES.NOT_FOUND, "flag not found");
+    const updated = await repo.setFlagStatus(id, status, admin.id);
+    await audit(admin.id, admin.ip, admin.ua, {
+      action: "RISK_FLAG_UPDATE", required: true,
+      targetResource: "risk_flag",
+      targetId: id,
+      beforeState: { status: before.status },
+      afterState: { status },
+    });
+    return pub(reply, { flag: updated });
+  });
+
+  // ---------- Users (support/risk) ----------
+  app.get("/v1/admin/users/:id", { preHandler: requireRole(["support", "risk", "finance", "superadmin"]) }, async (req, reply) => {
+    const admin = adminOf(req);
+    const { id } = req.params as { id: string };
+    const [user, devices, wallet] = await Promise.all([
+      authApi.getUser(id),
+      authApi.getUserDevices(id),
+      walletApi?.getWallet(id).catch(() => null) ?? null,
+    ]);
+    if (!user) return deny(reply, 404, ERROR_CODES.NOT_FOUND, "user not found");
+    await audit(admin.id, admin.ip, admin.ua, { action: "USER_VIEW", targetResource: "user", targetId: id });
+    return pub(reply, { user, devices: devices ?? [], wallet: wallet ?? null, bets: null, payments: null });
+  });
+
+  app.patch<{ Params: { id: string }; Body: { status?: string } }>("/v1/admin/users/:id/status", { preHandler: requireRole(["risk", "superadmin"]) }, async (req, reply) => {
+    const admin = adminOf(req);
+    const { id } = req.params as { id: string };
+    const status = (req.body ?? {}).status;
+    if (status !== "active" && status !== "suspended") {
+      return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "status must be active or suspended");
+    }
+    const user = await authApi.getUser(id);
+    if (!user) return deny(reply, 404, ERROR_CODES.NOT_FOUND, "user not found");
+    const ok = await authApi.setUserStatus(id, status);
+    if (!ok) return deny(reply, 502, ERROR_CODES.SERVICE_UNAVAILABLE, "auth service failed to update user status");
+    await audit(admin.id, admin.ip, admin.ua, {
+      action: status === "suspended" ? "USER_BAN" : "USER_UNBAN", required: true,
+      targetResource: "user",
+      targetId: id,
+      beforeState: { status: user.status },
+      afterState: { status },
+    });
+    return pub(reply, { id, status });
+  });
+
+  app.post("/v1/admin/users/:id/logout-all", { preHandler: requireRole(["risk", "superadmin"]) }, async (req, reply) => {
+    const admin = adminOf(req);
+    const { id } = req.params as { id: string };
+    const ok = await authApi.logoutAll(id);
+    if (!ok) return deny(reply, 502, ERROR_CODES.SERVICE_UNAVAILABLE, "auth service failed to revoke sessions");
+    await audit(admin.id, admin.ip, admin.ua, { action: "USER_LOGOUT_ALL", required: true, targetResource: "user", targetId: id });
+    return pub(reply, { id, ok: true });
+  });
+
+  // ---------- Config (superadmin) ----------
+  app.get("/v1/admin/config", { preHandler: requireRole(["superadmin"]) }, async (req, reply) => {
+    const admin = adminOf(req);
+    const entries = await repo.listConfig();
+    await audit(admin.id, admin.ip, admin.ua, { action: "CONFIG_VIEW", targetResource: "config" });
+    return pub(reply, { config: Object.fromEntries(entries.map((e) => [e.key, e.value])) });
+  });
+
+  app.patch<{ Params: { key: string }; Body: { value?: unknown } }>("/v1/admin/config/:key", { preHandler: requireRole(["superadmin"]) }, async (req, reply) => {
+    const admin = adminOf(req);
+    const { key } = req.params as { key: string };
+    if (!/^[A-Za-z0-9._-]{1,128}$/.test(key)) return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "invalid config key");
+    if (!("value" in (req.body ?? {}))) return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "value is required");
+    const value = (req.body as { value?: unknown }).value;
+    const before = await repo.getConfig(key);
+    await repo.setConfig({ key, value, updatedBy: admin.id });
+    await audit(admin.id, admin.ip, admin.ua, {
+      action: "CONFIG_CHANGE", required: true,
+      targetResource: "config",
+      targetId: key,
+      beforeState: before == null ? null : { value: before },
+      afterState: { value },
+    });
+    await publish("config.updated", { key, value });
+    return pub(reply, { key, value });
+  });
+
+  // ---------- OTA bundles (superadmin) ----------
+  app.get("/v1/admin/bundles", { preHandler: requireRole(["superadmin"]) }, async (req, reply) => {
+    const admin = adminOf(req);
+    if (!otaApi) return deny(reply, 503, ERROR_CODES.SERVICE_UNAVAILABLE, "ota service not configured");
+    const bundles = await otaApi.listBundles();
+    if (bundles === null) return deny(reply, 502, ERROR_CODES.SERVICE_UNAVAILABLE, "ota service unreachable");
+    await audit(admin.id, admin.ip, admin.ua, { action: "BUNDLE_LIST", targetResource: "bundle" });
+    return pub(reply, { bundles });
+  });
+
+  app.post("/v1/admin/bundles", { preHandler: requireRole(["superadmin"]) }, async (req, reply) => {
+    const admin = adminOf(req);
+    if (!otaApi) return deny(reply, 503, ERROR_CODES.SERVICE_UNAVAILABLE, "ota service not configured");
+    const { bundle } = (req.body ?? {}) as { bundle?: unknown };
+    if (bundle === undefined) return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "bundle payload is required");
+    const ok = await otaApi.publishBundle(bundle);
+    if (!ok) return deny(reply, 502, ERROR_CODES.SERVICE_UNAVAILABLE, "ota service failed to register bundle");
+    await audit(admin.id, admin.ip, admin.ua, { action: "BUNDLE_PUBLISH", required: true, targetResource: "bundle", afterState: { bundle: typeof bundle === "object" ? bundle : { _raw: true } } });
+    return pub(reply, { ok: true });
+  });
+
+  app.patch("/v1/admin/bundles/:id", { preHandler: requireRole(["superadmin"]) }, async (req, reply) => {
+    const admin = adminOf(req);
+    const { id } = req.params as { id: string };
+    const { active } = (req.body ?? {}) as { active?: boolean };
+    if (typeof active !== "boolean") return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "active must be a boolean");
+    if (!otaApi) return deny(reply, 503, ERROR_CODES.SERVICE_UNAVAILABLE, "ota service not configured");
+    const ok = await otaApi.setBundleActive(id, active);
+    if (!ok) return deny(reply, 502, ERROR_CODES.SERVICE_UNAVAILABLE, "ota service failed to update bundle");
+    await audit(admin.id, admin.ip, admin.ua, {
+      action: active ? "BUNDLE_ACTIVATE" : "BUNDLE_DEACTIVATE", required: true,
+      targetResource: "bundle",
+      targetId: id,
+      afterState: { active },
+    });
+    return pub(reply, { id, active });
+  });
+
+  // ---------- Audit log (oversight, naturally superadmin) ----------
+  app.get("/v1/admin/audit-log", { preHandler: requireRole(["superadmin"]) }, async (req, reply) => {
+    const admin = adminOf(req);
+    const limit = Math.min(Math.max(Number((req.query as { limit?: string }).limit ?? 50), 1), 500);
+    const entries = await repo.listAudit(limit);
+    await audit(admin.id, admin.ip, admin.ua, { action: "AUDIT_VIEW", targetResource: "audit_log" });
+    return pub(reply, { entries });
+  });
+
+  // ---------- Threshold check (used by abnormal_win consumer thresholds) ----------
+  app.get("/v1/admin/internal/config/:key", async (req, reply) => {
+    if (headerString(req.headers, "x-service-token") !== env.SERVICE_TOKEN) {
+      return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "service token required");
+    }
+    const { key } = req.params as { key: string };
+    const value = await repo.getConfig(key);
+    return pub(reply, { key, value });
+  });
+
+  // ---------- Health ----------
+  app.get("/health", async () => ({ status: "ok", service: "admin-risk" }));
+  app.get("/ready", async (_req, reply) => {
+    try {
+      await repo.findByEmail("__probe__");
+      return reply.code(200).send({ status: "ready" });
+    } catch {
+      return reply.code(503).send({ status: "not-ready" });
+    }
+  });
+
+  return app;
+}
+
+// ---------- Internal peer clients ----------
+
+interface InternalResponse<T> { success?: boolean; data?: T; error?: unknown }
+
+async function internalRequest<T>(method: "GET" | "POST" | "PATCH", baseUrl: string | undefined, path: string, token: string, body?: unknown): Promise<T | null> {
+  if (!baseUrl) return null;
+  const url = `${baseUrl.replace(/\/$/, "")}${path}`;
+  try {
+    const res = await fetch(url, {
+      method,
+      headers: {
+        "content-type": "application/json",
+        "x-service-token": token,
+      },
+      body: body === undefined ? undefined : JSON.stringify(body),
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!res.ok) return null;
+    const parsed = (await res.json()) as InternalResponse<T>;
+    return parsed.data ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export class AuthInternalClient {
+  constructor(private readonly base: string | undefined, private readonly token: string) {}
+
+  async getUser(id: string): Promise<Record<string, unknown> | null> {
+    return internalRequest<{ user: Record<string, unknown> }>("GET", this.base, `/internal/users/${id}`, this.token).then((d) => d?.user ?? null);
+  }
+  async getUserDevices(id: string): Promise<unknown[]> {
+    return internalRequest<{ devices: unknown[] }>("GET", this.base, `/internal/users/${id}/devices`, this.token).then((d) => d?.devices ?? []);
+  }
+  async getUserIdsForDevice(deviceId: string): Promise<string[]> {
+    return internalRequest<{ userIds: string[] }>("GET", this.base, `/internal/devices/${deviceId}/users`, this.token).then((d) => d?.userIds ?? []);
+  }
+  async setUserStatus(id: string, status: string): Promise<boolean> {
+    return (await internalRequest("PATCH", this.base, `/internal/users/${id}/status`, this.token, { status })) !== null;
+  }
+  async logoutAll(id: string): Promise<boolean> {
+    return (await internalRequest("POST", this.base, `/internal/users/${id}/logout-all`, this.token)) !== null;
+  }
+}
+
+export class WalletInternalClient {
+  constructor(private readonly base: string, private readonly token: string) {}
+
+  async getWallet(userId: string): Promise<Record<string, unknown> | null> {
+    return internalRequest<{ wallet: Record<string, unknown> }>("GET", this.base, `/internal/wallet/${userId}`, this.token).then((d) => d?.wallet ?? null);
+  }
+}
+
+export class GameInternalClient {
+  constructor(private readonly base: string, private readonly token: string) {}
+
+  async getLiveStats(): Promise<{ roundId: string | null; totalExposure: string | null } | null> {
+    return internalRequest("GET", this.base, "/internal/stats/live", this.token);
+  }
+  async getRoundExposure(roundId: string): Promise<string | null> {
+    return internalRequest<{ exposure: string }>("GET", this.base, `/internal/rounds/${roundId}/exposure`, this.token).then((d) => d?.exposure ?? null);
+  }
+  async countRoundBets(roundId: string): Promise<number | null> {
+    return internalRequest<{ count: number }>("GET", this.base, `/internal/rounds/${roundId}/bets/count`, this.token).then((d) => d?.count ?? null);
+  }
+}
+
+export class PaymentInternalClient {
+  constructor(private readonly base: string, private readonly token: string) {}
+
+  async listWithdrawals(status: string): Promise<unknown> {
+    return internalRequest("GET", this.base, `/internal/withdrawals?status=${encodeURIComponent(status)}`, this.token);
+  }
+  async getWithdrawal(id: string): Promise<Record<string, unknown> | null> {
+    return internalRequest<{ withdrawal: Record<string, unknown> }>("GET", this.base, `/internal/withdrawals/${id}`, this.token).then((d) => d?.withdrawal ?? null);
+  }
+  async approveWithdrawal(id: string, adminId: string): Promise<boolean> {
+    return (await internalRequest("POST", this.base, `/internal/withdrawals/${id}/approve`, this.token, { adminId })) !== null;
+  }
+  async rejectWithdrawal(id: string, adminId: string): Promise<boolean> {
+    return (await internalRequest("POST", this.base, `/internal/withdrawals/${id}/reject`, this.token, { adminId })) !== null;
+  }
+}
+
+export class OtaInternalClient {
+  constructor(private readonly base: string, private readonly token: string) {}
+
+  async listBundles(): Promise<unknown> {
+    return internalRequest("GET", this.base, "/internal/bundles", this.token);
+  }
+  async publishBundle(bundle: unknown): Promise<boolean> {
+    return (await internalRequest("POST", this.base, "/internal/bundles", this.token, { bundle })) !== null;
+  }
+  async setBundleActive(id: string, active: boolean): Promise<boolean> {
+    return (await internalRequest("PATCH", this.base, `/internal/bundles/${id}`, this.token, { active })) !== null;
+  }
+}
+
+export function randomId(): string {
+  return randomUUID();
+}
+
+export { ROLE_LEVELS };

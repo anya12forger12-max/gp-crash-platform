@@ -1,0 +1,347 @@
+openapi: 3.0.3
+info:
+  title: Game Service
+  description: Crash game engine (provably fair). Public endpoints served via the API gateway; internal bet routes are only called by the realtime gateway and other internal services.
+  version: 0.1.0
+servers:
+  - url: http://localhost:3003
+paths:
+  /health:
+    get:
+      summary: Liveness probe
+      operationId: gameHealth
+      responses:
+        "200":
+          description: Service is up
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: ok
+                  service:
+                    type: string
+                    example: game
+  /v1/games:
+    get:
+      summary: List available games
+      operationId: listGames
+      responses:
+        "200":
+          description: Games
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiSuccess"
+  /v1/games/crash/current:
+    get:
+      summary: Current crash round state
+      operationId: getCurrentRound
+      responses:
+        "200":
+          description: Round state
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiSuccess"
+        "404":
+          description: No active round
+  /v1/games/crash/rounds:
+    get:
+      summary: Recent settled crash rounds
+      operationId: listRecentRounds
+      parameters:
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 20
+            minimum: 1
+            maximum: 100
+      responses:
+        "200":
+          description: Recent rounds
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiSuccess"
+  /v1/games/fairness/seeds:
+    get:
+      summary: Current fairness seed pair for the authenticated user
+      security:
+        - GatewayUserHeader: []
+      operationId: getFairnessSeeds
+      responses:
+        "200":
+          description: Seeds
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiSuccess"
+        "401":
+          description: Missing x-user-id
+  /v1/games/fairness/client-seed:
+    post:
+      summary: Set a new client seed for the authenticated user
+      security:
+        - GatewayUserHeader: []
+      operationId: setClientSeed
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [clientSeed]
+              properties:
+                clientSeed:
+                  type: string
+                  minLength: 1
+                  maxLength: 64
+                  pattern: "^[a-zA-Z0-9]+$"
+      responses:
+        "200":
+          description: Updated seeds
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiSuccess"
+        "400":
+          description: VALIDATION_ERROR (invalid client seed)
+        "401":
+          description: Missing x-user-id
+  /v1/games/fairness/rotate:
+    post:
+      summary: Reveal the current server seed and generate a new one. Only when no round is active.
+      security:
+        - GatewayUserHeader: []
+      operationId: rotateServerSeed
+      responses:
+        "200":
+          description: Revealed old seed + new seed hash
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiSuccess"
+        "401":
+          description: Missing x-user-id
+        "422":
+          description: BET_WINDOW_CLOSED (round active)
+  /v1/games/fairness/verify/{roundId}:
+    get:
+      summary: Verify a round was provably fair
+      operationId: verifyRound
+      parameters:
+        - name: roundId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Verification result (serverSeed null until revealed)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiSuccess"
+        "404":
+          description: Round not found
+  /internal/bets/place:
+    post:
+      summary: Place a bet on the current waiting round (only internal services)
+      security:
+        - ServiceToken: []
+      operationId: placeBet
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PlaceBet"
+      responses:
+        "200":
+          description: Bet placed (or idempotently replayed)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiSuccess"
+        "401":
+          description: Bad service token
+        "404":
+          description: Round not found
+        "409":
+          description: IDEMPOTENCY_CONFLICT from wallet debit
+        "422":
+          description: BET_WINDOW_CLOSED / BET_LIMIT / INSUFFICIENT_FUNDS / VALIDATION_ERROR
+  /internal/bets/{id}/cashout:
+    post:
+      summary: Cash out a placed bet on the running round (only internal services)
+      security:
+        - ServiceToken: []
+      operationId: cashoutBet
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [userId]
+              properties:
+                userId:
+                  type: string
+                  format: uuid
+      responses:
+        "200":
+          description: Bet cashed out
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiSuccess"
+        "401":
+          description: Bad service token
+        "403":
+          description: FORBIDDEN (bet belongs to another user)
+        "404":
+          description: Bet not found
+        "422":
+          description: BET_WINDOW_CLOSED (not running / bet not cashable) / ROUND_CRASHED / BET_LIMIT
+  /internal/bets/{id}/cancel:
+    post:
+      summary: Cancel a placed bet while the round is still waiting (only internal services)
+      security:
+        - ServiceToken: []
+      operationId: cancelBet
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [userId]
+              properties:
+                userId:
+                  type: string
+                  format: uuid
+      responses:
+        "200":
+          description: Bet cancelled and refunded
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiSuccess"
+        "401":
+          description: Bad service token
+        "403":
+          description: FORBIDDEN (bet belongs to another user)
+        "404":
+          description: Bet not found
+        "422":
+          description: BET_WINDOW_CLOSED (not waiting / bet not cancellable)
+  /internal/stats/live:
+    get:
+      summary: Live engine stats for dashboards (only internal services)
+      security:
+        - ServiceToken: []
+      operationId: getLiveStats
+      responses:
+        "200":
+          description: Current round + exposure
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiSuccess"
+        "401":
+          description: Bad service token
+components:
+  securitySchemes:
+    ServiceToken:
+      type: apiKey
+      in: header
+      name: x-service-token
+    GatewayUserHeader:
+      type: apiKey
+      in: header
+      name: x-user-id
+  schemas:
+    RoundState:
+      type: object
+      required: [roundId, game, status, roundNumber]
+      properties:
+        roundId:
+          type: string
+          format: uuid
+        game:
+          type: string
+          example: crash
+        status:
+          type: string
+          enum: [waiting, running, crashed, settled]
+        roundNumber:
+          type: integer
+        serverSeedHash:
+          type: string
+        startsAt:
+          type: string
+          format: date-time
+        startedAt:
+          type: string
+          format: date-time
+        crashPoint:
+          type: string
+          description: 8dp money string; hidden until the round crashes
+    FairnessSeeds:
+      type: object
+      required: [serverSeedHash, clientSeed, nonce]
+      properties:
+        serverSeedHash:
+          type: string
+        clientSeed:
+          type: string
+        nonce:
+          type: integer
+    PlaceBet:
+      type: object
+      required: [userId, roundId, amount, idempotencyKey]
+      properties:
+        userId:
+          type: string
+          format: uuid
+        roundId:
+          type: string
+          format: uuid
+        amount:
+          type: string
+        autoCashout:
+          type: string
+          description: Optional multiplier above 1.00 at which to auto cash out
+        idempotencyKey:
+          type: string
+          minLength: 8
+          maxLength: 128
+    ApiSuccess:
+      type: object
+      properties:
+        request_id:
+          type: string
+        success:
+          type: boolean
+          example: true
+        data:
+          type: object

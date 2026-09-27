@@ -1,0 +1,191 @@
+API Reference
+Part of the OpenCode build docs. Read 00_MASTER_INSTRUCTIONS.md first. Every REST endpoint in the platform.
+Conventions
+REST base path: /v1
+Money columns: NUMERIC(20,8); never floats in code (use decimal library)
+IDs: UUID v4
+Timestamps: TIMESTAMPTZ, UTC
+Every table: created_at TIMESTAMPTZ DEFAULT now()
+Error format:
+{ "error": { "code": "INSUFFICIENT_FUNDS", "message": "Balance too low" } }
+- Pagination: `?cursor=<id>&limit=<n>` → `{ "items": [], "nextCursor": "..." }`
+Idempotency: all balance-changing requests carry idempotencyKey
+Gateway Routing & Auth
+Route /v1/* to the correct internal service:
+| Prefix | Target |
+|---|---|
+| /v1/auth, /v1/user | Auth Service |
+| /v1/wallet | Wallet Service |
+| /v1/payments | Payment Service |
+| /v1/games | Game Service |
+| /v1/history | History Service |
+| /v1/vip | VIP Service |
+| /v1/referral | Referral Service |
+| /v1/app | Asset/OTA Service |
+| /v1/admin | Admin & Risk Service |
+Validate JWT on authenticated routes; inject X-User-Id and X-Device-Id headers downstream
+Public routes (no JWT): /v1/auth/register, /v1/auth/login, /v1/auth/refresh, /v1/app/version, /v1/payments/webhook/*
+Admin routes validate admin JWT with role claim
+Rate limiting per user and per IP using Redis key ratelimit:{userId|ip} (TTL window)
+Attach request ID to every request for tracing
+CORS restricted to the SPA origin
+Endpoints by Service
+Auth Service — Public Endpoints
+| Method | Endpoint | Purpose |
+|---|---|---|
+| POST | /v1/auth/register | { username, email?/phone?, password, deviceId, appVersion, referralCode? } |
+| POST | /v1/auth/login | { login, password, deviceId, appVersion } → access + refresh token |
+| POST | /v1/auth/refresh | { refreshToken } → new token pair |
+| POST | /v1/auth/logout | Revoke current session |
+| GET | /v1/auth/me | Current user |
+| GET | /v1/user/profile | Profile info |
+| PATCH | /v1/user/profile | Update username/avatar |
+| PATCH | /v1/user/settings | Update language/theme |
+Auth Service — Internal Endpoints
+| Method | Endpoint | Purpose |
+|---|---|---|
+| GET | /internal/users/:id | User lookup for other services |
+| GET | /internal/devices/:deviceId/users | All users seen on a device (for Risk) |
+| PATCH | /internal/users/:id/status | Suspend/activate (called by Admin) |
+Wallet Service — Public Endpoints
+| Method | Endpoint | Purpose |
+|---|---|---|
+| GET | /v1/wallet/balance | { balance, currency } |
+| GET | /v1/wallet/transactions | Paginated list, filter by type |
+Wallet Service — Internal Endpoints (service token required)
+| Method | Endpoint | Body | Purpose |
+|---|---|---|---|
+| POST | /internal/wallet/debit | { userId, amount, type, referenceType, referenceId, idempotencyKey } | Debit (bet, withdrawal) |
+| POST | /internal/wallet/credit | same | Credit (payout, deposit, rakeback, commission, refund) |
+| GET | /internal/wallet/:userId | — | Balance lookup |
+Game Service (Crash Engine + Provably Fair) — Public Endpoints
+| Method | Endpoint | Purpose |
+|---|---|---|
+| GET | /v1/games | List enabled games |
+| GET | /v1/games/crash/current | Current round state |
+| GET | /v1/games/crash/rounds | Recent rounds with crash points |
+| GET | /v1/games/fairness/seeds | Active client seed, server seed hash, nonce |
+| POST | /v1/games/fairness/client-seed | Set new client seed |
+| POST | /v1/games/fairness/rotate | Rotate server seed, reveal previous |
+| GET | /v1/games/fairness/verify/:roundId | Seeds, nonce, result for verification |
+Game Service (Crash Engine + Provably Fair) — Internal Endpoints (called by Realtime Gateway)
+| Method | Endpoint | Body |
+|---|---|---|
+| POST | /internal/bets/place | { userId, roundId, amount, autoCashout?, idempotencyKey } |
+| POST | /internal/bets/:id/cashout | { userId } |
+| POST | /internal/bets/:id/cancel | { userId } |
+History Service (Game History & Bet Ledger) — Public Endpoints
+| Method | Endpoint | Purpose |
+|---|---|---|
+| GET | /v1/history/bets | Paginated ledger; filters game, status, from, to |
+| GET | /v1/history/bets/:id | Single bet detail incl. round seed hash and link to verify |
+Payment Service (Financial Integration Modules) — Public Endpoints
+| Method | Endpoint | Purpose |
+|---|---|---|
+| POST | /v1/payments/deposit/crypto | { coin, network } → { address, qrData, paymentId } |
+| POST | /v1/payments/deposit/fiat | { amount, currency, provider } → { redirectUrl, paymentId } |
+| POST | /v1/payments/withdraw | { method, amount, currency, destination } → { paymentId, status } |
+| GET | /v1/payments/:id | Payment status |
+| GET | /v1/payments | User's payment list |
+| POST | /v1/payments/webhook/crypto | Crypto provider callback |
+| POST | /v1/payments/webhook/fiat | Fiat gateway callback |
+Payment Service (Financial Integration Modules) — Internal Endpoints (called by Admin)
+| Method | Endpoint | Purpose |
+|---|---|---|
+| GET | /internal/payments?status=awaiting_approval | Pending withdrawals |
+| POST | /internal/payments/:id/approve | Execute payout via provider |
+| POST | /internal/payments/:id/reject | Reject, refund balance |
+VIP Club & Loyalty Service — Public Endpoints
+| Method | Endpoint | Purpose |
+|---|---|---|
+| GET | /v1/vip/status | Tier, total wagered, progress % to next tier, rakeback accrued, loyalty coins |
+| GET | /v1/vip/tiers | All tiers and benefits |
+| POST | /v1/vip/rakeback/claim | Claim accrued rakeback → Wallet credit (type rakeback) |
+Refer & Earn Service — Public Endpoints
+| Method | Endpoint | Purpose |
+|---|---|---|
+| GET | /v1/referral/code | { code, link } (link carries code as tracking parameter for APK download) |
+| GET | /v1/referral/stats | Referred count per tier, total commission earned |
+| GET | /v1/referral/commissions | Paginated commission history |
+Asset / OTA Update Service — Public Endpoints
+| Method | Endpoint | Purpose |
+|---|---|---|
+| GET | /v1/app/version?current=<ver>&native=<ver> | { updateAvailable, version, bundleUrl, checksum, mandatory } |
+Asset / OTA Update Service — Admin Endpoints (via Admin Service)
+| Method | Endpoint | Purpose |
+|---|---|---|
+| POST | /internal/bundles | Register new bundle (upload zip to storage, store checksum) |
+| PATCH | /internal/bundles/:id | Activate/deactivate (rollback) |
+Operator Risk & Admin Dashboard Service — Endpoints (admin JWT + role check)
+| Method | Endpoint | Role | Purpose |
+|---|---|---|---|
+| POST | /v1/admin/auth/login | — | Email + password + TOTP |
+| GET | /v1/admin/dashboard | all | Active users, online sockets, live bets, deposits/withdrawals today |
+| GET | /v1/admin/exposure | risk | Current round liability if all active bets cash out now |
+| GET | /v1/admin/withdrawals?status=pending | finance | Pending withdrawals |
+| POST | /v1/admin/withdrawals/:id/approve | finance | Approve → Payment internal approve |
+| POST | /v1/admin/withdrawals/:id/reject | finance | Reject → Payment internal reject |
+| GET | /v1/admin/risk/flags | risk | List flags |
+| PATCH | /v1/admin/risk/flags/:id | risk | Mark reviewed/dismissed |
+| GET | /v1/admin/users/:id | support | User detail: devices, bets, payments, wallet |
+| PATCH | /v1/admin/users/:id/status | risk | Suspend/activate → Auth internal |
+| GET | /v1/admin/config | superadmin | All config |
+| PATCH | /v1/admin/config/:key | superadmin | Update value → publish config.updated |
+Added Endpoints (required for a complete working app)
+All Services — Health
+| Method | Endpoint | Purpose |
+|---|---|---|
+| GET | /health | Process alive (200) |
+| GET | /ready | DB + Redis reachable (200/503) |
+Auth Service — Account Recovery & Security
+| Method | Endpoint | Purpose |
+|---|---|---|
+| POST | /v1/auth/password/forgot | { login } → sends 6-digit OTP via email/SMS provider adapter (always returns 200) |
+| POST | /v1/auth/password/reset | { login, otp, newPassword } → revokes all sessions |
+| POST | /v1/auth/password/change | { currentPassword, newPassword } (authenticated) |
+| POST | /v1/auth/logout-all | Revoke all sessions of current user |
+| GET | /v1/auth/sessions | List active sessions/devices |
+History Service — Leaderboard
+| Method | Endpoint | Purpose |  |
+|---|---|---|---|
+| GET | /v1/leaderboard?period=daily | weekly | Top 50 winners (masked username, total payout, best multiplier) |
+Internal Aggregation Endpoints (for Admin user detail + dashboard)
+| Service | Endpoint | Returns |
+|---|---|---|
+| History | GET /internal/users/:id/bets?limit= | User's recent bets |
+| Payment | GET /internal/users/:id/payments?limit= | User's payments |
+| Wallet | GET /internal/wallet/:userId/transactions?limit= | User's ledger |
+| Realtime | GET /internal/stats | { onlineSockets, onlineUsers } |
+| Payment | GET /internal/stats/today | Deposits/withdrawals totals today |
+| Game | GET /internal/stats/live | Current round, active bets count, total staked |
+| OTA | GET /internal/bundles | List bundles |
+Admin — OTA Bundles & Leaderboard
+| Method | Endpoint | Role | Purpose |
+|---|---|---|---|
+| GET | /v1/admin/bundles | superadmin | List bundles → OTA internal |
+| POST | /v1/admin/bundles | superadmin | Upload zip (multipart) → OTA internal |
+| PATCH | /v1/admin/bundles/:id | superadmin | Activate/deactivate |
+| GET | /v1/admin/audit-log | superadmin | Paginated audit log |
+| POST | /v1/admin/users/:id/logout-all | risk | Force logout (Auth internal) |
+Gateway: add route /v1/leaderboard → History Service.
+Error Codes (use exactly these)
+| HTTP | Code | When |
+|---|---|---|
+| 400 | VALIDATION_ERROR | zod validation failed (include details) |
+| 401 | UNAUTHORIZED | Missing/invalid/expired token |
+| 401 | INVALID_CREDENTIALS | Wrong login/password |
+| 403 | FORBIDDEN | Role not allowed |
+| 403 | ACCOUNT_SUSPENDED | User suspended |
+| 404 | NOT_FOUND | Resource missing |
+| 409 | DUPLICATE | Username/email/phone taken |
+| 409 | IDEMPOTENCY_CONFLICT | Same key, different payload |
+| 422 | INSUFFICIENT_FUNDS | Balance too low |
+| 422 | BET_WINDOW_CLOSED | Bet/cancel outside WAITING |
+| 422 | ROUND_CRASHED | Cash-out after crash |
+| 422 | BET_LIMIT | Outside min/max bet |
+| 422 | WITHDRAWAL_LIMIT | Outside min/max withdrawal |
+| 422 | INVALID_OTP | Wrong/expired OTP |
+| 429 | RATE_LIMITED | Too many requests (include retryAfter) |
+| 503 | SERVICE_UNAVAILABLE | Downstream unavailable |
+Deliverables
+openapi.yaml per service, merged into docs/openapi.yaml served by the gateway at /docs

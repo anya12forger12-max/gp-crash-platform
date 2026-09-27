@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#0B0E14" />
+    <meta name="description" content="GP Crash — provably fair crash game. Download the Android APK and verify its checksum." />
+    <title>GP Crash — Download for Android</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}" />
+    <script>
+      // apply theme before paint so a light-theme visitor never sees a dark flash
+      (function () {
+        try {
+          var saved = localStorage.getItem("gp.theme") || "dark";
+          var resolved = saved === "system"
+            ? (window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark")
+            : saved;
+          document.documentElement.dataset.theme = resolved;
+          var m = document.querySelector('meta[name="theme-color"]');
+          if (m) m.setAttribute("content", resolved === "light" ? "#F5F7FA" : "#0B0E14");
+        } catch (e) {}
+      })();
+    </script>
+  </head>
+  <body>
+    <div class="glow glow-a" aria-hidden="true"></div>
+    <div class="glow glow-b" aria-hidden="true"></div>
+
+    <header class="site-head">
+      <a class="brand" href="/">
+        <span class="brand-mark" aria-hidden="true">✈️</span>
+        <span>GP<b>CRASH</b></span>
+      </a>
+      <button id="theme-toggle" class="icon-btn" type="button" aria-label="Toggle theme">🌙</button>
+    </header>
+
+    <main>
+      <!-- hero -->
+      <section class="hero">
+        <p class="eyebrow">Provably fair · instant payouts</p>
+        <h1>Cash out<br />before it <span class="grad">flies away</span>.</h1>
+        <p class="lede">
+          A crash game where the result is fixed before you bet. Every round is verifiable —
+          check the maths yourself before you play.
+        </p>
+
+        {% if ref %}
+        <p class="ref-banner" id="ref-banner">
+          🎁 Referral <b id="ref-code">{{ ref }}</b> applied
+          <button type="button" class="link-btn" id="copy-ref">copy code</button>
+        </p>
+        {% endif %}
+
+        <a class="cta" id="download" href="/download/app-release.apk">
+          <span class="cta-emoji" aria-hidden="true">⬇️</span>
+          <span>
+            <b>Download APK</b>
+            <small id="cta-size" class="cta-sub">for Android 8.0+</small>
+          </span>
+        </a>
+        <a class="cta cta-ghost" id="open-app" href="#" hidden>
+          <span class="cta-emoji" aria-hidden="true">📲</span>
+          <span><b>Open GP Crash</b><small class="cta-sub">carry your referral code</small></span>
+        </a>
+
+        <ul class="pills">
+          <li>🛡️ No ads</li>
+          <li>⚡ Instant payouts</li>
+          <li>🔍 Provably fair</li>
+        </ul>
+      </section>
+
+      <!-- integrity -->
+      <section class="card" id="integrity">
+        <h2><span aria-hidden="true">🔐</span> Verify your download</h2>
+        <p class="muted">
+          Check the file before you install it. This page reads the checksum from the file
+          actually being served, so it cannot drift from reality.
+        </p>
+        <div class="kv"><span>Version</span><b id="rel-version" class="mono">…</b></div>
+        <div class="kv"><span>Size</span><b id="rel-size" class="mono">…</b></div>
+        <div class="kv"><span>Requires</span><b id="rel-sdk" class="mono">Android 8.0+</b></div>
+        <div class="kv kv-hash">
+          <span>SHA-256</span>
+          <b id="rel-sha" class="mono wrap">…</b>
+          <button type="button" class="link-btn" id="copy-sha">copy</button>
+        </div>
+        <p class="muted small">
+          Terminal: <code>sha256sum GP-Crash.apk</code> and compare with the value above.
+        </p>
+      </section>
+
+      <!-- sideloading -->
+      <section class="card">
+        <h2><span aria-hidden="true">📲</span> Install it</h2>
+        <ol class="steps">
+          <li><b>Download</b> the APK above and wait for the download to finish.</li>
+          <li>Open your <b>Files</b> app, tap the downloaded APK.</li>
+          <li>Android will warn that the app came from outside the Play Store. Tap
+              <b>Settings</b> → turn on <b>Allow from this source</b>.</li>
+          <li>Go back and tap <b>Install</b>. Open <b>GP Crash</b> from your app drawer.</li>
+        </ol>
+        <p class="muted small">
+          Tip: if you switch Wi-Fi off, Android may ask you to allow installs from unknown
+          apps for your browser too. That prompt is expected.
+        </p>
+      </section>
+
+      <!-- play responsibly -->
+      <section class="card warn">
+        <h2><span aria-hidden="true">🎯</span> Play responsibly</h2>
+        <ul class="bullets">
+          <li>18+ only. Gambling is not a way to make money.</li>
+          <li>Set a deposit limit you can afford to lose, and stick to it.</li>
+          <li>Never chase a loss, and take a break when it stops being fun.</li>
+          <li><a href="/help">Support</a> · <a href="/terms">Terms</a> · <a href="/privacy">Privacy</a></li>
+        </ul>
+      </section>
+    </main>
+
+    <footer class="site-foot">
+      <p>© 2026 GP · <span class="mono">com.gp.crash</span></p>
+    </footer>
+
+    <script src="{{ url_for('static', filename='app.js') }}"></script>
+  </body>
+</html>

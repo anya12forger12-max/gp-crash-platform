@@ -1,0 +1,166 @@
+import { configureStore, createSlice, type PayloadAction } from "@reduxjs/toolkit";
+
+/**
+ * Session + wallet + connection state (06_FRONTEND.md Part 2). Tokens live in
+ * memory here; the spec also wants them in Capacitor Preferences, which the
+ * native bridge handles when running inside the APK.
+ */
+export interface User {
+  id: string;
+  username: string;
+  email?: string;
+  phone?: string;
+  role: string;
+  vipTier?: string;
+  createdAt?: string;
+}
+
+export interface CrashRound {
+  roundId: string;
+  status: "waiting" | "running" | "crashed";
+  /** epoch ms when the round went live, per the server */
+  startedAt: number | null;
+  /** seconds until the next round when waiting */
+  nextRoundIn?: number;
+  crashPoint?: number;
+  serverSeedHash?: string;
+  multiplier: number;
+}
+
+interface AuthState {
+  status: "idle" | "loading" | "authenticated" | "anonymous";
+  user: User | null;
+  accessToken: string | null;
+  refreshToken: string | null;
+  balance: string;
+  currency: string;
+  vipTier: string;
+  online: boolean;
+  theme: "dark" | "light" | "system";
+  crash: CrashRound;
+  recentCrashPoints: number[];
+  lastError: string | null;
+}
+
+/** Theme key shared with the pre-paint bootstrap in index.html. */
+const THEME_KEY = "gp.theme";
+
+type ThemeChoice = AuthState["theme"];
+
+function readStoredTheme(): ThemeChoice {
+  // guard: this module is also imported by node-env tests
+  if (typeof localStorage === "undefined") return "dark";
+  const raw = localStorage.getItem(THEME_KEY);
+  return raw === "light" || raw === "system" || raw === "dark" ? raw : "dark";
+}
+
+function persistTheme(theme: ThemeChoice): void {
+  if (typeof localStorage === "undefined") return;
+  try {
+    localStorage.setItem(THEME_KEY, theme);
+  } catch {
+    // private-mode / quota: the in-memory value still works for this session
+  }
+}
+
+const initialState: AuthState = {
+  status: "idle",
+  user: null,
+  accessToken: null,
+  refreshToken: null,
+  balance: "0",
+  currency: "₹",
+  vipTier: "Bronze",
+  online: typeof navigator === "undefined" ? true : navigator.onLine,
+  theme: readStoredTheme(),
+  crash: { roundId: "", status: "waiting", startedAt: null, multiplier: 1 },
+  recentCrashPoints: [],
+  lastError: null,
+};
+
+const slice = createSlice({
+  name: "session",
+  initialState,
+  reducers: {
+    sessionLoading(state) {
+      state.status = "loading";
+    },
+    sessionEstablished(
+      state,
+      action: PayloadAction<{ user: User; accessToken: string; refreshToken?: string }>,
+    ) {
+      state.status = "authenticated";
+      state.user = action.payload.user;
+      state.accessToken = action.payload.accessToken;
+      state.refreshToken = action.payload.refreshToken ?? null;
+      state.lastError = null;
+    },
+    sessionCleared(state) {
+      state.status = "anonymous";
+      state.user = null;
+      state.accessToken = null;
+      state.refreshToken = null;
+    },
+    balanceUpdated(state, action: PayloadAction<string>) {
+      state.balance = action.payload;
+    },
+    vipTierUpdated(state, action: PayloadAction<string>) {
+      state.vipTier = action.payload;
+    },
+    connectivityChanged(state, action: PayloadAction<boolean>) {
+      state.online = action.payload;
+    },
+    themeChanged(state, action: PayloadAction<AuthState["theme"]>) {
+      state.theme = action.payload;
+      // index.html reads this key before first paint to avoid a theme flash
+      persistTheme(action.payload);
+    },
+    roundSnapshot(state, action: PayloadAction<Partial<CrashRound>>) {
+      state.crash = { ...state.crash, ...action.payload };
+    },
+    roundTick(state, action: PayloadAction<{ roundId: string; multiplier: number; startedAt: number }>) {
+      // ignore a tick from a round we are no longer showing
+      if (state.crash.roundId && action.payload.roundId !== state.crash.roundId) return;
+      state.crash = { ...state.crash, status: "running", ...action.payload };
+    },
+    roundCrashed(state, action: PayloadAction<{ roundId: string; crashPoint: number }>) {
+      if (state.crash.roundId && action.payload.roundId !== state.crash.roundId) return;
+      state.crash = {
+        ...state.crash,
+        status: "crashed",
+        crashPoint: action.payload.crashPoint,
+        multiplier: action.payload.crashPoint,
+      };
+      state.recentCrashPoints = [action.payload.crashPoint, ...state.recentCrashPoints].slice(0, 20);
+    },
+    errorRaised(state, action: PayloadAction<string | null>) {
+      state.lastError = action.payload;
+    },
+  },
+});
+
+export const {
+  sessionLoading,
+  sessionEstablished,
+  sessionCleared,
+  balanceUpdated,
+  vipTierUpdated,
+  connectivityChanged,
+  themeChanged,
+  roundSnapshot,
+  roundTick,
+  roundCrashed,
+  errorRaised,
+} = slice.actions;
+
+export const sessionReducer = slice.reducer;
+
+/** Single store. Kept here (not in a component) so tests can import state freely. */
+export const store = configureStore({
+  reducer: { session: sessionReducer },
+});
+
+export type RootState = ReturnType<typeof store.getState>;
+export type AppDispatch = typeof store.dispatch;
+
+export default slice.reducer;

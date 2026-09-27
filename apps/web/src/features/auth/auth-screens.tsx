@@ -1,0 +1,223 @@
+import { useEffect, useState } from "react";
+import { useNavigate, Link } from "react-router-dom";
+import { useDispatch } from "react-redux";
+import { Button, Card, Input } from "@gp/ui";
+import type { AppDispatch } from "../../app/store.js";
+import { sessionEstablished, errorRaised } from "../../app/store.js";
+import { consumeReferral, pendingReferral } from "../referral/referral-capture.js";
+import { endpoints } from "../../api/client.js";
+
+/** Stable per-install device id; the gateway forwards it as X-Device-Id. */
+function deviceId(): string {
+  const key = "gp.deviceId";
+  let id = localStorage.getItem(key);
+  if (!id) {
+    id = `web-${Math.random().toString(36).slice(2, 10)}${Date.now().toString(36)}`;
+    localStorage.setItem(key, id);
+  }
+  return id;
+}
+
+export function LoginScreen() {
+  const dispatch = useDispatch<AppDispatch>();
+  const navigate = useNavigate();
+  const [login, setLogin] = useState("");
+  const [password, setPassword] = useState("");
+  const [show, setShow] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const submit = async () => {
+    if (!login || !password || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await endpoints.login({ login, password, deviceId: deviceId() });
+      dispatch(
+        sessionEstablished({
+          user: { ...res.user, role: res.user.role },
+          accessToken: res.accessToken,
+          refreshToken: res.refreshToken,
+        }),
+      );
+      navigate("/");
+    } catch (e) {
+      const message = e instanceof Error ? e.message : "Could not sign in";
+      setError(message);
+      dispatch(errorRaised(message));
+    } finally {
+      // never leave the button stuck loading
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="flex min-h-full flex-col justify-center gap-4 p-5">
+      <div className="flex flex-col items-center gap-2 py-6">
+        <div
+          aria-hidden
+          className="grid h-16 w-16 place-items-center rounded-2xl text-3xl"
+          style={{ background: "linear-gradient(135deg, var(--primary), var(--mult-high))" }}
+        >
+          ✈️
+        </div>
+        <h1 className="text-[var(--text-2xl)] font-extrabold">
+          GP<span style={{ color: "var(--primary)" }}>CRASH</span>
+        </h1>
+        <p className="text-[var(--text-sm)] text-[var(--text-muted)]">Play smart. Cash out before it flies.</p>
+      </div>
+
+      <Card className="flex flex-col gap-3 p-4">
+        <Input
+          label="Email, phone or username"
+          value={login}
+          autoComplete="username"
+          onChange={(e) => setLogin(e.target.value)}
+          placeholder="you@example.com"
+        />
+        <div className="relative">
+          <Input
+            label="Password"
+            type={show ? "text" : "password"}
+            value={password}
+            autoComplete="current-password"
+            onChange={(e) => setPassword(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") void submit();
+            }}
+            suffix={
+              <button type="button" aria-label={show ? "Hide password" : "Show password"} onClick={() => setShow((v) => !v)}>
+                {show ? "🙈" : "👁️"}
+              </button>
+            }
+          />
+        </div>
+
+        {error ? (
+          <p role="alert" className="rounded-[var(--radius-input)] bg-[color-mix(in_srgb,var(--danger)_15%,transparent)] px-3 py-2 text-[var(--text-sm)] font-semibold text-[var(--danger)]">
+            {error}
+          </p>
+        ) : null}
+
+        <Button size="lg" fullWidth loading={busy} disabled={!login || !password} onClick={() => void submit()}>
+          Sign in
+        </Button>
+
+        <div className="flex items-center justify-between text-[var(--text-sm)]">
+          <Link to="/register" className="font-semibold text-[var(--info)]">
+            Create account
+          </Link>
+          <Link to="/forgot" className="text-[var(--text-muted)]">
+            Forgot password?
+          </Link>
+        </div>
+      </Card>
+
+      <p className="px-2 text-center text-[var(--text-xs)] leading-relaxed text-[var(--text-muted)]">
+        18+ only. Every round is provably fair — verify any outcome before you play.
+      </p>
+    </div>
+  );
+}
+
+export function RegisterScreen() {
+  const dispatch = useDispatch<AppDispatch>();
+  const navigate = useNavigate();
+  const [username, setUsername] = useState("");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  // a code captured from the landing deep link prefills the field, and a code
+  // arriving while the form is open updates it live
+  const [referral, setReferral] = useState(() => pendingReferral() ?? "");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  // live password strength, 0..4
+  const strength = (() => {
+    let s = 0;
+    if (password.length >= 8) s++;
+    if (password.length >= 12) s++;
+    if (/[A-Z]/.test(password) && /[a-z]/.test(password)) s++;
+    if (/\d/.test(password) && /[^A-Za-z0-9]/.test(password)) s++;
+    return s;
+  })();
+  const strengthLabel = ["Too weak", "Weak", "Fair", "Good", "Strong"][strength]!;
+  const strengthColor = ["var(--danger)", "var(--danger)", "var(--warning)", "var(--info)", "var(--success)"][strength]!;
+
+  useEffect(() => {
+    const onRef = (e: Event) => {
+      const code = (e as CustomEvent<{ code: string }>).detail?.code;
+      if (code) setReferral(code);
+    };
+    window.addEventListener("gp:referral", onRef);
+    return () => window.removeEventListener("gp:referral", onRef);
+  }, []);
+
+  const submit = async () => {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await endpoints.register({
+        username,
+        email: email || undefined,
+        password,
+        deviceId: deviceId(),
+        // prefer whatever was captured natively over the typed field
+        referralCode: pendingReferral() ?? (referral || undefined),
+      });
+      // the code is spent once the account exists; the mapping is permanent
+      consumeReferral();
+      dispatch(sessionEstablished({ user: res.user, accessToken: res.accessToken, refreshToken: res.refreshToken }));
+      navigate("/");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not create the account");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="flex min-h-full flex-col justify-center gap-4 p-5">
+      <h1 className="py-4 text-center text-[var(--text-2xl)] font-extrabold">Create your account</h1>
+      <Card className="flex flex-col gap-3 p-4">
+        <Input label="Username" value={username} onChange={(e) => setUsername(e.target.value.replace(/\s/g, ""))} hint="3–20 characters" />
+        <Input label="Email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} />
+        <Input label="Password" type="password" value={password} onChange={(e) => setPassword(e.target.value)} />
+        {password ? (
+          <div className="flex items-center gap-2">
+            <div className="flex flex-1 gap-1">
+              {[0, 1, 2, 3].map((i) => (
+                <div
+                  key={i}
+                  className="h-1.5 flex-1 rounded-full"
+                  style={{ background: i < strength ? strengthColor : "var(--surface-2)" }}
+                />
+              ))}
+            </div>
+            <span className="text-[var(--text-xs)] font-semibold" style={{ color: strengthColor }}>
+              {strengthLabel}
+            </span>
+          </div>
+        ) : null}
+        <Input label="Referral code (optional)" value={referral} onChange={(e) => setReferral(e.target.value.toUpperCase())} />
+
+        {error ? (
+          <p role="alert" className="rounded-[var(--radius-input)] bg-[color-mix(in_srgb,var(--danger)_15%,transparent)] px-3 py-2 text-[var(--text-sm)] font-semibold text-[var(--danger)]">
+            {error}
+          </p>
+        ) : null}
+
+        <Button size="lg" fullWidth loading={busy} disabled={!username || !password} onClick={() => void submit()}>
+          Sign up
+        </Button>
+        <p className="text-center text-[var(--text-sm)] text-[var(--text-muted)]">
+          Already have an account?{" "}
+          <Link to="/login" className="font-semibold text-[var(--info)]">
+            Sign in
+          </Link>
+        </p>
+      </Card>
+    </div>
+  );
+}
