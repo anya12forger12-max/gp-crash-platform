@@ -1,10 +1,20 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useDispatch, useSelector } from "react-redux";
 import { Button, AmountInput, Card, Multiplier, Badge, Chip, EmptyState } from "@gp/ui";
 import { CrashRenderer } from "./canvas.js";
 import type { RootState, AppDispatch } from "../../app/store.js";
 import { roundSnapshot } from "../../app/store.js";
 import { endpoints } from "../../api/client.js";
+
+/** One rendered feed row. `username` is already a server-side pseudonym. */
+interface FeedRow {
+  key: string;
+  username: string;
+  amount: string;
+  multiplier?: string;
+  payout?: string;
+}
+
 
 /** Mirrors the server: m = elapsed * growth, snapped to each tick. See 05_SERVICE_LOGIC.md. */
 const GROWTH_PER_SECOND = 0.06;
@@ -16,6 +26,26 @@ export function CrashScreen() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const rendererRef = useRef<CrashRenderer | null>(null);
   const [tab, setTab] = useState<"all" | "wins" | "mine">("all");
+  const feed = useSelector((s: RootState) => s.feed);
+  const feedStatus = feed.status;
+
+  // the three tabs are three views of the same live stream, normalised to one
+  // row shape so the renderer does not need per-tab field handling
+  const rows = useMemo<FeedRow[]>(() => {
+    if (tab === "wins") {
+      return feed.wins.map((w, idx) => ({ key: `w${idx}-${w.at}`, username: w.username, amount: w.amount, multiplier: w.multiplier, payout: w.payout }));
+    }
+    if (tab === "mine") {
+      return feed.mine.map((b) => ({ key: b.betId, username: "you", amount: b.amount }));
+    }
+    return feed.all.map((a, idx) => ({
+      key: `a${idx}-${a.at}-${a.username}`,
+      username: a.username,
+      amount: a.amount,
+      multiplier: a.multiplier,
+      payout: a.payout,
+    }));
+  }, [tab, feed.all, feed.wins, feed.mine]);
   const [amount, setAmount] = useState("10");
   const [autoCashout, setAutoCashout] = useState(false);
   const [autoAt, setAutoAt] = useState("2.00");
@@ -206,15 +236,50 @@ export function CrashScreen() {
             </Chip>
           ))}
         </div>
-        <EmptyState
-          icon={tab === "mine" ? "🎯" : "🎰"}
-          title={tab === "mine" ? "No bets this round" : "Waiting for bets"}
-          message={
-            tab === "mine"
-              ? "Place a bet to see it listed here with live cash-out."
-              : "Bets from every player appear here in real time."
-          }
-        />
+        {rows.length === 0 ? (
+          <EmptyState
+            icon={tab === "mine" ? "🎯" : "🎰"}
+            title={
+              tab === "mine"
+                ? "No bets this round"
+                : tab === "wins"
+                  ? "No wins yet"
+                  : "Waiting for bets"
+            }
+            message={
+              tab === "mine"
+                ? "Place a bet to see it listed here with live cash-out."
+                : tab === "wins"
+                  ? "Winning bets appear here the moment they cash out."
+                  : "Bets from every player appear here in real time."
+            }
+          />
+        ) : (
+          <ul className="flex max-h-64 flex-col divide-y divide-[var(--border)] overflow-y-auto">
+            {rows.map((row) => (
+              <li
+                key={row.key}
+                className="flex items-center justify-between gap-3 px-3 py-2 text-sm"
+              >
+                <span className="truncate text-[var(--text-secondary)]">
+                  {tab === "mine" ? "Your bet" : row.username}
+                </span>
+                <span className="tabular-nums font-bold text-[var(--text-base)]">
+                  {row.amount}
+                </span>
+                {row.multiplier ? <Multiplier value={Number(row.multiplier)} /> : null}
+                {row.payout && Number(row.payout) > 0 ? (
+                  <Badge tone="success">{row.payout}</Badge>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        )}
+        {feedStatus === "disconnected" ? (
+          <p className="px-3 py-2 text-xs text-[var(--text-secondary)]">
+            Reconnecting to the live feed…
+          </p>
+        ) : null}
       </Card>
     </div>
   );

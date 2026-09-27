@@ -1,0 +1,141 @@
+import type { RealtimeEnv } from "./env.js";
+
+/**
+ * Thin client for the Game service's internal bet endpoints.
+ *
+ * The socket layer forwards `bet:place` / `bet:cashout` / `bet:cancel` here
+ * rather than reaching into the database, so the game's own rules (bet window,
+ * min/max bet, balance, provably-fair round state) stay authoritative. The
+ * service token is never exposed to the browser: the socket is the only path, and
+ * it is the socket that holds the token.
+ */
+
+export type BetPlaceResult =
+  | { ok: true; betId: string; amount: string; balance: string }
+  | { ok: false; status: number; reason: string; code?: string };
+
+export interface GameClient {
+  placeBet(input: {
+    userId: string;
+    roundId: string;
+    amount: string;
+    autoCashout?: string;
+    idempotencyKey: string;
+  }): Promise<BetPlaceResult>;
+  cashoutBet(input: { betId: string; userId: string }): Promise<BetPlaceResult>;
+  cancelBet(input: { betId: string; userId: string }): Promise<BetPlaceResult>;
+}
+
+interface ApiEnvelope<T> {
+  data?: T;
+  error?: { code?: string; message?: string };
+}
+
+const BET_ID_RE = /^[0-9a-zA-Z_-]{1,64}$/;
+
+export class HttpGameClient implements GameClient {
+  constructor(
+    private readonly env: RealtimeEnv,
+    private readonly fetchImpl: typeof fetch = fetch,
+    private readonly timeoutMs = 8000,
+  ) {}
+
+  private async post<T>(path: string, body: unknown): Promise<{ status: number; body: ApiEnvelope<T> }> {
+    // AbortSignal.timeout rather than a manual timer: no dangling handle, and the
+    // socket cannot leak a pending request that outlives the round.
+    const res = await this.fetchImpl(`${this.env.GAME_URL}${path}`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-service-token": this.env.SERVICE_TOKEN,
+      },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(this.timeoutMs),
+    });
+
+    let parsed: ApiEnvelope<T> = {};
+    try {
+      parsed = (await res.json()) as ApiEnvelope<T>;
+    } catch {
+      // a non-JSON error body (proxy 502, etc.) is handled by the status below
+    }
+    return { status: res.status, body: parsed };
+  }
+
+  async placeBet(input: {
+    userId: string;
+    roundId: string;
+    amount: string;
+    autoCashout?: string;
+    idempotencyKey: string;
+  }): Promise<BetPlaceResult> {
+    const { status, body } = await this.post<{ betId?: string; amount?: string; balance?: string }>(
+      "/internal/bets/place",
+      input,
+    );
+    if (status >= 200 && status < 300 && body.data?.betId) {
+      return {
+        ok: true,
+        betId: body.data.betId,
+        amount: body.data.amount ?? input.amount,
+        balance: body.data.balance ?? "0",
+      };
+    }
+    return {
+      ok: false,
+      status,
+      reason: body.error?.message ?? "bet rejected",
+      code: body.error?.code,
+    };
+  }
+
+  async cashoutBet(input: { betId: string; userId: string }): Promise<BetPlaceResult> {
+    const { status, body } = await this.post<{ multiplier?: string; payout?: string; balance?: string }>(
+      `/internal/bets/${encodeURIComponent(input.betId)}/cashout`,
+      { userId: input.userId },
+    );
+    if (status >= 200 && status < 300) {
+      return {
+        ok: true,
+        betId: input.betId,
+        amount: body.data?.payout ?? "0",
+        balance: body.data?.balance ?? "0",
+      };
+    }
+    return { ok: false, status, reason: body.error?.message ?? "cashout rejected", code: body.error?.code };
+  }
+
+  async cancelBet(input: { betId: string; userId: string }): Promise<BetPlaceResult> {
+    const { status, body } = await this.post<{ balance?: string }>(
+      `/internal/bets/${encodeURIComponent(input.betId)}/cancel`,
+      { userId: input.userId },
+    );
+    if (status >= 200 && status < 300) {
+      return { ok: true, betId: input.betId, amount: "0", balance: body.data?.balance ?? "0" };
+    }
+    return { ok: false, status, reason: body.error?.message ?? "cancel rejected", code: body.error?.code };
+  }
+}
+
+/**
+ * Validate a client-supplied bet id before it is interpolated into a URL path.
+ * A betId is server-generated, but it arrives from the browser, so it is untrusted
+ * input: an unencoded `../` or `?` here would retarget the request.
+ */
+export function isValidBetId(betId: unknown): betId is string {
+  return typeof betId === "string" && BET_ID_RE.test(betId);
+}
+
+/**
+ * Reject a bet amount the client claims before any call is made.
+ *
+ * This is a cheap guard, not the limit: the game service re-validates against the
+ * live min/max bet config. It exists so an obviously hostile payload cannot
+ * occupy a socket handler or an outbound request.
+ */
+export function isValidAmount(amount: unknown, max: string): amount is string {
+  if (typeof amount !== "string" || amount.length === 0 || amount.length > 32) return false;
+  if (!/^\d{1,20}(\.\d{1,8})?$/.test(amount)) return false;
+  const n = Number(amount);
+  return Number.isFinite(n) && n > 0 && n <= Number(max);
+}

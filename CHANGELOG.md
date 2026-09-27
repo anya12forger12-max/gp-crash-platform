@@ -99,3 +99,39 @@ versioning rules in `docs/OPENCODE_VERSION_CONTROL_PROMPT.md`.
   exist. Upgrades are stored and appended to history once, under a row lock, with
   a ready check that reports `not_ready` when the ladder is unseeded instead of
   answering healthy.
+- **Realtime gateway** (`services/realtime`) — the WebSocket surface from
+  04_REALTIME_EVENTS.md Part 1, closing the last structural gap: the crash
+  screen's "All Bets" and "Live Wins" tabs previously rendered a hardcoded empty
+  state and could never show anything.
+
+  Socket.io with the Redis adapter for horizontal scale, handshake-authenticated
+  with the same HS256 access token the REST gateway accepts, rooms
+  `game:crash` + `user:{id}`, 25s heartbeat with stale-socket disconnect, and
+  client `bet:place` / `bet:cashout` / `bet:cancel` forwarded to Game's internal
+  endpoints. `round.tick` rides the Redis pub/sub channel (high frequency, not
+  durable) while the rest fan out from the streams, per the spec.
+
+  The realtime layer is deliberately a transport: it holds no balance, decides no
+  outcome, and never computes a multiplier, so a bug here can delay or misroute
+  the news of a result but cannot change one.
+
+  A public bet feed backs the tabs, bounded to 200 rows and carrying a stable
+  per-account pseudonym rather than the user id, so the feed leaks neither an
+  account identifier nor a directly correlatable value.
+
+- **Web realtime client** — a typed socket.io client and a `feed` redux slice
+  (kept out of `session` so a 10Hz tick does not re-render the auth surface).
+  The client is created with `autoConnect: false` and every handler is attached
+  before `connect()`: the server emits `connection:ready` with the feed backfill
+  the instant the connection is established, so a client that awaits `connect`
+  before wiring listeners renders an empty feed until the next bet. That ordering
+  is asserted by test, and a test covers the mid-round backfill itself.
+
+  Also made `startedAt` optional on the `roundTick` action, because the wire
+  format for a tick carries no start time and spreading an absent value was
+  clobbering the authoritative start time `round:start` had set, which broke the
+  canvas elapsed-time calculation.
+
+- `EventBus.ping()` — a liveness check for the durable side of the bus, so a
+  consumer can be truthfully "not ready" rather than listening while blind to
+  every round event.

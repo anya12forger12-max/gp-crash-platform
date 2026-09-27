@@ -1,4 +1,5 @@
 import { configureStore, createSlice, type PayloadAction } from "@reduxjs/toolkit";
+import { feedReducer } from "../realtime/feed-slice.js";
 
 /**
  * Session + wallet + connection state (06_FRONTEND.md Part 2). Tokens live in
@@ -118,10 +119,18 @@ const slice = createSlice({
     roundSnapshot(state, action: PayloadAction<Partial<CrashRound>>) {
       state.crash = { ...state.crash, ...action.payload };
     },
-    roundTick(state, action: PayloadAction<{ roundId: string; multiplier: number; startedAt: number }>) {
+    roundTick(
+      state,
+      // startedAt is optional because the wire format for a tick carries no start
+      // time: `round:tick` is {roundId, multiplier, elapsedMs}. Spreading an
+      // absent startedAt would otherwise clobber the authoritative start time
+      // that `round:start` set, breaking the canvas elapsed-time calculation.
+      action: PayloadAction<{ roundId: string; multiplier: number; startedAt?: number }>,
+    ) {
       // ignore a tick from a round we are no longer showing
       if (state.crash.roundId && action.payload.roundId !== state.crash.roundId) return;
-      state.crash = { ...state.crash, status: "running", ...action.payload };
+      const { roundId: _roundId, ...rest } = action.payload;
+      state.crash = { ...state.crash, status: "running", ...rest };
     },
     roundCrashed(state, action: PayloadAction<{ roundId: string; crashPoint: number }>) {
       if (state.crash.roundId && action.payload.roundId !== state.crash.roundId) return;
@@ -157,7 +166,7 @@ export const sessionReducer = slice.reducer;
 
 /** Single store. Kept here (not in a component) so tests can import state freely. */
 export const store = configureStore({
-  reducer: { session: sessionReducer },
+  reducer: { session: sessionReducer, feed: feedReducer },
 });
 
 export type RootState = ReturnType<typeof store.getState>;

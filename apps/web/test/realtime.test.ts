@@ -1,0 +1,255 @@
+import { describe, it, expect, beforeEach } from "vitest";
+import { configureStore } from "@reduxjs/toolkit";
+
+import { sessionReducer } from "../src/app/store.js";
+import { feedReducer, type FeedEntry } from "../src/realtime/feed-slice.js";
+import {
+  connectRealtime,
+  forgetOwnBets,
+  newIdempotencyKey,
+  ownBetIds,
+  type ServerToClient,
+} from "../src/realtime/socket.js";
+
+/**
+ * Minimal socket.io stand-in. It records the order of operations so the tests
+ * can assert the property that actually matters: every handler is registered
+ * *before* connect() is called, because the server emits connection:ready (with
+ * the feed backfill) the moment the connection is established.
+ */
+class FakeSocket {
+  handlers = new Map<string, Array<(...args: never[]) => void>>();
+  autoConnected = false;
+  connectCalls = 0;
+  removeAllCalled = false;
+  disconnected = false;
+  connectedFlag = true;
+  emitted: Array<[string, unknown]> = [];
+  /** operations in order, for the ordering assertions */
+  ops: string[] = [];
+
+  on(event: string, fn: (...args: never[]) => void) {
+    this.ops.push(`on:${event}`);
+    const list = this.handlers.get(event) ?? [];
+    list.push(fn);
+    this.handlers.set(event, list);
+    return this;
+  }
+  removeAllListeners() {
+    this.removeAllCalled = true;
+    this.handlers.clear();
+  }
+  emit(event: string, payload?: unknown) {
+    this.emitted.push([event, payload]);
+  }
+  connect() {
+    this.ops.push("connect");
+    this.connectCalls++;
+  }
+  disconnect() {
+    this.disconnected = true;
+    this.connectedFlag = false;
+  }
+  get connected() {
+    return this.connectedFlag;
+  }
+
+  /** test helper: deliver a server event to whoever is listening */
+  deliver(event: keyof ServerToClient, payload: unknown) {
+    for (const fn of this.handlers.get(event) ?? []) (fn as (p: unknown) => void)(payload);
+  }
+}
+
+function makeStore() {
+  return configureStore({ reducer: { session: sessionReducer, feed: feedReducer } });
+}
+
+function connect(store: ReturnType<typeof makeStore>) {
+  const created: FakeSocket[] = [];
+  const factory = ((_url: string, opts: unknown) => {
+    const s = new FakeSocket();
+    s.ops.push(`create(autoConnect=${(opts as { autoConnect?: boolean }).autoConnect})`);
+    created.push(s);
+    return s;
+  }) as unknown as typeof import("socket.io-client").io;
+  const conn = connectRealtime({
+    url: "http://rt",
+    getState: store.getState,
+    dispatch: store.dispatch,
+    factory,
+  });
+  return { conn, socket: created[0]!, store };
+}
+
+describe("connect ordering", () => {
+  it("creates the socket with autoConnect off so handlers land first", () => {
+    const store = makeStore();
+    const { socket } = connect(store);
+    expect(socket.ops[0]).toBe("create(autoConnect=false)");
+  });
+
+  it("registers every handler before it connects", () => {
+    const store = makeStore();
+    const { socket } = connect(store);
+    const connectIdx = socket.ops.indexOf("connect");
+    expect(connectIdx).toBeGreaterThan(0);
+    // the greeting carries the feed backfill; if it is registered after connect
+    // the client silently renders an empty feed on join
+    for (const required of ["connection:ready", "round:start", "round:tick", "round:crash", "feed:all_bets", "feed:live_wins", "wallet:update"]) {
+      const idx = socket.ops.indexOf(`on:${required}`);
+      expect(idx, `${required} must be registered before connect`).toBeGreaterThanOrEqual(0);
+      expect(idx, `${required} must be registered before connect`).toBeLessThan(connectIdx);
+    }
+  });
+
+  it("connects exactly once", () => {
+    const store = makeStore();
+    const { socket } = connect(store);
+    expect(socket.connectCalls).toBe(1);
+  });
+
+  it("removes listeners and disconnects on close, so a reconnect cannot double-register", () => {
+    const store = makeStore();
+    const { conn } = connect(store);
+    conn.close();
+    const s = conn.socket as unknown as FakeSocket;
+    expect(s.removeAllCalled).toBe(true);
+    expect(s.disconnected).toBe(true);
+  });
+});
+
+describe("feed wiring", () => {
+  let store: ReturnType<typeof makeStore>;
+  beforeEach(() => {
+    store = makeStore();
+    forgetOwnBets();
+  });
+
+  it("backfills from the greeting payload", () => {
+    const { socket } = connect(store);
+    const now = Date.now();
+    const feed: FeedEntry[] = [
+      { username: "player_a", amount: "5", game: "crash", at: now },
+      { username: "player_b", amount: "10", payout: "30", multiplier: "3", game: "crash", at: now - 1000 },
+    ];
+    socket.deliver("connection:ready", { userId: "u", heartbeatMs: 25000, feed });
+
+    const state = store.getState().feed;
+    expect(state.status).toBe("connected");
+    expect(state.all).toHaveLength(2);
+    // newest first regardless of arrival order
+    expect(state.all[0]!.amount).toBe("5");
+    // live wins are derived from the backfill so a mid-round join is not empty
+    expect(state.wins).toHaveLength(1);
+    expect(state.wins[0]!.payout).toBe("30");
+  });
+
+  it("prepends a new bet and keeps the list bounded", () => {
+    const { socket } = connect(store);
+    socket.deliver("connection:ready", { userId: "u", heartbeatMs: 1, feed: [] });
+    for (let i = 0; i < 260; i++) {
+      socket.deliver("feed:all_bets", { username: `player_${i}`, amount: String(i), game: "crash", at: i });
+    }
+    const { all } = store.getState().feed;
+    expect(all.length).toBeLessThanOrEqual(200);
+    expect(all[0]!.amount).toBe("259");
+  });
+
+  it("appends a live win", () => {
+    const { socket } = connect(store);
+    socket.deliver("feed:live_wins", { username: "player_x", amount: "10", payout: "25", multiplier: "2.5", game: "crash", at: 1 });
+    expect(store.getState().feed.wins).toHaveLength(1);
+  });
+
+  it("clears the feed when a new round starts", () => {
+    const { socket } = connect(store);
+    socket.deliver("connection:ready", { userId: "u", heartbeatMs: 1, feed: [{ username: "p", amount: "1", game: "crash", at: 1 }] });
+    socket.deliver("feed:all_bets", { username: "p", amount: "2", game: "crash", at: 2 });
+    expect(store.getState().feed.all.length).toBeGreaterThan(0);
+
+    socket.deliver("round:start", { roundId: "r2", startedAt: new Date().toISOString() });
+    const { all, wins, mine } = store.getState().feed;
+    expect(all).toHaveLength(0);
+    expect(wins).toHaveLength(0);
+    expect(mine).toHaveLength(0);
+  });
+
+  it("updates the round from server events", () => {
+    const { socket } = connect(store);
+    socket.deliver("round:start", { roundId: "r1", startedAt: new Date().toISOString() });
+    expect(store.getState().session.crash.status).toBe("running");
+
+    socket.deliver("round:tick", { roundId: "r1", multiplier: "1.87", elapsedMs: 5000 });
+    expect(store.getState().session.crash.multiplier).toBeCloseTo(1.87);
+
+    socket.deliver("round:crash", { roundId: "r1", crashPoint: "2.40" });
+    expect(store.getState().session.crash.status).toBe("crashed");
+    expect(store.getState().session.crash.crashPoint).toBeCloseTo(2.4);
+  });
+
+  it("does not let a tick clobber the authoritative start time", () => {
+    const { socket } = connect(store);
+    const startedAtIso = "2026-09-27T10:00:00.000Z";
+    socket.deliver("round:start", { roundId: "r1", startedAt: startedAtIso });
+    const before = store.getState().session.crash.startedAt;
+
+    // the wire format for a tick carries no startedAt
+    socket.deliver("round:tick", { roundId: "r1", multiplier: "1.5", elapsedMs: 1000 });
+    expect(store.getState().session.crash.startedAt).toBe(before);
+  });
+
+  it("ignores a tick for a stale round", () => {
+    const { socket } = connect(store);
+    socket.deliver("round:start", { roundId: "r-current", startedAt: new Date().toISOString() });
+    socket.deliver("round:tick", { roundId: "r-current", multiplier: "2.00", elapsedMs: 100 });
+    socket.deliver("round:tick", { roundId: "r-old", multiplier: "9.99", elapsedMs: 100 });
+    expect(store.getState().session.crash.multiplier).toBeCloseTo(2.0);
+  });
+
+  it("tracks a placed bet as one of mine, then drops it on cashout", () => {
+    const { socket } = connect(store);
+    socket.deliver("bet:accepted", { betId: "b1", amount: "10", balance: "90" });
+    expect(store.getState().feed.mine).toHaveLength(1);
+    expect(ownBetIds()).toContain("b1");
+
+    socket.deliver("bet:cashed_out", { betId: "b1", payout: "25", balance: "115" });
+    expect(store.getState().feed.mine).toHaveLength(0);
+    expect(ownBetIds()).not.toContain("b1");
+  });
+
+  it("applies the balance from wallet:update", () => {
+    const { socket } = connect(store);
+    socket.deliver("wallet:update", { balance: "123.45" });
+    expect(store.getState().session.balance).toBe("123.45");
+  });
+
+  it("surfaces a bet rejection", () => {
+    const { socket } = connect(store);
+    socket.deliver("bet:rejected", { reason: "bets only accepted in WAITING", code: "BET_WINDOW_CLOSED" });
+    expect(store.getState().feed.lastRejection).toBe("bets only accepted in WAITING");
+  });
+
+  it("clears a stale rejection once reconnected", () => {
+    const { socket } = connect(store);
+    socket.deliver("bet:rejected", { reason: "nope" });
+    socket.deliver("connection:ready", { userId: "u", heartbeatMs: 1, feed: [] });
+    expect(store.getState().feed.lastRejection).toBeNull();
+  });
+
+  it("marks itself disconnected so the UI can say so", () => {
+    const { socket } = connect(store);
+    socket.deliver("disconnect", undefined as never);
+    expect(store.getState().feed.status).toBe("disconnected");
+  });
+});
+
+describe("idempotency keys", () => {
+  it("are unique per bet attempt", () => {
+    const keys = new Set(Array.from({ length: 500 }, () => newIdempotencyKey()));
+    expect(keys.size).toBe(500);
+  });
+
+  it("carry a recognizable prefix", () => {
+    expect(newIdempotencyKey()).toMatch(/^bet-/);
+  });
+});

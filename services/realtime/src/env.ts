@@ -1,0 +1,30 @@
+import { z } from "zod";
+
+/**
+ * Realtime gateway env.
+ *
+ * The socket handshake is authenticated with the same access token the REST
+ * gateway uses, so a socket session and a REST session are equally trusted --
+ * there is no weaker second identity path into the platform.
+ */
+export const realtimeEnvSchema = z.object({
+  NODE_ENV: z.enum(["development", "test", "production", "staging"]).default("development"),
+  PORT: z.coerce.number().int().positive().default(3010),
+  HOST: z.string().default("0.0.0.0"),
+  REDIS_URL: z.string().min(1).url(),
+  JWT_ACCESS_SECRET: z.string().min(16),
+  SERVICE_TOKEN: z.string().min(16),
+  GAME_URL: z.string().url().default("http://localhost:3003"),
+  /** spec: heartbeat/ping every 25s, disconnect stale sockets */
+  HEARTBEAT_MS: z.coerce.number().int().positive().default(25_000),
+  /** how long a socket may miss a heartbeat before it is force-disconnected */
+  STALE_SOCKET_MS: z.coerce.number().int().positive().default(60_000),
+  /** cap the public bet feed so a heavy round cannot grow unbounded memory */
+  FEED_MAX: z.coerce.number().int().positive().max(500).default(200),
+  /** spec: reject a bet payload above this without touching the game service */
+  MAX_BET_AMOUNT: z.string().default("1000000"),
+  CORS_ORIGIN: z.string().default("*"),
+  LOG_LEVEL: z.enum(["fatal", "error", "warn", "info", "debug", "trace", "silent"]).default("info"),
+});
+
+export type RealtimeEnv = z.output<typeof realtimeEnvSchema>;

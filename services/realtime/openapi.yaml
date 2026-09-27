@@ -1,0 +1,102 @@
+openapi: 3.0.3
+info:
+  title: GP Realtime Gateway
+  version: 0.1.0
+  description: |
+    WebSocket transport for the crash game.
+
+    The socket surface itself is documented in docs/specs/04_REALTIME_EVENTS.md
+    rather than in OpenAPI, since OpenAPI cannot describe a WebSocket protocol.
+    This file covers the service's HTTP endpoints, which exist for health,
+    readiness, and an operator view of the public bet feed.
+
+    Authentication: the socket handshake takes the same HS256 access token the
+    REST gateway accepts, as `?token=` or `auth.token`, and binds the socket to
+    that user. Rooms are `game:crash` and `user:{userId}`.
+servers:
+  - url: http://localhost:3010
+paths:
+  /health:
+    get:
+      summary: Liveness
+      operationId: health
+      responses:
+        "200":
+          description: Process is up
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: ok }
+                  service: { type: string, example: realtime }
+  /ready:
+    get:
+      summary: Readiness
+      description: |
+        Ready only when the event bus is reachable. A gateway that is listening
+        but blind to round events would look healthy while silently never pushing
+        a tick, so the fan-out is part of readiness.
+      operationId: ready
+      responses:
+        "200":
+          description: Ready
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Ready"
+        "503":
+          description: Event bus unreachable
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NotReady"
+  /internal/feed:
+    get:
+      summary: Current public bet feed
+      description: |
+        Operator view of the in-memory feed the client receives on connect. The
+        feed is a bounded ring buffer for the UI, not an audit log; the bet
+        ledger is the source of truth for history.
+      operationId: feed
+      responses:
+        "200":
+          description: Feed snapshot
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      items:
+                        type: array
+                        items:
+                          $ref: "#/components/schemas/FeedEntry"
+components:
+  schemas:
+    FeedEntry:
+      type: object
+      description: |
+        A public feed row. `username` is a stable per-account pseudonym derived
+        from the user id, never the id itself, so the public feed leaks neither
+        an account identifier nor a directly correlatable value.
+      properties:
+        username: { type: string, example: player_3k9f }
+        amount: { type: string, example: "10.00000000" }
+        multiplier: { type: string, example: "2.31000000" }
+        payout: { type: string, example: "23.10000000" }
+        game: { type: string, example: crash }
+        at: { type: integer, format: int64, description: epoch milliseconds }
+    Ready:
+      type: object
+      properties:
+        status: { type: string, example: ready }
+        sockets: { type: integer, example: 12 }
+        feedSize: { type: integer, example: 200 }
+    NotReady:
+      type: object
+      properties:
+        status: { type: string, example: not_ready }
+        reason: { type: string, example: event bus unreachable }

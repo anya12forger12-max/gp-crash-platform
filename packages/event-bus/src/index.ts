@@ -99,6 +99,21 @@ export class EventBus {
     this.ulidFactory = ulidFactory ?? monoidUlid;
   }
 
+  /**
+   * Liveness check for the durable side of the bus.
+   *
+   * Consumers use this for readiness: a service can be listening and still be
+   * blind to every round event, which looks healthy and silently never pushes.
+   */
+  async ping(): Promise<boolean> {
+    try {
+      const res = await this.producer.ping();
+      return res === "PONG";
+    } catch {
+      return false;
+    }
+  }
+
   async close(): Promise<void> {
     await Promise.allSettled([this.producer.quit(), this.consumer.quit(), this.pub.quit(), this.sub.quit()]);
   }

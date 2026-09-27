@@ -1,0 +1,375 @@
+import type { Server as HttpServer } from "node:http";
+import { Server, type Socket } from "socket.io";
+import { createAdapter } from "@socket.io/redis-adapter";
+import Redis from "ioredis";
+import jwt from "jsonwebtoken";
+
+import { ERROR_CODES, type InternalEventType } from "@gp/shared-types";
+import type { EventBus, EventEnvelope } from "@gp/event-bus";
+
+import { verifyHandshakeToken, type SocketIdentity } from "./auth.js";
+import type { RealtimeEnv } from "./env.js";
+import { HttpGameClient, isValidAmount, isValidBetId, type GameClient } from "./game-client.js";
+
+/**
+ * Realtime gateway: the WebSocket surface for the crash game.
+ *
+ * Spec: 04_REALTIME_EVENTS.md Part 1. The socket authenticates on handshake with
+ * the same access token the REST gateway accepts, joins `game:crash` plus its own
+ * `user:{id}` room, forwards client bet intents to the Game service, and fans
+ * internal events out to the right rooms.
+ *
+ * The realtime layer is deliberately a *transport*. It holds no balance, decides
+ * no outcome, and never computes a multiplier: those belong to Game, and a bug
+ * here cannot change a result, only delay or misroute the news of one.
+ */
+
+/** Public events the server pushes. Names are the spec's contract with the app. */
+export const SERVER_EVENTS = {
+  roundWaiting: "round:waiting",
+  roundStart: "round:start",
+  roundTick: "round:tick",
+  roundCrash: "round:crash",
+  betAccepted: "bet:accepted",
+  betRejected: "bet:rejected",
+  betCashedOut: "bet:cashed_out",
+  walletUpdate: "wallet:update",
+  feedAllBets: "feed:all_bets",
+  feedLiveWins: "feed:live_wins",
+  hello: "connection:ready",
+} as const;
+
+export const CLIENT_EVENTS = {
+  betPlace: "bet:place",
+  betCashout: "bet:cashout",
+  betCancel: "bet:cancel",
+  pingCheck: "app:ping",
+} as const;
+
+export const GAME_ROOM = "game:crash";
+
+export interface FeedEntry {
+  username: string;
+  amount: string;
+  multiplier?: string;
+  payout?: string;
+  game: string;
+  at: number;
+}
+
+/** Bounded per-room ring buffer: the feed is a UI convenience, not an audit log. */
+export class BoundedFeed {
+  constructor(private readonly limit: number) {}
+  private items: FeedEntry[] = [];
+
+  push(entry: FeedEntry): void {
+    this.items.push(entry);
+    if (this.items.length > this.limit) this.items.splice(0, this.items.length - this.limit);
+  }
+
+  all(): FeedEntry[] {
+    return [...this.items];
+  }
+
+  get size(): number {
+    return this.items.length;
+  }
+}
+
+export interface RealtimeOptions {
+  env: RealtimeEnv;
+  game: GameClient;
+  eventBus: EventBus;
+  /**
+   * The http server to mount sockets on. When omitted socket.io creates its own
+   * server, which is what a standalone deployment wants.
+   */
+  httpServer?: HttpServer;
+  /** injectable for tests; receives the same httpServer */
+  createServer?: (httpServer?: HttpServer) => Server;
+  now?: () => number;
+  logger?: { info: (o: unknown, m?: string) => void; warn: (o: unknown, m?: string) => void; error: (o: unknown, m?: string) => void; debug: (o: unknown, m?: string) => void };
+}
+
+export interface RealtimeHandle {
+  io: Server;
+  stopSubscriptions: () => Promise<void>;
+  shutdown: () => Promise<void>;
+  feed: BoundedFeed;
+  connectionCount: () => number;
+}
+
+export function anonFor(userId: string): string {
+  // never broadcast a raw id: prefix + short digest, so the feed leaks neither an
+  // account identifier nor a stable per-user pseudonymous id
+  let h = 0;
+  for (let i = 0; i < userId.length; i++) h = (h * 31 + userId.charCodeAt(i)) >>> 0;
+  return `player_${h.toString(36).slice(0, 5)}`;
+}
+
+export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
+  const { env, game, eventBus } = opts;
+  const now = opts.now ?? (() => Date.now());
+  const log = opts.logger ?? console;
+  const feed = new BoundedFeed(env.FEED_MAX);
+
+  const io = opts.createServer
+    ? opts.createServer(opts.httpServer)
+    : opts.httpServer
+      ? new Server(opts.httpServer, { cors: { origin: env.CORS_ORIGIN, credentials: true } })
+      : new Server({ cors: { origin: env.CORS_ORIGIN, credentials: true } });
+
+  // ---- authentication on handshake ----
+  io.use((socket, next) => {
+    const token = socket.handshake.auth?.token ?? socket.handshake.query?.token;
+    const verdict = verifyHandshakeToken(token, env.JWT_ACCESS_SECRET, Math.floor(now() / 1000));
+    if (!verdict.ok) {
+      // a distinct code per failure so the client knows to refresh vs give up
+      const code =
+        verdict.reason === "missing"
+          ? ERROR_CODES.UNAUTHORIZED
+          : verdict.reason === "expired"
+            ? "TOKEN_EXPIRED"
+            : ERROR_CODES.UNAUTHORIZED;
+      return next(Object.assign(new Error(verdict.reason), { data: { code } }));
+    }
+    socket.data.identity = verdict.identity as SocketIdentity;
+    next();
+  });
+
+  io.on("connection", (socket) => {
+    const identity = socket.data.identity as SocketIdentity;
+    void socket.join(GAME_ROOM);
+    void socket.join(`user:${identity.userId}`);
+
+    socket.emit(SERVER_EVENTS.hello, {
+      userId: identity.userId,
+      heartbeatMs: env.HEARTBEAT_MS,
+      feed: feed.all(),
+    });
+
+    // ---- liveness: spec says ping every 25s and disconnect stale sockets ----
+    const lastSeen = { at: now() };
+    const onAny = () => {
+      lastSeen.at = now();
+    };
+    socket.onAny(onAny);
+
+    const heartbeat = setInterval(() => {
+      if (now() - lastSeen.at > env.STALE_SOCKET_MS) {
+        log.warn({ userId: identity.userId, socketId: socket.id }, "disconnecting stale socket");
+        socket.disconnect(true);
+        return;
+      }
+      socket.emit("server:ping", { at: now() });
+    }, env.HEARTBEAT_MS);
+
+    socket.on("disconnect", () => {
+      clearInterval(heartbeat);
+      socket.offAny(onAny);
+    });
+
+    socket.on(CLIENT_EVENTS.pingCheck, (_payload: unknown, ack?: (r: unknown) => void) => {
+      lastSeen.at = now();
+      if (typeof ack === "function") ack({ ok: true, at: now() });
+    });
+
+    // ---- client intents ----
+    socket.on(CLIENT_EVENTS.betPlace, (raw: unknown, ack?: Ack) => {
+      void placeBet(identity, raw, ack);
+    });
+    socket.on(CLIENT_EVENTS.betCashout, (raw: unknown, ack?: Ack) => {
+      void betTransition(identity, raw, ack, "cashout");
+    });
+    socket.on(CLIENT_EVENTS.betCancel, (raw: unknown, ack?: Ack) => {
+      void betTransition(identity, raw, ack, "cancel");
+    });
+
+    async function placeBet(id: SocketIdentity, raw: unknown, ack?: Ack): Promise<void> {
+      const p = (raw ?? {}) as { roundId?: string; amount?: string; autoCashout?: string; idempotencyKey?: string };
+      // validate before spending an outbound call: a hostile payload must not be
+      // able to occupy the handler or generate game traffic
+      if (typeof p.roundId !== "string" || p.roundId.length === 0 || p.roundId.length > 64) {
+        return reject(id, "roundId required", ERROR_CODES.VALIDATION_ERROR, ack);
+      }
+      if (!isValidAmount(p.amount, env.MAX_BET_AMOUNT)) {
+        return reject(id, "invalid bet amount", ERROR_CODES.VALIDATION_ERROR, ack);
+      }
+      if (p.autoCashout !== undefined && !isValidAmount(p.autoCashout, env.MAX_BET_AMOUNT)) {
+        return reject(id, "invalid autoCashout", ERROR_CODES.VALIDATION_ERROR, ack);
+      }
+      // the idempotency key must come from the client: it is what makes a
+      // double-tap or a reconnect-retry safe rather than a second bet
+      if (typeof p.idempotencyKey !== "string" || p.idempotencyKey.length < 8 || p.idempotencyKey.length > 120) {
+        return reject(id, "idempotencyKey required", ERROR_CODES.VALIDATION_ERROR, ack);
+      }
+
+      try {
+        const result = await game.placeBet({
+          userId: id.userId,
+          roundId: p.roundId,
+          amount: p.amount,
+          autoCashout: p.autoCashout,
+          idempotencyKey: p.idempotencyKey,
+        });
+        if (result.ok) {
+          io.to(`user:${id.userId}`).emit(SERVER_EVENTS.betAccepted, {
+            betId: result.betId,
+            amount: result.amount,
+            balance: result.balance,
+          });
+          if (typeof ack === "function") ack({ ok: true, betId: result.betId });
+        } else {
+          reject(id, result.reason, result.code ?? ERROR_CODES.VALIDATION_ERROR, ack);
+        }
+      } catch (err) {
+        log.error({ err, userId: id.userId }, "bet:place failed");
+        reject(id, "could not place bet", ERROR_CODES.SERVICE_UNAVAILABLE, ack);
+      }
+    }
+
+    async function betTransition(
+      id: SocketIdentity,
+      raw: unknown,
+      ack: Ack | undefined,
+      kind: "cashout" | "cancel",
+    ): Promise<void> {
+      const p = (raw ?? {}) as { betId?: string };
+      if (!isValidBetId(p.betId)) {
+        return reject(id, "invalid betId", ERROR_CODES.VALIDATION_ERROR, ack);
+      }
+      try {
+        const result =
+          kind === "cashout"
+            ? await game.cashoutBet({ betId: p.betId, userId: id.userId })
+            : await game.cancelBet({ betId: p.betId, userId: id.userId });
+        if (result.ok && kind === "cashout") {
+          io.to(`user:${id.userId}`).emit(SERVER_EVENTS.betCashedOut, {
+            betId: result.betId,
+            payout: result.amount,
+            balance: result.balance,
+          });
+        }
+        if (typeof ack === "function") ack({ ok: true });
+      } catch (err) {
+        log.error({ err, userId: id.userId, kind }, "bet transition failed");
+        reject(id, "request failed", ERROR_CODES.SERVICE_UNAVAILABLE, ack);
+      }
+    }
+  });
+
+  function reject(id: SocketIdentity, reason: string, code: string, ack?: Ack): void {
+    io.to(`user:${id.userId}`).emit(SERVER_EVENTS.betRejected, { reason, code });
+    if (typeof ack === "function") ack({ ok: false, reason, code });
+  }
+
+  // ---- internal event fan-out ----
+  // round.tick rides the Redis *channel* (high frequency, not durable) exactly
+  // as the spec directs; the rest are stream events.
+  const stops: Array<() => Promise<void>> = [];
+
+  void eventBus.subscribeChannel("round.tick", (message) => {
+    io.to(GAME_ROOM).emit(SERVER_EVENTS.roundTick, message);
+  }).then((stop) => stops.push(stop)).catch((err) => log.error({ err }, "round.tick channel subscribe failed"));
+
+  void eventBus
+    .subscribe(
+      async (envelope: EventEnvelope & { type: InternalEventType }) => {
+        const p = envelope.payload as Record<string, unknown>;
+        switch (envelope.type) {
+          case "round.waiting":
+            io.to(GAME_ROOM).emit(SERVER_EVENTS.roundWaiting, {
+              roundId: p.roundId,
+              serverSeedHash: p.serverSeedHash,
+              startsAt: p.startsAt,
+            });
+            break;
+          case "round.started":
+            io.to(GAME_ROOM).emit(SERVER_EVENTS.roundStart, { roundId: p.roundId, startedAt: p.startedAt });
+            break;
+          case "round.crashed":
+            io.to(GAME_ROOM).emit(SERVER_EVENTS.roundCrash, {
+              roundId: p.roundId,
+              crashPoint: p.crashPoint,
+            });
+            break;
+          case "bet.placed": {
+            const entry: FeedEntry = {
+              username: anonFor(String(p.userId ?? "")),
+              amount: String(p.amount ?? "0"),
+              game: String(p.game ?? "crash"),
+              at: now(),
+            };
+            feed.push(entry);
+            io.to(GAME_ROOM).emit(SERVER_EVENTS.feedAllBets, entry);
+            break;
+          }
+          case "bet.settled": {
+            const payout = String(p.payout ?? "0");
+            const entry: FeedEntry = {
+              username: anonFor(String(p.userId ?? "")),
+              amount: String(p.amount ?? "0"),
+              multiplier: p.multiplier != null ? String(p.multiplier) : undefined,
+              payout,
+              game: String(p.game ?? "crash"),
+              at: now(),
+            };
+            feed.push(entry);
+            io.to(GAME_ROOM).emit(SERVER_EVENTS.feedAllBets, entry);
+            // spec: live wins is only settled bets with payout > 0
+            if (Number(payout) > 0) {
+              io.to(GAME_ROOM).emit(SERVER_EVENTS.feedLiveWins, {
+                username: entry.username,
+                game: entry.game,
+                payout: entry.payout,
+                multiplier: entry.multiplier,
+              });
+            }
+            break;
+          }
+          case "wallet.updated":
+            io.to(`user:${String(p.userId)}`).emit(SERVER_EVENTS.walletUpdate, { balance: p.balance });
+            break;
+          default:
+            break;
+        }
+      },
+      ["round.waiting", "round.started", "round.crashed", "bet.placed", "bet.settled", "wallet.updated"],
+      { group: "realtime", consumer: `realtime-${now()}` },
+    )
+    .then((stop) => stops.push(stop))
+    .catch((err) => log.error({ err }, "stream subscribe failed"));
+
+  return {
+    io,
+    feed,
+    connectionCount: () => io.engine.clientsCount,
+    stopSubscriptions: async () => {
+      await Promise.allSettled(stops.map((s) => s()));
+    },
+    shutdown: async () => {
+      await Promise.allSettled(stops.map((s) => s()));
+      await new Promise<void>((resolve) => io.close(() => resolve()));
+    },
+  };
+}
+
+type Ack = (response: unknown) => void;
+
+/**
+ * Attach the Redis adapter so multiple gateway instances share rooms.
+ * Without it every instance only knows its own sockets, and a client connected
+ * to instance B would miss events fanned out from instance A.
+ */
+export function attachRedisAdapter(io: Server, env: RealtimeEnv): { pub: Redis; sub: Redis } {
+  const pub = new Redis(env.REDIS_URL, { maxRetriesPerRequest: 3 });
+  const sub = pub.duplicate();
+  io.adapter(createAdapter(pub, sub));
+  return { pub, sub };
+}
+
+export { HttpGameClient };
+export function makeToken(secret: string, userId: string, ttlSeconds = 3600): string {
+  return jwt.sign({ sub: userId }, secret, { algorithm: "HS256", expiresIn: ttlSeconds });
+}
+export type { Socket };

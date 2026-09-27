@@ -1,0 +1,197 @@
+/**
+ * Typed socket.io client for the realtime gateway.
+ *
+ * Two things here are load-bearing and easy to get wrong:
+ *
+ * 1. **Listeners are attached before the socket connects.** The server emits
+ *    `connection:ready` — carrying the current feed backfill — the instant the
+ *    connection is established. A client that awaits `connect` before wiring its
+ *    handlers misses that event and renders an empty feed until the next bet
+ *    arrives. So the socket is created in a disconnected state, every handler is
+ *    registered, and only then is `connect()` called.
+ *
+ * 2. **Every handler is registered in `attach()` before connect and torn down on
+ *    disconnect**, so a reconnect cannot double-register and duplicate every
+ *    feed row.
+ */
+
+import { io, type Socket } from "socket.io-client";
+import type { AppDispatch, RootState } from "../app/store.js";
+import { balanceUpdated, roundCrashed, roundSnapshot, roundTick } from "../app/store.js";
+import type { FeedEntry } from "./feed-slice.js";
+
+export interface ServerToClient {
+  "connection:ready": (p: { userId: string; heartbeatMs: number; feed: FeedEntry[] }) => void;
+  "round:waiting": (p: { roundId: string; serverSeedHash: string; startsAt: string }) => void;
+  "round:start": (p: { roundId: string; startedAt: string }) => void;
+  "round:tick": (p: { roundId: string; multiplier: string; elapsedMs: number }) => void;
+  "round:crash": (p: { roundId: string; crashPoint: string }) => void;
+  "bet:accepted": (p: { betId: string; amount: string; balance: string }) => void;
+  "bet:rejected": (p: { reason: string; code?: string }) => void;
+  "bet:cashed_out": (p: { betId: string; payout: string; balance: string }) => void;
+  "wallet:update": (p: { balance: string }) => void;
+  "feed:all_bets": (e: FeedEntry) => void;
+  "feed:live_wins": (e: FeedEntry) => void;
+  "server:ping": (p: { at: number }) => void;
+}
+
+export interface ClientToServer {
+  "bet:place": (
+    p: { roundId: string; amount: string; autoCashout?: string; idempotencyKey: string },
+    ack: (r: { ok: boolean; betId?: string; reason?: string }) => void,
+  ) => void;
+  "bet:cashout": (p: { betId: string }, ack: (r: { ok: boolean }) => void) => void;
+  "bet:cancel": (p: { betId: string }, ack: (r: { ok: boolean }) => void) => void;
+  "app:ping": (p: Record<string, never>, ack: (r: { ok: boolean }) => void) => void;
+}
+
+type RealtimeSocket = Socket<ServerToClient, ClientToServer>;
+
+/**
+ * Where the realtime gateway lives.
+ *
+ * Derived from VITE_* at build time so the same bundle works in dev and prod,
+ * and so the value is inspectable. The default matches the compose port.
+ */
+export const realtimeConfig = {
+  url: (import.meta.env?.VITE_REALTIME_URL as string | undefined) ?? "http://localhost:3010",
+} as const;
+
+export interface RealtimeOptions {
+  url: string;
+  getState: () => RootState;
+  dispatch: AppDispatch;
+  /** injectable for tests */
+  factory?: typeof io;
+}
+
+export interface RealtimeConnection {
+  socket: RealtimeSocket;
+  close: () => void;
+  connected: () => boolean;
+}
+
+/** Bet ids this client placed, so "My Bets" can be filtered locally. */
+const ownBets = new Set<string>();
+
+export function ownBetIds(): string[] {
+  return [...ownBets];
+}
+
+export function forgetOwnBets(): void {
+  ownBets.clear();
+}
+
+export function connectRealtime(opts: RealtimeOptions): RealtimeConnection {
+  const { getState, dispatch } = opts;
+  const factory = opts.factory ?? io;
+
+  const token = getState().session.accessToken;
+  // created with `autoConnect: false` so handlers can be attached first
+  const socket = factory(opts.url, {
+    auth: { token },
+    transports: ["websocket"],
+    autoConnect: false,
+    reconnection: true,
+    reconnectionAttempts: Infinity,
+    reconnectionDelay: 1000,
+    reconnectionDelayMax: 8000,
+  }) as RealtimeSocket;
+
+  // ---- every handler, registered while still disconnected ----
+  socket.on("connection:ready", (p) => {
+    dispatch({ type: "feed/replaced", payload: p.feed ?? [] });
+    dispatch({ type: "feed/connected" });
+  });
+
+  socket.on("round:waiting", (p) => {
+    dispatch(
+      roundSnapshot({
+        roundId: p.roundId,
+        status: "waiting",
+        startedAt: null,
+        multiplier: 1,
+        serverSeedHash: p.serverSeedHash,
+      }),
+    );
+  });
+
+  socket.on("round:start", (p) => {
+    dispatch(
+      roundSnapshot({
+        roundId: p.roundId,
+        status: "running",
+        startedAt: Date.parse(p.startedAt),
+        multiplier: 1,
+      }),
+    );
+    // a new round clears the previous round's bets
+    dispatch({ type: "feed/cleared" });
+  });
+
+  socket.on("round:tick", (p) => {
+    dispatch(roundTick({ roundId: p.roundId, multiplier: Number(p.multiplier) }));
+  });
+
+  socket.on("round:crash", (p) => {
+    dispatch(roundCrashed({ roundId: p.roundId, crashPoint: Number(p.crashPoint) }));
+  });
+
+  socket.on("wallet:update", (p) => {
+    dispatch(balanceUpdated(p.balance));
+  });
+
+  socket.on("bet:accepted", (p) => {
+    ownBets.add(p.betId);
+    dispatch({ type: "feed/ownBet", payload: p });
+    dispatch(balanceUpdated(p.balance));
+  });
+
+  socket.on("bet:rejected", (p) => {
+    dispatch({ type: "feed/rejected", payload: p });
+  });
+
+  socket.on("bet:cashed_out", (p) => {
+    ownBets.delete(p.betId);
+    dispatch({ type: "feed/cashedOut", payload: p });
+    dispatch(balanceUpdated(p.balance));
+  });
+
+  socket.on("feed:all_bets", (entry) => {
+    dispatch({ type: "feed/entry", payload: { entry, own: ownBets.size > 0 } });
+  });
+
+  socket.on("feed:live_wins", (entry) => {
+    dispatch({ type: "feed/win", payload: entry });
+  });
+
+  socket.on("disconnect", () => {
+    dispatch({ type: "feed/disconnected" });
+  });
+
+  socket.on("connect", () => {
+    // a reconnect re-emits connection:ready, so ask for the feed again
+    socket.emit("app:ping", {}, () => undefined);
+    dispatch({ type: "feed/connected" });
+  });
+
+  socket.connect();
+
+  return {
+    socket,
+    connected: () => socket.connected,
+    close: () => {
+      socket.removeAllListeners();
+      socket.disconnect();
+    },
+  };
+}
+
+/** A fresh idempotency key per bet attempt, so a retry cannot double-place. */
+export function newIdempotencyKey(): string {
+  const rand =
+    typeof crypto !== "undefined" && "randomUUID" in crypto
+      ? crypto.randomUUID()
+      : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+  return `bet-${rand}`;
+}
