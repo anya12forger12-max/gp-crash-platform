@@ -116,15 +116,20 @@ export class FakeHistoryRepository implements HistoryRepository {
 
   /**
    * Mirrors the SQL's streak logic in application code: a cashed-out bet with a
-   * payout > 0 extends the run, anything else resets it. Implemented
-   * independently of the SQL so a disagreement between the two shows up as a
-   * failing test rather than as a wrong leaderboard in production.
+   * payout > 0 extends the run, a loss resets it. Implemented independently of
+   * the SQL so a disagreement between the two shows up as a failing test rather
+   * than as a wrong leaderboard in production.
+   *
+   * This previously filtered to `cashed_out` only, which made its own reset
+   * branch unreachable and agreed with the SQL's identical bug -- the two
+   * implementations agreeing is precisely what made it invisible. Losses are
+   * now included so a loss can break a run, in both.
    */
   async leaderboardCategorised(from: Date, to: Date, limit: number, category: string) {
     const settled = this.bets
       .filter(
         (b) =>
-          b.status === "cashed_out" &&
+          (b.status === "cashed_out" || b.status === "lost") &&
           b.settledAt !== null &&
           b.settledAt >= from.toISOString() &&
           b.settledAt < to.toISOString(),
@@ -137,10 +142,14 @@ export class FakeHistoryRepository implements HistoryRepository {
     >();
     for (const b of settled) {
       const e = byUser.get(b.userId) ?? { total: 0, wagered: 0, best: 0, streak: 0, run: 0, username: b.username };
-      e.total += Number(b.payout);
+      const won = b.status === "cashed_out" && Number(b.payout) > 0;
+      // only money actually paid out counts toward winnings and the best hit
+      if (b.status === "cashed_out") {
+        e.total += Number(b.payout);
+        e.best = Math.max(e.best, Number(b.multiplier ?? 0));
+      }
       e.wagered += Number(b.amount);
-      e.best = Math.max(e.best, Number(b.multiplier ?? 0));
-      if (Number(b.payout) > 0) {
+      if (won) {
         e.run += 1;
         e.streak = Math.max(e.streak, e.run);
       } else {

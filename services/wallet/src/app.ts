@@ -208,7 +208,7 @@ async function buildWalletService(opts: WalletBuildOptions): Promise<WalletServi
 
   // balances with the bonus broken out, per the REST prompt's
   // { balance, bonus, escrow, currency } shape
-  app.get("/internal/wallet/balances", async (req, reply) => {
+  app.get("/internal/wallet/balances/:userId", async (req, reply) => {
     if (!serviceAuthed(req)) return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "invalid service token");
     if (!opts.ledger) return deny(reply, 503, ERROR_CODES.SERVICE_UNAVAILABLE, "ledger not configured");
     const userId = (req.params as { userId: string }).userId;

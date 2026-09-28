@@ -38,7 +38,15 @@ export async function buildRealtimeService(opts: BuildRealtimeServiceOptions): P
   const eventBus = opts.eventBus ?? new EventBus(env.REDIS_URL);
   const game = opts.game ?? new HttpGameClient(env);
 
-  const realtime = buildRealtime({ env, eventBus, game });
+  // Socket.io is attached to Fastify's own HTTP server.
+  //
+  // Without this, `new Server({ cors })` creates an io instance bound to no
+  // listening socket: the service answers /health over HTTP and passes every
+  // test, because the tests inject their own server via `createServer`, while
+  // production serves no websockets at all. `app.server` is created by Fastify
+  // before listen() and is the same socket clients connect to, so mounting here
+  // makes the one in the tests and the one in production identical.
+  const realtime = buildRealtime({ env, eventBus, game, httpServer: app.server });
 
   let adapter: { pub: ReturnType<typeof attachRedisAdapter>["pub"]; sub: ReturnType<typeof attachRedisAdapter>["sub"] } | null =
     null;

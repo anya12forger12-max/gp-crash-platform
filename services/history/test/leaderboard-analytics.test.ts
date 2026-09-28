@@ -212,3 +212,86 @@ describe("game analytics", () => {
     await app.close();
   });
 });
+
+describe("win streaks break on a loss", () => {
+  /**
+   * Regression guard for a bug the streak tests did not catch.
+   *
+   * Both the SQL and the in-memory fake filtered to `status = 'cashed_out'`,
+   * which excluded losses from the set entirely. The "a loss resets the streak"
+   * branch existed in both and was unreachable in both -- so a user who won
+   * five, lost, then won three was ranked with a streak of eight. The two
+   * implementations agreeing with each other is exactly what hid it: a fake
+   * written from the same mistaken premise cannot catch the shared premise.
+   */
+  it("counts the longest run of wins, not the total number of wins", async () => {
+    const repo = new FakeHistoryRepository();
+    const base = Date.parse("2026-01-01T00:00:00.000Z");
+    let n = 0;
+    const place = (userId: string, status: "cashed_out" | "lost", payout: string, multiplier: string) => {
+      const i = n++;
+      const at = new Date(base + i * 1000).toISOString();
+      return repo.seed({ userId, username: userId, amount: "10.00000000", multiplier, payout, status, placedAt: at, settledAt: at });
+    };
+
+    const u = "user-streak";
+    // five wins, a loss, three wins: the answer is 5, not 8
+    for (let i = 0; i < 5; i++) await place(u, "cashed_out", "20.00000000", "2.0");
+    await place(u, "lost", "0.00000000", "0.0");
+    for (let i = 0; i < 3; i++) await place(u, "cashed_out", "20.00000000", "2.0");
+
+    const [row] = await repo.leaderboardCategorised(
+      new Date(base - 60_000),
+      new Date(base + 60_000),
+      10,
+      "streak",
+    );
+    expect(row.bestStreak).toBe(5);
+    // and the loss must not have been counted as money won
+    expect(row.totalPayout).toBe("160.00000000");
+    expect(row.bets).toBe(9);
+  });
+
+  it("ranks a leaderboard by money won, not by money wagered", async () => {
+    const repo = new FakeHistoryRepository();
+    const base = Date.parse("2026-01-02T00:00:00.000Z");
+    let n = 0;
+    const place = (userId: string, status: "cashed_out" | "lost", payout: string) => {
+      const i = n++;
+      const at = new Date(base + i * 1000).toISOString();
+      return repo.seed({ userId, username: userId, amount: "100.00000000", multiplier: status === "lost" ? "0.0" : "1.5", payout, status, placedAt: at, settledAt: at });
+    };
+
+    // heavy better: wagered far more, won nothing
+    for (let i = 0; i < 4; i++) await place("heavy-better", "lost", "0.00000000");
+    // light winner: wagered once, actually won
+    await place("light-winner", "cashed_out", "50.00000000");
+
+    const rows = await repo.leaderboardCategorised(
+      new Date(base - 60_000), new Date(base + 60_000), 10, "winnings",
+    );
+    const order = rows.map((r) => r.userId);
+    // the heavy better has the larger totalWagered and must not out-rank the winner
+    expect(order[0]).toBe("light-winner");
+  });
+
+  it("excludes cancelled and unsettled bets from a streak entirely", async () => {
+    const repo = new FakeHistoryRepository();
+    const base = Date.parse("2026-01-03T00:00:00.000Z");
+    const mk = (i: number, status: "cashed_out" | "lost" | "cancelled" | "placed", payout: string) => {
+      const at = new Date(base + i * 1000).toISOString();
+      return repo.seed({ userId: "u", username: "u", amount: "10.00000000", multiplier: "2.0", payout, status, placedAt: at, settledAt: status === "placed" ? null : at });
+    };
+    await mk(0, "cashed_out", "20.00000000");
+    await mk(1, "cashed_out", "20.00000000");
+    // a cancelled bet must neither extend nor break the run
+    await mk(2, "cancelled", "20.00000000");
+    await mk(3, "cashed_out", "20.00000000");
+
+    const [row] = await repo.leaderboardCategorised(
+      new Date(base - 60_000), new Date(base + 60_000), 10, "streak",
+    );
+    expect(row.bestStreak).toBe(3);
+    expect(row.bets).toBe(3);
+  });
+});

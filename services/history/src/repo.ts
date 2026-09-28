@@ -168,10 +168,12 @@ export class PgHistoryRepository implements HistoryRepository {
     category: LeaderboardCategory,
   ): Promise<Array<{ userId: string; username: string | null; totalPayout: string; bestMultiplier: string | null; totalWagered: string; bets: number; bestStreak: number }>> {
     const orders: Record<LeaderboardCategory, string> = {
-      winnings: 'sum(payout) DESC NULLS LAST',
+      // the ORDER BY must use the same filtered aggregates as the SELECT, or a
+      // user who wagered heavily and lost would out-rank one who actually won
+      winnings: "sum(payout) FILTER (WHERE status = 'cashed_out') DESC NULLS LAST",
       wagered: 'sum(amount) DESC NULLS LAST',
-      best_multiplier: 'max(multiplier) DESC NULLS LAST',
-      streak: 'best_streak DESC NULLS LAST, sum(payout) DESC NULLS LAST',
+      best_multiplier: "max(multiplier) FILTER (WHERE status = 'cashed_out') DESC NULLS LAST",
+      streak: "best_streak DESC NULLS LAST, sum(payout) FILTER (WHERE status = 'cashed_out') DESC NULLS LAST",
     };
     // a streak is the longest run of consecutive cashed-out bets, so a loss
     // resets it. computed once in a CTE and then aggregated per user.
@@ -179,31 +181,41 @@ export class PgHistoryRepository implements HistoryRepository {
       userId: string; username: string | null; totalPayout: string; bestMultiplier: string | null;
       totalWagered: string; bets: number; bestStreak: number;
     }>(
-      `WITH settled AS (
-         SELECT user_id, username, amount, payout, multiplier, settled_at,
+      `WITH ordered AS (
+         -- Every settled bet, wins AND losses. The previous version filtered to
+         -- status = 'cashed_out', which silently dropped the losses and made
+         -- the "a loss resets the streak" branch below dead code: a user who won
+         -- five, lost, then won three was ranked with a streak of eight.
+         SELECT user_id, username, amount, payout, multiplier, status, settled_at,
                 row_number() OVER (PARTITION BY user_id ORDER BY settled_at, bet_id) AS rn
          FROM bet_history
-         WHERE status = 'cashed_out' AND settled_at >= $1 AND settled_at < $2
+         WHERE status IN ('cashed_out', 'lost') AND settled_at >= $1 AND settled_at < $2
        ),
        streaks AS (
          SELECT user_id, username, amount, payout, multiplier,
-                sum(CASE WHEN rn = 1 OR payout::numeric <= 0 THEN 1 ELSE 0 END)
+                sum(CASE WHEN rn = 1 OR status = 'lost' OR payout::numeric <= 0 THEN 1 ELSE 0 END)
                   OVER (PARTITION BY user_id ORDER BY rn) AS streak_group
-         FROM settled
+         FROM ordered
        ),
        marked AS (
          SELECT user_id, username, amount, payout, multiplier, streak_group,
-                row_number() OVER (PARTITION BY user_id, streak_group ORDER BY streak_group) AS pos_in_streak
+                -- position within the current winning run only; a loss opens a new
+                -- group and contributes a row of its own, which then must not count
+                CASE WHEN payout::numeric > 0 AND status <> 'lost'
+                     THEN row_number() OVER (PARTITION BY user_id, streak_group ORDER BY streak_group)
+                END AS pos_in_streak
          FROM streaks
        )
        SELECT user_id AS "userId",
               max(username) AS username,
-              sum(payout)::text AS "totalPayout",
-              max(multiplier)::text AS "bestMultiplier",
+              -- rankings sum only what was actually paid out, so a leaderboard is
+              -- measured in money won rather than in bets placed
+              sum(payout) FILTER (WHERE status = 'cashed_out')::text AS "totalPayout",
+              max(multiplier) FILTER (WHERE status = 'cashed_out')::text AS "bestMultiplier",
               sum(amount)::text AS "totalWagered",
               count(*)::int AS bets,
               coalesce(max(pos_in_streak), 0)::int AS best_streak
-       FROM marked
+      FROM marked
        GROUP BY user_id
        ORDER BY ${orders[category]}
        LIMIT $3`,

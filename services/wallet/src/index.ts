@@ -5,6 +5,7 @@ import { EventBus } from "@gp/event-bus";
 import { walletEnvSchema } from "./env.js";
 import { PgWalletRepository } from "./repo.js";
 import { buildWalletService, type WalletService } from "./app.js";
+import { DoubleEntryLedger } from "./ledger.js";
 
 const env = loadEnv(walletEnvSchema);
 const { PORT, DATABASE_URL } = env;
@@ -13,10 +14,19 @@ const pool = new pg.Pool({ connectionString: DATABASE_URL, max: 20 });
 const redis = new Redis(env.REDIS_URL, { maxRetriesPerRequest: 3 });
 const bus = new EventBus(env.REDIS_URL);
 
+// The double-entry ledger is not optional at runtime. The bonus routes refuse
+// with 503 when it is absent -- deliberately, because paying a promotional bonus
+// into the main balance would make it withdrawable and turn every reward into a
+// route around the deposit limit -- which means an entrypoint that forgot to pass
+// it would ship a rewards programme that pays nothing. Constructing it here,
+// unconditionally, is what makes that impossible.
+const ledger = new DoubleEntryLedger(pool);
+
 const app: WalletService = await buildWalletService({
   env,
   repo: new PgWalletRepository(pool),
   redis,
+  ledger,
   publish: (type, payload) => bus.publish(type, payload),
 });
 
