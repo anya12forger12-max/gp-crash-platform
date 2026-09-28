@@ -54,7 +54,12 @@ type RealtimeSocket = Socket<ServerToClient, ClientToServer>;
  * and so the value is inspectable. The default matches the compose port.
  */
 export const realtimeConfig = {
-  url: (import.meta.env?.VITE_REALTIME_URL as string | undefined) ?? "http://localhost:3010",
+  // defaults to the gateway, which is the single entry point in a real
+  // deployment: one origin, TLS terminated once, and the socket authenticated by
+  // the same code that guards every REST route. Point VITE_REALTIME_URL straight
+  // at the realtime service only for local debugging.
+  url: (import.meta.env?.VITE_REALTIME_URL as string | undefined) ?? "http://localhost:8080",
+  path: (import.meta.env?.VITE_REALTIME_PATH as string | undefined) ?? "/ws",
 } as const;
 
 export interface RealtimeOptions {
@@ -89,7 +94,15 @@ export function connectRealtime(opts: RealtimeOptions): RealtimeConnection {
   const token = getState().session.accessToken;
   // created with `autoConnect: false` so handlers can be attached first
   const socket = factory(opts.url, {
+    // BOTH auth and query carry the token, and the reason is the gateway.
+    // socket.io transmits `auth` as a payload frame *after* the 101 upgrade, so
+    // a proxy that must authenticate before dialling upstream (to avoid opening
+    // a connection for an unauthenticated client) cannot see it there. The
+    // query string is visible pre-upgrade. Sending both means the same bundle
+    // works direct-to-realtime and through the gateway.
     auth: { token },
+    query: { token },
+    path: realtimeConfig.path,
     transports: ["websocket"],
     autoConnect: false,
     reconnection: true,

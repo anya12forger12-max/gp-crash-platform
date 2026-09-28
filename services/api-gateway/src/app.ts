@@ -3,6 +3,7 @@ import Fastify, { type FastifyInstance, type FastifyReply } from "fastify";
 import cors, { type FastifyCorsOptions } from "@fastify/cors";
 import jwt from "jsonwebtoken";
 import type { Redis } from "ioredis";
+import { installUpgradeProxy } from "./ws-proxy.js";
 import { allowedOrigin, parseOrigins, type CorsConfig } from "./cors.js";
 import { checkRateLimit } from "./ratelimit.js";
 import type { GatewayEnv } from "./env.js";
@@ -348,6 +349,17 @@ export async function buildGateway(opts: GatewayBuildOptions): Promise<FastifyIn
     }
     return deny(reply, 404, ERROR_CODES.NOT_FOUND, "no route for " + path);
   });
+
+  // ---- /ws upgrade proxy ----
+  //
+  // Registered on the raw server rather than as a route, because a WebSocket
+  // connection never reaches Fastify's request handler: it is an HTTP 101 upgrade
+  // that bypasses normal routing entirely.
+  if (env.REALTIME_URL) {
+    installUpgradeProxy(app.server, env, (token: string) => verifyJwt(token, env.JWT_ACCESS_SECRET), app.log);
+  } else {
+    app.log.warn("REALTIME_URL unset; /ws will not be proxied");
+  }
 
   return app;
 }

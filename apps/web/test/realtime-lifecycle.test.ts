@@ -77,6 +77,21 @@ describe("the provider is actually mounted", () => {
     expect(read("app/providers.tsx")).toMatch(/<Provider store=\{store\}>[\s\S]*<RealtimeProvider/);
   });
 
+  it("sends the token in the query string, which is the only place a pre-upgrade proxy can see it", () => {
+    // socket.io transmits `auth` as a payload frame AFTER the 101, so the
+    // gateway cannot authenticate the upgrade from it; the query is visible
+    // before the connection exists.
+    const src = read("realtime/socket.ts");
+    expect(src).toMatch(/query: \{ token \}/);
+    expect(src).toMatch(/auth: \{ token \}/);
+  });
+
+  it("points at the gateway rather than the realtime service by default", () => {
+    const src = read("realtime/socket.ts");
+    expect(src).toContain("VITE_REALTIME_URL");
+    expect(src).toContain("localhost:8080");
+  });
+
   it("only the provider calls connectRealtime", () => {
     // a screen opening its own socket would duplicate the feed and leave a
     // second authenticated connection behind on navigation

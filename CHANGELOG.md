@@ -170,3 +170,32 @@ versioning rules in `docs/OPENCODE_VERSION_CONTROL_PROMPT.md`.
   This also inflated the test count: the compiled `*.test.js` copies ran alongside
   the `*.test.ts` originals, so every shared-package test was counted twice. The
   honest total is 367, not 385.
+- **The gateway now proxies `/ws`** — the realtime service was unreachable
+  through the single entry point. The gateway is a fetch-based HTTP proxy, and a
+  fetch cannot carry an HTTP 101 upgrade, so a browser could only reach the
+  socket by talking to the realtime service directly: no single origin, no TLS
+  termination on that path, and the socket bypassing whatever the gateway does for
+  every other route.
+
+  The upgrade is authenticated at the gateway *before* it dials upstream, so an
+  unauthenticated client never causes a connection to the realtime service at
+  all. The realtime service validates the token again on its own handshake; that
+  duplication is deliberate, so the service stays safe if it is ever exposed
+  directly. The token is forwarded, not re-minted, and socket.io's `EIO`/
+  `transport` handshake params are preserved.
+
+  The web client now sends the token in the **query string as well as** `auth`,
+  because socket.io transmits `auth` as a payload frame *after* the 101, where a
+  proxy authenticating pre-upgrade cannot see it. Two source guards assert this,
+  since getting it wrong fails only at connect time and looks like a network
+  fault. The client also defaults to the gateway rather than the realtime service,
+  which is what a single-entry-point deployment wants.
+
+  Two bugs the end-to-end test caught in this new proxy, both of which would have
+  shipped as "the socket just doesn't connect":
+    * the proxy never completed the handshake with the client. Node's `upgrade`
+      event hands you a raw socket *before* the 101, so relaying frames first
+      queued them into a socket nobody was reading and the client waited forever.
+      Fixed with a `noServer` WebSocketServer driving `handleUpgrade`.
+    * bytes that arrive in the same packet as the upgrade belong to the upstream
+      stream, not the client's, and were being lost.

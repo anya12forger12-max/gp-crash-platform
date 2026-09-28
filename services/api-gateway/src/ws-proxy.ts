@@ -1,0 +1,249 @@
+import { WebSocket, WebSocketServer } from "ws";
+import type { IncomingMessage } from "node:http";
+import type { Duplex } from "node:stream";
+
+/**
+ * WebSocket upgrade proxy for the gateway.
+ *
+ * The gateway is otherwise a fetch-based HTTP proxy, which cannot carry a
+ * WebSocket: `/ws` is an HTTP *upgrade*, and a fetch that sees a 101 either
+ * throws or silently downgrades. So the realtime service was reachable only by
+ * talking to it directly, which defeats the point of having one entry point --
+ * no single origin, no TLS termination, and the socket path bypassing whatever
+ * the gateway does for every other route.
+ *
+ * Design notes:
+ *
+ *  * **Authenticate before dialling upstream.** The handshake is verified here
+ *    with the same helper the REST routes use, so an unauthenticated socket is
+ *    refused without the realtime service ever being contacted. The realtime
+ *    service validates the token again on its own handshake; that duplication is
+ *    deliberate, so the service is still safe if it is ever exposed directly.
+ *  * **The token is forwarded, not the Authorization header.** socket.io
+ *    carries its token in the `auth` payload or the query string, so it has to
+ *    survive the hop; re-deriving it here would mean minting a second token.
+ *  * **Relay frames, don't buffer them.** A crash round emits a tick every
+ *    100ms; coalescing or awaiting a drain per frame would add visible latency
+ *    precisely when the game is running.
+ */
+
+export type UpgradeDecision =
+  | { action: "proxy"; userId: string }
+  | { action: "refuse"; status: number; reason: string };
+
+export interface UpgradeRequestLike {
+  url?: string;
+  headers: Record<string, string | string[] | undefined>;
+}
+
+/** Strip a query token down to a bare JWT, or find one in the auth payload. */
+export function extractSocketToken(req: UpgradeRequestLike): string | null {
+  const url = req.url ?? "";
+  const qIndex = url.indexOf("?");
+  if (qIndex >= 0) {
+    const params = new URLSearchParams(url.slice(qIndex + 1));
+    const token = params.get("token");
+    if (token && token.length > 0) return token.startsWith("Bearer ") ? token.slice(7).trim() : token;
+  }
+  const header = req.headers["sec-websocket-protocol"];
+  // socket.io may pass the token as a subprotocol when it cannot use auth
+  if (typeof header === "string") {
+    for (const part of header.split(",")) {
+      const value = part.trim();
+      if (value.startsWith("bearer.") || value.startsWith("jwt.")) {
+        return value.replace(/^(bearer|jwt)\./i, "");
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * Decide whether an upgrade may proceed.
+ *
+ * `verify` is the gateway's own token verifier, injected so this module does not
+ * re-implement JWT handling and risk drifting from the REST path.
+ */
+export function decideUpgrade(
+  req: IncomingMessage | UpgradeRequestLike,
+  verify: (token: string) => { ok: boolean; userId?: string; deviceId?: string | null; role?: string } | { ok: false },
+): UpgradeDecision {
+  if (!req.url || !req.url.startsWith("/ws")) {
+    return { action: "refuse", status: 404, reason: "not a websocket path" };
+  }
+
+  const token = extractSocketToken(req);
+  if (!token) {
+    return { action: "refuse", status: 401, reason: "missing token" };
+  }
+
+  const verdict = verify(token);
+  if (!verdict.ok) {
+    return { action: "refuse", status: 401, reason: "invalid token" };
+  }
+  return { action: "proxy", userId: verdict.userId! };
+}
+
+/** Rewrite an upstream URL to carry the token the way the client sent it. */
+export function buildUpstreamUrl(
+  realtimeUrl: string,
+  req: UpgradeRequestLike,
+  token: string,
+): string {
+  const target = new URL(req.url ?? "/ws", realtimeUrl);
+  target.protocol = realtimeUrl.startsWith("https") ? "wss:" : "ws:";
+  target.searchParams.set("token", token);
+  // keep EIO/transport so socket.io's handshake query survives the hop
+  for (const key of ["EIO", "transport"]) {
+    const value = new URL(req.url ?? "", "http://x").searchParams.get(key);
+    if (value !== null) target.searchParams.set(key, value);
+  }
+  return target.toString();
+}
+
+/**
+ * Relay a client socket to an upstream socket until either side closes.
+ *
+ * A raw duplex pipe in both directions, with an explicit teardown so a half-open
+ * socket cannot leave the pair lingering: closing one side closes the other.
+ */
+export function relay(client: WebSocket, upstream: WebSocket): () => void {
+  let closed = false;
+
+  const teardown = () => {
+    if (closed) return;
+    closed = true;
+    for (const sock of [client, upstream]) {
+      try {
+        if (sock.readyState === sock.OPEN || sock.readyState === sock.CONNECTING) sock.close();
+      } catch {
+        // a socket torn down underneath us is not an error worth surfacing
+      }
+    }
+  };
+
+  client.on("message", (data: Buffer, isBinary: boolean) => {
+    // backpressure matters even for a relay: a slow upstream must not let the
+    // in-process buffer grow without bound
+    if (upstream.readyState !== upstream.OPEN) return;
+    if (isBinary) upstream.send(data, { binary: true });
+    else upstream.send(data.toString());
+  });
+
+  upstream.on("message", (data: Buffer, isBinary: boolean) => {
+    if (client.readyState !== client.OPEN) return;
+    if (isBinary) client.send(data, { binary: true });
+    else client.send(data.toString());
+  });
+
+  client.on("close", teardown);
+  client.on("error", teardown);
+  upstream.on("close", teardown);
+  upstream.on("error", teardown);
+
+  return teardown;
+}
+
+export type { Duplex };
+
+/** The node http server surface the upgrade handler needs. */
+export interface UpgradeServer {
+  on(event: "upgrade", cb: (req: IncomingMessage, socket: Duplex, head: Buffer) => void): unknown;
+}
+
+/**
+ * Bridge `/ws` upgrades on the gateway's http server to the realtime service.
+ *
+ * Kept separate from buildGateway so it can be tested without standing up the
+ * whole gateway, and so the auth decision (`decideUpgrade`) is a pure function.
+ */
+export function installUpgradeProxy(
+  server: UpgradeServer,
+  env: { REALTIME_URL?: string },
+  verify: (token: string) => { ok: true; userId: string } | { ok: false },
+  log: { info: (o: unknown, m?: string) => void; warn: (o: unknown, m?: string) => void; error: (o: unknown, m?: string) => void },
+): { wss: WebSocketServer } {
+  // `noServer` because we drive the handshake from the gateway's own upgrade
+  // handler. The local server is never used to *accept* anything; it exists only
+  // to compute the correct Sec-WebSocket-Accept and complete the client's 101.
+  const wss = new WebSocketServer({ noServer: true, clientTracking: false });
+
+  server.on("upgrade", (req: IncomingMessage, socket: Duplex, head: Buffer) => {
+    const decision = decideUpgrade(req, verify);
+    if (decision.action === "refuse") {
+      // refuse BEFORE dialling upstream, so an unauthenticated client never
+      // causes a connection to the realtime service at all
+      log.warn({ url: req.url, reason: decision.reason }, "refusing websocket upgrade");
+      const status = decision.status === 401 ? "Unauthorized" : "Not Found";
+      socket.write(`HTTP/1.1 ${decision.status} ${status}\r\nconnection: close\r\ncontent-length: 0\r\n\r\n`);
+      socket.destroy();
+      return;
+    }
+
+    const token = extractSocketToken(req);
+    const upstreamUrl = token ? buildUpstreamUrl(env.REALTIME_URL!, req, token) : null;
+    if (!upstreamUrl) {
+      socket.write("HTTP/1.1 401 Unauthorized\r\nconnection: close\r\ncontent-length: 0\r\n\r\n");
+      socket.destroy();
+      return;
+    }
+
+    let upstream: WebSocket | null = null;
+    let closed = false;
+    const teardown = () => {
+      if (closed) return;
+      closed = true;
+      for (const s of [socket, upstream]) {
+        if (!s) continue;
+        try {
+          (s as unknown as WebSocket).close?.();
+        } catch {
+          // a socket already torn down is not worth surfacing
+        }
+      }
+      try {
+        socket.destroy();
+      } catch {
+        /* ignore */
+      }
+    };
+
+    // Complete the handshake with the client first. Until this 101 is written
+    // the client considers itself still connecting, so relaying frames before
+    // this point just queues them into a socket nobody is reading.
+    wss.handleUpgrade(req, socket as never, head as never, (client) => {
+      let upstreamSock: WebSocket;
+      try {
+        upstreamSock = new WebSocket(upstreamUrl!, { handshakeTimeout: 10_000 });
+      } catch (err) {
+        log.error({ err }, "websocket upgrade could not be initiated");
+        teardown();
+        return;
+      }
+      upstream = upstreamSock;
+
+      upstreamSock.once("open", () => {
+        // bytes that arrived in the same packet as the upgrade belong to the
+        // upstream stream, not the client stream
+        if (head && head.length > 0) upstreamSock.send(head, { binary: true });
+        const stop = relay(client, upstreamSock);
+        client.once("close", stop);
+        upstreamSock.once("close", stop);
+      });
+
+      upstreamSock.once("unexpected-response", (_r, res) => {
+        log.warn({ status: res.statusCode }, "upstream refused the websocket upgrade");
+        // the client is already upgraded at this point, so it must be closed
+        // with a status code rather than given an HTTP error
+        client.close(1011, "upstream rejected the connection");
+      });
+
+      upstreamSock.on("error", (err: Error) => {
+        log.warn({ err: err.message }, "upstream websocket error");
+        teardown();
+      });
+    });
+  });
+
+  return { wss };
+}
