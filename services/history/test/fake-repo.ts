@@ -113,4 +113,81 @@ export class FakeHistoryRepository implements HistoryRepository {
     });
     return row!;
   }
+
+  /**
+   * Mirrors the SQL's streak logic in application code: a cashed-out bet with a
+   * payout > 0 extends the run, anything else resets it. Implemented
+   * independently of the SQL so a disagreement between the two shows up as a
+   * failing test rather than as a wrong leaderboard in production.
+   */
+  async leaderboardCategorised(from: Date, to: Date, limit: number, category: string) {
+    const settled = this.bets
+      .filter(
+        (b) =>
+          b.status === "cashed_out" &&
+          b.settledAt !== null &&
+          b.settledAt >= from.toISOString() &&
+          b.settledAt < to.toISOString(),
+      )
+      .sort((a, b) => a.settledAt!.localeCompare(b.settledAt!));
+
+    const byUser = new Map<
+      string,
+      { total: number; wagered: number; best: number; streak: number; run: number; username: string | null }
+    >();
+    for (const b of settled) {
+      const e = byUser.get(b.userId) ?? { total: 0, wagered: 0, best: 0, streak: 0, run: 0, username: b.username };
+      e.total += Number(b.payout);
+      e.wagered += Number(b.amount);
+      e.best = Math.max(e.best, Number(b.multiplier ?? 0));
+      if (Number(b.payout) > 0) {
+        e.run += 1;
+        e.streak = Math.max(e.streak, e.run);
+      } else {
+        e.run = 0;
+      }
+      byUser.set(b.userId, e);
+    }
+
+    const rows = [...byUser.entries()].map(([userId, e]) => ({
+      userId,
+      username: e.username,
+      totalPayout: e.total.toFixed(8),
+      bestMultiplier: String(e.best),
+      totalWagered: e.wagered.toFixed(8),
+      bets: settled.filter((b) => b.userId === userId).length,
+      bestStreak: e.streak,
+    }));
+
+    const order: Record<string, (r: (typeof rows)[number]) => number> = {
+      winnings: (r) => -Number(r.totalPayout),
+      wagered: (r) => -Number(r.totalWagered),
+      best_multiplier: (r) => -Number(r.bestMultiplier),
+      streak: (r) => -r.bestStreak,
+    };
+    rows.sort((a, b) => (order[category] ?? order.winnings!)(a) - (order[category] ?? order.winnings!)(b));
+    return rows.slice(0, limit);
+  }
+
+  async gameAnalytics(from: Date, to: Date) {
+    const placed = this.bets.filter(
+      (b) => b.placedAt >= from.toISOString() && b.placedAt < to.toISOString(),
+    );
+    const settled = placed.filter((b) => b.status === "cashed_out");
+    const totalWagered = placed.reduce((sum, b) => sum + Number(b.amount), 0);
+    const totalPayout = placed.reduce((sum, b) => sum + Number(b.payout ?? 0), 0);
+    const winners = settled.filter((b) => Number(b.payout) > 0).length;
+    return {
+      bets: placed.length,
+      settled: settled.length,
+      totalWagered: totalWagered.toFixed(8),
+      totalPayout: totalPayout.toFixed(8),
+      ggr: (totalWagered - totalPayout).toFixed(8),
+      rtpPercent: totalWagered > 0 ? ((totalPayout / totalWagered) * 100).toFixed(4) : "0.0000",
+      avgBet: placed.length > 0 ? (totalWagered / placed.length).toFixed(8) : "0.00000000",
+      avgPayout: settled.length > 0 ? (totalPayout / settled.length).toFixed(8) : "0.00000000",
+      winRate: placed.length > 0 ? ((winners / placed.length) * 100).toFixed(4) : "0.0000",
+      bestMultiplier: placed.length > 0 ? String(Math.max(...placed.map((b) => Number(b.multiplier ?? 0)))) : "0",
+    };
+  }
 }

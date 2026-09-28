@@ -1,6 +1,16 @@
 import type { Pool } from "pg";
 import type { BetStatus } from "./history.js";
 
+/** Closed set of leaderboard categories; the SQL ordering is mapped from this. */
+export type LeaderboardCategory = "winnings" | "wagered" | "best_multiplier" | "streak";
+
+export const LEADERBOARD_CATEGORIES: readonly LeaderboardCategory[] = [
+  "winnings",
+  "wagered",
+  "best_multiplier",
+  "streak",
+];
+
 export interface BetHistoryRow {
   betId: string;
   userId: string;
@@ -51,6 +61,24 @@ export interface HistoryRepository {
   listBets(filter: BetFilter): Promise<BetHistoryRow[]>;
   countBets(filter: Omit<BetFilter, "limit" | "offset">): Promise<number>;
   leaderboard(from: Date, to: Date, limit: number): Promise<Array<{ userId: string; username: string | null; totalPayout: string; bestMultiplier: string | null }>>;
+  leaderboardCategorised(
+    from: Date,
+    to: Date,
+    limit: number,
+    category: LeaderboardCategory,
+  ): Promise<Array<{ userId: string; username: string | null; totalPayout: string; bestMultiplier: string | null; totalWagered: string; bets: number; bestStreak: number }>>;
+  gameAnalytics(from: Date, to: Date): Promise<{
+    bets: number;
+    settled: number;
+    totalWagered: string;
+    totalPayout: string;
+    ggr: string;
+    rtpPercent: string;
+    avgBet: string;
+    avgPayout: string;
+    winRate: string;
+    bestMultiplier: string | null;
+  }>;
   recentForUser(userId: string, limit: number): Promise<BetHistoryRow[]>;
 }
 
@@ -123,6 +151,123 @@ export class PgHistoryRepository implements HistoryRepository {
       params,
     );
     return Number(res.rows[0]?.count ?? 0);
+  }
+
+  /**
+   * Categorised leaderboard.
+   *
+   * `category` is a closed enum mapped to an ORDER BY, never interpolated from
+   * the request as SQL. The previous single-purpose version ordered by payout
+   * only; "most consecutive wins" needs a streak, and streaks cannot be summed,
+   * so they are computed with window functions over the settled history.
+   */
+  async leaderboardCategorised(
+    from: Date,
+    to: Date,
+    limit: number,
+    category: LeaderboardCategory,
+  ): Promise<Array<{ userId: string; username: string | null; totalPayout: string; bestMultiplier: string | null; totalWagered: string; bets: number; bestStreak: number }>> {
+    const orders: Record<LeaderboardCategory, string> = {
+      winnings: 'sum(payout) DESC NULLS LAST',
+      wagered: 'sum(amount) DESC NULLS LAST',
+      best_multiplier: 'max(multiplier) DESC NULLS LAST',
+      streak: 'best_streak DESC NULLS LAST, sum(payout) DESC NULLS LAST',
+    };
+    // a streak is the longest run of consecutive cashed-out bets, so a loss
+    // resets it. computed once in a CTE and then aggregated per user.
+    const res = await this.pool.query<{
+      userId: string; username: string | null; totalPayout: string; bestMultiplier: string | null;
+      totalWagered: string; bets: number; bestStreak: number;
+    }>(
+      `WITH settled AS (
+         SELECT user_id, username, amount, payout, multiplier, settled_at,
+                row_number() OVER (PARTITION BY user_id ORDER BY settled_at, bet_id) AS rn
+         FROM bet_history
+         WHERE status = 'cashed_out' AND settled_at >= $1 AND settled_at < $2
+       ),
+       streaks AS (
+         SELECT user_id, username, amount, payout, multiplier,
+                sum(CASE WHEN rn = 1 OR payout::numeric <= 0 THEN 1 ELSE 0 END)
+                  OVER (PARTITION BY user_id ORDER BY rn) AS streak_group
+         FROM settled
+       ),
+       marked AS (
+         SELECT user_id, username, amount, payout, multiplier, streak_group,
+                row_number() OVER (PARTITION BY user_id, streak_group ORDER BY streak_group) AS pos_in_streak
+         FROM streaks
+       )
+       SELECT user_id AS "userId",
+              max(username) AS username,
+              sum(payout)::text AS "totalPayout",
+              max(multiplier)::text AS "bestMultiplier",
+              sum(amount)::text AS "totalWagered",
+              count(*)::int AS bets,
+              coalesce(max(pos_in_streak), 0)::int AS best_streak
+       FROM marked
+       GROUP BY user_id
+       ORDER BY ${orders[category]}
+       LIMIT $3`,
+      [from.toISOString(), to.toISOString(), limit],
+    );
+    return res.rows;
+  }
+
+  /**
+   * Operator analytics over a window: volume, win/loss, RTP, average bet.
+   *
+   * RTP is the number a regulator and an operator both care about, and it is the
+   * one metric that must be computable without trusting any service's own
+   * reporting -- so it is derived from the bet ledger here, which is the
+   * settlement record of truth.
+   */
+  async gameAnalytics(
+    from: Date,
+    to: Date,
+  ): Promise<{
+    bets: number;
+    settled: number;
+    totalWagered: string;
+    totalPayout: string;
+    ggr: string;
+    rtpPercent: string;
+    avgBet: string;
+    avgPayout: string;
+    winRate: string;
+    bestMultiplier: string | null;
+  }> {
+    const res = await this.pool.query<Record<string, string | number | null>>(
+      `SELECT count(*)::int AS bets,
+              count(*) FILTER (WHERE status = 'cashed_out')::int AS settled,
+              coalesce(sum(amount), 0)::text AS "totalWagered",
+              coalesce(sum(payout), 0)::text AS "totalPayout",
+              coalesce(max(multiplier), 0)::text AS "bestMultiplier",
+              coalesce(avg(amount), 0)::text AS "avgBet",
+              coalesce(avg(payout) FILTER (WHERE status = 'cashed_out'), 0)::text AS "avgPayout"
+       FROM bet_history
+       WHERE placed_at >= $1 AND placed_at < $2`,
+      [from.toISOString(), to.toISOString()],
+    );
+    const row = res.rows[0] ?? {};
+    const totalWagered = String(row.totalWagered ?? "0");
+    const totalPayout = String(row.totalPayout ?? "0");
+    const bets = Number(row.bets ?? 0);
+    const settled = Number(row.settled ?? 0);
+    const wageredNum = Number(totalWagered);
+    const payoutNum = Number(totalPayout);
+    // RTP = payout / wagered. GGR is its complement: what the house keeps.
+    const rtp = wageredNum > 0 ? (payoutNum / wageredNum) * 100 : 0;
+    return {
+      bets,
+      settled,
+      totalWagered,
+      totalPayout,
+      ggr: (wageredNum - payoutNum).toFixed(8),
+      rtpPercent: rtp.toFixed(4),
+      avgBet: String(row.avgBet ?? "0"),
+      avgPayout: String(row.avgPayout ?? "0"),
+      winRate: settled > 0 ? ((settled / bets) * 100).toFixed(4) : "0.0000",
+      bestMultiplier: row.bestMultiplier === null ? null : String(row.bestMultiplier),
+    };
   }
 
   async leaderboard(

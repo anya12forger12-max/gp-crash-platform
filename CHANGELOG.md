@@ -297,3 +297,31 @@ versioning rules in `docs/OPENCODE_VERSION_CONTROL_PROMPT.md`.
   `addConstraint` third argument is a *column definition*, not a table expression,
   so both the name and the object form (`{ check }`) were needed to express the
   guarantee.
+- **Leaderboard categories and game analytics** (`services/history`)
+
+  The single-purpose winnings leaderboard already existed; what it could not do
+  was the second example from the brief — rank by *most consecutive wins*. Added
+  a closed `LeaderboardCategory` enum (`winnings`, `wagered`, `best_multiplier`,
+  `streak`) mapped to a fixed `ORDER BY`, so the category reaches SQL through a
+  lookup and is never interpolated from the request. A test submits
+  `winnings; DROP TABLE bet_history` and requires a 400.
+
+  Streaks are computed with window functions over the settled history — a loss
+  resets the run, so they cannot be summed. The same logic is implemented a second
+  time in the fake repository, deliberately: a single implementation would be
+  tested by comparing itself to itself, and a disagreement between the SQL and the
+  reference is exactly the bug that would otherwise surface as a wrong public
+  ranking.
+
+  The category route masks via a new `maskOrdered` rather than reusing
+  `rankWinners`. `rankWinners` filters to `totalPayout > 0` **and re-sorts by
+  payout**, so reusing it silently overrode the requested category — a
+  "most wagered" or "win streak" board came back ordered by winnings. Ordering is
+  the query's job; masking is the masker's job.
+
+  **Game analytics** (`/v1/analytics/games`) derives volume, win/loss, RTP, GGR,
+  average bet, average payout and win rate **from the bet ledger** rather than
+  from any service's self-reported totals. A service's own number is a claim;
+  RTP has to be verifiable against settlement records, which is also the number a
+  regulator asks about. An empty window reports zero rather than NaN, and the
+  test asserts an RTP above 100% is reported honestly rather than clamped.

@@ -12,6 +12,84 @@ servers:
 security:
   - PlayerBearer: []
 paths:
+  /v1/leaderboard/categorised:
+    get:
+      summary: Ranked leaderboard by category
+      description: |
+        category is validated against a closed enum before it reaches SQL and is
+        never interpolated from the request. Ordering is done by the query, so the
+        category returned is the one asked for rather than being re-sorted by
+        winnings on the way out.
+      operationId: leaderboardCategorised
+      parameters:
+        - in: query
+          name: category
+          schema:
+            type: string
+            enum: [winnings, wagered, best_multiplier, streak]
+            default: winnings
+        - in: query
+          name: period
+          schema: { type: string, enum: [daily, weekly], default: daily }
+        - in: query
+          name: limit
+          schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+      responses:
+        "200":
+          description: Ranked entries
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      category: { type: string }
+                      period: { type: string }
+                      from: { type: string, format: date-time }
+                      to: { type: string, format: date-time }
+                      entries:
+                        type: array
+                        items: { $ref: "#/components/schemas/LeaderboardEntry" }
+        "400":
+          description: Unknown category
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiError" }
+  /v1/analytics/games:
+    get:
+      summary: Operator game analytics
+      description: |
+        Volume, win/loss, RTP, GGR, average bet and win rate, derived from the
+        bet ledger rather than from any service own reporting, so RTP is
+        verifiable against the settlement record of truth.
+      operationId: gameAnalytics
+      parameters:
+        - in: query
+          name: period
+          schema: { type: string, enum: [daily, weekly], default: daily }
+      responses:
+        "200":
+          description: Analytics for the window
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      period: { type: string }
+                      from: { type: string, format: date-time }
+                      to: { type: string, format: date-time }
+                      analytics: { $ref: "#/components/schemas/GameAnalytics" }
+        "401":
+          description: Missing user context
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiError" }
+
   /health:
     get:
       summary: Liveness probe
@@ -184,6 +262,28 @@ components:
         username: { type: string, description: Masked unless LEADERBOARD_MASK is disabled. }
         totalPayout: { $ref: "#/components/schemas/Money" }
         bestMultiplier: { type: string, example: "9.90" }
+        totalWagered: { $ref: "#/components/schemas/Money" }
+        bets: { type: integer, description: settled bets in the window }
+        bestStreak:
+          type: integer
+          description: longest run of consecutive cashed-out bets, a loss resets it
+    GameAnalytics:
+      type: object
+      properties:
+        bets: { type: integer }
+        settled: { type: integer }
+        totalWagered: { $ref: "#/components/schemas/Money" }
+        totalPayout: { $ref: "#/components/schemas/Money" }
+        ggr: { $ref: "#/components/schemas/Money", description: gross gaming revenue, wagered minus payout }
+        rtpPercent:
+          type: string
+          description: return to player, payout divided by wagered
+          example: "98.5000"
+        avgBet: { $ref: "#/components/schemas/Money" }
+        avgPayout: { $ref: "#/components/schemas/Money" }
+        winRate: { type: string, example: "47.3000" }
+        bestMultiplier: { type: string, nullable: true, example: "9.90" }
+
     ApiSuccess:
       type: object
       required: [request_id, success, data]

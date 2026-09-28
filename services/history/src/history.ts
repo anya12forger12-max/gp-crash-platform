@@ -47,6 +47,10 @@ export interface LeaderboardEntry {
   username: string;
   totalPayout: string;
   bestMultiplier: string;
+  /** category-specific figures, present on the categorised board */
+  totalWagered?: string;
+  bets?: number;
+  bestStreak?: number;
 }
 
 /**
@@ -86,6 +90,40 @@ export function rankWinners(
     username: mask ? maskUsername(r.username) : (r.username ?? "***"),
     totalPayout: r.totalPayout,
     bestMultiplier: r.bestMultiplier ?? "0.00",
+  }));
+}
+
+/**
+ * Mask a pre-ordered set of leaderboard rows WITHOUT re-sorting or filtering.
+ *
+ * `rankWinners` cannot be reused for a categorised board: it filters to
+ * `totalPayout > 0` and re-sorts by payout, which silently overrides the
+ * category the caller asked for -- a "most wagered" or "win streak" board would
+ * come back ordered by winnings. Ordering is the query's job; masking is this
+ * function's job.
+ */
+export function maskOrdered(
+  rows: Array<{
+    userId: string;
+    username: string | null;
+    totalPayout: string;
+    bestMultiplier: string | null;
+    totalWagered?: string;
+    bets?: number;
+    bestStreak?: number;
+  }>,
+  options: { mask?: boolean } = {},
+): LeaderboardEntry[] {
+  const mask = options.mask ?? true;
+  return rows.map((r, i) => ({
+    rank: i + 1,
+    userId: r.userId,
+    username: mask ? maskUsername(r.username) : (r.username ?? "***"),
+    totalPayout: r.totalPayout,
+    bestMultiplier: r.bestMultiplier ?? "0.00",
+    ...(r.totalWagered === undefined ? {} : { totalWagered: r.totalWagered }),
+    ...(r.bets === undefined ? {} : { bets: r.bets }),
+    ...(r.bestStreak === undefined ? {} : { bestStreak: r.bestStreak }),
   }));
 }
 

@@ -3,8 +3,13 @@ import cors, { type FastifyCorsOptions } from "@fastify/cors";
 import { randomUUID } from "node:crypto";
 import { ERROR_CODES, type ApiErrorResponse, type ApiSuccessResponse, serviceTokenOk } from "@gp/shared-types";
 import type { HistoryEnv } from "./env.js";
-import type { HistoryRepository, BetHistoryRow } from "./repo.js";
-import { isBetStatus, periodWindow, rankWinners, summarise, type LeaderboardPeriod } from "./history.js";
+import {
+  LEADERBOARD_CATEGORIES,
+  type HistoryRepository,
+  type BetHistoryRow,
+  type LeaderboardCategory,
+} from "./repo.js";
+import { isBetStatus, maskOrdered, periodWindow, rankWinners, summarise, type LeaderboardPeriod } from "./history.js";
 
 declare module "fastify" {
   interface FastifyRequest {
@@ -115,6 +120,44 @@ export async function buildHistoryService(deps: HistoryAppDeps): Promise<Fastify
     }
     return reply.code(200).send(
       success({ ...publicBet(row), verifyPath: `/fairness/verify/${row.roundId}` }, reqId(req)),
+    );
+  });
+
+  // ---- GET /v1/leaderboard/categorised ----
+  // `category` is validated against a closed enum before it reaches SQL. It is
+  // never interpolated from the request.
+  app.get("/v1/leaderboard/categorised", async (req, reply) => {
+    const q = req.query as { category?: string; limit?: string; period?: string };
+    const category = q.category ?? "winnings";
+    if (!LEADERBOARD_CATEGORIES.includes(category as LeaderboardCategory)) {
+      return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "unknown category");
+    }
+    const period: LeaderboardPeriod = q.period === "weekly" ? "weekly" : "daily";
+    const { from, to } = periodWindow(period, new Date());
+    const limit = Math.min(100, Math.max(1, Number(q.limit ?? 50) || 50));
+    const rows = await repo.leaderboardCategorised(from, to, limit, category as LeaderboardCategory);
+    // masked exactly like the single-purpose leaderboard: a public ranking must
+    // not publish raw usernames or ids
+    return reply.code(200).send(
+      success(
+        { category, period, from: from.toISOString(), to: to.toISOString(),
+          // maskOrdered, not rankWinners: the query already ordered and filtered
+          // for the requested category, and rankWinners would re-sort by payout
+          entries: maskOrdered(rows, { mask: env.LEADERBOARD_MASK }) },
+        reqId(req),
+      ),
+    );
+  });
+
+  // ---- GET /v1/analytics/games ----
+  // Operator-facing. Derived from the bet ledger rather than from any service's
+  // own reporting, so RTP is verifiable against the settlement record of truth.
+  app.get("/v1/analytics/games", { preHandler: requireUser }, async (req, reply) => {
+    const q = req.query as { period?: string };
+    const period: LeaderboardPeriod = q.period === "weekly" ? "weekly" : "daily";
+    const { from, to } = periodWindow(period, new Date());
+    return reply.code(200).send(
+      success({ period, from: from.toISOString(), to: to.toISOString(), analytics: await repo.gameAnalytics(from, to) }, reqId(req)),
     );
   });
 
