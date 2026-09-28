@@ -1,0 +1,381 @@
+openapi: 3.0.3
+info:
+  title: GP Responsible Gaming Service
+  version: 0.1.0
+  description: |
+    Exclusions, deposit/loss/session limits, and age/KYC attestation.
+
+    This is the single authority on whether an account may act. The gateway
+    consults it on every authenticated request, because a control that one of
+    eleven services could forget to check is not a control.
+
+    ## What this is not
+
+    Age verification and KYC are **not implemented here**. There is no document
+    capture, no identity match, and no sanctions screening in this service. It
+    records the *outcome* of a check performed by an external provider and refuses
+    to serve an account that has not passed one, so the refusal path is already
+    working on the day a provider is integrated rather than being retrofitted into
+    a live money path.
+
+    ## Self-exclusion is one-way
+
+    A permanent self-exclusion has no lifting time and there is no endpoint that
+    removes one. That is enforced in three places: no route exists to lift it, the
+    repository only ever enders a `cooling_off`, and a database CHECK constraint
+    rejects any attempt to give a permanent exclusion an end date.
+servers:
+  - url: http://localhost:3012
+tags:
+  - name: exclusions
+    description: Self-exclusion and cooling-off
+  - name: limits
+    description: Deposit, loss and session limits
+  - name: attestation
+    description: Age and KYC status
+  - name: internal
+    description: Service-to-service enforcement and provider callbacks
+paths:
+  /health:
+    get:
+      summary: Liveness
+      operationId: health
+      tags: [internal]
+      responses:
+        "200":
+          description: Process is up
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: ok }
+                  service: { type: string, example: responsible-gaming }
+
+  /v1/internal/check:
+    post:
+      summary: May this account do this?
+      description: |
+        The enforcement endpoint. Called by the gateway on every authenticated
+        request. Returns a refusal rather than throwing, so a control can be
+        expressed in the response body without leaking internals.
+      operationId: check
+      tags: [internal]
+      security:
+        - serviceToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [userId, action]
+              properties:
+                userId: { type: string, format: uuid }
+                action:
+                  type: string
+                  enum: [read, play, deposit, withdraw]
+                amount:
+                  type: string
+                  description: canonical 8dp decimal string; numbers are rejected
+                  example: "25.00000000"
+      responses:
+        "200":
+          description: The decision, allow or refuse
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      decision: { $ref: "#/components/schemas/Decision" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /v1/internal/attestation:
+    post:
+      summary: Record an attestation outcome
+      description: |
+        Records the result of an age/KYC check performed by an external provider.
+        Deliberately does NOT perform verification. Stores an age *band* rather
+        than a date of birth, so this service is not a holder of KYC data it has
+        no business holding.
+      operationId: setAttestation
+      tags: [internal, attestation]
+      security:
+        - serviceToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [userId]
+              properties:
+                userId: { type: string, format: uuid }
+                ageStatus: { $ref: "#/components/schemas/AttestationStatus" }
+                ageBand: { type: string, example: "18-24" }
+                kycStatus: { $ref: "#/components/schemas/AttestationStatus" }
+                kycReference:
+                  type: string
+                  description: the provider's reference, not the document itself
+      responses:
+        "200":
+          description: Stored
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      attestation: { $ref: "#/components/schemas/Attestation" }
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /v1/player/exclusions:
+    post:
+      summary: Exclude yourself
+      description: |
+        One-way by design. There is deliberately no matching DELETE, PUT or PATCH
+        route: a self-exclusion a player can undo is not a self-exclusion. A
+        second exclusion while one is active is refused with 409 rather than
+        stacking records.
+      operationId: createExclusion
+      tags: [exclusions]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [type]
+              properties:
+                type:
+                  type: string
+                  enum: [self_exclusion, cooling_off]
+                days:
+                  type: integer
+                  minimum: 1
+                  maximum: 365
+                  description: required for cooling_off, ignored for self_exclusion
+                reason: { type: string, maxLength: 500 }
+      responses:
+        "201":
+          description: Excluded
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      exclusion: { $ref: "#/components/schemas/Exclusion" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          description: Already excluded
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+    get:
+      summary: Your exclusions
+      operationId: listExclusions
+      tags: [exclusions]
+      responses:
+        "200":
+          description: History, newest first
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      items:
+                        type: array
+                        items: { $ref: "#/components/schemas/Exclusion" }
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /v1/player/limits:
+    get:
+      summary: Your limits and the platform defaults
+      operationId: getLimits
+      tags: [limits]
+      responses:
+        "200":
+          description: Current limits
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      limits:
+                        nullable: true
+                        allOf: [{ $ref: "#/components/schemas/Limits" }]
+                      defaults: { $ref: "#/components/schemas/Defaults" }
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+    put:
+      summary: Set your limits
+      description: |
+        A player may only ever LOWER a limit. A value above the platform default is
+        clamped to it, and there is no route that raises one: that is an operator
+        action under a separate control.
+      operationId: putLimits
+      tags: [limits]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                depositLimit: { type: string, example: "250.00000000" }
+                lossLimit: { type: string, example: "500.00000000" }
+                sessionLimitMinutes: { type: integer, minimum: 5, maximum: 1440 }
+      responses:
+        "200":
+          description: Stored (clamped to the platform default)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      limits: { $ref: "#/components/schemas/Limits" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /v1/player/attestation:
+    get:
+      summary: Your verification status
+      operationId: getAttestation
+      tags: [attestation]
+      responses:
+        "200":
+          description: Status, so a refusal can be explained
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      attestation:
+                        nullable: true
+                        allOf: [{ $ref: "#/components/schemas/Attestation" }]
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+components:
+  securitySchemes:
+    serviceToken:
+      type: apiKey
+      in: header
+      name: x-service-token
+  responses:
+    BadRequest:
+      description: Invalid request
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Unauthorized:
+      description: Missing or invalid credentials
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+  schemas:
+    AttestationStatus:
+      type: string
+      enum: [unverified, pending, verified, rejected]
+    Exclusion:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        userId: { type: string, format: uuid }
+        type: { type: string, enum: [self_exclusion, cooling_off] }
+        reason: { type: string, nullable: true }
+        startsAt: { type: string, format: date-time }
+        endsAt:
+          type: string
+          format: date-time
+          nullable: true
+          description: null for a permanent self-exclusion
+        setBy:
+          type: string
+          description: "player, or the operator id that set it"
+        createdAt: { type: string, format: date-time }
+    Limits:
+      type: object
+      properties:
+        userId: { type: string, format: uuid }
+        depositLimit: { type: string, nullable: true }
+        lossLimit: { type: string, nullable: true }
+        sessionLimitMinutes: { type: integer, nullable: true }
+        updatedAt: { type: string, format: date-time }
+    Defaults:
+      type: object
+      properties:
+        depositLimit: { type: string, example: "1000.00000000" }
+        lossLimit: { type: string, example: "2000.00000000" }
+        sessionLimitMinutes: { type: integer, example: 120 }
+        maxSingleDeposit: { type: string, example: "10000.00000000" }
+    Attestation:
+      type: object
+      properties:
+        userId: { type: string, format: uuid }
+        ageStatus: { $ref: "#/components/schemas/AttestationStatus" }
+        ageBand:
+          type: string
+          nullable: true
+          description: an age band, never a date of birth
+        kycStatus: { $ref: "#/components/schemas/AttestationStatus" }
+        kycReference: { type: string, nullable: true }
+        updatedAt: { type: string, format: date-time }
+    Decision:
+      type: object
+      properties:
+        allowed: { type: boolean }
+        code:
+          type: string
+          nullable: true
+          enum:
+            - SELF_EXCLUDED
+            - COOLING_OFF
+            - AGE_UNVERIFIED
+            - DEPOSIT_LIMIT_REACHED
+            - DEPOSIT_LIMIT_EXCEEDED
+            - LOSS_LIMIT_REACHED
+            - SESSION_LIMIT_REACHED
+        until:
+          type: string
+          format: date-time
+          nullable: true
+          description: when a cooling-off lifts; always null for a self-exclusion
+    Error:
+      type: object
+      properties:
+        error:
+          type: object
+          properties:
+            code: { type: string }
+            message: { type: string }

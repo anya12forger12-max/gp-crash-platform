@@ -9,6 +9,15 @@ import { baseEnvSchema } from "@gp/config";
  */
 export const gatewayEnvSchema = baseEnvSchema.extend({
   REALTIME_URL: z.string().url().optional(),
+  /**
+   * Responsible gaming service. REQUIRED in production.
+   *
+   * The gateway is the enforcement point for exclusions, age attestation and
+   * limits precisely because a check a new service can forget is not a control.
+   * Optional only so the gateway can boot for local work; the hook below refuses
+   * to serve a player request when it is unset in production.
+   */
+  RESPONSIBLE_GAMING_URL: z.string().url().optional(),
   VIP_URL: z.string().url().optional(),
   REFERRAL_URL: z.string().url().optional(),
   OTA_URL: z.string().url().optional(),

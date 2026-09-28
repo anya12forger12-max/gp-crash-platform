@@ -254,3 +254,46 @@ versioning rules in `docs/OPENCODE_VERSION_CONTROL_PROMPT.md`.
   Also hardened `scripts/migrate-check.sh`, which flaked once on Postgres startup:
   readiness is now confirmed with a real query and retried once, because a gate
   that flakes is worse than no gate.
+- **Responsible gaming service** — self-exclusion, deposit/loss/session limits,
+  and age/KYC attestation, enforced at the gateway.
+
+  This closes the gap the previous audit recorded as the platform's worst one:
+  we had better fraud controls than player-protection controls.
+
+  Enforcement lives in the gateway rather than in each service, because a control
+  that one of eleven services forgot to check is not a control, and a service
+  added next year inherits it for free. It **fails closed** — an unreachable
+  responsible-gaming service refuses real-money requests, because the alternative
+  means a dependency outage silently disables every player-protection control. The
+  decision is cached for 15s so the check is affordable, and the self-exclusion
+  endpoint invalidates its own cache entry so the common case is immediate.
+
+  **Self-exclusion is one-way, enforced three times over:** there is no DELETE,
+  PUT, PATCH or lift route (asserted by a test that probes all of them); the
+  repository only ever ends a `cooling_off`; and a database CHECK constraint
+  rejects any attempt to give a permanent exclusion an end date. Verified against
+  real Postgres: the UPDATE is rejected while a cooling-off remains endable.
+
+  A self-excluded account is refused **reads as well as play and money** — a
+  blocked player who can still see their balance is a player who can still be
+  tempted. A permanent exclusion reports no lifting time, because implying an end
+  date would advertise an appeal process that does not exist.
+
+  **Limits a player can only lower.** A value above the platform default is
+  clamped to it and no player route raises one. The loss limit is checked *before*
+  deposits, because topping the balance back up after hitting a loss cap is the
+  most obvious way to defeat one. A hard per-deposit ceiling applies regardless of
+  the account's own limit.
+
+  **What this is not:** age verification and KYC are not implemented. There is no
+  document capture, no identity match, no sanctions screening. The service records
+  the *outcome* of an external provider's check and refuses to serve an account
+  that has not passed one, so the refusal path already works on the day a provider
+  is integrated. It stores an age *band*, never a date of birth, so it is not a
+  holder of KYC data it has no business holding.
+
+  Migration naming: the column is `exclusion_type`, not `type` — `type` is a
+  keyword that needs quoting inside a CHECK expression, and node-pg-migrate's
+  `addConstraint` third argument is a *column definition*, not a table expression,
+  so both the name and the object form (`{ check }`) were needed to express the
+  guarantee.

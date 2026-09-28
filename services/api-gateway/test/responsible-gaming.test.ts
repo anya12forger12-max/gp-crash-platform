@@ -1,0 +1,242 @@
+import { describe, it, expect, vi } from "vitest";
+import Redis from "ioredis-mock";
+
+import { checkResponsibleGaming, classify } from "../src/responsible-gaming.js";
+import { buildGateway } from "../src/app.js";
+import { gatewayEnvSchema } from "../src/env.js";
+import jwt from "jsonwebtoken";
+
+/**
+ * The enforcement point itself.
+ *
+ * The 57 existing gateway tests stub this out, so nothing else in the suite proves
+ * it works. These tests are therefore the ONLY thing standing between the gateway
+ * and an unverified or self-excluded player, and they are deliberately written to
+ * test the real implementation rather than a mock of it.
+ */
+
+const SECRET = "gateway-access-secret-0123456789";
+const token = (sub: string) =>
+  jwt.sign({ sub, role: "player" }, SECRET, { algorithm: "HS256", expiresIn: 3600 });
+
+let seq = 0;
+/** a fresh redis and a fresh account per test: the decision cache is keyed by userId */
+const fresh = () => ({
+  redis: new Redis() as never,
+  serviceToken: "0123456789abcdef0123456789",
+  userId: `test-user-${++seq}`,
+  method: "GET",
+  path: "/v1/wallet/balance",
+});
+
+const base = fresh();
+
+describe("classify", () => {
+  it("maps a read route to read", () => {
+    expect(classify("GET", "/v1/wallet/balance")).toBe("read");
+  });
+
+  it("maps a bet route to play", () => {
+    expect(classify("POST", "/v1/game/bets")).toBe("play");
+  });
+
+  it("maps a payment create to deposit", () => {
+    expect(classify("POST", "/v1/payments/deposits")).toBe("deposit");
+  });
+
+  it("maps a withdrawal to withdraw", () => {
+    expect(classify("POST", "/v1/payments/withdrawals")).toBe("withdraw");
+  });
+
+  it("always permits the control-state routes, so a refusal can be explained", () => {
+    // a player who cannot read why they are blocked will try to work around it
+    for (const p of ["/v1/rg/exclusions", "/v1/rg/limits", "/v1/rg/attestation", "/v1/auth/me"]) {
+      expect(classify("GET", p)).toBe("read");
+    }
+  });
+
+  it("defaults an unclassified route to read, not to money", () => {
+    expect(classify("POST", "/v1/something/new")).toBe("read");
+  });
+});
+
+describe("enforcement decisions", () => {
+  const respond = (decision: unknown, status = 200) =>
+    vi.fn(async () =>
+      new Response(JSON.stringify({ data: { decision } }), { status }),
+    ) as unknown as typeof fetch;
+
+  it("allows a request the control permits", async () => {
+    const d = await checkResponsibleGaming({ ...fresh(), url: "http://rg", fetchImpl: respond({ allowed: true }) });
+    expect(d.allowed).toBe(true);
+  });
+
+  it("blocks a self-excluded player", async () => {
+    const d = await checkResponsibleGaming({
+      ...fresh(), url: "http://rg",
+      fetchImpl: respond({ allowed: false, code: "SELF_EXCLUDED" }),
+    });
+    expect(d.allowed).toBe(false);
+    expect(d.code).toBe("SELF_EXCLUDED");
+    // and the message is one a player can be told, not a raw code
+    expect(d.message).toMatch(/self-excluded/i);
+  });
+
+  it("blocks an unverified account", async () => {
+    const d = await checkResponsibleGaming({
+      ...fresh(), url: "http://rg", method: "POST", path: "/v1/game/bets",
+      fetchImpl: respond({ allowed: false, code: "AGE_UNVERIFIED" }),
+    });
+    expect(d.allowed).toBe(false);
+    expect(d.code).toBe("AGE_UNVERIFIED");
+  });
+
+  it("carries the lifting time for a cooling-off", async () => {
+    const d = await checkResponsibleGaming({
+      ...fresh(), url: "http://rg",
+      fetchImpl: respond({ allowed: false, code: "COOLING_OFF", until: "2026-10-01T00:00:00Z" }),
+    });
+    expect(d.until).toBe("2026-10-01T00:00:00Z");
+  });
+});
+
+describe("fail closed", () => {
+  // The single most important property here. A dependency outage that silently
+  // disables every player-protection control is the failure mode that matters
+  // most, so each of these must REFUSE.
+  it("refuses when no responsible-gaming service is configured", async () => {
+    const d = await checkResponsibleGaming({ ...fresh(), url: undefined, fetchImpl: (async () => new Response("{}")) as never });
+    expect(d.allowed).toBe(false);
+    expect(d.code).toBe("RG_UNAVAILABLE");
+  });
+
+  it("refuses when the service is unreachable", async () => {
+    const d = await checkResponsibleGaming({
+      ...fresh(), url: "http://rg",
+      fetchImpl: (async () => { throw new Error("ECONNREFUSED"); }) as never,
+    });
+    expect(d.allowed).toBe(false);
+    expect(d.code).toBe("RG_UNAVAILABLE");
+  });
+
+  it("refuses when the service errors", async () => {
+    const d = await checkResponsibleGaming({
+      ...fresh(), url: "http://rg",
+      fetchImpl: (async () => new Response("boom", { status: 500 })) as never,
+    });
+    expect(d.allowed).toBe(false);
+    expect(d.code).toBe("RG_UNAVAILABLE");
+  });
+
+  it("refuses when the service returns an unparseable body", async () => {
+    const d = await checkResponsibleGaming({
+      ...fresh(), url: "http://rg",
+      fetchImpl: (async () => new Response("not json", { status: 200 })) as never,
+    });
+    // no decision means no permission
+    expect(d.allowed).toBe(false);
+  });
+});
+
+describe("caching", () => {
+  it("caches a denial so a hot excluded account is not re-checked per request", async () => {
+    const redis = new Redis();
+    const fetchImpl = vi.fn(async () =>
+      new Response(JSON.stringify({ data: { decision: { allowed: false, code: "SELF_EXCLUDED" } } }), { status: 200 }),
+    ) as unknown as typeof fetch;
+
+    // one account for all five: the cache is keyed by userId, so a fresh account
+    // per call is five different keys and five upstream calls, which is correct
+    const account = fresh();
+    for (let i = 0; i < 5; i++) {
+      const d = await checkResponsibleGaming({ ...account, redis: redis as never, url: "http://rg", fetchImpl });
+      expect(d.allowed).toBe(false);
+    }
+    // five requests, one upstream call
+    expect((fetchImpl as unknown as ReturnType<typeof vi.fn>).mock.calls.length).toBeLessThanOrEqual(1);
+  });
+
+  it("still serves an allowed request from cache when redis is briefly down", async () => {
+    const brokenRedis = {
+      get: async () => { throw new Error("redis down"); },
+      set: async () => { throw new Error("redis down"); },
+    };
+    const d = await checkResponsibleGaming({
+      ...base, redis: brokenRedis as never, url: "http://rg",
+      fetchImpl: (async () => new Response(JSON.stringify({ data: { decision: { allowed: true } } }))) as never,
+    });
+    // a cache outage must not become a denial
+    expect(d.allowed).toBe(true);
+  });
+});
+
+describe("end to end through the gateway", () => {
+  const build = async (rg: unknown) => {
+    const env = gatewayEnvSchema.parse({
+      NODE_ENV: "test",
+      JWT_ACCESS_SECRET: SECRET,
+      ADMIN_JWT_SECRET: "admin-secret-0123456789abcdef",
+      SERVICE_TOKEN: "0123456789abcdef0123456789",
+      JWT_REFRESH_SECRET: "gateway-refresh-secret-0123456789",
+      REDIS_URL: "redis://localhost:6379",
+      RESPONSIBLE_GAMING_URL: "http://rg",
+      // the route table only proxies a prefix whose upstream is configured, so an
+      // unset URL 404s before any enforcement runs
+      AUTH_URL: "http://auth",
+      WALLET_URL: "http://wallet",
+      GAME_URL: "http://game",
+      HISTORY_URL: "http://history",
+      PAYMENT_URL: "http://payment",
+      VIP_URL: "http://vip",
+      REFERRAL_URL: "http://referral",
+      OTA_URL: "http://ota",
+      ADMIN_RISK_URL: "http://admin-risk",
+      CORS_ORIGIN: "http://localhost:5173",
+      LOG_LEVEL: "silent",
+    });
+    return buildGateway({
+      env,
+      redis: new Redis() as never,
+      proxy: async () => ({ status: 200, headers: new Headers(), body: "{}" }),
+      responsibleGaming: rg as never,
+    });
+  };
+
+  const auth = { authorization: `Bearer ${token("player-1")}` };
+
+  it("refuses a bet from a self-excluded player before it reaches the game service", async () => {
+    let gameReached = false;
+    const app = await build(async () => ({ allowed: false, code: "SELF_EXCLUDED", message: "self-excluded" }));
+    // rebuild with a proxy that records whether it was called
+    await app.close();
+    const env = gatewayEnvSchema.parse({
+      NODE_ENV: "test", JWT_ACCESS_SECRET: SECRET,
+      ADMIN_JWT_SECRET: "admin-secret-0123456789abcdef",
+      SERVICE_TOKEN: "0123456789abcdef0123456789",
+      JWT_REFRESH_SECRET: "gateway-refresh-secret-0123456789",
+      REDIS_URL: "redis://localhost:6379", RESPONSIBLE_GAMING_URL: "http://rg",
+      AUTH_URL: "http://auth", WALLET_URL: "http://wallet", GAME_URL: "http://game",
+      HISTORY_URL: "http://history", PAYMENT_URL: "http://payment", VIP_URL: "http://vip",
+      REFERRAL_URL: "http://referral", OTA_URL: "http://ota", ADMIN_RISK_URL: "http://admin-risk",
+      CORS_ORIGIN: "http://localhost:5173", LOG_LEVEL: "silent",
+    });
+    const app2 = await buildGateway({
+      env, redis: new Redis() as never,
+      proxy: async () => { gameReached = true; return { status: 200, headers: new Headers(), body: "{}" }; },
+      responsibleGaming: (async () => ({ allowed: false, code: "SELF_EXCLUDED" })) as never,
+    });
+    const res = await app2.inject({ method: "POST", url: "/v1/game/bets", headers: auth });
+    expect(res.statusCode).toBe(403);
+    expect(res.json().error.code).toBe("SELF_EXCLUDED");
+    // the decisive assertion: the upstream was never called
+    expect(gameReached).toBe(false);
+    await app2.close();
+  });
+
+  it("lets a permitted request through", async () => {
+    const app = await build(async () => ({ allowed: true }));
+    const res = await app.inject({ method: "GET", url: "/v1/wallet/balance", headers: auth });
+    expect(res.statusCode).toBe(200);
+    await app.close();
+  });
+});

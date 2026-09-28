@@ -7,6 +7,7 @@ import type { Redis } from "ioredis";
 import { installUpgradeProxy } from "./ws-proxy.js";
 import { allowedOrigin, parseOrigins, type CorsConfig } from "./cors.js";
 import { checkRateLimit } from "./ratelimit.js";
+import { checkResponsibleGaming } from "./responsible-gaming.js";
 import type { GatewayEnv } from "./env.js";
 import {
   ADMIN_TOKEN_ISSUER,
@@ -198,6 +199,16 @@ export interface GatewayBuildOptions {
   redis: Redis;
   /** Override for outbound proxying (defaults to global fetch). */
   proxy?: (url: string, init: RequestInit) => Promise<{ status: number; headers: Headers; body: string }>;
+  /**
+   * Override for responsible-gaming enforcement.
+   *
+   * Injectable for the same reason `proxy` is: tests need to exercise the
+   * gateway without a live responsible-gaming service, and the FAIL-CLOSED
+   * behaviour must not be weakened to accommodate them. The default is the real
+   * check; a test that wants to assert the real behaviour calls it directly
+   * rather than stubbing it here.
+   */
+  responsibleGaming?: typeof checkResponsibleGaming;
 }
 
 export interface GatewayContext {
@@ -298,6 +309,29 @@ export async function buildGateway(opts: GatewayBuildOptions): Promise<FastifyIn
       role: verified.role,
       requestId: String(req.headers["x-request-id"]),
     };
+
+    // Responsible gaming enforcement.
+    //
+    // Here, at the single entry point, rather than in each service: a control
+    // that one of eleven services forgot to check is not a control, and a service
+    // added next year would inherit the enforcement for free.
+    //
+    // Fail CLOSED. If the responsible-gaming service is unreachable, a
+    // real-money request is refused. The alternative -- serve anyway -- means a
+    // dependency outage silently disables every player-protection control, which
+    // is the failure mode that matters most here.
+    const rg = await (opts.responsibleGaming ?? checkResponsibleGaming)({
+      redis,
+      url: env.RESPONSIBLE_GAMING_URL,
+      serviceToken: env.SERVICE_TOKEN,
+      userId: verified.userId,
+      method: req.method,
+      path,
+    });
+    if (!rg.allowed) {
+      reply.header("x-rg-until", rg.until);
+      return deny(reply, 403, rg.code ?? "BLOCKED", rg.message ?? "Blocked by a responsible gaming control.");
+    }
   });
 
   app.get("/v1/health", async (_req, reply) => {

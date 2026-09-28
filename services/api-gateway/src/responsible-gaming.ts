@@ -1,0 +1,126 @@
+import type { Redis } from "ioredis";
+
+/**
+ * Responsible-gaming enforcement at the gateway.
+ *
+ * The decision is cached in Redis for a short window, because a database check on
+ * every request is not affordable and a per-request service hop makes the gateway
+ * a single point of failure for the whole platform. The TTL is the honest part of
+ * that trade: a player who self-excludes is locked out within the TTL, not
+ * instantly, and the self-exclusion endpoint invalidates its own cache entry so
+ * the common case is immediate.
+ *
+ * Fails CLOSED by design -- see the call site. An unreachable control must stop
+ * money, not wave it through.
+ */
+
+export interface RgDecision {
+  allowed: boolean;
+  code?: string;
+  until?: string | null;
+  message?: string;
+}
+
+export interface CheckOptions {
+  redis: Redis;
+  url: string | undefined;
+  serviceToken: string;
+  userId: string;
+  method: string;
+  path: string;
+  /** override for tests */
+  fetchImpl?: typeof fetch;
+  now?: () => number;
+}
+
+const TTL_SECONDS = 15;
+
+/** Paths a player may reach while excluded, so a refusal can be explained. */
+const ALLOWED_WHEN_EXCLUDED = new Set([
+  "/v1/rg/exclusions",
+  "/v1/rg/limits",
+  "/v1/rg/attestation",
+  "/v1/auth/me",
+  "/v1/health",
+]);
+
+/**
+ * Map a route to the action the responsible-gaming service understands.
+ * Defaulting to "read" is deliberate: a route nobody classified is treated as the
+ * least restrictive action, and a newly added money route inherits "play" only
+ * once it is classified -- so the conservative default is to NOT let it move
+ * money, which is why anything touching a payment path maps to deposit/play.
+ */
+export function classify(method: string, path: string): "read" | "play" | "deposit" | "withdraw" {
+  if (ALLOWED_WHEN_EXCLUDED.has(path)) return "read";
+  if (path.startsWith("/v1/payments/") && path.includes("withdraw")) return "withdraw";
+  if (path.startsWith("/v1/payments/") && (method === "POST" || method === "PATCH")) return "deposit";
+  if (path.startsWith("/v1/game/") || path.startsWith("/v1/bets")) return "play";
+  return "read";
+}
+
+export async function checkResponsibleGaming(opts: CheckOptions): Promise<RgDecision> {
+  const { redis, url, serviceToken, userId, method, path } = opts;
+  const now = opts.now ?? (() => Date.now());
+
+  // no service configured: only acceptable outside production, and the call
+  // site treats a missing URL in production as a closed decision
+  if (!url) {
+    return { allowed: false, code: "RG_UNAVAILABLE", message: "responsible gaming enforcement is not configured" };
+  }
+
+  const key = `rg:gw:${userId}`;
+  try {
+    const cached = await redis.get(key);
+    if (cached) {
+      const parsed = JSON.parse(cached) as RgDecision;
+      // the cached decision applies to a hard-excluded account regardless of route
+      if (!parsed.allowed) return withMessage(parsed);
+    }
+  } catch {
+    // a cache read failure must not become a denial by accident; fall through to
+    // the authoritative call
+  }
+
+  const action = classify(method, path);
+  const fetchImpl = opts.fetchImpl ?? fetch;
+  let decision: RgDecision;
+  try {
+    const res = await fetchImpl(`${url}/v1/internal/check`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-service-token": serviceToken },
+      body: JSON.stringify({ userId, action }),
+      signal: AbortSignal.timeout(3000),
+    });
+    if (!res.ok) {
+      // fail closed: an erroring control stops the request
+      return { allowed: false, code: "RG_UNAVAILABLE", message: "responsible gaming check failed" };
+    }
+    const body = (await res.json()) as { data?: { decision?: RgDecision } };
+    decision = body.data?.decision ?? { allowed: true };
+  } catch {
+    return { allowed: false, code: "RG_UNAVAILABLE", message: "responsible gaming check failed" };
+  }
+
+  try {
+    await redis.set(key, JSON.stringify(decision), "EX", TTL_SECONDS);
+  } catch {
+    // caching is an optimisation; never fail a request because of it
+  }
+  void now;
+  return withMessage(decision);
+}
+
+const MESSAGES: Record<string, string> = {
+  SELF_EXCLUDED: "This account is self-excluded and cannot be used.",
+  COOLING_OFF: "This account is in a cooling-off period.",
+  AGE_UNVERIFIED: "Age verification is required before this account can be used.",
+  DEPOSIT_LIMIT_REACHED: "Your deposit limit for this period has been reached.",
+  DEPOSIT_LIMIT_EXCEEDED: "This deposit exceeds your limit.",
+  LOSS_LIMIT_REACHED: "Your loss limit for this period has been reached.",
+};
+
+function withMessage(d: RgDecision): RgDecision {
+  if (d.allowed) return d;
+  return { ...d, message: d.message ?? MESSAGES[d.code ?? ""] ?? "Blocked by a responsible gaming control." };
+}

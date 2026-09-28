@@ -56,7 +56,7 @@ describe("api-gateway", () => {
   });
 
   it("responds on /v1/health (redis up)", async () => {
-    const app = await buildGateway({ env, redis: new Redis() });
+    const app = await buildGateway({ responsibleGaming: async () => ({ allowed: true }), env, redis: new Redis() });
     const res = await app.inject({ method: "GET", url: "/v1/health" });
     expect(res.statusCode).toBe(200);
     const body = res.json();
@@ -68,7 +68,7 @@ describe("api-gateway", () => {
 
   it("reports /v1/health with redis down", async () => {
     const proxy = fakeUpstream({});
-    const app = await buildGateway({ env, redis: { ping: async () => { throw new Error("down"); } } as never, proxy });
+    const app = await buildGateway({ responsibleGaming: async () => ({ allowed: true }), env, redis: { ping: async () => { throw new Error("down"); } } as never, proxy });
     const res = await app.inject({ method: "GET", url: "/v1/health" });
     expect(res.statusCode).toBe(200);
     expect(res.json().data.redis).toBe("down");
@@ -76,7 +76,7 @@ describe("api-gateway", () => {
   });
 
   it("returns 401 when the bearer token is missing", async () => {
-    const app = await buildGateway({ env, redis: new Redis() });
+    const app = await buildGateway({ responsibleGaming: async () => ({ allowed: true }), env, redis: new Redis() });
     const res = await app.inject({ method: "GET", url: "/v1/auth/me" });
     expect(res.statusCode).toBe(401);
     expect(res.json().error.code).toBe("UNAUTHORIZED");
@@ -85,7 +85,7 @@ describe("api-gateway", () => {
   });
 
   it("returns 401 on an invalid JWT", async () => {
-    const app = await buildGateway({ env, redis: new Redis() });
+    const app = await buildGateway({ responsibleGaming: async () => ({ allowed: true }), env, redis: new Redis() });
     const res = await app.inject({ method: "GET", url: "/v1/auth/me", headers: { authorization: "Bearer nope.not.jwt" } });
     expect(res.statusCode).toBe(401);
     await app.close();
@@ -93,7 +93,7 @@ describe("api-gateway", () => {
 
   it("proxies a public route without authentication", async () => {
     const proxy = fakeUpstream({ body: JSON.stringify({ version: "1.0.0" }) });
-    const app = await buildGateway({ env, redis: new Redis(), proxy });
+    const app = await buildGateway({ responsibleGaming: async () => ({ allowed: true }), env, redis: new Redis(), proxy });
     const res = await app.inject({ method: "GET", url: "/v1/app/version" });
     expect(res.statusCode).toBe(200);
     expect(proxy).toHaveBeenCalledOnce();
@@ -104,7 +104,7 @@ describe("api-gateway", () => {
 
   it("injects X-User-Id/X-Device-Id/X-Role for authenticated requests", async () => {
     const proxy = fakeUpstream({});
-    const app = await buildGateway({ env, redis: new Redis(), proxy });
+    const app = await buildGateway({ responsibleGaming: async () => ({ allowed: true }), env, redis: new Redis(), proxy });
     const res = await app.inject({
       method: "GET",
       url: "/v1/wallet/balance",
@@ -122,7 +122,7 @@ describe("api-gateway", () => {
 
   it("rejects a player access token on /v1/admin/*", async () => {
     const proxy = fakeUpstream({});
-    const app = await buildGateway({ env, redis: new Redis(), proxy });
+    const app = await buildGateway({ responsibleGaming: async () => ({ allowed: true }), env, redis: new Redis(), proxy });
     const res = await app.inject({
       method: "GET",
       url: "/v1/admin/risk/summary",
@@ -136,7 +136,7 @@ describe("api-gateway", () => {
 
   it("forwards an admin token to admin-risk without player identity headers", async () => {
     const proxy = fakeUpstream({ body: JSON.stringify({ summary: {} }) });
-    const app = await buildGateway({ env, redis: new Redis(), proxy });
+    const app = await buildGateway({ responsibleGaming: async () => ({ allowed: true }), env, redis: new Redis(), proxy });
     const token = adminToken("risk");
     const res = await app.inject({
       method: "GET",
@@ -157,7 +157,7 @@ describe("api-gateway", () => {
 
   it("rejects an admin token signed with the wrong secret", async () => {
     const proxy = fakeUpstream({});
-    const app = await buildGateway({ env, redis: new Redis(), proxy });
+    const app = await buildGateway({ responsibleGaming: async () => ({ allowed: true }), env, redis: new Redis(), proxy });
     const forged = jwt.sign({ type: "admin_access", role: "superadmin" }, "wrong-secret-value", {
       algorithm: "HS256",
       subject: "admin-1",
@@ -175,7 +175,7 @@ describe("api-gateway", () => {
 
   it("rejects a player token that claims an admin role", async () => {
     const proxy = fakeUpstream({});
-    const app = await buildGateway({ env, redis: new Redis(), proxy });
+    const app = await buildGateway({ responsibleGaming: async () => ({ allowed: true }), env, redis: new Redis(), proxy });
     const escalated = jwt.sign(
       { sub: "user-123", type: "admin_access", role: "superadmin" },
       env.JWT_ACCESS_SECRET,
@@ -193,7 +193,7 @@ describe("api-gateway", () => {
 
   it("rejects an admin token with an unknown role", async () => {
     const proxy = fakeUpstream({});
-    const app = await buildGateway({ env, redis: new Redis(), proxy });
+    const app = await buildGateway({ responsibleGaming: async () => ({ allowed: true }), env, redis: new Redis(), proxy });
     const res = await app.inject({
       method: "GET",
       url: "/v1/admin/config",
@@ -206,7 +206,7 @@ describe("api-gateway", () => {
 
   it("returns 401 when an admin route is called without a bearer token", async () => {
     const proxy = fakeUpstream({});
-    const app = await buildGateway({ env, redis: new Redis(), proxy });
+    const app = await buildGateway({ responsibleGaming: async () => ({ allowed: true }), env, redis: new Redis(), proxy });
     const res = await app.inject({ method: "GET", url: "/v1/admin/config" });
     expect(res.statusCode).toBe(401);
     expect(proxy).not.toHaveBeenCalled();
@@ -216,7 +216,7 @@ describe("api-gateway", () => {
   it("503s admin routes when ADMIN_JWT_SECRET is unset", async () => {
     const proxy = fakeUpstream({});
     const unconfigured = { ...env, ADMIN_JWT_SECRET: undefined };
-    const app = await buildGateway({ env: unconfigured, redis: new Redis(), proxy });
+    const app = await buildGateway({ responsibleGaming: async () => ({ allowed: true }), env: unconfigured, redis: new Redis(), proxy });
     const res = await app.inject({
       method: "GET",
       url: "/v1/admin/config",
@@ -230,7 +230,7 @@ describe("api-gateway", () => {
 
   it("lets /v1/admin/auth/login through without a bearer token", async () => {
     const proxy = fakeUpstream({ body: JSON.stringify({ token: "t", success: true }) });
-    const app = await buildGateway({ env, redis: new Redis(), proxy });
+    const app = await buildGateway({ responsibleGaming: async () => ({ allowed: true }), env, redis: new Redis(), proxy });
     const res = await app.inject({
       method: "POST",
       url: "/v1/admin/auth/login",
@@ -252,8 +252,7 @@ describe("api-gateway", () => {
 
     it("rate limits /v1/auth/login per IP", async () => {
       const proxy = fakeUpstream({ body: JSON.stringify({ success: true }) });
-      const app = await buildGateway({
-        env: { ...env, PUBLIC_RATE_LIMIT_MAX_REQUESTS: 3 },
+      const app = await buildGateway({ responsibleGaming: async () => ({ allowed: true }), env: { ...env, PUBLIC_RATE_LIMIT_MAX_REQUESTS: 3 },
         redis: new Redis(),
         proxy,
       });
@@ -272,8 +271,7 @@ describe("api-gateway", () => {
 
     it("keeps a separate budget per client IP", async () => {
       const proxy = fakeUpstream({ body: JSON.stringify({ success: true }) });
-      const app = await buildGateway({
-        env: { ...env, PUBLIC_RATE_LIMIT_MAX_REQUESTS: 2 },
+      const app = await buildGateway({ responsibleGaming: async () => ({ allowed: true }), env: { ...env, PUBLIC_RATE_LIMIT_MAX_REQUESTS: 2 },
         redis: new Redis(),
         proxy,
       });
@@ -286,8 +284,7 @@ describe("api-gateway", () => {
 
     it("rate limits /v1/admin/auth/login per IP", async () => {
       const proxy = fakeUpstream({ body: JSON.stringify({ token: "t" }) });
-      const app = await buildGateway({
-        env: { ...env, PUBLIC_RATE_LIMIT_MAX_REQUESTS: 1 },
+      const app = await buildGateway({ responsibleGaming: async () => ({ allowed: true }), env: { ...env, PUBLIC_RATE_LIMIT_MAX_REQUESTS: 1 },
         redis: new Redis(),
         proxy,
       });
@@ -299,8 +296,7 @@ describe("api-gateway", () => {
 
     it("does not rate limit payment webhooks (bursty, signature-authenticated machine traffic)", async () => {
       const proxy = fakeUpstream({ body: JSON.stringify({ success: true }) });
-      const app = await buildGateway({
-        env: { ...env, PUBLIC_RATE_LIMIT_MAX_REQUESTS: 2 },
+      const app = await buildGateway({ responsibleGaming: async () => ({ allowed: true }), env: { ...env, PUBLIC_RATE_LIMIT_MAX_REQUESTS: 2 },
         redis: new Redis(),
         proxy,
       });
@@ -319,8 +315,7 @@ describe("api-gateway", () => {
 
     it("does not rate limit /v1/app/version (unauthenticated, NAT fan-out)", async () => {
       const proxy = fakeUpstream({ body: JSON.stringify({ version: "1.0.0" }) });
-      const app = await buildGateway({
-        env: { ...env, PUBLIC_RATE_LIMIT_MAX_REQUESTS: 2 },
+      const app = await buildGateway({ responsibleGaming: async () => ({ allowed: true }), env: { ...env, PUBLIC_RATE_LIMIT_MAX_REQUESTS: 2 },
         redis: new Redis(),
         proxy,
       });
@@ -337,8 +332,7 @@ describe("api-gateway", () => {
 
     it("keeps the public budget separate from the authenticated one", async () => {
       const proxy = fakeUpstream({ body: JSON.stringify({ success: true }) });
-      const app = await buildGateway({
-        env: { ...env, PUBLIC_RATE_LIMIT_MAX_REQUESTS: 1, RATE_LIMIT_MAX_REQUESTS: 5 },
+      const app = await buildGateway({ responsibleGaming: async () => ({ allowed: true }), env: { ...env, PUBLIC_RATE_LIMIT_MAX_REQUESTS: 1, RATE_LIMIT_MAX_REQUESTS: 5 },
         redis: new Redis(),
         proxy,
       });
@@ -358,8 +352,7 @@ describe("api-gateway", () => {
 
   it("rate limits admin traffic per IP on its own budget", async () => {
     const proxy = fakeUpstream({});
-    const app = await buildGateway({
-      env: { ...env, ADMIN_RATE_LIMIT_MAX_REQUESTS: 2 },
+    const app = await buildGateway({ responsibleGaming: async () => ({ allowed: true }), env: { ...env, ADMIN_RATE_LIMIT_MAX_REQUESTS: 2 },
       redis: new Redis(),
       proxy,
     });
@@ -386,7 +379,7 @@ describe("api-gateway", () => {
 
   it("routes /v1/user to the auth service (profile/settings are auth-owned)", async () => {
     const proxy = fakeUpstream({ body: JSON.stringify({ success: true, data: {} }) });
-    const app = await buildGateway({ env, redis: new Redis(), proxy });
+    const app = await buildGateway({ responsibleGaming: async () => ({ allowed: true }), env, redis: new Redis(), proxy });
     const res = await app.inject({
       method: "GET",
       url: "/v1/user/profile",
@@ -400,7 +393,7 @@ describe("api-gateway", () => {
 
   it("routes /v1/leaderboard to the history service", async () => {
     const proxy = fakeUpstream({ body: JSON.stringify({ success: true, data: [] }) });
-    const app = await buildGateway({ env, redis: new Redis(), proxy });
+    const app = await buildGateway({ responsibleGaming: async () => ({ allowed: true }), env, redis: new Redis(), proxy });
     const res = await app.inject({
       method: "GET",
       url: "/v1/leaderboard?period=daily",
@@ -414,8 +407,7 @@ describe("api-gateway", () => {
 
   it("returns 429 with Retry-After when the rate limit is exceeded", async () => {
     const proxy = fakeUpstream({});
-    const app = await buildGateway({
-      env: { ...env, RATE_LIMIT_MAX_REQUESTS: 2 },
+    const app = await buildGateway({ responsibleGaming: async () => ({ allowed: true }), env: { ...env, RATE_LIMIT_MAX_REQUESTS: 2 },
       redis: new Redis(),
       proxy,
     });
@@ -433,7 +425,7 @@ describe("api-gateway", () => {
   });
 
   it("returns 404 for an unknown route (authenticated)", async () => {
-    const app = await buildGateway({ env, redis: new Redis() });
+    const app = await buildGateway({ responsibleGaming: async () => ({ allowed: true }), env, redis: new Redis() });
     const res = await app.inject({ method: "GET", url: "/v1/nope", headers: { authorization: `Bearer ${playerToken}` } });
     expect(res.statusCode).toBe(404);
     await app.close();
@@ -441,7 +433,7 @@ describe("api-gateway", () => {
 
   it("returns 502 when the upstream is unreachable, only when it has a route", async () => {
     const proxy = vi.fn(async () => { throw new Error("ECONNREFUSED"); });
-    const app = await buildGateway({ env, redis: new Redis(), proxy });
+    const app = await buildGateway({ responsibleGaming: async () => ({ allowed: true }), env, redis: new Redis(), proxy });
     const res = await app.inject({ method: "GET", url: "/v1/auth/me", headers: { authorization: `Bearer ${playerToken}` } });
     expect(res.statusCode).toBe(502);
     await app.close();
@@ -449,7 +441,7 @@ describe("api-gateway", () => {
 
   it("mirrors the upstream status code and body", async () => {
     const proxy = fakeUpstream({ status: 422, body: JSON.stringify({ error: { code: "VALIDATION_ERROR", message: "bad" } }) });
-    const app = await buildGateway({ env, redis: new Redis(), proxy });
+    const app = await buildGateway({ responsibleGaming: async () => ({ allowed: true }), env, redis: new Redis(), proxy });
     const res = await app.inject({ method: "POST", url: "/v1/auth/login", headers: { authorization: `Bearer ${playerToken}` }, payload: {} });
     expect(res.statusCode).toBe(422);
     expect(res.json().error.code).toBe("VALIDATION_ERROR");

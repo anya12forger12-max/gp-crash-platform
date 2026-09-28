@@ -1,0 +1,252 @@
+import type { Pool } from "pg";
+import { toStreamKey } from "@gp/event-bus";
+
+/**
+ * Exclusions, limits and attestations.
+ *
+ * The single most important property here is that a control lives in ONE place
+ * and is consulted by everything, rather than each service re-implementing
+ * "is this player excluded?". A limit that one service forgot to check is not a
+ * control. Read paths go through the gateway; the wallet re-checks independently
+ * because it is where money moves.
+ */
+
+export type ExclusionType = "self_exclusion" | "cooling_off";
+export type AttestationStatus = "unverified" | "pending" | "verified" | "rejected";
+
+export interface Exclusion {
+  id: string;
+  userId: string;
+  type: ExclusionType;
+  reason: string | null;
+  startsAt: string;
+  /** null for a permanent self-exclusion */
+  endsAt: string | null;
+  /** who set it: the player, or an operator action (always recorded) */
+  setBy: string;
+  createdAt: string;
+}
+
+export interface Limits {
+  userId: string;
+  /** rolling-window deposit cap, or null for "use the platform default" */
+  depositLimit: string | null;
+  /** rolling-window loss cap; reaching it stops further play */
+  lossLimit: string | null;
+  sessionLimitMinutes: number | null;
+  updatedAt: string;
+}
+
+export interface Attestation {
+  userId: string;
+  ageStatus: AttestationStatus;
+  /** the age band asserted, not the DOB: storing a DOB is a KYC data problem */
+  ageBand: string | null;
+  kycStatus: AttestationStatus;
+  kycReference: string | null;
+  updatedAt: string;
+}
+
+export interface ResponsibleGamingRepository {
+  activeExclusion(userId: string, at: string): Promise<Exclusion | null>;
+  createExclusion(input: {
+    userId: string;
+    type: ExclusionType;
+    reason?: string | null;
+    startsAt: string;
+    endsAt: string | null;
+    setBy: string;
+  }): Promise<Exclusion>;
+  listExclusions(userId: string): Promise<Exclusion[]>;
+  /** Permanent self-exclusion must not be reversible by any code path. */
+  endExclusion(id: string): Promise<boolean>;
+
+  getLimits(userId: string): Promise<Limits | null>;
+  upsertLimits(input: Partial<Omit<Limits, "userId" | "updatedAt">> & { userId: string }): Promise<Limits>;
+
+  getAttestation(userId: string): Promise<Attestation | null>;
+  setAttestation(input: Partial<Omit<Attestation, "userId" | "updatedAt">> & { userId: string }): Promise<Attestation>;
+
+  /** sum of deposits inside the rolling window, for the limit check */
+  depositedSince(userId: string, since: string): Promise<string>;
+  /** net loss inside the rolling window */
+  netLossSince(userId: string, since: string): Promise<string>;
+}
+
+const EXCLUSION_COLUMNS = `id, user_id AS "userId", exclusion_type AS type, reason, starts_at AS "startsAt",
+                           ends_at AS "endsAt", set_by AS "setBy", created_at AS "createdAt"`;
+const LIMITS_COLUMNS = `user_id AS "userId", deposit_limit::text AS "depositLimit",
+                        loss_limit::text AS "lossLimit", session_limit_minutes AS "sessionLimitMinutes",
+                        updated_at AS "updatedAt"`;
+const ATTESTATION_COLUMNS = `user_id AS "userId", age_status AS "ageStatus", age_band AS "ageBand",
+                             kyc_status AS "kycStatus", kyc_reference AS "kycReference",
+                             updated_at AS "updatedAt"`;
+
+export class PgResponsibleGamingRepository implements ResponsibleGamingRepository {
+  constructor(private readonly pool: Pool) {}
+
+  async activeExclusion(userId: string, at: string): Promise<Exclusion | null> {
+    const res = await this.pool.query<Exclusion>(
+      `SELECT ${EXCLUSION_COLUMNS} FROM exclusions
+       WHERE user_id = $1
+         AND starts_at <= $2
+         AND (ends_at IS NULL OR ends_at > $2)
+       ORDER BY created_at DESC
+       LIMIT 1`,
+      [userId, at],
+    );
+    return res.rows[0] ?? null;
+  }
+
+  async createExclusion(input: {
+    userId: string;
+    type: ExclusionType;
+    reason?: string | null;
+    startsAt: string;
+    endsAt: string | null;
+    setBy: string;
+  }): Promise<Exclusion> {
+    const res = await this.pool.query<Exclusion>(
+      `INSERT INTO exclusions (user_id, exclusion_type, reason, starts_at, ends_at, set_by)
+       VALUES ($1, $2, $3, $4, $5, $6)
+       RETURNING ${EXCLUSION_COLUMNS}`,
+      [input.userId, input.type, input.reason ?? null, input.startsAt, input.endsAt, input.setBy],
+    );
+    return res.rows[0]!;
+  }
+
+  async listExclusions(userId: string): Promise<Exclusion[]> {
+    const res = await this.pool.query<Exclusion>(
+      `SELECT ${EXCLUSION_COLUMNS} FROM exclusions WHERE user_id = $1 ORDER BY created_at DESC`,
+      [userId],
+    );
+    return res.rows;
+  }
+
+  async endExclusion(id: string): Promise<boolean> {
+    // setting ends_at on a PERMANENT self-exclusion is the one mutation that
+    // must never be exposed: a permanent exclusion has a null ends_at and this
+    // deliberately refuses to give it one.
+    const res = await this.pool.query(
+      `UPDATE exclusions SET ends_at = now()
+       WHERE id = $1 AND exclusion_type = 'cooling_off' AND ends_at IS NOT NULL`,
+      [id],
+    );
+    return (res.rowCount ?? 0) > 0;
+  }
+
+  async getLimits(userId: string): Promise<Limits | null> {
+    const res = await this.pool.query<Limits>(
+      `SELECT ${LIMITS_COLUMNS} FROM limits WHERE user_id = $1`,
+      [userId],
+    );
+    return res.rows[0] ?? null;
+  }
+
+  async upsertLimits(input: Partial<Omit<Limits, "userId" | "updatedAt">> & { userId: string }): Promise<Limits> {
+    const res = await this.pool.query<Limits>(
+      `INSERT INTO limits (user_id, deposit_limit, loss_limit, session_limit_minutes)
+       VALUES ($1, $2, $3, $4)
+       ON CONFLICT (user_id) DO UPDATE SET
+         deposit_limit = COALESCE(EXCLUDED.deposit_limit, limits.deposit_limit),
+         loss_limit = COALESCE(EXCLUDED.loss_limit, limits.loss_limit),
+         session_limit_minutes = COALESCE(EXCLUDED.session_limit_minutes, limits.session_limit_minutes),
+         updated_at = now()
+       RETURNING ${LIMITS_COLUMNS}`,
+      [input.userId, input.depositLimit ?? null, input.lossLimit ?? null, input.sessionLimitMinutes ?? null],
+    );
+    return res.rows[0]!;
+  }
+
+  async getAttestation(userId: string): Promise<Attestation | null> {
+    const res = await this.pool.query<Attestation>(
+      `SELECT ${ATTESTATION_COLUMNS} FROM attestations WHERE user_id = $1`,
+      [userId],
+    );
+    return res.rows[0] ?? null;
+  }
+
+  async setAttestation(
+    input: Partial<Omit<Attestation, "userId" | "updatedAt">> & { userId: string },
+  ): Promise<Attestation> {
+    const res = await this.pool.query<Attestation>(
+      `INSERT INTO attestations (user_id, age_status, age_band, kyc_status, kyc_reference)
+       VALUES ($1, $2, $3, $4, $5)
+       ON CONFLICT (user_id) DO UPDATE SET
+         age_status = COALESCE(EXCLUDED.age_status, attestations.age_status),
+         age_band = COALESCE(EXCLUDED.age_band, attestations.age_band),
+         kyc_status = COALESCE(EXCLUDED.kyc_status, attestations.kyc_status),
+         kyc_reference = COALESCE(EXCLUDED.kyc_reference, attestations.kyc_reference),
+         updated_at = now()
+       RETURNING ${ATTESTATION_COLUMNS}`,
+      [input.userId, input.ageStatus ?? null, input.ageBand ?? null, input.kycStatus ?? null, input.kycReference ?? null],
+    );
+    return res.rows[0]!;
+  }
+
+  async depositedSince(userId: string, since: string): Promise<string> {
+    const res = await this.pool.query<{ total: string | null }>(
+      `SELECT COALESCE(SUM(amount), 0)::text AS total
+       FROM wallet_transactions
+       WHERE user_id = $1 AND type = 'deposit' AND created_at >= $2::timestamptz`,
+      [userId, since],
+    );
+    return res.rows[0]?.total ?? "0";
+  }
+
+  async netLossSince(userId: string, since: string): Promise<string> {
+    // losses are negative: debits for bet/withdrawal minus credits for payout.
+    // The sign convention matters, so it is computed in SQL rather than by
+    // summing magnitudes in application code.
+    const res = await this.pool.query<{ total: string | null }>(
+      `SELECT COALESCE(SUM(CASE WHEN amount < 0 THEN -amount ELSE 0 END), 0)::text AS total
+       FROM wallet_transactions
+       WHERE user_id = $1
+         AND type IN ('bet', 'payout', 'withdrawal', 'bet_refund')
+         AND created_at >= $2::timestamptz`,
+      [userId, since],
+    );
+    return res.rows[0]?.total ?? "0";
+  }
+}
+
+/**
+ * Redis-backed decision cache for the gateway.
+ *
+ * Caching is what makes enforcement affordable: a check on every request cannot
+ * afford a database round trip, but a 15-second cache means a newly-excluded
+ * player is stopped within 15 seconds rather than never. Cached negative and
+ * positive decisions alike, because the expensive case is a hot account.
+ */
+export class DecisionCache {
+  private readonly key = (userId: string) => `rg:decision:${userId}`;
+
+  constructor(
+    private readonly redis: {
+      get(key: string): Promise<string | null>;
+      set(key: string, value: string, mode: "EX", seconds: number): Promise<unknown>;
+      del(key: string): Promise<unknown>;
+    },
+    private readonly ttlSeconds: number,
+  ) {}
+
+  async get(userId: string): Promise<Record<string, unknown> | null> {
+    const raw = await this.redis.get(this.key(userId));
+    if (!raw) return null;
+    try {
+      return JSON.parse(raw) as Record<string, unknown>;
+    } catch {
+      return null;
+    }
+  }
+
+  async set(userId: string, decision: Record<string, unknown>): Promise<void> {
+    await this.redis.set(this.key(userId), JSON.stringify(decision), "EX", this.ttlSeconds);
+  }
+
+  async invalidate(userId: string): Promise<void> {
+    await this.redis.del(this.key(userId));
+  }
+}
+
+export { toStreamKey };

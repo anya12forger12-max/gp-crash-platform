@@ -1,0 +1,38 @@
+import { z } from "zod";
+
+/**
+ * Responsible gaming env.
+ *
+ * Every value here is a control. Defaults are deliberately CONSERVATIVE rather
+ * than permissive: a default that allows unlimited deposits is not a safe
+ * starting position for a real-money platform, so the limits below are ceilings
+ * that must be lowered per-jurisdiction, not floors that can be left alone.
+ */
+export const responsibleGamingEnvSchema = z.object({
+  NODE_ENV: z.enum(["development", "test", "production", "staging"]).default("development"),
+  PORT: z.coerce.number().int().positive().default(3012),
+  DATABASE_URL: z.string().min(1).url(),
+  REDIS_URL: z.string().min(1).url(),
+  SERVICE_TOKEN: z.string().min(16),
+  /** refuse all play for accounts that have not completed age attestation */
+  REQUIRE_AGE_ATTESTATION: z.coerce.boolean().default(true),
+  /**
+   * Hard ceiling on a single deposit, regardless of what the account's own limit
+   * says. A per-account limit can be raised; this cannot be raised by a player.
+   */
+  MAX_DEPOSIT_AMOUNT: z.string().default("10000"),
+  /** rolling window the deposit limit is measured over, in hours */
+  DEPOSIT_LIMIT_WINDOW_HOURS: z.coerce.number().int().positive().max(720).default(168),
+  /** default per-account deposit limit, used when an account sets none */
+  DEFAULT_DEPOSIT_LIMIT: z.string().default("1000"),
+  DEFAULT_WEEKLY_LOSS_LIMIT: z.string().default("2000"),
+  /** a session with no activity for this long is ended */
+  DEFAULT_SESSION_LIMIT_MINUTES: z.coerce.number().int().positive().max(1440).default(120),
+  /** how long a gateway enforcement decision is cached; keep short */
+  DECISION_TTL_SECONDS: z.coerce.number().int().positive().max(300).default(15),
+  /** allow an operator to lift a limit; players can only ever lower one */
+  ALLOW_OPERATOR_LIMIT_RAISE: z.coerce.boolean().default(false),
+  LOG_LEVEL: z.enum(["fatal", "error", "warn", "info", "debug", "trace", "silent"]).default("info"),
+});
+
+export type ResponsibleGamingEnv = z.output<typeof responsibleGamingEnvSchema>;
