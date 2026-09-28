@@ -433,3 +433,50 @@ versioning rules in `docs/OPENCODE_VERSION_CONTROL_PROMPT.md`.
   reconciliation can see it. Settlement refuses a pool below the documented
   minimum share of the staked total, because a tournament that pays less than it
   takes is a fee with a leaderboard attached and a different regulatory reading.
+- **`GameEngine` abstraction with a second game** (`services/game/src/engines`),
+  closing the last structural gap from the feature list.
+
+  The interface is shaped around the one axis on which games genuinely differ:
+  **`timed`** engines reveal their outcome gradually and may cash out mid-run
+  (crash), and **`instant`** engines resolve fully at bet placement with no tick
+  and no cash-out window (a reel slot). `assertEngineShape` enforces that
+  correspondence at registration, so an instant engine that claims auto-cashout,
+  a timed engine that resolves bets early, and an instant engine that cannot
+  resolve at all are all rejected rather than running. That is what makes the
+  abstraction load-bearing instead of decorative: a second game cannot be a
+  special case of the first, and a "reel spin" reporting a ticking multiplier
+  would not type-check.
+
+  The slot engine derives every reel from its own 8-hex window of
+  `HMAC-SHA256(serverSeed, clientSeed:nonce)`, so a second game inherits provable
+  fairness and a player can recompute any spin from the published seed exactly as
+  they verify a crash point. The crash adapter reuses the shared
+  `computeCrashPoint` rather than reimplementing the formula — an earlier draft
+  did reimplement it, got it wrong, and would have given crash a different
+  unverified fairness property from the rest of the platform.
+
+  **Three bugs the tests caught, all invisible to per-spin assertions:**
+
+  * Deriving per-reel symbols by multiplying the 52-bit value by `2^13` per reel
+    and calling `toNumber()` overflows `Number.MAX_SAFE_INTEGER` at the third
+    reel, so the low bits the modulo reads became garbage and **every reel drew
+    the same symbol**.
+  * Doing the same rotation in Decimal overflows decimal.js's default 20-digit
+    precision at `2^52 * 2^26`, so the multiplication rounded the low digits to
+    zero and **reels two and three were permanently symbol 0 — every spin a
+    loss**. Slicing the digest directly needs no arithmetic and is exact.
+  * The first paytable had a per-reel expected value of 5.71, so a three-reel spin
+    returned **186x the stake — a 19,664% return to player**, bankrupting the house
+    on the first hundred spins while every spin-level test passed, because each
+    individual spin was arithmetically correct.
+
+  That last one is the general lesson and is now enforced rather than assumed: a
+  paytable is an economic decision, so the primary RTP guard computes expected
+  value **from the paytable** — deterministic, and impossible to flake. A sampled
+  estimate is a poor gate here because the distribution is heavy-tailed: 20,000
+  spins measured 97.6% and 300,000 measured 95.25%, so a threshold on a small
+  sample is a coin flip. The sampled test is now a *convergence* check instead.
+
+  The registry reports `timedGames()` and `instantGames()` so a client can hide
+  the live multiplier and the cash-out control for a slot, where neither exists.
+  Adding a game is a registration rather than an edit to the round loop.
