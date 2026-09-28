@@ -362,3 +362,43 @@ versioning rules in `docs/OPENCODE_VERSION_CONTROL_PROMPT.md`.
   Also canonicalised amounts at the ledger boundary: `toMoney` normalises to 8
   decimal places but does not pad, returning `0` where a `NUMERIC(20,8)` column
   renders `0.00000000`, so a balance read back did not match what was written.
+- **Rewards service** — milestone rewards, built non-monetary first and bounded
+  where they are not.
+
+  The prompt's reward vocabulary ("reach certain milestones", "incentivise
+  players") is satisfied by achievements and streaks, which cost nothing and have
+  no withdrawal route, so that is what the seeded catalogue is: ten non-monetary
+  entries across bets placed, total wagered, best multiplier, winning bets, win
+  streaks, and distinct games. Monetary rewards exist but are gated behind
+  `MONETARY_REWARDS_ENABLED`, which **defaults to false**.
+
+  A claim against a monetary reward on a deployment without the flag is
+  **refused with a distinct code, not silently downgraded** — an operator has to
+  learn that a catalogue entry is going unpaid rather than discovering it in a
+  reconciliation. Credits land in `USER_BONUS`, never `USER_MAIN`, so they cannot
+  be converted at the withdrawal step.
+
+  The eligibility order is itself a property, and it is deliberate: a
+  self-excluded player is skipped **before** the milestone is considered, so a
+  reward can never become an incentive to keep playing for someone who asked to
+  stop. Then the milestone, then the monetary gates.
+
+  Monetary rewards are refused when they exceed the deployment ceiling (so the
+  catalogue, not the operator, does not decide the liability), when they exceed a
+  configured share of the player's own loss limit, and when they exceed the
+  allowance remaining before that limit is reached. Claims are idempotent on
+  (user, reward, period), so a double tap or a retried event replays rather than
+  paying twice.
+
+  A schema constraint enforces that a monetary reward has an amount and a
+  non-monetary one does not, and that no amount is negative — a negative reward
+  would be a withdrawal dressed as a prize.
+
+  Two bugs found by the eligibility tests:
+    * `checkMoney("0")` fails validation, so the entire loss-limit block was
+      skipped for a player with **zero losses** — the most common case, and the
+      players a reward is most able to exploit. A zero loss is legitimate and now
+      parsed with `allowZero`.
+    * a reward could exceed the player's remaining allowance before the loss limit
+      bit, while still clearing the share test. Now refused as
+      `REWARD_EXCEEDS_REMAINING_LOSS_HEADROOM`.

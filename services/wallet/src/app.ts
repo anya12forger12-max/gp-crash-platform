@@ -1,9 +1,19 @@
 import Fastify, { type FastifyInstance, type FastifyReply } from "fastify";
 import type { Redis } from "ioredis";
-import { type LedgerEntry, type WalletState, ERROR_CODES, walletCreditSchema, walletDebitSchema, serviceTokenOk } from "@gp/shared-types";
+import {
+  type LedgerEntry,
+  type WalletState,
+  ERROR_CODES,
+  walletCreditSchema,
+  walletDebitSchema,
+  serviceTokenOk,
+  checkMoney,
+  describeMoneyProblem,
+} from "@gp/shared-types";
 import type { InternalEventType } from "@gp/shared-types";
 import { toMoney, toDecimal } from "@gp/shared-types";
 import { EventBus } from "@gp/event-bus";
+import { pad8, type DoubleEntryLedger } from "./ledger.js";
 import type { WalletEnv } from "./env.js";
 import type { WalletRepository, WalletTxRow, WalletRow } from "./repo.js";
 
@@ -14,6 +24,12 @@ export interface WalletBuildOptions {
   repo: WalletRepository;
   redis: Redis;
   publish?: PublishEvent;
+  /**
+   * The double-entry ledger. Optional so the existing single-balance behaviour
+   * still boots, but required for the bonus routes -- which is the point: the
+   * reward programme cannot credit a bonus without it.
+   */
+  ledger?: DoubleEntryLedger;
 }
 
 function toLedgerEntry(row: WalletTxRow): LedgerEntry {
@@ -138,6 +154,64 @@ async function buildWalletService(opts: WalletBuildOptions): Promise<WalletServi
     }
     await publishWalletUpdate(result.wallet);
     return reply.code(200).send(publicSend(req, { ok: true, balance: result.wallet.balance, entry: toLedgerEntry(result.entry) }));
+  });
+
+  // ---- promotional bonus credit: the rewards programme's only way to pay ----
+  //
+  // Credits USER_BONUS, never USER_MAIN. A bonus that landed in the main balance
+  // would be withdrawable, which is the opposite of what a promotional bonus is,
+  // and would make every reward a route around the deposit limit.
+  app.post("/internal/wallet/credit-bonus", async (req, reply) => {
+    if (!serviceAuthed(req)) return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "invalid service token");
+    if (!opts.ledger) {
+      // a loud failure rather than a silent credit to the main balance
+      return deny(reply, 503, ERROR_CODES.SERVICE_UNAVAILABLE, "ledger not configured");
+    }
+    const body = (req.body ?? {}) as {
+      userId?: string; amount?: string; rewardId?: string; reason?: string;
+    };
+    if (!body.userId || !body.amount || !body.rewardId) {
+      return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "userId, amount and rewardId are required");
+    }
+    const amount = checkMoney(body.amount);
+    if (!amount.ok) {
+      return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, describeMoneyProblem(amount.problem));
+    }
+    try {
+      // the reward id is the journal reference, so a retried claim replays rather
+      // than paying twice
+      const result = await opts.ledger.postJournal({
+        referenceType: "REWARD",
+        referenceId: body.rewardId,
+        description: body.reason ?? "promotional reward",
+        lines: [
+          { accountType: "USER_BONUS", userId: body.userId, amount: pad8(amount.value!) },
+          // the contra: the house is the issuer, so the platform's equity
+          // account is debited by the same amount
+          { accountType: "PLATFORM_REVENUE", amount: pad8(amount.value!.negated()) },
+        ],
+      });
+      const balances = await opts.ledger.balancesForUser(body.userId);
+      return publicSend(req, {
+        created: result.created,
+        credited: body.amount,
+        balance: balances.USER_MAIN,
+        bonus: balances.USER_BONUS,
+      });
+    } catch (err) {
+      req.log.error({ err }, "bonus credit failed");
+      return deny(reply, 502, ERROR_CODES.SERVICE_UNAVAILABLE, "bonus credit failed");
+    }
+  });
+
+  // balances with the bonus broken out, per the REST prompt's
+  // { balance, bonus, escrow, currency } shape
+  app.get("/internal/wallet/balances", async (req, reply) => {
+    if (!serviceAuthed(req)) return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "invalid service token");
+    if (!opts.ledger) return deny(reply, 503, ERROR_CODES.SERVICE_UNAVAILABLE, "ledger not configured");
+    const userId = (req.params as { userId: string }).userId;
+    const b = await opts.ledger.balancesForUser(userId);
+    return publicSend(req, { balance: b.USER_MAIN, bonus: b.USER_BONUS, escrow: b.ESCROW_LOCK, currency: "COIN" });
   });
 
   app.get("/internal/wallet/:userId", async (req, reply) => {
