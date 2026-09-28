@@ -1,7 +1,7 @@
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
 import cors, { type FastifyCorsOptions } from "@fastify/cors";
 import { randomUUID } from "node:crypto";
-import { ERROR_CODES, type ApiErrorResponse, type ApiSuccessResponse, type InternalEventType } from "@gp/shared-types";
+import { ERROR_CODES, type ApiErrorResponse, type ApiSuccessResponse, type InternalEventType, serviceTokenOk } from "@gp/shared-types";
 import type { PaymentEnv } from "./env.js";
 import { confirmationRequirements } from "./env.js";
 import type { PaymentRepository, PaymentRow } from "./repo.js";
@@ -359,7 +359,7 @@ export async function buildPaymentService(deps: PaymentAppDeps): Promise<Fastify
   // ---- internal, called by the admin risk service ----
   app.get("/internal/payments", async (req, reply) => {
     const token = headerString(req.headers, "x-service-token");
-    if (token !== env.SERVICE_TOKEN) {
+    if (!serviceTokenOk(req.headers, env.SERVICE_TOKEN)) {
       return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "invalid service token");
     }
     const query = req.query as { status?: string; limit?: string };
@@ -376,7 +376,7 @@ export async function buildPaymentService(deps: PaymentAppDeps): Promise<Fastify
     "/internal/payments/:id/review",
     async (req, reply) => {
       const token = headerString(req.headers, "x-service-token");
-      if (token !== env.SERVICE_TOKEN) {
+      if (!serviceTokenOk(req.headers, env.SERVICE_TOKEN)) {
         return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "invalid service token");
       }
       const decision = req.body?.decision;

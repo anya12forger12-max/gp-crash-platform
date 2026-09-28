@@ -11,6 +11,8 @@ import {
   type UserPublic,
   type TokenPair,
   type AuthSessionInfo,
+  serviceTokenOk,
+  safeEqual,
 } from "@gp/shared-types";
 import type { InternalEventType } from "@gp/shared-types";
 import { EventBus } from "@gp/event-bus";
@@ -360,7 +362,7 @@ export async function buildAuthService(opts: AuthBuildOptions): Promise<FastifyI
     if (reset.attempts >= RESET_OTP_MAX_ATTEMPTS) {
       return deny(reply, 422, ERROR_CODES.INVALID_OTP, "too many attempts");
     }
-    if (!timingSafeEq(reset.otpHash, hashOtp(parsed.data.otp))) {
+    if (!safeEqual(reset.otpHash, hashOtp(parsed.data.otp))) {
       await repo.incrementResetAttempts(reset.id, reset.attempts + 1);
       return deny(reply, 422, ERROR_CODES.INVALID_OTP, "wrong OTP");
     }
@@ -405,7 +407,7 @@ export async function buildAuthService(opts: AuthBuildOptions): Promise<FastifyI
   // ---------- Internal (service token) ----------
   const internalAuth = (req: { headers: Record<string, unknown> }): boolean => {
     const token = headerString(req.headers, "x-service-token");
-    return token !== null && timingSafeEq(token, env.SERVICE_TOKEN);
+    return serviceTokenOk(req.headers, env.SERVICE_TOKEN);
   };
 
   app.get("/internal/users/:id", async (req, reply) => {
@@ -463,11 +465,3 @@ export async function buildAuthService(opts: AuthBuildOptions): Promise<FastifyI
   return app;
 }
 
-function timingSafeEq(a: string, b: string): boolean {
-  if (Buffer.byteLength(a) !== Buffer.byteLength(b)) return false;
-  const ab = Buffer.from(a, "utf8");
-  const bb = Buffer.from(b, "utf8");
-  let diff = 0;
-  for (let i = 0; i < ab.length; i++) diff |= ab[i]! ^ bb[i]!;
-  return diff === 0;
-}

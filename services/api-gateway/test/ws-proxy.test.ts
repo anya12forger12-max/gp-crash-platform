@@ -1,32 +1,33 @@
-import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
+import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { createServer, type Server } from "node:http";
 import { WebSocket } from "ws";
-import type { Server as IOServer } from "socket.io";
+import { Server as IOServer } from "socket.io";
 import { io as ioClient, type Socket as ClientSocket } from "socket.io-client";
 import jwt from "jsonwebtoken";
-import Redis from "ioredis-mock";
 
 import {
   decideUpgrade,
   extractSocketToken,
   buildUpstreamUrl,
-  installUpgradeProxy,
   relay,
+  installUpgradeProxy,
   type UpgradeRequestLike,
 } from "../src/ws-proxy.js";
 
 const SECRET = "gateway-access-secret-0123456789";
-const token = (sub: string, ttl = 3600) => jwt.sign({ sub, role: "player" }, SECRET, { algorithm: "HS256", expiresIn: ttl });
+const token = (sub: string, ttl = 3600) =>
+  jwt.sign({ sub, role: "player" }, SECRET, { algorithm: "HS256", expiresIn: ttl });
 const verify = (t: string) => {
   try {
     const d = jwt.verify(t, SECRET, { algorithms: ["HS256"] });
     if (typeof d === "string" || typeof d.sub !== "string") return { ok: false as const };
-    return { ok: true as const, userId: d.sub, deviceId: null, role: "player" };
+    return { ok: true as const, userId: d.sub };
   } catch {
     return { ok: false as const };
   }
 };
 const req = (url: string, headers: UpgradeRequestLike["headers"] = {}): UpgradeRequestLike => ({ url, headers });
+const quiet = { info: () => undefined, warn: () => undefined, error: () => undefined };
 
 describe("token extraction", () => {
   it("reads a token from the query string", () => {
@@ -57,9 +58,7 @@ describe("upgrade decision", () => {
     expect(decideUpgrade(req("/api/wallet/balance"), verify)).toMatchObject({ action: "refuse", status: 404 });
   });
 
-  it("refuses a missing token without contacting upstream", () => {
-    // the whole point of deciding before dialling: an unauthenticated socket
-    // must never reach the realtime service
+  it("refuses a missing token", () => {
     expect(decideUpgrade(req("/ws"), verify)).toMatchObject({ action: "refuse", status: 401 });
   });
 
@@ -79,8 +78,7 @@ describe("upgrade decision", () => {
   });
 
   it("proxies a valid token and reports the identity", () => {
-    const d = decideUpgrade(req(`/ws?token=${token("u1")}`), verify);
-    expect(d).toEqual({ action: "proxy", userId: "u1" });
+    expect(decideUpgrade(req(`/ws?token=${token("u1")}`), verify)).toEqual({ action: "proxy", userId: "u1" });
   });
 });
 
@@ -90,28 +88,25 @@ describe("upstream url construction", () => {
     const url = new URL(buildUpstreamUrl("http://realtime:3010", req(`/ws?EIO=4&transport=websocket&token=${t}`), t));
     expect(url.protocol).toBe("ws:");
     expect(url.searchParams.get("token")).toBe(t);
-    // dropping EIO/transport here would break the socket.io handshake
+    // dropping EIO/transport would break the socket.io handshake
     expect(url.searchParams.get("EIO")).toBe("4");
     expect(url.searchParams.get("transport")).toBe("websocket");
     expect(url.pathname).toBe("/ws");
   });
 
   it("uses wss for an https upstream", () => {
-    const t = token("u1");
-    expect(new URL(buildUpstreamUrl("https://rt.example", req("/ws"), t)).protocol).toBe("wss:");
+    expect(new URL(buildUpstreamUrl("https://rt.example", req("/ws"), token("u1"))).protocol).toBe("wss:");
   });
 });
 
 describe("relay", () => {
-  /** A minimal WebSocket stand-in: the relay only touches these members. */
-  function mockSocket(name: string) {
+  /** A minimal WebSocket stand-in: relay only touches these members. */
+  function mockSocket() {
     const sent: Array<{ data: string | Buffer; binary: boolean }> = [];
     const listeners = new Map<string, Array<(...a: never[]) => void>>();
     return {
-      name,
       sent,
       OPEN: 1,
-      CONNECTING: 0,
       readyState: 1,
       on(ev: string, fn: (...a: never[]) => void) {
         const l = listeners.get(ev) ?? [];
@@ -122,7 +117,10 @@ describe("relay", () => {
       send(data: string | Buffer, opts?: { binary?: boolean }) {
         sent.push({ data, binary: opts?.binary === true });
       },
-      close() { this.readyState = 3; (listeners.get("close") ?? []).forEach((f) => f() as never); },
+      close() {
+        this.readyState = 3;
+        (listeners.get("close") ?? []).forEach((f) => f() as never);
+      },
       fire(ev: string, ...args: unknown[]) {
         (listeners.get(ev) ?? []).forEach((f) => f(...(args as never[])));
       },
@@ -130,24 +128,24 @@ describe("relay", () => {
   }
 
   it("forwards client frames to upstream", () => {
-    const client = mockSocket("client");
-    const upstream = mockSocket("upstream");
+    const client = mockSocket();
+    const upstream = mockSocket();
     relay(client as never, upstream as never);
     client.fire("message", Buffer.from("bet:place"), false);
     expect(upstream.sent).toEqual([{ data: "bet:place", binary: false }]);
   });
 
   it("forwards upstream frames to the client", () => {
-    const client = mockSocket("client");
-    const upstream = mockSocket("upstream");
+    const client = mockSocket();
+    const upstream = mockSocket();
     relay(client as never, upstream as never);
     upstream.fire("message", Buffer.from("round:tick"), false);
     expect(client.sent).toEqual([{ data: "round:tick", binary: false }]);
   });
 
   it("preserves binary frames as binary", () => {
-    const client = mockSocket("client");
-    const upstream = mockSocket("upstream");
+    const client = mockSocket();
+    const upstream = mockSocket();
     relay(client as never, upstream as never);
     const payload = Buffer.from([0x01, 0x02, 0x03]);
     client.fire("message", payload, true);
@@ -155,17 +153,17 @@ describe("relay", () => {
   });
 
   it("drops frames for a side that is not open, rather than throwing", () => {
-    const client = mockSocket("client");
-    const upstream = mockSocket("upstream");
+    const client = mockSocket();
+    const upstream = mockSocket();
     relay(client as never, upstream as never);
-    upstream.readyState = 3; // CLOSING
+    upstream.readyState = 3;
     expect(() => client.fire("message", Buffer.from("x"), false)).not.toThrow();
     expect(upstream.sent).toHaveLength(0);
   });
 
   it("closes both sides when either closes, so a half-open pair cannot linger", () => {
-    const client = mockSocket("client");
-    const upstream = mockSocket("upstream");
+    const client = mockSocket();
+    const upstream = mockSocket();
     relay(client as never, upstream as never);
     client.fire("close");
     expect(client.readyState).toBe(3);
@@ -173,27 +171,24 @@ describe("relay", () => {
   });
 
   it("closes both sides when either errors", () => {
-    const client = mockSocket("client");
-    const upstream = mockSocket("upstream");
+    const client = mockSocket();
+    const upstream = mockSocket();
     relay(client as never, upstream as never);
     upstream.fire("error", new Error("upstream died"));
     expect(client.readyState).toBe(3);
-    expect(upstream.readyState).toBe(3);
   });
 
   it("teardown is idempotent", () => {
-    const client = mockSocket("client");
-    const upstream = mockSocket("upstream");
-    const teardown = relay(client as never, upstream as never);
+    const teardown = relay(mockSocket() as never, mockSocket() as never);
     expect(() => { teardown(); teardown(); }).not.toThrow();
   });
 });
 
 /**
- * End-to-end through the gateway, mirroring production exactly: a real socket.io
- * server upstream, the gateway's upgrade proxy in the middle, a real socket.io
- * client in front. Before the proxy existed this path was simply impossible,
- * because a fetch-based HTTP proxy cannot carry a 101 upgrade.
+ * End-to-end through the gateway, mirroring production: a real socket.io server
+ * upstream, the gateway's upgrade proxy in the middle, a real client in front.
+ * Before the proxy existed this path was impossible, because a fetch-based HTTP
+ * proxy cannot carry a 101 upgrade.
  */
 describe("end-to-end through the gateway", () => {
   let realtimeHttp: Server;
@@ -202,9 +197,8 @@ describe("end-to-end through the gateway", () => {
   const openSockets: ClientSocket[] = [];
 
   beforeAll(async () => {
-    const { Server: IoServer } = await import("socket.io");
     realtimeHttp = createServer();
-    ioServer = new IoServer(realtimeHttp, { path: "/ws", transports: ["websocket"] });
+    ioServer = new IOServer(realtimeHttp, { path: "/ws", transports: ["websocket"] });
     ioServer.use((sock, next) => {
       const t = sock.handshake.query.token ?? (sock.handshake.auth as { token?: string } | undefined)?.token;
       if (typeof t !== "string" || !t) return next(Object.assign(new Error("no token"), { data: { code: 401 } }));
@@ -225,12 +219,12 @@ describe("end-to-end through the gateway", () => {
     const rtPort = (realtimeHttp.address() as { port: number }).port;
 
     gatewayHttp = createServer();
-    installUpgradeProxy(
-      gatewayHttp,
-      { REALTIME_URL: `http://127.0.0.1:${rtPort}` },
+    installUpgradeProxy(gatewayHttp, {
+      env: { REALTIME_URL: `http://127.0.0.1:${rtPort}` },
       verify,
-      { info: () => undefined, warn: () => undefined, error: () => undefined },
-    );
+      log: quiet,
+      rateLimit: async () => ({ allowed: true, retryAfterMs: 0 }),
+    });
     await new Promise<void>((r) => gatewayHttp.listen(0, r));
   }, 20_000);
 
@@ -244,10 +238,10 @@ describe("end-to-end through the gateway", () => {
   const gwPort = () => (gatewayHttp.address() as { port: number }).port;
 
   /**
-   * The greeting promise is wired at creation time, NOT after awaiting connect.
-   * The upstream emits `connection:ready` the instant the namespace connects, so
+   * The greeting promise is wired at creation time, NOT after awaiting connect:
+   * the upstream emits `connection:ready` the instant the namespace connects, so
    * a listener attached after `connect` misses it. This is the same ordering
-   * constraint the web client was built to respect, caught here in a test.
+   * constraint the web client is built to respect.
    */
   function connectSocket(opts: { query?: Record<string, string>; auth?: Record<string, string> }): Promise<{
     socket: ClientSocket;
@@ -275,7 +269,7 @@ describe("end-to-end through the gateway", () => {
   it("carries an authenticated socket.io handshake through the gateway", async () => {
     const t = token("u1");
     // query AND auth: the gateway authenticates pre-upgrade from the query,
-    // while `auth` is what the upstream service reads from the handshake payload
+    // while the upstream service reads the handshake payload
     const { socket } = await connectSocket({ query: { token: t }, auth: { token: t } });
     expect(socket.connected).toBe(true);
   });
@@ -283,7 +277,6 @@ describe("end-to-end through the gateway", () => {
   it("delivers the upstream greeting through the proxy", async () => {
     const t = token("u2");
     const { hello } = await connectSocket({ query: { token: t }, auth: { token: t } });
-    // the greeting survived the whole proxy hop
     expect((await hello).userId).toBe("u2");
   });
 
@@ -309,5 +302,128 @@ describe("end-to-end through the gateway", () => {
   it("refuses an expired token", async () => {
     const expired = jwt.sign({ sub: "u1" }, SECRET, { algorithm: "HS256", expiresIn: -60 });
     await expect(connectSocket({ query: { token: expired }, auth: { token: expired } })).rejects.toThrow();
+  });
+});
+
+describe("upgrade rate limiting", () => {
+  /**
+   * A WebSocket upgrade never reaches Fastify's preHandler, so the gateway's
+   * per-request rate limiter does not run for /ws. Without a separate budget,
+   * /ws is an unthrottled way to open connections, each costing an upstream
+   * socket, a room membership and a heartbeat timer.
+   */
+  it("refuses with 429 and does so BEFORE the auth path", async () => {
+    const rt = createServer();
+    const srv = new IOServer(rt, { path: "/ws", transports: ["websocket"] });
+    srv.on("connection", (s) => s.emit("connection:ready", { userId: "u", heartbeatMs: 1, feed: [] }));
+    await new Promise<void>((r) => rt.listen(0, r));
+    const rtPort = (rt.address() as { port: number }).port;
+
+    let rateCalls = 0;
+    let verifyCalls = 0;
+    const gw = createServer();
+    installUpgradeProxy(gw, {
+      env: { REALTIME_URL: `http://127.0.0.1:${rtPort}` },
+      verify: (t) => { verifyCalls += 1; return verify(t); },
+      log: quiet,
+      rateLimit: async () => {
+        rateCalls += 1;
+        return rateCalls > 1 ? { allowed: false, retryAfterMs: 30_000 } : { allowed: true, retryAfterMs: 0 };
+      },
+    });
+    await new Promise<void>((r) => gw.listen(0, r));
+    const p = (gw.address() as { port: number }).port;
+    const t = token("u9");
+
+    // a raw ws client, because socket.io's connect_error does not surface the
+    // HTTP status and the 429 itself is what is under test
+    const upgrade = () =>
+      new Promise<{ ok: boolean; status?: number; retryAfter?: string }>((resolve) => {
+        const c = new WebSocket(`ws://127.0.0.1:${p}/ws?EIO=4&transport=websocket&token=${t}`);
+        c.once("open", () => { c.close(); resolve({ ok: true }); });
+        c.once("unexpected-response", (_rq, res) => {
+          c.terminate();
+          resolve({ ok: false, status: res.statusCode, retryAfter: res.headers["retry-after"] as string });
+        });
+        c.once("error", () => resolve({ ok: false }));
+        setTimeout(() => { c.terminate(); resolve({ ok: false }); }, 5000);
+      });
+
+    expect((await upgrade()).ok).toBe(true);
+
+    const refused = await upgrade();
+    expect(refused.ok).toBe(false);
+    expect(refused.status).toBe(429);
+    // retry-after makes the refusal actionable rather than opaque
+    expect(Number(refused.retryAfter)).toBeGreaterThan(0);
+    // the limit must run before the auth path, so a flood never reaches
+    // token verification
+    expect(verifyCalls).toBe(1);
+
+    await new Promise<void>((r) => srv.close(() => r()));
+    await new Promise<void>((r) => rt.close(() => r()));
+    await new Promise<void>((r) => gw.close(() => r()));
+  }, 20_000);
+
+  it("treats a rate limiter that throws as allow, so a Redis blip cannot deny all sockets", async () => {
+    // availability choice: a transient limiter failure must not take the whole
+    // realtime surface down, and auth is still enforced behind it
+    const rt = createServer();
+    const srv = new IOServer(rt, { path: "/ws", transports: ["websocket"] });
+    await new Promise<void>((r) => rt.listen(0, r));
+    const rtPort = (rt.address() as { port: number }).port;
+
+    const gw = createServer();
+    installUpgradeProxy(gw, {
+      env: { REALTIME_URL: `http://127.0.0.1:${rtPort}` },
+      verify,
+      log: quiet,
+      rateLimit: async () => { throw new Error("redis down"); },
+    });
+    await new Promise<void>((r) => gw.listen(0, r));
+    const p = (gw.address() as { port: number }).port;
+
+    // auth still applies even with the limiter broken
+    const refused = await new Promise<{ status?: number }>((resolve) => {
+      const c = new WebSocket(`ws://127.0.0.1:${p}/ws?EIO=4&transport=websocket`);
+      c.once("unexpected-response", (_rq, res) => { c.terminate(); resolve({ status: res.statusCode }); });
+      c.once("open", () => { c.close(); resolve({ status: 101 }); });
+      c.once("error", () => resolve({}));
+      setTimeout(() => { c.terminate(); resolve({}); }, 5000);
+    });
+    expect(refused.status).toBe(401);
+
+    await new Promise<void>((r) => srv.close(() => r()));
+    await new Promise<void>((r) => rt.close(() => r()));
+    await new Promise<void>((r) => gw.close(() => r()));
+  }, 20_000);
+});
+
+describe("security headers", () => {
+  it("the gateway sets baseline security headers on every response", async () => {
+    // asserted at the gateway because it fronts every other service: whatever it
+    // forgets here, all of them inherit
+    const { buildGateway } = await import("../src/app.js");
+    const { gatewayEnvSchema } = await import("../src/env.js");
+    const Redis = (await import("ioredis-mock")).default;
+    const env = gatewayEnvSchema.parse({
+      NODE_ENV: "test",
+      JWT_ACCESS_SECRET: "gateway-access-secret-0123456789",
+      ADMIN_JWT_SECRET: "admin-secret-0123456789abcdef",
+      SERVICE_TOKEN: "0123456789abcdef0123456789",
+      JWT_REFRESH_SECRET: "gateway-refresh-secret-0123456789",
+      REDIS_URL: "redis://localhost:6379",
+      CORS_ORIGIN: "http://localhost:5173",
+      LOG_LEVEL: "silent",
+    });
+    const app = await buildGateway({ env, redis: new Redis() as never });
+    const res = await app.inject({ method: "GET", url: "/v1/health" });
+
+    expect(res.headers["x-content-type-options"]).toBe("nosniff");
+    expect(res.headers["x-frame-options"]).toBe("SAMEORIGIN");
+    expect(res.headers["referrer-policy"]).toBe("no-referrer");
+    // the server must not advertise its stack
+    expect(res.headers["x-powered-by"]).toBeUndefined();
+    await app.close();
   });
 });

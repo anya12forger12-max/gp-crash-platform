@@ -2,7 +2,7 @@ import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest }
 import cors, { type FastifyCorsOptions } from "@fastify/cors";
 import { randomUUID } from "node:crypto";
 import Decimal from "decimal.js";
-import { ERROR_CODES, type ApiErrorResponse, type ApiSuccessResponse, type InternalEventType } from "@gp/shared-types";
+import { ERROR_CODES, type ApiErrorResponse, type ApiSuccessResponse, type InternalEventType, serviceTokenOk } from "@gp/shared-types";
 import type { VipEnv } from "./env.js";
 import type { VipRepository } from "./repo.js";
 import type { ProgressRow } from "./vip.js";
@@ -179,7 +179,7 @@ export async function buildVipService(deps: VipAppDeps): Promise<FastifyInstance
     "/internal/vip/activity",
     async (req, reply) => {
       const token = headerString(req.headers, "x-service-token");
-      if (token !== env.SERVICE_TOKEN) {
+      if (!serviceTokenOk(req.headers, env.SERVICE_TOKEN)) {
         return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "invalid service token");
       }
       const { userId, wageredAmount, rakebackAmount } = req.body ?? {};

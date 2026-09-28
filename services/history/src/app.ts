@@ -1,7 +1,7 @@
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
 import cors, { type FastifyCorsOptions } from "@fastify/cors";
 import { randomUUID } from "node:crypto";
-import { ERROR_CODES, type ApiErrorResponse, type ApiSuccessResponse } from "@gp/shared-types";
+import { ERROR_CODES, type ApiErrorResponse, type ApiSuccessResponse, serviceTokenOk } from "@gp/shared-types";
 import type { HistoryEnv } from "./env.js";
 import type { HistoryRepository, BetHistoryRow } from "./repo.js";
 import { isBetStatus, periodWindow, rankWinners, summarise, type LeaderboardPeriod } from "./history.js";
@@ -132,7 +132,7 @@ export async function buildHistoryService(deps: HistoryAppDeps): Promise<Fastify
   // ---- internal, for the admin user-detail screen ----
   app.get<{ Params: { id: string } }>("/internal/users/:id/bets", async (req, reply) => {
     const token = headerString(req.headers, "x-service-token");
-    if (token !== env.SERVICE_TOKEN) {
+    if (!serviceTokenOk(req.headers, env.SERVICE_TOKEN)) {
       return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "invalid service token");
     }
     const q = req.query as { limit?: string };

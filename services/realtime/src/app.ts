@@ -1,7 +1,7 @@
 import Fastify from "fastify";
 import cors from "@fastify/cors";
 import { EventBus } from "@gp/event-bus";
-import { ERROR_CODES } from "@gp/shared-types";
+import { ERROR_CODES, serviceTokenOk } from "@gp/shared-types";
 
 import { realtimeEnvSchema, type RealtimeEnv } from "./env.js";
 import { HttpGameClient } from "./game-client.js";
@@ -69,10 +69,20 @@ export async function buildRealtimeService(opts: BuildRealtimeServiceOptions): P
     }
   });
 
-  // a small REST view of the feed, for operators and for a no-socket fallback
-  app.get("/internal/feed", async (_req, reply) =>
-    reply.code(200).send({ data: { items: realtime.feed.all() } }),
-  );
+  // A REST view of the feed, for operators and a no-socket fallback.
+  //
+  // This was previously unauthenticated -- it shipped with no check at all while
+  // every other service guards its internal routes -- which let anyone who could
+  // reach the service read internal state. Now gated on the service token, and
+  // read-only by construction: the feed is a UI convenience, not a ledger.
+  app.get("/internal/feed", async (req, reply) => {
+    if (!serviceTokenOk(req.headers, env.SERVICE_TOKEN)) {
+      return reply
+        .code(401)
+        .send({ error: { code: ERROR_CODES.UNAUTHORIZED, message: "invalid service token" } });
+    }
+    return reply.code(200).send({ data: { items: realtime.feed.all() } });
+  });
 
   const close = async () => {
     await realtime.shutdown();

@@ -8,6 +8,7 @@ import {
   toDecimal,
   moneyMul,
   multiplierAtElapsedMs,
+  serviceTokenOk,
 } from "@gp/shared-types";
 import { randomUUID } from "node:crypto";
 import { EventBus } from "@gp/event-bus";
@@ -59,7 +60,7 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
   };
   const serviceAuthed = (req: { headers: Record<string, unknown> }): boolean => {
     const token = req.headers["x-service-token"];
-    return typeof token === "string" && token.length > 0 && token === env.SERVICE_TOKEN;
+    return serviceTokenOk(req.headers, env.SERVICE_TOKEN);
   };
 
   const game = await repo.getGameByCode("crash") ?? { id: 0, code: "crash", name: "Crash", enabled: true };

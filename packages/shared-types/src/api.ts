@@ -1,9 +1,31 @@
+import { checkMoney, describeMoneyProblem } from "./money-validation.js";
 import { z } from "zod";
 import type { Money } from "./money.js";
 
 // ---------- Common ----------
 export const idSchema = z.string().uuid();
-export const moneySchema = z.string().regex(/^\d+(\.\d{1,8})?$/, "money must be NUMERIC(20,8)");
+/**
+ * Money ingress, and the single choke point every amount passes through.
+ *
+ * The previous regex accepted "0" and any number of digits, so a zero bet and a
+ * 40-digit amount were both "valid" NUMERIC(20,8). The real rules now live in
+ * `checkMoney` (finite, strictly positive, bounded, canonical 8dp) so the
+ * validation is shared rather than reimplemented per schema.
+ */
+export const moneySchema = z
+  .string()
+  .refine(
+    (v) => checkMoney(v).ok,
+    (v) => ({ message: describeMoneyProblem(checkMoney(v).problem) }),
+  );
+
+/** For the rare case a zero amount is meaningful (a recorded no-op adjustment). */
+export const nonNegativeMoneySchema = z
+  .string()
+  .refine(
+    (v) => checkMoney(v, { allowZero: true }).ok,
+    (v) => ({ message: describeMoneyProblem(checkMoney(v, { allowZero: true }).problem) }),
+  );
 export const paginationQuerySchema = z.object({
   cursor: idSchema.optional(),
   limit: z.coerce.number().int().min(1).max(100).default(50),

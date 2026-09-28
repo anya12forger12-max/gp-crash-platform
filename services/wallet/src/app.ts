@@ -1,6 +1,6 @@
 import Fastify, { type FastifyInstance, type FastifyReply } from "fastify";
 import type { Redis } from "ioredis";
-import { type LedgerEntry, type WalletState, ERROR_CODES, walletCreditSchema, walletDebitSchema } from "@gp/shared-types";
+import { type LedgerEntry, type WalletState, ERROR_CODES, walletCreditSchema, walletDebitSchema, serviceTokenOk } from "@gp/shared-types";
 import type { InternalEventType } from "@gp/shared-types";
 import { toMoney, toDecimal } from "@gp/shared-types";
 import { EventBus } from "@gp/event-bus";
@@ -51,7 +51,7 @@ async function buildWalletService(opts: WalletBuildOptions): Promise<WalletServi
 
   const serviceAuthed = (req: { headers: Record<string, unknown> }): boolean => {
     const token = req.headers["x-service-token"];
-    return typeof token === "string" && token.length > 0 && token === env.SERVICE_TOKEN;
+    return serviceTokenOk(req.headers, env.SERVICE_TOKEN);
   };
 
   const publicSend = (req: { headers: Record<string, unknown> }, data: Record<string, unknown>): Record<string, unknown> => ({

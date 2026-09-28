@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import Fastify, { type FastifyInstance, type FastifyReply } from "fastify";
 import cors, { type FastifyCorsOptions } from "@fastify/cors";
+import helmet from "@fastify/helmet";
 import jwt from "jsonwebtoken";
 import type { Redis } from "ioredis";
 import { installUpgradeProxy } from "./ws-proxy.js";
@@ -220,6 +221,16 @@ export async function buildGateway(opts: GatewayBuildOptions): Promise<FastifyIn
     trustProxy: true,
   });
 
+  // Baseline response headers. This is a JSON API that fronts every other
+  // service, so it is the one place that has to get these right on behalf of all
+  // of them: no stack disclosure, a referrer policy, and HSTS in production.
+  await app.register(helmet, {
+    contentSecurityPolicy: false, // JSON API; no HTML is rendered here
+    crossOriginResourcePolicy: { policy: "same-site" },
+    referrerPolicy: { policy: "no-referrer" },
+    hsts: env.NODE_ENV === "production" ? { maxAge: 31_536_000, includeSubDomains: true } : false,
+  });
+
   await app.register(cors, { origin: matchOrigin(corsOrigins), credentials: true } satisfies FastifyCorsOptions);
 
   app.addHook("onRequest", async (req, reply) => {
@@ -356,7 +367,17 @@ export async function buildGateway(opts: GatewayBuildOptions): Promise<FastifyIn
   // connection never reaches Fastify's request handler: it is an HTTP 101 upgrade
   // that bypasses normal routing entirely.
   if (env.REALTIME_URL) {
-    installUpgradeProxy(app.server, env, (token: string) => verifyJwt(token, env.JWT_ACCESS_SECRET), app.log);
+    installUpgradeProxy(app.server, {
+      env,
+      verify: (token: string) => verifyJwt(token, env.JWT_ACCESS_SECRET),
+      log: app.log,
+      // upgrades bypass the preHandler rate limiter entirely, so the socket path
+      // needs its own budget
+      rateLimit: async (ip: string) => {
+        const d = await checkRateLimit(redis, "ws:ip", ip, env.RATE_LIMIT_MAX_REQUESTS, env.RATE_LIMIT_WINDOW_MS);
+        return { allowed: d.allowed, retryAfterMs: d.retryAfterMs };
+      },
+    });
   } else {
     app.log.warn("REALTIME_URL unset; /ws will not be proxied");
   }

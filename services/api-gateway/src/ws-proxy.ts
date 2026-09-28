@@ -157,19 +157,57 @@ export interface UpgradeServer {
  * Kept separate from buildGateway so it can be tested without standing up the
  * whole gateway, and so the auth decision (`decideUpgrade`) is a pure function.
  */
+export interface UpgradeRateLimit {
+  /** false + retryAfterMs when this IP has opened too many sockets */
+  allowed: boolean;
+  retryAfterMs: number;
+}
+
+export interface UpgradeProxyOptions {
+  env: { REALTIME_URL?: string };
+  verify: (token: string) => { ok: true; userId: string } | { ok: false };
+  log: { info: (o: unknown, m?: string) => void; warn: (o: unknown, m?: string) => void; error: (o: unknown, m?: string) => void };
+  /**
+   * Rate limit for the upgrade path.
+   *
+   * Required, not optional. A WebSocket upgrade never reaches Fastify's
+   * preHandler, so the gateway's per-request rate limiter does not run for it --
+   * without this, /ws is an unthrottled way to open connections, each of which
+   * costs an upstream socket, a room membership and a heartbeat timer.
+   */
+  rateLimit: (ip: string) => Promise<UpgradeRateLimit>;
+}
+
 export function installUpgradeProxy(
   server: UpgradeServer,
-  env: { REALTIME_URL?: string },
-  verify: (token: string) => { ok: true; userId: string } | { ok: false },
-  log: { info: (o: unknown, m?: string) => void; warn: (o: unknown, m?: string) => void; error: (o: unknown, m?: string) => void },
+  options: UpgradeProxyOptions,
 ): { wss: WebSocketServer } {
+  const { env, verify, log, rateLimit } = options;
   // `noServer` because we drive the handshake from the gateway's own upgrade
   // handler. The local server is never used to *accept* anything; it exists only
   // to compute the correct Sec-WebSocket-Accept and complete the client's 101.
   const wss = new WebSocketServer({ noServer: true, clientTracking: false });
 
   server.on("upgrade", (req: IncomingMessage, socket: Duplex, head: Buffer) => {
-    const decision = decideUpgrade(req, verify);
+    void (async () => {
+      // rate limit first: an unauthenticated flood should never even reach the
+      // token verification path
+      const limit = await rateLimit(req.socket.remoteAddress ?? "unknown").catch(() => ({
+        allowed: true as const,
+        retryAfterMs: 0,
+      }));
+      if (!limit.allowed) {
+        log.warn({ ip: req.socket.remoteAddress }, "refusing websocket upgrade: rate limited");
+        socket.write(
+          "HTTP/1.1 429 Too Many Requests\r\nretry-after: " +
+            String(Math.ceil(limit.retryAfterMs / 1000)) +
+            "\r\nconnection: close\r\ncontent-length: 0\r\n\r\n",
+        );
+        socket.destroy();
+        return;
+      }
+
+      const decision = decideUpgrade(req, verify);
     if (decision.action === "refuse") {
       // refuse BEFORE dialling upstream, so an unauthenticated client never
       // causes a connection to the realtime service at all
@@ -242,7 +280,8 @@ export function installUpgradeProxy(
         log.warn({ err: err.message }, "upstream websocket error");
         teardown();
       });
-    });
+      });
+    })();
   });
 
   return { wss };

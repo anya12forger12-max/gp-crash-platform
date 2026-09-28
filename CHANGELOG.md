@@ -199,3 +199,58 @@ versioning rules in `docs/OPENCODE_VERSION_CONTROL_PROMPT.md`.
       Fixed with a `noServer` WebSocketServer driving `handleUpgrade`.
     * bytes that arrive in the same packet as the upgrade belong to the upstream
       stream, not the client's, and were being lost.
+- **Backend security hardening** — an audit of the service boundary, then fixes
+  for the five real findings. The interesting part is what the audit checked
+  rather than assumed.
+
+  *Everything already correct*: all SQL is parameterised (the two dynamic
+  builders in history and auth emit only hardcoded column and clause names, with
+  values always via `$n`); no error path returns a stack or an internal message;
+  the idempotency keys on the money mutations are real; admin-risk already binds
+  sessions to `SHA256(ip || user-agent)`.
+
+  1. **`realtime`'s `/internal/feed` had no authentication at all.** Every other
+     service guards its internal routes; this one shipped open, letting anyone who
+     could reach the service read internal state. Now gated on the service token.
+
+  2. **Service-token comparison was timing-unsafe in six services.** Seven
+     `===` / `!==` comparisons leaked the token byte-by-byte through response
+     timing, while *three* separate "timing safe" implementations already existed
+     in the codebase (auth's `timingSafeEq`, admin-risk's `timingEqualHex`, a
+     local wrapper in payment). Added one shared `safeEqual` in shared-types and
+     routed every call site through `serviceTokenOk`, including auth's OTP
+     comparison. A helper that is awkward to call gets bypassed, so
+     `serviceTokenOk` takes Fastify's loose `req.headers` type and narrows
+     internally rather than making callers cast.
+
+  3. **`/ws` bypassed the gateway's rate limiter entirely.** Rate limiting runs in
+     a `preHandler` hook, and a WebSocket upgrade never reaches Fastify's request
+     lifecycle, so the socket path was an unthrottled way to open connections --
+     each costing an upstream socket, a room membership and a heartbeat timer.
+     Added a required `rateLimit` option to the upgrade proxy, checked *before*
+     token verification so a flood never reaches the auth path, returning 429
+     with `retry-after`. A limiter that throws is treated as allow, because a
+     transient Redis blip must not take the whole realtime surface down; auth is
+     still enforced behind it.
+
+  4. **The money primitive accepted nonsense.** `toMoney` normalises any Decimal,
+     so `-5`, `Infinity` and 40-digit values were all valid, and the shared
+     `moneySchema` regex accepted `"0"` and unbounded digits. Added
+     `checkMoney` (finite, strictly positive, bounded, canonical 8dp, string-only
+     so no float rounding can creep in) and routed `moneySchema` through it, which
+     fixes every amount-crossing schema at once rather than one call site at a
+     time. Rejection reasons never echo the offending input, because they go into
+     a 400 body.
+
+  5. **No security headers anywhere.** Added `@fastify/helmet` at the gateway,
+     which fronts every other service, so it is the one place that has to get
+     this right on their behalf.
+
+  Two bugs in the new validator were caught by its own tests: `"0"` passed
+  despite `allowZero: false`, because the sign/zero checks ran only on the regex
+  failure path and `"0"` is a legal match; and an over-long number reported
+  `malformed` instead of `too_large`, collapsing two distinct problems into one.
+
+  Also hardened `scripts/migrate-check.sh`, which flaked once on Postgres startup:
+  readiness is now confirmed with a real query and retried once, because a gate
+  that flakes is worse than no gate.

@@ -55,12 +55,26 @@ docker run -d --name "$CONTAINER" \
   red "could not start postgres"; exit 1;
 }
 
-for _ in $(seq 1 40); do
-  docker exec "$CONTAINER" pg_isready -U gp -d gp >/dev/null 2>&1 && break
-  sleep 1
-done
-if ! docker exec "$CONTAINER" pg_isready -U gp -d gp >/dev/null 2>&1; then
-  red "postgres never became ready"; exit 1
+# A gate that flakes is worse than no gate, so readiness is confirmed with a
+# real query rather than a fixed sleep, and retried once on a slow start.
+wait_for_pg() {
+  for _ in $(seq 1 60); do
+    if docker exec "$CONTAINER" psql -U gp -d gp -tAc "SELECT 1" >/dev/null 2>&1; then
+      return 0
+    fi
+    sleep 1
+  done
+  return 1
+}
+
+if ! wait_for_pg; then
+  echo "  postgres slow to start; retrying once ..."
+  sleep 5
+  if ! wait_for_pg; then
+    red "postgres never became ready"
+    docker logs --tail 20 "$CONTAINER" 2>&1 | sed 's/^/    /'
+    exit 1
+  fi
 fi
 
 export DATABASE_URL="postgres://gp:${PASSWORD}@localhost:${PORT}/gp"
