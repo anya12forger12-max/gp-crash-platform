@@ -325,3 +325,40 @@ versioning rules in `docs/OPENCODE_VERSION_CONTROL_PROMPT.md`.
   RTP has to be verifiable against settlement records, which is also the number a
   regulator asks about. An empty window reports zero rather than NaN, and the
   test asserts an RTP above 100% is reported honestly rather than clamped.
+- **Double-entry ledger with a separate bonus liability** (`services/wallet`),
+  closing a prompt requirement the wallet did not implement.
+
+  `OPENCODE_FINANCIAL_INFRASTRUCTURE_PROMPT.md` §C requires balanced journal
+  lines, `account_type` separation (`USER_MAIN` / `USER_BONUS` / `ESCROW_LOCK` /
+  `PLATFORM_REVENUE` / `AFFILIATE_POOL`), and `SELECT ... FOR UPDATE` on balance
+  updates. The wallet was a single `wallets.balance` column.
+
+  This blocks the rewards programme specifically, and not for tidiness reasons:
+  **a bonus credited to the main balance is withdrawable**, which is exactly what a
+  promotional bonus is not, and it would make every reward a loophole around the
+  deposit and loss limits the responsible-gaming service enforces.
+
+  Three invariants are enforced by **Postgres**, not only by application code,
+  because an unbalanced journal is precisely the defect an audit exists to find:
+  - a deferred constraint trigger rejects any journal whose lines do not sum to
+    zero -- verified against a real database, which refuses
+    `journal entry ... does not balance: lines sum to 50.00`
+  - `balance >= 0` on every account -- a negative balance is rejected
+  - one account per (user, type, currency) -- a second `USER_MAIN` is rejected
+    rather than silently splitting a player's balance across two rows
+
+  Idempotency is the ledger's own: `journal_entries` is unique on
+  (reference_type, reference_id), so a redelivered event replays the original
+  entry instead of moving money twice, independent of the caller's idempotency key.
+  Accounts are locked in sorted id order to make two concurrent movements across
+  the same pair deadlock-free.
+
+  `debitBonusFirst` spends bonus credit before cash, which is what
+  "non-withdrawable" means in practice: a player can play with bonus funds but
+  cannot convert them at the withdrawal step, and a withdrawal that would have to
+  draw on `USER_BONUS` is refused because sufficiency is checked per account
+  rather than against a player's combined total.
+
+  Also canonicalised amounts at the ledger boundary: `toMoney` normalises to 8
+  decimal places but does not pad, returning `0` where a `NUMERIC(20,8)` column
+  renders `0.00000000`, so a balance read back did not match what was written.
