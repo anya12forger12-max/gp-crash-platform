@@ -1,0 +1,248 @@
+openapi: 3.0.3
+info:
+  title: GP Tournaments Service
+  version: 0.1.0
+  description: |
+    Leaderboard tournaments: entry, standings, and one-time prize settlement.
+
+    ## A prize is a winning, not a promotion
+
+    Prizes credit `USER_MAIN` and are withdrawable, which is the deliberate
+    difference from the rewards service, where promotional credit lands in
+    `USER_BONUS` and cannot be converted. A prize is money won.
+
+    ## Why the entry gates are what they are
+
+    An entry fee is a payment and a tournament is socially competitive and
+    time-boxed, which are the two properties most associated with chasing
+    behaviour. So the entry path enforces, in this order:
+
+      1. a self-excluded account is skipped before anything is charged;
+      2. the fee must be positive, match the tournament, and be within the
+         deployment ceiling, so the catalogue cannot set a stake above the cap;
+      3. the stake must fit inside the allowance remaining before the player's own
+         loss limit, because entering is play;
+      4. the player must be able to afford it.
+
+    ## Settlement pays exactly once
+
+    `tournament_prizes` is unique on (tournament, user), and the wallet journal
+    reference is derived from the tournament and the player. A settlement timer
+    firing while an operator also triggers settlement therefore pays the same
+    prizes once, not twice.
+servers:
+  - url: http://localhost:3014
+tags:
+  - name: catalogue
+  - name: player
+  - name: internal
+paths:
+  /health:
+    get:
+      summary: Liveness
+      operationId: health
+      tags: [catalogue]
+      responses:
+        "200":
+          description: Process is up
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: ok }
+                  service: { type: string, example: tournaments }
+  /v1/tournaments:
+    get:
+      summary: Open and current tournaments
+      operationId: listTournaments
+      tags: [catalogue]
+      parameters:
+        - in: query
+          name: status
+          schema: { type: string, enum: [open, running, finished, settled, cancelled] }
+      responses:
+        "200":
+          description: Tournaments
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      items:
+                        type: array
+                        items: { $ref: "#/components/schemas/Tournament" }
+  /v1/tournaments/{code}:
+    get:
+      summary: One tournament with its standings
+      operationId: getTournament
+      tags: [catalogue]
+      parameters:
+        - in: path
+          name: code
+          required: true
+          schema: { type: string, example: spring-open }
+      responses:
+        "200":
+          description: Tournament and standings
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      tournament: { $ref: "#/components/schemas/Tournament" }
+                      standings:
+                        type: array
+                        items: { $ref: "#/components/schemas/Standing" }
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /v1/tournaments/{code}/enter:
+    post:
+      summary: Enter a tournament
+      description: |
+        Debits the entry fee and adds it to the prize pool. Idempotent per player:
+        a second attempt is refused rather than charged again.
+      operationId: enterTournament
+      tags: [player]
+      parameters:
+        - in: path
+          name: code
+          required: true
+          schema: { type: string }
+      responses:
+        "201":
+          description: Admitted
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      tournamentCode: { type: string }
+                      stake: { type: string }
+                      prizePool: { type: string }
+                      entries: { type: integer }
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          description: Already entered, full, or not open
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422":
+          description: |
+            Refused by policy. Distinct codes so a client can explain why:
+            ENTRY_FEE_EXCEEDS_CEILING, ENTRY_FEE_MISMATCH, INVALID_ENTRY_FEE,
+            LOSS_LIMIT_REACHED, ENTRY_EXCEEDS_LOSS_HEADROOM, INSUFFICIENT_BALANCE.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+  /v1/internal/tournaments/{code}/settle:
+    post:
+      summary: Settle a finished tournament
+      description: |
+        Pays each prize to `USER_MAIN` through the wallet's double-entry ledger,
+        once. Safe to trigger concurrently or repeatedly.
+      operationId: settleTournament
+      tags: [internal]
+      security:
+        - serviceToken: []
+      parameters:
+        - in: path
+          name: code
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Settled
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      payouts:
+                        type: array
+                        items: { $ref: "#/components/schemas/Payout" }
+                      distributed: { type: string }
+                      undistributed:
+                        type: string
+                        description: reported, never silently discarded
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "422":
+          description: |
+            Refused. NO_STANDINGS, PRIZE_POOL_BELOW_MINIMUM,
+            INVALID_PAYOUT_LADDER.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+components:
+  securitySchemes:
+    serviceToken:
+      type: apiKey
+      in: header
+      name: x-service-token
+  responses:
+    NotFound:
+      description: No such tournament
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Unauthorized:
+      description: Missing or invalid credentials
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+  schemas:
+    Tournament:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        code: { type: string, example: spring-open }
+        name: { type: string, example: Spring Open }
+        entryFee: { type: string, example: "10.00000000" }
+        prizePool:
+          type: string
+          description: running total of entry fees collected, not a configured number
+          example: "175.00000000"
+        maxEntries: { type: integer }
+        payoutLadder:
+          type: array
+          description: top-N share of the pool per place, descending
+          items: { type: string, example: "0.6" }
+        startsAt: { type: string, format: date-time }
+        endsAt: { type: string, format: date-time }
+        status: { type: string, enum: [open, running, finished, settled, cancelled] }
+    Standing:
+      type: object
+      properties:
+        rank: { type: integer }
+        userId: { type: string, format: uuid }
+        username: { type: string, nullable: true }
+        winnings: { type: string }
+        bestMultiplier: { type: string }
+    Payout:
+      type: object
+      properties:
+        userId: { type: string, format: uuid }
+        rank: { type: integer }
+        amount: { type: string, example: "105.00000000" }
+    Error:
+      type: object
+      properties:
+        error:
+          type: object
+          properties:
+            code: { type: string }
+            message: { type: string }

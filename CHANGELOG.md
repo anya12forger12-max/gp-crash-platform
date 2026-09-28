@@ -402,3 +402,34 @@ versioning rules in `docs/OPENCODE_VERSION_CONTROL_PROMPT.md`.
     * a reward could exceed the player's remaining allowance before the loss limit
       bit, while still clearing the share test. Now refused as
       `REWARD_EXCEEDS_REMAINING_LOSS_HEADROOM`.
+- **Tournaments service** — entry, standings, and one-time prize settlement.
+
+  **A prize is a winning, not a promotion**, so prizes credit `USER_MAIN` and are
+  withdrawable. That is the deliberate difference from the rewards service, where
+  promotional credit lands in the non-withdrawable `USER_BONUS`. Conflating the two
+  would have been the easy mistake and it would have made every tournament prize
+  either withdrawable when it should not be, or stuck when it should be.
+
+  Entry gates run in a fixed order, and the order is the design: an excluded
+  account is skipped before anything is charged, then the fee must be positive,
+  match the tournament, and sit within the deployment ceiling, then the stake
+  must fit inside the allowance remaining before the player's own loss limit
+  (entering is play, so it is bounded like play), then affordability. A catalogue
+  therefore cannot set a stake above the cap.
+
+  **Settlement pays exactly once.** `tournament_prizes` is unique on
+  (tournament, user) and the wallet journal reference is derived from the
+  tournament and the player, so a settlement timer firing while an operator also
+  triggers settlement pays the same prizes once rather than twice.
+
+  Ranking ties break on best multiplier and then on user id. Without the final
+  tiebreak the order depends on the query plan, so the same data could pay two
+  different players on two runs of the same settlement.
+
+  The payout ladder is normalised so a ladder that does not sum to 100% still
+  distributes the pool exactly once, amounts are floored to the 8dp of the
+  NUMERIC(20,8) column so a non-terminating share cannot strand dust, and the
+  undistributed remainder is **reported rather than discarded** so a
+  reconciliation can see it. Settlement refuses a pool below the documented
+  minimum share of the staked total, because a tournament that pays less than it
+  takes is a fee with a leaderboard attached and a different regulatory reading.
