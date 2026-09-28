@@ -1,0 +1,44 @@
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import { ERROR_CODES, type ApiErrorResponse } from "@gp/shared-types";
+
+/**
+ * A single place where an unexpected error becomes a response.
+ *
+ * Before this existed, no service in the platform set an error handler, so any
+ * thrown error reached the client as Fastify's default 500 -- which includes the
+ * underlying driver's own `code` and `message`. A cross-service test caught that
+ * a non-uuid `referenceId` produced:
+ *
+ *   {"statusCode":500,"code":"22P02","error":"Internal Server Error",
+ *    "message":"invalid input syntax for type uuid: \"it-fund-7\""}
+ *
+ * That is a Postgres error code, a column type and the offending value handed to
+ * whoever called the service. On the internal routes -- which authenticate with a
+ * shared service token -- that is a schema and error-code disclosure, and it turns
+ * a bad input into a 500 instead of the 400 it should be, so a caller cannot
+ * distinguish "you sent nonsense" from "we are broken".
+ *
+ * So: log the real error server-side with its stack, and return a stable envelope
+ * that says only that it failed. The request id is echoed so an operator can join
+ * a user report to the log line, which is the entire legitimate purpose.
+ */
+export function registerErrorHandler(app: FastifyInstance): void {
+  app.setErrorHandler((error: Error & { statusCode?: number }, request: FastifyRequest, reply: FastifyReply) => {
+    // 4xx is a client's problem and is logged at warn; 5xx is ours and is logged
+    // with the stack. Neither distinction is allowed to change the response body.
+    const status = typeof error.statusCode === "number" && error.statusCode >= 400 && error.statusCode < 500
+      ? error.statusCode
+      : 500;
+    const log = status >= 500 ? app.log.error.bind(app.log) : app.log.warn.bind(app.log);
+    log({ err: error, method: request.method, url: request.url, requestId: request.id }, "request failed");
+
+    const body: ApiErrorResponse = {
+      request_id: String(request.id ?? ""),
+      error: {
+        code: status >= 500 ? ERROR_CODES.INTERNAL_ERROR : (error as { code?: string }).code ?? ERROR_CODES.VALIDATION_ERROR,
+        message: status >= 500 ? "internal error" : error.message,
+      },
+    };
+    void reply.code(status).send(body);
+  });
+}

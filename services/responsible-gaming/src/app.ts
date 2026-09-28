@@ -1,3 +1,4 @@
+import { registerErrorHandler } from "@gp/config";
 import Fastify, { type FastifyRequest } from "fastify";
 import cors from "@fastify/cors";
 import { ERROR_CODES, serviceTokenOk, toDecimal, checkMoney } from "@gp/shared-types";
@@ -36,6 +37,7 @@ export async function buildResponsibleGamingService(opts: BuildOptions) {
   const { env, repo } = opts;
   const now = opts.now ?? (() => new Date());
   const app = Fastify({ logger: env.LOG_LEVEL !== "silent" });
+  registerErrorHandler(app);
   await app.register(cors, { origin: true });
 
   const nowIso = () => now().toISOString();

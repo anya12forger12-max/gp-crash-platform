@@ -1,3 +1,4 @@
+import { registerErrorHandler } from "@gp/config";
 import { randomUUID } from "node:crypto";
 import Fastify, { type FastifyInstance, type FastifyReply } from "fastify";
 import cors, { type FastifyCorsOptions } from "@fastify/cors";
@@ -231,6 +232,7 @@ export async function buildGateway(opts: GatewayBuildOptions): Promise<FastifyIn
     // shared bucket for every client.
     trustProxy: true,
   });
+  registerErrorHandler(app);
 
   // Baseline response headers. This is a JSON API that fronts every other
   // service, so it is the one place that has to get these right on behalf of all

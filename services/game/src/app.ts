@@ -1,3 +1,4 @@
+import { registerErrorHandler } from "@gp/config";
 import Fastify, { type FastifyInstance, type FastifyReply } from "fastify";
 import type { Redis } from "ioredis";
 import type { GameInfo, RoundState, FairnessSeeds, FairnessVerifyResult, Money } from "@gp/shared-types";
@@ -53,6 +54,7 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
   void redis;
 
   const app = Fastify({ logger: { level: env.LOG_LEVEL } });
+  registerErrorHandler(app);
 
   const authedUserId = (req: { headers: Record<string, unknown> }): string | null => {
     const userId = req.headers["x-user-id"];

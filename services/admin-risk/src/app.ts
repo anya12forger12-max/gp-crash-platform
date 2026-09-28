@@ -1,3 +1,4 @@
+import { registerErrorHandler } from "@gp/config";
 import Fastify, { type FastifyInstance, type FastifyReply } from "fastify";
 import bcrypt from "bcryptjs";
 import { randomUUID } from "node:crypto";
@@ -55,6 +56,7 @@ export async function buildAdminService(opts: AdminAppBuildOptions): Promise<Fas
   void redis;
   const publish = opts.publish ?? ((type: InternalEventType, payload: Record<string, unknown>) => new EventBus(env.REDIS_URL).publish(type, payload));
   const app = Fastify({ logger: { level: env.LOG_LEVEL } });
+  registerErrorHandler(app);
 
   const authApi = new AuthInternalClient(env.AUTH_URL, env.SERVICE_TOKEN);
   const walletApi = env.WALLET_URL ? new WalletInternalClient(env.WALLET_URL, env.SERVICE_TOKEN) : null;

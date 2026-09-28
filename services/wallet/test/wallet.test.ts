@@ -81,7 +81,7 @@ describe("wallet-service", () => {
         amount: "100.50",
         type: "deposit",
         referenceType: "payment",
-        referenceId: "pppppppp-0000-4000-8000-000000000001",
+        referenceId: "55555555-5555-4555-8555-000000000004",
         idempotencyKey: "dep-1-0001",
       },
     });
@@ -98,7 +98,7 @@ describe("wallet-service", () => {
         amount: "100.50",
         type: "deposit",
         referenceType: "payment",
-        referenceId: "pppppppp-0000-4000-8000-000000000001",
+        referenceId: "55555555-5555-4555-8555-000000000004",
         idempotencyKey: "dep-1-0001",
       },
     });
@@ -115,7 +115,7 @@ describe("wallet-service", () => {
         amount: "30.25",
         type: "bet",
         referenceType: "bet",
-        referenceId: "bbbbbbbb-0000-4000-8000-000000000001",
+        referenceId: "55555555-5555-4555-8555-000000000002",
         idempotencyKey: "bet-1-0001",
       },
     });
@@ -132,7 +132,7 @@ describe("wallet-service", () => {
         amount: "30.25",
         type: "bet",
         referenceType: "bet",
-        referenceId: "bbbbbbbb-0000-4000-8000-000000000001",
+        referenceId: "55555555-5555-4555-8555-000000000002",
         idempotencyKey: "bet-1-0001",
       },
     });
@@ -156,7 +156,7 @@ describe("wallet-service", () => {
         amount: "5.00",
         type: "bet",
         referenceType: "bet",
-        referenceId: "bbbbbbbb-0000-4000-8000-000000000099",
+        referenceId: "55555555-5555-4555-8555-000000000001",
         idempotencyKey: "bet-99-0001",
       },
     });
@@ -181,7 +181,7 @@ describe("wallet-service", () => {
         amount: "10.00",
         type: "deposit",
         referenceType: "payment",
-        referenceId: "pppppppp-0000-4000-8000-000000000002",
+        referenceId: "55555555-5555-4555-8555-000000000006",
         idempotencyKey: "dep-2-0001",
       },
     });
@@ -200,7 +200,7 @@ describe("wallet-service", () => {
         amount: "10.00",
         type: "deposit",
         referenceType: "payment",
-        referenceId: "pppppppp-0000-4000-8000-000000000003",
+        referenceId: "55555555-5555-4555-8555-000000000005",
         idempotencyKey: "dep-3-0001",
       },
     });
@@ -222,7 +222,7 @@ describe("wallet-service", () => {
         amount: "10.00",
         type: "deposit",
         referenceType: "payment",
-        referenceId: "pppppppp-0000-4000-8000-000000000003",
+        referenceId: "55555555-5555-4555-8555-000000000005",
         idempotencyKey: "dep-xuser-0001119",
       },
     });
@@ -235,7 +235,7 @@ describe("wallet-service", () => {
         amount: "10.00",
         type: "deposit",
         referenceType: "payment",
-        referenceId: "pppppppp-0000-4000-8000-000000000003",
+        referenceId: "55555555-5555-4555-8555-000000000005",
         idempotencyKey: "dep-xuser-0001119",
       },
     });
@@ -264,7 +264,7 @@ describe("wallet-service", () => {
           amount: m.amount,
           type: m.type as "bet" | "deposit" | "payout",
           referenceType: "bet",
-          referenceId: "bbbbbbbb-0000-4000-8000-0000000000aa",
+          referenceId: "55555555-5555-4555-8555-000000000000",
           idempotencyKey: m.key,
         },
       });
@@ -292,7 +292,7 @@ describe("wallet-service", () => {
           amount: "1.00",
           type: "deposit",
           referenceType: "payment",
-          referenceId: "pppppppp-0000-4000-8000-0000000000ab",
+          referenceId: "55555555-5555-4555-8555-000000000003",
           idempotencyKey: `dep-page-${i}-0001`,
         },
       });

@@ -100,7 +100,11 @@ export const walletDebitSchema = z.object({
   amount: moneySchema,
   type: z.enum(["bet", "withdrawal"]),
   referenceType: z.enum(["bet", "payment", "vip", "referral", "admin"]),
-  referenceId: z.string().optional(),
+  // reference_id is a uuid column, so a non-uuid must never reach the driver:
+  // it produced a 500 carrying "22P02 invalid input syntax for type uuid" back to
+  // the caller. ULIDs are also legitimate here -- the platform mints them for
+  // internal entities -- so the field accepts either rather than uuid alone.
+  referenceId: z.union([idSchema, z.string().regex(/^[0-9A-HJKMNP-TV-Z]{26}$/i)]).nullish(),
   idempotencyKey: z.string().min(8).max(128),
 });
 export const walletCreditSchema = z.object({
@@ -108,7 +112,11 @@ export const walletCreditSchema = z.object({
   amount: moneySchema,
   type: z.enum(["payout", "deposit", "bet_refund", "rakeback", "referral_commission", "withdrawal_reversal", "adjustment"]),
   referenceType: z.enum(["bet", "payment", "vip", "referral", "admin"]),
-  referenceId: z.string().optional(),
+  // reference_id is a uuid column, so a non-uuid must never reach the driver:
+  // it produced a 500 carrying "22P02 invalid input syntax for type uuid" back to
+  // the caller. ULIDs are also legitimate here -- the platform mints them for
+  // internal entities -- so the field accepts either rather than uuid alone.
+  referenceId: z.union([idSchema, z.string().regex(/^[0-9A-HJKMNP-TV-Z]{26}$/i)]).nullish(),
   idempotencyKey: z.string().min(8).max(128),
 });
 

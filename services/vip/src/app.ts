@@ -1,3 +1,4 @@
+import { registerErrorHandler } from "@gp/config";
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
 import cors, { type FastifyCorsOptions } from "@fastify/cors";
 import { randomUUID } from "node:crypto";
@@ -31,6 +32,7 @@ export interface VipAppDeps {
 export async function buildVipService(deps: VipAppDeps): Promise<FastifyInstance> {
   const { env, repo } = deps;
   const app = Fastify({ logger: { level: env.LOG_LEVEL }, genReqId: () => randomUUID() });
+  registerErrorHandler(app);
   await app.register(cors, { origin: true, credentials: true } satisfies FastifyCorsOptions);
 
   app.addHook("onRequest", async (req, reply) => {

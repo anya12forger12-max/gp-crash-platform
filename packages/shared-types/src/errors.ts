@@ -1,6 +1,7 @@
 /** Canonical error codes used platform-wide (see docs/specs/02_API.md). */
 export const ERROR_CODES = {
   VALIDATION_ERROR: "VALIDATION_ERROR",
+  INTERNAL_ERROR: "INTERNAL_ERROR",
   UNAUTHORIZED: "UNAUTHORIZED",
   INVALID_CREDENTIALS: "INVALID_CREDENTIALS",
   FORBIDDEN: "FORBIDDEN",

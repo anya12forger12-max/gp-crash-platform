@@ -1,3 +1,4 @@
+import { registerErrorHandler } from "@gp/config";
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
 import cors, { type FastifyCorsOptions } from "@fastify/cors";
 import { randomUUID } from "node:crypto";
@@ -92,6 +93,7 @@ export async function buildReferralService(deps: ReferralAppDeps): Promise<Fasti
   // bind the shared helper to this instance's dependencies
   bindAttachDeps({ repo, auth: deps.auth ?? null, ladder });
   const app = Fastify({ logger: { level: env.LOG_LEVEL }, genReqId: () => randomUUID() });
+  registerErrorHandler(app);
 
   await app.register(cors, {
     origin: true,

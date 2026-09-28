@@ -480,3 +480,55 @@ versioning rules in `docs/OPENCODE_VERSION_CONTROL_PROMPT.md`.
   The registry reports `timedGames()` and `instantGames()` so a client can hide
   the live multiplier and the cash-out control for a slot, where neither exists.
   Adding a game is a registration rather than an edit to the round loop.
+- **Cross-service integration tests** (`tests/integration/`, `scripts/integration-test.sh`),
+  the layer between "unit tested" and "deployed".
+
+  Every suite until now tested a service against a stand-in for its neighbour.
+  That is right for unit tests and **blind for wiring**: if the wallet renames a
+  route, changes its response envelope, or shifts an error code, both sides of
+  the broken conversation still pass and the whole gate stays green. The failure
+  would only ever appear at runtime.
+
+  The suite runs the real `HttpWalletClient` the game service ships against the
+  real wallet service, over real HTTP, on a real port, against real Postgres and
+  a real Redis. It lives at the repo root because the game service drives the
+  wallet without depending on it, and adding that dependency to reach its source
+  would invert the architecture; `vitest.integration.config.ts` supplies the
+  `@gp/*` aliases and imports service *sources*, so a stale build cannot produce
+  a false green.
+
+  **It found four real defects on the first run, and caught a regression I caused while fixing them:**
+
+  * **Every service leaked raw database errors to callers.** No service set an
+    error handler, so an unexpected failure returned Fastify's default 500
+    *including the driver's own code and message*:
+    `{"statusCode":500,"code":"22P02","message":"invalid input syntax for type uuid: \"it-fund-7\""}`
+    — a Postgres error code, a column type, and the offending value, on
+    service-token routes. `registerErrorHandler` in `@gp/config` now logs the real
+    error with its stack and returns a stable envelope that says only that it
+    failed, echoing the request id so an operator can still join a user report to
+    the log. Wired into all 12 services.
+  * **`referenceId` accepted any string, but the column is `uuid`.** Bad input
+    therefore became a 500 instead of a 400, so a caller could not tell "you sent
+    nonsense" from "we are broken". Now validated as uuid **or** ULID (the
+    platform mints ULIDs for internal entities, so a uuid-only rule would have
+    been too strict) and nullable.
+  * **The wallet's own unit tests used reference ids the real database rejects**
+    (`"ref-1"`). They passed because they test a fake repository, which never
+    parses a uuid. Corrected to valid ids.
+  * **My own uuid fix broke every bet debit, and only the integration test saw
+    it.** `HttpWalletClient` sends `referenceId: null`, and `.optional()` accepts
+    `undefined` but rejects `null` — so tightening to `.optional()` would have
+    failed every debit in production while 604 unit tests stayed green. The field
+    is `.nullish()`. This is the clearest argument for the suite existing.
+
+  The tests also record two things that were assumptions rather than facts:
+  Postgres returns `numeric(20,8)` with trailing zeros stripped (`0.7`, not
+  `0.70000000`), so balances are compared by value rather than by string; and a
+  wallet row is created by the `user.registered` event rather than by a balance
+  change, which is asserted through a real Redis-Streams consumer group so the
+  auth -> wallet wiring is proven rather than stubbed.
+
+  Gate: 604 TS tests, 28 landing, 98 detection, 10 integration, 57 OpenAPI
+  contracts; lint 0, typecheck 0, build clean, 14 services, migrations and
+  dockerfile checks green.

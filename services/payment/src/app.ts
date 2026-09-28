@@ -1,3 +1,4 @@
+import { registerErrorHandler } from "@gp/config";
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
 import cors, { type FastifyCorsOptions } from "@fastify/cors";
 import { randomUUID } from "node:crypto";
@@ -72,6 +73,7 @@ export async function buildPaymentService(deps: PaymentAppDeps): Promise<Fastify
   const required = confirmationRequirements(env.CRYPTO_CONFIRMATIONS);
   const seed = deps.addressSeed ?? env.SERVICE_TOKEN;
   const app = Fastify({ logger: { level: env.LOG_LEVEL }, genReqId: () => randomUUID() });
+  registerErrorHandler(app);
 
   await app.register(cors, { origin: true, credentials: true } satisfies FastifyCorsOptions);
 

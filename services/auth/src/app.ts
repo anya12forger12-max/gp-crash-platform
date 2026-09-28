@@ -1,3 +1,4 @@
+import { registerErrorHandler } from "@gp/config";
 import Fastify, { type FastifyInstance, type FastifyReply } from "fastify";
 import type { Redis } from "ioredis";
 import {
@@ -73,6 +74,7 @@ export async function buildAuthService(opts: AuthBuildOptions): Promise<FastifyI
   const otpSend: OtpSender = sendOtp ?? (async (userId, code) => console.log(`[auth] OTP for ${userId}: ${code}`));
 
   const app = Fastify({ logger: { level: env.LOG_LEVEL } });
+  registerErrorHandler(app);
   const sessionKey = (sid: string): string => `session:${sid}`;
 
   app.get("/health", async (_req, reply) => {

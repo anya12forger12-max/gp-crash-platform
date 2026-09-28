@@ -136,6 +136,9 @@ importers:
 
   packages/config:
     dependencies:
+      fastify:
+        specifier: 4.29.1
+        version: 4.29.1
       zod:
         specifier: 3.23.8
         version: 3.23.8

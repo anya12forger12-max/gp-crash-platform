@@ -1,3 +1,4 @@
+import { registerErrorHandler } from "@gp/config";
 import Fastify from "fastify";
 import cors from "@fastify/cors";
 import { EventBus } from "@gp/event-bus";
@@ -31,6 +32,7 @@ export async function buildRealtimeService(opts: BuildRealtimeServiceOptions): P
 }> {
   const env = opts.env;
   const app = Fastify({ logger: env.LOG_LEVEL !== "silent" });
+  registerErrorHandler(app);
   await app.register(cors, { origin: env.CORS_ORIGIN, credentials: true });
 
   const eventBus = opts.eventBus ?? new EventBus(env.REDIS_URL);
