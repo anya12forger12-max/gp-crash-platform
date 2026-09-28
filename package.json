@@ -16,7 +16,9 @@
     "migrate": "pnpm -r --filter \"./services/*\" migrate",
     "seed": "node scripts/seed.mjs",
     "ota:publish": "node scripts/ota-publish.mjs",
-    "migrate:check": "bash scripts/migrate-check.sh"
+    "migrate:check": "bash scripts/migrate-check.sh",
+    "dockerfile:check": "bash scripts/dockerfile-check.sh",
+    "check:all": "bash scripts/dockerfile-check.sh && bash scripts/migrate-check.sh"
   },
   "devDependencies": {
     "typescript": "5.6.3",

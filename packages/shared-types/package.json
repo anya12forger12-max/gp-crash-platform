@@ -9,7 +9,7 @@
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "build": "tsc"
+    "build": "tsc --noEmit"
   },
   "dependencies": {
     "decimal.js": "10.4.3"

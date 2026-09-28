@@ -4,11 +4,16 @@ COPY pnpm-lock.yaml package.json pnpm-workspace.yaml tsconfig.base.json ./
 COPY packages ./packages
 COPY services/wallet ./services/wallet
 RUN corepack enable && pnpm install --frozen-lockfile --filter @gp/wallet-service...
+# build THIS service. The previous images ran `pnpm --filter <other> build`, so
+# the artifact this container starts was never produced inside it.
 RUN pnpm --filter @gp/wallet-service build
 
 FROM node:20-alpine
 WORKDIR /app
 ENV NODE_ENV=production
+# services that inherit PORT from @gp/config default to 3000, which collides on a
+# shared host; pin it so the healthcheck and EXPOSE cannot drift from reality
+ENV PORT=3002
 COPY --from=build /app ./
 COPY --from=build /app/node_modules ./node_modules
 USER node

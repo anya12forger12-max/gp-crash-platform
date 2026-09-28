@@ -32,3 +32,14 @@ tools/detection/.venv/
 tools/detection/datasets/
 tools/detection/scored.csv
 tools/detection/reports/
+
+# Compiled output must never sit next to sources: the shared packages are
+# consumed as source (main/types -> src/*.ts), and a bare `tsc` used to emit
+# .js/.js.map into the source tree, where eslint then linted the build output
+# and `git add -A` would have committed 34 artifacts.
+packages/*/src/**/*.js
+packages/*/test/**/*.js
+packages/*/src/**/*.js.map
+packages/*/test/**/*.js.map
+apps/web/test/**/*.js
+apps/web/test/**/*.js.map

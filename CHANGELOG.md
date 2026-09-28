@@ -135,3 +135,38 @@ versioning rules in `docs/OPENCODE_VERSION_CONTROL_PROMPT.md`.
 - `EventBus.ping()` — a liveness check for the durable side of the bus, so a
   consumer can be truthfully "not ready" rather than listening while blind to
   every round event.
+- **WebSocket client is actually connected** — `connectRealtime` shipped fully
+  tested but nothing ever called it, so the All Bets / Live Wins tabs would still
+  have rendered empty. Added `RealtimeProvider`, mounted above the router so the
+  socket outlives navigation between the lobby and the crash screen, with the
+  open/close/reopen rule extracted to `realtime/lifecycle.ts` (this project has
+  no DOM in its test environment, so the rule is unit-tested directly rather than
+  via a render). A source guard asserts the provider is still mounted and that no
+  screen opens its own socket, so the dead-code regression cannot recur silently.
+
+  The lifecycle's less obvious case: a **changed token while still authenticated**
+  reopens rather than no-ops, because a socket left bound to the previous token
+  silently receives nothing once the server starts rejecting it.
+
+- **Every service Dockerfile now builds and starts its own code.** The
+  Dockerfiles were copy-pasted and three classes of copy-paste bug had shipped:
+  six services ran `pnpm --filter @gp/referral-service build`, so the artifact the
+  container starts was never produced inside the image; the realtime image started
+  `services/history/dist/index.js` on port 3005, i.e. the wrong service; and
+  admin-risk and realtime both defaulted to port 3010, so they could not co-exist.
+  `scripts/dockerfile-check.sh` (`pnpm dockerfile:check`, and `pnpm check:all`)
+  asserts each Dockerfile's build target, copy target, run target, EXPOSE and
+  healthcheck port all agree with that service's own package and env default, and
+  that no two services claim the same port. Verified it fails when the bug is
+  reintroduced. admin-risk moved to 3011.
+
+- **Build no longer pollutes the source tree.** The shared packages are consumed as
+  source (`main`/`types` point at `src/*.ts`), so their `build: tsc` emitted `.js`
+  and `.js.map` directly into `src/` and `test/`. eslint then linted the build
+  output (a `process is not defined` error in `packages/config`), and `git add -A`
+  would have committed 34 artifacts. Those builds are now `tsc --noEmit`, keeping
+  them as a type gate that emits nothing, plus a `.gitignore` guard.
+
+  This also inflated the test count: the compiled `*.test.js` copies ran alongside
+  the `*.test.ts` originals, so every shared-package test was counted twice. The
+  honest total is 367, not 385.

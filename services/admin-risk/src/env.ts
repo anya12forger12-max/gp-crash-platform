@@ -12,7 +12,9 @@ import { z } from "zod";
  */
 export const adminRiskEnvSchema = z.object({
   NODE_ENV: z.enum(["development", "test", "production", "staging"]).default("development"),
-  PORT: z.coerce.number().int().positive().default(3010),
+  // 3011: 3010 belongs to the realtime gateway. Both defaulted to 3010, so the two
+  // could not run on one host.
+  PORT: z.coerce.number().int().positive().default(3011),
   DATABASE_URL: z.string().min(1).url(),
   REDIS_URL: z.string().min(1).url(),
   SERVICE_TOKEN: z.string().min(16),

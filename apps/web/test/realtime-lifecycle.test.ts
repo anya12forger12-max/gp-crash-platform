@@ -1,0 +1,86 @@
+import { describe, it, expect } from "vitest";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { dirname, join } from "node:path";
+
+import { decideRealtime, clearsOwnBets, type LifecycleInput } from "../src/realtime/lifecycle.js";
+
+const authed = (over: Partial<LifecycleInput> = {}): LifecycleInput => ({
+  status: "authenticated",
+  accessToken: "token-1",
+  connected: true,
+  socketToken: "token-1",
+  ...over,
+});
+
+describe("realtime lifecycle", () => {
+  it("opens when authenticated with no socket", () => {
+    expect(decideRealtime(authed({ connected: false, socketToken: null }))).toEqual({ kind: "open" });
+  });
+
+  it("leaves a healthy socket alone", () => {
+    expect(decideRealtime(authed())).toEqual({ kind: "none" });
+  });
+
+  it("does nothing while anonymous with no socket", () => {
+    expect(decideRealtime({ status: "anonymous", accessToken: null, connected: false, socketToken: null }))
+      .toEqual({ kind: "none" });
+  });
+
+  it("closes a socket left open after logout", () => {
+    // what a logout mid-round looks like: the socket must not keep streaming
+    expect(decideRealtime({ status: "anonymous", accessToken: null, connected: true, socketToken: "token-1" }))
+      .toEqual({ kind: "close" });
+  });
+
+  it("closes a socket opened without a token", () => {
+    expect(decideRealtime(authed({ accessToken: null }))).toEqual({ kind: "close" });
+  });
+
+  it("reopens when the token changed, instead of leaving a stale identity bound", () => {
+    // a token refresh underneath us: keeping the old socket means the feed
+    // silently freezes once the server starts rejecting that token
+    expect(decideRealtime(authed({ accessToken: "token-2", socketToken: "token-1" })))
+      .toEqual({ kind: "reopen" });
+  });
+
+  it("reopens when authenticated but the socket went away", () => {
+    expect(decideRealtime(authed({ connected: false, socketToken: "token-1" }))).toEqual({ kind: "open" });
+  });
+
+  it("clears tracked own-bets only when a socket is torn down", () => {
+    expect(clearsOwnBets({ kind: "open" })).toBe(false);
+    expect(clearsOwnBets({ kind: "none" })).toBe(false);
+    expect(clearsOwnBets({ kind: "close" })).toBe(true);
+    expect(clearsOwnBets({ kind: "reopen" })).toBe(true);
+  });
+});
+
+/**
+ * Source guard. The provider is the only thing that opens the socket, so if it
+ * stops being mounted the tabs render an empty feed with no error anywhere.
+ * That regression already happened once: the client shipped fully tested while
+ * nothing ever called it. This makes it fail here instead of in a browser.
+ */
+describe("the provider is actually mounted", () => {
+  const read = (rel: string) =>
+    readFileSync(join(dirname(fileURLToPath(import.meta.url)), "..", "src", rel), "utf8");
+
+  it("AppProviders renders RealtimeProvider", () => {
+    expect(read("app/providers.tsx")).toMatch(/<RealtimeProvider>/);
+  });
+
+  it("RealtimeProvider is the component that opens the socket", () => {
+    const src = read("realtime/RealtimeProvider.tsx");
+    expect(src).toContain("connectRealtime(");
+    // and it must be inside the redux Provider to be able to dispatch
+    expect(read("app/providers.tsx")).toMatch(/<Provider store=\{store\}>[\s\S]*<RealtimeProvider/);
+  });
+
+  it("only the provider calls connectRealtime", () => {
+    // a screen opening its own socket would duplicate the feed and leave a
+    // second authenticated connection behind on navigation
+    const crash = read("features/crash/crash-screen.tsx");
+    expect(crash).not.toContain("connectRealtime");
+  });
+});
