@@ -197,14 +197,23 @@ export class PgGameRepository implements GameRepository {
   }
 
   async getOrCreateUserSeed(userId: string, serverSeedId: string, clientSeed: string, nonce: string): Promise<UserSeedRow> {
-    const existing = await this.getUserSeed(userId, serverSeedId);
-    if (existing) return existing;
-    const id = randomUUID();
+    // A single upsert, not a check-then-insert. The check-then-insert was a race:
+    // concurrent callers all saw "none exists" and all inserted, and the table
+    // carried only a *non-unique* index, so six calls produced six rows. The
+    // user-seed row is the player's half of the fairness commitment, so a
+    // fragmented one makes a past bet unverifiable.
+    //
+    // The unique index is what settles a genuine race; ON CONFLICT DO UPDATE is
+    // what makes the loser wait for the winner's row rather than error. An
+    // existing row is left alone, so a player who already chose a client seed
+    // keeps it -- rotation goes through setUserSeedClientSeed, deliberately.
     return this.one<UserSeedRow>(
-      `INSERT INTO user_seeds (id, user_id, server_seed_id, client_seed, nonce) VALUES ($1, $2, $3, $4, $5)
+      `INSERT INTO user_seeds (id, user_id, server_seed_id, client_seed, nonce)
+       VALUES ($1, $2, $3, $4, $5)
+       ON CONFLICT (user_id, server_seed_id) DO UPDATE SET active = user_seeds.active
        RETURNING id, user_id AS "userId", server_seed_id AS "serverSeedId", client_seed AS "clientSeed",
                  nonce, active, created_at AS "createdAt"`,
-      [id, userId, serverSeedId, clientSeed, nonce],
+      [randomUUID(), userId, serverSeedId, clientSeed, nonce],
     ).then((r) => r as UserSeedRow);
   }
 
@@ -213,10 +222,15 @@ export class PgGameRepository implements GameRepository {
   }
 
   async nextUserSeedNonce(userId: string, serverSeedId: string): Promise<string> {
+    // The seed row is created by an upsert rather than by
+    // INSERT ... WHERE NOT EXISTS: that form is a race, and with the unique
+    // index it would turn a concurrent first bet into a unique-violation error
+    // rather than into a row. The increment below is atomic, so concurrent
+    // callers still receive distinct, contiguous nonces.
     await this.pool.query(
-      `INSERT INTO user_seeds (id, user_id, server_seed_id, client_seed, nonce)
-       SELECT $1, $2, $3, 'changeme', 1
-       WHERE NOT EXISTS (SELECT 1 FROM user_seeds WHERE user_id = $2 AND server_seed_id = $3 AND active = true)`,
+      `INSERT INTO user_seeds (id, user_id, server_seed_id, client_seed, nonce, active)
+       VALUES ($1, $2, $3, 'changeme', 0, true)
+       ON CONFLICT (user_id, server_seed_id) DO UPDATE SET active = user_seeds.active`,
       [randomUUID(), userId, serverSeedId],
     );
     const res = await this.pool.query(
@@ -225,13 +239,7 @@ export class PgGameRepository implements GameRepository {
        RETURNING nonce`,
       [userId, serverSeedId],
     );
-    if (res.rows.length === 0) {
-      await this.pool.query(
-        `INSERT INTO user_seeds (id, user_id, server_seed_id, client_seed, nonce) VALUES ($1, $2, $3, 'changeme', 1)`,
-        [randomUUID(), userId, serverSeedId],
-      );
-      return "1";
-    }
+    if (res.rows.length === 0) return "1";
     return String(res.rows[0].nonce);
   }
 

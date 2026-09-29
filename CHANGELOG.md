@@ -824,3 +824,51 @@ dockerfile checks green.
 Gate: 689 TS tests, 28 landing, 98 detection, 53 integration, 57 OpenAPI
 contracts; lint 0, typecheck 0, build clean, 14 services, migrations and
 dockerfile checks green.
+- **The game repository's SQL is now executed by Postgres** (`tests/integration/game-repo.test.ts`),
+  which found a fairness-integrity defect.
+
+  This service holds the bets, so its SQL is the most consequential in the
+  platform after the wallet's, and it had been exercised only through an
+  in-memory fake. Two rounds ago the tournaments repository turned out to have an
+  unreferenced `$3` that made *every* call fail; the history leaderboard turned
+  out to return no streak and then the wrong one. Both were invisible until a
+  database ran the query.
+
+  * **A player's fairness record could fragment across duplicate rows.**
+    `user_seeds` carried only a *non-unique* index on `(user_id, server_seed_id)`,
+    and `getOrCreateUserSeed` did a check-then-insert — so six concurrent calls
+    all saw "none exists" and all inserted, leaving six rows for one player and
+    one server seed.
+
+    That row is the player's half of the fairness commitment: it records which
+    client seed and nonce were in play, and that is what makes a past bet
+    verifiable once the server seed is revealed. Fragmented, "which client seed did
+    this player use?" has six answers and a dispute cannot be settled — and
+    `getUserSeed`, which reads one row, becomes non-deterministic.
+
+    Now a unique index plus a single upsert, with the deduplication in migration
+    002 (which had to find the original index by its definition, since it was
+    created without a name and node-pg-migrate generated one). An existing row is
+    left alone on conflict, so a player who already chose a client seed keeps it;
+    rotation goes through `setUserSeedClientSeed`, deliberately.
+
+    The in-memory fake could never have exposed this: it is a Map keyed by a
+    single id and is structurally incapable of duplicating a row.
+
+  The suite also pins the fairness property that matters most, by racing it:
+  **twelve concurrent nonce requests receive twelve distinct, contiguous
+  nonces.** A repeated nonce is not cosmetic — the player could bet twice, see
+  both outcomes, and learn the curve for a nonce they will be offered again.
+
+  Plus what a fake cannot check: a duplicate idempotency key is refused by the
+  unique index rather than silently inserting a second bet, settled states are
+  durable, a placed bet has no `settled_at`, and deleting a round with bets is
+  refused by the foreign key — so the record of a round players rely on cannot be
+  quietly removed.
+
+  **Proven non-vacuous**: reverting the upsert to the check-then-insert form fails
+  the concurrency test.
+
+Gate: 689 TS tests, 28 landing, 98 detection, 67 integration, 57 OpenAPI
+contracts; lint 0, typecheck 0, build clean, 14 services, migrations and
+dockerfile checks green.
