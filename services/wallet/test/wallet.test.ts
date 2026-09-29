@@ -1,3 +1,4 @@
+import Decimal from "decimal.js";
 import { describe, it, expect, beforeEach } from "vitest";
 import TypeRedis from "ioredis";
 import RedisMock from "ioredis-mock";
@@ -13,6 +14,50 @@ const env: WalletEnv = walletEnvSchema.parse({
 
 function makeRedis(): TypeRedis {
   return new RedisMock() as unknown as TypeRedis;
+}
+
+/**
+ * A stand-in for the ledger, faithful on the two behaviours the service depends
+ * on: it tracks a balance per player, and it refuses a repeated idempotency key
+ * that names a *different* player. The second is the one that matters -- the real
+ * `postMovement` checks it, and a stand-in that skipped it would let a test pass
+ * against behaviour the production path would refuse.
+ */
+class FakeLedger {
+  private readonly balances = new Map<string, Decimal>();
+  readonly entries: Array<{ type: string; signed: string; ref: string; userId: string }> = [];
+
+  constructor(private readonly repo: FakeWalletRepository) {}
+
+  async postMovement(
+    input: { userId: string; type: string; idempotencyKey: string },
+    signed: Decimal,
+  ) {
+    const prior = this.entries.find((e) => e.ref === input.idempotencyKey);
+    if (prior) {
+      if (prior.userId !== input.userId) {
+        return {
+          ok: false as const,
+          created: false,
+          code: "IDEMPOTENCY_CONFLICT",
+          message: "idempotency key already used for a different user",
+        };
+      }
+      return { ok: true as const, created: false, balance: this.balances.get(input.userId)?.toFixed(8) };
+    }
+    const key = `${input.userId}:USER_MAIN`;
+    const next = (this.balances.get(key) ?? new Decimal(0)).plus(signed);
+    if (next.lt(0)) {
+      return { ok: false as const, created: false, code: "INSUFFICIENT_FUNDS", message: "balance too low" };
+    }
+    this.balances.set(key, next);
+    this.entries.push({ type: input.type, signed: signed.toFixed(8), ref: input.idempotencyKey, userId: input.userId });
+    await this.repo.recordMovementRow(input.userId, input.type, signed, next, input.idempotencyKey);
+    return { ok: true as const, created: true, balance: next.toFixed(8) };
+  }
+
+  async postJournal() { throw new Error("not used in these tests"); }
+  async balancesForUser() { return {} as never; }
 }
 
 describe("wallet-service", () => {
@@ -32,6 +77,9 @@ describe("wallet-service", () => {
       env,
       repo,
       redis,
+      // The ledger is mandatory now: a movement that posts no journal cannot be
+      // reconciled, so the service refuses rather than move money unrecorded.
+      ledger: new FakeLedger(repo) as never,
       publish: async (type, payload) => {
         published.push({ type, payload });
         return { streamKey: "events:" + type, id: "1" };

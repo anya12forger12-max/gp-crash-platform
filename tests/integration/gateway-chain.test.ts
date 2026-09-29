@@ -124,7 +124,10 @@ afterAll(async () => {
 });
 
 beforeEach(async () => {
+  // The ledger goes with the wallet: a stale ledger balance beside a freshly
+  // emptied wallet reads as drift, which the movement path correctly refuses.
   await poolFor("wallet").query("TRUNCATE wallets, wallet_transactions RESTART IDENTITY CASCADE");
+  await poolFor("wallet").query("TRUNCATE journal_lines, journal_entries, ledger_accounts RESTART IDENTITY CASCADE");
   await poolFor("responsible_gaming").query("TRUNCATE exclusions, limits RESTART IDENTITY CASCADE");
   // the gateway caches RG decisions in Redis for 15s, so a test that excludes a
   // player must not be answered from a previous test's cache

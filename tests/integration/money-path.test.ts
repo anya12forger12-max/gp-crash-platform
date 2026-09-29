@@ -5,6 +5,7 @@ import { Redis } from "ioredis";
 
 import { buildWalletService, type WalletService } from "../../services/wallet/src/app.js";
 import { PgWalletRepository } from "../../services/wallet/src/repo.js";
+import { DoubleEntryLedger } from "../../services/wallet/src/ledger.js";
 import { walletEnvSchema, type WalletEnv } from "../../services/wallet/src/env.js";
 import { HttpWalletClient } from "../../services/game/src/wallet.js";
 import { EventBus, toStreamKey } from "../../packages/event-bus/src/index.js";
@@ -64,13 +65,17 @@ beforeAll(async () => {
     DATABASE_URL,
     REDIS_URL,
     SERVICE_TOKEN,
-    LOG_LEVEL: "error",
+    LOG_LEVEL: "silent",
   });
 
   wallet = await buildWalletService({
     env,
     repo: new PgWalletRepository(pool),
     redis,
+    // The ledger is mandatory: a movement that posts no journal cannot be
+    // reconciled, so the service refuses rather than move money unrecorded.
+    // Production builds one, and so must this.
+    ledger: new DoubleEntryLedger(pool),
   });
   // port 0 asks the OS for a free port, so parallel runs cannot collide
   await wallet.listen({ port: 0, host: "127.0.0.1" });
@@ -88,7 +93,11 @@ afterAll(async () => {
 beforeEach(async () => {
   // truncate rather than delete: resets sequences and ids between tests so one
   // test cannot pass because it inherited another's rows
+  // The ledger is truncated alongside the wallet. Leaving it behind would strand
+  // a stale balance against a freshly emptied wallet, and the movement path's
+  // cross-check would correctly -- and unhelpfully -- read that as drift.
   await pool.query("TRUNCATE wallets, wallet_transactions RESTART IDENTITY CASCADE");
+  await pool.query("TRUNCATE journal_lines, journal_entries, ledger_accounts RESTART IDENTITY CASCADE");
   // A wallet row is not conjured by a balance change: it is created when auth
   // publishes user.registered and this service's consumer calls the handler
   // below. Crediting a user who has no wallet row correctly 404s, so the tests

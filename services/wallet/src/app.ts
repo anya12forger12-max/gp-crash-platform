@@ -9,12 +9,14 @@ import {
   walletDebitSchema,
   serviceTokenOk,
   checkMoney,
+  type Money,
   describeMoneyProblem,
 } from "@gp/shared-types";
 import type { InternalEventType } from "@gp/shared-types";
 import { toMoney, toDecimal } from "@gp/shared-types";
 import { EventBus } from "@gp/event-bus";
 import { pad8, type DoubleEntryLedger } from "./ledger.js";
+import type { MovementType } from "./movement.js";
 import type { WalletEnv } from "./env.js";
 import type { WalletRepository, WalletTxRow, WalletRow } from "./repo.js";
 
@@ -107,17 +109,65 @@ async function buildWalletService(opts: WalletBuildOptions): Promise<WalletServi
     return reply.code(200).send(publicSend(req, { items: items.map(toLedgerEntry), nextCursor }));
   });
 
+  /**
+   * Move money, recorded in the ledger in the same transaction.
+   *
+   * Both the debit and the credit route come through here so they cannot drift
+   * apart, and the ledger is mandatory rather than optional: without it a
+   * movement would update a balance and post nothing, which is the state this
+   * service was in, and it is the state in which the ledger cannot reconcile
+   * anything.
+   */
+  const move = async (
+    input: {
+      userId: string;
+      amount: string;
+      type: MovementType;
+      referenceType: string;
+      referenceId: string | null;
+      idempotencyKey: string;
+    },
+    signed: Money,
+  ) => {
+    if (!opts.ledger) {
+      // Loud, not silent. A deployment that reached this point would move money
+      // with no journal, which is precisely the gap this path exists to close.
+      throw new Error("ledger not configured; refusing to move money without a journal");
+    }
+    const result = await opts.ledger.postMovement(input, toDecimal(signed));
+    if (!result.ok) {
+      return { ok: false as const, code: result.code, message: result.message };
+    }
+    const wallet = await repo.findWalletByUser(input.userId);
+    const entry = await repo.getTransactionByIdempotencyKey(input.idempotencyKey);
+    if (!entry) {
+      // The movement committed, so its transaction row exists. Anything else
+      // means the two writes diverged, which is the one thing this path forbids.
+      throw new Error("movement committed without a transaction row");
+    }
+    // The wallet read model, not the ledger string, is what the routes have
+    // always returned, and the response format is a contract. The ledger pads to
+    // 8dp; the wallet does not, and changing that here would alter every
+    // balance this API has ever returned.
+    return {
+      ok: true as const,
+      balance: wallet?.balance ?? result.balance ?? null,
+      entry,
+      replayed: !result.created,
+    };
+  };
+
   // ---------- Internal (service token) ----------
   app.post("/internal/wallet/debit", async (req, reply) => {
     if (!serviceAuthed(req)) return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "invalid service token");
     const parsed = walletDebitSchema.safeParse(req.body);
     if (!parsed.success) return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "invalid debit payload");
     const body = parsed.data;
-    const result = await repo.applyMovement(
+    const result = await move(
       {
         userId: body.userId,
         amount: body.amount,
-        type: body.type,
+        type: body.type as MovementType,
         referenceType: body.referenceType,
         referenceId: body.referenceId ?? null,
         idempotencyKey: body.idempotencyKey,
@@ -127,10 +177,11 @@ async function buildWalletService(opts: WalletBuildOptions): Promise<WalletServi
     if (!result.ok) {
       const status =
         result.code === "INSUFFICIENT_FUNDS" ? 422 : result.code === "IDEMPOTENCY_CONFLICT" ? 409 : 404;
-      return deny(reply, status, result.code, result.message);
+      return deny(reply, status, result.code ?? ERROR_CODES.INTERNAL_ERROR, result.message ?? "movement failed");
     }
-    await publishWalletUpdate(result.wallet);
-    return reply.code(200).send(publicSend(req, { ok: true, balance: result.wallet.balance, entry: toLedgerEntry(result.entry) }));
+    const current = await repo.findWalletByUser(body.userId);
+    if (current) await publishWalletUpdate(current);
+    return reply.code(200).send(publicSend(req, { ok: true, balance: result.balance, entry: toLedgerEntry(result.entry) }));
   });
 
   app.post("/internal/wallet/credit", async (req, reply) => {
@@ -138,11 +189,11 @@ async function buildWalletService(opts: WalletBuildOptions): Promise<WalletServi
     const parsed = walletCreditSchema.safeParse(req.body);
     if (!parsed.success) return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "invalid credit payload");
     const body = parsed.data;
-    const result = await repo.applyMovement(
+    const result = await move(
       {
         userId: body.userId,
         amount: body.amount,
-        type: body.type,
+        type: body.type as MovementType,
         referenceType: body.referenceType,
         referenceId: body.referenceId ?? null,
         idempotencyKey: body.idempotencyKey,
@@ -152,10 +203,11 @@ async function buildWalletService(opts: WalletBuildOptions): Promise<WalletServi
     if (!result.ok) {
       const status =
         result.code === "INSUFFICIENT_FUNDS" ? 422 : result.code === "IDEMPOTENCY_CONFLICT" ? 409 : 404;
-      return deny(reply, status, result.code, result.message);
+      return deny(reply, status, result.code ?? ERROR_CODES.INTERNAL_ERROR, result.message ?? "movement failed");
     }
-    await publishWalletUpdate(result.wallet);
-    return reply.code(200).send(publicSend(req, { ok: true, balance: result.wallet.balance, entry: toLedgerEntry(result.entry) }));
+    const current = await repo.findWalletByUser(body.userId);
+    if (current) await publishWalletUpdate(current);
+    return reply.code(200).send(publicSend(req, { ok: true, balance: result.balance, entry: toLedgerEntry(result.entry) }));
   });
 
   // ---- promotional bonus credit: the rewards programme's only way to pay ----

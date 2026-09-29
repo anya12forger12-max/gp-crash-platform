@@ -58,6 +58,15 @@ export interface WalletRepository {
   findWalletByUser(userId: string): Promise<WalletRow | null>;
   /** Atomically apply a debit or credit. `signed` is negative for debit, positive for credit. */
   applyMovement(input: WalletMovementInput, signed: Money): Promise<WalletMovementResult>;
+  /**
+   * Read back the transaction row for an idempotency key.
+   *
+   * The ledger path writes the journal and the wallet row in one transaction and
+   * returns the new balance, but the routes also answer with the ledger entry a
+   * client displays. The old single-balance path had that row to hand; this keeps
+   * that response shape without reopening a second code path.
+   */
+  getTransactionByIdempotencyKey(key: string): Promise<WalletTxRow | null>;
   listTransactions(
     userId: string,
     opts: { cursor?: string; limit: number; type?: string },
@@ -120,6 +129,11 @@ export class PgWalletRepository implements WalletRepository {
       [userId],
     );
     return res.rows[0] ? rowToWallet(res.rows[0] as Record<string, unknown>) : null;
+  }
+
+  async getTransactionByIdempotencyKey(key: string): Promise<WalletTxRow | null> {
+    const res = await this.pool.query(`SELECT ${sel} FROM wallet_transactions WHERE idempotency_key = $1`, [key]);
+    return res.rows[0] ? rowToTx(res.rows[0] as Record<string, unknown>) : null;
   }
 
   async applyMovement(input: WalletMovementInput, signed: Money): Promise<WalletMovementResult> {

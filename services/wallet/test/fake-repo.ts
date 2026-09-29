@@ -1,6 +1,7 @@
 import type { WalletRepository, WalletRow, WalletTxRow, WalletMovementInput, WalletMovementResult } from "../src/repo.js";
 import type { Money } from "@gp/shared-types";
 import { toMoney, toDecimal } from "@gp/shared-types";
+import type Decimal from "decimal.js";
 
 const now = () => new Date().toISOString();
 let seq = 0;
@@ -28,6 +29,36 @@ export class FakeWalletRepository implements WalletRepository {
 
   async findWalletByUser(userId: string): Promise<WalletRow | null> {
     return this.wallets.find((w) => w.userId === userId) ?? null;
+  }
+
+  /**
+   * Written by the ledger stand-in, because the real `postMovement` writes the
+   * transaction row inside the same transaction as the journal. A stand-in that
+   * tracked only its own balance would be unfaithful in the exact place it
+   * matters: the service reads the transaction row back to answer with, and
+   * refuses if it is missing.
+   */
+  async recordMovementRow(
+    userId: string, type: string, signed: Decimal, balanceAfter: Decimal, idempotencyKey: string,
+  ): Promise<void> {
+    const wallet = this.wallets.find((w) => w.userId === userId);
+    if (!wallet) throw new Error(`no wallet for ${userId}`);
+    wallet.balance = toMoney(balanceAfter);
+    this.txs.push({
+      id: `tx-${this.txs.length + 1}`,
+      walletId: wallet.id,
+      type: type as WalletTxRow["type"],
+      amount: toMoney(signed),
+      balanceAfter: toMoney(balanceAfter),
+      referenceType: "bet",
+      referenceId: null,
+      idempotencyKey,
+      createdAt: new Date().toISOString(),
+    });
+  }
+
+  async getTransactionByIdempotencyKey(key: string): Promise<WalletTxRow | null> {
+    return this.txs.find((t) => t.idempotencyKey === key) ?? null;
   }
 
   async applyMovement(input: WalletMovementInput, signed: Money): Promise<WalletMovementResult> {

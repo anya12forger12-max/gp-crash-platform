@@ -728,3 +728,59 @@ dockerfile checks green.
 Gate: 689 TS tests, 28 landing, 98 detection, 32 integration, 57 OpenAPI
 contracts; lint 0, typecheck 0, build clean, 14 services, migrations and
 dockerfile checks green.
+- **Every wallet movement is now double entry.** The last remaining gap in the
+  platform's own invariant.
+
+  Only the promotional-bonus route posted a journal. Deposits, bet debits,
+  payouts, withdrawals, tournament entry fees and tournament prizes all updated
+  `wallets.balance` and posted nothing, so the ledger saw a fraction of the money
+  that moved and could not reconcile any of it — which is the one job it exists
+  for.
+
+  * **`movement.ts`** names the account pair for all nine movement types, so the
+    pairing is data rather than something each call site re-derives. A type with
+    no mapping throws at the boundary: admitting it as "no journal required"
+    would reintroduce the very bypass the table exists to remove.
+  * **`postMovement`** writes the journal, applies the lines, updates the wallet,
+    writes the transaction row, and then **cross-checks the ledger against the
+    read model before committing**. A mismatch aborts the whole transaction. That
+    is why `wallets.balance` is kept as a read model rather than replaced: the
+    two are written by the same code, in the same transaction, and cannot
+    silently diverge.
+  * The ledger is now **mandatory**. Without one the service throws rather than
+    moving money unrecorded.
+  * **Migration 005** gives every pre-existing wallet an opening journal entry
+    rather than writing a number straight into an account, so the opening
+    position is itself auditable. Without it the cross-check would refuse the
+    first transaction of every returning player.
+
+  **ESCROW_LOCK is a net position, not a holding account.** It is tempting to
+  expect escrow to return to zero each round, but a payout is stake *plus*
+  winnings and a single `payout` amount does not carry the split, so a win larger
+  than the stake drives it negative. That is the correct reading: a negative
+  balance means the house owes players more than is in flight, and the system
+  still nets to zero. Making it stake-aware would need a second field to be
+  correct; a net account needs only the amount that actually moved.
+
+  Two things this work got wrong first time, both caught rather than shipped:
+
+  * The idempotency replay returned the stored `balance_after` without checking
+    it belonged to the same player. The key is global, so that would hand one
+    player's balance to another caller that guessed or reused a key — the worst
+    thing the method could do. The old single-balance path guarded this, and the
+    guard came with the move.
+  * The first version of the integration block asserted on aggregate sums, so a
+    mismatch said only that a number was wrong. Every assertion now reports the
+    full ledger state, which turned a mystery that cost a whole round into a
+    thirty-second fix.
+
+  Eight new integration tests assert the invariant for real: each movement type
+  produces a two-line journal that nets to zero, the escrow and affiliate
+  accounts land where the mapping says, the read model and the ledger agree, a
+  corrupted ledger makes the next movement *fail* rather than compound, and one
+  player's key never returns another's balance. **Proven non-vacuous**: pointing
+  `bet` at the wrong contra account fails two of them.
+
+Gate: 689 TS tests, 28 landing, 98 detection, 41 integration, 57 OpenAPI
+contracts; lint 0, typecheck 0, build clean, 14 services, migrations and
+dockerfile checks green.

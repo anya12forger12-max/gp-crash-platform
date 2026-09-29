@@ -476,23 +476,228 @@ describe("a tournament prize, settled through the real wallet", () => {
     void t;
   });
 
-  it("records a tournament prize OUTSIDE the double-entry ledger", async () => {
-    /**
-     * A gap, named rather than hidden.
-     *
-     * The project invariant is that every financial movement creates balanced
-     * journal lines. That holds only for promotional bonuses. Deposits, bet
-     * debits, payouts, withdrawals, tournament entry fees and tournament prizes
-     * all go through the older `applyMovement` path and never touch the ledger,
-     * so a prize is paid correctly and leaves no journal entry behind.
-     *
-     * This asserts the current behaviour so that closing the gap is a deliberate,
-     * visible change to a failing test rather than a silent one. A player is paid
-     * the right amount today; the accounting behind it is the gap.
-     */
+  it("records the tournament prize in the double-entry ledger", async () => {
+    // This asserted the *absence* of a journal entry and named that as the gap.
+    // The gap is closed: every wallet movement now posts a balanced journal in
+    // the same transaction as the balance it changes, so a prize is both paid
+    // and accounted for.
     const { rows } = await poolFor("wallet").query(
       `SELECT count(*)::int AS n FROM journal_entries WHERE reference_id LIKE 'prize-%'`,
     );
-    expect(rows[0]?.n).toBe(0);
+    expect(rows[0]?.n).toBeGreaterThan(0);
+  });
+});
+
+/**
+ * The invariant, asserted for every movement type against the real database.
+ *
+ * "Every financial movement creates balanced journal lines" was aspirational for
+ * everything except promotional bonuses: the generic debit and credit routes
+ * updated a single balance and posted nothing, so the ledger could not reconcile
+ * the money that actually moved. Both now post a journal in the same transaction
+ * as the balance, and cross-check the two against each other before committing.
+ *
+ * Every assertion here reports the full ledger state on failure. That is
+ * deliberate: the previous version of this block asserted on aggregate sums, and
+ * a mismatch told you only that a number was wrong, not which accounts produced
+ * it. Debugging that cost an entire round.
+ */
+describe("every movement is double entry", () => {
+  const S = SERVICE;
+  const U = "eeeeeeee-5555-4555-8555-eeeeeeee5555";
+  const REF = "77777777-7777-4777-8777-777777777777";
+
+  async function fresh(): Promise<void> {
+    await poolFor("wallet").query("TRUNCATE wallets, wallet_transactions RESTART IDENTITY CASCADE");
+    await poolFor("wallet").query(
+      "TRUNCATE journal_lines, journal_entries, ledger_accounts RESTART IDENTITY CASCADE",
+    );
+    await wallet!.handleUserRegistered({ userId: U });
+  }
+
+  const post = (path: string, body: unknown) =>
+    fetch(`${walletUrl!}${path}`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-service-token": S },
+      body: JSON.stringify(body),
+    });
+
+  /** The journal for a reference, rendered so a failure prints something useful. */
+  async function journalOf(ref: string): Promise<string> {
+    const { rows } = await poolFor("wallet").query<{ account_type: string; amount: string }>(
+      `SELECT la.account_type, l.amount::text AS amount
+         FROM journal_entries e
+         JOIN wallet.journal_lines l ON l.journal_entry_id = e.id
+         JOIN wallet.ledger_accounts la ON la.id = l.account_id
+        WHERE e.reference_id = $1
+        ORDER BY la.account_type`,
+      [ref],
+    );
+    if (rows.length === 0) return `${ref}: NO JOURNAL`;
+    return `${ref}: ` + rows.map((r) => `${r.account_type}=${r.amount}`).join(" ");
+  }
+
+  async function expectBalanced(ref: string): Promise<void> {
+    const described = await journalOf(ref);
+    const { rows } = await poolFor("wallet").query<{ n: number; total: string }>(
+      `SELECT count(l.id)::int AS n, COALESCE(sum(l.amount), 0)::text AS total
+         FROM journal_entries e JOIN wallet.journal_lines l ON l.journal_entry_id = e.id
+        WHERE e.reference_id = $1 GROUP BY e.id`,
+      [ref],
+    );
+    expect(rows.length, `expected a journal for ${described}`).toBe(1);
+    // two lines: the player and its contra
+    expect(rows[0]!.n, `expected two lines in ${described}`).toBe(2);
+    // and they net to zero, which is the entire property
+    expect(Number(rows[0]!.total), `expected a balanced entry, got ${described}`).toBe(0);
+  }
+
+  async function balanceOf(accountType: string): Promise<number> {
+    const { rows } = await poolFor("wallet").query<{ b: string }>(
+      `SELECT COALESCE(sum(balance), 0)::text AS b FROM ledger_accounts WHERE account_type = $1`,
+      [accountType],
+    );
+    return Number(rows[0]?.b ?? 0);
+  }
+
+  const fund = (amount: string, key: string) =>
+    post("/internal/wallet/credit", {
+      userId: U, amount, type: "deposit", referenceType: "payment",
+      referenceId: REF, idempotencyKey: key,
+    });
+
+  it("journals a deposit against platform revenue", async () => {
+    await fresh();
+    const r = await fund("50.00000000", "de-post-0001");
+    expect(r.status, await journalOf("de-post-0001")).toBe(200);
+    await expectBalanced("de-post-0001");
+  });
+
+  it("journals a bet into escrow, and the escrow account holds the stake", async () => {
+    await fresh();
+    await fund("50.00000000", "be-funding-1");
+    const r = await post("/internal/wallet/debit", {
+      userId: U, amount: "20.00000000", type: "bet", referenceType: "bet",
+      referenceId: null, idempotencyKey: "be-post-0001",
+    });
+    expect(r.status, await journalOf("be-post-0001")).toBe(200);
+    await expectBalanced("be-post-0001");
+    expect(await balanceOf("ESCROW_LOCK")).toBe(20);
+  });
+
+  it("journals a payout out of escrow, leaving the net in-flight position", async () => {
+    await fresh();
+    await fund("50.00000000", "po-funding-1");
+    const bet = await post("/internal/wallet/debit", {
+      userId: U, amount: "20.00000000", type: "bet", referenceType: "bet",
+      referenceId: null, idempotencyKey: "po-bet-0001",
+    });
+    expect(bet.status, `funding bet: ${await journalOf("po-bet-0001")}`).toBe(200);
+    const r = await post("/internal/wallet/credit", {
+      userId: U, amount: "40.00000000", type: "payout", referenceType: "bet",
+      referenceId: null, idempotencyKey: "po-post-0001",
+    });
+    expect(r.status, await journalOf("po-post-0001")).toBe(200);
+    await expectBalanced("po-post-0001");
+    // escrow is a NET position: a payout larger than the stake leaves it negative,
+    // meaning the house owes players more than is in flight. The system still
+    // nets to zero, which is the property that actually matters.
+    expect(await balanceOf("ESCROW_LOCK")).toBe(-20);
+  });
+
+  it("journals a withdrawal back to the platform", async () => {
+    await fresh();
+    await fund("80.00000000", "wi-funding-1");
+    const r = await post("/internal/wallet/debit", {
+      userId: U, amount: "30.00000000", type: "withdrawal", referenceType: "payment",
+      referenceId: "88888888-8888-4888-8888-888888888888", idempotencyKey: "wi-post-0001",
+    });
+    expect(r.status, await journalOf("wi-post-0001")).toBe(200);
+    await expectBalanced("wi-post-0001");
+  });
+
+  it("journals a referral commission out of the affiliate pool", async () => {
+    await fresh();
+    await fund("10.00000000", "rc-funding-1");
+    const r = await post("/internal/wallet/credit", {
+      userId: U, amount: "5.00000000", type: "referral_commission", referenceType: "referral",
+      referenceId: "99999999-9999-4999-8999-999999999999", idempotencyKey: "rc-post-0001",
+    });
+    expect(r.status, await journalOf("rc-post-0001")).toBe(200);
+    await expectBalanced("rc-post-0001");
+    // drawn from the affiliate pool, not revenue: the money was already
+    // earmarked as commission
+    expect(await balanceOf("AFFILIATE_POOL")).toBe(-5);
+  });
+
+  it("keeps the ledger and the wallet read model in agreement", async () => {
+    await fresh();
+    for (const [i, amount] of ["10.00000000", "25.00000000", "5.00000000"].entries()) {
+      const r = await fund(amount, `agree-00${i}`);
+      expect(r.status, `deposit ${i}: ${await journalOf(`agree-00${i}`)}`).toBe(200);
+    }
+    const { rows } = await poolFor("wallet").query<{ w: string; l: string | null }>(
+      `SELECT w.balance::text AS w,
+              (SELECT balance::text FROM ledger_accounts
+                WHERE user_id = w.user_id AND account_type = 'USER_MAIN') AS l
+         FROM wallets w WHERE w.user_id = $1`,
+      [U],
+    );
+    expect(Number(rows[0]?.w), `wallet=${rows[0]?.w} ledger=${rows[0]?.l}`).toBe(40);
+    expect(Number(rows[0]?.l), `wallet=${rows[0]?.w} ledger=${rows[0]?.l}`).toBe(40);
+  });
+
+  it("refuses a movement rather than leaving the two models disagreeing", async () => {
+    await fresh();
+    await fund("10.00000000", "drift-0001");
+    // corrupt the ledger behind the service's back, exactly as an incomplete
+    // migration or a manual fix would
+    await poolFor("wallet").query(
+      "UPDATE ledger_accounts SET balance = balance + 500 WHERE user_id = $1 AND account_type = 'USER_MAIN'",
+      [U],
+    );
+    const r = await fund("1.00000000", "drift-0002");
+    // the cross-check inside the transaction notices and aborts, rather than
+    // compounding the drift into a balance that looks right
+    expect(r.status).toBe(500);
+    const { rows } = await poolFor("wallet").query<{ b: string }>(
+      "SELECT balance::text AS b FROM wallets WHERE user_id = $1", [U],
+    );
+    expect(Number(rows[0]?.b)).toBe(10);
+  });
+
+  it("never lets one player's idempotency key return another player's balance", async () => {
+    await fresh();
+    const other = "ffffffff-6666-4666-8666-ffffffff6666";
+    await wallet!.handleUserRegistered({ userId: other });
+    await fund("50.00000000", "idem-0001");
+
+    // the same key, presented by a different player
+    const r = await post("/internal/wallet/debit", {
+      userId: other, amount: "1.00000000", type: "bet", referenceType: "bet",
+      referenceId: null, idempotencyKey: "idem-0001",
+    });
+    expect(r.status).toBe(409);
+    // and the other player was not credited or debited by someone else's key
+    const { rows } = await poolFor("wallet").query<{ b: string }>(
+      "SELECT balance::text AS b FROM wallets WHERE user_id = $1", [other],
+    );
+    expect(Number(rows[0]?.b)).toBe(0);
+  });
+
+  it("replays a repeated key without moving the money twice", async () => {
+    await fresh();
+    await fund("50.00000000", "replay-fund-1");
+    for (let i = 0; i < 3; i++) {
+      const r = await post("/internal/wallet/debit", {
+        userId: U, amount: "10.00000000", type: "bet", referenceType: "bet",
+        referenceId: null, idempotencyKey: "replay-bet-001",
+      });
+      expect(r.status, await journalOf("replay-bet-001")).toBe(200);
+    }
+    const { rows } = await poolFor("wallet").query<{ b: string }>(
+      "SELECT balance::text AS b FROM wallets WHERE user_id = $1", [U],
+    );
+    expect(Number(rows[0]?.b)).toBe(40);
   });
 });

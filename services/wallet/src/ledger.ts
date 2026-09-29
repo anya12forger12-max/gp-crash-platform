@@ -1,5 +1,7 @@
 import type { Pool, PoolClient } from "pg";
+import type Decimal from "decimal.js";
 import { toDecimal, toMoney } from "@gp/shared-types";
+import { MOVEMENT_REFERENCE_TYPE, movementLines, type MovementType } from "./movement.js";
 
 /**
  * Double-entry posting.
@@ -259,4 +261,187 @@ export class DoubleEntryLedger {
     });
     return { bonusUsed, mainUsed };
   }
+  async postMovement(input: MovementInput, signed: Decimal): Promise<MovementResult> {
+    const delta = toDecimal(signed);
+
+    // Shape the entry before touching the database, so an unmapped movement type
+    // is a programming error raised at the boundary rather than a silent
+    // "no journal required".
+    const lines = movementLines(input.type, input.userId, delta) as JournalLineInput[];
+    DoubleEntryLedger.checkBalanced(lines);
+
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+
+      // Replay probe. The journal is written in the same transaction as the
+      // money, so it is the authority on "has this already happened".
+      const prior = await client.query<{ id: string; balance_after: string; user_id: string }>(
+        `SELECT t.id, t.balance_after::text, w.user_id
+           FROM wallet_transactions t JOIN wallets w ON w.id = t.wallet_id
+          WHERE t.idempotency_key = $1`,
+        [input.idempotencyKey],
+      );
+      if (prior.rows[0]) {
+        // The idempotency key is global, so a replay naming a *different* player
+        // must be refused rather than answered. Returning the stored balance
+        // unchecked would hand one player's balance to another caller that
+        // guessed or reused a key -- the worst thing this method could do. The
+        // old single-balance path guarded this, so the guard comes with the move.
+        if (prior.rows[0].user_id !== input.userId) {
+          await client.query("ROLLBACK");
+          return {
+            ok: false,
+            created: false,
+            code: "IDEMPOTENCY_CONFLICT",
+            message: "idempotency key already used for a different user",
+          };
+        }
+        await client.query("COMMIT");
+        return {
+          ok: true,
+          created: false,
+          balance: prior.rows[0].balance_after,
+          entryId: prior.rows[0].id,
+        };
+      }
+
+      // The wallet row, locked: the same FOR UPDATE the old path took, so
+      // concurrent debits still serialise on the player's own row.
+      const wres = await client.query<{ id: string; balance: string; currency: string }>(
+        `SELECT id, balance::text, currency FROM wallets WHERE user_id = $1 FOR UPDATE`,
+        [input.userId],
+      );
+      const wrow = wres.rows[0];
+      if (!wrow) {
+        await client.query("ROLLBACK");
+        return { ok: false, created: false, code: "NO_WALLET", message: "wallet not found" };
+      }
+
+      const next = toDecimal(wrow.balance).plus(delta);
+      if (next.lt(0)) {
+        await client.query("ROLLBACK");
+        return { ok: false, created: false, code: "INSUFFICIENT_FUNDS", message: "balance too low" };
+      }
+
+      const ids = await this.accountIds(client, lines, wrow.currency);
+      const ordered = [...ids].sort();
+      await client.query(
+        `SELECT id FROM ledger_accounts WHERE id = ANY($1::uuid[]) ORDER BY id FOR UPDATE`,
+        [ordered],
+      );
+      const entryId = await this.writeJournal(client, input.idempotencyKey, lines, ids, {
+        referenceType: MOVEMENT_REFERENCE_TYPE,
+        description: input.type,
+      });
+
+      await client.query(
+        `UPDATE wallets SET balance = $1, version = version + 1, updated_at = now() WHERE id = $2`,
+        [next.toFixed(8), wrow.id],
+      );
+      const tx = await client.query<{ id: string }>(
+        `INSERT INTO wallet_transactions
+           (id, wallet_id, type, amount, balance_after, reference_type, reference_id, idempotency_key)
+         VALUES (gen_random_uuid(), $1, $2, $3::numeric, $4::numeric, $5, $6, $7)
+         RETURNING id`,
+        [wrow.id, input.type, delta.toFixed(8), next.toFixed(8), input.referenceType, input.referenceId, input.idempotencyKey],
+      );
+
+      // The cross-check. If the two disagree, a migration is incomplete or a
+      // balance predates the ledger, and neither figure can be trusted, so
+      // nothing is written.
+      const led = await client.query<{ balance: string }>(
+        `SELECT balance::text AS balance FROM ledger_accounts WHERE id = $1`,
+        [ids[0]!],
+      );
+      const journalBalance = led.rows[0]?.balance ?? "0";
+      if (!toDecimal(journalBalance).eq(next)) {
+        await client.query("ROLLBACK");
+        throw new LedgerDriftError(journalBalance, next.toFixed(8));
+      }
+
+      await client.query("COMMIT");
+      return { ok: true, created: true, balance: next.toFixed(8), entryId: tx.rows[0]!.id };
+    } catch (err) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      if (err instanceof InsufficientFundsError) {
+        return { ok: false, created: false, code: "INSUFFICIENT_FUNDS", message: err.message };
+      }
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+
+  /**
+   * Write one journal entry and apply its lines, on a caller's transaction.
+   *
+   * Extracted so the bonus path and the movement path share the posting
+   * sequence. Duplicating it would mean two places to fix the next time the
+   * balance rule changes.
+   */
+  private async writeJournal(
+    client: PoolClient,
+    referenceId: string,
+    lines: JournalLineInput[],
+    ids: string[],
+    meta: { referenceType: string; description?: string },
+  ): Promise<string> {
+    const entry = await client.query<{ id: string }>(
+      `INSERT INTO journal_entries (reference_type, reference_id, description)
+       VALUES ($1, $2, $3)
+       ON CONFLICT (reference_type, reference_id) DO NOTHING
+       RETURNING id`,
+      [meta.referenceType, referenceId, meta.description ?? null],
+    );
+    if (entry.rows.length === 0) {
+      throw new Error(`journal reference "${referenceId}" is already used in this transaction`);
+    }
+    const entryId = entry.rows[0]!.id;
+    for (let i = 0; i < lines.length; i++) {
+      await client.query(
+        `INSERT INTO journal_lines (journal_entry_id, account_id, amount) VALUES ($1, $2, $3::numeric)`,
+        [entryId, ids[i]!, lines[i]!.amount],
+      );
+      await client.query(
+        `UPDATE ledger_accounts SET balance = balance + $2::numeric, updated_at = now() WHERE id = $1`,
+        [ids[i]!, lines[i]!.amount],
+      );
+    }
+    return entryId;
+  }
+}
+
+
+/** The result of a movement, shaped so the routes do not care which path ran it. */
+export interface MovementResult {
+  ok: boolean;
+  created: boolean;
+  code?: string;
+  message?: string;
+  balance?: string;
+  entryId?: string;
+}
+
+/**
+ * The ledger and the wallet read model disagreed inside a transaction.
+ *
+ * Never expected. If it happens neither number can be trusted, so the transaction
+ * is rolled back rather than committing a plausible-looking balance that quietly
+ * contradicts the books.
+ */
+export class LedgerDriftError extends Error {
+  constructor(public readonly journalBalance: string, public readonly walletBalance: string) {
+    super(`ledger says ${journalBalance} but the wallet says ${walletBalance}`);
+    this.name = "LedgerDriftError";
+  }
+}
+
+export interface MovementInput {
+  userId: string;
+  amount: string;
+  type: MovementType;
+  referenceType: string;
+  referenceId: string | null;
+  idempotencyKey: string;
 }
