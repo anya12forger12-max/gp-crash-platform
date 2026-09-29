@@ -532,3 +532,44 @@ versioning rules in `docs/OPENCODE_VERSION_CONTROL_PROMPT.md`.
   Gate: 604 TS tests, 28 landing, 98 detection, 10 integration, 57 OpenAPI
   contracts; lint 0, typecheck 0, build clean, 14 services, migrations and
   dockerfile checks green.
+- **Tournaments are a running service** (`services/tournaments/src/{repo,app,index}.ts`).
+
+  Same shape of gap as rewards: the mechanics, migration and OpenAPI contract
+  existed and were unit tested, but there was no repository, no routes and no
+  entrypoint, so no tournament could be created, entered, played or paid. Its
+  Dockerfile CMD also named a `dist/index.js` that was never built.
+
+  The parts that move money are ordered deliberately: reserve the entry under a
+  `SELECT ... FOR UPDATE` row lock, *then* take the fee, so the capacity check
+  and the prize-pool growth see each other and a player is never charged for a
+  seat that does not exist. Settlement computes the ladder, pays each prize
+  independently, and deliberately does **not** mark the tournament settled if any
+  payout failed — one bad account must not strand the rest of the pool, and
+  leaving it settleable means a retry collects exactly the outstanding rows
+  instead of paying the successful ones twice.
+
+  A client-supplied entry fee is never trusted: it must match the tournament's
+  own fee or the request is refused, so nobody can enter a paid tournament for
+  free by sending `0`.
+
+- **Rewards and tournaments are routed through the API gateway**, and the gateway's
+  responsible-gaming classifier learned the two routes that matter.
+
+  The classifier defaulted every unrecognised path to `"read"`, the least
+  restrictive action, so taking a tournament entry (which debits a fee) and
+  claiming a reward (an incentive to keep playing) were both reachable by a
+  player already over their loss limit. Both now classify as `play`, while
+  reading the catalogue and the standings stays `read` — excluding someone from
+  *seeing* what they could have won is obstruction, not protection.
+
+- **Dockerfile gate now verifies entrypoints exist**, not just that the CMD string
+  is well formed. Proven non-vacuous by deleting `services/rewards/src/index.ts`
+  and watching the gate fail.
+
+- **`BetStatus` in the history service now includes `"placed"`**, which the column,
+  the shared type and every query already knew about. The narrower type meant a
+  not-yet-settled bet could not be recorded through the service's own API.
+
+Gate: 653 TS tests, 28 landing, 98 detection, 10 integration, 57 OpenAPI
+contracts; lint 0, typecheck 0, build clean, 14 services, migrations and
+dockerfile checks green.

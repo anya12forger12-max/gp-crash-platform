@@ -67,7 +67,8 @@ const ROUTE_MAP: Record<string, keyof Pick<
   GatewayEnv,
   | "AUTH_URL" | "WALLET_URL" | "GAME_URL" | "REALTIME_URL"
   | "HISTORY_URL" | "PAYMENT_URL" | "VIP_URL" | "REFERRAL_URL"
-  | "OTA_URL" | "ADMIN_RISK_URL"
+  | "OTA_URL" | "ADMIN_RISK_URL" | "REWARDS_URL" | "TOURNAMENTS_URL"
+  | "RESPONSIBLE_GAMING_URL"
 >> = {
   auth: "AUTH_URL",
   // auth also owns the player profile/settings surface
@@ -83,6 +84,14 @@ const ROUTE_MAP: Record<string, keyof Pick<
   referral: "REFERRAL_URL",
   app: "OTA_URL",
   admin: "ADMIN_RISK_URL",
+  // The rewards and tournaments services existed with logic, schemas and
+  // contracts but no route through the gateway, so nothing a client could call
+  // reached them. Both are player-scoped, so they receive the identity header.
+  rewards: "REWARDS_URL",
+  tournaments: "TOURNAMENTS_URL",
+  // exclusion, limits and age status are read by the client as well as enforced
+  // server-side; this is the read surface
+  responsible: "RESPONSIBLE_GAMING_URL",
 };
 
 function mintRequestId(): string {

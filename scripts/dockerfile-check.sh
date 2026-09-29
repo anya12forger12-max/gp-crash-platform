@@ -49,6 +49,14 @@ for svc in "${SERVICES[@]}"; do
   [[ "$build_target" == "$pkg" ]] || problems+=("builds $build_target, expected $pkg")
   [[ "$copy_target" == "services/$svc" ]] || problems+=("copies $copy_target, expected services/$svc")
   [[ "$run_target" == "$svc" ]] || problems+=("runs $run_target, expected $svc")
+
+  # The CMD string being well formed says nothing about the file existing. Both
+  # the rewards and tournaments images named services/<svc>/dist/index.js while no
+  # such file was ever built, so the images would have started, crashed
+  # immediately, and taken the CMD string check with them. The source entrypoint
+  # is what has to exist for that dist path to be produced.
+  entry_src="services/$svc/src/index.ts"
+  [[ -f "$entry_src" ]] || problems+=("no $entry_src, so the CMD target cannot be built")
   [[ -n "$expose" ]] || problems+=("no EXPOSE")
   [[ "$expose" == "$health_port" ]] || problems+=("EXPOSE $expose != healthcheck $health_port")
 

@@ -56,6 +56,18 @@ export function classify(method: string, path: string): "read" | "play" | "depos
   if (path.startsWith("/v1/payments/") && path.includes("withdraw")) return "withdraw";
   if (path.startsWith("/v1/payments/") && (method === "POST" || method === "PATCH")) return "deposit";
   if (path.startsWith("/v1/game/") || path.startsWith("/v1/bets")) return "play";
+
+  // Taking an entry in a tournament is wagering: it debits a fee. Without this
+  // it fell through to "read", so a player already over their loss limit could
+  // still enter paid tournaments -- the limit is only consulted for actions the
+  // RG service recognises as more than a read.
+  if (/^\/v1\/tournaments\/[^/]+\/enter$/.test(path)) return "play";
+
+  // Claiming a reward is an incentive to keep playing, which is the specific
+  // thing exclusion exists to stop. It is also "read" by default otherwise, so
+  // an excluded-but-not-hard-excluded player could farm one.
+  if (/^\/v1\/rewards\/claim$/.test(path)) return "play";
+
   return "read";
 }
 

@@ -240,3 +240,39 @@ describe("end to end through the gateway", () => {
     await app.close();
   });
 });
+
+describe("classify covers the routes added after the first pass", () => {
+  /**
+   * These two fell through to the "read" default when the rewards and
+   * tournaments services were given routes. "read" is the least restrictive
+   * action, so a player who was already over their loss limit could still take
+   * a tournament entry -- which debits a fee -- and could still claim rewards,
+   * which are an incentive to keep playing. Both are exactly what the
+   * responsible-gaming service is meant to close off.
+   */
+  it("treats taking a tournament entry as play, because it debits a fee", () => {
+    expect(classify("POST", "/v1/tournaments/winter-cup/enter")).toBe("play");
+    expect(classify("POST", "/v1/tournaments/ab-1/enter")).toBe("play");
+  });
+
+  it("treats claiming a reward as play, because it is an incentive to keep playing", () => {
+    expect(classify("POST", "/v1/rewards/claim")).toBe("play");
+  });
+
+  it("still lets an excluded player read the catalogue and the standings", () => {
+    // excluding someone from *looking* at what they could have won is not a
+    // player-protection measure, it is just obstruction
+    expect(classify("GET", "/v1/tournaments")).toBe("read");
+    expect(classify("GET", "/v1/tournaments/winter-cup")).toBe("read");
+    expect(classify("GET", "/v1/tournaments/winter-cup/standings")).toBe("read");
+    expect(classify("GET", "/v1/rewards")).toBe("read");
+    expect(classify("GET", "/v1/rewards/progress")).toBe("read");
+  });
+
+  it("does not classify a path that merely contains 'enter' as an entry", () => {
+    // the match is anchored: a slug like "re-enter" or a nested path must not
+    // accidentally be treated as taking a seat
+    expect(classify("GET", "/v1/tournaments/winter-cup/enterprises")).toBe("read");
+    expect(classify("GET", "/v1/tournaments/enter/winter-cup")).toBe("read");
+  });
+});

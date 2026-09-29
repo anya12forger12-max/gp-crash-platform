@@ -246,10 +246,10 @@ describe("win streaks break on a loss", () => {
       10,
       "streak",
     );
-    expect(row.bestStreak).toBe(5);
+    expect(row?.bestStreak).toBe(5);
     // and the loss must not have been counted as money won
-    expect(row.totalPayout).toBe("160.00000000");
-    expect(row.bets).toBe(9);
+    expect(row?.totalPayout).toBe("160.00000000");
+    expect(row?.bets).toBe(9);
   });
 
   it("ranks a leaderboard by money won, not by money wagered", async () => {
@@ -278,20 +278,29 @@ describe("win streaks break on a loss", () => {
   it("excludes cancelled and unsettled bets from a streak entirely", async () => {
     const repo = new FakeHistoryRepository();
     const base = Date.parse("2026-01-03T00:00:00.000Z");
-    const mk = (i: number, status: "cashed_out" | "lost" | "cancelled" | "placed", payout: string) => {
+    const mk = (i: number, status: "cashed_out" | "lost" | "cancelled", payout: string) => {
       const at = new Date(base + i * 1000).toISOString();
-      return repo.seed({ userId: "u", username: "u", amount: "10.00000000", multiplier: "2.0", payout, status, placedAt: at, settledAt: status === "placed" ? null : at });
+      return repo.seed({
+        userId: "u", username: "u", amount: "10.00000000", multiplier: "2.0",
+        payout, status, placedAt: at, settledAt: at,
+      });
     };
     await mk(0, "cashed_out", "20.00000000");
     await mk(1, "cashed_out", "20.00000000");
     // a cancelled bet must neither extend nor break the run
     await mk(2, "cancelled", "20.00000000");
     await mk(3, "cashed_out", "20.00000000");
+    // a placed-but-unsettled bet must not be counted at all
+    await repo.record({
+      betId: randomUUID(), userId: "u", username: "u", roundId: "r-9", game: "crash",
+      amount: "10.00000000", multiplier: null, payout: "0.00000000", status: "placed",
+      placedAt: new Date(base + 4000).toISOString(), settledAt: null,
+    });
 
     const [row] = await repo.leaderboardCategorised(
       new Date(base - 60_000), new Date(base + 60_000), 10, "streak",
     );
-    expect(row.bestStreak).toBe(3);
-    expect(row.bets).toBe(3);
+    expect(row?.bestStreak).toBe(3);
+    expect(row?.bets).toBe(3);
   });
 });

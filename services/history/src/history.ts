@@ -1,10 +1,21 @@
 import Decimal from "decimal.js";
 
-/** Bet lifecycle as recorded in the history read model. */
-export type BetStatus = "cashed_out" | "lost" | "cancelled";
+/**
+ * Bet lifecycle as recorded in the history read model.
+ *
+ * "placed" belongs here: the column, the shared `BetStatus` in @gp/shared-types,
+ * and every query in the repository all know about it -- bets are recorded when
+ * placed and updated when settled. This type omitted it, so a not-yet-settled
+ * bet could not be recorded through the service's own typed API even though the
+ * database and the analytics both expect those rows to exist. A narrower type
+ * than the data is a lie that TypeScript then propagates into every caller.
+ */
+export type BetStatus = "placed" | "cashed_out" | "lost" | "cancelled";
 
 export function isBetStatus(value: unknown): value is BetStatus {
-  return value === "cashed_out" || value === "lost" || value === "cancelled";
+  return (
+    value === "placed" || value === "cashed_out" || value === "lost" || value === "cancelled"
+  );
 }
 
 /**

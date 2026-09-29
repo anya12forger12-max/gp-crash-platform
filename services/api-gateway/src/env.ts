@@ -21,6 +21,8 @@ export const gatewayEnvSchema = baseEnvSchema.extend({
   VIP_URL: z.string().url().optional(),
   REFERRAL_URL: z.string().url().optional(),
   OTA_URL: z.string().url().optional(),
+  REWARDS_URL: z.string().url().optional(),
+  TOURNAMENTS_URL: z.string().url().optional(),
   RATE_LIMIT_MAX_REQUESTS: z.coerce.number().int().positive().default(120),
   RATE_LIMIT_WINDOW_MS: z.coerce.number().int().positive().default(60_000),
   // OPENCODE_ADMIN_FINANCIAL_SECURITY_PROMPT.md §B.1: admin endpoints are
