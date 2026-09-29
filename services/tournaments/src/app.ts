@@ -125,17 +125,36 @@ function realWallet(env: TournamentsEnv): TournamentWallet {
 function realPlayerState(env: TournamentsEnv): PlayerStateLookup {
   const base = env.RESPONSIBLE_GAMING_URL?.replace(/\/$/, "");
   const wallet = env.WALLET_URL?.replace(/\/$/, "");
+  // Identity goes in the x-user-id header the responsible-gaming service reads.
+  // This previously called /v1/responsible-gaming/exclusions/<userId> and
+  // .../limits/<userId>; neither path exists on that service, which mounts them
+  // at /v1/player/*. Every exclusion check was a 404 read as "not excluded", and
+  // every loss-window read was null -- which for a paid entry means the route
+  // could never admit anyone.
+  const asPlayer = (userId: string) => ({
+    headers: { "x-user-id": userId, "x-service-token": env.SERVICE_TOKEN },
+  });
+  const isActive = (e: { startsAt?: string; endsAt?: string | null }, now: number): boolean => {
+    const starts = e.startsAt ? Date.parse(e.startsAt) : 0;
+    if (Number.isNaN(starts) || starts > now) return false;
+    if (e.endsAt === null || e.endsAt === undefined) return true;
+    const ends = Date.parse(e.endsAt);
+    return Number.isNaN(ends) || ends > now;
+  };
+
   return {
     async exclusionState(userId) {
       if (!base) return "unknown";
       try {
-        const res = await fetch(`${base}/v1/responsible-gaming/exclusions/${encodeURIComponent(userId)}`, {
-          headers: { "x-service-token": env.SERVICE_TOKEN },
-        });
+        const res = await fetch(`${base}/v1/player/exclusions`, asPlayer(userId));
         if (res.status === 404) return "not-excluded";
         if (!res.ok) return "unknown";
-        const body = (await res.json().catch(() => ({}))) as { data?: { excluded?: boolean } };
-        return body.data?.excluded === true ? "excluded" : "not-excluded";
+        const body = (await res.json().catch(() => ({}))) as {
+          data?: { items?: Array<{ startsAt?: string; endsAt?: string | null }> };
+        };
+        if (!body.data || !Array.isArray(body.data.items)) return "unknown";
+        const now = Date.now();
+        return body.data.items.some((e) => isActive(e, now)) ? "excluded" : "not-excluded";
       } catch {
         return "unknown";
       }
@@ -143,13 +162,15 @@ function realPlayerState(env: TournamentsEnv): PlayerStateLookup {
     async lossWindow(userId) {
       if (!base) return null;
       try {
-        const res = await fetch(`${base}/v1/responsible-gaming/limits/${encodeURIComponent(userId)}`, {
-          headers: { "x-service-token": env.SERVICE_TOKEN },
-        });
+        const res = await fetch(`${base}/v1/player/limits`, asPlayer(userId));
         if (!res.ok) return null;
-        const body = (await res.json().catch(() => ({}))) as { data?: { netLoss?: string; lossLimit?: string } };
+        const body = (await res.json().catch(() => ({}))) as {
+          data?: { limits?: { lossLimit?: string | null } | null; defaults?: { lossLimit?: string }; netLoss?: string };
+        };
         if (!body.data) return null;
-        return { netLoss: body.data.netLoss ?? "0", lossLimit: body.data.lossLimit ?? "0" };
+        const limit = body.data.limits?.lossLimit ?? body.data.defaults?.lossLimit;
+        if (limit === null || limit === undefined) return null;
+        return { netLoss: body.data.netLoss ?? "0", lossLimit: limit };
       } catch {
         return null;
       }

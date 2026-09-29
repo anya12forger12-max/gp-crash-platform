@@ -642,3 +642,54 @@ dockerfile checks green.
 Gate: 685 TS tests, 28 landing, 98 detection, 10 integration, 57 OpenAPI
 contracts; lint 0, typecheck 0, build clean, 14 services, migrations and
 dockerfile checks green.
+- **Three live defects in the player-protection path, all found by running the real
+  services against each other** (`tests/integration/protection-path.test.ts`).
+
+  Every unit test injected a fake for the responsible-gaming dependency, which is
+  correct for unit tests and completely blind to the most damaging possible
+  defect: **calling a URL that does not exist.** A fake answers whatever it is
+  asked; only a real server returns 404 for a path it does not have.
+
+  * **Rewards and tournaments called routes the RG service does not serve.**
+    Both used `/v1/responsible-gaming/exclusions/<userId>` and
+    `/limits/<userId>`; the service mounts them at `/v1/player/exclusions` and
+    `/v1/player/limits`, taking the user from a header. In production every
+    exclusion check was a 404 read as "not excluded" — **a protection control
+    silently inert, the worst kind of failure because it looks healthy** — and
+    every loss-window read was null, which with a monetary claim meant a 503 for
+    all of them. Now calling the real routes with the real identity header.
+
+  * **`POST /v1/internal/check` — the endpoint the gateway uses to enforce every
+    responsible-gaming control — returned 500.** `depositedSince` and
+    `netLossSince` read the wallet's `wallet_transactions` unqualified, from the
+    `responsible_gaming` search path. Two independent causes, both fixed: the
+    schema was never qualified, and the column is `wallet_id` (joining
+    `wallets.id`), not `user_id`. Because the gateway correctly **fails closed**,
+    this would have refused *every authenticated request in the platform* — and
+    fail-closed is exactly what makes a total outage indistinguishable from a
+    working security posture.
+
+  * **No bonus or prize could ever be paid.** Paying a promotional bonus posts
+    `USER_BONUS +10` against `PLATFORM_REVENUE −10`, and a blanket
+    `balance >= 0` CHECK made the contra leg impossible — the constraint forbade
+    a system account from going negative, which is precisely what a contra account
+    *is*. Every reward claim and every tournament payout would have failed. The
+    invariant that matters is about players, whose balances are liabilities, so
+    the constraint is now scoped to accounts that have a `user_id`.
+
+  Plus a fourth, in the ledger's schema: `journal_entries.reference_id` was a
+  `uuid`, but a reward claim reference is a derivation of (user, reward, period)
+  and a prize reference of (tournament, player). Neither parses as a uuid, so the
+  column is now `varchar(120)`. A reference identifies a *cause*, not a row.
+
+  The new suite also asserts the ledger's invariants **in the database that
+  enforces them**: a player balance cannot go negative, a contra account can, an
+  unbalanced journal is rejected by the deferred trigger, and the reference
+  column is a string. The wallet's own ledger tests run against a fake pool,
+  which is right for testing logic and useless for testing schema — two of the
+  three invariants that make double entry safe are CHECK constraints and a
+  trigger in Postgres, and a fake pool cannot have them.
+
+Gate: 685 TS tests, 28 landing, 98 detection, 19 integration, 57 OpenAPI
+contracts; lint 0, typecheck 0, build clean, 14 services, migrations and
+dockerfile checks green.

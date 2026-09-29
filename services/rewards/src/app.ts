@@ -112,38 +112,62 @@ function realWallet(env: RewardsEnv): BonusWallet {
  */
 function realPlayerState(env: RewardsEnv): PlayerStateLookup {
   const base = env.RESPONSIBLE_GAMING_URL?.replace(/\/$/, "");
+  // The identity is passed as the header the responsible-gaming service reads
+  // (x-user-id), NOT as a path segment. The previous version called
+  // /v1/responsible-gaming/exclusions/<userId> and .../limits/<userId>, and
+  // neither path exists: the service exposes /v1/player/exclusions and
+  // /v1/player/limits. Every exclusion check was therefore a 404 read as
+  // "not excluded" -- silently inert -- and every loss-window read returned null,
+  // which with a monetary claim meant a 503 for all of them.
+  const asPlayer = (userId: string) => ({
+    headers: { "x-user-id": userId, "x-service-token": env.SERVICE_TOKEN },
+  });
+  const isActive = (
+    e: { startsAt?: string; endsAt?: string | null },
+    now: number,
+  ): boolean => {
+    const starts = e.startsAt ? Date.parse(e.startsAt) : 0;
+    if (Number.isNaN(starts) || starts > now) return false;
+    // a null end is a permanent exclusion, which is exactly the case that must
+    // never be treated as lapsed
+    if (e.endsAt === null || e.endsAt === undefined) return true;
+    const ends = Date.parse(e.endsAt);
+    return Number.isNaN(ends) || ends > now;
+  };
+
   return {
-    // A configured-but-unreachable RG service is "unknown", never
-    // "not-excluded". The caller decides what unknown means, and that decision
-    // depends on whether the claim would move money.
     async exclusionState(userId) {
       if (!base) return "unknown";
       try {
-        const res = await fetch(`${base}/v1/responsible-gaming/exclusions/${encodeURIComponent(userId)}`, {
-          headers: { "x-service-token": env.SERVICE_TOKEN },
-        });
+        const res = await fetch(`${base}/v1/player/exclusions`, asPlayer(userId));
         if (res.status === 404) return "not-excluded";
         if (!res.ok) return "unknown";
-        const body = (await res.json().catch(() => ({}))) as { data?: { excluded?: boolean } };
-        return body.data?.excluded === true ? "excluded" : "not-excluded";
+        const body = (await res.json().catch(() => ({}))) as {
+          data?: { items?: Array<{ startsAt?: string; endsAt?: string | null }> };
+        };
+        if (!body.data || !Array.isArray(body.data.items)) return "unknown";
+        const now = Date.now();
+        return body.data.items.some((e) => isActive(e, now)) ? "excluded" : "not-excluded";
       } catch {
         return "unknown";
       }
     },
     // null means "could not tell", which the claim path treats as no allowance
-    // rather than as an unlimited one
     async lossWindow(userId) {
       if (!base) return null;
       try {
-        const res = await fetch(`${base}/v1/responsible-gaming/limits/${encodeURIComponent(userId)}`, {
-          headers: { "x-service-token": env.SERVICE_TOKEN },
-        });
+        const res = await fetch(`${base}/v1/player/limits`, asPlayer(userId));
         if (!res.ok) return null;
         const body = (await res.json().catch(() => ({}))) as {
-          data?: { netLoss?: string; lossLimit?: string };
+          data?: { limits?: { lossLimit?: string | null } | null; defaults?: { lossLimit?: string }; netLoss?: string };
         };
         if (!body.data) return null;
-        return { netLoss: body.data.netLoss ?? "0", lossLimit: body.data.lossLimit ?? "0" };
+        // the player's own limit if they set one, otherwise the platform default;
+        // a null lossLimit on both is "unlimited", which is not a number this
+        // policy can use, so it is reported as unknown rather than as zero
+        const limit = body.data.limits?.lossLimit ?? body.data.defaults?.lossLimit;
+        if (limit === null || limit === undefined) return null;
+        return { netLoss: body.data.netLoss ?? "0", lossLimit: limit };
       } catch {
         return null;
       }

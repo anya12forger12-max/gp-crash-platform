@@ -207,7 +207,14 @@ export async function buildResponsibleGamingService(opts: BuildOptions) {
     const userId = await requireUser(req, reply);
     if (!userId) return reply;
     const limits = await repo.getLimits(userId);
-    return reply.code(200).send({ data: { limits, defaults: defaults() } });
+    // netLoss is included because the reward and tournament services need it to
+    // bound a prize against the *remaining* allowance before the loss limit bites.
+    // They were previously computing that themselves from a limit they could
+    // read, which is only half the question: "under the limit" and "how much
+    // headroom is left" are different facts, and only this service knows the
+    // second one. It already computes the figure internally for /v1/internal/check.
+    const netLoss = await repo.netLossSince(userId, windowSince());
+    return reply.code(200).send({ data: { limits, defaults: defaults(), netLoss } });
   });
 
   // ---- attestations (the enforcement layer, pending a vendor) ----

@@ -186,9 +186,34 @@ export class PgResponsibleGamingRepository implements ResponsibleGamingRepositor
 
   async depositedSince(userId: string, since: string): Promise<string> {
     const res = await this.pool.query<{ total: string | null }>(
-      `SELECT COALESCE(SUM(amount), 0)::text AS total
-       FROM wallet_transactions
-       WHERE user_id = $1 AND type = 'deposit' AND created_at >= $2::timestamptz`,
+      /**
+       * Schema-qualified on purpose.
+       *
+       * `wallet_transactions` belongs to the wallet service's schema. This
+       * service's own search_path is `responsible_gaming`, so the unqualified
+       * name resolved to nothing and the query threw -- which meant
+       * `gather()` threw, which meant `POST /v1/internal/check` returned 500,
+       * which meant the gateway (correctly, fail-closed) refused EVERY
+       * authenticated request. A total outage that looked like a working
+       * security posture.
+       *
+       * The coupling to another service's table is deliberate: deposit and loss
+       * figures are needed to enforce a loss limit, and routing them through an
+       * HTTP call to the wallet would put the wallet's availability in front of
+       * a player-safety control -- a control that has to keep working when the
+       * thing it monitors does not. The cost of that choice is that this
+       * schema name is now load-bearing, which is why it is stated rather than
+       * implied.
+       *
+       * The join is equally load-bearing and equally easy to get wrong: the
+       * transaction table is keyed by `wallet_id`, not by `user_id`, so a query
+       * that filters on `user_id` fails with "column user_id does not exist" --
+       * the same 500, from a second independent cause.
+       */
+      `SELECT COALESCE(SUM(t.amount), 0)::text AS total
+         FROM wallet.wallet_transactions t
+         JOIN wallet.wallets w ON w.id = t.wallet_id
+        WHERE w.user_id = $1 AND t.type = 'deposit' AND t.created_at >= $2::timestamptz`,
       [userId, since],
     );
     return res.rows[0]?.total ?? "0";
@@ -199,11 +224,36 @@ export class PgResponsibleGamingRepository implements ResponsibleGamingRepositor
     // The sign convention matters, so it is computed in SQL rather than by
     // summing magnitudes in application code.
     const res = await this.pool.query<{ total: string | null }>(
-      `SELECT COALESCE(SUM(CASE WHEN amount < 0 THEN -amount ELSE 0 END), 0)::text AS total
-       FROM wallet_transactions
-       WHERE user_id = $1
-         AND type IN ('bet', 'payout', 'withdrawal', 'bet_refund')
-         AND created_at >= $2::timestamptz`,
+      /**
+       * Schema-qualified on purpose.
+       *
+       * `wallet_transactions` belongs to the wallet service's schema. This
+       * service's own search_path is `responsible_gaming`, so the unqualified
+       * name resolved to nothing and the query threw -- which meant
+       * `gather()` threw, which meant `POST /v1/internal/check` returned 500,
+       * which meant the gateway (correctly, fail-closed) refused EVERY
+       * authenticated request. A total outage that looked like a working
+       * security posture.
+       *
+       * The coupling to another service's table is deliberate: deposit and loss
+       * figures are needed to enforce a loss limit, and routing them through an
+       * HTTP call to the wallet would put the wallet's availability in front of
+       * a player-safety control -- a control that has to keep working when the
+       * thing it monitors does not. The cost of that choice is that this
+       * schema name is now load-bearing, which is why it is stated rather than
+       * implied.
+       *
+       * The join is equally load-bearing and equally easy to get wrong: the
+       * transaction table is keyed by `wallet_id`, not by `user_id`, so a query
+       * that filters on `user_id` fails with "column user_id does not exist" --
+       * the same 500, from a second independent cause.
+       */
+      `SELECT COALESCE(SUM(CASE WHEN t.amount < 0 THEN -t.amount ELSE 0 END), 0)::text AS total
+         FROM wallet.wallet_transactions t
+         JOIN wallet.wallets w ON w.id = t.wallet_id
+        WHERE w.user_id = $1
+          AND t.type IN ('bet', 'payout', 'withdrawal', 'bet_refund')
+          AND t.created_at >= $2::timestamptz`,
       [userId, since],
     );
     return res.rows[0]?.total ?? "0";
