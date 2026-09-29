@@ -60,20 +60,30 @@ describe("leaderboard categories", () => {
   });
 
   it("ranks by a win streak, and a loss resets the run", async () => {
+    // Timestamps are derived from today() rather than hard-coded, because the
+    // leaderboard route defaults to a *daily* window. This test was stamped with
+    // literal 2026-09-28 dates and passed only while that was the current day;
+    // the moment the date rolled over it saw an empty board and failed for a
+    // reason that had nothing to do with streaks.
+    const at = (minutes: number): string => {
+      const d = new Date(today());
+      d.setUTCMinutes(minutes);
+      return d.toISOString();
+    };
     // alpha: three straight wins
-    settle("alpha", "10", "2026-09-28T10:00:00.000Z");
-    settle("alpha", "10", "2026-09-28T10:01:00.000Z");
-    settle("alpha", "10", "2026-09-28T10:02:00.000Z");
+    settle("alpha", "10", at(0));
+    settle("alpha", "10", at(1));
+    settle("alpha", "10", at(2));
     // beta: two wins, a loss, then one win -> streak 2, not 3
-    settle("beta", "10", "2026-09-28T10:03:00.000Z");
-    settle("beta", "10", "2026-09-28T10:04:00.000Z");
-    settle("beta", "0", "2026-09-28T10:05:00.000Z");
-    settle("beta", "10", "2026-09-28T10:06:00.000Z");
+    settle("beta", "10", at(3));
+    settle("beta", "10", at(4));
+    settle("beta", "0", at(5));
+    settle("beta", "10", at(6));
     // gamma: the same total and the same longest run as beta
-    settle("gamma", "10", "2026-09-28T10:07:00.000Z");
-    settle("gamma", "10", "2026-09-28T10:08:00.000Z");
-    settle("gamma", "0", "2026-09-28T10:09:00.000Z");
-    settle("gamma", "10", "2026-09-28T10:10:00.000Z");
+    settle("gamma", "10", at(7));
+    settle("gamma", "10", at(8));
+    settle("gamma", "0", at(9));
+    settle("gamma", "10", at(10));
 
     const app = await build();
     const res = await app.inject({ method: "GET", url: "/v1/leaderboard/categorised?category=streak" });

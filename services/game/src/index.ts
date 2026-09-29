@@ -7,6 +7,7 @@ import { PgGameRepository } from "./repo.js";
 import { CrashRoundEngine, type PublishEvent } from "./engine.js";
 import { HttpWalletClient } from "./wallet.js";
 import { buildGameService } from "./app.js";
+import { createCrashAdapter, createSlotEngine, GameRegistry } from "./engines/index.js";
 import { loadEngineConfig, syncEngineConfig } from "./config-sync.js";
 
 const env = loadEnv(gameEnvSchema);
@@ -20,15 +21,25 @@ const publish: PublishEvent = (type, payload) => bus.publish(type, payload);
 const repo = new PgGameRepository(pool);
 const wallet = new HttpWalletClient(env.WALLET_URL, env.SERVICE_TOKEN);
 
+const config = await loadEngineConfig(repo);
+
 const engine = new CrashRoundEngine({
   repo,
   redis,
-  config: await loadEngineConfig(repo),
+  config,
   wallet,
   publish,
 });
 
-const app = await buildGameService({ env, repo, redis, engine, wallet, publish });
+// The registry is what makes a second game reachable. Without it the slot exists
+// only as a tested module: no route could resolve a bet on it, and /v1/games
+// could not tell a client it was there. register() runs assertEngineShape, so a
+// mis-declared engine fails at startup rather than at the first bet.
+const registry = new GameRegistry()
+  .register(createCrashAdapter())
+  .register(createSlotEngine());
+
+const app = await buildGameService({ env, repo, redis, engine, wallet, publish, registry });
 
 // Follow `config.updated` (published by admin services) and reflect game-affecting
 // changes the next round by re-deriving engine config. Round lifecycle is owned by

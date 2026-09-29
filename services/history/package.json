@@ -10,7 +10,8 @@
     "typecheck": "tsc --noEmit",
     "build": "tsc -p tsconfig.build.json",
     "test": "vitest run",
-    "migrate": "node-pg-migrate -m migrations -t pgm_migrations --schema history --create-schema up"
+    "migrate": "node-pg-migrate -m migrations -t pgm_migrations --schema history --create-schema up",
+    "start": "node --import tsx dist/index.js"
   },
   "dependencies": {
     "@fastify/cors": "9.0.1",

@@ -16,6 +16,7 @@ import { EventBus } from "@gp/event-bus";
 import type { GameEnv } from "./env.js";
 import type { GameRepository, RoundRow, BetRow, ServerSeedRow } from "./repo.js";
 import type { CrashRoundEngine, PublishEvent } from "./engine.js";
+import { stakePayout, type GameRegistry } from "./engines/index.js";
 import type { WalletClient } from "./wallet.js";
 
 export interface GameConfig {
@@ -29,6 +30,12 @@ export interface GameConfig {
 
 export interface GameBuildOptions {
   env: GameEnv;
+  /**
+   * The registry of playable games. Optional so the crash-only route surface
+   * still boots, but the instant-game route is unreachable without it -- the
+   * alternative is a route that 500s on a game nobody registered.
+   */
+  registry?: GameRegistry;
   repo: GameRepository;
   redis: Redis;
   engine: CrashRoundEngine;
@@ -50,6 +57,7 @@ function toGameInfo(row: { id: number; code: string; name: string; enabled: bool
 
 export async function buildGameService(opts: GameBuildOptions): Promise<FastifyInstance> {
   const { env, repo, redis, engine, wallet } = opts;
+  const registry = opts.registry;
   const publish: PublishEvent = opts.publish ?? (async (type, payload) => new EventBus(env.REDIS_URL).publish(type, payload));
   void redis;
 
@@ -142,6 +150,167 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
   });
 
   // ---------- public: fairness ----------
+  // ---- instant games ----
+  //
+  // A timed game has a round that opens, accepts bets, and then ticks. An
+  // instant game has none of that: the outcome is a function of the bet, so
+  // there is no round window to check, no cash-out, and no ticker. The route is
+  // shaped around that difference rather than pretending a slot is a crash round
+  // with a very short timer -- which is the mistake a shared "place a bet"
+  // endpoint invites, because it would have to invent a round and then either
+  // settle it early or leave it hanging.
+  app.post("/v1/games/instant/:code/bets", async (req, reply) => {
+    if (!registry) {
+      return denom(reply, 503, ERROR_CODES.SERVICE_UNAVAILABLE, "no game registry configured");
+    }
+    const code = (req.params as { code: string }).code;
+    const engineFor = registry.get(code);
+    if (!engineFor) return denom(reply, 404, ERROR_CODES.NOT_FOUND, "unknown game");
+    if (engineFor.mode !== "instant") {
+      // a timed game reached through this route would have no round to attach
+      // the bet to, so it is refused rather than half-handled
+      return denom(reply, 422, ERROR_CODES.VALIDATION_ERROR, `${code} is a timed game; use the crash bet route`);
+    }
+
+    const body = (req.body ?? {}) as { userId?: string; amount?: string; idempotencyKey?: string };
+    if (!body.userId || !body.amount || !body.idempotencyKey) {
+      return denom(reply, 400, ERROR_CODES.VALIDATION_ERROR, "userId, amount and idempotencyKey are required");
+    }
+    const config = await loadConfig();
+    const amount = toMoney(body.amount);
+    if (toDecimal(amount).lt(toDecimal(config.minBet)) || toDecimal(amount).gt(toDecimal(config.maxBet))) {
+      return denom(reply, 422, ERROR_CODES.BET_LIMIT, "amount outside min/max bet");
+    }
+
+    // idempotency is checked before the wallet is touched, so a retried request
+    // replays the stored outcome rather than betting the stake twice
+    const existing = await repo.findBetByIdempotencyKey(body.idempotencyKey);
+    if (existing) {
+      return pub(reply, { bet: existing, replay: true, balance: null });
+    }
+
+    const seed = await activeSeed();
+    const userSeed = await repo.getUserSeed(body.userId, seed.id);
+    const clientSeed = userSeed?.clientSeed ?? "changeme";
+    const nonce = await repo.nextUserSeedNonce(body.userId, seed.id);
+
+    const betId = randomUUID();
+    const wm = await wallet.debit({
+      userId: body.userId,
+      amount,
+      type: "bet",
+      idempotencyKey: `bet:${betId}`,
+    });
+    if (!wm.ok) {
+      const status =
+        wm.code === "INSUFFICIENT_FUNDS" ? 422 : wm.code === "IDEMPOTENCY_CONFLICT" ? 409 : 500;
+      return denom(reply, status, (wm.code ?? ERROR_CODES.SERVICE_UNAVAILABLE) as string, wm.message ?? "wallet debit failed");
+    }
+
+    // The outcome is derived from the same commitment the fairness endpoints
+    // already expose, so a second game inherits provable fairness rather than
+    // needing its own proof surface.
+    // Called as a method, deliberately. Detaching it into a local and calling
+    // that loses `this`, and the engine's reel configuration is instance state --
+    // the detached call threw on `this.reels` and turned every instant bet into
+    // a 500. assertEngineShape already guarantees this exists for an instant
+    // engine; the guard is here so a registry built without it refuses loudly.
+    if (typeof engineFor.resolveBet !== "function") {
+      return denom(reply, 500, ERROR_CODES.INTERNAL_ERROR, "instant engine cannot resolve bets");
+    }
+    // The repository stores the nonce as text, because that is the fairness
+    // commitment recorded against the bet; the engine derives from it as a
+    // number. Converting here, and failing loudly on nonsense, keeps a corrupt
+    // nonce from silently becoming nonce 0 for every such bet.
+    const nonceNumber = Number(nonce);
+    if (!Number.isSafeInteger(nonceNumber) || nonceNumber < 0) {
+      return denom(reply, 500, ERROR_CODES.INTERNAL_ERROR, "stored nonce is not a usable number");
+    }
+    const outcome = engineFor.resolveBet({
+      serverSeed: seed.seed,
+      clientSeed,
+      nonce: nonceNumber,
+      stake: amount,
+      houseEdge: config.houseEdge,
+    });
+    const payout = outcome.status === "lost" ? "0.00000000" : stakePayout(amount, outcome.multiplier);
+
+    const bet = await repo.insertBet({
+      id: betId,
+      userId: body.userId,
+      // an instant game has no round of its own, so it is recorded against the
+      // most recent round purely so the row satisfies its NOT NULL constraint
+      // and history queries keep working; the round is not part of the outcome
+      roundId: (await repo.getLatestRoundNumber(game.id)),
+      gameId: game.id,
+      amount,
+      autoCashout: null,
+      clientSeed,
+      nonce,
+      idempotencyKey: body.idempotencyKey,
+    });
+
+    let paidBalance: string | null = null;
+    if (outcome.status === "won") {
+      const paid = await wallet.credit({
+        userId: body.userId,
+        amount: payout,
+        type: "payout",
+        idempotencyKey: `instant-payout:${betId}`,
+      });
+      if (!paid.ok) {
+        // the stake is already taken and the outcome is decided, so this is a
+        // platform problem, not a client one: the bet stays recorded as won and
+        // the failure is logged loudly for reconciliation
+        req.log.error({ betId, userId: body.userId, code: paid.code }, "instant payout failed");
+      } else {
+        paidBalance = paid.balance ?? null;
+      }
+      await repo.setBetCashout(betId, outcome.multiplier, payout);
+    } else {
+      await repo.setBetLost(betId);
+    }
+
+    await publish("bet.settled", {
+      betId,
+      userId: body.userId,
+      game: code,
+      amount,
+      payout,
+      won: outcome.status === "won",
+      multiplier: outcome.multiplier,
+    });
+    // The single bet.settled publish above is what rewards and tournaments both
+    // advance off, so a slot spin counts towards milestones and tournament
+    // standings exactly as a crash bet does. Publishing it once is the point:
+    // a second event would double a player's bet counters.
+
+    return pub(reply, {
+      bet: { ...bet, status: outcome.status === "won" ? "cashed_out" : "lost", payout, multiplier: outcome.multiplier },
+      outcome: { status: outcome.status, multiplier: outcome.multiplier, payout },
+      balance: paidBalance ?? wm.balance,
+    });
+  });
+
+  app.get("/v1/games/instant", async (_req, reply) => {
+    if (!registry) {
+      return reply.code(200).send({ request_id: "", success: true, data: { items: [] } });
+    }
+    return pub(reply, {
+      items: registry.codes().map((c) => {
+        const e = registry.require(c);
+        return {
+          code: e.code,
+          displayName: e.displayName,
+          mode: e.mode,
+          supportsAutoCashout: e.supportsAutoCashout,
+        };
+      }),
+      timed: registry.timedGames(),
+      instant: registry.instantGames(),
+    });
+  });
+
   app.get("/v1/games/fairness/seeds", async (req, reply) => {
     const userId = authedUserId(req);
     if (!userId) return denom(reply, 401, ERROR_CODES.UNAUTHORIZED, "missing or invalid x-user-id");

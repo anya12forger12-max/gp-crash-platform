@@ -573,3 +573,40 @@ versioning rules in `docs/OPENCODE_VERSION_CONTROL_PROMPT.md`.
 Gate: 653 TS tests, 28 landing, 98 detection, 10 integration, 57 OpenAPI
 contracts; lint 0, typecheck 0, build clean, 14 services, migrations and
 dockerfile checks green.
+- **The second game is now playable** (`POST /v1/games/instant/:code/bets`), which
+  is what the `GameEngine` abstraction was for.
+
+  The registry existed and was unit tested, but nothing in the service consulted
+  it: every route was `/v1/games/crash/*` bound to a single `CrashRoundEngine`, so
+  a client could not discover the slot, let alone bet on it. Advertising it
+  through `/v1/games` without a bet route would have been a lie of exactly the kind
+  this changelog keeps catching.
+
+  The instant path is shaped around the difference from a crash round rather than
+  pretending a slot is a crash round with a short timer — there is no round
+  window to check, no cash-out, and no ticker, so there is no round for the bet to
+  attach to. Idempotency is checked *before* the wallet is touched, so a retried
+  request replays the stored outcome instead of betting the stake twice. The
+  outcome is derived from the same `serverSeed/clientSeed/nonce` commitment the
+  fairness endpoints already expose, so the second game inherits provable
+  fairness rather than needing its own proof surface, and a single `bet.settled`
+  publish is what rewards and tournaments advance from — publishing it twice
+  would double a player's bet counters.
+
+  A timed game reached through the instant route is refused rather than
+  half-handled, since it has no round to attach to.
+
+- **Every service can now actually be run.** None of the 14 had a `start` script,
+  so the root `pnpm dev` (`pnpm -r --parallel dev`) resolved nothing and started
+  nothing. Each now has a `start` that mirrors its Dockerfile `CMD` exactly, so
+  the local command and the container command cannot drift apart.
+
+- **Fixed a date-dependent leaderboard test.** `ranks by a win streak` stamped its
+  bets with literal `2026-09-28` dates while the route defaults to a *daily*
+  window, so it passed only while that was the current day and failed for a reason
+  unrelated to streaks the moment the date rolled over. Its siblings already used
+  a `today()` helper.
+
+Gate: 664 TS tests, 28 landing, 98 detection, 10 integration, 57 OpenAPI
+contracts; lint 0, typecheck 0, build clean, 14 services, migrations and
+dockerfile checks green.

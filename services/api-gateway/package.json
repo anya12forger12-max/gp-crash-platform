@@ -9,7 +9,8 @@
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
     "build": "tsc -p tsconfig.build.json",
-    "test": "vitest run"
+    "test": "vitest run",
+    "start": "node --import tsx dist/index.js"
   },
   "dependencies": {
     "@fastify/cors": "9.0.1",

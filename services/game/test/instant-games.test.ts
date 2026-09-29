@@ -1,0 +1,275 @@
+import { describe, it, expect, beforeEach } from "vitest";
+import { randomUUID } from "node:crypto";
+import RedisMock from "ioredis-mock";
+import type Redis from "ioredis";
+
+type TypeRedis = Redis;
+
+import { buildGameService } from "../src/app.js";
+import { CrashRoundEngine, type RoundEngineConfig } from "../src/engine.js";
+import { createCrashAdapter, createSlotEngine, GameRegistry } from "../src/engines/index.js";
+import { gameEnvSchema } from "../src/env.js";
+import { FakeGameRepository } from "./fake-repo.js";
+import { FakeWalletClient } from "./fake-wallet.js";
+
+/**
+ * The instant-game bet path, through the real routes.
+ *
+ * The registry and the slot engine were unit tested as an abstraction. What was
+ * missing was the service: a route that resolves a bet on an instant game, debits
+ * the stake, credits a win, records the bet and publishes the settlement. The
+ * failure modes worth testing are all money: a replay that bets twice, a stake
+ * taken with no outcome recorded, and a timed game reached through a route that
+ * cannot settle it.
+ */
+
+const env = gameEnvSchema.parse({
+  NODE_ENV: "test",
+  PORT: "3003",
+  DATABASE_URL: "postgres://u:p@localhost:5432/db",
+  REDIS_URL: "redis://localhost:6379",
+  SERVICE_TOKEN: "game-test-service-token-99",
+  WALLET_URL: "http://wallet:3002",
+  LOG_LEVEL: "error",
+});
+
+const CONFIG: RoundEngineConfig = {
+  gameCode: "crash",
+  bettingWindowMs: 5000,
+  tickIntervalMs: 100,
+  houseEdge: 0.01,
+  minBet: "1",
+  maxBet: "1000000",
+  maxPayout: "1000000",
+  gapMs: 100,
+};
+
+const USER = "00000000-0000-4000-8000-00000000abcd";
+
+function makeRedis(): TypeRedis {
+  return new RedisMock() as unknown as TypeRedis;
+}
+
+interface Built {
+  app: Awaited<ReturnType<typeof buildGameService>>;
+  wallet: FakeWalletClient;
+  published: Array<{ type: string; payload: Record<string, unknown> }>;
+}
+
+async function build(withRegistry = true): Promise<Built> {
+  const repo = new FakeGameRepository();
+  const redis = makeRedis();
+  await redis.flushall();
+  const wallet = new FakeWalletClient({ [USER]: "100000.00000000" });
+  const published: Built["published"] = [];
+  // an instant game derives its outcome from the active server seed, so one has
+  // to exist -- there is no round whose creation would have made one
+  await repo.createServerSeed("ab".repeat(32));
+  const engine = new CrashRoundEngine({
+    repo,
+    redis,
+    config: CONFIG,
+    wallet,
+    publish: async (t, p) => {
+      published.push({ type: t, payload: p });
+      return { streamKey: "events:" + t, id: "1" };
+    },
+  });
+  const publish = async (t: string, p: Record<string, unknown>) => {
+    published.push({ type: t, payload: p });
+    return { streamKey: "events:" + t, id: "1" };
+  };
+  const app = await buildGameService({
+    env,
+    repo,
+    redis: redis as never,
+    engine,
+    wallet,
+    publish: publish as never,
+    ...(withRegistry
+      ? { registry: new GameRegistry().register(createCrashAdapter()).register(createSlotEngine()) }
+      : {}),
+  });
+  return { app, wallet, published };
+}
+
+const asUser = () => ({ "x-user-id": USER }) as Record<string, string>;
+
+describe("instant games through the service", () => {
+  it("lists registered games and their mode, so a client can hide the cash-out control", async () => {
+    const { app } = await build();
+    const res = await app.inject({ method: "GET", url: "/v1/games/instant" });
+    expect(res.statusCode).toBe(200);
+    const data = res.json().data;
+    expect(data.items.map((i: { code: string }) => i.code).sort()).toEqual(["crash", "slot"]);
+    const slot = data.items.find((i: { code: string }) => i.code === "slot");
+    expect(slot.mode).toBe("instant");
+    expect(slot.supportsAutoCashout).toBe(false);
+    expect(data.timed).toContain("crash");
+    expect(data.instant).toContain("slot");
+  });
+
+  it("resolves a bet, takes the stake, and records a settled outcome", async () => {
+    const { app, wallet, published } = await build();
+    const res = await app.inject({
+      method: "POST",
+      url: "/v1/games/instant/slot/bets",
+      headers: asUser(),
+      payload: { userId: USER, amount: "10.00000000", idempotencyKey: randomUUID() },
+    });
+    expect(res.statusCode).toBe(200);
+    const data = res.json().data;
+    // the stake is taken exactly once, whatever the outcome
+    const debits = wallet.ledger.filter((e) => e.type === "bet");
+    expect(debits).toHaveLength(1);
+    // toMoney renders the shortest exact form; the padding that reaches a
+    // NUMERIC(20,8) column is applied at the boundary, not in every string
+    expect(Number(debits[0]?.amount)).toBe(10);
+    // and the bet comes back settled, never "placed"
+    expect(["cashed_out", "lost"]).toContain(data.bet.status);
+    expect(data.outcome.status).toBe(data.bet.status === "cashed_out" ? "won" : "lost");
+    // one settlement event, which is what rewards and tournaments advance from
+    const settled = published.filter((p) => p.type === "bet.settled");
+    expect(settled).toHaveLength(1);
+    expect(settled[0]?.payload.game).toBe("slot");
+  });
+
+  it("credits a win for exactly the engine's payout", async () => {
+    // run enough spins to be certain to hit a winner, so the assertion is about
+    // the wiring rather than about luck
+    const { app, wallet } = await build();
+    let sawWin = false;
+    for (let i = 0; i < 40 && !sawWin; i++) {
+      const before = wallet.ledger.length;
+      const res = await app.inject({
+        method: "POST",
+        url: "/v1/games/instant/slot/bets",
+        headers: asUser(),
+        payload: { userId: USER, amount: "10.00000000", idempotencyKey: randomUUID() },
+      });
+      const data = res.json().data;
+      if (data.bet.status === "cashed_out") {
+        sawWin = true;
+        const added = wallet.ledger.slice(before);
+        const payouts = added.filter((e) => e.type === "payout");
+        expect(payouts).toHaveLength(1);
+        expect(Number(payouts[0]?.amount)).toBe(Number(data.bet.payout));
+        expect(payouts[0]?.idempotencyKey).toContain("instant-payout");
+      }
+    }
+    expect(sawWin, "expected at least one winning spin in 40 tries").toBe(true);
+  });
+
+  it("pays nothing on a loss", async () => {
+    const { app, wallet } = await build();
+    for (let i = 0; i < 40; i++) {
+      const before = wallet.ledger.length;
+      const res = await app.inject({
+        method: "POST",
+        url: "/v1/games/instant/slot/bets",
+        headers: asUser(),
+        payload: { userId: USER, amount: "10.00000000", idempotencyKey: randomUUID() },
+      });
+      if (res.json().data.bet.status === "lost") {
+        expect(wallet.ledger.slice(before).filter((e) => e.type === "payout")).toHaveLength(0);
+        expect(res.json().data.bet.payout).toBe("0.00000000");
+        return;
+      }
+    }
+    throw new Error("expected at least one losing spin in 40 tries");
+  });
+
+  it("replays a repeated idempotency key instead of betting again", async () => {
+    const { app, wallet } = await build();
+    const key = randomUUID();
+    const body = { userId: USER, amount: "10.00000000", idempotencyKey: key };
+    const first = await app.inject({ method: "POST", url: "/v1/games/instant/slot/bets", headers: asUser(), payload: body });
+    const second = await app.inject({ method: "POST", url: "/v1/games/instant/slot/bets", headers: asUser(), payload: body });
+
+    expect(first.statusCode).toBe(200);
+    expect(second.statusCode).toBe(200);
+    expect(second.json().data.replay).toBe(true);
+    // the replay must not have taken a second stake
+    expect(wallet.ledger.filter((e) => e.type === "bet")).toHaveLength(1);
+    expect(second.json().data.bet.id).toBe(first.json().data.bet.id);
+  });
+
+  it("refuses a timed game on the instant route", async () => {
+    const { app } = await build();
+    const res = await app.inject({
+      method: "POST",
+      url: "/v1/games/instant/crash/bets",
+      headers: asUser(),
+      payload: { userId: USER, amount: "10.00000000", idempotencyKey: randomUUID() },
+    });
+    // crash needs a round to attach the bet to, and this route has none, so it
+    // is refused rather than half-handled
+    expect(res.statusCode).toBe(422);
+  });
+
+  it("404s an unknown game", async () => {
+    const { app } = await build();
+    const res = await app.inject({
+      method: "POST",
+      url: "/v1/games/instant/blackjack/bets",
+      headers: asUser(),
+      payload: { userId: USER, amount: "10.00000000", idempotencyKey: randomUUID() },
+    });
+    expect(res.statusCode).toBe(404);
+  });
+
+  it("503s rather than crashing when no registry is configured", async () => {
+    const { app } = await build(false);
+    const res = await app.inject({
+      method: "POST",
+      url: "/v1/games/instant/slot/bets",
+      headers: asUser(),
+      payload: { userId: USER, amount: "10.00000000", idempotencyKey: randomUUID() },
+    });
+    // the crash-only surface still boots, but the route says so plainly
+    expect(res.statusCode).toBe(503);
+  });
+
+  it("enforces the min and max bet on an instant game", async () => {
+    const { app } = await build();
+    for (const amount of ["0.50000000", "99999999.00000000"]) {
+      const res = await app.inject({
+        method: "POST",
+        url: "/v1/games/instant/slot/bets",
+        headers: asUser(),
+        payload: { userId: USER, amount, idempotencyKey: randomUUID() },
+      });
+      expect(res.statusCode, amount).toBe(422);
+      expect(res.json().error.code).toBe("BET_LIMIT");
+    }
+  });
+
+  it("requires userId, amount and an idempotency key", async () => {
+    const { app } = await build();
+    const res = await app.inject({
+      method: "POST",
+      url: "/v1/games/instant/slot/bets",
+      headers: asUser(),
+      payload: { amount: "10.00000000", idempotencyKey: randomUUID() },
+    });
+    expect(res.statusCode).toBe(400);
+  });
+
+  it("does not resolve a spin the player cannot afford", async () => {
+    // a different player, with no balance at all
+    const broke = "00000000-0000-4000-8000-00000000feed";
+    const { app, wallet, published } = await build();
+    const res = await app.inject({
+      method: "POST",
+      url: "/v1/games/instant/slot/bets",
+      headers: { "x-user-id": broke },
+      payload: { userId: broke, amount: "10.00000000", idempotencyKey: randomUUID() },
+    });
+    expect(res.statusCode).toBe(422);
+    expect(res.json().error.code).toBe("INSUFFICIENT_FUNDS");
+    // no stake taken, no bet recorded, and crucially no settlement published:
+    // an unresolved spin must not reach rewards or tournament standings
+    expect(wallet.ledger).toHaveLength(0);
+    expect(published.filter((p) => p.type === "bet.settled")).toHaveLength(0);
+  });
+});

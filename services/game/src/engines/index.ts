@@ -253,7 +253,13 @@ class SlotEngine implements GameEngine {
 
 /** Crash engine, expressed against the interface so both are interchangeable. */
 export interface CrashEngineOptions {
-  crashPoint: string;
+  /**
+   * Optional. The adapter derives the crash point from the seed triple on every
+   * request via `computeCrashPoint`, which is the only correct source for it --
+   * the running round derives a fresh point per round from that round's seeds.
+   * Accepted for compatibility, and never used to answer a request.
+   */
+  crashPoint?: string;
   curve?: (elapsedMs: number) => string;
 }
 
@@ -291,8 +297,8 @@ export function createSlotEngine(cfg: SlotConfig = {}): GameEngine {
   return engine;
 }
 
-export function createCrashAdapter(opts: CrashEngineOptions): GameEngine {
-  const engine = new CrashEngineAdapter(opts.crashPoint, opts.curve ?? (() => "1"));
+export function createCrashAdapter(opts: CrashEngineOptions = {}): GameEngine {
+  const engine = new CrashEngineAdapter(opts.crashPoint ?? "0", opts.curve ?? (() => "1"));
   assertEngineShape(engine);
   return engine;
 }
