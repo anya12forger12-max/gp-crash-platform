@@ -221,12 +221,17 @@ export class PgTournamentsRepository implements TournamentsRepository {
     winnings: string;
     bestMultiplier: string;
   }): Promise<void> {
+    // The parameter array is [1, 2, 4, 5] because the placeholders are, and a
+    // positional gap is the whole problem: the stray `null` this used to pass as
+    // $3 was never referenced by the SQL, so Postgres could not infer a type for
+    // it and every call failed with "could not determine data type of parameter
+    // $3". A fake repository never notices, because it is not Postgres.
     await this.pool.query(
       `UPDATE tournament_entries
-          SET winnings = winnings + $4::numeric,
-              best_multiplier = GREATEST(best_multiplier, $5::numeric)
+          SET winnings = winnings + $3::numeric,
+              best_multiplier = GREATEST(best_multiplier, $4::numeric)
         WHERE tournament_id = $1 AND user_id = $2`,
-      [input.tournamentId, input.userId, null, input.winnings, input.bestMultiplier],
+      [input.tournamentId, input.userId, input.winnings, input.bestMultiplier],
     );
   }
 

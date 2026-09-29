@@ -282,3 +282,53 @@ describe("prize references", () => {
     expect(keys.size).toBe(3000);
   });
 });
+
+describe("affordability, including the zero case", () => {
+  /**
+   * Regression guard. `checkMoney` rejects zero unless `allowZero` is passed, so
+   * the affordability check was `if (bal.ok && ...)`: a player holding exactly
+   * "0" failed the parse, `bal.ok` was false, and the gate was skipped for the
+   * most common unaffordable case there is. The integration suite found it,
+   * because a real wallet refused an entry the service had already admitted.
+   */
+  const t = (over: Partial<Tournament> = {}): Tournament => ({
+    id: "t", code: "c", name: "C", entryFee: "10.00000000", prizePool: "0.00000000",
+    maxEntries: 100, startsAt: new Date().toISOString(), endsAt: new Date(Date.now() + 60_000).toISOString(),
+    status: "open", payoutLadder: ["1.0"], createdAt: new Date().toISOString(), ...over,
+  });
+  const env = { entryFeeCap: "100.00000000", maxEntries: 1000 };
+
+  it("refuses a player holding exactly zero", () => {
+    const out = evaluateEntry({
+      tournament: t(), alreadyEntered: false, currentEntries: 0, fee: "10.00000000",
+      env, balance: "0.00000000",
+    });
+    expect(out).toMatchObject({ action: "reject", code: "INSUFFICIENT_BALANCE" });
+  });
+
+  it("refuses a player holding less than the fee", () => {
+    const out = evaluateEntry({
+      tournament: t(), alreadyEntered: false, currentEntries: 0, fee: "10.00000000",
+      env, balance: "9.99999999",
+    });
+    expect(out).toMatchObject({ action: "reject", code: "INSUFFICIENT_BALANCE" });
+  });
+
+  it("admits a player holding exactly the fee", () => {
+    // the boundary must not over-block: the fee is payable at exactly the fee
+    const out = evaluateEntry({
+      tournament: t(), alreadyEntered: false, currentEntries: 0, fee: "10.00000000",
+      env, balance: "10.00000000",
+    });
+    expect(out.action).toBe("admit");
+  });
+
+  it("still admits when the balance is unknown rather than zero", () => {
+    // an unreachable balance lookup must not be read as "no money" and lock
+    // everybody out; the wallet's debit is the backstop
+    const out = evaluateEntry({
+      tournament: t(), alreadyEntered: false, currentEntries: 0, fee: "10.00000000", env,
+    });
+    expect(out.action).toBe("admit");
+  });
+});

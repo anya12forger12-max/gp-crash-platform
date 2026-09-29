@@ -693,3 +693,38 @@ dockerfile checks green.
 Gate: 685 TS tests, 28 landing, 98 detection, 19 integration, 57 OpenAPI
 contracts; lint 0, typecheck 0, build clean, 14 services, migrations and
 dockerfile checks green.
+- **The public edge is now tested end to end** (`tests/integration/gateway-chain.test.ts`):
+  a real client, the real gateway, the real enforcement service, the real wallet.
+
+  Every gateway test injected a fake `proxy` and a fake `responsibleGaming`. That
+  is the right way to test the gateway's own logic and it is blind to everything
+  *between* the parts — which is where this project has repeatedly turned out to
+  be broken. The suite now proves a request carries a real JWT, reaches a real
+  upstream, and comes back with a balance read out of real Postgres; that a
+  self-excluded player is actually stopped, by the real RG decision rather than
+  by the classifier's opinion; and that enforcement runs *before* routing, so a
+  deployment which has lost its player-safety service refuses all traffic rather
+  than passing some of it through unaudited.
+
+- **Tournaments are settled against a real wallet**, which found two more defects:
+  `recordPlay` passed a stray `null` as `$3` to a query that only references
+  `$1, $2, $4, $5`, so Postgres could not infer a type for it and **every call
+  failed** with "could not determine data type of parameter $3". And the
+  affordability gate was inert for the case that matters most: `checkMoney`
+  rejects zero unless told otherwise, so a player holding exactly `"0"` failed
+  the parse, the `bal.ok` guard was false, and the check was skipped for the most
+  common unaffordable player there is. The wallet's own debit still refused them,
+  so no money moved — but the service-level check was decorative.
+
+- **Named a gap rather than hiding it.** The double-entry ledger is only reached
+  by the promotional-bonus route. Deposits, bet debits, payouts, withdrawals,
+  tournament entry fees and tournament prizes all still use the older
+  `applyMovement` path, so a prize is paid correctly and leaves no journal entry
+  behind. The project's own invariant says every financial movement creates
+  balanced journal lines; that is currently true only for bonuses. A test asserts
+  the gap exists, so closing it is a deliberate change to a failing assertion
+  rather than a silent one.
+
+Gate: 689 TS tests, 28 landing, 98 detection, 32 integration, 57 OpenAPI
+contracts; lint 0, typecheck 0, build clean, 14 services, migrations and
+dockerfile checks green.

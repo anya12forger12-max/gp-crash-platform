@@ -135,6 +135,7 @@ afterAll(async () => {
 beforeEach(async () => {
   await poolFor("rewards").query("TRUNCATE player_progress, reward_claims RESTART IDENTITY CASCADE");
   await poolFor("responsible_gaming").query("TRUNCATE exclusions, limits RESTART IDENTITY CASCADE");
+  await poolFor("tournaments").query("TRUNCATE tournament_entries, tournaments RESTART IDENTITY CASCADE").catch(() => undefined);
 });
 
 /** Mint a self-exclusion through the real service's own player route. */
@@ -339,5 +340,159 @@ describe("the ledger invariants, in the database", () => {
     );
     expect(rows[0]?.data_type).toBe("character varying");
     expect(Number(rows[0]?.character_maximum_length)).toBeGreaterThan(20);
+  });
+});
+
+/**
+ * A tournament prize, paid for real.
+ *
+ * The tournaments unit tests inject a fake wallet, so the settlement path has
+ * never touched the real one. That is the same blind spot as everything else in
+ * this file, and it matters more here than for a badge: a prize payout is a
+ * `credit` with `type: "payout"`, and the wallet's journal reference for it is
+ * `prizeReference(...)` — an opaque string derived from the tournament and the
+ * player. That string is exactly what could not be recorded while
+ * `journal_entries.reference_id` was a uuid, and nothing but a real payment
+ * would have discovered it.
+ */
+describe("a tournament prize, settled through the real wallet", () => {
+  async function stageTournament(): Promise<{ userId: string; code: string }> {
+    const { buildTournamentsService } = await import("../../services/tournaments/src/app.js");
+    const { PgTournamentsRepository } = await import("../../services/tournaments/src/repo.js");
+    const { tournamentsEnvSchema } = await import("../../services/tournaments/src/env.js");
+    const bus = { publish: async () => undefined, subscribe: async () => async () => undefined, close: async () => undefined };
+
+    const app = await buildTournamentsService({
+      env: tournamentsEnvSchema.parse({
+        NODE_ENV: "test", PORT: "3014",
+        DATABASE_URL: `${BASE_DB}?options=-csearch_path%3Dtournaments`,
+        REDIS_URL: REDIS_URL!, SERVICE_TOKEN: SERVICE, LOG_LEVEL: "silent",
+        ENTRY_FEE_CAP: "100.00000000",
+        PRIZE_TO_STAKE_MINIMUM: 0.5,
+        WALLET_URL: walletUrl!,
+        RESPONSIBLE_GAMING_URL: rgUrl!,
+      }),
+      repo: new PgTournamentsRepository(poolFor("tournaments")),
+      bus: bus as never,
+    } as never);
+
+    const headers = { "content-type": "application/json", "x-service-token": SERVICE };
+    const players = [
+      "cccccccc-3333-4333-8333-cccccccc3333",
+      "dddddddd-4444-4444-8444-dddddddd4444",
+    ];
+    for (const [i, u] of players.entries()) {
+      await wallet!.handleUserRegistered({ userId: u });
+      const funded = await fetch(`${walletUrl!}/internal/wallet/credit`, {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-service-token": SERVICE },
+        body: JSON.stringify({
+          userId: u, amount: "100.00000000", type: "deposit", referenceType: "payment",
+          // literal uuids, not a template: reference_id is a uuid column and a
+          // malformed one fails deep inside the query rather than at validation
+          referenceId: ["55555555-5555-4555-8555-555555555555", "66666666-6666-4666-8666-666666666666"][i]!,
+          idempotencyKey: `cup-fund-${i}`,
+        }),
+      });
+      expect(funded.status, `funding ${u}`).toBe(200);
+    }
+
+    const created = await app.inject({
+      method: "POST", url: "/internal/tournaments", headers,
+      payload: {
+        code: "real-cup", name: "Real Cup", entryFee: "10.00000000",
+        maxEntries: 10, payoutLadder: ["0.6", "0.4"],
+        startsAt: new Date(Date.now() - 60_000).toISOString(),
+        endsAt: new Date(Date.now() + 3_600_000).toISOString(),
+      },
+    });
+    expect(created.statusCode).toBe(201);
+
+    // two entrants; each pays a real entry fee
+    for (const u of players) {
+      const entered = await app.inject({
+        method: "POST", url: "/v1/tournaments/real-cup/enter",
+        headers: { "x-user-id": u },
+        payload: {},
+      });
+      expect(entered.statusCode, `entry for ${u}`).toBe(200);
+    }
+    return { userId: players[0]!, code: "real-cup" };
+  }
+
+  it("pays the ladder out of the real fee money", async () => {
+    const t = await stageTournament();
+
+    // record some play so there is a ranking to pay
+    const { PgTournamentsRepository } = await import("../../services/tournaments/src/repo.js");
+    const repo = new PgTournamentsRepository(poolFor("tournaments"));
+    const tRow = (await repo.findByCode(t.code))!;
+    const standings = await repo.standingsFor(tRow.id, 10);
+    for (const [i, s] of standings.entries()) {
+      await repo.recordPlay({
+        tournamentId: tRow.id, userId: s.userId,
+        winnings: i === 0 ? "500.00000000" : "50.00000000", bestMultiplier: i === 0 ? "5" : "1.5",
+      });
+    }
+    // ask the repository who actually won, rather than assuming an ordering: the
+    // ranking is by winnings, so the winner is not necessarily the first entrant
+    const ranked = await repo.standingsFor(tRow.id, 10);
+    const winner = ranked[0]!.userId;
+    await poolFor("tournaments").query(`UPDATE tournaments SET status = 'finished' WHERE code = $1`, [t.code]);
+
+    const { buildTournamentsService } = await import("../../services/tournaments/src/app.js");
+    const { tournamentsEnvSchema } = await import("../../services/tournaments/src/env.js");
+    const bus = { publish: async () => undefined, subscribe: async () => async () => undefined, close: async () => undefined };
+    const settler = await buildTournamentsService({
+      env: tournamentsEnvSchema.parse({
+        NODE_ENV: "test", PORT: "3014",
+        DATABASE_URL: `${BASE_DB}?options=-csearch_path%3Dtournaments`,
+        REDIS_URL: REDIS_URL!, SERVICE_TOKEN: SERVICE, LOG_LEVEL: "silent",
+        ENTRY_FEE_CAP: "100.00000000", PRIZE_TO_STAKE_MINIMUM: 0.5,
+        WALLET_URL: walletUrl!, RESPONSIBLE_GAMING_URL: rgUrl!,
+      }),
+      repo: new PgTournamentsRepository(poolFor("tournaments")),
+      bus: bus as never,
+    } as never);
+
+    const res = await settler.inject({
+      method: "POST", url: "/internal/tournaments/real-cup/settle",
+      headers: { "x-service-token": SERVICE },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().data.settled).toBe(true);
+    expect(res.json().data.failures).toEqual([]);
+
+    // the money really moved: the winner's balance is the fee they paid, less
+    // the fee, plus their share of the 20 entry-fee pot
+    const bal = await fetch(`${walletUrl!}/internal/wallet/${winner}`, {
+      headers: { "x-service-token": SERVICE },
+    });
+    const data = (await bal.json()) as { data?: { wallet?: { balance?: string } } };
+    // they paid a 10 entry fee and received 0.6 of the 20 pot, so they are ahead
+    // of where they started; the loser kept only what they had after the fee
+    // 100 funded, less the 10 entry fee, plus 0.6 of the 20 pot
+    expect(Number(data.data?.wallet?.balance)).toBe(102);
+    void t;
+  });
+
+  it("records a tournament prize OUTSIDE the double-entry ledger", async () => {
+    /**
+     * A gap, named rather than hidden.
+     *
+     * The project invariant is that every financial movement creates balanced
+     * journal lines. That holds only for promotional bonuses. Deposits, bet
+     * debits, payouts, withdrawals, tournament entry fees and tournament prizes
+     * all go through the older `applyMovement` path and never touch the ledger,
+     * so a prize is paid correctly and leaves no journal entry behind.
+     *
+     * This asserts the current behaviour so that closing the gap is a deliberate,
+     * visible change to a failing test rather than a silent one. A player is paid
+     * the right amount today; the accounting behind it is the gap.
+     */
+    const { rows } = await poolFor("wallet").query(
+      `SELECT count(*)::int AS n FROM journal_entries WHERE reference_id LIKE 'prize-%'`,
+    );
+    expect(rows[0]?.n).toBe(0);
   });
 });

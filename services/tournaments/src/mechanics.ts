@@ -127,8 +127,15 @@ export function evaluateEntry(input: EntryInput): EntryOutcome {
   }
 
   // 4. affordability, so a player cannot enter into a negative balance
+  //
+  // allowZero, and that detail is the whole bug this fixes. A player with a
+  // balance of exactly "0" is the most common unaffordable case there is, and
+  // checkMoney rejects zero unless told otherwise -- so the parse failed, the
+  // `bal.ok` guard was false, and the entire affordability check was skipped for
+  // precisely the players it exists to stop. The wallet's own debit still refused
+  // them, so no money moved, but the service-level check was decorative.
   if (input.balance !== undefined) {
-    const bal = checkMoney(input.balance);
+    const bal = checkMoney(input.balance, { allowZero: true });
     if (bal.ok && fee.value!.gt(bal.value!)) {
       return {
         action: "reject",
