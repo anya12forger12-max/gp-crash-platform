@@ -62,10 +62,19 @@ export interface TournamentWallet {
 }
 
 export interface PlayerStateLookup {
-  isExcluded(userId: string): Promise<boolean>;
-  lossWindow(userId: string): Promise<{ netLoss: string; lossLimit: string }>;
+  /**
+   * Tri-state on purpose: "not excluded", "excluded" and "could not tell" are
+   * three different answers, and a boolean can only express two. A boolean forces
+   * the caller to read a dependency outage as "not excluded", which is the wrong
+   * way round for a route that takes a fee.
+   */
+  exclusionState(userId: string): Promise<ExclusionState>;
+  /** null means "could not tell", which the entry path treats as no allowance */
+  lossWindow(userId: string): Promise<{ netLoss: string; lossLimit: string } | null>;
   balance(userId: string): Promise<string>;
 }
+
+export type ExclusionState = "not-excluded" | "excluded" | "unknown";
 
 function publicSend<T>(req: FastifyRequest, data: T): { request_id: string; success: true; data: T } {
   return { request_id: String(req.id ?? ""), success: true as const, data };
@@ -117,30 +126,32 @@ function realPlayerState(env: TournamentsEnv): PlayerStateLookup {
   const base = env.RESPONSIBLE_GAMING_URL?.replace(/\/$/, "");
   const wallet = env.WALLET_URL?.replace(/\/$/, "");
   return {
-    async isExcluded(userId) {
-      if (!base) return false;
+    async exclusionState(userId) {
+      if (!base) return "unknown";
       try {
         const res = await fetch(`${base}/v1/responsible-gaming/exclusions/${encodeURIComponent(userId)}`, {
           headers: { "x-service-token": env.SERVICE_TOKEN },
         });
-        if (!res.ok) return false;
+        if (res.status === 404) return "not-excluded";
+        if (!res.ok) return "unknown";
         const body = (await res.json().catch(() => ({}))) as { data?: { excluded?: boolean } };
-        return body.data?.excluded === true;
+        return body.data?.excluded === true ? "excluded" : "not-excluded";
       } catch {
-        return false;
+        return "unknown";
       }
     },
     async lossWindow(userId) {
-      if (!base) return { netLoss: "0", lossLimit: "0" };
+      if (!base) return null;
       try {
         const res = await fetch(`${base}/v1/responsible-gaming/limits/${encodeURIComponent(userId)}`, {
           headers: { "x-service-token": env.SERVICE_TOKEN },
         });
-        if (!res.ok) return { netLoss: "0", lossLimit: "0" };
+        if (!res.ok) return null;
         const body = (await res.json().catch(() => ({}))) as { data?: { netLoss?: string; lossLimit?: string } };
-        return { netLoss: body.data?.netLoss ?? "0", lossLimit: body.data?.lossLimit ?? "0" };
+        if (!body.data) return null;
+        return { netLoss: body.data.netLoss ?? "0", lossLimit: body.data.lossLimit ?? "0" };
       } catch {
-        return { netLoss: "0", lossLimit: "0" };
+        return null;
       }
     },
     async balance(userId) {
@@ -246,11 +257,25 @@ export async function buildTournamentsService(
       }
     }
 
-    const [excluded, loss, balance] = await Promise.all([
-      playerState.isExcluded(userId),
+    const [exclusion, loss, balance] = await Promise.all([
+      playerState.exclusionState(userId),
       playerState.lossWindow(userId),
       playerState.balance(userId),
     ]);
+
+    // A paid entry debits a fee, so it depends on protection answers and an
+    // unanswered question is not permission. This matters far more here than in
+    // rewards: a tournament entry is a bet, whereas a badge costs nothing. The
+    // free-entry case is the same shape, so the rule is applied to any entry
+    // rather than only to the paid ones.
+    if (exclusion === "unknown") {
+      req.log.error({ userId, tournament: t.code }, "refusing entry: exclusion state unknown");
+      return deny(reply, 503, ERROR_CODES.SERVICE_UNAVAILABLE, "responsible gaming state unavailable");
+    }
+    if (loss === null) {
+      req.log.error({ userId, tournament: t.code }, "refusing entry: loss window unknown");
+      return deny(reply, 503, ERROR_CODES.SERVICE_UNAVAILABLE, "responsible gaming state unavailable");
+    }
 
     // The capacity figure is advisory here: tryReserveEntry re-checks capacity
     // under a row lock, which is the check that actually has to be right. This
@@ -261,7 +286,7 @@ export async function buildTournamentsService(
       currentEntries: (await opts.repo.standingsFor(t.id, limit)).length,
       fee,
       env: { entryFeeCap: env.ENTRY_FEE_CAP, maxEntries: env.MAX_ENTRIES },
-      excluded,
+      excluded: exclusion === "excluded",
       lossLimit: loss.lossLimit,
       netLossInWindow: loss.netLoss,
       balance,

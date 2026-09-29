@@ -610,3 +610,35 @@ dockerfile checks green.
 Gate: 664 TS tests, 28 landing, 98 detection, 10 integration, 57 OpenAPI
 contracts; lint 0, typecheck 0, build clean, 14 services, migrations and
 dockerfile checks green.
+- **Every gateway prefix is now tested, and one of them was dead.**
+  (`services/api-gateway/test/routing.test.ts`)
+
+  The rewards, tournaments and responsible-gaming routes were added to
+  `ROUTE_MAP` with no test that they proxy anywhere. `ROUTE_MAP[prefix]`
+  *existing* proves nothing: the value can name an env key that is unset, or a
+  key that never matches a path. The new suite asserts the whole chain per prefix
+  — the right upstream, the path preserved, and the identity headers a
+  player-scoped service needs.
+
+  It immediately caught that the responsible-gaming entry was keyed `responsible`
+  while the route is `/v1/responsible-gaming/...`, so it never matched and the
+  surface was dead on arrival. The classifier's allow-list uses the same prefix,
+  which is exactly what made the mismatch easy to miss.
+
+- **Protection lookups no longer fail open.** The rewards and tournaments services
+  asked "is this player excluded?" and got a boolean, so an unreachable
+  responsible-gaming service was indistinguishable from "not excluded" and a
+  missing loss window from "no limit". Both readings **grant money**: a badge, or
+  worse, a paid tournament entry that debits a fee.
+
+  The lookup is tri-state now — `not-excluded` / `excluded` / `unknown` — and an
+  unanswered question is not permission. A monetary claim, and any tournament
+  entry, is refused with 503 when the state is unknown. The rule is scoped to
+  money and to entries on purpose: a badge costs the platform nothing, and
+  refusing it because a dependency was down would be a worse product for no safety
+  gain. An unknown loss window is read as "limit already spent" rather than "no
+  limit".
+
+Gate: 685 TS tests, 28 landing, 98 detection, 10 integration, 57 OpenAPI
+contracts; lint 0, typecheck 0, build clean, 14 services, migrations and
+dockerfile checks green.

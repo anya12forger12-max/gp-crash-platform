@@ -2,7 +2,12 @@ import { describe, it, expect, beforeEach } from "vitest";
 import { randomUUID } from "node:crypto";
 import type { EventBus } from "@gp/event-bus";
 
-import { buildTournamentsService, type PlayerStateLookup, type TournamentWallet } from "../src/app.js";
+import {
+  buildTournamentsService,
+  type ExclusionState,
+  type PlayerStateLookup,
+  type TournamentWallet,
+} from "../src/app.js";
 import { tournamentsEnvSchema } from "../src/env.js";
 import type { Standing, Tournament, TournamentStatus } from "../src/mechanics.js";
 import type { EntryRow, TournamentRow, TournamentsRepository } from "../src/repo.js";
@@ -116,6 +121,7 @@ interface Harness {
   debits: Array<{ userId: string; amount: string; idempotencyKey: string }>;
   credits: Array<{ userId: string; amount: string; idempotencyKey: string }>;
   setExcluded(v: boolean): void;
+  setUnknown(v: boolean): void;
   setBalance(v: string): void;
 }
 
@@ -127,6 +133,7 @@ async function harness(
   const debits: Harness["debits"] = [];
   const credits: Harness["credits"] = [];
   let excluded = false;
+  let unreachable = false;
   let balance = "1000.00000000";
 
   const bus = {
@@ -160,8 +167,10 @@ async function harness(
       },
     },
     playerState: {
-      async isExcluded() {
-        return deps.playerState?.isExcluded ? deps.playerState.isExcluded(U1) : excluded;
+      async exclusionState() {
+        if (deps.playerState?.exclusionState) return deps.playerState.exclusionState(U1);
+        if (unreachable) return "unknown" as const;
+        return (excluded ? "excluded" : "not-excluded") as ExclusionState;
       },
       async lossWindow() {
         return deps.playerState?.lossWindow
@@ -177,6 +186,7 @@ async function harness(
   return {
     app, repo, debits, credits,
     setExcluded: (v) => { excluded = v; },
+    setUnknown: (v) => { unreachable = v; },
     setBalance: (v) => { balance = v; },
   };
 }
@@ -449,5 +459,66 @@ describe("tournaments service", () => {
       const res = await h.app.inject({ method, url, headers: asUser() });
       expect(res.statusCode, url).toBe(404);
     }
+  });
+});
+
+describe("entry fails closed when the protection answers are unknown", () => {
+  const withTournament = async (): Promise<Harness> => {
+    const h = await harness();
+    h.repo.tournaments.push(makeTournament());
+    return h;
+  };
+
+  /**
+   * The lookup previously returned a boolean, so an unreachable
+   * responsible-gaming service read as "not excluded" and a missing loss window
+   * read as "no limit". Both readings admit a player into a paid tournament and
+   * take their fee. The lookup is tri-state now, and an entry -- which is a bet --
+   * refuses on "unknown".
+   */
+  it("refuses entry when the exclusion state cannot be determined", async () => {
+    const h = await withTournament();
+    h.setUnknown(true);
+    const res = await h.app.inject({
+      method: "POST", url: "/v1/tournaments/winter-cup/enter", headers: asUser(), payload: {},
+    });
+    expect(res.statusCode).toBe(503);
+    // no seat reserved and no fee taken
+    expect(h.repo.entries).toHaveLength(0);
+    expect(h.debits).toHaveLength(0);
+  });
+
+  it("refuses entry when the loss window cannot be determined", async () => {
+    const h = await withTournament();
+    const broken = await buildTournamentsService({
+      env: tournamentsEnvSchema.parse({
+        NODE_ENV: "test", PORT: "3014",
+        DATABASE_URL: "postgres://u:p@localhost:5432/db",
+        REDIS_URL: "redis://localhost:6379", SERVICE_TOKEN: SERVICE, LOG_LEVEL: "silent",
+        WALLET_URL: "http://wallet:3000",
+      }),
+      repo: h.repo,
+      bus: { publish: async () => undefined, subscribe: async () => async () => undefined, close: async () => undefined } as never,
+      wallet: { async debit(i) { h.debits.push(i); return { ok: true }; }, async credit() { return { ok: true }; } },
+      playerState: {
+        async exclusionState() { return "not-excluded" as const; },
+        async lossWindow() { return null; },
+        async balance() { return "1000.00000000"; },
+      },
+    });
+    const res = await broken.inject({
+      method: "POST", url: "/v1/tournaments/winter-cup/enter", headers: asUser(), payload: {},
+    });
+    expect(res.statusCode).toBe(503);
+    expect(h.debits).toHaveLength(0);
+  });
+
+  it("still lets a known-clean player in, so the check is not simply always-on", async () => {
+    const h = await withTournament();
+    const res = await h.app.inject({
+      method: "POST", url: "/v1/tournaments/winter-cup/enter", headers: asUser(), payload: {},
+    });
+    expect(res.statusCode).toBe(200);
+    expect(h.debits).toHaveLength(1);
   });
 });

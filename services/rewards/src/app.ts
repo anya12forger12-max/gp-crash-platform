@@ -46,11 +46,18 @@ export interface BonusWallet {
 }
 
 export interface PlayerStateLookup {
-  /** true when the player has permanently self-excluded */
-  isExcluded(userId: string): Promise<boolean>;
+  /**
+   * tri-state on purpose: "not excluded", "excluded", and "could not tell" are
+   * three different answers and the previous boolean could only express two of
+   * them. A boolean forces the caller to treat an outage as "not excluded",
+   * which is exactly the failure mode that matters here.
+   */
+  exclusionState(userId: string): Promise<ExclusionState>;
   /** net loss in the current window, and the effective loss limit */
-  lossWindow(userId: string): Promise<{ netLoss: string; lossLimit: string }>;
+  lossWindow(userId: string): Promise<{ netLoss: string; lossLimit: string } | null>;
 }
+
+export type ExclusionState = "not-excluded" | "excluded" | "unknown";
 
 const REQUIRED_SCOPE = 16;
 
@@ -104,35 +111,41 @@ function realWallet(env: RewardsEnv): BonusWallet {
  * fail-closed like the game's own deposit path.
  */
 function realPlayerState(env: RewardsEnv): PlayerStateLookup {
+  const base = env.RESPONSIBLE_GAMING_URL?.replace(/\/$/, "");
   return {
-    async isExcluded(userId) {
-      if (!env.RESPONSIBLE_GAMING_URL) return false;
+    // A configured-but-unreachable RG service is "unknown", never
+    // "not-excluded". The caller decides what unknown means, and that decision
+    // depends on whether the claim would move money.
+    async exclusionState(userId) {
+      if (!base) return "unknown";
       try {
-        const res = await fetch(
-          `${env.RESPONSIBLE_GAMING_URL.replace(/\/$/, "")}/v1/responsible-gaming/exclusions/${encodeURIComponent(userId)}`,
-          { headers: { "x-service-token": env.SERVICE_TOKEN } },
-        );
-        if (!res.ok) return false;
+        const res = await fetch(`${base}/v1/responsible-gaming/exclusions/${encodeURIComponent(userId)}`, {
+          headers: { "x-service-token": env.SERVICE_TOKEN },
+        });
+        if (res.status === 404) return "not-excluded";
+        if (!res.ok) return "unknown";
         const body = (await res.json().catch(() => ({}))) as { data?: { excluded?: boolean } };
-        return body.data?.excluded === true;
+        return body.data?.excluded === true ? "excluded" : "not-excluded";
       } catch {
-        return false;
+        return "unknown";
       }
     },
+    // null means "could not tell", which the claim path treats as no allowance
+    // rather than as an unlimited one
     async lossWindow(userId) {
-      if (!env.RESPONSIBLE_GAMING_URL) return { netLoss: "0", lossLimit: "0" };
+      if (!base) return null;
       try {
-        const res = await fetch(
-          `${env.RESPONSIBLE_GAMING_URL.replace(/\/$/, "")}/v1/responsible-gaming/limits/${encodeURIComponent(userId)}`,
-          { headers: { "x-service-token": env.SERVICE_TOKEN } },
-        );
-        if (!res.ok) return { netLoss: "0", lossLimit: "0" };
+        const res = await fetch(`${base}/v1/responsible-gaming/limits/${encodeURIComponent(userId)}`, {
+          headers: { "x-service-token": env.SERVICE_TOKEN },
+        });
+        if (!res.ok) return null;
         const body = (await res.json().catch(() => ({}))) as {
           data?: { netLoss?: string; lossLimit?: string };
         };
-        return { netLoss: body.data?.netLoss ?? "0", lossLimit: body.data?.lossLimit ?? "0" };
+        if (!body.data) return null;
+        return { netLoss: body.data.netLoss ?? "0", lossLimit: body.data.lossLimit ?? "0" };
       } catch {
-        return { netLoss: "0", lossLimit: "0" };
+        return null;
       }
     },
   };
@@ -250,18 +263,36 @@ export async function buildRewardsService(opts: BuildRewardsServiceOptions): Pro
     // A claim needs the exclusion answer and, for money, the loss window. Both
     // are fetched before the policy is consulted so the order of the gates in
     // `evaluate` is preserved rather than short-circuited here.
-    const [excluded, loss] = await Promise.all([
-      playerState.isExcluded(userId),
+    const [exclusion, loss] = await Promise.all([
+      playerState.exclusionState(userId),
       playerState.lossWindow(userId),
     ]);
+
+    // A monetary claim depends on a protection check, so an answer we could not
+    // obtain must not be read as permission. When monetary rewards are switched
+    // on -- and only then -- an unknown exclusion state or an unknown loss window
+    // refuses the claim. Non-monetary rewards are unaffected: they cost the
+    // platform nothing, and refusing a badge because a dependency was down would
+    // be a worse product for no safety gain.
+    const moneyAtStake = reward.kind === "monetary" && env.MONETARY_REWARDS_ENABLED;
+    if (moneyAtStake && exclusion === "unknown") {
+      req.log.error({ userId, reward: reward.code }, "refusing monetary claim: exclusion state unknown");
+      return deny(reply, 503, ERROR_CODES.SERVICE_UNAVAILABLE, "responsible gaming state unavailable");
+    }
+    if (moneyAtStake && loss === null) {
+      req.log.error({ userId, reward: reward.code }, "refusing monetary claim: loss window unknown");
+      return deny(reply, 503, ERROR_CODES.SERVICE_UNAVAILABLE, "responsible gaming state unavailable");
+    }
 
     const outcome = evaluate({
       reward,
       progress: await opts.repo.getProgress(userId),
       alreadyClaimed,
-      excluded,
-      netLossInWindow: loss.netLoss,
-      lossLimit: loss.lossLimit,
+      excluded: exclusion === "excluded",
+      netLossInWindow: loss?.netLoss ?? "0",
+      // an unknown window is never "no limit": 0 means the limit is spent, and
+      // that is the reading that refuses the claim
+      lossLimit: loss?.lossLimit ?? "0",
       env: policy,
     });
 

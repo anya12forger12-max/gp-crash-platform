@@ -89,9 +89,11 @@ const ROUTE_MAP: Record<string, keyof Pick<
   // reached them. Both are player-scoped, so they receive the identity header.
   rewards: "REWARDS_URL",
   tournaments: "TOURNAMENTS_URL",
-  // exclusion, limits and age status are read by the client as well as enforced
-  // server-side; this is the read surface
-  responsible: "RESPONSIBLE_GAMING_URL",
+  // The key is the *path prefix*, and this was mapped as "responsible" while the
+  // route is /v1/responsible-gaming/... -- so the entry never matched anything and
+  // the surface was dead on arrival. The classifier's allow-list uses the same
+  // prefix, which is the thing that made the mismatch easy to miss.
+  "responsible-gaming": "RESPONSIBLE_GAMING_URL",
 };
 
 function mintRequestId(): string {

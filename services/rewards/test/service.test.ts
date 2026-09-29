@@ -2,7 +2,12 @@ import { describe, it, expect, beforeEach, vi } from "vitest";
 import type { Pool } from "pg";
 import type { EventBus } from "@gp/event-bus";
 
-import { buildRewardsService, type BonusWallet, type PlayerStateLookup } from "../src/app.js";
+import {
+  buildRewardsService,
+  type BonusWallet,
+  type ExclusionState,
+  type PlayerStateLookup,
+} from "../src/app.js";
 import { rewardsEnvSchema } from "../src/env.js";
 import type {
   BetMetricsEvent,
@@ -119,6 +124,7 @@ interface Harness {
   walletCalls: Array<{ userId: string; amount: string; rewardId: string; reason: string }>;
   published: Array<{ type: string; payload: Record<string, unknown> }>;
   setExcluded(v: boolean): void;
+  setUnknown(v: boolean): void;
   setLoss(net: string, limit: string): void;
 }
 
@@ -130,10 +136,12 @@ async function harness(
   const walletCalls: Harness["walletCalls"] = [];
   const published: Harness["published"] = [];
   let excluded = false;
+  // simulates the responsible-gaming service being unreachable
+  let unreachable = false;
   // A player who has set no loss limit gets "0", which the policy reads as the
   // limit already being reached -- fail-closed, and deliberate. The default here
   // is therefore a player who HAS set a limit, which is what most tests want.
-  let loss = { netLoss: "0", lossLimit: "1000.00000000" };
+  let loss: { netLoss: string; lossLimit: string } | null = { netLoss: "0", lossLimit: "1000.00000000" };
 
   const bus = { publish: async () => undefined, subscribe: async () => async () => undefined, close: async () => undefined } as unknown as EventBus;
 
@@ -159,8 +167,10 @@ async function harness(
       },
     },
     playerState: {
-      async isExcluded() {
-        return deps.playerState?.isExcluded ? deps.playerState.isExcluded(USER) : excluded;
+      async exclusionState() {
+        if (deps.playerState?.exclusionState) return deps.playerState.exclusionState(USER);
+        if (unreachable) return "unknown" as const;
+        return (excluded ? "excluded" : "not-excluded") as ExclusionState;
       },
       async lossWindow() {
         return deps.playerState?.lossWindow ? deps.playerState.lossWindow(USER) : loss;
@@ -174,8 +184,19 @@ async function harness(
     walletCalls,
     published,
     setExcluded: (v) => { excluded = v; },
+    setUnknown: (v) => { unreachable = v; },
     setLoss: (netLoss, lossLimit) => { loss = { netLoss, lossLimit }; },
   };
+}
+
+/** a player who has actually reached a milestone, so the money gates are what is under test */
+function reached(h: Harness, bets = 10) {
+  h.repo.progress.set(USER, {
+    userId: USER,
+    values: { bets_placed: String(bets), total_wagered: "100.00000000" },
+    bestMultiplier: "0",
+    bestStreak: 0,
+  });
 }
 
 const asUser = (userId = USER) => ({ "x-user-id": userId }) as Record<string, string>;
@@ -186,16 +207,6 @@ describe("rewards service", () => {
   beforeEach(async () => {
     h = await harness();
   });
-
-  /** a player who has actually reached a milestone, so money gates are what is under test */
-  function reached(h: Harness, bets = 10) {
-    h.repo.progress.set(USER, {
-      userId: USER,
-      values: { bets_placed: String(bets), total_wagered: "100.00000000" },
-      bestMultiplier: "0",
-      bestStreak: 0,
-    });
-  }
 
 
   it("answers its health check", async () => {
@@ -483,5 +494,86 @@ describe("rewards service", () => {
     expect(applied[0]?.userId).toBe(USER);
     expect(applied[0]?.amount).toBe("10.00000000");
     void app;
+  });
+});
+
+describe("a claim that depends on a protection check fails closed", () => {
+  /**
+   * The original lookup returned a boolean, so an unreachable responsible-gaming
+   * service was indistinguishable from "not excluded" and a missing loss window
+   * was indistinguishable from "no limit". Both readings grant money. The lookup
+   * is now tri-state, and a monetary claim -- the only claim that can pay anyone
+   * -- refuses when the answer is "unknown".
+   */
+  it("refuses a monetary claim when the exclusion state cannot be determined", async () => {
+    const h = await harness({ MONETARY_REWARDS_ENABLED: true, WALLET_URL: "http://wallet:3000" });
+    reached(h);
+    h.setUnknown(true);
+    h.repo.rewards = [reward({ code: "cash", kind: "monetary", amount: "10" })];
+
+    const res = await h.app.inject({
+      method: "POST", url: "/v1/rewards/claim", headers: asUser(), payload: { rewardCode: "cash" },
+    });
+    expect(res.statusCode).toBe(503);
+    expect(h.walletCalls).toHaveLength(0);
+    expect(h.repo.claims).toHaveLength(0);
+  });
+
+  it("refuses a monetary claim when the loss window cannot be determined", async () => {
+    const h = await harness({ MONETARY_REWARDS_ENABLED: true, WALLET_URL: "http://wallet:3000" });
+    reached(h);
+    h.repo.rewards = [reward({ code: "cash", kind: "monetary", amount: "10" })];
+    // the service is reachable for exclusion but its limits endpoint is not
+    const broken = await buildRewardsService({
+      env: rewardsEnvSchema.parse({
+        NODE_ENV: "test", PORT: "3013",
+        DATABASE_URL: "postgres://u:p@localhost:5432/db",
+        REDIS_URL: "redis://localhost:6379", SERVICE_TOKEN: SERVICE, LOG_LEVEL: "silent",
+        MONETARY_REWARDS_ENABLED: true, WALLET_URL: "http://wallet:3000",
+      }),
+      repo: h.repo,
+      bus: { publish: async () => undefined, subscribe: async () => async () => undefined, close: async () => undefined } as never,
+      wallet: { async creditBonus(i) { h.walletCalls.push(i); return { ok: true }; } },
+      playerState: {
+        async exclusionState() { return "not-excluded" as const; },
+        async lossWindow() { return null; },
+      },
+    });
+
+    const res = await broken.inject({
+      method: "POST", url: "/v1/rewards/claim", headers: asUser(), payload: { rewardCode: "cash" },
+    });
+    expect(res.statusCode).toBe(503);
+    expect(h.walletCalls).toHaveLength(0);
+  });
+
+  it("still pays a non-monetary reward when the protection state is unknown", async () => {
+    // the trade-off stated explicitly: a badge costs nothing, and refusing it
+    // because a dependency was down would be a worse product for no safety gain
+    const h = await harness();
+    reached(h);
+    h.setUnknown(true);
+    h.repo.rewards = [reward({ code: "badge" })];
+
+    const res = await h.app.inject({
+      method: "POST", url: "/v1/rewards/claim", headers: asUser(), payload: { rewardCode: "badge" },
+    });
+    expect(res.statusCode).toBe(200);
+  });
+
+  it("does not apply the fail-closed rule while monetary rewards are switched off", async () => {
+    // the rule is scoped to money on purpose, so enabling it is the moment the
+    // strictness switches with it
+    const h = await harness({ MONETARY_REWARDS_ENABLED: false });
+    reached(h);
+    h.setUnknown(true);
+    h.repo.rewards = [reward({ code: "cash", kind: "monetary", amount: "10" })];
+
+    const res = await h.app.inject({
+      method: "POST", url: "/v1/rewards/claim", headers: asUser(), payload: { rewardCode: "cash" },
+    });
+    // refused anyway, but by the "not enabled" gate rather than by availability
+    expect(res.statusCode).toBe(422);
+    expect(res.json().error?.code).toBe("MONETARY_REWARDS_DISABLED");
   });
 });
