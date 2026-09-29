@@ -78,7 +78,7 @@ export IT_REDIS_URL="redis://localhost:${REDIS_PORT}"
 # The real migrations, not a hand-built schema: this also means a migration that
 # no longer matches the queries the code sends would fail here.
 echo "applying migrations ..."
-for svc in wallet game responsible-gaming rewards tournaments; do
+for svc in wallet game responsible-gaming rewards tournaments history; do
   if ! (cd "$ROOT/services/$svc" && timeout 180 npm run --silent migrate >/dev/null 2>&1); then
     red "  $svc migration FAILED"
     (cd "$ROOT/services/$svc" && timeout 180 npm run --silent migrate 2>&1 | tail -5 | sed 's/^/      /')

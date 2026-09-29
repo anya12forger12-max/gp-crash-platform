@@ -173,7 +173,9 @@ export class PgHistoryRepository implements HistoryRepository {
       winnings: "sum(payout) FILTER (WHERE status = 'cashed_out') DESC NULLS LAST",
       wagered: 'sum(amount) DESC NULLS LAST',
       best_multiplier: "max(multiplier) FILTER (WHERE status = 'cashed_out') DESC NULLS LAST",
-      streak: "best_streak DESC NULLS LAST, sum(payout) FILTER (WHERE status = 'cashed_out') DESC NULLS LAST",
+      // the alias is quoted because the output column is camelCase; ORDER BY
+      // resolves the alias as written, so it has to match exactly
+      streak: '"bestStreak" DESC NULLS LAST, sum(payout) FILTER (WHERE status = \'cashed_out\') DESC NULLS LAST',
     };
     // a streak is the longest run of consecutive cashed-out bets, so a loss
     // resets it. computed once in a CTE and then aggregated per user.
@@ -192,18 +194,30 @@ export class PgHistoryRepository implements HistoryRepository {
          WHERE status IN ('cashed_out', 'lost') AND settled_at >= $1 AND settled_at < $2
        ),
        streaks AS (
-         SELECT user_id, username, amount, payout, multiplier,
+         -- status is carried through, not just consumed here: the next stage
+         -- needs it to tell a loss from a win. Omitting it from this projection
+         -- made every categorised leaderboard query fail, because the following
+         -- stage referenced a column the CTE did not carry. No unit test could
+         -- see it -- the in-memory fake does not execute SQL at all.
+         SELECT user_id, username, amount, payout, multiplier, status,
                 sum(CASE WHEN rn = 1 OR status = 'lost' OR payout::numeric <= 0 THEN 1 ELSE 0 END)
                   OVER (PARTITION BY user_id ORDER BY rn) AS streak_group
          FROM ordered
        ),
        marked AS (
-         SELECT user_id, username, amount, payout, multiplier, streak_group,
-                -- position within the current winning run only; a loss opens a new
-                -- group and contributes a row of its own, which then must not count
-                CASE WHEN payout::numeric > 0 AND status <> 'lost'
-                     THEN row_number() OVER (PARTITION BY user_id, streak_group ORDER BY streak_group)
-                END AS pos_in_streak
+         -- status is carried through this stage too, because the final SELECT
+         -- filters on it to count only money actually paid out
+         SELECT user_id, username, amount, payout, multiplier, status, streak_group,
+                -- Position within the current winning run.
+                --
+                -- A conditional count, not row_number inside a CASE. The window
+                -- function is evaluated over every row in the partition *before*
+                -- the CASE can discard any of them, so a loss still consumed a
+                -- position and the win after it was numbered 2 -- reporting a
+                -- streak of 2 for a single win that followed a loss. FILTER is
+                -- applied inside the aggregate, so only the wins are counted.
+                count(*) FILTER (WHERE payout::numeric > 0 AND status <> 'lost')
+                  OVER (PARTITION BY user_id, streak_group ORDER BY streak_group) AS pos_in_streak
          FROM streaks
        )
        SELECT user_id AS "userId",
@@ -214,7 +228,13 @@ export class PgHistoryRepository implements HistoryRepository {
               max(multiplier) FILTER (WHERE status = 'cashed_out')::text AS "bestMultiplier",
               sum(amount)::text AS "totalWagered",
               count(*)::int AS bets,
-              coalesce(max(pos_in_streak), 0)::int AS best_streak
+              -- Aliased in camelCase to match the declared return type and
+              -- maskOrdered, which drops the field entirely when it is undefined.
+              -- The previous snake_case alias meant the streak ranked correctly
+              -- in SQL and then never reached the client at all: pg keys each row
+              -- by the alias exactly as written, and the in-memory fake returns
+              -- the camelCase key directly, so no unit test could see it.
+              coalesce(max(pos_in_streak), 0)::int AS "bestStreak"
       FROM marked
        GROUP BY user_id
        ORDER BY ${orders[category]}

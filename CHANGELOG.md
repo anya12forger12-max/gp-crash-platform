@@ -784,3 +784,43 @@ dockerfile checks green.
 Gate: 689 TS tests, 28 landing, 98 detection, 41 integration, 57 OpenAPI
 contracts; lint 0, typecheck 0, build clean, 14 services, migrations and
 dockerfile checks green.
+- **The history service's SQL is now executed by Postgres** (`tests/integration/history-sql.test.ts`),
+  which found three live defects in the leaderboard.
+
+  The categorised leaderboard is the most intricate query in the platform: a
+  categorised `ORDER BY` built from aggregate expressions, a three-stage CTE, a
+  `FILTER` clause on an aggregate, and a window function over a running total to
+  group streak runs. It had been tested exclusively against an in-memory fake I
+  wrote alongside it — and I had written both, so they could agree with each other
+  while both were wrong. That is exactly what happened the first time.
+
+  * **Every categorised leaderboard query failed outright.** The `streaks` CTE did
+    not project `status`, but the stage after it referenced it, so Postgres raised
+    *column "status" does not exist* for all four categories. The endpoint would
+    have 500'd in production; no unit test could see it, because the fake does not
+    execute SQL.
+  * **The streak was never published at all.** The column was aliased
+    `best_streak` while the declared return type and `maskOrdered` both expect
+    `bestStreak` — and `maskOrdered` drops a field it cannot find. So the board
+    ranked correctly in SQL and then returned no streak to any client. The fake
+    returned the camelCase key directly, which is precisely why the mismatch was
+    invisible.
+  * **A loss did not reset the streak.** `row_number()` inside a `CASE` is
+    evaluated over every row in the partition *before* the `CASE` can discard any,
+    so the loss consumed a position and the win after it was numbered 2 — a streak
+    of 2 for a single win that followed a loss. A conditional `count(*) FILTER`
+    applies the filter inside the aggregate, so only the wins are counted.
+
+  **Proven non-vacuous**: reverting the conditional count to the `row_number()`
+  form fails the test that distinguishes them.
+
+  The suite also pins behaviour the fake could not: every category executes, an
+  empty window returns no rows rather than a bad one, a heavy better ranks below
+  an actual winner, cancelled and unsettled bets neither extend nor break a run,
+  analytics agree with the board, a replayed bet is a no-op, two players may bet
+  on one round, and a category outside the closed set is a 400 rather than a
+  fragment interpolated into the `ORDER BY`.
+
+Gate: 689 TS tests, 28 landing, 98 detection, 53 integration, 57 OpenAPI
+contracts; lint 0, typecheck 0, build clean, 14 services, migrations and
+dockerfile checks green.
