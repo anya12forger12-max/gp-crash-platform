@@ -80,6 +80,24 @@ export class FakePaymentRepository implements PaymentRepository {
     if (row) row.reviewedBy = adminId;
   }
 
+  async allocateAddress(
+    input: { userId: string; coin: string; network: string },
+    derive: (index: number) => string,
+  ): Promise<{ index: number; address: string }> {
+    const index = await this.countAddressForUser(input.userId, input.coin, input.network);
+    const address = derive(index);
+    if (this.addresses.some((a) => a.address === address)) {
+      // the database has a unique constraint here; a fake that did not would be
+      // more forgiving than production and could not catch this class of bug
+      throw new Error("duplicate deposit address");
+    }
+    this.addresses.push({
+      userId: input.userId, coin: input.coin, network: input.network,
+      address, derivationIndex: index,
+    });
+    return { index, address };
+  }
+
   async countAddressForUser(userId: string, coin: string, network: string): Promise<number> {
     return this.addresses.filter((a) => a.userId === userId && a.coin === coin && a.network === network).length;
   }

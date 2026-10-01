@@ -872,3 +872,52 @@ dockerfile checks green.
 Gate: 689 TS tests, 28 landing, 98 detection, 67 integration, 57 OpenAPI
 contracts; lint 0, typecheck 0, build clean, 14 services, migrations and
 dockerfile checks green.
+- **The payment repository's SQL is now executed by Postgres** (`tests/integration/payment-repo.test.ts`),
+  which found a live availability defect in crypto deposits.
+
+  This was the last repository never run by a database, and it handles the money
+  with the least room for interpretation: a crypto deposit works by giving the
+  player a fresh address and crediting whatever arrives to it, so the *uniqueness*
+  of that address is the whole mechanism.
+
+  * **A double-clicked Deposit button could 500.** The index was obtained by
+    counting the addresses the player already had, then used to derive an address
+    and store it — a check-then-insert with no lock. Concurrent deposits read the
+    same count, derived the same index, and because the derivation is
+    deterministic in (seed, userId, coin, network, index) they produced the *same
+    address*. `crypto_addresses.address` is unique, so the second insert died with
+    a unique violation that nothing handled.
+
+    Worth stating precisely: the constraint **protected the integrity** — two
+    payments could never quietly share one address — but nothing protected the
+    availability, so a player who double-clicked got one success and one 500. A
+    fake could never show this: it is a Map, and it is not subject to a unique
+    constraint.
+
+    Now `allocateAddress` reserves the index, derives the address and stores it
+    under a per-(player, coin, network) transaction-scoped advisory lock, so
+    issuance for one key is serialised while different players, coins and networks
+    stay fully concurrent. The unique constraint remains as the backstop.
+
+    The derivation is passed in as a callback rather than called before the
+    reservation, because the address depends on the index — deriving outside the
+    lock would reopen the same window. That keeps the repository from needing to
+    know how an address is derived, which belongs to the payment domain.
+
+    The index is now `MAX(derivation_index) + 1` rather than `COUNT(*)`: a row
+    deleted from the middle would make `COUNT` hand back an index still in use and
+    derive an address that already existed.
+
+  **Proven non-vacuous**: removing only the advisory lock reproduces the exact
+  production failure — `duplicate key value violates unique constraint
+  "crypto_addresses_address_key"`.
+
+  The suite also pins what a fake cannot: amounts held as `numeric(20,8)` with no
+  float drift (`0.1 + 0.2 + 0.3` is `0.60000000`, not `0.60000001`), a replayed
+  provider webhook is refused so a retry cannot credit a wallet twice, a
+  withdrawal records who approved it, deposits are found by transaction hash, and
+  one player's list contains only their own payments.
+
+Gate: 685 TS tests, 28 landing, 98 detection, 79 integration, 57 OpenAPI
+contracts; lint 0, typecheck 0, build clean, 14 services, migrations and
+dockerfile checks green.

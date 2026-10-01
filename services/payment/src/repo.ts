@@ -50,6 +50,32 @@ export interface PaymentRepository {
   listByStatus(status: PaymentStatus, limit: number): Promise<PaymentRow[]>;
   setStatus(id: string, status: PaymentStatus, extra?: { txHash?: string; confirmations?: number; providerRef?: string }): Promise<PaymentRow | null>;
   setReviewedBy(id: string, adminId: string): Promise<void>;
+  /**
+   * Reserve the next derivation index and store the address, in one locked step.
+   *
+   * The previous shape was `countAddressForUser` followed by `addAddress`, and
+   * that is a race: concurrent deposits all read the same count and therefore
+   * derived the same index. The derivation is deterministic, so the same index
+   * yields the *same address*, and because `crypto_addresses.address` is unique
+   * the second insert died with a unique violation that nothing handled. The
+   * integrity was protected by the constraint; the availability was not -- a
+   * player who double-clicked Deposit got one success and one 500.
+   *
+   * The derivation is passed in rather than called before the reservation,
+   * because the address depends on the index: deriving outside the lock would
+   * leave a window in which a concurrent caller could take the same index. It
+   * stays a callback so this module never has to know how an address is derived.
+   *
+   * A per-(player, coin, network) transaction-scoped advisory lock serialises
+   * issuance for that key while leaving different players, coins and networks
+   * fully concurrent. The unique constraint remains as the backstop, so anything
+   * that bypassed the lock would still fail loudly rather than hand two payments
+   * one address.
+   */
+  allocateAddress(
+    input: { userId: string; coin: string; network: string },
+    derive: (index: number) => string,
+  ): Promise<{ index: number; address: string }>;
   countAddressForUser(userId: string, coin: string, network: string): Promise<number>;
   addAddress(input: { userId: string; coin: string; network: string; address: string; derivationIndex: number }): Promise<void>;
   /** Returns false when the event id was already seen (provider retry). */
@@ -153,6 +179,43 @@ export class PgPaymentRepository implements PaymentRepository {
        VALUES ($1, $2, $3, $4, $5)`,
       [input.userId, input.coin, input.network, input.address, input.derivationIndex],
     );
+  }
+
+  async allocateAddress(
+    input: { userId: string; coin: string; network: string },
+    derive: (index: number) => string,
+  ): Promise<{ index: number; address: string }> {
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      // hashtext of the key gives a stable lock id scoped to this database, and
+      // xact scope means it releases even if the caller dies mid-transaction
+      await client.query("SELECT pg_advisory_xact_lock(hashtext($1))", [
+        `${input.userId}|${input.coin}|${input.network}`,
+      ]);
+      const counted = await client.query<{ n: string }>(
+        `SELECT COALESCE(MAX(derivation_index), -1) + 1 AS n
+           FROM crypto_addresses WHERE user_id = $1 AND coin = $2 AND network = $3`,
+        [input.userId, input.coin, input.network],
+      );
+      // MAX + 1 rather than COUNT: a row deleted from the middle would make
+      // COUNT hand back an index still in use, deriving an address that already
+      // exists
+      const index = Number(counted.rows[0]?.n ?? 0);
+      const address = derive(index);
+      await client.query(
+        `INSERT INTO crypto_addresses (user_id, coin, network, address, derivation_index)
+         VALUES ($1, $2, $3, $4, $5)`,
+        [input.userId, input.coin, input.network, address, index],
+      );
+      await client.query("COMMIT");
+      return { index, address };
+    } catch (err) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      throw err;
+    } finally {
+      client.release();
+    }
   }
 
   async recordWebhook(input: RecordWebhookInput): Promise<boolean> {

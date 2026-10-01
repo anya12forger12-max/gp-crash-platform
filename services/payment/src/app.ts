@@ -124,9 +124,13 @@ export async function buildPaymentService(deps: PaymentAppDeps): Promise<Fastify
       if (!resolved) {
         return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "unsupported coin or network");
       }
-      const index = await repo.countAddressForUser(req.payment!.userId, resolved.coin, resolved.network);
-      const address = deriveDepositAddress(req.payment!.userId, resolved.coin, resolved.network, index, seed);
-      await repo.addAddress({ userId: req.payment!.userId, ...resolved, address, derivationIndex: index });
+      // One locked step: reserve the index, derive the address from it, and store
+      // it. Splitting these is the race that handed two concurrent deposits the
+      // same address, which the unique constraint then turned into an unhandled 500.
+      const { address } = await repo.allocateAddress(
+        { userId: req.payment!.userId, ...resolved },
+        (index) => deriveDepositAddress(req.payment!.userId, resolved.coin, resolved.network, index, seed),
+      );
 
       const payment = await withIdempotency(body.idempotencyKey ?? null, () =>
         repo.create({
