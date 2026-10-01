@@ -365,7 +365,9 @@ export async function buildAuthService(opts: AuthBuildOptions): Promise<FastifyI
       return deny(reply, 422, ERROR_CODES.INVALID_OTP, "too many attempts");
     }
     if (!safeEqual(reset.otpHash, hashOtp(parsed.data.otp))) {
-      await repo.incrementResetAttempts(reset.id, reset.attempts + 1);
+      // the counter is incremented by the database; passing a value computed from
+      // a stale read let parallel attempts each advance it by one
+      await repo.incrementResetAttempts(reset.id);
       return deny(reply, 422, ERROR_CODES.INVALID_OTP, "wrong OTP");
     }
     await repo.markResetUsed(reset.id);

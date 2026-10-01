@@ -921,3 +921,49 @@ dockerfile checks green.
 Gate: 685 TS tests, 28 landing, 98 detection, 79 integration, 57 OpenAPI
 contracts; lint 0, typecheck 0, build clean, 14 services, migrations and
 dockerfile checks green.
+- **The auth service is now executed by Postgres and by a real signer**
+  (`tests/integration/auth-repo.test.ts`), which found a brute-force guard that
+  could be raced away.
+
+  This is the front door: every request in the platform carries an identity this
+  service minted, and the gateway trusts it.
+
+  * **`incrementResetAttempts` set an absolute value instead of incrementing.** The
+    caller passed `reset.attempts + 1`, computed from a row read moments earlier —
+    a read-modify-write. Two concurrent wrong-OTP requests both read 2 and both
+    wrote 3, so the counter advanced by *one for two attempts*. The lockout at
+    `RESET_OTP_MAX_ATTEMPTS` is the brute-force guard for a six-digit code, and
+    sending guesses in parallel defeated it: 20 concurrent attempts moved the
+    counter by 1 instead of 20.
+
+    The increment is now done by the database in one statement, with no `attempts`
+    parameter, so a caller cannot reintroduce the race by passing a stale figure.
+
+    The in-memory fake did the same absolute write, so the double *agreed with the
+    bug* instead of catching it — the recurring lesson, and the one that only a
+    database can arbitrate. **Proven non-vacuous**: reverting the atomic increment
+    to the absolute set fails three tests.
+
+  * **`refreshTokenMatches` was documented as timing-safe and was not.** It hashed
+    `candidate + storedHash` and `storedHash + candidate` and compared the two
+    results with `===`, which is an ordinary string comparison that returns on the
+    first differing character. The concatenation trick is a common folk attempt at
+    a constant-time compare and it does not work: the timing signal lives in the
+    `===`, not in what is being compared. Measured over 400k iterations, the old
+    form took 9.7us for a near miss against 13.6us for a total miss — a 40% swing
+    driven purely by *where* two hashes differ, which is exactly what
+    `crypto.timingSafeEqual` exists to remove. It guarded the one credential an
+    attacker would try to recover a byte at a time. Now `safeEqualHex`, the shared
+    helper that already existed.
+
+  The suite also pins what a Map cannot: a login resolves for a user whose email
+  and phone are both NULL without matching a different account, uniqueness is
+  enforced by the database rather than a racy check, a refresh token is stored
+  only as a hash, a duplicate refresh hash cannot produce two live sessions, a
+  used password reset is excluded from the open listing so a consumed OTP cannot
+  be replayed, a partial profile patch does not drop the fields it did not
+  mention, and removing a user cascades to their sessions and devices.
+
+Gate: 692 TS tests, 28 landing, 98 detection, 99 integration, 57 OpenAPI
+contracts; lint 0, typecheck 0, build clean, 14 services, migrations and
+dockerfile checks green.

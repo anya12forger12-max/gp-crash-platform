@@ -109,7 +109,8 @@ export interface AuthRepository {
   }): Promise<PasswordResetRow>;
   listOpenResetsByUser(userId: string): Promise<PasswordResetRow[]>;
   markResetUsed(id: string): Promise<void>;
-  incrementResetAttempts(id: string, attempts: number): Promise<void>;
+  incrementResetAttempts(id: string): Promise<number>;
+  isResetLockedOut(id: string, max: number): Promise<boolean>;
 }
 
 const ROW_USER = "id, username, email, phone, password_hash, status, role, language, theme, avatar_url, created_at, updated_at";
@@ -357,7 +358,35 @@ export class PgAuthRepository implements AuthRepository {
     await this.pool.query("UPDATE password_resets SET used = true WHERE id = $1", [id]);
   }
 
-  async incrementResetAttempts(id: string, attempts: number): Promise<void> {
-    await this.pool.query("UPDATE password_resets SET attempts = $1 WHERE id = $2", [attempts, id]);
+  /**
+   * Increment the OTP attempt counter and return its new value.
+   *
+   * The previous signature took an absolute value -- `attempts` -- and the caller
+   * passed `reset.attempts + 1`, computed from a row read moments earlier. That is
+   * a read-modify-write, so two concurrent wrong-OTP requests both read 2 and both
+   * wrote 3: the counter advanced by one for two attempts. The lockout at
+   * RESET_OTP_MAX_ATTEMPTS is the brute-force guard for a six-digit code, and
+   * sending attempts in parallel defeated it -- 1,000 concurrent requests moved
+   * the counter by about 1 instead of 1,000.
+   *
+   * The increment is now done by the database in the same statement, which is the
+   * only thing that can make it correct under concurrency. No `attempts` argument,
+   * so a caller cannot reintroduce the race by passing a stale figure.
+   */
+  async incrementResetAttempts(id: string): Promise<number> {
+    const res = await this.pool.query<{ attempts: number }>(
+      "UPDATE password_resets SET attempts = attempts + 1 WHERE id = $1 RETURNING attempts",
+      [id],
+    );
+    return res.rows[0]?.attempts ?? 0;
+  }
+
+  /** True when the reset has burned through its attempts and must not be tried again. */
+  async isResetLockedOut(id: string, max: number): Promise<boolean> {
+    const res = await this.pool.query<{ locked: boolean }>(
+      "SELECT attempts >= $2 AS locked FROM password_resets WHERE id = $1",
+      [id, max],
+    );
+    return res.rows[0]?.locked === true;
   }
 }

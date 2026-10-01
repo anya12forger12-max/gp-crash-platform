@@ -1,4 +1,5 @@
 import jwt from "jsonwebtoken";
+import { safeEqualHex } from "@gp/shared-types";
 import { createHash } from "node:crypto";
 import { newUuid } from "./crypto.js";
 
@@ -84,8 +85,23 @@ export function hashRefreshToken(token: string): string {
   return createHash("sha256").update(token).digest("hex");
 }
 
-/** Client-supplied refresh token is compared to the stored hash via timing-safe equality. */
+/**
+ * Whether a client-supplied refresh token hashes to the stored value.
+ *
+ * The comparison is `safeEqualHex`, i.e. `crypto.timingSafeEqual`.
+ *
+ * The previous version hashed `candidate + storedHash` and `storedHash +
+ * candidate` and compared the two results with `===`, which is a *regular*
+ * string comparison that returns on the first differing character. The
+ * concatenation trick is a common folk attempt at a constant-time compare, and
+ * it does not work: the timing signal lives in the `===`, not in what is being
+ * compared. So the function's own comment claimed timing safety it did not have,
+ * on the one credential an attacker would try to recover byte by byte.
+ *
+ * Both operands are SHA-256 hex digests, so they are always the same length and
+ * `safeEqualHex`'s length check is belt and braces rather than load-bearing.
+ */
 export function refreshTokenMatches(raw: string, storedHash: string): boolean {
-  const candidate = createHash("sha256").update(raw).digest("hex");
-  return candidate.length === storedHash.length && createHash("sha256").update(candidate + storedHash).digest("hex") === createHash("sha256").update(storedHash + candidate).digest("hex");
+  if (typeof raw !== "string" || raw.length === 0) return false;
+  return safeEqualHex(createHash("sha256").update(raw).digest("hex"), storedHash);
 }

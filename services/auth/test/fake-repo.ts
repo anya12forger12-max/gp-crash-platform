@@ -174,8 +174,22 @@ export class FakeAuthRepository implements AuthRepository {
     if (r) r.used = true;
   }
 
-  async incrementResetAttempts(id: string, attempts: number): Promise<void> {
+  /**
+   * Increments in place, matching the real repository's atomic `attempts + 1`.
+   *
+   * The previous stand-in *set* an absolute value, exactly as the real code did,
+   * so the fake agreed with the production bug and could not catch it. That is
+   * the recurring lesson: a double written from the same mistaken premise is not
+   * a check.
+   */
+  async incrementResetAttempts(id: string): Promise<number> {
     const r = this.resets.find((x) => x.id === id);
-    if (r) r.attempts = attempts;
+    if (r) r.attempts += 1;
+    return r?.attempts ?? 0;
+  }
+
+  async isResetLockedOut(id: string, max: number): Promise<boolean> {
+    const r = this.resets.find((x) => x.id === id);
+    return r !== undefined && r.attempts >= max;
   }
 }
