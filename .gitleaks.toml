@@ -1,0 +1,22 @@
+# Gitleaks configuration for gp-crash-platform.
+#
+# The default ruleset is used unchanged. The only addition is a narrowly scoped
+# global allowlist for two non-secret fixture values in the integration tests,
+# which the generic-api-key rule cannot distinguish from real credentials.
+#
+# Each entry matches one specific literal fixture value rather than a file path
+# or directory, so a real secret committed to the same file is still caught.
+# GitHub's own secret scanning is unavailable on this repo's plan, so this gate
+# is the backstop and must keep failing on genuine leaks.
+
+title = "gp-crash-platform gitleaks config"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Non-secret test fixtures in tests/integration/auth-repo.test.ts (JWT signing secret and argon2id hash placeholders)"
+regexes = [
+  '''integration-jwt-secret-0123456789''',
+  '''argon2-placeholder''',
+]
