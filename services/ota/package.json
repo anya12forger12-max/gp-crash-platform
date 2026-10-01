@@ -11,6 +11,7 @@
     "build": "tsc -p tsconfig.build.json",
     "test": "vitest run",
     "migrate": "node-pg-migrate -m migrations -t pgm_migrations --schema ota --create-schema up",
+    "dev": "tsx watch src/index.ts",
     "start": "node --import tsx dist/index.js"
   },
   "dependencies": {

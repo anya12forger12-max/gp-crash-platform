@@ -1071,3 +1071,40 @@ green.
 Gate: 692 TS tests, 28 landing, 98 detection, 112 integration, 57 OpenAPI
 contracts; lint 0, typecheck 0, build clean, 14 services, migrations and
 dockerfile checks green.
+- **`pnpm dev` started no backend at all** — all 14 services now have a `dev`
+  script, and a CI gate asserts it.
+
+  The root `dev` script is `docker-compose ... up -d postgres redis && pnpm -r
+  --parallel dev`. Every service declared only `start`, and `pnpm -r` **skips any
+  workspace project with no matching script** — silently, with no error. So the
+  documented way to run the platform brought up Postgres, Redis and the web app,
+  and then started zero backend services. auth, wallet, game, the gateway: none of
+  them. `pnpm -r --parallel dev` output was `apps/web dev$ vite` and nothing else.
+
+  This is the same shape as the six missing `start` scripts it was meant to fix, one
+  level up: a fix that was verified by reading a script rather than by running the
+  command, so the command it was supposed to enable stayed broken. No test caught
+  it because not one test starts the platform the way a developer does — and no test
+  was going to, since that is precisely the assumption being questioned.
+
+  Each service now declares `dev` as `tsx watch src/index.ts`: sources reloaded on
+  change, which is what `dev` should mean, kept distinct from `start`, which runs
+  the built output. Verified by actually booting one: `ota` under its own `dev`
+  script, against a real Postgres, answered `/health` 200 and logged its listening
+  address. It also failed correctly first -- `SERVICE_TOKEN: Required; CDN_BASE_URL:
+  Required` -- which is the fail-closed config check doing its job, not a
+  regression.
+
+  Because a missing script is invisible by construction, the only defence is to
+  assert it. `scripts/service-scripts-check.sh` requires `dev`, `start` and `build`
+  from every service, and `migrate` from those that own a schema -- api-gateway is
+  pure routing and realtime is Redis-only, so neither has migrations to apply and
+  requiring one would be demanding a lie. It runs in CI and in `check:all`, and
+  names the offending service and script rather than exiting quietly.
+
+  **Proven non-vacuous**: removing `dev` from `vip` alone fails the check with
+  `vip missing script(s): dev`, and restoring it passes.
+
+Gate: 692 TS tests, 28 landing, 98 detection, 112 integration, 57 OpenAPI
+contracts; lint 0, typecheck 0, build clean, migrations, dockerfile and
+service-scripts checks green, 14 services.

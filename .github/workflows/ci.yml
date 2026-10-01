@@ -178,6 +178,13 @@ jobs:
       - name: apply and verify migrations
         run: bash scripts/migrate-check.sh
 
+      # `pnpm dev` runs `pnpm -r --parallel dev`, which silently skips any service
+      # without a `dev` script. All 14 shipped `start` only, so the documented way
+      # to run the platform brought up the web app and the databases and none of
+      # the backend -- while every test passed. Assert the scripts exist instead.
+      - name: every service is actually runnable
+        run: bash scripts/service-scripts-check.sh
+
   dockerfiles:
     name: dockerfiles
     runs-on: ubuntu-latest

@@ -11,7 +11,8 @@
     "build": "tsc -p tsconfig.build.json",
     "test": "vitest run",
     "migrate": "node-pg-migrate -m migrations -t pgm_migrations --schema vip --create-schema up",
-    "start": "node --import tsx dist/index.js"
+    "start": "node --import tsx dist/index.js",
+    "dev": "tsx watch src/index.ts"
   },
   "dependencies": {
     "@fastify/cors": "9.0.1",
