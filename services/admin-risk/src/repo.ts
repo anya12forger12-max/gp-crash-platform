@@ -93,6 +93,13 @@ export interface AdminRiskRepository {
 
 const NULL_HASH = "0".repeat(64);
 
+/**
+ * Advisory lock guarding audit-chain appends. Arbitrary but fixed: every process
+ * appending to the admin audit log must take the same one, so it only has to be
+ * unique within this service, not globally.
+ */
+const AUDIT_CHAIN_LOCK = 8_002_600_001;
+
 /** Hash-chained log entry: SHA256(prevHash || adminId || action || payload || timestamp). */
 export function auditHash(prevHash: string, adminId: string, action: string, payload: string, timestamp: string): string {
   return createHash("sha256").update([prevHash, adminId, action, payload, timestamp].join("\0")).digest("hex");
@@ -217,36 +224,70 @@ export class PgAdminRiskRepository implements AdminRiskRepository {
   }
 
   async audit(input: InsertAuditInput): Promise<AuditLogRow> {
-    const prev = await this.getLatestAuditHash();
-    const previousHash = prev ?? NULL_HASH;
-    const createdAt = new Date().toISOString();
-    const payload = JSON.stringify({ targetResource: input.targetResource, before: input.beforeState ?? null, after: input.afterState ?? null });
-    const currentHash = auditHash(previousHash, input.adminId, input.action, payload, createdAt);
-    const row = await this.one<AuditLogRow>(
-      `INSERT INTO audit_logs
-         (id, admin_id, ip_address, user_agent, action, target_resource, target_id, before_state, after_state, previous_hash, current_hash, created_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
-       RETURNING id, sequence_number AS "sequenceNumber", admin_id AS "adminId", action,
-                 target_resource AS "targetResource", target_id AS "targetId",
-                 before_state AS "beforeState", after_state AS "afterState",
-                 previous_hash AS "previousHash", current_hash AS "currentHash", created_at AS "createdAt"`,
-      [
-        randomUUID(),
-        input.adminId,
-        input.ipAddress,
-        input.userAgent,
-        input.action,
-        input.targetResource,
-        input.targetId ?? null,
-        input.beforeState ? JSON.stringify(input.beforeState) : null,
-        input.afterState ? JSON.stringify(input.afterState) : null,
-        previousHash,
-        currentHash,
-        createdAt,
-      ],
-    );
-    if (!row) throw new Error("audit returned no row");
-    return row;
+    /**
+     * The chain is a linked list, so appending one entry requires knowing what the
+     * current tail is -- and "read the tail, then insert a child of it" is a
+     * read-modify-write. Without a lock around it, two admins acting at the same
+     * moment both read the same parent, both hash against it, and both insert. The
+     * log then has two roots and two lineages, neither leading to the other.
+     *
+     * That failure is invisible and it is precisely the one that matters. Each
+     * branch is internally well-formed, so nothing looks tampered with: a verifier
+     * walking previous_hash -> current_hash finds two chains and silently follows
+     * one, and the action recorded on the other branch simply does not appear to
+     * have happened. An operator doing a bulk enforcement sweep or an incident
+     * response is exactly who acts concurrently, so the actions most likely to be
+     * questioned later are the ones most likely to go missing from the trail.
+     *
+     * A transaction-scoped advisory lock makes the read and the insert indivisible
+     * with respect to each other. It releases automatically if the transaction
+     * aborts, so a failed append cannot wedge the log -- unlike a session-level
+     * lock, which would need explicit cleanup on every error path.
+     */
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query("SELECT pg_advisory_xact_lock($1)", [AUDIT_CHAIN_LOCK]);
+      const prev = await client.query<{ current_hash: string }>(
+        `SELECT current_hash FROM audit_logs ORDER BY sequence_number DESC LIMIT 1`,
+      );
+      const previousHash = prev.rows[0]?.current_hash ?? NULL_HASH;
+      const createdAt = new Date().toISOString();
+      const payload = JSON.stringify({ targetResource: input.targetResource, before: input.beforeState ?? null, after: input.afterState ?? null });
+      const currentHash = auditHash(previousHash, input.adminId, input.action, payload, createdAt);
+      const res = await client.query(
+        `INSERT INTO audit_logs
+           (id, admin_id, ip_address, user_agent, action, target_resource, target_id, before_state, after_state, previous_hash, current_hash, created_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+         RETURNING id, sequence_number AS "sequenceNumber", admin_id AS "adminId", action,
+                   target_resource AS "targetResource", target_id AS "targetId",
+                   before_state AS "beforeState", after_state AS "afterState",
+                   previous_hash AS "previousHash", current_hash AS "currentHash", created_at AS "createdAt"`,
+        [
+          randomUUID(),
+          input.adminId,
+          input.ipAddress,
+          input.userAgent,
+          input.action,
+          input.targetResource,
+          input.targetId ?? null,
+          input.beforeState === undefined ? null : JSON.stringify(input.beforeState),
+          input.afterState === undefined ? null : JSON.stringify(input.afterState),
+          previousHash,
+          currentHash,
+          createdAt,
+        ],
+      );
+      await client.query("COMMIT");
+      const row = res.rows[0] as AuditLogRow | undefined;
+      if (!row) throw new Error("audit insert returned no row");
+      return row;
+    } catch (err) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      throw err;
+    } finally {
+      client.release();
+    }
   }
 
   async listAudit(limit: number): Promise<AuditLogRow[]> {

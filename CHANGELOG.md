@@ -1025,3 +1025,49 @@ dockerfile checks green.
 Gate: 692 TS tests, 28 landing, 98 detection, 107 integration, 57 OpenAPI
 contracts; lint 0, typecheck 0, build clean, migrations and dockerfile checks
 green.
+- **The admin audit trail can fork under concurrent admin actions, and an action
+  could leave no trace of having happened** — `tests/integration/admin-risk-repo.test.ts`
+  against a real database.
+
+  This log is the answer to "who did this, and can they have changed the record".
+  Its entire guarantee is the hash chain: entry N's hash commits to entry N-1's
+  hash, so removing or editing an entry breaks every hash after it.
+
+  `audit()` read the tail and then inserted a child of it. Read-then-write, with no
+  transaction and no lock. `sequence_number` is `bigserial`, so the inserts never
+  conflicted — they simply interleaved.
+
+  **Measured: 20 concurrent audits produced 14 separate chain roots.** Fourteen
+  entries claiming no predecessor, and two lineages neither of which leads to the
+  other.
+
+  Why that is worse than an ordering artifact: each branch is internally
+  well-formed, so **nothing looks tampered with**. A verifier walking
+  `previous_hash -> current_hash` finds two chains, follows one, and the action
+  recorded on the other branch never appears to have happened at all. No row was
+  altered; an action simply vanishes from the trail. And concurrency is not a rare
+  edge here — it is what a bulk enforcement sweep, a refund batch, or an incident
+  response *is*. The actions most likely to be questioned weeks later are the ones
+  most likely to be missing.
+
+  The append now takes a transaction-scoped advisory lock, making the read of the
+  tail and the insert indivisible with respect to each other — the same
+  `pg_advisory_xact_lock` pattern payment already uses for address allocation. It is
+  transaction-scoped rather than session-scoped on purpose: it releases
+  automatically when the transaction ends, so a failed append cannot wedge the log
+  and leave every later audit write blocked.
+
+  The suite also pins what the chain is *for*, from the reader's side rather than
+  the writer's: exactly one root; every entry's `previous_hash` equal to the
+  immediately preceding entry's `current_hash`; no two entries claiming the same
+  parent; each stored hash reproducible by recomputing over what is actually
+  persisted; and **an edited entry detected as broken** rather than silently valid —
+  which is the only test here that a tampered log cannot pass.
+
+  Two of my own test bugs were fixed rather than worked around: `createAdmin`
+  requires an `id` and a TOTP secret, so omitting them is a constraint violation
+  rather than a defaulted column, and `risk_flags.user_id` is a real `uuid`.
+
+Gate: 692 TS tests, 28 landing, 98 detection, 112 integration, 57 OpenAPI
+contracts; lint 0, typecheck 0, build clean, 14 services, migrations and
+dockerfile checks green.
