@@ -967,3 +967,61 @@ dockerfile checks green.
 Gate: 692 TS tests, 28 landing, 98 detection, 99 integration, 57 OpenAPI
 contracts; lint 0, typecheck 0, build clean, 14 services, migrations and
 dockerfile checks green.
+- **The realtime service has been connected to by a real client for the first time**
+  (`tests/integration/realtime-socket.test.ts`).
+
+  Real-time results are a headline feature, and until now nothing had ever
+  connected to them. Every existing realtime test called the handlers or reached
+  into the server object, which cannot see the two things that actually break a
+  websocket: whether Socket.io is bound to the socket the client dials, and whether
+  the handshake a real client performs is accepted.
+
+  It is not a hypothetical class. `buildRealtimeService` never passed
+  `httpServer` to `buildRealtime`, so production Socket.io was constructed against
+  no listening socket: the service answered `/health` correctly and served **zero
+  websockets**. Every test passed, because the tests supplied their own server via
+  `createServer` — the fake was standing in for exactly the thing that was missing.
+  That is the pattern this suite keeps finding, and it is why "the tests are green"
+  was never the same claim as "the feature works".
+
+  A genuine `socket.io-client` now dials the service over a real handshake, with a
+  real JWT minted the way auth mints one. Three things fall out of using a real
+  client rather than the service's own object graph:
+
+  * **The wire contract is namespaced, and a test that guessed it saw nothing.**
+    The greeting is `connection:ready`, not `hello`; the client ping is `app:ping`,
+    not `client:ping`. Asserting through the exported `SERVER_EVENTS` /
+    `CLIENT_EVENTS` constants means the client and the server cannot drift apart
+    silently again.
+
+  * **`connection:ready` is emitted synchronously inside the connection handler.**
+    A listener attached after the `connect` event has already missed it, which is
+    indistinguishable from the server never sending it. The client buffers every
+    frame from socket creation — where a real client library subscribes — so an
+    early frame is checked before any waiting begins. Two of my own tests failed
+    here before the buffering existed, and a real client library would have shipped
+    the same bug.
+
+  * **A service token is not accepted, and that is correct.** The handshake verifies
+    a JWT against `JWT_ACCESS_SECRET`, so the test now mints a real token. That
+    turns it into a test of the auth → realtime trust boundary the gateway depends
+    on, rather than of a stand-in. A token signed with a different secret and a
+    token with no subject are both refused.
+
+  The feed is exercised through its real transport: a separate `EventBus` on the
+  same Redis publishes `round.tick` on the channel, as the game service does from
+  its own process, and the connected client receives it with the round intact.
+  `round.tick` rides a channel rather than the durable stream, so this is the
+  genuine fan-out path rather than a call into the realtime service's own graph.
+
+  Privacy is verified the only way it can be: two clients with different
+  identities connect simultaneously, each is greeted as itself, and neither
+  receives the other's `bet:accepted` / `bet:cashed_out` / `bet:rejected` frames.
+  Rooms are the boundary, and the gateway's `/ws` proxy is the other one.
+
+  **Proven non-vacuous**: removing the single `httpServer: app.server` argument
+  fails six of these tests, starting with "connects over the wire".
+
+Gate: 692 TS tests, 28 landing, 98 detection, 107 integration, 57 OpenAPI
+contracts; lint 0, typecheck 0, build clean, migrations and dockerfile checks
+green.

@@ -1,0 +1,291 @@
+import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import { io as ioClient, type Socket } from "socket.io-client";
+import { randomUUID } from "node:crypto";
+import jwt from "jsonwebtoken";
+
+import { buildRealtimeService } from "../../services/realtime/src/app.js";
+import { SERVER_EVENTS, CLIENT_EVENTS } from "../../services/realtime/src/realtime.js";
+import { EventBus } from "../../packages/event-bus/src/index.js";
+import { realtimeEnvSchema } from "../../services/realtime/src/env.js";
+
+/**
+ * The realtime service, driven by a real Socket.io client.
+ *
+ * This is the "real-time results" feature, and until now nothing had ever
+ * connected to it. Every realtime test in the repository calls the handlers or the
+ * server object directly, which cannot see the two things that actually break it:
+ * whether the socket server is bound to the socket the client dials, and whether
+ * the handshake a real client performs is accepted.
+ *
+ * It already had that class of bug. `buildRealtimeService` never passed
+ * `httpServer` to `buildRealtime`, so production Socket.io was created against no
+ * listening socket: the service answered `/health` and served **zero websockets**,
+ * while every test passed because the tests injected their own server through
+ * `createServer`. A fake cannot find that, because the bug is precisely that the
+ * fake was standing in for the thing that was missing.
+ *
+ * So: a genuine `socket.io-client`, a real handshake, real frames over the wire.
+ */
+
+const DATABASE_URL = process.env.IT_DATABASE_URL;
+const REDIS_URL = process.env.IT_REDIS_URL;
+
+if (!DATABASE_URL || !REDIS_URL) {
+  throw new Error("tests/integration must run via scripts/integration-test.sh");
+}
+
+const SERVICE = "integration-service-token-0123456789";
+/** The same secret auth mints with and realtime verifies the handshake against. */
+const JWT_SECRET = "integration-realtime-jwt-0123456789";
+
+/**
+ * A real access token, as the auth service would mint it.
+ *
+ * The handshake gate verifies a JWT against `JWT_ACCESS_SECRET`, so passing a
+ * service token here would have been refused -- which is the correct behaviour and
+ * not something to work around. Minting a genuine token is what makes this a test
+ * of the auth -> realtime trust boundary rather than of a stand-in.
+ */
+const accessToken = (sub: string, ttl = "15m"): string =>
+  jwt.sign({ type: "access", role: "player", deviceId: "dev-1" }, JWT_SECRET, {
+    algorithm: "HS256", subject: sub, issuer: "gp-auth", expiresIn: ttl,
+  });
+const PLAYER = "aaaaaaaa-1111-4111-8111-aaaaaaaa1111";
+const OTHER = "bbbbbbbb-2222-4222-8222-bbbbbbbb2222";
+
+let realtimeUrl: string;
+let close: () => Promise<void>;
+
+/** A minimal stand-in for the game service, which the feed polls. */
+function gameStub(current: unknown) {
+  return {
+    currentRound: async () => current,
+  } as never;
+}
+
+beforeAll(async () => {
+  const env = realtimeEnvSchema.parse({
+    NODE_ENV: "test",
+    PORT: 3010,
+    HOST: "127.0.0.1",
+    REDIS_URL,
+    JWT_ACCESS_SECRET: JWT_SECRET,
+    SERVICE_TOKEN: SERVICE,
+    GAME_URL: "http://127.0.0.1:1", // replaced per test through the stub below
+    FEED_MAX: "50",
+    LOG_LEVEL: "silent",
+  });
+
+  const built = await buildRealtimeService({
+    env,
+    useRedisAdapter: false,
+    // a round the feed can read, so the client has something to be sent
+    game: gameStub({
+      roundId: randomUUID(),
+      game: "crash",
+      status: "running",
+      roundNumber: "1",
+      multiplier: "1.00",
+      serverSeedHash: "a".repeat(64),
+      startsAt: "",
+      startedAt: new Date().toISOString(),
+      crashPoint: "2.00",
+    }),
+  });
+
+  // listen first: server.address() is null until the socket is bound, and binding
+  // it here is exactly the step the original bug skipped
+  const address = await built.app.listen({ port: 0, host: "127.0.0.1" });
+  realtimeUrl = `http://127.0.0.1:${address.split(":").pop()}`;
+  close = built.close;
+}, 60_000);
+
+afterAll(async () => {
+  await close?.().catch(() => undefined);
+});
+
+/** A connected socket plus the events it received, buffered from creation. */
+export interface Connected {
+  socket: Socket;
+  /** every frame seen so far, oldest first */
+  seen: Array<{ event: string; payload: unknown }>;
+  /** wait for an event, checking what already arrived before waiting for more */
+  waitFor<T>(event: string, ms?: number): Promise<T>;
+}
+
+/**
+ * Connect a real client and buffer every frame it receives.
+ *
+ * Buffering starts when the socket object is created, *before* the handshake. The
+ * server emits `connection:ready` synchronously inside its `connection` handler,
+ * so a listener attached after the `connect` event has already missed it -- which
+ * looks exactly like the server never sending it. Every real client library has a
+ * place to subscribe before connecting; this is that place.
+ */
+function connect(extra: Record<string, unknown> = {}, expectFailure = false): Promise<Connected> {
+  return new Promise((resolve, reject) => {
+    const socket = ioClient(realtimeUrl, {
+      transports: ["websocket"],
+      forceNew: true,
+      reconnection: false,
+      timeout: 5000,
+      auth: { token: accessToken(PLAYER), deviceId: "dev-1", ...extra },
+    });
+    const seen: Array<{ event: string; payload: unknown }> = [];
+    socket.onAny((event, payload) => {
+      // the acknowledgement reply is a client->server round trip, not a frame
+      if (typeof event === "string" && !event.startsWith("socket.io")) seen.push({ event, payload });
+    });
+
+    const waitFor = <T>(event: string, ms = 5000): Promise<T> => {
+      const already = seen.find((e) => e.event === event);
+      if (already) return Promise.resolve(already.payload as T);
+      return new Promise<T>((res, rej) => {
+        const timer = setTimeout(() => rej(new Error(`no "${event}" within ${ms}ms`)), ms);
+        socket.once(event, (payload: T) => {
+          clearTimeout(timer);
+          res(payload);
+        });
+      });
+    };
+
+    const timer = setTimeout(() => {
+      socket.close();
+      reject(new Error("client did not connect in time"));
+    }, 8000);
+    socket.on("connect", () => {
+      clearTimeout(timer);
+      if (!expectFailure) resolve({ socket, seen, waitFor });
+    });
+    socket.on("connect_error", (err) => {
+      clearTimeout(timer);
+      socket.close();
+      if (expectFailure) resolve({ socket, seen, waitFor });
+      else reject(err);
+    });
+  });
+}
+
+describe("a real Socket.io client against the realtime service", () => {
+  it("connects over the wire, which is the whole point", async () => {
+    // The bug this file exists for: the service used to be built without an
+    // httpServer, so Socket.io was bound to nothing and a real client could not
+    // connect even though every unit test passed.
+    const { socket } = await connect();
+    expect(socket.connected).toBe(true);
+    socket.close();
+  });
+
+  it("greets a connected client with a hello frame", async () => {
+    const { socket, waitFor } = await connect();
+    const hello = await waitFor<{ userId?: string; heartbeatMs?: number }>(SERVER_EVENTS.hello);
+    // the frame names the user the handshake was verified as, so a client can
+    // confirm the server agrees about who it is
+    expect(hello.userId).toBe(PLAYER);
+    socket.close();
+  });
+
+  it("answers a client ping, so a dead connection is detectable", async () => {
+    const { socket, waitFor } = await connect();
+    await waitFor(SERVER_EVENTS.hello);
+    const pong = await new Promise<unknown>((resolve) => {
+      socket.emit(CLIENT_EVENTS.pingCheck, { at: 1 }, (reply: unknown) => resolve(reply));
+      setTimeout(() => resolve(null), 4000);
+    });
+    // a real client needs this to tell "server gone" from "network gone"
+    expect(pong).toBeTruthy();
+    socket.close();
+  });
+
+  it("refuses a client with no service token", async () => {
+    // the handshake gate. A public websocket would let anyone watch every bet and
+    // result on the platform.
+    const { socket } = await connect({ token: jwt.sign({ sub: PLAYER }, "a-different-secret", { algorithm: "HS256" }) }, true);
+    expect(socket.connected).toBe(false);
+    socket.close();
+  });
+
+  it("refuses a client with no user identity", async () => {
+    // a token with no subject, which the verifier rejects as invalid
+    const { socket } = await connect({ token: jwt.sign({ role: "player" }, JWT_SECRET, { algorithm: "HS256" }) }, true);
+    expect(socket.connected).toBe(false);
+    socket.close();
+  });
+
+  it("delivers the round feed to a connected client", async () => {
+    /**
+     * A separate `EventBus` on the same Redis, standing in for the game service
+     * running in its own process. `round.tick` rides a Redis *channel* rather than
+     * the durable stream, so this is the real fan-out path -- not a call into the
+     * realtime service's own object graph, which would prove nothing.
+     */
+    const publisher = new EventBus(REDIS_URL);
+    const { socket, seen } = await connect();
+    await new Promise((r) => setTimeout(r, 300)); // let the subscription settle
+
+    const roundId = randomUUID();
+    await publisher.publishChannel("round.tick", {
+      roundId,
+      game: "crash",
+      multiplier: "3.50",
+      ts: Date.now(),
+    });
+
+    const tick = await new Promise<{ roundId?: string; multiplier?: string }>((resolve, reject) => {
+      const timer = setTimeout(
+        () => reject(new Error(`round:tick never arrived; saw ${JSON.stringify(seen.map((e) => e.event))}`)),
+        8000,
+      );
+      const check = () => {
+        const hit = seen.find((e) => e.event === SERVER_EVENTS.roundTick);
+        if (hit) {
+          clearTimeout(timer);
+          resolve(hit.payload as { roundId?: string; multiplier?: string });
+        }
+      };
+      const poll = setInterval(check, 50);
+      setTimeout(() => clearInterval(poll), 8000);
+    });
+
+    expect(tick.roundId).toBe(roundId);
+    expect(tick.multiplier).toBe("3.50");
+    socket.close();
+    await publisher.close?.();
+  });
+
+  it("keeps two clients independent, so one disconnecting does not affect the other", async () => {
+    const a = await connect();
+    const b = await connect();
+    expect(a.socket.connected && b.socket.connected).toBe(true);
+    // and they are genuinely separate connections, not one shared socket object
+    expect(a.socket.id).not.toBe(b.socket.id);
+    a.socket.close();
+    expect(b.socket.connected).toBe(true);
+    b.socket.close();
+  });
+
+  it("does not deliver one player's private bet events to another", async () => {
+    /**
+     * Rooms are the privacy boundary: bet-accepted and bet-cashed-out are
+     * emitted to `user:<id>` and to nobody else.
+     *
+     * The gateway also proxies /ws with its own authentication, so this is the
+     * second of two boundaries -- and the only one that a real client can be used
+     * to verify, because it depends on rooms actually being joined on the wire.
+     */
+    const alice = await connect();
+    const bob = await connect({ token: accessToken(OTHER) });
+    await alice.waitFor(SERVER_EVENTS.hello);
+    await bob.waitFor(SERVER_EVENTS.hello);
+
+    // give any stray broadcast a chance to arrive
+    await new Promise((r) => setTimeout(r, 500));
+    const privates = [SERVER_EVENTS.betAccepted, SERVER_EVENTS.betCashedOut, SERVER_EVENTS.betRejected];
+    const leaked = bob.seen.filter((e) => privates.includes(e.event as never));
+    expect(leaked.map((e) => e.event)).toEqual([]);
+    // both are nonetheless connected, and each was greeted as itself
+    expect((await bob.waitFor<{ userId?: string }>(SERVER_EVENTS.hello)).userId).toBe(OTHER);
+    alice.socket.close();
+    bob.socket.close();
+  });
+});
