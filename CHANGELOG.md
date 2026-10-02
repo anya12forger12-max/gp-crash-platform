@@ -1501,3 +1501,57 @@ contracts; lint 0, typecheck 0, build clean, and six artefact-level checks green
   element. A third was mine rather than the code's: with no access token in the
   store, `endpoints.me()` is *correctly* not called, and my assertion that it was
   was simply wrong.
+- **"Provably fair" was displayed and never verified — now a player can check it
+  themselves** (`apps/web/src/features/fairness/`).
+
+  Third instance of the same shape, and the most consequential for a player. The app
+  shell advertised a **"Provably Fair"** destination, the splash screen announced
+  **"Provably fair · instant payouts"**, the crash screen showed a truncated
+  server-seed hash next to chips linking to `/fairness/verify` — and that route
+  rendered a spinner placeholder. `apps/web/src` contained **no hashing at all**.
+
+  So the commitment was published, displayed, and never checked. That is the worst
+  version of a fairness claim: it looks like an assurance while offering no way to
+  test it, and a player who wanted to verify a round had no mechanism to do it.
+
+  The page now performs the real check: it fetches the commitment the server
+  published for the current round, takes a revealed seed, recomputes `SHA256(seed)`
+  **in the browser**, and reports honestly either way — including the computed digest
+  so the two can be compared side by side.
+
+  Two design points worth recording, because both were easy to get wrong:
+
+  * **The verification is not shared with the server, deliberately.**
+    `packages/shared-types` already implements `serverSeedHash` and `hmacSha256Hex`,
+    but on `node:crypto`, which does not exist in a browser. Reusing it would mean
+    bundling a Node shim into a player-facing bundle — and a verifier that ships
+    *inside* the thing it verifies is not the independent check anyone wants to run.
+    So there are now two implementations, and `fairness-verify.test.ts` cross-checks
+    the browser's against the server's real functions over seven vectors, including
+    empty, unicode and 1 KiB inputs. If the two ever diverge, honest seeds start
+    being rejected — which a player reports as *"the game is rigged"* — so the
+    divergence has to be caught by a test rather than in production.
+
+  * **One divergence is recorded rather than papered over.** Web Crypto refuses a
+    zero-length HMAC key with a bare `DataError`; Node's `createHmac` accepts one.
+    The server never issues an empty seed, so there is nothing for the two to agree
+    about, but the boundary is now explicit and asserted, so it fails with the
+    browser's own explanation instead of an opaque error from inside WebCrypto.
+
+  "Could not check" is also kept distinct from "did not verify" throughout: a missing
+  seed, a malformed commitment and an unavailable Web Crypto each report *why*, and
+  none of them can read as a pass. A verifier that always says "verified" would be
+  worse than none, because it launders the operator's word into something that looks
+  like evidence. **Proven non-vacuous**: making the comparison always return `ok`
+  fails four tests.
+
+  Also fixed: the crash screen's chips pointed at `/fairness/verify?round=N`, a route
+  that has never existed, so they now go to `/fairness`.
+
+  Three of my own mistakes here, each caught by a gate rather than by reading: I
+  asserted the verifier should *reject* an upper-case commitment while also asserting
+  it should *normalise* it, and normalising is correct — the service lower-cases on
+  write precisely so a client cannot skip the check by comparing case-sensitively,
+  so a stricter verifier would refuse honest seeds. I asserted `endpoints.me()` was
+  called on a path where correctly it is not. And the empty-key vector surfaced a
+  real cross-implementation difference that I had assumed did not exist.

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { useDispatch, useSelector } from "react-redux";
 import { Button, AmountInput, Card, Multiplier, Badge, Chip, EmptyState } from "@gp/ui";
 import { CrashRenderer } from "./canvas.js";
@@ -21,6 +22,7 @@ const GROWTH_PER_SECOND = 0.06;
 
 export function CrashScreen() {
   const dispatch = useDispatch<AppDispatch>();
+  const navigate = useNavigate();
   const crash = useSelector((s: RootState) => s.session.crash);
   const recent = useSelector((s: RootState) => s.session.recentCrashPoints);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -134,7 +136,7 @@ export function CrashScreen() {
           </span>
         ) : (
           recent.map((cp, i) => (
-            <Chip key={`${cp}-${i}`} onClick={() => window.open(`/fairness/verify?round=${i}`, "_self")}>
+            <Chip key={`${cp}-${i}`} onClick={() => navigate("/fairness")}>
               <Multiplier value={cp} size="sm" />
             </Chip>
           ))

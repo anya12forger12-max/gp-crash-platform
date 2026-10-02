@@ -1,0 +1,159 @@
+import { useState } from "react";
+import { Card } from "@gp/ui";
+
+import { endpoints } from "../../api/client.js";
+import { verifyServerSeed } from "./verify.js";
+
+/**
+ * The fairness page, so "Provably fair" is a claim a player can check.
+ *
+ * This route rendered a spinner placeholder while the app shell advertised a
+ * "Provably Fair" destination, the splash screen announced "Provably fair · instant
+ * payouts", and the crash screen showed a truncated server-seed hash next to chips
+ * linking to `/fairness/verify`. Nothing verified anything: `apps/web/src` had no
+ * hashing at all. The commitment was displayed and never checked, which is the
+ * worst version of a fairness claim -- it looks like an assurance while offering no
+ * way to test it.
+ *
+ * The flow is the standard commit-then-reveal: the server publishes
+ * `SHA256(serverSeed)` before a round and reveals `serverSeed` after, and the player
+ * recomputes the digest here in their own browser. The computation happens entirely
+ * client-side -- there is no "verify" endpoint to ask, because asking the operator
+ * whether the operator is honest proves nothing.
+ */
+export function FairnessScreen() {
+  const [seed, setSeed] = useState("");
+  const [commitment, setCommitment] = useState("");
+  const [result, setResult] = useState<{ ok: boolean; computed?: string; problem?: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  // Reads the commitment the server published for the current round, so a player can
+  // record it *before* the reveal rather than after.
+  async function loadCommitment(): Promise<void> {
+    setBusy(true);
+    setResult(null);
+    try {
+      const version = await endpoints.fairnessSeeds();
+      setCommitment(version.serverSeedHash);
+    } catch {
+      setResult({ ok: false, problem: "the published commitment could not be loaded" });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function check(): Promise<void> {
+    setBusy(true);
+    setResult(null);
+    try {
+      const verdict = await verifyServerSeed(seed, commitment);
+      setResult({
+        ok: verdict.ok,
+        computed: verdict.computed || undefined,
+        problem: verdict.problem,
+      });
+    } catch (err) {
+      setResult({ ok: false, problem: err instanceof Error ? err.message : "the check could not run" });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section className="mx-auto w-full max-w-2xl p-4" aria-labelledby="fairness-heading">
+      <h1 id="fairness-heading" className="text-xl font-bold text-[var(--text-2xl)]">
+        Provably fair
+      </h1>
+      <p className="mt-2 text-sm text-[var(--text-muted)]">
+        Before each round the server commits to a seed by publishing its SHA-256 digest. It cannot change
+        the seed afterwards without the digest changing. When the round ends the seed is revealed, and
+        you can check the two agree. The digest is computed in your browser.
+      </p>
+
+      <Card className="mt-4 p-4">
+        <h2 className="text-sm font-semibold text-[var(--text-2xl)]">1. Record the published commitment</h2>
+        <p className="mt-1 text-xs text-[var(--text-muted)]">
+          Do this before the round settles. A commitment copied afterwards is not evidence of anything.
+        </p>
+        <div className="mt-2 flex flex-wrap gap-2">
+          <button
+            type="button"
+            className="rounded-lg bg-[var(--primary)] px-3 py-1.5 text-sm font-semibold text-[var(--on-primary)] disabled:opacity-60"
+            onClick={() => void loadCommitment()}
+            disabled={busy}
+          >
+            Fetch the current round&rsquo;s commitment
+          </button>
+          <button
+            type="button"
+            className="rounded-lg border border-[var(--border)] px-3 py-1.5 text-sm disabled:opacity-60"
+            onClick={() => setCommitment(endpoints ? (prompt("Paste the commitment") ?? "") : "")}
+            disabled={busy}
+          >
+            Paste it manually
+          </button>
+        </div>
+        {commitment ? (
+          <p className="mt-2 break-all font-mono text-xs text-[var(--text-2xl)]" data-testid="commitment">
+            {commitment}
+          </p>
+        ) : null}
+      </Card>
+
+      <Card className="mt-4 p-4">
+        <h2 className="text-sm font-semibold text-[var(--text-2xl)]">2. Verify the revealed seed</h2>
+        <label className="mt-2 block text-xs text-[var(--text-muted)]" htmlFor="revealed-seed">
+          Revealed server seed
+        </label>
+        <input
+          id="revealed-seed"
+          data-testid="revealed-seed"
+          className="mt-1 w-full rounded-lg border border-[var(--border)] bg-[var(--surface-2)] px-3 py-2 font-mono text-sm"
+          value={seed}
+          onChange={(e) => setSeed(e.target.value)}
+          placeholder="the seed revealed for that round"
+          autoComplete="off"
+          spellCheck={false}
+        />
+        <label className="mt-3 block text-xs text-[var(--text-muted)]" htmlFor="expected-commitment">
+          Commitment recorded above
+        </label>
+        <input
+          id="expected-commitment"
+          data-testid="expected-commitment"
+          className="mt-1 w-full rounded-lg border border-[var(--border)] bg-[var(--surface-2)] px-3 py-2 font-mono text-sm"
+          value={commitment}
+          onChange={(e) => setCommitment(e.target.value)}
+          placeholder="64-character SHA-256 hex"
+          autoComplete="off"
+          spellCheck={false}
+        />
+        <button
+          type="button"
+          className="mt-3 rounded-lg bg-[var(--primary)] px-3 py-1.5 text-sm font-semibold text-[var(--on-primary)] disabled:opacity-60"
+          onClick={() => void check()}
+          disabled={busy}
+        >
+          Verify
+        </button>
+
+        {result ? (
+          <p
+            role="status"
+            data-testid="verdict"
+            className={`mt-3 text-sm font-semibold ${result.ok ? "text-[var(--success)]" : "text-[var(--danger)]"}`}
+          >
+            {result.ok
+              ? "Verified — this seed produced the commitment published for the round."
+              : (result.problem ?? "Not verified — the digest of this seed does not match the published commitment.")}
+          </p>
+        ) : null}
+        {result && result.computed ? (
+          <p className="mt-1 break-all font-mono text-xs text-[var(--text-muted)]" data-testid="computed">
+            {result.computed}
+          </p>
+        ) : null}
+      </Card>
+    </section>
+  );
+}
