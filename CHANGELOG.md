@@ -1388,3 +1388,61 @@ health-verified in CI.
   README's getting-started had its own gaps: it started Redis but never Postgres,
   and its migration loop listed 10 of the 12 schema-owning services, so following it
   exactly produced a half-migrated platform. Both rewritten.
+- **The package that ships the APK had no tests, and the suite reported success
+  while skipping it** (`apps/mobile`).
+
+  `apps/mobile` is the Capacitor shell that becomes the shipped artifact:
+  `apk:release` assembles an APK gated by `pnpm -r build`. It also had **no `test`
+  script**, so `pnpm -r test` skipped it and printed nothing --
+  `pnpm --filter @gp/mobile test` exits 0 having run zero tests.
+
+  That is the same silent skip as `pnpm -r dev`, in the same workspace, one level
+  over, and the same fix applies: assert the script exists rather than trust the
+  summary line. `service-scripts-check.sh` now requires a `test` script from every
+  app and service. **Proven non-vacuous**: removing it reports
+  `mobile no test script, so pnpm -r test silently skips it`.
+  `packages/` is exempt by design -- library code with no behaviour of its own.
+
+  There is no application source in this package by design: `webDir` points at the
+  web app's build, so the package's entire surface is its configuration, and several
+  of those fields are security properties of a WebView holding a real-money
+  session. Nothing asserted any of them:
+
+  * `webContentsDebuggingEnabled: false` -- on, and anyone who can plug a device in
+    reads the DOM, the localStorage session and every in-page token of an
+    authenticated player
+  * `allowMixedContent: false` -- otherwise plaintext loads inside an https WebView,
+    downgrading the origin the session runs under
+  * `androidScheme: "https"` -- a plaintext scheme changes the origin and breaks
+    secure-context assumptions
+  * `appId` is a legal, already-released package name, since a published package id
+    cannot change without becoming a different app
+  * `CapacitorHttp` stays off, because it rewrites every authenticated request
+    through the native layer, changing cookie and CORS behaviour
+
+  **The APK it builds was also assembling whatever happened to be in
+  `apps/web/dist`** -- nothing built the web app first, and no CI job builds the APK
+  at all, so on a clean checkout `apk:release` packaged an empty directory: a
+  shipping artifact whose WebView opens to nothing, discoverable only on a device.
+  Both apk scripts now build the web app before syncing. The corresponding test
+  asserts the *structure* -- that `webDir` resolves to the web app's `dist` and that
+  the web app has a `vite build` -- rather than that `dist/` exists right now, since
+  whether it exists is a build-order question and CI runs tests before builds.
+
+  And the same stale-config class again, this time in the web client.
+  `.env.example` documented **`VITE_WS_URL`**, which **nothing in `apps/web` ever
+  reads** -- the code reads `VITE_REALTIME_URL` and `VITE_REALTIME_PATH` -- and its
+  value pointed at **3004, which is not any service's port**. Following the
+  documented example configured nothing at all, and the socket fell back to its
+  compiled-in default. `VITE_APP_VERSION` and `VITE_CDN_URL` were documented and
+  referenced nowhere; both removed rather than wired to invented uses.
+
+  `service-url-check.sh` now closes the loop in both directions: every
+  `import.meta.env.VITE_*` the web client reads must be documented, **and** every
+  documented `VITE_*` must actually be read. A build-time variable cannot be caught
+  by a type error or a failing test, because a missing one is exactly what `?? "..."`
+  is written to handle -- so the only defence is to compare what the code reads
+  against what the example documents.
+
+Gate: 698 TS tests (was 692), 28 landing, 98 detection, 134 integration, 57 OpenAPI
+contracts; lint 0, typecheck 0, build clean, and six artefact-level checks green.

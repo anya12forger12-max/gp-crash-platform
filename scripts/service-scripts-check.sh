@@ -52,8 +52,40 @@ for dir in "$ROOT"/services/*/; do
   fi
 done
 
+# Every workspace package must also declare `test`.
+#
+# `pnpm -r test` skips any package with no `test` script and reports success. That
+# is how apps/mobile -- the package that assembles the shipped APK -- sat outside the
+# entire test suite with nobody noticing: `pnpm --filter @gp/mobile test` exits 0 and
+# prints nothing. It is the same silent skip as `pnpm -r dev`, one level over, and
+# the fix is to assert the script exists rather than to trust the summary line.
+#
+# packages/ are library code with no behaviour of their own, so they are exempt by
+# design; every app and service is not.
+test_missing=0
+test_count=0
+for dir in "$ROOT"/services/*/ "$ROOT"/apps/*/; do
+  [ -d "$dir" ] || continue
+  name="$(basename "$dir")"
+  pkg="$dir/package.json"
+  [ -f "$pkg" ] || continue
+  test_count=$((test_count + 1))
+  if ! node -e '
+    const p = require(process.argv[1]);
+    if (typeof p.scripts?.test !== "string" || p.scripts.test.trim() === "") process.exit(1);
+  ' "$pkg" 2>/dev/null; then
+    printf '  %-20s no test script, so pnpm -r test silently skips it\n' "$name"
+    test_missing=1
+  fi
+done
+
 if [ "$fail" -ne 0 ]; then
   echo "service-scripts check FAILED: every service must declare ${REQUIRED[*]} (plus migrate where it owns a schema)"
   exit 1
 fi
-printf 'service-scripts check passed (%d services declare %s, plus migrate where owned)\n' "$count" "${REQUIRED[*]}"
+if [ "$test_missing" -ne 0 ]; then
+  echo "service-scripts check FAILED: every app and service must declare a test script"
+  exit 1
+fi
+printf 'service-scripts check passed (%d services declare %s, plus migrate where owned; %d packages declare test)\n' \
+  "$count" "${REQUIRED[*]}" "$test_count"

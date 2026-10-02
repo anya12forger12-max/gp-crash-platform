@@ -54,11 +54,29 @@ for svc, port in sorted(port_of.items()):
 
 # a service URL pointing at a port no service owns is the same bug in reverse
 for key, port in sorted(urls.items()):
-    if key.endswith("_BASE_URL") or key.startswith("VITE_"):
+    if key.endswith("_BASE_URL"):
         continue
     svc = key[:-4].lower().replace("_", "-")
+    if svc.startswith("vite"):
+        svc = svc[4:]
     if svc not in port_of and port not in service_ports:
         problems.append(f"{key} points at {port}, which is not any service's port")
+
+# Every build-time variable the web client actually reads must be documented.
+#
+# `.env.example` carried `VITE_WS_URL` while the code reads `VITE_REALTIME_URL`, so
+# following the documented example configured nothing at all -- the socket silently
+# fell back to its compiled-in default. A build-time variable cannot be caught by a
+# type error or a failing test, because a missing one is exactly what `?? "..."` is
+# written to handle.
+read_vars = set()
+for f in pathlib.Path("apps/web/src").rglob("*.ts"):
+    read_vars |= set(re.findall(r"import\.meta\.env\??\.?(VITE_[A-Z0-9_]+)", f.read_text()))
+documented = set(re.findall(r"^(VITE_[A-Z0-9_]+)=", pathlib.Path(".env.example").read_text(), re.M))
+for v in sorted(read_vars - documented):
+    problems.append(f"apps/web reads {v} but .env.example does not document it")
+for v in sorted(documented - read_vars):
+    problems.append(f".env.example documents {v} but apps/web never reads it")
 
 for p in problems:
     print(f"  {p}")
