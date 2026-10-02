@@ -3,7 +3,7 @@ import { useDispatch, useSelector } from "react-redux";
 import { Button, Card } from "@gp/ui";
 import type { AppDispatch, RootState } from "../../app/store.js";
 import { sessionCleared, sessionEstablished, errorRaised } from "../../app/store.js";
-import { endpoints } from "../../api/client.js";
+import { endpoints, isVerifiableUpdate, type AppVersionAnswer } from "../../api/client.js";
 
 /**
  * Splash — 06_FRONTEND.md: logo + progress, native OTA check, mandatory update
@@ -17,6 +17,9 @@ export function SplashScreen() {
   const [progress, setProgress] = useState(0.12);
   const [checking, setChecking] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  // A mandatory update means this client must not be allowed to continue: it is the
+  // control that keeps a known-vulnerable build out of a real-money app.
+  const [blocked, setBlocked] = useState<AppVersionAnswer | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -25,10 +28,30 @@ export function SplashScreen() {
 
     const run = async () => {
       try {
-        const version = await endpoints.appVersion("1.0.0", "1.0.0");
+        // The real build version, injected from package.json. It used to be the
+        // literal "1.0.0" while package.json said 0.1.0, so every OTA comparison ran
+        // against a fiction.
+        const version = await endpoints.appVersion(import.meta.env.VITE_APP_VERSION, import.meta.env.VITE_APP_VERSION);
         if (cancelled) return;
         if (version.updateAvailable && version.mandatory) {
-          setError("A mandatory update is downloading. This may take a moment…");
+          /**
+           * Previously this set a message -- "A mandatory update is downloading" --
+           * and then fell straight through to `endpoints.me()` and logged the user
+           * in. Nothing was ever downloaded, and the gate that exists to keep a
+           * vulnerable client out was a string. Now it stops here.
+           */
+          if (!isVerifiableUpdate(version)) {
+            // an update we cannot integrity-check is not an update we can honour;
+            // refusing is the only safe reading, and saying so beats proceeding
+            setError(
+              `Update ${version.version} cannot be verified (missing a valid SHA-256 checksum). ` +
+                `Refusing to continue.`,
+            );
+            setBlocked(version);
+            return;
+          }
+          setBlocked(version);
+          return;
         }
         if (accessToken) {
           const me = await endpoints.me();
@@ -56,6 +79,28 @@ export function SplashScreen() {
       clearInterval(ticker);
     };
   }, [dispatch, accessToken]);
+
+  // A blocked client is rendered as blocked and nothing else: no session is
+  // established, so the router cannot move it past this point. The reload button is
+  // the only affordance, because the remedy is the new bundle.
+  if (blocked) {
+    return (
+      <div className="flex min-h-full flex-col items-center justify-center gap-4 p-6" role="alertdialog"
+           aria-labelledby="update-required" aria-describedby="update-required-detail">
+        <h1 id="update-required" className="text-lg font-bold text-[var(--text-2xl)]">
+          Update required
+        </h1>
+        <p id="update-required-detail" className="max-w-xs text-center text-[var(--text-sm)] text-[var(--text-muted)]">
+          {error ??
+            `Version ${blocked.version} must be installed before you can continue. ` +
+              `This build is no longer accepted.`}
+        </p>
+        <Button onClick={() => globalThis.location.reload()} data-testid="reload-for-update">
+          Reload
+        </Button>
+      </div>
+    );
+  }
 
   return (
     <div className="flex min-h-full flex-col items-center justify-center gap-6 p-6">

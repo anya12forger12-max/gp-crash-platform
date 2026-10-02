@@ -1,7 +1,20 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
+import { readFileSync } from "node:fs";
 
 const gateway = process.env.VITE_API_URL ?? "http://localhost:8080";
+
+// The version this client reports to the OTA service, taken from package.json.
+//
+// It was the string "1.0.0" written into the splash screen, while package.json
+// said 0.1.0. That matters because the OTA service decides what to offer with
+// `compareVersions(bundle.version, client.current) > 0`: a client claiming 1.0.0 is
+// offered every bundle built since 1.0.0 forever, and a client genuinely on 0.9.0
+// would never be told about a bundle it needs. Reading it from the manifest means
+// bumping the version and reporting it are the same act, and cannot drift apart.
+const pkg = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8")) as {
+  version: string;
+};
 
 export default defineConfig({
   plugins: [react()],
@@ -12,6 +25,9 @@ export default defineConfig({
       // dev server talks to the api-gateway so the player app uses one origin
       "/v1": { target: gateway, changeOrigin: true },
     },
+  },
+  define: {
+    "import.meta.env.VITE_APP_VERSION": JSON.stringify(pkg.version),
   },
   build: { outDir: "dist", sourcemap: false, target: "es2022" },
 });

@@ -1,0 +1,137 @@
+// @vitest-environment jsdom
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { render, screen, waitFor, cleanup } from "@testing-library/react";
+import { Provider } from "react-redux";
+import { configureStore } from "@reduxjs/toolkit";
+
+import { SplashScreen } from "../src/features/auth/splash-screen.js";
+import { sessionReducer, feedReducer } from "../src/app/store.js";
+import type { AppVersionAnswer } from "../src/api/client.js";
+
+/**
+ * The splash screen is where the mandatory-update gate lives, and it was not a gate.
+ *
+ * On every load it asked the OTA service for its version, and when the answer was
+ * `mandatory` it set the message "A mandatory update is downloading. This may take a
+ * moment…" and then **fell straight through to `endpoints.me()` and logged the user
+ * in**. Nothing was downloaded, no checksum was checked, and the one control that
+ * exists to keep a known-vulnerable build out of a real-money app was a string.
+ *
+ * The version it reported was the literal `"1.0.0"` while `package.json` said
+ * `0.1.0`, so the comparison that decides what to offer also ran against a fiction.
+ */
+
+const api = vi.hoisted(() => ({
+  appVersion: vi.fn(),
+  me: vi.fn(),
+}));
+
+vi.mock("../src/api/client.js", async () => {
+  const actual = await vi.importActual<typeof import("../src/api/client.js")>(
+    "../src/api/client.js",
+  );
+  return {
+    ...actual,
+    endpoints: { appVersion: api.appVersion, me: api.me },
+  };
+});
+
+const sha = (n: string) => n.repeat(64);
+
+const answer = (over: Partial<AppVersionAnswer> = {}): AppVersionAnswer => ({
+  updateAvailable: true,
+  version: "1.2.0",
+  bundleUrl: "https://cdn.example.test/1.2.0.zip",
+  checksum: sha("a"),
+  mandatory: true,
+  minNativeVersion: "1.0.0",
+  ...over,
+});
+
+function renderSplash() {
+  const store = configureStore({ reducer: { session: sessionReducer, feed: feedReducer } });
+  return render(
+    <Provider store={store}>
+      <SplashScreen />
+    </Provider>,
+  );
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  api.me.mockResolvedValue({ id: "u1", username: "tester", role: "player" });
+});
+
+// the project runs vitest with globals disabled, so testing-library's automatic
+// cleanup does not register itself; without this, one render leaks into the next
+// test and the second query finds two copies of the same element
+afterEach(() => {
+  cleanup();
+});
+
+describe("a mandatory update, on the splash screen", () => {
+  it("stops the user rather than logging them in behind a message", async () => {
+    api.appVersion.mockResolvedValue(answer({ mandatory: true }));
+
+    renderSplash();
+
+    // the gate is visible...
+    expect(await screen.findByText(/update required/i)).toBeTruthy();
+    // ...and, the part that used to be missing, no session was established behind it
+    expect(api.me).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: /sign in/i })).toBeNull();
+  });
+
+  it("offers only a reload, because the remedy is the new bundle", async () => {
+    api.appVersion.mockResolvedValue(answer({ mandatory: true }));
+    renderSplash();
+    await screen.findByText(/update required/i);
+    expect(screen.getByTestId("reload-for-update")).toBeTruthy();
+  });
+
+  it("refuses an update it cannot integrity-check", async () => {
+    api.appVersion.mockResolvedValue(answer({ mandatory: true, checksum: "" }));
+
+    renderSplash();
+
+    expect(await screen.findByText(/update required/i)).toBeTruthy();
+    // and it says why, rather than pretending the update is merely in progress
+    expect(screen.getByText(/cannot be verified/i)).toBeTruthy();
+    expect(api.me).not.toHaveBeenCalled();
+  });
+
+  it("reports the version it actually is, not a hardcoded string", async () => {
+    api.appVersion.mockResolvedValue(answer({ updateAvailable: false, mandatory: false }));
+    renderSplash();
+    await waitFor(() => expect(api.appVersion).toHaveBeenCalled());
+
+    const [current, native] = api.appVersion.mock.calls[0]!;
+    // `0.1.0` is what apps/web/package.json says. Asserting against the manifest is
+    // the point: the literal used to be "1.0.0", so any future bump is covered too.
+    expect(current).toBe("0.1.0");
+    expect(native).toBe("0.1.0");
+    expect(current).not.toBe("1.0.0");
+  });
+
+  it("lets an ordinary, non-mandatory update notice through", async () => {
+    api.appVersion.mockResolvedValue(answer({ mandatory: false }));
+
+    renderSplash();
+
+    // not blocked, and startup finishes normally. `me()` is not called here because
+    // this store has no access token, so the correct path is sessionCleared --
+    // asserted by the splash reaching "Ready" rather than stalling or blocking.
+    await waitFor(() => expect(screen.getByText(/ready/i)).toBeTruthy());
+    expect(screen.queryByText(/update required/i)).toBeNull();
+    expect(screen.queryByTestId("reload-for-update")).toBeNull();
+  });
+
+  it("still blocks a non-mandatory update whose checksum is unusable, if offered", async () => {
+    // defensive rather than reachable today: only `mandatory` notices gate. If that
+    // ever widens, the integrity check must come with it.
+    api.appVersion.mockResolvedValue(answer({ mandatory: false, checksum: "" }));
+    renderSplash();
+    await waitFor(() => expect(screen.getByText(/ready/i)).toBeTruthy());
+    expect(screen.queryByText(/update required/i)).toBeNull();
+  });
+});

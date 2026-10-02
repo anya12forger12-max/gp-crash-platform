@@ -96,6 +96,39 @@ export interface CrashRoundSnapshot {
   nextRoundIn?: number;
 }
 
+export interface AppVersionAnswer {
+  updateAvailable: boolean;
+  version: string;
+  bundleUrl: string;
+  /** SHA-256 of the bundle, lower case. Empty when there is no update. */
+  checksum: string;
+  mandatory: boolean;
+  minNativeVersion: string;
+}
+
+/** A SHA-256 digest: 64 hex characters. Mirrors the OTA service's own `isSha256`. */
+export function isSha256(value: string): boolean {
+  return /^[0-9a-f]{64}$/.test(value.trim());
+}
+
+/**
+ * Whether an update notice may be acted on.
+ *
+ * The whole point of the checksum is that a client can tell a genuine bundle from a
+ * tampered one. An update that arrives with no well-formed digest cannot be
+ * verified, so accepting it would mean trusting the transport alone -- and since
+ * the notice can be `mandatory`, treating an unverifiable one as genuine would let
+ * anyone who can answer this endpoint keep a real-money client running whatever
+ * they liked.
+ *
+ * So the digest is a precondition, not a nicety: an update notice without one is
+ * refused rather than shown.
+ */
+export function isVerifiableUpdate(answer: AppVersionAnswer): boolean {
+  if (!answer.updateAvailable) return true; // nothing to verify
+  return isSha256(answer.checksum) && answer.bundleUrl.trim().length > 0;
+}
+
 export const endpoints = {
   login: (body: { login: string; password: string; deviceId: string }) =>
     api<{ user: { id: string; username: string; role: string }; accessToken: string; refreshToken: string }>(
@@ -122,8 +155,16 @@ export const endpoints = {
     api<{ clientSeed: string; serverSeedHash: string; nonce: number }>("/v1/games/fairness/seeds"),
   setClientSeed: (clientSeed: string) => api<{ ok: boolean }>("/v1/games/fairness/client-seed", { method: "POST", body: { clientSeed } }),
   rotateSeed: () => api<{ revealed: string | null }>("/v1/games/fairness/rotate", { method: "POST" }),
+  /**
+   * The OTA answer, with the integrity fields it actually returns.
+   *
+   * The declared type previously listed only `{ updateAvailable, version, mandatory }`,
+   * so the server's `checksum` and `bundleUrl` were discarded at the type boundary
+   * and nothing downstream could verify anything. Typing a response down to the
+   * three fields you happen to read is how a checksum becomes decorative.
+   */
   appVersion: (current: string, native: string) =>
-    api<{ updateAvailable: boolean; version: string; mandatory: boolean }>(
+    api<AppVersionAnswer>(
       `/v1/app/version?current=${encodeURIComponent(current)}&native=${encodeURIComponent(native)}`,
       { anonymous: true },
     ),

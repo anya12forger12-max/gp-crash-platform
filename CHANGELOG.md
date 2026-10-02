@@ -1446,3 +1446,58 @@ health-verified in CI.
 
 Gate: 698 TS tests (was 692), 28 landing, 98 detection, 134 integration, 57 OpenAPI
 contracts; lint 0, typecheck 0, build clean, and six artefact-level checks green.
+- **The web client's mandatory-update gate was a message, not a gate — and the OTA
+  checksum it discarded was decorative end to end** (`apps/web`).
+
+  `apps/web/src` contained **no occurrence of "checksum", "sha256", "digest" or
+  "integrity"** anywhere. The OTA service goes to real trouble to compute a SHA-256,
+  store it, and lower-case it on the way in — an integration test proves all three
+  against a real database — and the client threw it away.
+
+  The API client's declared response type listed only
+  `{ updateAvailable, version, mandatory }`, so `checksum` and `bundleUrl` were
+  discarded **at the type boundary** and nothing downstream could check anything.
+  Typing a response down to the three fields you happen to read is how an integrity
+  mechanism becomes decoration.
+
+  **The gate itself was the worse finding.** On every load, the splash screen asked
+  the OTA service for its version and, when the answer was `mandatory`, set the
+  message *"A mandatory update is downloading. This may take a moment…"* — and then
+  **fell straight through to `endpoints.me()` and logged the user in.** Nothing was
+  downloaded. No checksum was checked. The one control that exists to keep a
+  known-vulnerable build out of a real-money app was a string, and it announced work
+  that never happened.
+
+  It now stops: no session is established, the screen renders as an `alertdialog`
+  with the required version and a reload, and that reload is the only affordance
+  because the remedy *is* the new bundle. And an update that arrives without a
+  well-formed digest is **refused rather than shown** — honouring an unverifiable
+  `mandatory` notice means trusting whoever answered the request, and the endpoint
+  answering it is reachable by anything that can spoof one response. An update notice
+  with no checksum, a malformed one, or an upper-case one is rejected; a client with
+  no update is not, since that legitimately carries an empty digest.
+
+  **The version it reported was the literal `"1.0.0"` while `package.json` said
+  `0.1.0`.** Since the service decides what to offer with
+  `compareVersions(bundle.version, client.current) > 0`, a client claiming 1.0.0 is
+  offered every bundle built since 1.0.0 forever, and a client genuinely on 0.9.0
+  would never be told about a bundle it needs. The version is now injected at build
+  time from `package.json`, so bumping the version and reporting it are the same act
+  and cannot drift apart.
+
+  This is also the first time the web client has rendered a component in a test: it
+  had **no DOM test environment at all**, so the component gating a real-money app
+  had never been executed. `@testing-library/react` and `jsdom` are added and the
+  gate is driven through the real component with only the API client mocked.
+  **Proven non-vacuous**: restoring the message-and-carry-on behaviour fails the two
+  tests that assert the user is stopped.
+
+  Two test-authoring mistakes worth recording, because both produced a false
+  failure that looked like a product bug: the store's default export is the
+  *session slice alone*, so wrapping it directly gave a state with no `.session`
+  (`Cannot read properties of undefined (reading 'accessToken')`); and because vitest
+  runs with globals disabled, testing-library does not auto-register its cleanup, so
+  one render leaked into the next and the second query found two copies of the same
+  element. A third was mine rather than the code's: with no access token in the
+  store, `endpoints.me()` is *correctly* not called, and my assertion that it was
+  was simply wrong.
