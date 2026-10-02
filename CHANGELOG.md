@@ -1253,3 +1253,65 @@ dockerfile and service-scripts checks green.
   Current state: **14 services, 12 integration test files**, all of them executed by
   Postgres, Redis, a real Socket.io client, and a real JWT rather than by a
   stand-in.
+- **No Docker image had ever been built. All 14 now build, migrate, boot and report
+  healthy** — and running them found four defects nothing else could see.
+
+  The only check that had ever touched a Dockerfile verified that the file named as
+  the entrypoint exists. Its own success message claimed *"every Dockerfile builds,
+  runs, and exposes its own service"* — it did none of those three things, which is
+  the same overclaim as a green gate that verifies nothing, one layer down. The
+  message now says what it actually checks, and says who runs the images.
+
+  `scripts/image-smoke-check.sh` does the real thing: build, apply the service's own
+  migrations, start the container, and assert **the container's own HEALTHCHECK
+  reaches `healthy`**. A successful build is not a working image.
+
+  1. **Every healthcheck probed `localhost`, which on Alpine resolves to `::1`
+     only**, while the server binds IPv4 — so the probe got connection-refused
+     forever. The containers served perfectly and were marked unhealthy
+     permanently, which in compose `depends_on: service_healthy`, a Kubernetes
+     liveness probe or ECS is a restart loop. Now `127.0.0.1`, in all 14.
+
+  2. **api-gateway probed `/health` while serving `/v1/health`.** `/health` is not
+     exempt from the auth hook, so the probe got **401** on every attempt: a
+     permanently unhealthy gateway that was in fact routing traffic correctly.
+
+  3. **`@gp/config` imported `@gp/shared-types` without declaring it.** Harmless on
+     a full workspace install, fatal under the filtered install a Dockerfile does —
+     so **the image build failed outright**. A real undeclared dependency, hidden by
+     hoisting.
+
+  4. **The responsible-gaming container could not start at all.** It was the only
+     file in the repository using `import { Pool } from "pg"`; `pg` is CommonJS, and
+     Node's native ESM loader cannot detect its named exports, so the container died
+     with `SyntaxError: The requested module 'pg' does not provide an export named
+     'Pool'`. Every other service uses the default import, and `tsx` is lenient
+     enough locally to hide it — 692 unit tests, typecheck and lint all green over a
+     service whose production entrypoint threw on line 2.
+
+  Also: **four services had no `.env.example`** (realtime, responsible-gaming,
+  rewards, tournaments), so they could not be configured from the repo at all. The
+  keys are now generated from each service's own env schema, so they cannot drift;
+  realtime's is Redis-only and does not claim a `DATABASE_URL` it does not have.
+
+  And a missing discipline: every service validates its *configuration* at boot and
+  names the variable, but none checked its *dependencies*. The wallet container died
+  with `MaxRetriesPerRequestError` from inside ioredis and nothing anywhere said the
+  cause was Redis. `assertDependenciesReachable` now runs in `@gp/config` and fails
+  by name. Its position matters and is commented as such: it must run before the
+  first dependency *use*, because `await bus.subscribe(...)` at module scope is
+  itself a Redis round trip — the first version of this fix sat in `start()` and was
+  never reached, since the process was already dead.
+
+  Finally, `dockerfile-check.sh` gained the cheap static half of the lesson: a
+  HEALTHCHECK must probe a path `src/app.ts` actually registers, and must not use
+  `localhost`. That is a static check and cannot be the proof — the smoke test is —
+  but catching a path typo costs nothing instead of a five-minute build.
+  **Proven non-vacuous**: pointing api-gateway back at `/health` fails the check.
+
+  All 14 services verified individually: built, migrated, started, `healthy`.
+
+Gate: 692 TS tests, 28 landing, 98 detection, 134 integration, 57 OpenAPI
+contracts; lint 0, typecheck 0, build clean, migrations, dockerfile,
+service-scripts and integration-coverage checks green, plus a real image built and
+health-verified in CI.

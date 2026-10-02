@@ -207,10 +207,20 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
 
-      # Exists because 6 images built the wrong package and the realtime image
-      # started the wrong service, none of which any other gate could see.
-      - name: verify each Dockerfile builds and runs its own service
+      # Static agreement only -- it never builds or runs anything, which is why its
+      # own success message says so. Running the images is what found the IPv6
+      # health-probe bug, the gateway probing a path it does not serve, an undeclared
+      # workspace dependency, and a CJS named-import that killed the responsible-gaming
+      # container at startup.
+      - name: verify each Dockerfile agrees with its package and health route
         run: bash scripts/dockerfile-check.sh
+
+      # Builds one image, applies its migrations, starts the container, and asserts
+      # the container's own HEALTHCHECK reaches `healthy`. A successful build is not
+      # a working image: one of these produced a container that served perfectly and
+      # was marked unhealthy forever.
+      - name: build an image and prove the container reports healthy
+        run: bash scripts/image-smoke-check.sh ota
 
   build:
     name: build

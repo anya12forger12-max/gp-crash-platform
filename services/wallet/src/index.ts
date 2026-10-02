@@ -1,6 +1,6 @@
 import { Redis } from "ioredis";
 import pg from "pg";
-import { loadEnv } from "@gp/config";
+import { loadEnv, assertDependenciesReachable } from "@gp/config";
 import { EventBus } from "@gp/event-bus";
 import { walletEnvSchema } from "./env.js";
 import { PgWalletRepository } from "./repo.js";
@@ -21,6 +21,16 @@ const bus = new EventBus(env.REDIS_URL);
 // it would ship a rewards programme that pays nothing. Constructing it here,
 // unconditionally, is what makes that impossible.
 const ledger = new DoubleEntryLedger(pool);
+
+// A wallet with no Redis or no database has nothing correct to serve, and the
+// alternative is an opaque `MaxRetriesPerRequestError` from inside ioredis with no
+// indication that Redis is the cause.
+//
+// This has to run before the first dependency *use*, not merely before listening:
+// `await bus.subscribe(...)` below is itself a Redis round trip, so a check placed
+// in start() is never reached -- the process has already died by then. That ordering
+// is the whole point, and it is not obvious enough to leave to a reader.
+await assertDependenciesReachable({ redis, pool });
 
 const app: WalletService = await buildWalletService({
   env,

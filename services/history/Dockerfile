@@ -18,5 +18,9 @@ COPY --from=build /app ./
 COPY --from=build /app/node_modules ./node_modules
 USER node
 EXPOSE 3005
-HEALTHCHECK CMD wget -qO- http://localhost:3005/health || exit 1
+# # 127.0.0.1, not `localhost`: on Alpine `localhost` resolves to ::1 only, and
+# the server binds IPv4, so the named form fails and the container is marked
+# unhealthy forever while serving perfectly -- a restart loop in any
+# orchestrator that gates on health.
+HEALTHCHECK CMD wget -qO- http://127.0.0.1:3005/health || exit 1
 CMD ["node", "--import", "tsx", "services/history/dist/index.js"]

@@ -136,6 +136,9 @@ importers:
 
   packages/config:
     dependencies:
+      '@gp/shared-types':
+        specifier: workspace:*
+        version: link:../shared-types
       fastify:
         specifier: 4.29.1
         version: 4.29.1

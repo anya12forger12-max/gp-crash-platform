@@ -31,7 +31,8 @@ echo "checking Dockerfile / package / port agreement ..."
 declare -A seen_port=()
 
 for svc in "${SERVICES[@]}"; do
-  df="services/$svc/Dockerfile"
+  svc_dir="services/$svc"
+  df="$svc_dir/Dockerfile"
   if [[ ! -f "$df" ]]; then
     red "  $svc: no Dockerfile"
     fail=1
@@ -43,7 +44,7 @@ for svc in "${SERVICES[@]}"; do
   copy_target="$(grep -oE '^COPY services/[a-z0-9-]+ ' "$df" | head -1 | awk '{print $2}')"
   run_target="$(grep -oE 'services/[a-z0-9-]+/dist/index\.js' "$df" | head -1 | cut -d/ -f2)"
   expose="$(grep -oE '^EXPOSE [0-9]+' "$df" | awk '{print $2}')"
-  health_port="$(grep -oE 'localhost:[0-9]+/health' "$df" | grep -oE '[0-9]+' | head -1)"
+  health_port="$(grep -oE 'HEALTHCHECK CMD wget -qO- http://[^ /]*:[0-9]+' "$df" | grep -oE '[0-9]+$' | head -1)"
 
   problems=()
   [[ "$build_target" == "$pkg" ]] || problems+=("builds $build_target, expected $pkg")
@@ -70,11 +71,35 @@ for svc in "${SERVICES[@]}"; do
     problems+=("env default port $env_port != EXPOSE $expose")
   fi
 
+  # capture the whole path, not just the last segment: a greedy [^ ]* backtracks to
+  # the final slash, so /v1/health would come out as /health and then look wrong
+  hc_path="$(grep -oE 'HEALTHCHECK CMD wget -qO- http://[^ ]+' "$df" | head -1 | sed -E 's|.*http://[^/]+||')"
+  # 127.0.0.1 rather than localhost: on Alpine `localhost` resolves to ::1 only and
+  # the server binds IPv4, so the named form always fails and the container is
+  # marked unhealthy while serving perfectly.
+  if grep -q 'HEALTHCHECK.*http://localhost' "$df"; then
+    problems+=("HEALTHCHECK uses localhost, which resolves to ::1 on Alpine and never matches an IPv4 listener")
+  fi
+
   if [[ -n "$expose" ]]; then
     if [[ -n "${seen_port[$expose]:-}" ]]; then
       problems+=("port $expose already claimed by ${seen_port[$expose]}")
     fi
     seen_port[$expose]="$svc"
+  fi
+
+  # The healthcheck must probe a path the service actually serves.
+  #
+  # Running the image is what proved this matters. api-gateway probed `/health`
+  # while registering `/v1/health`, so the probe fell through to the auth hook and
+  # got 401 forever: the container served perfectly and was marked unhealthy, so
+  # any orchestrator gating on health would restart-loop it. A static comparison
+  # cannot be the proof -- scripts/image-smoke-check.sh runs the image -- but
+  # catching a path typo here costs nothing instead of a five-minute build.
+  if [[ -n "$hc_path" && -f "$svc_dir/src/app.ts" ]]; then
+    if ! grep -qE "app\.(get|route)\(\s*\"${hc_path}\"" "$svc_dir/src/app.ts"; then
+      problems+=("HEALTHCHECK probes ${hc_path} which src/app.ts does not register")
+    fi
   fi
 
   if [[ ${#problems[@]} -eq 0 ]]; then
@@ -87,7 +112,8 @@ done
 
 echo
 if [[ $fail -eq 0 ]]; then
-  green "every Dockerfile builds, runs, and exposes its own service"
+  green "every Dockerfile declares a runnable start, a reachable health probe, and a unique port"
+  echo "  (this is a static check; scripts/image-smoke-check.sh is what actually builds and runs an image)"
   exit 0
 fi
 red "dockerfile check FAILED"

@@ -1,12 +1,17 @@
 import { loadEnv } from "@gp/config";
-import { Pool } from "pg";
+// `pg` is CommonJS. Node's native ESM loader cannot statically detect its named
+// exports, so `import { Pool }` throws
+// `SyntaxError: The requested module 'pg' does not provide an export named 'Pool'`
+// at startup -- which is why this container had never run, and why every other
+// service here uses the default import. tsx is lenient enough locally to hide it.
+import pg from "pg";
 import { responsibleGamingEnvSchema } from "./env.js";
 import { buildResponsibleGamingService } from "./app.js";
 import { PgResponsibleGamingRepository, DecisionCache } from "./repo.js";
 import { Redis } from "ioredis";
 
 const env = loadEnv(responsibleGamingEnvSchema);
-const pool = new Pool({ connectionString: env.DATABASE_URL });
+const pool = new pg.Pool({ connectionString: env.DATABASE_URL });
 const redis = new Redis(env.REDIS_URL, { maxRetriesPerRequest: 3 });
 
 const { app } = await buildResponsibleGamingService({
