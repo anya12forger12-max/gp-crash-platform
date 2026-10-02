@@ -1,4 +1,18 @@
-/** Semver-lite comparison: enough for "is the client behind this bundle?". */
+/**
+ * Semver-lite comparison: enough for "is the client behind this bundle?".
+ *
+ * The subtlety is prerelease ordering. A missing segment is not a zero -- treating
+ * it as one puts the two sides on different paths, and comparing the leftover
+ * prerelease marker as a *string* against the number 0 inverts the result, because
+ * digits sort before letters: "beta" > "0" would rank `1.2.0-beta.1` as *newer*
+ * than `1.2.0`. That is backwards, and OTA is where it bites hardest: a client on
+ * a stable bundle would be offered the prerelease of the version it already runs,
+ * and would install unreleased code over a working app.
+ *
+ * So an absent segment means "this side is the release", and the side carrying the
+ * prerelease is the lower version. Numeric identifiers rank below alphanumeric
+ * ones, as semver requires, so `1.2.0-1` precedes `1.2.0-beta`.
+ */
 export function compareVersions(a: string, b: string): number {
   const parse = (v: string) =>
     v
@@ -8,13 +22,20 @@ export function compareVersions(a: string, b: string): number {
   const left = parse(a);
   const right = parse(b);
   for (let i = 0; i < Math.max(left.length, right.length); i++) {
-    const l = left[i] ?? 0;
-    const r = right[i] ?? 0;
+    const l = left[i];
+    const r = right[i];
+    if (l === undefined && r === undefined) continue;
+    // the longer version extends the shorter with a prerelease, so it is the older
+    if (l === undefined) return typeof r === "number" ? 0 : 1;
+    if (r === undefined) return typeof l === "number" ? 0 : -1;
     if (typeof l === "number" && typeof r === "number") {
       if (l !== r) return l < r ? -1 : 1;
-    } else if (String(l) !== String(r)) {
-      return String(l) < String(r) ? -1 : 1;
+      continue;
     }
+    // numeric identifiers have lower precedence than alphanumeric ones
+    if (typeof l === "number") return -1;
+    if (typeof r === "number") return 1;
+    if (l !== r) return String(l) < String(r) ? -1 : 1;
   }
   return 0;
 }

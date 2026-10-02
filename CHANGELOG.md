@@ -1193,3 +1193,44 @@ dockerfile and service-scripts checks green.
 Gate: 692 TS tests, 28 landing, 98 detection, 126 integration, 57 OpenAPI
 contracts; lint 0, typecheck 0, build clean, 14 services, migrations,
 dockerfile and service-scripts checks green.
+- **OTA ranked a prerelease as newer than its release, so a stable client would
+  have been offered the beta of the version it already runs**
+  (`tests/integration/ota-repo.test.ts`, `services/ota/src/bundle.ts`).
+
+  `compareVersions` filled absent segments with `?? 0`, which is what made the whole
+  thing wrong. `1.2.0-beta.1` parses to `[1, 2, 0, "beta", 1]` and `1.2.0` to
+  `[1, 2, 0]`, so the fourth segment put a *string* on one side and the *number 0* on
+  the other. The two then fell through to a string comparison -- and digits sort
+  before letters, so `"beta" > "0"` and the function returned 1. **The prerelease
+  came out newer than the release.**
+
+  OTA is where that costs the most. `resolveVersion` offers a bundle when
+  `compareVersions(bundle.version, client.current) > 0`, so a client on a stable
+  `1.2.0` would have been offered `1.2.0-beta.1`: unreleased code, downloaded and
+  installed over a working app, with a checksum to make it look deliberate. Nothing
+  else in the comparison was wrong -- segments were already compared numerically, so
+  `1.10.0 > 1.9.0` held, which is the other case this kind of helper usually gets
+  backwards.
+
+  An absent segment now means "this side is the release", and the side carrying the
+  prerelease is the lower version. Numeric identifiers rank below alphanumeric ones
+  as semver requires, so `1.2.0-1` precedes `1.2.0-beta`, while `1.2` and `1.2.0`
+  remain equal. **Proven non-vacuous**: with the prerelease branch removed the
+  comparison fails.
+
+  The rest of OTA's invariants were already sound and are now pinned against a real
+  database rather than a Map: **one active bundle per native-version range**,
+  enforced by the partial unique index the schema already carried, so two concurrent
+  activations resolve to one winner with no rejection rather than a raw constraint
+  violation; **a client never offered a bundle its wrapper is too old to run**,
+  checked before anything else, including the `2.10.0` versus `2.5.0` boundary; **a
+  client never offered the bundle it already runs**, which would otherwise re-download
+  tens of megabytes on every launch; and **checksums lower-cased on the way in**, so a
+  case-sensitive comparison on the client cannot pass on a differently-cased digest
+  and skip verification. That last one is validated at the API layer with
+  `isSha256`, and the repository trusting that is correct -- so the test sends a real
+  64-character digest rather than the 32 I first wrote.
+
+Gate: 692 TS tests, 28 landing, 98 detection, 134 integration, 57 OpenAPI
+contracts; lint 0, typecheck 0, build clean, 14 services, migrations,
+dockerfile and service-scripts checks green.
