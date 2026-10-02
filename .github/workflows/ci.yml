@@ -185,6 +185,14 @@ jobs:
       - name: every service is actually runnable
         run: bash scripts/service-scripts-check.sh
 
+      # The claim "every service is exercised by the integration suite" is only
+      # worth something if it stays true. A changelog entry is not a check, and
+      # filename-based reasoning gets this wrong: wallet, responsible-gaming,
+      # rewards and tournaments are covered cross-service, not by a file named
+      # after them.
+      - name: every service is exercised by the integration suite
+        run: bash scripts/integration-coverage-check.sh
+
   dockerfiles:
     name: dockerfiles
     runs-on: ubuntu-latest

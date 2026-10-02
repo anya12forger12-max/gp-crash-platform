@@ -1234,3 +1234,22 @@ dockerfile and service-scripts checks green.
 Gate: 692 TS tests, 28 landing, 98 detection, 134 integration, 57 OpenAPI
 contracts; lint 0, typecheck 0, build clean, 14 services, migrations,
 dockerfile and service-scripts checks green.
+- **"Every service is exercised by the integration suite" is now a CI check, not a
+  claim in a changelog** (`scripts/integration-coverage-check.sh`).
+
+  The suite grew one file at a time, and this round produced a good example of why
+  that matters. Asked whether wallet, responsible-gaming, rewards and tournaments had
+  database coverage, the honest-looking answer from filenames was no -- when in fact
+  all four are exercised by `money-path`, `protection-path` and `gateway-chain`.
+  Filename reasoning gives the wrong answer, and the fix is to check what the tests
+  actually import: each service must be imported by at least one file under
+  `tests/integration/`, matched against `services/<name>/src` so a same-named package
+  elsewhere cannot satisfy it.
+
+  It also refuses to pass on an empty suite, since "every service is covered" is
+  trivially true of zero tests. **Proven non-vacuous**: removing `ota-repo.test.ts`
+  fails with `ota not exercised by any integration test`.
+
+  Current state: **14 services, 12 integration test files**, all of them executed by
+  Postgres, Redis, a real Socket.io client, and a real JWT rather than by a
+  stand-in.
