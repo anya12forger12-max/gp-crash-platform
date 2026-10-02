@@ -1158,3 +1158,38 @@ service-scripts checks green, 14 services.
 Gate: 692 TS tests, 28 landing, 98 detection, 119 integration, 57 OpenAPI
 contracts; lint 0, typecheck 0, build clean, 14 services, migrations,
 dockerfile and service-scripts checks green.
+- **Self-referral was blocked in one HTTP handler and nowhere else — now the
+  database refuses it** (`services/referral/migrations/002_no_self_referral.cjs`).
+
+  Referral is the one place a user can generate money for another user, so its
+  invariants are financial invariants. Two were already in the schema where they
+  belong: `referred_id` is UNIQUE, so a player is referred once and by one person,
+  and `referral_commissions` is UNIQUE on `(bet_id, referrer_id)`, so a
+  redelivered `bet.settled` cannot pay the same referrer twice. The event bus
+  guarantees at-least-once delivery, so that second one is a routine path rather
+  than an edge case -- eight concurrent identical settlements still leave one row.
+
+  The third was enforced in the signup handler, and **only** there.
+  `insertRelations` is the method that actually writes these rows, and the one the
+  batch mapping job calls. It wrote `referrer_id = referred_id` without complaint.
+  A user has exactly one code of their own; entering it at their own signup would
+  have started them earning commission on their own betting.
+
+  The part that makes it worth a constraint rather than another guard: the row it
+  produces is **unrecoverable**. `referred_id` is UNIQUE, so once a user is
+  recorded as referred, every later legitimate referral for them conflicts and is
+  swallowed by the `ON CONFLICT DO NOTHING`. That player loses their referrer's
+  commission permanently, and no error is ever reported.
+
+  A CHECK constraint holds for every writer -- a future batch import, a script, a
+  direct repository call -- and cannot be bypassed the way a handler check can.
+  **Proven non-vacuous**: with the constraint removed from the migration the insert
+  resolves successfully and the test fails.
+
+  The handler check stays. It also rejects same-*device* referral via a second
+  auth call, which no constraint can express; this closes the path that had no
+  check at all rather than replacing the one that has a broader job.
+
+Gate: 692 TS tests, 28 landing, 98 detection, 126 integration, 57 OpenAPI
+contracts; lint 0, typecheck 0, build clean, 14 services, migrations,
+dockerfile and service-scripts checks green.
