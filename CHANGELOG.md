@@ -1108,3 +1108,53 @@ dockerfile checks green.
 Gate: 692 TS tests, 28 landing, 98 detection, 112 integration, 57 OpenAPI
 contracts; lint 0, typecheck 0, build clean, migrations, dockerfile and
 service-scripts checks green, 14 services.
+- **The VIP service executed by Postgres: concurrent volume cannot be lost, a claim
+  cannot be taken twice, and its errors now name the call that failed**
+  (`tests/integration/vip-repo.test.ts`).
+
+  VIP is where wagering volume becomes tier, and tier becomes rakeback, so the
+  counters *are* the mechanism. A player can easily have several bets settling at
+  once, so concurrent `addWagered` is the normal case rather than an exotic one --
+  and losing volume there does not throw. It silently slows a player's progression
+  and lowers the rakeback they are entitled to, which is the kind of defect that
+  surfaces months later as a complaint rather than as an alert.
+
+  The increments turned out to be correct: `total_wagered = total_wagered + $2`,
+  done by the database in one statement. So this suite exists mainly to **pin** that,
+  because the natural refactor -- read the row, add in application code, write it
+  back -- passes every sequential test and quietly loses money.
+  **Proven non-vacuous**: changing that one `+` to an absolute set fails two tests,
+  with `expected '10.00000000' to be '200.00000000'` for 20 concurrent settlements
+  and `expected '0.20000000' to be '0.30000000'` for the two-increment case.
+
+  Also proven here, because only a database can arbitrate them:
+
+  * **A rakeback claim cannot be taken twice.** The idempotency key is the only
+    thing between a retried request and a double-spend. A retry returns null and
+    leaves exactly one row -- and so do eight *concurrent* identical claims, which
+    a check-then-insert could not survive.
+  * **Money stays exact.** `0.1 + 0.2` is `0.30000000000000004` in binary floating
+    point; a loyalty counter that drifts disagrees with the wallet. The stored
+    values come back as the exact 8-decimal strings.
+  * **The seeded tier ladder is a ladder.** Levels and thresholds strictly increase,
+    because selection reads this table and a ladder that doubled back would make a
+    player's tier depend on row order.
+  * **A tier change is recorded once.** `applyTierChange` locks the row, so a
+    replayed transition is a no-op rather than duplicated history.
+
+  One real defect, small but the kind that costs an engineer time at the worst
+  moment: **all five progress methods reported the previous method's name in their
+  errors.** Copy-paste, so `addWagered` on a missing row threw
+  `VipRowMissingError: addRakeback ...` -- pointing at a call that was never made.
+  In a money path the error's job is to say which call to look at. The labels are
+  now correct, and a test asserts each one so they cannot drift apart again.
+
+  Two migration-ordering notes worth recording: `vip_tier_history` is created in
+  migration **002**, not 001, and the migration file already carries a comment
+  noting it was missing from the schema spec; and the threshold column is
+  `min_wager`, not `threshold_wagered`. Both cost a test author a wrong assumption
+  first.
+
+Gate: 692 TS tests, 28 landing, 98 detection, 119 integration, 57 OpenAPI
+contracts; lint 0, typecheck 0, build clean, 14 services, migrations,
+dockerfile and service-scripts checks green.

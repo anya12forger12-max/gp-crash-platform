@@ -92,7 +92,7 @@ export class PgVipRepository implements VipRepository {
        RETURNING ${PROGRESS_COLUMNS}`,
       [userId, baseTierId],
     );
-    return PgVipRepository.expect(res.rows, userId, "addWagered");
+    return PgVipRepository.expect(res.rows, userId, "ensureProgress");
   }
 
   async addWagered(userId: string, amount: string): Promise<ProgressRow> {
@@ -101,7 +101,7 @@ export class PgVipRepository implements VipRepository {
         WHERE user_id = $1 RETURNING ${PROGRESS_COLUMNS}`,
       [userId, amount],
     );
-    return PgVipRepository.expect(res.rows, userId, "addRakeback");
+    return PgVipRepository.expect(res.rows, userId, "addWagered");
   }
 
   async addRakeback(userId: string, amount: string): Promise<ProgressRow> {
@@ -110,7 +110,7 @@ export class PgVipRepository implements VipRepository {
         WHERE user_id = $1 RETURNING ${PROGRESS_COLUMNS}`,
       [userId, amount],
     );
-    return PgVipRepository.expect(res.rows, userId, "setRakebackAccrued");
+    return PgVipRepository.expect(res.rows, userId, "addRakeback");
   }
 
   async setRakebackAccrued(userId: string, amount: string): Promise<ProgressRow> {
@@ -119,7 +119,7 @@ export class PgVipRepository implements VipRepository {
         WHERE user_id = $1 RETURNING ${PROGRESS_COLUMNS}`,
       [userId, amount],
     );
-    return PgVipRepository.expect(res.rows, userId, "addLoyaltyCoins");
+    return PgVipRepository.expect(res.rows, userId, "setRakebackAccrued");
   }
 
   async addLoyaltyCoins(userId: string, amount: string): Promise<ProgressRow> {
