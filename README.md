@@ -98,11 +98,38 @@ landing page and detection tooling.
 
 ```bash
 pnpm install
+```
+
+### Run the whole platform
+
+The stack brings up Postgres, Redis and all 14 services, applying each service's
+own migrations first:
+
+```bash
+bash scripts/compose-generate.sh                       # regenerate if ports moved
+docker-compose -f infra/docker-compose.stack.yml up -d # start everything
+docker-compose -f infra/docker-compose.stack.yml ps    # wait for "healthy"
+```
+
+Per-service env is derived from each service's **own** env schema, so the file
+cannot drift from what a service requires. Every value in it is a local
+development value.
+
+### Run one service, against local datastores
+
+```bash
+docker run -d --name gp-postgres -e POSTGRES_USER=gp \
+  -e POSTGRES_PASSWORD=gp_dev_password -e POSTGRES_DB=gp \
+  -p 5432:5432 postgres:16-alpine
 docker run -d --name gp-redis -p 6379:6379 redis:7-alpine
 
 cp .env.example .env   # then fill in real values; never commit it
 
-for svc in auth wallet game payment referral history ota vip admin-risk; do
+# every service that owns a schema. Each uses its own `--schema`, so a service
+# directory name is not always its schema name: `responsible-gaming` owns
+# `responsible_gaming`.
+for svc in auth wallet game history payment ota vip referral admin-risk \
+          responsible-gaming rewards tournaments; do
   (cd services/$svc && npm run migrate)
 done
 

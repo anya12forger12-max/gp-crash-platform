@@ -1,0 +1,87 @@
+#!/usr/bin/env bash
+# The stack file must describe a stack that can actually start.
+#
+# `infra/docker-compose.stack.yml` is generated, so it can be wrong in two ways a
+# generated file always can: the generator drifts from the services, or the file is
+# regenerated but never run. Both happened.
+#
+# What this asserts, without needing to boot 14 containers on every commit:
+#
+#   * it parses, and declares every service that has a Dockerfile
+#   * every service has a healthcheck, so `docker-compose ps` can report readiness
+#     rather than leaving an operator to guess when the stack is up
+#   * every service's DATABASE_URL selects the schema that service's own migrate
+#     script declares -- `responsible-gaming` owns `responsible_gaming`, not
+#     `responsible-gaming`, and the mismatch only surfaces when a query touches a
+#     table
+#   * no service URL points at a host that no service provides
+set -euo pipefail
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT"
+
+python3 - <<'PY'
+import json, pathlib, re, sys
+import yaml
+
+stack = pathlib.Path("infra/docker-compose.stack.yml")
+if not stack.is_file():
+    print("  infra/docker-compose.stack.yml is missing", file=sys.stderr)
+    sys.exit(1)
+doc = yaml.safe_load(stack.read_text())
+services = doc.get("services") or {}
+problems = []
+
+# what each service owns, from its own migrate script
+owned = {}
+for d in sorted(pathlib.Path("services").iterdir()):
+    df = d / "Dockerfile"
+    if not df.is_file():
+        continue
+    name = d.name
+    if name not in services:
+        problems.append(f"{name}: has a Dockerfile but no stack service")
+        continue
+    pkg = json.loads((d / "package.json").read_text())
+    m = re.search(r"--schema[= ]([A-Za-z0-9_]+)", pkg.get("scripts", {}).get("migrate", "") or "")
+    if m:
+        owned[name] = m.group(1)
+    if "healthcheck" not in services[name]:
+        problems.append(f"{name}: no healthcheck, so readiness is unobservable")
+
+for name, schema in sorted(owned.items()):
+    url = (services[name].get("environment") or {}).get("DATABASE_URL", "")
+    # Compare the decoded value exactly. A substring test would have been
+    # vacuous: `search_path%3Dgame` is a prefix of `search_path%3Dgames`, so
+    # pointing a service at the wrong schema would have passed.
+    from urllib.parse import parse_qs, unquote, urlparse
+    q = parse_qs(urlparse(url).query)
+    got = (q.get("options") or [""])[0]
+    selected = ""
+    m2 = re.search(r"search_path=([A-Za-z0-9_]+)", got)
+    if m2:
+        selected = m2.group(1)
+    if not selected:
+        problems.append(f"{name}: DATABASE_URL does not select a schema")
+    elif selected != schema:
+        problems.append(f"{name}: DATABASE_URL selects schema {selected!r}, service owns {schema!r}")
+
+# every *_URL that names a service in this stack must be resolvable
+for name, svc in services.items():
+    for key, value in (svc.get("environment") or {}).items():
+        if not key.endswith("_URL") or "localhost:9999" in str(value):
+            continue
+        m = re.match(r"https?://([a-z0-9-]+):(\d+)", str(value))
+        if m and m.group(1) not in services and m.group(1) not in ("postgres", "redis"):
+            problems.append(f"{name}: {key} points at {m.group(1)}, which no service provides")
+
+for p in problems:
+    print(f"  {p}")
+sys.exit(1 if problems else 0)
+PY
+status=$?
+
+if [ "$status" -ne 0 ]; then
+  echo "stack check FAILED: the generated stack cannot be trusted to start"
+  exit 1
+fi
+echo "stack check passed ($(grep -c '^  [a-z-]*:$' infra/docker-compose.stack.yml) blocks, every service has a healthcheck)"

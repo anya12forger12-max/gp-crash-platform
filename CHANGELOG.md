@@ -1315,3 +1315,76 @@ Gate: 692 TS tests, 28 landing, 98 detection, 134 integration, 57 OpenAPI
 contracts; lint 0, typecheck 0, build clean, migrations, dockerfile,
 service-scripts and integration-coverage checks green, plus a real image built and
 health-verified in CI.
+- **The platform can now be run as one thing — and running it found a URL that
+  routed admin actions to the wrong service** (`infra/docker-compose.stack.yml`,
+  `scripts/compose-generate.sh`, `scripts/stack-check.sh`).
+
+  Every service had been verified individually by this point, which is exactly the
+  state in which a system can be green end to end and still not run. There was no
+  full-stack compose file at all: `infra/docker-compose.yml` defined Postgres, Redis
+  and MinIO and nothing else, so the documented way to run the product brought up
+  datastores and stopped.
+
+  **`docker-compose up` could not start either.** MinIO's image cannot be pulled
+  here (`pull access denied`), and nothing in the platform consumes S3 -- no service
+  reads a bucket and no env schema has one. So an unused service was making the
+  committed local environment fail outright. It now sits behind a `profiles` entry
+  rather than being deleted, so `up --profile s3` still works if an object store is
+  ever wanted.
+
+  **The `.env.example` was pointing admin traffic at the wrong service.**
+  `ADMIN_RISK_URL` advertised port **3010**, which is *realtime's* port -- so an
+  admin action was routed to a different service and appeared to succeed, which is
+  worse than a 404. `REALTIME_URL` pointed at **3004**, which is nobody's port at
+  all, and `responsible-gaming`, `rewards` and `tournaments` had no entry and could
+  not be addressed by name. Ports drift silently: nothing tests, types or builds
+  against a number written in a document.
+  `scripts/service-url-check.sh` now asserts every advertised service URL matches
+  that service's real port, and deliberately ignores external endpoints such as
+  `CDN_BASE_URL` which legitimately point outside the platform.
+  **Proven non-vacuous**: restoring `ADMIN_RISK_URL` to 3010 fails with
+  `ADMIN_RISK_URL points at 3010, service runs on 3011 -- 3010 is realtime's port`.
+
+  The stack file is **generated**, because a hand-maintained 14-service compose file
+  is a second source of truth that rots. `scripts/compose-generate.sh` reads each
+  service's **own env schema** and derives a value that satisfies the zod rule
+  beside each key, so a service that gains a required variable gets one rather than
+  `"local"`. Getting there cost three iterations of my own bugs, each of which is a
+  way a generated file silently misleads:
+
+  * every required variable was set to the string `"local"`, shorter than the
+    schema's own minimum, so all 14 containers crash-looped on
+    `SERVICE_TOKEN: String must contain at least 16 character(s)`
+  * `REDIS_URL` was passed through the generic resolver and became
+    `http://redis-url.localhost:9999`; ioredis read the path as a filename and every
+    service died with `connect EACCES /`. Connection URLs are now set from the
+    stack's own service names, after the resolver runs
+  * `OTA_URL` resolved to `ota-url.localhost` because the lookup was case-sensitive
+    against lower-case service names, and `auth`/`api-gateway` were missing the JWT
+    secrets and base service URLs **entirely** -- those come from `baseEnvSchema` in
+    `@gp/config`, which a scan of the service's own file cannot see. Both are now
+    handled, and the gateway resolves all 14 upstreams to real services
+
+  `scripts/stack-check.sh` asserts the generated file still describes something that
+  can start: every Dockerfile has a stack service, every service has a healthcheck
+  so readiness is observable, and every `DATABASE_URL` selects the schema that
+  service's **own migrate script** declares. That last one is not the directory
+  name -- `responsible-gaming` owns the schema `responsible_gaming`, and the
+  mismatch only surfaces when a query touches a table.
+
+  **A note on that check, because it is the whole theme of this repository**: its
+  first version compared the search_path as a **substring**, and `search_path%3Dgame`
+  is a prefix of `search_path%3Dgames` -- so pointing a service at the wrong schema
+  passed. A gate that cannot fail is exactly what I have been hunting all round, and
+  I wrote one in the same breath. It now decodes and compares exactly.
+
+  **Verified, all 16 containers healthy at once**: Postgres, Redis and all 14
+  services. A public route resolves `gateway -> ota -> Postgres` and returns 200. A
+  request with a valid JWT traverses `gateway -> wallet -> Postgres` and returns the
+  domain answer (`404 wallet not found`, for a user who has no wallet yet) rather
+  than a routing failure, and the same request with a malformed token is rejected
+  **401 at the gateway**, never reaching the wallet.
+
+  README's getting-started had its own gaps: it started Redis but never Postgres,
+  and its migration loop listed 10 of the 12 schema-owning services, so following it
+  exactly produced a half-migrated platform. Both rewritten.

@@ -32,7 +32,14 @@ services:
       timeout: 5s
       retries: 10
 
+  # Nothing in the platform consumes S3: no service reads a bucket, and no env
+  # schema has one. This entry also made `docker-compose up` fail outright, because
+  # `minio/minio:latest` cannot be pulled here ("pull access denied") -- so the
+  # committed local environment could not start at all. It stays here behind a
+  # profile rather than being deleted, so `up --profile s3` still works if an
+  # object store is ever wanted.
   minio:
+    profiles: ["s3"]
     image: minio/minio:latest
     container_name: gp-minio
     command: ["server", "/data", "--console-address", ":9001"]

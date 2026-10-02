@@ -193,6 +193,19 @@ jobs:
       - name: every service is exercised by the integration suite
         run: bash scripts/integration-coverage-check.sh
 
+      # Ports drift silently. `.env.example` once advertised REALTIME_URL as :3004
+      # (not any service's port) and ADMIN_RISK_URL as :3010 -- which is realtime's
+      # port, so an admin action was routed to a different service and appeared to
+      # succeed. Nothing tests, types or builds against a port number in a doc.
+      - name: advertised service URLs match real ports
+        run: bash scripts/service-url-check.sh
+
+      # The generated stack file must still describe a stack that can start:
+      # every service present, every one with a healthcheck, and every DATABASE_URL
+      # selecting the schema that service's own migrate script declares.
+      - name: the generated stack is internally consistent
+        run: bash scripts/stack-check.sh
+
   dockerfiles:
     name: dockerfiles
     runs-on: ubuntu-latest
