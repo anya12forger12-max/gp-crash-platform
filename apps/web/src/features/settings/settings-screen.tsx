@@ -2,7 +2,7 @@ import { useDispatch, useSelector } from "react-redux";
 import { Button, Card, SectionTitle, Badge } from "@gp/ui";
 import { LogOut, Copy, Check } from "lucide-react";
 import { useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import type { AppDispatch, RootState } from "../../app/store.js";
 import { sessionCleared } from "../../app/store.js";
 import { ThemeSettings, MultiplierLegend } from "./theme-settings.js";
@@ -47,7 +47,15 @@ export function SettingsScreen() {
         <SectionTitle>Play responsibly</SectionTitle>
         <p className="text-[var(--text-sm)] leading-relaxed text-[var(--text-muted)]">
           Every round is provably fair — verify any result before you play. Set deposit limits, take
-          breaks, and never chase a loss. If gambling stops being fun, take a break.
+          breaks, and never chase a loss. If gambling stops being fun, take a break. These controls are
+          under{" "}
+          {/* a router Link, not an <a href>: a full page load would re-run the splash
+              and the session gate, which is a poor thing to do behind a responsible-
+              gambling link */}
+          <Link className="underline" to="/responsible-gaming">
+            Play Responsibly
+          </Link>
+          : your limits can be tightened at any time, and self-exclusion refuses every bet immediately.
         </p>
         <div className="flex flex-wrap gap-2">
           <Badge tone="info">18+ only</Badge>

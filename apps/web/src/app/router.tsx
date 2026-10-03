@@ -12,6 +12,7 @@ import { WalletScreen } from "../features/wallet/wallet-screen.js";
 import { SettingsScreen } from "../features/settings/settings-screen.js";
 import { ReferralScreen } from "../features/referral/referral-screen.js";
 import { FairnessScreen } from "../features/fairness/fairness-screen.js";
+import { ResponsibleGamingScreen } from "../features/responsible-gaming/responsible-gaming-screen.js";
 
 /** Shell, login and crash are eager; everything else is lazy per the spec. */
 const NotReady = () => (
@@ -53,6 +54,7 @@ export function AppRouter() {
                     <Route path="/profile" element={<NotReady />} />
                     <Route path="/settings" element={<SettingsScreen />} />
                     <Route path="/fairness" element={<FairnessScreen />} />
+                    <Route path="/responsible-gaming" element={<ResponsibleGamingScreen />} />
                     <Route path="/vip" element={<NotReady />} />
                     <Route path="/referral" element={<ReferralScreen />} />
                     <Route path="/leaderboard" element={<NotReady />} />

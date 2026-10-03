@@ -151,6 +151,35 @@ export const endpoints = {
   games: () => api<Array<{ code: string; name: string; enabled: boolean }>>("/v1/games"),
   crashCurrent: () => api<CrashRoundSnapshot>("/v1/games/crash/current"),
   crashRounds: (limit = 20) => api<{ rounds: Array<{ roundId: string; crashPoint: number }> }>(`/v1/games/crash/rounds?limit=${limit}`),
+  /**
+   * Responsible-gambling state. These four endpoints existed and were never called:
+   * the settings screen told players to "set deposit limits" and "take breaks" while
+   * the client could do neither. Wired here rather than invented, so the client and
+   * the service cannot disagree about what the controls are.
+   */
+  playerLimits: () =>
+    api<{ depositLimit?: string; lossLimit?: string; sessionLimitMinutes?: number }>(
+      "/v1/player/limits",
+    ),
+  setPlayerLimits: (body: {
+    depositLimit?: string;
+    lossLimit?: string;
+    sessionLimitMinutes?: number;
+  }) => api<unknown>("/v1/player/limits", { method: "PUT", body }),
+  playerExclusions: () =>
+    api<{
+      items: Array<{ id?: string; type: string; reason?: string | null; startsAt?: string; endsAt?: string | null }>;
+    }>("/v1/player/exclusions").then((r) => r.items),
+  createSelfExclusion: (days: number, reason?: string) =>
+    api<unknown>("/v1/player/exclusions", {
+      method: "POST",
+      body: { type: "self_exclusion", days, ...(reason ? { reason } : {}) },
+    }),
+  playerAttestation: () =>
+    api<{ attestation: { verifiedAt?: string | null } | null }>("/v1/player/attestation").then(
+      (r) => Boolean(r.attestation?.verifiedAt),
+    ),
+
   fairnessSeeds: () =>
     api<{ clientSeed: string; serverSeedHash: string; nonce: number }>("/v1/games/fairness/seeds"),
   setClientSeed: (clientSeed: string) => api<{ ok: boolean }>("/v1/games/fairness/client-seed", { method: "POST", body: { clientSeed } }),

@@ -1555,3 +1555,62 @@ contracts; lint 0, typecheck 0, build clean, and six artefact-level checks green
   so a stricter verifier would refuse honest seeds. I asserted `endpoints.me()` was
   called on a path where correctly it is not. And the empty-key vector surfaced a
   real cross-implementation difference that I had assumed did not exist.
+- **The settings screen told players to "set deposit limits" and "take breaks".
+  Neither was possible.** (`apps/web/src/features/responsible-gaming/`)
+
+  `apps/web` contained **no reference at all** to `/v1/player/limits`,
+  `/v1/player/exclusions` or `/v1/player/attestation`. There was no navigation entry
+  for them, only a "Play responsibly" card in settings whose entire content was
+  prose: *"Set deposit limits, take breaks, and never chase a loss. If gambling stops
+  being fun, take a break."*
+
+  Every control that sentence names was unreachable. That is a different class of
+  defect from an unfinished feature: the product was describing, in its own interface,
+  protections it did not offer. For a real-money business the misrepresentation and
+  the missing control are the same finding.
+
+  The service had implemented all of it, and implemented it properly — a player may
+  only ever **lower** a limit, because raising is deliberately absent from the player
+  surface and the upsert clamps to the platform default, which is the correct rule for
+  a limit rather than a starting point. None of it was reachable.
+
+  So there is now a **Play Responsibly** screen that shows the player's real deposit,
+  loss and session limits, lets them tighten any of them, and offers self-exclusion
+  for 24 hours, 7 days or 30 days. It is in the navigation, and the settings copy that
+  names the controls now links to them.
+
+  Two details in the copy are deliberate:
+
+  * **Self-exclusion is described as irreversible before the player commits**, not
+    after. The service exposes no lifting route and deliberately implies no end date,
+    because a "lifting point" would invite an appeal process that does not exist. The
+    button says so rather than letting a player discover it afterwards.
+  * **The client cannot raise a limit, and says so.** There is no field for it, and
+    the confirmation states the rule rather than leaving the player to wonder why a
+    larger number did not take.
+
+  The negative tests are the ones that matter, because a responsible-gambling control
+  that fails **open** is worse than one that is absent: a player who cannot read their
+  limits must never be shown something that reads as "unbounded" or "platform
+  default". So an unread state renders as an explicit *unknown* with the block
+  withheld, a service rejection surfaces as an alert rather than a success message,
+  and only the fields the player actually filled in are sent — an untouched limit is
+  left alone rather than echoed back.
+
+  **That test caught a fail-open in my own work.** When `playerLimits()` rejected, I
+  had the block still rendering with `limits === null`, which displays "platform
+  default" in all three fields — exactly the false statement the test exists to
+  prevent, written by me, two minutes earlier. Fixed with a `loaded` flag distinct
+  from `limits`, because "not read" and "no personal limit" must never render the same
+  thing.
+  **Proven non-vacuous**: removing that one guard fails the test.
+
+  My first non-vacuity attempt was **invalid and I discarded it**: the mutation broke
+  the file's syntax, so the suite reported 82 tests instead of 90 — a load failure I
+  briefly read as a result. Re-done as a single-token change (`{loaded ?` to
+  `{true ?`), it fails exactly the one test it should.
+
+  And a correction to something I said mid-round: I claimed no route existed to set a
+  deposit limit. That was my grep deduplicating `GET /v1/player/limits` and
+  `PUT /v1/player/limits` to the same string. `PUT` does exist, with exactly the
+  correct monotonicity rule. The gap was that the client never called it.
