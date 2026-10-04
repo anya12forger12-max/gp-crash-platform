@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useDispatch, useSelector, useStore } from "react-redux";
 
 import { connectRealtime, forgetOwnBets, realtimeConfig, type RealtimeConnection } from "./socket.js";
@@ -16,6 +16,48 @@ import type { AppDispatch, RootState } from "../app/store.js";
  * The open/close/reopen rule lives in `lifecycle.ts` so it is testable without a
  * DOM; this component is the thin effect that applies it.
  */
+/**
+ * The betting surface components are allowed to use.
+ *
+ * The provider owned the socket but exposed nothing, so the crash screen could not
+ * emit -- and did not need to, because it fabricated its own results. This is that
+ * missing link, and it is deliberately a *betting API* rather than the raw socket:
+ * a screen should not have to know the transport, and every caller should get the
+ * acknowledgement contract rather than reinventing it.
+ *
+ * Every method returns a promise rather than firing and forgetting, because a bet is
+ * the one action in this app where "it probably worked" is not good enough: the
+ * acknowledgement is what tells the UI whether the stake left the wallet.
+ */
+export type BetResult =
+  | { ok: true; betId: string }
+  | { ok: false; reason: string; code?: string };
+
+export interface RealtimeApi {
+  connected: boolean;
+  placeBet(input: {
+    roundId: string;
+    amount: string;
+    autoCashout?: string;
+    idempotencyKey: string;
+  }): Promise<BetResult>;
+  cashout(betId: string): Promise<{ ok: boolean; reason?: string; payout?: string }>;
+  cancel(betId: string): Promise<{ ok: boolean; reason?: string }>;
+}
+
+export const RealtimeContext = createContext<RealtimeApi | null>(null);
+
+export function useBetting(): RealtimeApi {
+  const api = useContext(RealtimeContext);
+  if (!api) {
+    throw new Error(
+      "useBetting must be used inside <RealtimeProvider>. A screen that cannot reach the " +
+        "socket must not guess at outcomes.",
+    );
+  }
+  return api;
+}
+
 export function RealtimeProvider({ children }: { children: ReactNode }) {
   const store = useStore<RootState>();
   const dispatch = useDispatch<AppDispatch>();
@@ -58,5 +100,53 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
   // close on unmount, independent of the effect's cleanup ordering
   useEffect(() => () => connRef.current?.close(), []);
 
-  return <>{children}</>;
+  // mirrors the connection so the UI can refuse to offer a bet it cannot place. Poll
+  // free: the effect below is the only thing that may open or close the socket.
+  const [connected, setConnected] = useState(false);
+  useEffect(() => {
+    const id = setInterval(() => setConnected(connRef.current?.connected() ?? false), 1000);
+    return () => clearInterval(id);
+  }, []);
+
+  /**
+   * Emit with an acknowledgement, as a promise.
+   *
+   * The timeout is not defensive decoration. A socket that is connected but wedged
+   * never calls the ack, so without it a bet button would spin forever and the player
+   * would reasonably assume their stake was placed. On timeout the answer is
+   * explicitly "unknown", never "ok" -- claiming success would be a lie, and the
+   * idempotency key is what makes a retry safe.
+   */
+  const emitWithAck = useCallback(
+    <T,>(event: "bet:place" | "bet:cashout" | "bet:cancel", payload: unknown, ms = 8000): Promise<T> =>
+      new Promise<T>((resolve) => {
+        const conn = connRef.current;
+        if (!conn || !conn.connected()) {
+          resolve({ ok: false, reason: "not connected" } as T);
+          return;
+        }
+        const timer = setTimeout(
+          () => resolve({ ok: false, reason: "the server did not answer in time; nothing was confirmed" } as T),
+          ms,
+        );
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        (conn.socket as any).emit(event, payload, (ack: T) => {
+          clearTimeout(timer);
+          resolve(ack);
+        });
+      }),
+    [],
+  );
+
+  const api = useMemo<RealtimeApi>(
+    () => ({
+      connected,
+      placeBet: (input) => emitWithAck<BetResult>("bet:place", input),
+      cashout: (betId) => emitWithAck("bet:cashout", { betId }),
+      cancel: (betId) => emitWithAck("bet:cancel", { betId }),
+    }),
+    [connected, emitWithAck],
+  );
+
+  return <RealtimeContext.Provider value={api}>{children}</RealtimeContext.Provider>;
 }

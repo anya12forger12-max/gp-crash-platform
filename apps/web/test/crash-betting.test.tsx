@@ -1,0 +1,184 @@
+// @vitest-environment jsdom
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { render, screen, fireEvent, waitFor, cleanup } from "@testing-library/react";
+import { Provider } from "react-redux";
+import { MemoryRouter } from "react-router-dom";
+import { configureStore } from "@reduxjs/toolkit";
+
+import { CrashScreen } from "../src/features/crash/crash-screen.js";
+import { RealtimeContext, type RealtimeApi } from "../src/realtime/RealtimeProvider.js";
+import { sessionReducer, roundSnapshot } from "../src/app/store.js";
+import { feedReducer } from "../src/realtime/feed-slice.js";
+import type { BetResult } from "../src/realtime/RealtimeProvider.js";
+
+/**
+ * The crash screen, betting for real.
+ *
+ * This screen previously had no money path at all. "🚀 Place bet" set a local React
+ * string, and "💰 Cash out ₹18.50" computed `amount * (elapsed + 1)` and painted the
+ * result onto the canvas -- so it displayed a payout the server had never calculated
+ * and the wallet had never paid, in floating point, which the project's own rules
+ * forbid for money.
+ *
+ * The server side was complete the whole time: `bet:place`, `bet:cashout` and
+ * `bet:cashout`'s acknowledgement were all typed in the socket layer and tested there.
+ * What was missing was the link from the screen to the transport, which is what this
+ * file covers.
+ */
+
+const api = vi.hoisted(() => ({
+  connected: true,
+  placeBet: vi.fn(),
+  cashout: vi.fn(),
+  cancel: vi.fn(),
+}));
+
+/**
+ * PixiJS is stubbed because it needs a WebGL context that jsdom does not provide, and
+ * because it is not what this file is about: the money path, the refusal messages and
+ * the "never compute a payout locally" rule. Stubs are the right tool for the renderer
+ * and the wrong tool for the wallet -- the wallet is asserted through the real
+ * acknowledgement contract.
+ */
+vi.mock("../src/features/crash/canvas.js", () => {
+  class StubRenderer {
+    mount = async () => {};
+    init = async () => {};
+    destroy = () => {};
+    unmount = () => {};
+    roundWaiting = () => {};
+    roundStart = () => {};
+    tick = () => {};
+    crash = () => {};
+    cashout = () => {};
+    pushBet = () => {};
+    resize = () => {};
+    onFrame = () => () => {};
+    draw = () => {};
+    tickEffects = () => {};
+  }
+  return { CrashRenderer: StubRenderer };
+});
+
+vi.mock("../src/realtime/socket.js", async () => {
+  const actual = await vi.importActual<typeof import("../src/realtime/socket.js")>(
+    "../src/realtime/socket.js",
+  );
+  return { ...actual, realtimeSocket: () => null, newIdempotencyKey: () => "bet-test-key-0001" };
+});
+
+function renderScreen() {
+  const store = configureStore({ reducer: { session: sessionReducer, feed: feedReducer } });
+  store.dispatch(roundSnapshot({ roundId: "round-1", status: "running", serverSeedHash: "a".repeat(64) }));
+  expect(store.getState().session.crash.status).toBe("running");
+  const value: RealtimeApi = {
+    connected: api.connected,
+    placeBet: api.placeBet as unknown as RealtimeApi["placeBet"],
+    cashout: api.cashout as unknown as RealtimeApi["cashout"],
+    cancel: api.cancel as unknown as RealtimeApi["cancel"],
+  };
+  return render(
+    <Provider store={store}>
+      <RealtimeContext.Provider value={value}>
+        <MemoryRouter>
+          <CrashScreen />
+        </MemoryRouter>
+      </RealtimeContext.Provider>
+    </Provider>,
+  );
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  api.connected = true;
+  api.placeBet.mockResolvedValue({ ok: true, betId: "bet-1" } as BetResult);
+  api.cashout.mockResolvedValue({ ok: true });
+});
+
+afterEach(() => cleanup());
+
+describe("placing a real bet", () => {
+  it("sends the stake to the server as the exact string typed", async () => {
+    renderScreen();
+    const input = screen.getByLabelText(/stake|amount/i, { selector: "input" }) as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "25.50000000" } });
+    fireEvent.click(screen.getByTestId("place-bet"));
+
+    await waitFor(() => expect(api.placeBet).toHaveBeenCalled());
+    const sent = api.placeBet.mock.calls[0]![0];
+    // never through Number(): the project's rule is decimal strings, never floats
+    expect(sent.amount).toBe("25.50000000");
+    expect(sent.roundId).toBe("round-1");
+  });
+
+  it("sends an idempotency key so a retry cannot become a second bet", async () => {
+    renderScreen();
+    fireEvent.click(screen.getByTestId("place-bet"));
+    await waitFor(() => expect(api.placeBet).toHaveBeenCalled());
+    expect(api.placeBet.mock.calls[0]![0].idempotencyKey).toBeTruthy();
+  });
+
+  it("shows the stake the server accepted, not a made-up multiplier", async () => {
+    renderScreen();
+    fireEvent.click(screen.getByTestId("place-bet"));
+    expect(await screen.findByText(/Stake placed: 10/i)).toBeTruthy();
+    // the old UI claimed "In flight at 1.00x", which was never anything
+    expect(screen.queryByText(/In flight at/i)).toBeNull();
+  });
+
+  it("offers cash out for a real bet rather than computing a payout", async () => {
+    renderScreen();
+    fireEvent.click(screen.getByTestId("place-bet"));
+    const cashout = await screen.findByRole("button", { name: /cash out this bet/i });
+    // the button must not carry a rupee figure, because no payout exists yet
+    expect(cashout.textContent ?? "").not.toMatch(/₹/);
+    fireEvent.click(cashout);
+    await waitFor(() => expect(api.cashout).toHaveBeenCalledWith("bet-1"));
+  });
+
+  it("explains a responsible-gambling refusal instead of showing a generic error", async () => {
+    api.placeBet.mockResolvedValue({
+      ok: false,
+      reason: "this account is self-excluded",
+      code: "SELF_EXCLUDED",
+    } as BetResult);
+
+    renderScreen();
+    fireEvent.click(screen.getByTestId("place-bet"));
+
+    const alert = await screen.findByTestId("bet-error");
+    expect(alert.textContent).toMatch(/self-excluded/i);
+    // and it points at the control that did it, because that is what a player needs
+    expect(alert.textContent).toMatch(/play responsibly/i);
+  });
+
+  it("distinguishes a limit refusal from an exclusion refusal", async () => {
+    api.placeBet.mockResolvedValue({
+      ok: false,
+      reason: "deposit limit",
+      code: "DEPOSIT_LIMIT_EXCEEDED",
+    } as BetResult);
+    renderScreen();
+    fireEvent.click(screen.getByTestId("place-bet"));
+    expect((await screen.findByTestId("bet-error")).textContent).toMatch(/deposit limit/i);
+  });
+
+  it("does not claim success when the server does not answer", async () => {
+    api.placeBet.mockResolvedValue({
+      ok: false,
+      reason: "the server did not answer in time; nothing was confirmed",
+    } as BetResult);
+    renderScreen();
+    fireEvent.click(screen.getByTestId("place-bet"));
+    const alert = await screen.findByTestId("bet-error");
+    expect(alert.textContent).toMatch(/not confirmed|did not answer/i);
+    expect(screen.queryByText(/Stake placed/i)).toBeNull();
+  });
+
+  it("will not offer a bet while disconnected", async () => {
+    api.connected = false;
+    renderScreen();
+    expect(await screen.findByTestId("offline")).toBeTruthy();
+    expect((screen.getByTestId("place-bet") as HTMLButtonElement).disabled).toBe(true);
+  });
+});

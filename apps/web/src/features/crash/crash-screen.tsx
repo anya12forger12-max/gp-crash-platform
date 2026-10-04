@@ -1,10 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { useBetting } from "../../realtime/RealtimeProvider.js";
+import { realtimeSocket } from "../../realtime/socket.js";
+import { newIdempotencyKey } from "../../realtime/socket.js";
 import { useDispatch, useSelector } from "react-redux";
 import { Button, AmountInput, Card, Multiplier, Badge, Chip, EmptyState } from "@gp/ui";
 import { CrashRenderer } from "./canvas.js";
 import type { RootState, AppDispatch } from "../../app/store.js";
-import { roundSnapshot } from "../../app/store.js";
+import { balanceUpdated, roundSnapshot } from "../../app/store.js";
 import { endpoints } from "../../api/client.js";
 
 /** One rendered feed row. `username` is already a server-side pseudonym. */
@@ -19,6 +22,40 @@ interface FeedRow {
 
 /** Mirrors the server: m = elapsed * growth, snapped to each tick. See 05_SERVICE_LOGIC.md. */
 const GROWTH_PER_SECOND = 0.06;
+
+/**
+ * Turn a server refusal into something a player can act on.
+ *
+ * The responsible-gambling refusals are not errors in the usual sense -- they are the
+ * controls working. Before these controls were reachable at all, a player who hit one
+ * would have seen whatever generic message the transport produced, with no way to tell
+ * that the right thing had happened to them.
+ *
+ * The reason text from the server is preferred whenever it exists, because the service
+ * is the authority on why a bet was refused and duplicating that wording here would be
+ * a second place for it to drift.
+ */
+function refusalMessage(reason: string | undefined, code: string | undefined): string {
+  switch (code) {
+    case "SELF_EXCLUDED":
+      return "You are self-excluded, so betting is refused. This is what the Play Responsibly control does.";
+    case "COOLING_OFF":
+      return reason ?? "A cooling-off period is in effect, so betting is refused for now.";
+    case "AGE_UNVERIFIED":
+      return "Your age has not been verified, so betting is refused.";
+    case "DEPOSIT_LIMIT_REACHED":
+    case "DEPOSIT_LIMIT_EXCEEDED":
+      return "This stake would take you past your deposit limit. Lower the amount, or change the limit under Play Responsibly.";
+    case "LOSS_LIMIT_REACHED":
+      return "This stake would take you past your loss limit. Lower the amount, or change the limit under Play Responsibly.";
+    case "SESSION_LIMIT_REACHED":
+      return "Your session limit for this sitting has been reached.";
+    case "INSUFFICIENT_FUNDS":
+      return reason ?? "Not enough balance for that stake.";
+    default:
+      return reason ?? "the bet was refused";
+  }
+}
 
 export function CrashScreen() {
   const dispatch = useDispatch<AppDispatch>();
@@ -51,7 +88,25 @@ export function CrashScreen() {
   const [amount, setAmount] = useState("10");
   const [autoCashout, setAutoCashout] = useState(false);
   const [autoAt, setAutoAt] = useState("2.00");
-  const [inFlight, setInFlight] = useState<string | null>(null);
+
+  /**
+   * The player's own open bet.
+   *
+   * This used to be a `string | null` holding a fake multiplier, set by a button that
+   * called no API, and cashing out computed a payout as `amount * (elapsed + 1)` and
+   * painted it on the canvas. So the screen displayed money the server had never
+   * computed and the wallet had never paid -- and it did that arithmetic in floating
+   * point, which the project's own rules forbid for money ("decimal.js, never JS
+   * floats").
+   *
+   * Now every figure shown to the player comes from the server: the accepted amount,
+   * the payout, and the balance that follows each. Nothing here computes money.
+   */
+  const [openBet, setOpenBet] = useState<{ betId: string; amount: string } | null>(null);
+  const [placing, setPlacing] = useState(false);
+  const [betError, setBetError] = useState<string | null>(null);
+  const [settled, setSettled] = useState<{ payout: string; betId: string } | null>(null);
+  const betting = useBetting();
 
   // mount the Pixi stage once
   useEffect(() => {
@@ -123,8 +178,77 @@ export function CrashScreen() {
     };
   }, [dispatch]);
 
+  /**
+   * The server's outcomes, not local optimism.
+   *
+   * `bet:cashed_out` carries the payout the wallet actually paid, so that string is
+   * displayed verbatim. Nothing in this file multiplies an amount by a multiplier to
+   * show a result.
+   */
+  useEffect(() => {
+    const socket = realtimeSocket();
+    if (!socket) return;
+    const onCashed = (payload: { betId: string; payout: string; balance: string }) => {
+      setSettled({ betId: payload.betId, payout: payload.payout });
+      setOpenBet(null);
+      dispatch(balanceUpdated(payload.balance));
+    };
+    const onRejected = () => {
+      setOpenBet(null);
+    };
+    socket.on("bet:cashed_out", onCashed);
+    socket.on("bet:rejected", onRejected);
+    return () => {
+      socket.off("bet:cashed_out", onCashed);
+      socket.off("bet:rejected", onRejected);
+    };
+  }, [dispatch]);
+
   const running = crash.status === "running";
-  const canBet = running && !inFlight;
+  const canBet = running && !openBet && !placing && betting.connected;
+
+  /**
+   * Place a real bet.
+   *
+   * The amount is sent as the exact string the player typed rather than through
+   * `Number(...)`, and an idempotency key is minted per attempt so a double-tap or a
+   * reconnect-retry cannot become two bets. The button's outcome is decided entirely
+   * by the server's acknowledgement: on a rejection the reason and code are shown
+   * rather than a local guess, and a timeout says the bet was *not confirmed* rather
+   * than pretending it went through.
+   */
+  async function place(): Promise<void> {
+    setPlacing(true);
+    setBetError(null);
+    setSettled(null);
+    const roundId = crash.roundId;
+    if (!roundId) {
+      setBetError("no round is open");
+      setPlacing(false);
+      return;
+    }
+    const result = await betting.placeBet({
+      roundId,
+      amount: amount.trim(),
+      ...(autoCashout && autoAt.trim() ? { autoCashout: autoAt.trim() } : {}),
+      idempotencyKey: newIdempotencyKey(),
+    });
+    setPlacing(false);
+    if (result.ok) {
+      setOpenBet({ betId: result.betId, amount: amount.trim() });
+      return;
+    }
+    setOpenBet(null);
+    setBetError(refusalMessage(result.reason, result.code));
+  }
+
+  async function cashOut(): Promise<void> {
+    if (!openBet) return;
+    const result = await betting.cashout(openBet.betId);
+    if (!result.ok) {
+      setBetError(refusalMessage(result.reason ?? "the cash out was refused", undefined));
+    }
+  }
 
   return (
     <div className="flex min-h-full flex-col gap-3 p-3">
@@ -152,12 +276,28 @@ export function CrashScreen() {
             {running ? "LIVE" : crash.status === "crashed" ? "CRASHED" : "WAITING"}
           </Badge>
         </div>
-        {inFlight ? (
+        {openBet ? (
           <div className="pointer-events-none absolute right-3 top-3">
-            <Badge tone="success">🎉 In flight at {Number(inFlight).toFixed(2)}×</Badge>
+            <Badge tone="success">🎉 Stake placed: {openBet.amount}</Badge>
           </div>
         ) : null}
       </div>
+
+      {betError ? (
+        <p role="alert" data-testid="bet-error" className="rounded-lg bg-[var(--danger)]/10 p-2 text-sm text-[var(--danger)]">
+          {betError}
+        </p>
+      ) : null}
+      {settled ? (
+        <p role="status" data-testid="settled" className="rounded-lg bg-[var(--success)]/10 p-2 text-sm text-[var(--success)]">
+          Cashed out. The server returned {settled.payout}.
+        </p>
+      ) : null}
+      {!betting.connected ? (
+        <p className="rounded-lg bg-[var(--surface-2)] p-2 text-sm text-[var(--text-muted)]" data-testid="offline">
+          Not connected — betting is unavailable until the live connection is restored.
+        </p>
+      ) : null}
 
       {/* bet panel */}
       <Card className="flex flex-col gap-3 p-3">
@@ -210,20 +350,19 @@ export function CrashScreen() {
           </div>
         ) : null}
 
-        {inFlight ? (
-          <Button
-            variant="success"
-            size="lg"
-            fullWidth
-            onClick={() => {
-              setInFlight(null);
-              rendererRef.current?.cashout("₹18.50", elapsedRef.current + 1, elapsedRef.current, 6);
-            }}
-          >
-            💰 Cash out ₹{(Number(amount) * (elapsedRef.current + 1)).toFixed(2)}
+        {openBet ? (
+          <Button variant="success" size="lg" fullWidth onClick={() => void cashOut()}>
+            💰 Cash out this bet
           </Button>
         ) : (
-          <Button variant="primary" size="lg" fullWidth disabled={!canBet} onClick={() => setInFlight("1.00")}>
+          <Button
+            variant="primary"
+            size="lg"
+            fullWidth
+            disabled={!canBet}
+            onClick={() => void place()}
+            data-testid="place-bet"
+          >
             {running ? "🚀 Place bet" : "⏳ Wait for round"}
           </Button>
         )}

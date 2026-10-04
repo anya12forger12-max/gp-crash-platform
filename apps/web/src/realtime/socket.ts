@@ -189,6 +189,7 @@ export function connectRealtime(opts: RealtimeOptions): RealtimeConnection {
   });
 
   socket.connect();
+  activeSocket = socket;
 
   return {
     socket,
@@ -196,8 +197,23 @@ export function connectRealtime(opts: RealtimeOptions): RealtimeConnection {
     close: () => {
       socket.removeAllListeners();
       socket.disconnect();
+      if (activeSocket === socket) activeSocket = null;
     },
   };
+}
+
+/**
+ * The live socket, for the one screen that needs to observe server outcomes directly.
+ *
+ * Narrow on purpose: betting goes through the provider's API, because a component
+ * should not hand-roll acknowledgements. What a screen legitimately cannot get from
+ * that API is the *server-initiated* outcome -- the payout for a bet that cashed out,
+ * which the UI must display exactly as returned.
+ */
+let activeSocket: RealtimeSocket | null = null;
+
+export function realtimeSocket(): RealtimeSocket | null {
+  return activeSocket;
 }
 
 /** A fresh idempotency key per bet attempt, so a retry cannot double-place. */

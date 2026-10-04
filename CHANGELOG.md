@@ -1614,3 +1614,67 @@ contracts; lint 0, typecheck 0, build clean, and six artefact-level checks green
   deposit limit. That was my grep deduplicating `GET /v1/player/limits` and
   `PUT /v1/player/limits` to the same string. `PUT` does exist, with exactly the
   correct monotonicity rule. The gap was that the client never called it.
+- **The crash screen let a player "bet" and showed them a payout the server never
+  computed. It now places real bets over the socket.**
+
+  The whole client had no money path. `POST /v1/games/instant/:code/bets` was never
+  called, and the socket's `bet:place` / `bet:cashout` / `bet:cancel` were never
+  emitted — the only frame the client ever sent was `app:ping`. The client *read*
+  `/v1/wallet/balance` and never wrote to it.
+
+  The interface, meanwhile, presented a complete betting experience. "🚀 Place bet"
+  called `setInFlight("1.00")`, a local React string. "💰 Cash out ₹18.50" called
+  `setInFlight(null)` and painted `"₹18.50"` onto the canvas, where the amount was
+  computed as `Number(amount) * (elapsedRef.current + 1)` — a floating-point
+  calculation to display **money**, which the project's own rules forbid ("decimal.js,
+  never JS floats"). So the flagship screen showed a player a payout that was never
+  earned, never computed by the server, and never paid by the wallet.
+
+  The server side had been complete the entire time. `bet:place`, `bet:cashout` and
+  `bet:cancel` were declared with correct payloads and acknowledgement shapes in the
+  client's own socket layer, `newIdempotencyKey()` existed, `ownBetIds()` existed, and
+  the realtime service already called `game.placeBet` / `cashoutBet` / `cancelBet` with
+  idempotency keys and responsible-gambling enforcement. What was missing was one link:
+  **`RealtimeProvider` opened the socket and exposed nothing**, so no component could
+  emit.
+
+  That is now the missing link, and deliberately a *betting API* rather than the raw
+  socket — a screen should not hand-roll acknowledgements:
+
+  * `useBetting()` returns `placeBet` / `cashout` / `cancel`, each a promise.
+  * Every emit has an 8s timeout, and on timeout the answer is explicitly
+    **"nothing was confirmed"** — never `ok`. A connected-but-wedged socket would
+    otherwise leave the button spinning and the player assuming their stake was placed.
+  * The stake is sent as the exact string typed, never through `Number(...)`.
+  * A fresh idempotency key per attempt, so a double-tap or reconnect-retry cannot
+    become two bets.
+  * `betting.connected` disables the button outright, so the client never offers a bet
+    it cannot place.
+  * Every figure the player sees — accepted stake, payout, balance — now comes from
+    the server. `bet:cashed_out` carries what the wallet actually paid and is displayed
+    verbatim. Nothing in the screen multiplies an amount by a multiplier any more.
+
+  Responsible-gambling refusals now say what happened rather than whatever generic text
+  the transport produced: `SELF_EXCLUDED`, `COOLING_OFF`, `AGE_UNVERIFIED`,
+  `DEPOSIT_LIMIT_*`, `LOSS_LIMIT_REACHED`, `SESSION_LIMIT_REACHED` and
+  `INSUFFICIENT_FUNDS` each get a message, and the limit ones point at the Play
+  Responsibly control. The server's own reason text is preferred wherever it exists,
+  because the service is the authority on why a bet was refused and duplicating that
+  wording in the client would be a second place for it to drift.
+
+  **Proven non-vacuous**: restoring the fabricated `₹(amount × elapsed)` payout fails
+  the test that asserts the cash-out button carries no monetary figure.
+
+  **A note on the tests' own scope, because it is the line I have kept drawing.** PixiJS
+  is stubbed in this suite — it needs a WebGL context jsdom does not provide, and it is
+  not what is being tested. A stub is the right tool for a canvas renderer and the wrong
+  tool for a wallet, so the wallet is asserted through the **real** acknowledgement
+  contract rather than a fake result: what is tested is what the client sends, what it
+  displays, and that it displays only what the server said.
+
+  Three of my own errors, all caught by running rather than reading: `roundStarted` does
+  not exist (only `roundSnapshot`); `feedReducer` lives in `realtime/feed-slice.ts` and
+  is *not* re-exported from `store.ts`, so my test store silently had no `feed` slice;
+  and my first "amount" query matched two inputs. The Pixi stub then needed `mount`,
+  `onFrame`, `draw` and `tickEffects` — which is why the stub is declared as the shape
+  the screen actually calls, rather than guessed at.
