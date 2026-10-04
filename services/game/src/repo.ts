@@ -140,6 +140,19 @@ export interface GameRepository {
   releaseBetCashout(betId: string, multiplier: Money): Promise<void>;
   setBetLost(betId: string): Promise<void>;
   setBetCancelled(betId: string): Promise<void>;
+  /**
+   * Claim a cancellation, returning true only for the request that performed it.
+   *
+   * Needed because releasing a cancelled bet is not idempotent. `removeLiveBet` deletes
+   * the bet from the round hash -- idempotent, a second delete is a no-op -- and then
+   * *decrements the round's exposure in Redis*, which is not. So two cancels that both
+   * read `placed` both decrement, and the round under-reports how much money is riding
+   * on it. The asymmetry between the two lines is the whole hazard: the side effect
+   * that looks harmless is the one that corrupts state.
+   */
+  claimBetCancel(betId: string): Promise<boolean>;
+  /** Undo a claim whose refund then failed, so the bet stays cancellable. */
+  releaseBetCancel(betId: string): Promise<void>;
 
   // platform config
   getConfig(key: string): Promise<unknown | null>;
@@ -412,6 +425,23 @@ export class PgGameRepository implements GameRepository {
 
   async setBetLost(betId: string): Promise<void> {
     await this.pool.query(`UPDATE bets SET status = 'lost', payout = 0, settled_at = now() WHERE id = $1`, [betId]);
+  }
+
+  async claimBetCancel(betId: string): Promise<boolean> {
+    const res = await this.pool.query(
+      `UPDATE bets SET status = 'cancelled', payout = 0, settled_at = now()
+       WHERE id = $1 AND status = 'placed'`,
+      [betId],
+    );
+    return res.rowCount === 1;
+  }
+
+  async releaseBetCancel(betId: string): Promise<void> {
+    await this.pool.query(
+      `UPDATE bets SET status = 'placed', payout = 0, settled_at = NULL
+       WHERE id = $1 AND status = 'cancelled'`,
+      [betId],
+    );
   }
 
   async setBetCancelled(betId: string): Promise<void> {

@@ -241,6 +241,25 @@ export class FakeGameRepository implements GameRepository {
     }
   }
 
+  async claimBetCancel(betId: string): Promise<boolean> {
+    const bet = this.bets.find((b) => b.id === betId);
+    // mirrors the SQL predicate: only a bet still `placed` can be claimed, which is what
+    // keeps a duplicate cancel from releasing the round's exposure twice
+    if (!bet || bet.status !== "placed") return false;
+    bet.status = "cancelled";
+    bet.payout = toMoney(0);
+    bet.settledAt = now();
+    return true;
+  }
+
+  async releaseBetCancel(betId: string): Promise<void> {
+    const bet = this.bets.find((b) => b.id === betId);
+    if (bet && bet.status === "cancelled") {
+      bet.status = "placed";
+      bet.settledAt = null;
+    }
+  }
+
   async setBetCancelled(betId: string): Promise<void> {
     const bet = this.bets.find((b) => b.id === betId);
     if (bet) {

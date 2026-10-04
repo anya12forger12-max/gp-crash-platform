@@ -641,9 +641,27 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
     if (!current || current.status !== "waiting") {
       return denom(reply, 422, ERROR_CODES.BET_WINDOW_CLOSED, "bets only cancellable in WAITING");
     }
+    /**
+     * Claim the cancellation before acting on it.
+     *
+     * The refund is already safe -- its key is derived from the bet id, so the wallet
+     * replays rather than paying twice. The exposure release is not: `removeLiveBet`
+     * deletes the bet from the round hash (idempotent) and then decrements the round's
+     * Redis exposure (not idempotent), so a second cancel that also read `placed` would
+     * decrement it again and leave the round under-reporting its own liability.
+     *
+     * So the claim decides who acts, and a failed refund hands the bet back.
+     */
+    const claimed = await repo.claimBetCancel(bet.id);
+    if (!claimed) {
+      return pub(reply, { betId: bet.id, refunded: true, replay: true });
+    }
+
     const wm = await wallet.credit({ userId: bet.userId, amount: bet.amount, type: "bet_refund", idempotencyKey: `cancel:${bet.id}` });
-    if (!wm.ok) return denom(reply, 500, wm.code ?? "WALLET_ERROR", wm.message ?? "wallet credit failed");
-    await repo.setBetCancelled(bet.id);
+    if (!wm.ok) {
+      await repo.releaseBetCancel(bet.id);
+      return denom(reply, 500, wm.code ?? "WALLET_ERROR", wm.message ?? "wallet credit failed");
+    }
     await engine.removeLiveBet(current.roundId, bet.id, bet.amount);
     await publish("bet.settled", {
       betId: bet.id,

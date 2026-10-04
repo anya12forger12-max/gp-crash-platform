@@ -426,6 +426,55 @@ describe("a bet placed over a real socket, against real money in Postgres", () =
     socket.close();
   }, 30_000);
 
+  it("releases a double cancel's exposure once, not twice", async () => {
+    /**
+     * The refund and the exposure were two different problems.
+     *
+     * The refund was already safe: its wallet key is derived from the bet id, so a second
+     * credit replays instead of paying again. Releasing the bet from the round was not.
+     * `removeLiveBet` deletes the bet from the round hash -- idempotent -- and then
+     * decrements the round's Redis exposure, which is not. Two cancels that both read
+     * `placed` therefore both decremented, and the round ended up under-reporting how
+     * much money was riding on it: a liability figure that drifts low is exactly the
+     * number a risk limit is built on.
+     *
+     * The asymmetry is the hazard. The line that looks safely repeatable is the
+     * harmless one.
+     */
+    const round = await seedWaitingRound();
+    const { socket, seen } = await connect();
+    await waitFor(socket, seen, "connection:ready");
+
+    const placed = await emitAck<{ ok: boolean; betId?: string; reason?: string }>(
+      socket, "bet:place",
+      { userId: USER, roundId: round, amount: "10.00000000", idempotencyKey: `k-${randomUUID()}` },
+    );
+    expect(placed.ok, `bet refused: ${placed.reason}`).toBe(true);
+    expectMoney(await storedBalance(), "90.00000000", "stake held");
+
+    const exposureKey = `round:${round}:exposure`;
+    // the engine holds the stake in the round's exposure while it is live
+    expect(new Decimal((await redis.get(exposureKey)) ?? "0").gte(10)).toBe(true);
+
+    const [a, b] = await Promise.all([
+      emitAck<{ ok: boolean; reason?: string }>(socket, "bet:cancel", { betId: placed.betId! }),
+      emitAck<{ ok: boolean; reason?: string }>(socket, "bet:cancel", { betId: placed.betId! }),
+    ]);
+    expect(a.ok, `first cancel refused: ${a.reason}`).toBe(true);
+
+    // 1. the refund: the stake comes back exactly once
+    expectMoney(await storedBalance(), "100.00000000", "balance after a double cancel");
+
+    // 2. the exposure: released once. Released twice it would be -10, i.e. the round
+    //    claiming a *negative* liability, which is the corrupting direction.
+    const exposure = new Decimal((await redis.get(exposureKey)) ?? "0");
+    expectMoney(exposure.toFixed(8), "0.00000000", "round exposure after a double cancel");
+
+    const { rows } = await gamePool.query<{ status: string }>("SELECT status FROM bets WHERE id = $1", [placed.betId!]);
+    expect(rows[0]?.status).toBe("cancelled");
+    socket.close();
+  }, 40_000);
+
   it("refuses a client that presents no valid token", async () => {
     const { socket, seen } = await connect({ token: jwt.sign({ sub: USER }, "a-different-secret") }, true);
     expect(socket.connected).toBe(false);
