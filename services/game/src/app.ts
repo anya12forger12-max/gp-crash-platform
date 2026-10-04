@@ -11,7 +11,7 @@ import {
   multiplierAtElapsedMs,
   serviceTokenOk,
 } from "@gp/shared-types";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { EventBus } from "@gp/event-bus";
 import type { GameEnv } from "./env.js";
 import type { GameRepository, RoundRow, BetRow, ServerSeedRow } from "./repo.js";
@@ -53,6 +53,21 @@ function pub(reply: FastifyReply, data: object): FastifyReply {
 
 function toGameInfo(row: { id: number; code: string; name: string; enabled: boolean }): GameInfo {
   return { id: row.id, code: row.code, name: row.name, enabled: row.enabled };
+}
+
+/**
+ * A stable uuid for an arbitrary string, so a deterministic idempotency key can still
+ * satisfy a uuid column. The same input always yields the same uuid, which is what
+ * makes it usable as a key rather than just a hash.
+ */
+function deterministicUuid(input: string): string {
+  const h = createHash("sha256").update(input).digest("hex").slice(0, 32);
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20, 32)}`;
+}
+
+/** Postgres unique-violation, which is how a lost idempotency race announces itself. */
+function isUniqueViolation(err: unknown): boolean {
+  return typeof err === "object" && err !== null && "code" in err && (err as { code?: unknown }).code === "23505";
 }
 
 export async function buildGameService(opts: GameBuildOptions): Promise<FastifyInstance> {
@@ -393,13 +408,50 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
       if (toDecimal(autoCashout).lte(1)) return denom(reply, 422, ERROR_CODES.VALIDATION_ERROR, "autoCashout must be above 1");
     }
 
+    /**
+     * The idempotency key is a check-then-act with a wallet debit in the middle, so
+     * two concurrent requests carrying the same key -- which is precisely what a
+     * double-tap or a reconnect-retry produces -- could both see "no existing bet",
+     * both debit the wallet, and then collide on the unique constraint and 500.
+     *
+     * Two things close it, and both lean on guarantees that already exist rather than
+     * adding a new table:
+     *
+     *  1. **The wallet key is derived from the client's key**, not from a fresh
+     *     `betId` UUID. It previously was, which meant the wallet's own idempotency
+     *     could not help: two requests produced two different keys and both debits
+     *     succeeded, so a double-tap took the money twice before anything complained.
+     *     Deriving it makes the wallet dedupe, and the loser gets
+     *     `IDEMPOTENCY_CONFLICT` rather than a second debit.
+     *  2. **A losing insert replays instead of throwing**, so the second request
+     *     returns the first one's bet rather than an error the player would read as
+     *     "the bet failed" -- when in fact the bet succeeded.
+     */
     const existing = await repo.findBetByIdempotencyKey(body.idempotencyKey);
     if (existing) return pub(reply, { bet: existing, replay: true });
 
     const betId = randomUUID();
-    const walletKey = `bet:${betId}`;
+    /**
+     * `bet:<uuid>` derived deterministically from the client's idempotency key.
+     *
+     * Deterministic is the point: two requests carrying the same key must produce the
+     * same wallet key, or the wallet cannot dedupe them and the money is taken twice.
+     *
+     * It has to stay uuid-shaped as well, because the wallet client derives
+     * `referenceId` from the part after the colon and that column is a uuid -- passing
+     * the raw client key through produced `VALIDATION_ERROR` on every bet, which is
+     * how this was found rather than reasoned out.
+     */
+    const walletKey = `bet:${deterministicUuid(body.idempotencyKey)}`;
     const wm = await wallet.debit({ userId: body.userId, amount, type: "bet", idempotencyKey: walletKey });
     if (!wm.ok) {
+      // A conflict here means the twin of this very request already paid. Report it as
+      // the replay it is, not as a failure: the player's money is held once, and
+      // telling them their bet failed would be the wrong answer.
+      if (wm.code === "IDEMPOTENCY_CONFLICT") {
+        const settled = await repo.findBetByIdempotencyKey(body.idempotencyKey);
+        if (settled) return pub(reply, { bet: settled, replay: true });
+      }
       const code = wm.code === "INSUFFICIENT_FUNDS" ? wm.code : wm.code ?? ERROR_CODES.UNAUTHORIZED;
       const status = wm.code === "INSUFFICIENT_FUNDS" ? 422 : wm.code === "IDEMPOTENCY_CONFLICT" ? 409 : 500;
       return denom(reply, status, code as string, wm.message ?? "wallet debit failed");
@@ -409,17 +461,33 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
     const clientSeed = userSeed?.clientSeed ?? "changeme";
     const nonce = await repo.nextUserSeedNonce(body.userId, (await activeSeed()).id);
 
-    const bet = await repo.insertBet({
-      id: betId,
-      userId: body.userId,
-      roundId: round.roundId,
-      gameId: game.id,
-      amount,
-      autoCashout,
-      clientSeed,
-      nonce,
-      idempotencyKey: body.idempotencyKey,
-    });
+    let bet;
+    try {
+      bet = await repo.insertBet({
+        id: betId,
+        userId: body.userId,
+        roundId: round.roundId,
+        gameId: game.id,
+        amount,
+        autoCashout,
+        clientSeed,
+        nonce,
+        idempotencyKey: body.idempotencyKey,
+      });
+    } catch (err) {
+      /**
+       * The unique constraint on `idempotency_key` is the last line of defence, and it
+       * firing means a twin of this request won the race. Replay its bet rather than
+       * surfacing a 500: the money was debited exactly once (the wallet key is derived
+       * from the same key), and reporting a failure here would tell the player their
+       * bet did not happen when it did.
+       */
+      if (isUniqueViolation(err) && body.idempotencyKey) {
+        const settled = await repo.findBetByIdempotencyKey(body.idempotencyKey);
+        if (settled) return pub(reply, { bet: settled, replay: true });
+      }
+      throw err;
+    }
     await engine.addLiveBet(round.roundId, { betId, userId: body.userId, amount, autoCashout, status: "placed" });
     await publish("bet.placed", {
       betId,

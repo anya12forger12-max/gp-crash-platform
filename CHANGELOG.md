@@ -1678,3 +1678,58 @@ contracts; lint 0, typecheck 0, build clean, and six artefact-level checks green
   and my first "amount" query matched two inputs. The Pixi stub then needed `mount`,
   `onFrame`, `draw` and `tickEffects` — which is why the stub is declared as the shape
   the screen actually calls, rather than guessed at.
+- **A bet over a real socket has never worked, and a double-tap took the player's
+  money twice.** `tests/integration/crash-bet-socket.test.ts` drives the whole chain
+  with a real client and asserts on stored money.
+
+  Last round wired the crash screen to the socket. A wiring fix is only as good as the
+  proof the wire carries anything, so this suite runs the production path end to end:
+
+    socket.io-client → realtime → game → wallet → Postgres NUMERIC(20,8) + Redis
+
+  Every layer is real and in production form. The assertions read
+  `wallets.balance` back out of Postgres, because a passing acknowledgement proves
+  the plumbing and only the database proves the money moved. It found three defects.
+
+  1. **The realtime client and the game service disagreed on the response envelope, so
+     every bet was read as a refusal.** The game returns `{ data: { bet: { id }, balance } }`;
+     `HttpGameClient` read `data.betId`, a field the game has never returned. So a
+     **200 with the money already debited** fell through to the failure branch, and the
+     player was told their bet was refused while the wallet had taken the stake. Each
+     side was individually reasonable and both were tested, which is exactly the
+     conversation-breakage this suite exists to catch.
+
+  2. **A double-tap debited the wallet twice.** `/internal/bets/place` checks for an
+     existing bet, then debits, then inserts — a check-then-act with money in the
+     middle. Two requests with the same idempotency key both saw "no existing bet" and
+     both debited, because the wallet key was `bet:${betId}` with a **fresh uuid** each
+     time, so the wallet's own idempotency could not dedupe them. Only then did the
+     unique constraint fire and turn the whole thing into a 500.
+     **Proven non-vacuous**: reverting just that key derivation drops a double-tap from
+     `ledger holds 90.00000000` to **`ledger holds 80.00000000`** — the money gone
+     twice. The key is now a uuid derived *deterministically* from the client's key, so
+     two requests produce the same wallet key and the loser is deduped. It has to stay
+     uuid-shaped as well, because the wallet client derives `referenceId` from the part
+     after the colon and that column is a uuid — passing the raw client key through
+     produced `VALIDATION_ERROR` on every bet, which is how this surfaced rather than
+     being reasoned out. A losing insert now replays the twin's bet instead of 500ing,
+     because telling a player their bet failed when it succeeded is its own lie.
+
+  3. **`ota.activate()` was three untransacted statements, and the test I wrote for it
+     two rounds ago was asserting something untrue.** "Only one active bundle per
+     native-version range" is a real invariant with a partial unique index enforcing
+     it, but retire-then-promote let two concurrent activations both pass the retire
+     step, and the index rejected the loser with a raw constraint violation. My test
+     asserted that concurrent activations resolve cleanly; it passed twice by
+     scheduling luck and failed on this run. That is the definition of a test asserting
+     something the code does not guarantee — the same mistake as a green gate that
+     verifies nothing, committed by me. The range's rows are now locked `FOR UPDATE`
+     inside a transaction, so the second caller observes the first one's result.
+
+  Also proven over the real socket: a cash out pays into the stored balance at exactly
+  held-stake + the server's payout, and a bet larger than the balance is refused with a
+  code the client can act on **and takes nothing** — the half that matters, because a
+  player must not lose money on a refusal they can see.
+
+Gate: 753 TS tests, 28 landing, 98 detection, **139 integration** (was 134), 57 OpenAPI
+contracts; lint 0, typecheck 0, build clean, six artefact-level checks green.

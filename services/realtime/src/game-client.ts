@@ -11,7 +11,7 @@ import type { RealtimeEnv } from "./env.js";
  */
 
 export type BetPlaceResult =
-  | { ok: true; betId: string; amount: string; balance: string }
+  | { ok: true; betId: string; amount: string; balance: string; multiplier?: string }
   | { ok: false; status: number; reason: string; code?: string };
 
 export interface GameClient {
@@ -69,16 +69,32 @@ export class HttpGameClient implements GameClient {
     autoCashout?: string;
     idempotencyKey: string;
   }): Promise<BetPlaceResult> {
-    const { status, body } = await this.post<{ betId?: string; amount?: string; balance?: string }>(
-      "/internal/bets/place",
-      input,
-    );
-    if (status >= 200 && status < 300 && body.data?.betId) {
+    /**
+     * The response envelope is `{ data: { bet: {...}, balance, ... } }` -- the bet is
+     * nested under `bet`, and its identifier is `bet.id`.
+     *
+     * This client used to read `data.betId`, which is not a field the game ever
+     * returns, so **every successful bet was read as a refusal**: a 200 with the
+     * money already debited fell through to the failure branch, and the player was
+     * told their bet was rejected while the wallet had already taken the stake. No
+     * test caught it because both sides were tested in isolation and each was
+     * individually reasonable -- which is precisely what `tests/integration/
+     * crash-bet-socket.test.ts` now exists to prevent.
+     */
+    const { status, body } = await this.post<{
+      bet?: { id?: string; amount?: string };
+      betId?: string;
+      amount?: string;
+      balance?: string;
+    }>("/internal/bets/place", input);
+
+    const betId = body.data?.bet?.id ?? body.data?.betId;
+    if (status >= 200 && status < 300 && betId) {
       return {
         ok: true,
-        betId: body.data.betId,
-        amount: body.data.amount ?? input.amount,
-        balance: body.data.balance ?? "0",
+        betId,
+        amount: body.data?.bet?.amount ?? body.data?.amount ?? input.amount,
+        balance: body.data?.balance ?? "0",
       };
     }
     return {
@@ -94,12 +110,15 @@ export class HttpGameClient implements GameClient {
       `/internal/bets/${encodeURIComponent(input.betId)}/cashout`,
       { userId: input.userId },
     );
+    // same envelope as place: the payout and balance are top-level under `data`, and
+    // the multiplier arrives alongside them
     if (status >= 200 && status < 300) {
       return {
         ok: true,
         betId: input.betId,
         amount: body.data?.payout ?? "0",
         balance: body.data?.balance ?? "0",
+        multiplier: body.data?.multiplier,
       };
     }
     return { ok: false, status, reason: body.error?.message ?? "cashout rejected", code: body.error?.code };
