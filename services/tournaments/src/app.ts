@@ -411,7 +411,28 @@ export async function buildTournamentsService(
       });
     }
 
+    /**
+     * `markSettled` is the atomic claim -- conditional on `status <> 'settled'` -- and it
+     * reports whether *this* request was the one that made the transition.
+     *
+     * The `isSettled` guard at the top of the route is a stale pre-read, so two
+     * concurrent settles both get past it. The payouts are safe either way because each
+     * carries a prize reference derived from the tournament and the player, so the wallet
+     * replays them rather than paying twice; but publishing unconditionally announced the
+     * same settlement twice. The boolean was already being returned and ignored.
+     *
+     * So the loser settles nothing, pays nothing new, and says nothing.
+     */
     const claimed = await opts.repo.markSettled(t.id);
+    if (!claimed) {
+      return publicSend(req, {
+        settled: true,
+        replayed: true,
+        distributed: toMoney(paid),
+        failures,
+        outstanding: 0,
+      });
+    }
     await opts.publish?.("tournament.settled", {
       tournamentCode: t.code,
       distributed: result.distributed,

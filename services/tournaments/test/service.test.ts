@@ -105,6 +105,7 @@ class FakeTournamentsRepository implements TournamentsRepository {
   }
   async markSettled(id: string) {
     const t = this.tournaments.find((x) => x.id === id);
+    if (this.claimAlreadyWon) return false;
     if (!t || t.status === "settled") return false;
     t.status = "settled";
     this.settledMarks.push(id);
@@ -113,6 +114,18 @@ class FakeTournamentsRepository implements TournamentsRepository {
   async isSettled(id: string) {
     return this.tournaments.find((x) => x.id === id)?.status === "settled";
   }
+  /**
+   * Emulate the interleaving where another request made the transition between this
+   * request's read of the tournament and its write.
+   *
+   * The real `markSettled` is conditional on `status <> 'settled'` and returns whether
+   * *this* caller was the one that changed it. Reaching that answer through the fake
+   * needs both halves of the window at once -- `settle()` must still see a settleable
+   * tournament while the claim is already taken -- which sequential requests cannot
+   * produce, so the flag stands in for the other writer rather than pretending a race
+   * happened on its own.
+   */
+  claimAlreadyWon = false;
 }
 
 interface Harness {
@@ -120,6 +133,7 @@ interface Harness {
   repo: FakeTournamentsRepository;
   debits: Array<{ userId: string; amount: string; idempotencyKey: string }>;
   credits: Array<{ userId: string; amount: string; idempotencyKey: string }>;
+  announcements: string[];
   setExcluded(v: boolean): void;
   setUnknown(v: boolean): void;
   setBalance(v: string): void;
@@ -132,6 +146,7 @@ async function harness(
   const repo = new FakeTournamentsRepository();
   const debits: Harness["debits"] = [];
   const credits: Harness["credits"] = [];
+  const announcements: string[] = [];
   let excluded = false;
   let unreachable = false;
   let balance = "1000.00000000";
@@ -155,7 +170,9 @@ async function harness(
     }),
     repo,
     bus,
-    publish: async () => undefined,
+    publish: async (type: string) => {
+      announcements.push(type);
+    },
     wallet: {
       async debit(input) {
         debits.push(input);
@@ -184,7 +201,7 @@ async function harness(
   });
 
   return {
-    app, repo, debits, credits,
+    app, repo, debits, credits, announcements,
     setExcluded: (v) => { excluded = v; },
     setUnknown: (v) => { unreachable = v; },
     setBalance: (v) => { balance = v; },
@@ -321,6 +338,41 @@ describe("tournaments service", () => {
     expect(again.statusCode).toBe(200);
     expect(again.json().data.replayed).toBe(true);
     expect(h.credits).toHaveLength(before);
+  });
+
+  it("announces a settlement once, even when a stale guard lets a second request through", async () => {
+    /**
+     * The route's opening `isSettled` check is a pre-read, so two settles that overlap
+     * both pass it. The payouts are safe regardless -- each carries a prize reference
+     * derived from the tournament and the player, so the wallet replays rather than pays
+     * twice -- but `tournament.settled` was published unconditionally, announcing one
+     * settlement twice. `markSettled` is the real atomic claim (it is conditional and
+     * reports whether this caller made the transition) and its answer was ignored.
+     *
+     * The stale read is reproduced directly rather than hoped for: the fake is told to
+     * keep answering `isSettled: false` while the claim still refuses the second writer,
+     * which is exactly what the race does.
+     */
+    h.repo.tournaments[0]!.prizePool = "100.00000000";
+    await h.repo.tryReserveEntry("t-1", U1, "10.00000000");
+    h.repo.tournaments[0]!.status = "finished";
+    const url = "/internal/tournaments/winter-cup/settle";
+
+    await h.app.inject({ method: "POST", url, headers: asService(), payload: {} });
+    expect(h.announcements.filter((a) => a === "tournament.settled")).toHaveLength(1);
+
+    // the second request still sees a settleable tournament -- that is what a pre-read
+    // does -- but the claim is already gone, because someone else took it
+    h.repo.tournaments[0]!.status = "finished";
+    h.repo.claimAlreadyWon = true;
+    const second = await h.app.inject({ method: "POST", url, headers: asService(), payload: {} });
+
+    expect(second.statusCode).toBe(200);
+    // the loser settles nothing new, so it must not say it did
+    expect(h.announcements.filter((a) => a === "tournament.settled")).toHaveLength(1);
+    // and it reports the truth: this was a replay, not a fresh distribution
+    expect(second.json().data.replayed).toBe(true);
+    expect(h.repo.settledMarks).toHaveLength(1);
   });
 
   it("keeps settling payable when one prize fails, and does not mark it settled", async () => {
