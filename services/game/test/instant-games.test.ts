@@ -56,11 +56,11 @@ interface Built {
   published: Array<{ type: string; payload: Record<string, unknown> }>;
 }
 
-async function build(withRegistry = true): Promise<Built> {
+async function build(withRegistry = true, walletOverride?: FakeWalletClient): Promise<Built> {
   const repo = new FakeGameRepository();
   const redis = makeRedis();
   await redis.flushall();
-  const wallet = new FakeWalletClient({ [USER]: "100000.00000000" });
+  const wallet = walletOverride ?? new FakeWalletClient({ [USER]: "100000.00000000" });
   const published: Built["published"] = [];
   // an instant game derives its outcome from the active server seed, so one has
   // to exist -- there is no round whose creation would have made one
@@ -158,6 +158,46 @@ describe("instant games through the service", () => {
       }
     }
     expect(sawWin, "expected at least one winning spin in 40 tries").toBe(true);
+  });
+
+  it("still pays the win when the wallet is briefly unavailable", async () => {
+    /**
+     * The instant games decide their outcome in the request that places the bet, so there
+     * is nothing for a client to retry: one failed credit and the win is recorded with no
+     * money behind it. The leaderboard sums recorded `cashed_out` payouts, which makes
+     * that a ranked-but-unpaid win rather than merely a stuck escrow.
+     *
+     * So the payout is retried, safely, because the idempotency key is stable across
+     * attempts. Here the wallet fails its first credit and recovers, which is the shape
+     * of a wallet briefly unavailable under load.
+     */
+    // fail exactly one credit, then behave
+    const flaky = new FakeWalletClient({ [USER]: "100000.00000000" }, { failCreditTimes: 1 });
+    const { app, wallet } = await build(true, flaky);
+
+    let sawWin = false;
+    for (let i = 0; i < 40 && !sawWin; i++) {
+      const res = await app.inject({
+        method: "POST",
+        url: "/v1/games/instant/slot/bets",
+        headers: asUser(),
+        payload: { userId: USER, amount: "10.00000000", idempotencyKey: randomUUID() },
+      });
+      const data = res.json().data;
+      if (data.bet.status !== "cashed_out") continue;
+      sawWin = true;
+      // the retry rode out the outage: the payout is in the ledger...
+      const payouts = wallet.ledger.filter((e) => e.type === "payout");
+      expect(payouts.length).toBeGreaterThanOrEqual(1);
+      // ...it matches the recorded outcome, so the record and the money agree...
+      expect(Number(payouts[0]?.amount)).toBe(Number(data.bet.payout));
+      // ...and it was paid once, because every attempt shared one idempotency key
+      const keys = new Set(payouts.map((e) => e.idempotencyKey));
+      expect(keys.size).toBe(1);
+    }
+    expect(sawWin, "expected at least one winning spin in 40 tries").toBe(true);
+    expect(wallet.creditAttempts ?? 0).toBeGreaterThan(1);
+    await app.close();
   });
 
   it("pays nothing on a loss", async () => {

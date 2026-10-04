@@ -12,11 +12,13 @@ export interface FakeLedgerEntry {
 /** In-memory wallet with exact decimal math and idempotency replay, mirroring the wallet service contract. */
 export class FakeWalletClient implements WalletClient {
   balances: Map<string, Money> = new Map();
+  /** How many credit calls have been made, so a retry can be observed. */
+  creditAttempts?: number;
   ledger: FakeLedgerEntry[] = [];
 
   constructor(
     initial: Record<string, string> = {},
-    private readonly opts: { failCredit?: boolean } = {},
+    private readonly opts: { failCredit?: boolean; failCreditTimes?: number } = {},
   ) {
     for (const [userId, balance] of Object.entries(initial)) {
       this.balances.set(userId, toMoney(balance));
@@ -35,6 +37,14 @@ export class FakeWalletClient implements WalletClient {
   }): Promise<WalletMoveResult> {
     if (this.opts.failCredit) {
       return { ok: false, balance: null, code: "WALLET_UNAVAILABLE", message: "credit temporarily unavailable" };
+    }
+    // a wallet that is briefly unavailable and then recovers, which is the case a
+    // single attempt turns into a ranked win that was never paid
+    if (this.opts.failCreditTimes !== undefined) {
+      this.creditAttempts = (this.creditAttempts ?? 0) + 1;
+      if (this.creditAttempts <= this.opts.failCreditTimes) {
+        return { ok: false, balance: null, code: "WALLET_UNAVAILABLE", message: "credit temporarily unavailable" };
+      }
     }
     return this.move(input.userId, input.amount, input.type, input.idempotencyKey, 1);
   }

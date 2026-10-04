@@ -17,7 +17,7 @@ import type { GameEnv } from "./env.js";
 import type { GameRepository, RoundRow, BetRow, ServerSeedRow } from "./repo.js";
 import type { CrashRoundEngine, PublishEvent } from "./engine.js";
 import { stakePayout, type GameRegistry } from "./engines/index.js";
-import type { WalletClient } from "./wallet.js";
+import type { WalletClient, WalletMoveResult } from "./wallet.js";
 
 export interface GameConfig {
   minBet: Money;
@@ -107,6 +107,38 @@ export async function findReplayBet(
    */
   if (lastError !== undefined) throw lastError;
   return null;
+}
+
+/**
+ * Credit a payout, retrying a *transient* failure.
+ *
+ * Scoped deliberately. The instant games decide their outcome in the same request that
+ * places the bet, so a wallet blip leaves nothing for the client to retry: the outcome
+ * is already decided, the stake is already held, and a single failed credit means the
+ * win is never paid. Retrying is safe precisely because the idempotency key is stable --
+ * a second attempt replays rather than paying twice -- and it removes the common case
+ * (a wallet briefly unavailable under load) from the state where a recorded win has no
+ * money behind it.
+ *
+ * What this is *not*: a durable retry queue. A wallet that is genuinely down still fails
+ * after the window, and that case stays a logged reconciliation item rather than
+ * something this loop pretends to have solved.
+ */
+export async function creditWithRetry(
+  wallet: Pick<WalletClient, "credit">,
+  input: { userId: string; amount: Money; type: "payout" | "bet_refund"; idempotencyKey: string },
+  opts: { attempts?: number; delayMs?: number; sleep?: (ms: number) => Promise<void> } = {},
+): Promise<WalletMoveResult> {
+  const attempts = opts.attempts ?? 3;
+  const delayMs = opts.delayMs ?? 50;
+  const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  let last: WalletMoveResult = { ok: false, balance: null, code: "WALLET_UNAVAILABLE", message: "payout not attempted" };
+  for (let i = 0; i < attempts; i++) {
+    last = await wallet.credit(input);
+    if (last.ok) return last;
+    if (i < attempts - 1) await sleep(delayMs);
+  }
+  return last;
 }
 
 /** Postgres unique-violation, which is how a lost idempotency race announces itself. */
@@ -324,17 +356,22 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
 
     let paidBalance: string | null = null;
     if (outcome.status === "won") {
-      const paid = await wallet.credit({
+      const paid = await creditWithRetry(wallet, {
         userId: body.userId,
         amount: payout,
         type: "payout",
         idempotencyKey: `instant-payout:${betId}`,
       });
       if (!paid.ok) {
-        // the stake is already taken and the outcome is decided, so this is a
-        // platform problem, not a client one: the bet stays recorded as won and
-        // the failure is logged loudly for reconciliation
-        req.log.error({ betId, userId: body.userId, code: paid.code }, "instant payout failed");
+        /**
+         * Still unpaid after the retry window. The outcome is decided and the stake is
+         * held, so the bet is recorded as won -- that part is true -- and the failure is
+         * logged for reconciliation. Recorded here as a known limit rather than papered
+         * over: the leaderboard sums recorded `cashed_out` payouts, so until this is
+         * retried out of band a persistently unavailable wallet leaves a ranked win that
+         * has not been paid. Closing that needs a durable retry queue, not a loop.
+         */
+        req.log.error({ betId, userId: body.userId, code: paid.code }, "instant payout failed after retries");
       } else {
         paidBalance = paid.balance ?? null;
       }
