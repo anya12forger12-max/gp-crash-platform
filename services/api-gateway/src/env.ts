@@ -8,6 +8,22 @@ import { baseEnvSchema } from "@gp/config";
  * (REALTIME_URL, VIP_URL, REFERRAL_URL, OTA_URL) and the rate-limit knobs.
  */
 export const gatewayEnvSchema = baseEnvSchema.extend({
+  /**
+   * The upstream path the realtime service actually serves.
+   *
+   * The gateway's *public* socket path is `/ws` -- that is what the web client dials
+   * and what this service exposes -- and it is translated to Socket.IO's default
+   * `/socket.io/` on the way upstream.
+   *
+   * They have to differ deliberately rather than by accident. `/ws` is the gateway's
+   * contract with clients, and it owns that translation exactly as it owns path
+   * translation for every HTTP route; the realtime service's own mount point is an
+   * internal detail behind it. When the two were left to agree implicitly, the whole
+   * chain aimed at `/ws`, realtime answered nothing there, and **no deployed browser
+   * client could connect** -- while the socket suite passed, because it dialled the
+   * realtime service directly and the default path happened to match.
+   */
+  REALTIME_SOCKET_PATH: z.string().default("/socket.io/"),
   REALTIME_URL: z.string().url().optional(),
   /**
    * Responsible gaming service. REQUIRED in production.

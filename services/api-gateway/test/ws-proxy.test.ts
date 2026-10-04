@@ -2,6 +2,7 @@ import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { createServer, type Server } from "node:http";
 import { WebSocket } from "ws";
 import { Server as IOServer } from "socket.io";
+import { randomUUID } from "node:crypto";
 import { io as ioClient, type Socket as ClientSocket } from "socket.io-client";
 import jwt from "jsonwebtoken";
 
@@ -91,7 +92,35 @@ describe("upstream url construction", () => {
     // dropping EIO/transport would break the socket.io handshake
     expect(url.searchParams.get("EIO")).toBe("4");
     expect(url.searchParams.get("transport")).toBe("websocket");
-    expect(url.pathname).toBe("/ws");
+    /**
+     * The upstream path is Socket.IO's mount point, **not** the `/ws` the client
+     * dialled.
+     *
+     * This assertion used to be `expect(url.pathname).toBe("/ws")` -- it encoded the
+     * defect as the contract. The realtime service mounts Socket.IO at its default, so
+     * forwarding `/ws` upstream asked it for a path it does not serve, and every
+     * deployed browser client failed to connect. The two suites missed it because the
+     * direct socket suite dialled realtime itself, where the default path matched.
+     *
+     * `/ws` remains the gateway's *public* path; translating it is this gateway's job.
+     */
+    expect(url.pathname).toBe("/socket.io/");
+  });
+
+  it("carries any extra handshake params the client sent", () => {
+    const t = token("u1");
+    // Socket.IO's own query, not just EIO/transport -- a proxy that reconstructs the
+    // query by hand drops parameters it was not told about
+    const url = new URL(
+      buildUpstreamUrl(
+        "http://realtime:3010",
+        req(`/ws?EIO=4&transport=websocket&t=${randomUUID()}&token=${t}`),
+        t,
+      ),
+    );
+    expect(url.searchParams.get("EIO")).toBe("4");
+    expect(url.searchParams.get("transport")).toBe("websocket");
+    expect(url.searchParams.get("token")).toBe(t);
   });
 
   it("uses wss for an https upstream", () => {
@@ -198,7 +227,17 @@ describe("end-to-end through the gateway", () => {
 
   beforeAll(async () => {
     realtimeHttp = createServer();
-    ioServer = new IOServer(realtimeHttp, { path: "/ws", transports: ["websocket"] });
+    /**
+     * Mounted at Socket.IO's **default** path, exactly as the realtime service is.
+     *
+     * This fake used to be mounted at `/ws` -- the path the *client* dials -- so it
+     * agreed with the client's view of the world and the proxy's failure to translate
+     * was invisible: the fake served whatever the proxy asked for. A stand-in
+     * configured to match the expectation cannot contradict it.
+     *
+     * With the fake faithful, the gateway has to do the translation, which is its job.
+     */
+    ioServer = new IOServer(realtimeHttp, { transports: ["websocket"] });
     ioServer.use((sock, next) => {
       const t = sock.handshake.query.token ?? (sock.handshake.auth as { token?: string } | undefined)?.token;
       if (typeof t !== "string" || !t) return next(Object.assign(new Error("no token"), { data: { code: 401 } }));
@@ -314,7 +353,7 @@ describe("upgrade rate limiting", () => {
    */
   it("refuses with 429 and does so BEFORE the auth path", async () => {
     const rt = createServer();
-    const srv = new IOServer(rt, { path: "/ws", transports: ["websocket"] });
+    const srv = new IOServer(rt, { transports: ["websocket"] });
     srv.on("connection", (s) => s.emit("connection:ready", { userId: "u", heartbeatMs: 1, feed: [] }));
     await new Promise<void>((r) => rt.listen(0, r));
     const rtPort = (rt.address() as { port: number }).port;
@@ -369,7 +408,7 @@ describe("upgrade rate limiting", () => {
     // availability choice: a transient limiter failure must not take the whole
     // realtime surface down, and auth is still enforced behind it
     const rt = createServer();
-    const srv = new IOServer(rt, { path: "/ws", transports: ["websocket"] });
+    const srv = new IOServer(rt, { transports: ["websocket"] });
     await new Promise<void>((r) => rt.listen(0, r));
     const rtPort = (rt.address() as { port: number }).port;
 

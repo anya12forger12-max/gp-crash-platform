@@ -89,8 +89,16 @@ export function buildUpstreamUrl(
   realtimeUrl: string,
   req: UpgradeRequestLike,
   token: string,
+  upstreamPath = "/socket.io/",
 ): string {
-  const target = new URL(req.url ?? "/ws", realtimeUrl);
+  const target = new URL(upstreamPath, realtimeUrl);
+  // the public path is the gateway's own contract (`/ws`); upstream serves Socket.IO's
+  // mount point. Without this translation the upgrade reaches a path the realtime
+  // service does not serve and every client fails to connect.
+  const incoming = new URL(req.url ?? "/ws", "http://x");
+  for (const key of incoming.searchParams.keys()) {
+    if (key !== "token") target.searchParams.set(key, incoming.searchParams.get(key) ?? "");
+  }
   target.protocol = realtimeUrl.startsWith("https") ? "wss:" : "ws:";
   target.searchParams.set("token", token);
   // keep EIO/transport so socket.io's handshake query survives the hop
@@ -164,7 +172,11 @@ export interface UpgradeRateLimit {
 }
 
 export interface UpgradeProxyOptions {
-  env: { REALTIME_URL?: string };
+  env: {
+    REALTIME_URL?: string;
+    /** upstream mount point; defaults to Socket.IO's when unset */
+    REALTIME_SOCKET_PATH?: string;
+  };
   verify: (token: string) => { ok: true; userId: string } | { ok: false };
   log: { info: (o: unknown, m?: string) => void; warn: (o: unknown, m?: string) => void; error: (o: unknown, m?: string) => void };
   /**
@@ -219,7 +231,7 @@ export function installUpgradeProxy(
     }
 
     const token = extractSocketToken(req);
-    const upstreamUrl = token ? buildUpstreamUrl(env.REALTIME_URL!, req, token) : null;
+    const upstreamUrl = token ? buildUpstreamUrl(env.REALTIME_URL!, req, token, env.REALTIME_SOCKET_PATH) : null;
     if (!upstreamUrl) {
       socket.write("HTTP/1.1 401 Unauthorized\r\nconnection: close\r\ncontent-length: 0\r\n\r\n");
       socket.destroy();
