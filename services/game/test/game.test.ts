@@ -297,6 +297,64 @@ describe("game-service routes", () => {
     await app.close();
   });
 
+  it("returns the stake when the bet cannot be recorded, rather than stranding it", async () => {
+    /**
+     * The gap this closes: the stake is debited into escrow *before* the bet row is
+     * written, so an insert that fails for a real reason left the player's money held
+     * against a bet that did not exist. There is no sweeper to find that -- the failure
+     * was "logged loudly for reconciliation", which is a log line, not a mechanism.
+     *
+     * So the handler returns the stake itself. The refund is keyed off the same client
+     * idempotency key, which makes it replayable: it cannot double-refund, and a retry
+     * with that key is refused rather than quietly taking a second stake.
+     */
+    wallet = new FakeWalletClient({ [USER_ID]: "100" });
+    const { app } = await buildApp(wallet);
+    const serverSeed = await repo.createServerSeed(seed);
+    const roundId = "20202020-0000-4000-8000-0000000000ff";
+    await redis.hset(ROUND_CURRENT_KEY, {
+      roundId,
+      game: "crash",
+      status: "waiting",
+      roundNumber: "1",
+      serverSeedHash: serverSeed.seedHash,
+      startsAt: new Date(Date.now() + 5000).toISOString(),
+      startedAt: "",
+      crashPoint: "2",
+      multiplier: "",
+    });
+
+    repo.failInserts = true;
+    const res = await app.inject({
+      method: "POST",
+      url: "/internal/bets/place",
+      headers: svc,
+      payload: { userId: USER_ID, roundId, amount: "10", idempotencyKey: "bet-insert-fail-1" },
+    });
+
+    expect(res.statusCode).toBeGreaterThanOrEqual(500);
+    // no bet was recorded...
+    expect(repo.bets.length).toBe(0);
+    // ...so the money is not still held. The whole stake, because nothing happened.
+    expect(wallet.balances.get(USER_ID)).toBe("100");
+    // and the exposure was never taken, since the bet never went live
+    expect(await redis.get(`round:${roundId}:exposure`)).toBeNull();
+    // nothing was announced either
+    expect(published.some((e) => e.type === "bet.placed")).toBe(false);
+
+    // a retry under the same key must not take a second stake: the debit key is spent
+    // and there is no bet to replay, so it is refused rather than quietly charged
+    const retry = await app.inject({
+      method: "POST",
+      url: "/internal/bets/place",
+      headers: svc,
+      payload: { userId: USER_ID, roundId, amount: "10", idempotencyKey: "bet-insert-fail-1" },
+    });
+    expect(retry.statusCode).toBeGreaterThanOrEqual(400);
+    expect(wallet.balances.get(USER_ID)).toBe("100");
+    await app.close();
+  });
+
   it("rejects placing a bet when the round is not WAITING", async () => {
     const { app } = await buildApp();
     const serverSeed = await repo.createServerSeed(seed);

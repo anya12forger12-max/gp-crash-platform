@@ -168,7 +168,11 @@ export class FakeGameRepository implements GameRepository {
       .slice(0, limit);
   }
 
+  /** Set to make the next inserts throw, emulating a database failure mid-placement. */
+  failInserts = false;
+
   async insertBet(input: InsertBetInput): Promise<BetRow> {
+    if (this.failInserts) throw new Error("simulated insert failure");
     const row: BetRow = {
       id: input.id,
       userId: input.userId,

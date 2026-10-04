@@ -547,6 +547,32 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
         const settled = await findReplayBet(repo, body.idempotencyKey);
         if (settled) return pub(reply, { bet: settled, replay: true });
       }
+      /**
+       * The insert failed for a real reason, so no bet exists -- and the stake is
+       * already sitting in escrow. Left alone, the player's money is held against a bet
+       * that does not exist, discoverable only by reading logs.
+       *
+       * Return it. The refund carries a key derived from the same client idempotency
+       * key, so it is itself replayable and cannot double-refund if this handler is
+       * somehow reached twice. The stake comes back whole because the bet never
+       * happened; there is nothing to net it against.
+       *
+       * A client retry with the *same* key will now be refused at the wallet with a
+       * conflict (the debit key is spent) and no bet row to replay, which is the honest
+       * answer: that attempt is finished. A retry with a fresh key is a new attempt.
+       */
+      if (body.idempotencyKey) {
+        const refund = await wallet.credit({
+          userId: body.userId,
+          amount,
+          type: "bet_refund",
+          idempotencyKey: `bet-rollback:${deterministicUuid(body.idempotencyKey)}`,
+        });
+        req.log.error(
+          { err, userId: body.userId, roundId: round.roundId, refunded: refund.ok },
+          "bet insert failed; stake returned",
+        );
+      }
       throw err;
     }
     await engine.addLiveBet(round.roundId, { betId, userId: body.userId, amount, autoCashout, status: "placed" });
