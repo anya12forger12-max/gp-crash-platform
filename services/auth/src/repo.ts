@@ -110,6 +110,20 @@ export interface AuthRepository {
   listOpenResetsByUser(userId: string): Promise<PasswordResetRow[]>;
   markResetUsed(id: string): Promise<void>;
   incrementResetAttempts(id: string): Promise<number>;
+  /**
+   * Atomically claim one attempt against the budget, returning the new count, or
+   * `null` when the budget is already spent.
+   *
+   * The budget has to be claimed in the database rather than checked by the caller.
+   * A caller that reads `attempts` and only then decides is reading a value that every
+   * concurrent request also read, so a burst of parallel guesses all pass the gate
+   * before any of them has been counted: the increment was atomic but the *limit* was
+   * not, and the attacker chose the concurrency that defeated it.
+   *
+   * Folding the test into the UPDATE makes the row lock do the serialising, so exactly
+   * `max` attempts can ever be evaluated for one reset.
+   */
+  claimResetAttempt(id: string, max: number): Promise<number | null>;
   isResetLockedOut(id: string, max: number): Promise<boolean>;
 }
 
@@ -379,6 +393,17 @@ export class PgAuthRepository implements AuthRepository {
       [id],
     );
     return res.rows[0]?.attempts ?? 0;
+  }
+
+  async claimResetAttempt(id: string, max: number): Promise<number | null> {
+    // the `attempts < $2` predicate is the whole point: the increment and the limit
+    // test are one statement, so a request that would exceed the budget updates zero
+    // rows instead of racing past the gate
+    const res = await this.pool.query<{ attempts: number }>(
+      "UPDATE password_resets SET attempts = attempts + 1 WHERE id = $1 AND used = false AND attempts < $2 RETURNING attempts",
+      [id, max],
+    );
+    return res.rows[0]?.attempts ?? null;
   }
 
   /** True when the reset has burned through its attempts and must not be tried again. */

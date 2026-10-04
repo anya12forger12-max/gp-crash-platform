@@ -320,9 +320,22 @@ describe("a bet placed over a real socket, against real money in Postgres", () =
       emitAck<{ ok: boolean; betId?: string }>(socket, "bet:place", { userId: USER, roundId: round, amount: "10.00000000", idempotencyKey: key }),
     ]);
 
-    expect(a.betId).toBe(b.betId);
-    // one stake held, not two: this is the property the idempotency key exists for
+    /**
+     * The money invariant first, deliberately ahead of the id comparison.
+     *
+     * These two requests race, and the loser answers through the replay path. Asserting
+     * the ids first meant an ack that arrived without a `betId` -- observed once, under
+     * induced load, and not yet explained -- failed the test *before* the balance was
+     * ever read. So the one property the idempotency key exists to guarantee was the one
+     * property a flaky ack could hide: a genuine double charge would have been masked by
+     * a timing artefact, which is the worst possible ordering for a money test.
+     *
+     * So: one stake held, not two. Read before anything about ids.
+     */
     expectMoney(await storedBalance(), "90.00000000", "balance after a double-tap");
+    // and only then the presentation detail, which is allowed to vary but must not
+    // contradict itself
+    expect(a.betId).toBe(b.betId);
     socket.close();
   }, 30_000);
 

@@ -188,6 +188,16 @@ export class FakeAuthRepository implements AuthRepository {
     return r?.attempts ?? 0;
   }
 
+  async claimResetAttempt(id: string, max: number): Promise<number | null> {
+    const r = this.resets.find((x) => x.id === id);
+    // mirrors the SQL: one statement, so a single-threaded fake cannot show a lost
+    // update -- but it must still refuse past the budget, or route tests that use it
+    // would assert behaviour the real repository does not have
+    if (!r || r.used || r.attempts >= max) return null;
+    r.attempts += 1;
+    return r.attempts;
+  }
+
   async isResetLockedOut(id: string, max: number): Promise<boolean> {
     const r = this.resets.find((x) => x.id === id);
     return r !== undefined && r.attempts >= max;

@@ -361,13 +361,24 @@ export async function buildAuthService(opts: AuthBuildOptions): Promise<FastifyI
     if (!reset || reset.used || new Date(reset.expiresAt).getTime() < Date.now()) {
       return deny(reply, 422, ERROR_CODES.INVALID_OTP, "OTP expired or not requested");
     }
-    if (reset.attempts >= RESET_OTP_MAX_ATTEMPTS) {
+    /**
+     * Claim an attempt against the budget *before* evaluating the code, atomically.
+     *
+     * The previous order was: read the row, refuse if `attempts >= max`, compare, and
+     * increment on mismatch. The increment was atomic, but the *limit* was not -- every
+     * concurrent request read the same pre-burst value, so all of them passed the gate
+     * before any of them was counted. An attacker choosing to guess in parallel got
+     * many more than `RESET_OTP_MAX_ATTEMPTS` evaluations of a six-digit code.
+     *
+     * Claiming first makes the row lock serialise the budget, so the code is evaluated
+     * at most `max` times for one reset, and a successful reset simply consumes its
+     * final attempt.
+     */
+    const attempt = await repo.claimResetAttempt(reset.id, RESET_OTP_MAX_ATTEMPTS);
+    if (attempt === null) {
       return deny(reply, 422, ERROR_CODES.INVALID_OTP, "too many attempts");
     }
     if (!safeEqual(reset.otpHash, hashOtp(parsed.data.otp))) {
-      // the counter is incremented by the database; passing a value computed from
-      // a stale read let parallel attempts each advance it by one
-      await repo.incrementResetAttempts(reset.id);
       return deny(reply, 422, ERROR_CODES.INVALID_OTP, "wrong OTP");
     }
     await repo.markResetUsed(reset.id);
