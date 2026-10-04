@@ -154,25 +154,51 @@ export async function buildVipService(deps: VipAppDeps): Promise<FastifyInstance
     const coins = loyaltyFor(accrued.toFixed(8), tier.loyaltyCoinRate);
     const amount = accrued.toFixed(8);
 
+    /**
+     * The claim row is created **first** and is the authority on whether this
+     * accrual has been claimed.
+     *
+     * The previous order was credit-then-claim with the wallet key derived from the
+     * accrued balance. Three things went wrong at once: a second claim at the same
+     * accrued level reused the key, so the wallet replayed and paid nothing; the route
+     * cleared the accrual regardless; and it answered 200. The player saw a successful
+     * payout, lost the accrual, and received nothing -- and because the wallet had
+     * "already" paid that key, no retry could ever recover it.
+     *
+     * Now: a per-claim sequence makes each real claim's key unique while keeping a
+     * retry identical, the claim row is written first so a losing twin is detected
+     * before any money moves, and the accrual is cleared only once the credit has
+     * actually succeeded -- so a wallet outage leaves the claim claimable rather than
+     * accrual-shaped dust.
+     */
+    const claimKey = `rakeback:${userId}:${await repo.countClaims(userId)}`;
+    const claim = await repo.createClaim({
+      userId,
+      amount,
+      loyaltyCoins: coins,
+      walletIdempotencyKey: claimKey,
+    });
+    if (!claim) {
+      // a concurrent twin claimed this exact accrual first. It is paying, and it is
+      // clearing the accrual -- so this request must move no money and must not claim
+      // success.
+      return deny(reply, 409, ERROR_CODES.IDEMPOTENCY_CONFLICT, "this rakeback has already been claimed");
+    }
+
     const credited = await deps.wallet.credit({
       userId,
       amount,
       type: "rakeback",
       referenceType: "vip",
       referenceId: userId,
-      idempotencyKey: `rakeback:${userId}:${progress.rakebackAccrued}`,
+      idempotencyKey: claimKey,
     });
-    if (!credited) return deny(reply, 502, ERROR_CODES.SERVICE_UNAVAILABLE, "wallet rejected the credit");
+    if (!credited) {
+      return deny(reply, 502, ERROR_CODES.SERVICE_UNAVAILABLE, "wallet rejected the credit");
+    }
 
-    // claim row is the dedupe: a double tap replays instead of paying twice
-    const claim = await repo.createClaim({
-      userId,
-      amount,
-      loyaltyCoins: coins,
-      walletIdempotencyKey: `rakeback:${userId}:${progress.rakebackAccrued}`,
-    });
     await repo.setRakebackAccrued(userId, "0");
-    if (claim) await repo.addLoyaltyCoins(userId, coins);
+    await repo.addLoyaltyCoins(userId, coins);
     return reply.code(200).send(success({ claimed: amount, loyaltyCoins: coins }, reqId(req)));
   });
 

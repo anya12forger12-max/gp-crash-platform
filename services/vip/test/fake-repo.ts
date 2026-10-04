@@ -59,6 +59,14 @@ export class FakeVipRepository implements VipRepository {
     return this.bump(userId, "loyaltyCoins", amount, true);
   }
 
+  /**
+   * Counts real rows in the fake, rather than returning a constant, so a test that
+   * claims twice exercises the same per-claim key sequence the service will see.
+   */
+  async countClaims(userId: string): Promise<number> {
+    return this.claims.filter((c) => c.userId === userId).length;
+  }
+
   async createClaim(input: {
     userId: string; amount: string; loyaltyCoins: string; walletIdempotencyKey: string;
   }): Promise<RakebackClaim | null> {

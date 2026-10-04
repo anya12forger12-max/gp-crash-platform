@@ -27,6 +27,8 @@ export interface VipRepository {
   applyTierChange(input: { userId: string; toTierId: number; totalWagered: string }): Promise<TierChange | null>;
   /** Newest-first tier history for an account. */
   listTierHistory(userId: string, limit?: number): Promise<TierChange[]>;
+  /** How many claims this user has made; see the implementation for why the key needs it. */
+  countClaims(userId: string): Promise<number>;
   createClaim(input: { userId: string; amount: string; loyaltyCoins: string; walletIdempotencyKey: string }): Promise<RakebackClaim | null>;
 }
 
@@ -129,6 +131,28 @@ export class PgVipRepository implements VipRepository {
       [userId, amount],
     );
     return PgVipRepository.expect(res.rows, userId, "addLoyaltyCoins");
+  }
+
+  /**
+   * How many claims this user has already made.
+   *
+   * The claim's wallet idempotency key has to differ for each *genuinely new* claim
+   * while still being identical for a *retry of the same one*. Deriving it from the
+   * accrued balance did the second but not the first: a player who claimed 5.00,
+   * accrued another 5.00 and claimed again presented a key the wallet had already
+   * seen, so the wallet replayed and moved no money. The route then cleared the
+   * accrual and answered 200 -- the player was told they had been paid for money that
+   * never arrived.
+   *
+   * A per-claim sequence gives both properties: a retry before the first claim row
+   * exists still computes the same number, while the next real claim does not.
+   */
+  async countClaims(userId: string): Promise<number> {
+    const { rows } = await this.pool.query<{ n: string }>(
+      "SELECT count(*)::text AS n FROM rakeback_claims WHERE user_id = $1",
+      [userId],
+    );
+    return Number(rows[0]?.n ?? 0);
   }
 
   async createClaim(input: {

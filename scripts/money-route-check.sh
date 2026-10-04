@@ -35,22 +35,22 @@ MONEY_ROUTES=(
   "/internal/wallet/credit-bonus"
   "/internal/wallet/debit"
   "/internal/tournaments/:code/settle"
+  "/v1/vip/rakeback/claim"
 )
 
 # NOT in the list above, and deliberately so:
 #
-#   /v1/vip/rakeback/claim     no integration test executes this route
-#   /v1/referral/claim         no integration test executes this route
+#   /v1/referral/claim   no integration test executes this route
 #
-# They are left out rather than added because this check cannot verify them honestly.
-# It matches on a route's final path segment, and the segment "claim" appears in the
-# corpus for entirely unrelated reasons -- a `createClaim` repository method and a
-# `rakeback_claims` table -- so listing them would have made the gate report two
-# unexercised money routes as covered. A gate that cries wolf is worse than no gate,
-# because the next person switches it off.
+# It is left out rather than added because this check cannot verify it honestly. It
+# matches on a route's final path segment, and "claim" appears in the corpus for
+# unrelated reasons -- a repository method, a `rakeback_claims` table -- so listing it
+# would make the gate report an unexercised money route as covered. A gate that cries
+# wolf is worse than no gate, because the next person switches it off.
 #
-# These are real gaps, recorded here so they are not forgotten: both pay real money
-# and neither has ever been driven end to end.
+# `/v1/vip/rakeback/claim` was in this same excluded state until
+# tests/integration/vip-rakeback-claim.test.ts drove it end to end, at which point it
+# moved into the list. The exclusions are meant to shrink, not to accumulate.
 
 if [ ! -d tests/integration ]; then
   echo "  tests/integration is missing, so no money route can be covered"

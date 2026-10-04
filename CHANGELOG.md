@@ -1808,3 +1808,55 @@ contracts; lint 0, typecheck 0, build clean, six artefact-level checks green.
 
 Gate: 753 TS tests, 28 landing, 98 detection, **144 integration** (was 139), 57 OpenAPI
 contracts; lint 0, typecheck 0, build clean, seven artefact-level checks green.
+- **A rakeback claim told the player they had been paid, wiped their accrual, and
+  sent no money.** `tests/integration/vip-rakeback-claim.test.ts` drives it end to end.
+
+  Last round I listed `/v1/vip/rakeback/claim` as a money route no test had ever
+  executed, and left it out of `money-route-check.sh` rather than let the gate claim
+  it was covered. This is that gap closed.
+
+  The layer beneath was well tested — the unique idempotency key, an 8-way concurrent
+  claim test — which is precisely what made the gap easy to miss. What was untested was
+  the layer that pays.
+
+  The wallet key was derived from the **accrued balance**:
+  `rakeback:${userId}:${progress.rakebackAccrued}`. That makes a *retry* of one claim
+  safe, and it silently breaks the *next* claim: a player who claims 5.00, accrues
+  another 5.00 and claims again presents a key the wallet has already seen. The wallet
+  replays — correctly, that is what idempotency means — and moves no money. The route
+  then cleared the accrual regardless and answered **200**.
+
+  The test states the failure in the terms a player would experience it:
+
+    second claim returned 200 and told the player they were paid 5.00000000,
+    but the balance is unchanged at 5.00000000
+
+  Money gone, accrual wiped, success reported, and because the wallet had "already"
+  paid that key **no retry could ever recover it**. Worst combination available: silent
+  loss with a confirmation.
+
+  The fix rests on the claim row rather than on the balance. Each real claim now takes
+  a key from a **per-claim sequence** (`countClaims`), so a new claim is always
+  distinct while a retry before the row exists still computes the same one. The row is
+  written **first**, so a concurrent twin is detected before any money moves, and a
+  loser gets a 409 rather than a false success. And the accrual is cleared **only after
+  the credit has actually succeeded**, so a wallet outage leaves the rakeback claimable
+  instead of turning it into accrual-shaped dust.
+  **Proven non-vacuous**: putting the accrued-balance key back fails the test.
+
+  `/v1/vip/rakeback/claim` moves into `money-route-check.sh`'s list, which now covers
+  nine money routes. The exclusions are meant to shrink rather than accumulate.
+
+  ### Still open
+
+  * **`POST /v1/referral/claim` remains unexercised.** It pays commission out of a
+    player's earnings, so the stakes are the same as the bug just fixed, and it is the
+    last known money route with no end-to-end coverage.
+  * **Both bet routes still debit before they persist**, so a failure between the two
+    loses the stake. Making that safe means claiming the bet before touching the wallet:
+    a schema change and a deliberate decision, not a patch.
+  * **`apps/admin` does not exist**, though the documented layout lists it, so all the
+    `admin-risk` audit and RBAC work has no UI.
+
+Gate: 753 TS tests, 28 landing, 98 detection, **147 integration** (was 144), 57 OpenAPI
+contracts; lint 0, typecheck 0, build clean, seven artefact-level checks green.
