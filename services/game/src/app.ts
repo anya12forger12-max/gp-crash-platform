@@ -204,6 +204,14 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
       return pub(reply, { bet: existing, replay: true, balance: null });
     }
 
+    // resolved before the wallet is touched: a bet cannot be recorded without a round
+    // to record it against, and discovering that after the debit would take the
+    // player's money and then refuse to store it
+    const latestRoundId = await repo.getLatestRoundId(game.id);
+    if (!latestRoundId) {
+      return denom(reply, 503, ERROR_CODES.SERVICE_UNAVAILABLE, "no round exists yet, cannot record a bet");
+    }
+
     const seed = await activeSeed();
     const userSeed = await repo.getUserSeed(body.userId, seed.id);
     const clientSeed = userSeed?.clientSeed ?? "changeme";
@@ -253,10 +261,15 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
     const bet = await repo.insertBet({
       id: betId,
       userId: body.userId,
-      // an instant game has no round of its own, so it is recorded against the
-      // most recent round purely so the row satisfies its NOT NULL constraint
-      // and history queries keep working; the round is not part of the outcome
-      roundId: (await repo.getLatestRoundNumber(game.id)),
+      // An instant game has no round of its own, so the bet is recorded against the
+      // most recent round purely so the row satisfies its NOT NULL constraint and
+      // history queries keep working; the round is not part of the outcome.
+      //
+      // It must be that round's **id**: the column is a uuid with a foreign key to
+      // `game_rounds(id)`, and passing the round *number* made every slot bet fail
+      // its insert -- after the stake had already been debited, so the player's money
+      // left the wallet and the spin returned a 500.
+      roundId: latestRoundId,
       gameId: game.id,
       amount,
       autoCashout: null,

@@ -138,6 +138,15 @@ export class FakeGameRepository implements GameRepository {
     return this.rounds.find((r) => r.id === id) ?? null;
   }
 
+  /**
+   * The round's **id**. Added alongside the interface change for the slot route, and
+   * it returns a real uuid rather than a number precisely because bets.round_id is a
+   * uuid -- the bug this fake would otherwise have hidden a third time.
+   */
+  async getLatestRoundId(_gameId: number): Promise<string | null> {
+    return "00000000-0000-4000-8000-000000000000";
+  }
+
   async getLatestRoundNumber(gameId: number): Promise<string> {
     const numbers = this.rounds.filter((r) => r.gameId === gameId).map((r) => Number(r.roundNumber));
     return numbers.length ? String(Math.max(...numbers)) : "0";

@@ -1733,3 +1733,78 @@ contracts; lint 0, typecheck 0, build clean, and six artefact-level checks green
 
 Gate: 753 TS tests, 28 landing, 98 detection, **139 integration** (was 134), 57 OpenAPI
 contracts; lint 0, typecheck 0, build clean, six artefact-level checks green.
+- **The slot bet debited the player and then returned a 500 — it has never once
+  worked.** `tests/integration/instant-bet.test.ts`, and a gate so no money route goes
+  unexecuted again.
+
+  Last round proved the socket path and found three defects in it. The obvious next
+  question was the one I should have asked first: **which money-moving routes has any
+  test actually executed?** Ten routes move money across the platform. Eight had been
+  driven. Two had never been run at all — and the slot bet turned out to be one of the
+  broken ones.
+
+  `POST /v1/games/instant/:code/bets` recorded the bet against
+  `repo.getLatestRoundNumber(game.id)` — a round **number** — into `bets.round_id`,
+  which is a **uuid** with a foreign key to `game_rounds(id)`. So every slot spin
+  debited the player's stake, failed its insert with a uuid syntax error, and returned
+  a 500 with the shared handler's opaque `"internal error"`.
+
+  **The player's money left the wallet and nothing was delivered.** The first probe
+  showed it plainly: a 500 with the balance already down from 1000 to 990.
+
+  Nothing caught it because `getLatestRoundNumber` is annotated `Promise<string>` and
+  returns a bigint rendered as text, so **the type checker had nothing to object to** —
+  a round number and a round id are interchangeable at the call site and are not
+  interchangeable in the column. The method is now `getLatestRoundId`, named for what
+  it returns, and the route resolves it **before** the debit rather than after, because
+  a bet that cannot be recorded must not be able to take the money first.
+  **Proven non-vacuous**: putting the round number back reproduces the 500 with the
+  money already debited.
+
+  The suite also pins what the engine owes the player: stake and payout combine to the
+  cent against the stored balance, the bet lands in Postgres with a settled status
+  rather than only being answered, a retried spin is one stake, an over-balance spin
+  takes nothing, and a timed game on the instant route is refused rather than fudged.
+  The payout is deliberately not asserted to a fixed number — it comes from the
+  engine's outcome, and pinning it here would assert the engine's constants rather than
+  the money path.
+
+  ### `scripts/money-route-check.sh`
+
+  The gate exists because **a route nobody executes cannot be found broken**, and
+  "it is unit tested" says nothing about whether two sides of an HTTP conversation
+  agree. All three of last round's defects lived in exactly that gap.
+
+  Two things about it are worth recording, because both are ways a coverage gate
+  manufactures work instead of finding it:
+
+  * **It first reported that *nothing* was covered.** `grep -q` against a `printf` pipe
+    exits on the first match and closes the pipe, so under `set -o pipefail` the
+    pipeline returned **141 (SIGPIPE)** and every route looked unexercised. Ten false
+    negatives from a gate meant to find false negatives. It greps a file now.
+  * **It then reported that everything *was* covered**, including the two routes that
+    genuinely are not, because it matches on a route's final path segment and the word
+    "claim" occurs in the corpus for unrelated reasons — a `createClaim` method and a
+    `rakeback_claims` table.
+
+  So `/v1/vip/rakeback/claim` and `/v1/referral/claim` are **left out of the list**
+  rather than counted as covered, with the reason in the script. A gate that cries wolf
+  gets switched off, which is worse than not having one.
+
+  ### Known gaps, recorded rather than papered over
+
+  * **`POST /v1/referral/claim` has never been executed.** It pays real money.
+  * **`PUT /v1/vip/rakeback/claim` has never been executed.** It pays real money.
+    The repository method underneath it *is* covered — the unique idempotency key and
+    its 8-way concurrent-claim test both pass — but the route, its request schema and
+    its wallet credit are not.
+  * Both bet routes **debit before they persist**. Any failure between the debit and
+    the insert loses the stake. That ordering is unchanged by this round: it is now at
+    least *detectable* (the instant route refuses before the debit when no round
+    exists), but making it safe in general means claiming the bet before touching the
+    wallet, which is a schema change and a deliberate decision rather than a patch.
+  * **`apps/admin` does not exist**, though the documented monorepo layout lists a
+    React admin dashboard, and `admin-risk`'s audit and RBAC work therefore has no UI.
+
+Gate: 753 TS tests, 28 landing, 98 detection, **144 integration** (was 139), 57 OpenAPI
+contracts; lint 0, typecheck 0, build clean, seven artefact-level checks green.

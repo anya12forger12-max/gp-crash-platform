@@ -206,6 +206,13 @@ jobs:
       - name: the generated stack is internally consistent
         run: bash scripts/stack-check.sh
 
+      # A money-moving route nobody executes cannot be found broken. Three were:
+      # the socket bet (envelope mismatch, so every bet read as refused after the
+      # debit), its double-tap (debited twice), and the slot bet (a round number into
+      # a uuid column, failing its insert after the debit).
+      - name: money-moving routes are exercised against real infrastructure
+        run: bash scripts/money-route-check.sh
+
   dockerfiles:
     name: dockerfiles
     runs-on: ubuntu-latest

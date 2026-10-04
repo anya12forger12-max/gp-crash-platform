@@ -106,6 +106,7 @@ export interface GameRepository {
   createRound(input: CreateRoundInput): Promise<RoundRow>;
   getRound(id: string): Promise<RoundRow | null>;
   getLatestRoundNumber(gameId: number): Promise<string>;
+  getLatestRoundId(gameId: number): Promise<string | null>;
   setRoundStatus(id: string, status: RoundRow["status"], extra?: { startedAt?: string; endedAt?: string }): Promise<void>;
   listRecentRounds(gameId: number, limit: number): Promise<RoundRow[]>;
 
@@ -262,6 +263,27 @@ export class PgGameRepository implements GameRepository {
        FROM game_rounds WHERE id = $1`,
       [id],
     );
+  }
+
+  /**
+   * The most recent round's **id**, not its number.
+   *
+   * `bets.round_id` is a uuid with a foreign key to `game_rounds(id)`, so a round
+   * *number* cannot go in it. The instant route was passing `getLatestRoundNumber`
+   * here -- a bigint rendered as text, annotated `Promise<string>` so the type
+   * checker had nothing to object to -- and every slot bet therefore failed its
+   * insert with a uuid syntax error *after* the stake had been debited. The player
+   * lost the money and received a 500.
+   *
+   * The two look interchangeable at the call site and are not, which is why this is
+   * named for what it returns rather than left to inference.
+   */
+  async getLatestRoundId(gameId: number): Promise<string | null> {
+    const row = await this.one<{ id: string }>(
+      "SELECT id FROM game_rounds WHERE game_id = $1 ORDER BY round_number DESC LIMIT 1",
+      [gameId],
+    );
+    return row?.id ?? null;
   }
 
   async getLatestRoundNumber(gameId: number): Promise<string> {

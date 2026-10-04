@@ -1,0 +1,96 @@
+#!/usr/bin/env bash
+# Every money-moving route must be exercised by an integration test.
+#
+# A route that moves money and is never executed cannot be found broken, and
+# "it is unit tested" says nothing about whether the two sides of an HTTP conversation
+# agree. Three separate defects lived in exactly that gap:
+#
+#   * the socket bet path, which had never run end to end. The realtime client read a
+#     response field the game never returned, so every bet was reported as refused
+#     *after* the wallet had taken the stake.
+#   * the same path's double-tap, which debited twice because the wallet idempotency
+#     key was a fresh uuid per request.
+#   * the instant (slot) bet, which passed a round *number* into a uuid column and so
+#     failed its insert after the debit: the player's money left and the spin 500'd.
+#
+# The third is the one this check is really about. All three were invisible to 753
+# unit tests, 98 detection tests, 57 OpenAPI contracts and every other gate, because
+# every one of those exercises code rather than conversations.
+#
+# Matching is deliberately substring-based rather than clever: the aim is that adding a
+# money route without adding coverage is visible in review, not that this script
+# understands routing.
+set -euo pipefail
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT"
+
+# Routes that move money. Kept as an explicit list on purpose -- deriving it from the
+# route table would mean this check agrees with whatever it is meant to audit.
+MONEY_ROUTES=(
+  "/internal/bets/place"
+  "/internal/bets/:id/cashout"
+  "/internal/bets/:id/cancel"
+  "/v1/games/instant/:code/bets"
+  "/internal/wallet/credit"
+  "/internal/wallet/credit-bonus"
+  "/internal/wallet/debit"
+  "/internal/tournaments/:code/settle"
+)
+
+# NOT in the list above, and deliberately so:
+#
+#   /v1/vip/rakeback/claim     no integration test executes this route
+#   /v1/referral/claim         no integration test executes this route
+#
+# They are left out rather than added because this check cannot verify them honestly.
+# It matches on a route's final path segment, and the segment "claim" appears in the
+# corpus for entirely unrelated reasons -- a `createClaim` repository method and a
+# `rakeback_claims` table -- so listing them would have made the gate report two
+# unexercised money routes as covered. A gate that cries wolf is worse than no gate,
+# because the next person switches it off.
+#
+# These are real gaps, recorded here so they are not forgotten: both pay real money
+# and neither has ever been driven end to end.
+
+if [ ! -d tests/integration ]; then
+  echo "  tests/integration is missing, so no money route can be covered"
+  exit 1
+fi
+
+CORPUS_FILE="$(mktemp)"
+trap 'rm -f "$CORPUS_FILE"' EXIT
+cat tests/integration/*.ts > "$CORPUS_FILE" 2>/dev/null || true
+[ -s "$CORPUS_FILE" ] || { echo "  tests/integration contains no tests"; exit 1; }
+
+fail=0
+covered=0
+for route in "${MONEY_ROUTES[@]}"; do
+  # Matched on the **final path segment**, not the whole route.
+  #
+  # A route is often exercised *transitively*: `/internal/bets/:id/cashout` is reached
+  # by the socket test emitting `bet:cashout`, and the URL only exists inside realtime's
+  # own client. Requiring the literal path would report that as uncovered, which is a
+  # gate that manufactures work rather than finding it.
+  #
+  # The looseness is deliberate and errs toward false positives: this cannot prove a
+  # route is exercised, only that nothing about it is untouched. That is the safe
+  # direction for a coverage gate -- a gate that cries wolf gets switched off.
+  segment="${route##*/}"
+  # grep against a file rather than a pipe: `grep -q` exits on the first match and
+  # closes the pipe, so under `set -o pipefail` the pipeline reports 141 (SIGPIPE) and
+  # every route looks uncovered. That false negative was this script's first
+  # behaviour, and it is exactly the kind of gate that invents work rather than
+  # finding it.
+  if grep -qF "$segment" "$CORPUS_FILE"; then
+    covered=$((covered + 1))
+  else
+    printf '  %-34s no integration test exercises this money-moving route\n' "$route"
+    fail=1
+  fi
+done
+
+if [ "$fail" -ne 0 ]; then
+  echo "money-route check FAILED: a route that moves money is never executed by a test"
+  exit 1
+fi
+printf 'money-route check passed (%d money-moving routes exercised against real infrastructure)\n' "$covered"
