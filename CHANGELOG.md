@@ -1860,3 +1860,68 @@ contracts; lint 0, typecheck 0, build clean, seven artefact-level checks green.
 
 Gate: 753 TS tests, 28 landing, 98 detection, **147 integration** (was 144), 57 OpenAPI
 contracts; lint 0, typecheck 0, build clean, seven artefact-level checks green.
+- **The referral claim summed money in floating point, and past two commissions it
+  could not be claimed at all.** `tests/integration/referral-claim.test.ts`.
+
+  `POST /v1/referral/claim` was the last money-moving route in the platform with no
+  end-to-end coverage — the single entry `money-route-check.sh` refused to count,
+  because "claim" appears in the corpus for unrelated reasons and listing it would
+  have been a false positive.
+
+  Uncovered is not the same as broken, so the point of driving it was to find out which
+  it was. **Both defects were there.**
+
+  **1. A payout blocked by an identifier.** The claim's wallet idempotency key embedded
+  every commission id, so it grew by 37 characters each time:
+
+    1 commission  -> 88 characters   accepted
+    2 commissions -> 125             accepted, by luck
+    3 commissions -> 162             rejected
+
+  The wallet's schema caps a key at 128 characters. So a player who had earned **three
+  or more** uncredited commissions could not claim *anything*: the wallet rejected the
+  payload as invalid, the route answered 502 "wallet rejected the credit", the
+  commissions stayed uncredited, and every retry failed identically forever. Nothing
+  anywhere explained why a player who had earned commission could not be paid — a
+  payout blocked by an identifier, for exactly the players who had earned most.
+
+  The key now hashes the sorted id set: stable for a retry of the same claim, distinct
+  for a different one, and fixed length.
+  **Proven non-vacuous**: restoring the concatenation fails two tests with 502s.
+
+  **2. Money added up in JavaScript floats.** The route asked Postgres for an exact
+  `sum(amount)` over `numeric(20,8)` — then ignored it and re-added the same amounts as
+  floats to decide what to pay:
+
+      const total = mine.reduce((acc, r) => acc + Number(r.amount), 0);
+
+  In a project whose own rule is "Money: decimal.js, never JS floats", and while the
+  exact answer sat one line above, unused. Three commissions of `99999999.99999999`,
+  `88888888.88888889` and `77777777.77777778` sum to `266666666.66666666`; the float
+  path produced `266666666.66666670` — **four units in the last decimal place, paid out
+  as money.** It is now summed with `Decimal`, and the exact SQL total is no longer
+  discarded.
+  **Proven non-vacuous**: restoring the float sum fails with
+  `expected '266666666.66666670' to be '266666666.66666666'`.
+
+  Also pinned: the exact commission is paid, paid commissions are marked so they cannot
+  be claimed twice, a retried claim pays once, an empty claim is refused rather than
+  paying zero, and **a caller only ever receives their own commission** — the last of
+  these matters because the route reads all uncredited rows and filters in application
+  code, which is exactly where a filtering mistake becomes someone else's payout.
+
+  `money-route-check.sh` now covers **ten routes, and its exclusion list is empty** —
+  every money-moving route in the platform is driven end to end against real Postgres.
+
+  ### Still open, unchanged
+
+  * **Both bet routes debit before they persist**, so a failure between the two loses
+    the stake. Fixing it means claiming the bet before touching the wallet: a schema
+    change and a deliberate decision rather than a patch.
+  * **`apps/admin` does not exist**, though the documented layout lists it, so the
+    `admin-risk` audit and RBAC work has no UI.
+  * Age/KYC verification, sports odds licensing, and an independent pen test all need
+    someone other than this codebase.
+
+Gate: 753 TS tests, 28 landing, 98 detection, **154 integration** (was 147), 57 OpenAPI
+contracts; lint 0, typecheck 0, build clean, seven artefact-level checks green.

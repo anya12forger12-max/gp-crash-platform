@@ -1,8 +1,9 @@
 import { registerErrorHandler } from "@gp/config";
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
 import cors, { type FastifyCorsOptions } from "@fastify/cors";
-import { randomUUID } from "node:crypto";
-import { ERROR_CODES, type ApiErrorResponse, type ApiSuccessResponse, type InternalEventType, serviceTokenOk } from "@gp/shared-types";
+import { createHash, randomUUID } from "node:crypto";
+import Decimal from "decimal.js";
+import { ERROR_CODES, toDecimal, type ApiErrorResponse, type ApiSuccessResponse, type InternalEventType, serviceTokenOk } from "@gp/shared-types";
 import type { ReferralEnv } from "./env.js";
 import type { ReferralRepository } from "./repo.js";
 import { buildChain, isValidCode, normaliseCode, parseTierPercents } from "./referral.js";
@@ -213,20 +214,55 @@ export async function buildReferralService(deps: ReferralAppDeps): Promise<Fasti
     }
     const rows = await repo.listUncredited(1000);
     const mine = rows.filter((r) => r.referrerId === userId);
-    const total = mine.reduce((acc, r) => acc + Number(r.amount), 0);
-    if (total <= 0) {
+
+    /**
+     * The total, summed the way this codebase requires money to be summed.
+     *
+     * It was `mine.reduce((acc, r) => acc + Number(r.amount), 0)` -- JavaScript floats
+     * adding up 8-decimal values, in a project whose own rule is "decimal.js, never
+     * JS floats" and whose ledger cannot represent the result. It also ignored the
+     * exact `sum(amount)` Postgres had already computed one line above, and preferred
+     * the float.
+     *
+     * The error is small but real and grows with magnitude: three commissions of
+     * 99999999.99999999, 88888888.88888889 and 77777777.77777778 sum to
+     * `266666666.66666666`, and the float path produced `266666666.66666669` -- three
+     * units in the last decimal place, paid out as money.
+     */
+    const total = mine.reduce((acc, r) => acc.plus(toDecimal(r.amount)), new Decimal(0));
+    if (total.lte(0)) {
       await repo.markCredited(mine.map((r) => r.id));
       return deny(reply, 422, ERROR_CODES.VALIDATION_ERROR, "nothing to claim");
     }
-    // one idempotency key for the whole claim: a retried request replays the
-    // same wallet credit instead of paying twice
+
+    /**
+     * One idempotency key for the whole claim, hashed rather than concatenated.
+     *
+     * The key used to embed every commission id, so its length grew by 37 characters
+     * per commission: `referral-claim:<36-char userId>:<36-char uuid>` is 88
+     * characters for one commission, 125 for two, and **162 for three** -- past the
+     * wallet schema's 128-character maximum. A player with three or more uncredited
+     * commissions therefore could not claim *at all*: the wallet rejected the payload
+     * as invalid, the route answered 502 "wallet rejected the credit", and nothing
+     * explained why. The commissions stayed uncredited, so it failed identically
+     * forever.
+     *
+     * That is a payout blocked by an identifier, for a player who had earned more than
+     * a couple of commissions. Hashing the sorted id set keeps the key stable for a
+     * retry of the same claim, distinct for a different one, and a fixed length.
+     */
+    const claimKey = `referral-claim:${userId}:${createHash("sha256")
+      .update(mine.map((r) => r.id).sort().join(","))
+      .digest("hex")
+      .slice(0, 32)}`;
+
     const ok = await deps.wallet.credit({
       userId,
       amount: total.toFixed(8),
       type: "referral_commission",
       referenceType: "referral",
       referenceId: userId,
-      idempotencyKey: `referral-claim:${userId}:${mine.map((r) => r.id).sort().join(",")}`,
+      idempotencyKey: claimKey,
     });
     if (!ok) return deny(reply, 502, ERROR_CODES.SERVICE_UNAVAILABLE, "wallet rejected the credit");
     await repo.markCredited(mine.map((r) => r.id));

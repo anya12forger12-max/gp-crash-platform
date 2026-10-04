@@ -36,21 +36,24 @@ MONEY_ROUTES=(
   "/internal/wallet/debit"
   "/internal/tournaments/:code/settle"
   "/v1/vip/rakeback/claim"
+  "/v1/referral/claim"
 )
 
-# NOT in the list above, and deliberately so:
+# The list is now every money-moving route in the platform: ten of them, all driven
+# end to end against real Postgres.
 #
-#   /v1/referral/claim   no integration test executes this route
+# Both claim routes were added the moment a suite actually drove them, and both had
+# defects waiting:
 #
-# It is left out rather than added because this check cannot verify it honestly. It
-# matches on a route's final path segment, and "claim" appears in the corpus for
-# unrelated reasons -- a repository method, a `rakeback_claims` table -- so listing it
-# would make the gate report an unexercised money route as covered. A gate that cries
-# wolf is worse than no gate, because the next person switches it off.
+#   /v1/vip/rakeback/claim     reported payment that never happened
+#   /v1/referral/claim         could not be claimed at all past two commissions, and
+#                              summed money in floating point
 #
-# `/v1/vip/rakeback/claim` was in this same excluded state until
-# tests/integration/vip-rakeback-claim.test.ts drove it end to end, at which point it
-# moved into the list. The exclusions are meant to shrink, not to accumulate.
+# The note on honesty from when this file was written is kept, because it is the reason
+# the list was slow to grow: matching on a route's final path segment meant "claim"
+# appeared satisfied by a repository method and a `rakeback_claims` table, so both
+# routes would have been listed as covered while neither was. A gate that cries wolf
+# gets switched off, which is worse than not having one.
 
 if [ ! -d tests/integration ]; then
   echo "  tests/integration is missing, so no money route can be covered"
