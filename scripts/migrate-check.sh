@@ -120,6 +120,22 @@ if [[ $fail -eq 0 ]]; then
   fi
 fi
 
+# The root `pnpm migrate` must run services one at a time.
+#
+# `pnpm -r` defaults to parallel, and node-pg-migrate takes a migration lock, so a
+# parallel run has every service but one collide on it and exit non-zero with
+# "Another migration is already running". The failure looks like a broken migration
+# rather than a broken invocation, which is why it is pinned here instead of left to
+# whoever runs it next. The gate above already migrates sequentially against its own
+# throwaway Postgres, so this only has to agree with what actually works.
+migrate_script="$(node -e 'process.stdout.write(require("./package.json").scripts.migrate)')"
+if [[ "$migrate_script" == *--filter* && "$migrate_script" != *--workspace-concurrency=1* && "$migrate_script" != *--sequential* ]]; then
+  red '  root "migrate" runs services in parallel; they will collide on the migration lock'
+  fail=1
+else
+  green "  root migrate is sequential"
+fi
+
 echo
 if [[ $fail -eq 0 ]]; then
   green "all migrations apply and the schema is correct"

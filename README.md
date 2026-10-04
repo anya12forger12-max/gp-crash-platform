@@ -107,6 +107,12 @@ own migrations first:
 
 ```bash
 bash scripts/compose-generate.sh                       # regenerate if ports moved
+
+# The stack does NOT migrate on startup, so this has to come first. Skipping it
+# does not fail loudly: 12 of 14 services come up fine and only the two that
+# touch an absent relation crash-loop with `relation "..." does not exist`.
+DATABASE_URL="postgres://gp:gp_dev_password@localhost:5432/gp" pnpm migrate
+
 docker-compose -f infra/docker-compose.stack.yml up -d # start everything
 docker-compose -f infra/docker-compose.stack.yml ps    # wait for "healthy"
 ```
