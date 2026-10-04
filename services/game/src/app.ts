@@ -65,6 +65,50 @@ function deterministicUuid(input: string): string {
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20, 32)}`;
 }
 
+/**
+ * Find the bet a duplicate request belongs to, waiting briefly for it to appear.
+ *
+ * The wallet conflict that identifies the loser of a double-tap is raised when the
+ * winner's **wallet movement** commits -- which happens *before* the winner inserts its
+ * bet row. So a lookup issued at that moment legitimately finds nothing, and the loser
+ * used to answer `409 IDEMPOTENCY_CONFLICT` with no bet id: the player's stake was held
+ * exactly once and their bet genuinely existed, but the client was told the bet failed.
+ * That is not a cosmetic problem -- a player who believes the bet failed will place
+ * another one, and this time it really will take the money twice.
+ *
+ * So poll for a bounded moment. The row appears microseconds later; if it still is not
+ * there after the window, answering without it is the honest answer rather than a guess.
+ */
+export async function findReplayBet(
+  repo: Pick<GameRepository, "findBetByIdempotencyKey">,
+  key: string,
+  opts: { attempts?: number; delayMs?: number; sleep?: (ms: number) => Promise<void> } = {},
+): Promise<BetRow | null> {
+  const attempts = opts.attempts ?? 20;
+  const delayMs = opts.delayMs ?? 25;
+  const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  let lastError: unknown;
+  for (let i = 0; i < attempts; i++) {
+    try {
+      const bet = await repo.findBetByIdempotencyKey(key);
+      if (bet) return bet;
+      lastError = undefined;
+    } catch (err) {
+      // a lookup that errors is "not visible yet", not "absent": the player's stake is
+      // already held once and a blip here must not be reported as a failed bet
+      lastError = err;
+    }
+    if (i < attempts - 1) await sleep(delayMs);
+  }
+  /**
+   * Every attempt errored, so we never actually observed an absent bet -- we observed an
+   * outage. Re-throwing lets the route answer 503, which is honest; returning null would
+   * produce a 409 conflict and assert a twin exists when we have no evidence of one.
+   */
+  if (lastError !== undefined) throw lastError;
+  return null;
+}
+
 /** Postgres unique-violation, which is how a lost idempotency race announces itself. */
 function isUniqueViolation(err: unknown): boolean {
   return typeof err === "object" && err !== null && "code" in err && (err as { code?: unknown }).code === "23505";
@@ -462,7 +506,8 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
       // the replay it is, not as a failure: the player's money is held once, and
       // telling them their bet failed would be the wrong answer.
       if (wm.code === "IDEMPOTENCY_CONFLICT") {
-        const settled = await repo.findBetByIdempotencyKey(body.idempotencyKey);
+        // the winner has paid but may not have written its bet row yet, so wait for it
+        const settled = await findReplayBet(repo, body.idempotencyKey);
         if (settled) return pub(reply, { bet: settled, replay: true });
       }
       const code = wm.code === "INSUFFICIENT_FUNDS" ? wm.code : wm.code ?? ERROR_CODES.UNAUTHORIZED;
@@ -496,7 +541,10 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
        * bet did not happen when it did.
        */
       if (isUniqueViolation(err) && body.idempotencyKey) {
-        const settled = await repo.findBetByIdempotencyKey(body.idempotencyKey);
+        // the conflicting row is committed by the time 23505 surfaces, so this lookup
+        // normally hits first time; it shares the helper so both replay paths behave
+        // identically rather than one of them being quietly racy
+        const settled = await findReplayBet(repo, body.idempotencyKey);
         if (settled) return pub(reply, { bet: settled, replay: true });
       }
       throw err;

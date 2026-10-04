@@ -333,8 +333,23 @@ describe("a bet placed over a real socket, against real money in Postgres", () =
      * So: one stake held, not two. Read before anything about ids.
      */
     expectMoney(await storedBalance(), "90.00000000", "balance after a double-tap");
-    // and only then the presentation detail, which is allowed to vary but must not
-    // contradict itself
+
+    /**
+     * And now both callers must be told the bet exists.
+     *
+     * The loser of the race used to be answered `409 IDEMPOTENCY_CONFLICT` with no bet
+     * id, because the wallet conflict that identifies the loser is raised when the
+     * winner's *wallet movement* commits -- before the winner writes its bet row -- so
+     * the replay lookup ran a moment too early and found nothing. The stake was held
+     * once and the bet was real, but the client was told it had failed, which invites
+     * the player to bet again and genuinely lose the money twice. The game now waits
+     * briefly for that row.
+     *
+     * So a missing id here is not cosmetic: it means one of the two players' views of
+     * their own money is wrong.
+     */
+    expect(a.betId).toBeDefined();
+    expect(b.betId).toBeDefined();
     expect(a.betId).toBe(b.betId);
     socket.close();
   }, 30_000);
