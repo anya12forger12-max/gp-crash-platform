@@ -11,7 +11,23 @@ import type { RealtimeEnv } from "./env.js";
  */
 
 export type BetPlaceResult =
-  | { ok: true; betId: string; amount: string; balance: string; multiplier?: string }
+  | {
+      ok: true;
+      betId: string;
+      amount: string;
+      balance: string;
+      multiplier?: string;
+      /**
+       * True when the game recognised this as the twin of a request it already
+       * settled, rather than settling it now.
+       *
+       * It has to survive the hop. The realtime layer pushes a `bet:cashed_out` frame
+       * to the player's room, so without this flag a duplicate cash-out sends the frame
+       * twice and the client is told about a payout twice -- the same duplication that
+       * was already fixed in the game service's event stream, one layer up.
+       */
+      replay?: boolean;
+    }
   | { ok: false; status: number; reason: string; code?: string };
 
 export interface GameClient {
@@ -106,7 +122,7 @@ export class HttpGameClient implements GameClient {
   }
 
   async cashoutBet(input: { betId: string; userId: string }): Promise<BetPlaceResult> {
-    const { status, body } = await this.post<{ multiplier?: string; payout?: string; balance?: string }>(
+    const { status, body } = await this.post<{ multiplier?: string; payout?: string; balance?: string; replay?: boolean }>(
       `/internal/bets/${encodeURIComponent(input.betId)}/cashout`,
       { userId: input.userId },
     );
@@ -119,6 +135,7 @@ export class HttpGameClient implements GameClient {
         amount: body.data?.payout ?? "0",
         balance: body.data?.balance ?? "0",
         multiplier: body.data?.multiplier,
+        replay: body.data?.replay === true,
       };
     }
     return { ok: false, status, reason: body.error?.message ?? "cashout rejected", code: body.error?.code };

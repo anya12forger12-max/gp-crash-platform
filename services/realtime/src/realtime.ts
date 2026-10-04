@@ -243,7 +243,18 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
           kind === "cashout"
             ? await game.cashoutBet({ betId: p.betId, userId: id.userId })
             : await game.cancelBet({ betId: p.betId, userId: id.userId });
-        if (result.ok && kind === "cashout") {
+        if (result.ok && kind === "cashout" && !result.replay) {
+          /**
+           * Only announce a settlement that happened *now*.
+           *
+           * A duplicate cash-out is a successful request that settled nothing, so pushing
+           * the frame again tells the player their balance went up twice. The game's
+           * event stream already publishes `bet.settled` once; this frame is the same
+           * fact aimed at the client, and it has to be de-duplicated the same way.
+           *
+           * The ack still succeeds either way -- the player's bet *is* cashed out -- so a
+           * retry gets its answer without a second notification.
+           */
           io.to(`user:${id.userId}`).emit(SERVER_EVENTS.betCashedOut, {
             betId: result.betId,
             payout: result.amount,

@@ -583,11 +583,51 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
       return denom(reply, 422, ERROR_CODES.BET_LIMIT, "payout exceeds max payout");
     }
 
-    const wm = await wallet.credit({ userId: bet.userId, amount: payout, type: "payout", idempotencyKey: `cashout:${bet.id}` });
-    if (!wm.ok) return denom(reply, 500, wm.code ?? "WALLET_ERROR", wm.message ?? "wallet credit failed");
+    /**
+     * Claim the settlement, then pay it.
+     *
+     * The claim is a conditional `placed -> cashed_out` update, so exactly one of any
+     * number of concurrent cash-outs wins it. Previously both the status check and the
+     * write were unguarded: the second request read `placed`, the wallet deduped its
+     * credit (the key is derived from the bet id, so only one payout was ever paid), and
+     * then it *overwrote the recorded payout* with its own, higher, multiplier and
+     * emitted a second `bet.settled`. The bet row ended up reporting a bigger win than
+     * the player received, and history, leaderboards and tournament settlement all read
+     * that row.
+     *
+     * Claiming before paying keeps the two numbers identical, because only the winner
+     * both credits and publishes. A loser replays what was actually recorded instead of
+     * inventing a second answer.
+     */
+    const claim = await repo.claimBetCashout(bet.id, multiplier, payout);
+    if (!claim) {
+      // someone else settled this bet first: report what was really paid, and stay quiet
+      // on the event bus so the ledger, leaderboards and tournaments see it once
+      const settled = await repo.getBet(bet.id);
+      if (!settled) {
+        // the bet was claimed settled and then cannot be read: report an error rather
+        // than a payout nobody was paid, which is the same lie in a smaller window
+        return denom(reply, 500, ERROR_CODES.SERVICE_UNAVAILABLE, "settled bet could not be read");
+      }
+      return pub(reply, {
+        betId: bet.id,
+        multiplier: settled.cashoutMultiplier ?? multiplier,
+        payout: settled.payout,
+        balance: null,
+        replay: true,
+      });
+    }
 
-    await engine.cashOutBet(current.roundId, { betId: bet.id, userId: bet.userId, amount: bet.amount, autoCashout: bet.autoCashout, status: "placed" }, payout, multiplier);
-    return pub(reply, { betId: bet.id, multiplier, payout, balance: wm.balance });
+    const wm = await wallet.credit({ userId: bet.userId, amount: claim.payout, type: "payout", idempotencyKey: `cashout:${bet.id}` });
+    if (!wm.ok) {
+      // the claim is ours and the payout failed: hand the bet back so it can be cashed
+      // out again, rather than leaving a bet marked won that was never paid
+      await repo.releaseBetCashout(bet.id, claim.cashoutMultiplier);
+      return denom(reply, 500, wm.code ?? "WALLET_ERROR", wm.message ?? "wallet credit failed");
+    }
+
+    await engine.cashOutBet(current.roundId, { betId: bet.id, userId: bet.userId, amount: bet.amount, autoCashout: bet.autoCashout, status: "placed" }, claim.payout, claim.cashoutMultiplier);
+    return pub(reply, { betId: bet.id, multiplier: claim.cashoutMultiplier, payout: claim.payout, balance: wm.balance });
   });
 
   app.post("/internal/bets/:id/cancel", async (req, reply) => {

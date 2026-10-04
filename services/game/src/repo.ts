@@ -116,6 +116,28 @@ export interface GameRepository {
   findBetByIdempotencyKey(key: string): Promise<BetRow | null>;
   listRoundBets(roundId: string): Promise<BetRow[]>;
   setBetCashout(betId: string, multiplier: Money, payout: Money): Promise<void>;
+  /**
+   * Transition a bet out of `placed` and return the values actually recorded, or `null`
+   * when another request already settled it.
+   *
+   * The conditional `status = 'placed'` predicate is the whole point. An unconditional
+   * update means two concurrent cash-outs both "succeed": the wallet credits only the
+   * first (its key is derived from the bet id), while the second overwrites the recorded
+   * payout with a *higher* multiplier and emits a second `bet.settled`. The bet row
+   * then reports a win larger than the money that was paid, and history, leaderboards
+   * and tournament settlement all read that row.
+   *
+   * Claiming first makes the recorded amount and the paid amount the same amount,
+   * because only the request that won the claim credits and publishes.
+   */
+  claimBetCashout(betId: string, multiplier: Money, payout: Money): Promise<{ cashoutMultiplier: Money; payout: Money } | null>;
+  /**
+   * Undo a claim whose payout then failed, so the bet stays cashable.
+   *
+   * Guarded on both the status and the exact multiplier this caller wrote, so a rollback
+   * can never clear a settlement some other request has since made.
+   */
+  releaseBetCashout(betId: string, multiplier: Money): Promise<void>;
   setBetLost(betId: string): Promise<void>;
   setBetCancelled(betId: string): Promise<void>;
 
@@ -359,6 +381,26 @@ export class PgGameRepository implements GameRepository {
       [roundId],
     );
     return res.rows;
+  }
+
+  async claimBetCashout(betId: string, multiplier: Money, payout: Money): Promise<{ cashoutMultiplier: Money; payout: Money } | null> {
+    const res = await this.pool.query<{ cashout_multiplier: Money; payout: Money }>(
+      `UPDATE bets SET status = 'cashed_out', cashout_multiplier = $2, payout = $3, settled_at = now()
+       WHERE id = $1 AND status = 'placed'
+       RETURNING cashout_multiplier, payout`,
+      [betId, multiplier, payout],
+    );
+    const row = res.rows[0];
+    if (!row) return null;
+    return { cashoutMultiplier: row.cashout_multiplier, payout: row.payout };
+  }
+
+  async releaseBetCashout(betId: string, multiplier: Money): Promise<void> {
+    await this.pool.query(
+      `UPDATE bets SET status = 'placed', cashout_multiplier = NULL, payout = 0, settled_at = NULL
+       WHERE id = $1 AND status = 'cashed_out' AND cashout_multiplier = $2`,
+      [betId, multiplier],
+    );
   }
 
   async setBetCashout(betId: string, multiplier: Money, payout: Money): Promise<void> {

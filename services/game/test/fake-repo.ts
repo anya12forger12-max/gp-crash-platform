@@ -202,14 +202,35 @@ export class FakeGameRepository implements GameRepository {
   }
 
   async setBetCashout(betId: string, multiplier: Money, payout: Money): Promise<void> {
-    const bet = this.bets.find((b) => b.id === betId);
-    if (bet) {
-      bet.status = "cashed_out";
-      bet.cashoutMultiplier = multiplier;
-      bet.payout = payout;
-      bet.settledAt = now();
+    const bet0 = this.bets.find((b) => b.id === betId);
+    if (bet0) {
+      bet0.status = "cashed_out";
+      bet0.cashoutMultiplier = multiplier;
+      bet0.payout = payout;
+      bet0.settledAt = now();
     }
   }
+
+  async claimBetCashout(betId: string, multiplier: Money, payout: Money): Promise<{ cashoutMultiplier: Money; payout: Money } | null> {
+    const b = this.bets.find((x) => x.id === betId);
+    // mirrors the SQL predicate: only a bet still `placed` can be claimed, so a second
+    // cash-out cannot overwrite the first one's recorded payout
+    if (!b || b.status !== "placed") return null;
+    b.status = "cashed_out";
+    b.cashoutMultiplier = multiplier;
+    b.payout = payout;
+    return { cashoutMultiplier: multiplier, payout };
+  }
+
+  async releaseBetCashout(betId: string, multiplier: Money): Promise<void> {
+    const b = this.bets.find((x) => x.id === betId);
+    if (b && b.status === "cashed_out" && b.cashoutMultiplier === multiplier) {
+      b.status = "placed";
+      b.cashoutMultiplier = null;
+      b.payout = "0.00000000";
+    }
+  }
+
 
   async setBetLost(betId: string): Promise<void> {
     const bet = this.bets.find((b) => b.id === betId);

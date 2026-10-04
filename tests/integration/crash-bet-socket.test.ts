@@ -309,6 +309,60 @@ describe("a bet placed over a real socket, against real money in Postgres", () =
     socket.close();
   }, 30_000);
 
+  it("pays a double cash-out once, records it once, and says so once", async () => {
+    /**
+     * The mirror of the double-tap, and the more expensive direction: here the losing
+     * request used to be the one that wrote the record.
+     *
+     * Two concurrent cash-outs both read `placed` and both passed the guard. The wallet
+     * credited only the first, because its idempotency key is derived from the bet id --
+     * so the money was right -- but the second then **overwrote the recorded payout with
+     * its own, higher, multiplier** and emitted a second `bet.settled`. So the bet row
+     * reported a win larger than the player was paid, and the history ledger, the
+     * leaderboards and tournament settlement all read that row.
+     *
+     * Three separate assertions, because the three defects were separate: the balance
+     * (money), the row (the record), and the frame count (the event stream).
+     */
+    const round = await seedWaitingRound();
+    const { socket, seen } = await connect();
+    await waitFor(socket, seen, "connection:ready");
+
+    const placed = await emitAck<{ ok: boolean; betId?: string; reason?: string }>(
+      socket, "bet:place",
+      { userId: USER, roundId: round, amount: "10.00000000", idempotencyKey: `k-${randomUUID()}` },
+    );
+    expect(placed.ok, `bet refused: ${placed.reason}`).toBe(true);
+    await startRound(round);
+
+    const [a, b] = await Promise.all([
+      emitAck<{ ok: boolean; reason?: string }>(socket, "bet:cashout", { betId: placed.betId! }),
+      emitAck<{ ok: boolean; reason?: string }>(socket, "bet:cashout", { betId: placed.betId! }),
+    ]);
+    expect(a.ok, `first cash out refused: ${a.reason}`).toBe(true);
+
+    const out = await waitFor<{ payout: string; balance: string }>(socket, seen, "bet:cashed_out");
+
+    // 1. the money: exactly one payout, whatever the two requests believed
+    expectMoney(await storedBalance(), new Decimal("90.00000000").plus(out.payout).toFixed(8), "balance after a double cash-out");
+
+    // 2. the record: the row must report the amount that was actually paid. This is the
+    //    assertion the old code failed -- the second write inflated it.
+    const { rows } = await gamePool.query<{ payout: string; cashout_multiplier: string; status: string }>(
+      "SELECT payout, cashout_multiplier, status FROM bets WHERE id = $1",
+      [placed.betId!],
+    );
+    expect(rows[0]?.status).toBe("cashed_out");
+    expectMoney(rows[0]?.payout ?? "0", out.payout, "payout recorded on the bet row");
+
+    // 3. the event stream: a duplicate `bet.settled` double-counts the player's history
+    //    and inflates any tournament pool settled from it
+    await new Promise((r) => setTimeout(r, 300));
+    const settledFrames = seen.filter((f) => f.event === "bet:cashed_out");
+    expect(settledFrames.length).toBe(1);
+    socket.close();
+  }, 40_000);
+
   it("does not take the money twice when a player double-taps", async () => {
     const round = await seedWaitingRound();
     const { socket, seen } = await connect();
