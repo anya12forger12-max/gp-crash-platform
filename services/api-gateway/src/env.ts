@@ -41,6 +41,23 @@ export const gatewayEnvSchema = baseEnvSchema.extend({
   TOURNAMENTS_URL: z.string().url().optional(),
   RATE_LIMIT_MAX_REQUESTS: z.coerce.number().int().positive().default(120),
   RATE_LIMIT_WINDOW_MS: z.coerce.number().int().positive().default(60_000),
+  /**
+   * Budget for routes that move money, deliberately much smaller than the general one.
+   *
+   * The general budget is per user and shared by every authenticated route, so it is set
+   * for the highest-volume thing a player does -- placing bets. The consequence is that
+   * ordinary play consumes the same allowance as withdrawing: a player who plays hard
+   * can rate-limit themselves out of taking their own money out. Worse, the budget is
+   * keyed on the user, so anyone holding a stolen token can spend the owner's whole
+   * allowance with 120 junk requests and lock them out of every authenticated route,
+   * withdrawals included.
+   *
+   * Splitting the money routes into their own, much smaller budget means bulk traffic
+   * cannot exhaust access to funds. It is keyed per user like the rest, because the point
+   * is to bound *one account's* money movement, not to make the limit per-IP and therefore
+   * trivially spread across addresses.
+   */
+  MONEY_RATE_LIMIT_MAX_REQUESTS: z.coerce.number().int().positive().default(10),
   // OPENCODE_ADMIN_FINANCIAL_SECURITY_PROMPT.md §B.1: admin endpoints are
   // rate limited per client IP, on a budget separate from player traffic.
   ADMIN_RATE_LIMIT_MAX_REQUESTS: z.coerce.number().int().positive().default(120),

@@ -350,6 +350,53 @@ describe("api-gateway", () => {
     });
   });
 
+  it("keeps money routes on their own budget, so play cannot lock a player out of their own funds", async () => {
+    /**
+     * The general authenticated budget is per *user* and sized for the highest-volume
+     * thing a player does, which is placing bets. Sharing one bucket between that and
+     * withdrawing had two consequences.
+     *
+     * The obvious one: a player who plays hard consumed the same allowance as taking
+     * money out, so ordinary play could rate-limit them out of their own funds.
+     *
+     * The one that matters more: the key is the user, so anyone holding a stolen token
+     * could spend the owner's whole allowance with a hundred junk requests and lock them
+     * out of every authenticated route -- withdrawals included. That is a cheap denial
+     * of service against someone's access to their money.
+     *
+     * Money routes therefore get a much smaller budget of their own, classified with the
+     * same responsible-gaming taxonomy that decides whether a route may move money at
+     * all. A second hand-written list would drift from that one, and a path that escapes
+     * the limiter is exactly the path that would escape.
+     */
+    const proxy = fakeUpstream({ body: JSON.stringify({ success: true }) });
+    const app = await buildGateway({
+      responsibleGaming: async () => ({ allowed: true }),
+      env: { ...env, RATE_LIMIT_MAX_REQUESTS: 5, MONEY_RATE_LIMIT_MAX_REQUESTS: 2 },
+      redis: new Redis(),
+      proxy,
+    });
+
+    const asPlayer = (url: string, method: "GET" | "POST" = "GET") => ({
+      method,
+      url,
+      headers: { authorization: `Bearer ${playerToken}`, "x-forwarded-for": "198.51.100.9" },
+    });
+
+    // burn the whole play budget
+    for (let i = 0; i < 5; i++) {
+      expect((await app.inject(asPlayer("/v1/games/crash/current"))).statusCode).toBe(200);
+    }
+    expect((await app.inject(asPlayer("/v1/games/crash/current"))).statusCode).toBe(429);
+
+    // and withdrawing is untouched: the exhausted play budget cannot reach it
+    expect((await app.inject(asPlayer("/v1/payments/withdrawals", "POST"))).statusCode).toBe(200);
+    expect((await app.inject(asPlayer("/v1/payments/withdrawals", "POST"))).statusCode).toBe(200);
+    // but the money budget is real, and much the tighter of the two
+    expect((await app.inject(asPlayer("/v1/payments/withdrawals", "POST"))).statusCode).toBe(429);
+    await app.close();
+  });
+
   it("rate limits admin traffic per IP on its own budget", async () => {
     const proxy = fakeUpstream({});
     const app = await buildGateway({ responsibleGaming: async () => ({ allowed: true }), env: { ...env, ADMIN_RATE_LIMIT_MAX_REQUESTS: 2 },

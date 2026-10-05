@@ -55,6 +55,28 @@ export function classify(method: string, path: string): "read" | "play" | "depos
   if (ALLOWED_WHEN_EXCLUDED.has(path)) return "read";
   if (path.startsWith("/v1/payments/") && path.includes("withdraw")) return "withdraw";
   if (path.startsWith("/v1/payments/") && (method === "POST" || method === "PATCH")) return "deposit";
+  /**
+   * Anything that mutates under the games prefix is wagering.
+   *
+   * This used to match `/v1/game/` and `/v1/bets`. Neither is routed: the gateway's route
+   * map sends the plural `games` prefix to the game service, and there is no `bets`
+   * prefix at all. So the "play" classification covered two paths that do not exist while
+   * the path that does exist and moves money -- `POST /v1/games/instant/:code/bets` --
+   * fell through to "read".
+   *
+   * That is a silent failure of a player-protection control: the responsible-gaming
+   * service applies wagering limits by action, so a request it believes is a read is
+   * checked for nothing that matters. A player past their loss limit, or in a session
+   * over the session limit, could still place real instant bets over HTTP.
+   *
+   * Non-GET under `games` is classified as play rather than trying to enumerate the
+   * betting routes, because a new money route must not be able to appear as a read.
+   * That deliberately over-classifies harmless writes like rotating a fairness seed --
+   * the conservative direction, since it means they are checked against wagering limits
+   * rather than exempt from them.
+   */
+  if (path.startsWith("/v1/games/")) return method === "GET" || method === "HEAD" ? "read" : "play";
+  // kept: the game service's own routes, in case a prefix is ever added to the map
   if (path.startsWith("/v1/game/") || path.startsWith("/v1/bets")) return "play";
 
   // Taking an entry in a tournament is wagering: it debits a fee. Without this

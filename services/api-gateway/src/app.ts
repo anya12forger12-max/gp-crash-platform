@@ -8,7 +8,7 @@ import type { Redis } from "ioredis";
 import { installUpgradeProxy } from "./ws-proxy.js";
 import { allowedOrigin, parseOrigins, type CorsConfig } from "./cors.js";
 import { checkRateLimit } from "./ratelimit.js";
-import { checkResponsibleGaming } from "./responsible-gaming.js";
+import { checkResponsibleGaming, classify } from "./responsible-gaming.js";
 import type { GatewayEnv } from "./env.js";
 import {
   ADMIN_TOKEN_ISSUER,
@@ -309,8 +309,27 @@ export async function buildGateway(opts: GatewayBuildOptions): Promise<FastifyIn
     const verified = verifyJwt(token, env.JWT_ACCESS_SECRET);
     if (!verified.ok) return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "invalid or expired token");
 
-    const scopeKey = verified.userId;
-    const decision = await checkRateLimit(redis, scopeKey, req.ip, env.RATE_LIMIT_MAX_REQUESTS, env.RATE_LIMIT_WINDOW_MS);
+    /**
+     * Money routes get their own, much smaller budget.
+     *
+     * The general budget is per user and sized for the highest-volume thing a player
+     * does -- placing bets. Sharing it meant ordinary play consumed the same allowance
+     * as withdrawing, so a player who played hard could rate-limit themselves out of
+     * taking their own money out. And because the key is the user, anyone holding a
+     * stolen token could spend the owner's entire allowance with a hundred junk requests
+     * and lock them out of every authenticated route, withdrawals included. That is a
+     * cheap denial of service against someone's access to their funds.
+     *
+     * The classification is reused from the responsible-gaming taxonomy rather than
+     * written again here. A second, hand-maintained list of "money paths" would drift
+     * from the list that decides whether a route is allowed to move money at all --
+     * and a path that escapes the rate limit is exactly the path that would escape.
+     */
+    const action = classify(req.method, path);
+    const movesMoney = action === "deposit" || action === "withdraw";
+    const scopeKey = movesMoney ? `${verified.userId}:money` : verified.userId;
+    const max = movesMoney ? env.MONEY_RATE_LIMIT_MAX_REQUESTS : env.RATE_LIMIT_MAX_REQUESTS;
+    const decision = await checkRateLimit(redis, scopeKey, req.ip, max, env.RATE_LIMIT_WINDOW_MS);
     if (!decision.allowed) {
       reply.header("retry-after", String(Math.ceil(decision.retryAfterMs / 1000)));
       return deny(reply, 429, ERROR_CODES.RATE_LIMITED, "rate limit exceeded", decision.retryAfterMs);

@@ -44,6 +44,43 @@ describe("classify", () => {
     expect(classify("POST", "/v1/payments/deposits")).toBe("deposit");
   });
 
+  /**
+   * The routes below were read out of the services' own route tables, not invented here,
+   * because that is exactly how the previous version of this classifier went wrong: it
+   * matched `/v1/game/` and `/v1/bets`, and the gateway routes neither.
+   */
+  it("classifies the real instant-bet route as play, not read", () => {
+    // `POST /v1/games/instant/:code/bets` in services/game/src/app.ts -- real money
+    expect(classify("POST", "/v1/games/instant/slot/bets")).toBe("play");
+    expect(classify("POST", "/v1/games/instant/dice/bets")).toBe("play");
+  });
+
+  it("keeps reads under the games prefix as reads", () => {
+    // reading the current round must not be charged against a wagering limit
+    expect(classify("GET", "/v1/games/crash/current")).toBe("read");
+    expect(classify("GET", "/v1/games")).toBe("read");
+  });
+
+  it("never classifies a mutating games request as a read", () => {
+    /**
+     * The shape of the bypass: the responsible-gaming service applies wagering limits by
+     * action, so a request classified `read` is checked for nothing that protects the
+     * player. A new money route under `games` must not be able to appear as a read, which
+     * is why the rule is "non-GET under games is play" rather than a list of bet paths.
+     */
+    const mutations = [
+      "/v1/games/crash/bets",
+      "/v1/games/instant/slot/bets",
+      "/v1/games/fairness/client-seed",
+      "/v1/games/fairness/rotate",
+      "/v1/games/anything-new",
+    ];
+    for (const path of mutations) {
+      expect(classify("POST", path), `${path} must not be a read`).not.toBe("read");
+      expect(classify("DELETE", path), `${path} must not be a read`).not.toBe("read");
+    }
+  });
+
   it("maps a withdrawal to withdraw", () => {
     expect(classify("POST", "/v1/payments/withdrawals")).toBe("withdraw");
   });
