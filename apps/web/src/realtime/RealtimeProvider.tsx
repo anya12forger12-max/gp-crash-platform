@@ -118,7 +118,24 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
    * idempotency key is what makes a retry safe.
    */
   const emitWithAck = useCallback(
-    <T,>(event: "bet:place" | "bet:cashout" | "bet:cancel", payload: unknown, ms = 8000): Promise<T> =>
+    /**
+     * The budget is deliberately larger than every timeout the server can spend.
+     *
+     * Giving up early here produces the worst outcome available to a player with real
+     * money: "nothing was confirmed" for a bet that actually went through, leaving them
+     * unable to tell whether betting again is safe. So this must outlast the *sum* of the
+     * server's worst case -- the responsible-gaming check, the game-service call, and on a
+     * duplicate key the wait for the winner's bet row -- because a per-hop timeout that is
+     * individually sensible can add up to an answer nobody is still listening for.
+     *
+     * Lowering a server timeout to make the sum fit would be worse, not better: giving up
+     * on the game service mid-bet converts "the client is unsure" into "the server says it
+     * failed" while the bet may still have completed.
+     *
+     * `scripts/latency-budget-check.sh` reads these numbers out of the source and fails if
+     * any timeout on that chain is raised without raising this.
+     */
+    <T,>(event: "bet:place" | "bet:cashout" | "bet:cancel", payload: unknown, ms = 15000): Promise<T> =>
       new Promise<T>((resolve) => {
         const conn = connRef.current;
         if (!conn || !conn.connected()) {

@@ -213,6 +213,15 @@ jobs:
       - name: money-moving routes are exercised against real infrastructure
         run: bash scripts/money-route-check.sh
 
+      # The client stops waiting for a bet answer after its own budget and then says
+      # "nothing was confirmed" -- for a bet that may well have gone through. That only
+      # stays impossible while the client outlasts the SUM of the server's timeouts:
+      # the responsible-gaming check, the game-service call, and the duplicate replay
+      # wait. Adding a control in front of an 8s call had pushed the composed worst case
+      # to 11s against an 8s client, and every per-hop limit was individually sensible.
+      - name: the client outlasts every path the server can take
+        run: bash scripts/latency-budget-check.sh
+
   dockerfiles:
     name: dockerfiles
     runs-on: ubuntu-latest
