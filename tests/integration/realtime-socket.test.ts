@@ -104,6 +104,9 @@ beforeAll(async () => {
   const built = await buildRealtimeService({
     env,
     useRedisAdapter: false,
+    // the handshake and the bet are both fail-closed; this suite is about transport
+    // behaviour, so it states that its player is allowed to play
+    checkResponsibleGaming: async () => ({ allowed: true }),
     // a round the feed can read, so the client has something to be sent
     game: gameStub({
       roundId: randomUUID(),
@@ -301,6 +304,69 @@ describe("a real Socket.io client against the realtime service", () => {
     }
   }, 30_000);
 
+  it("will not connect a self-excluded account, because a socket is a read", async () => {
+    /**
+     * Gating the bet was not enough. The responsible-gaming service's invariant is that a
+     * self-excluded account must not be able to "read, bet, deposit, or withdraw -- not
+     * even to see its own balance", and a connected socket is a read: it is pushed the
+     * round feed and every live win on the platform. Checking only at bet time left an
+     * excluded player able to sit on a live feed indefinitely and simply decline to bet.
+     *
+     * So the handshake asks the same question the bet asks. The action is `read`, which
+     * the RG service evaluates exclusion against *before* its read early-return -- so this
+     * asks "may this account exist at all", and deliberately does not stop a player who
+     * is merely over a loss limit from connecting: they should be able to sign in and see
+     * why they cannot bet.
+     */
+    const envExcluded = realtimeEnvSchema.parse({
+      NODE_ENV: "test",
+      PORT: 3014,
+      HOST: "127.0.0.1",
+      REDIS_URL,
+      JWT_ACCESS_SECRET: JWT_SECRET,
+      SERVICE_TOKEN: SERVICE,
+      GAME_URL: "http://127.0.0.1:1",
+      RESPONSIBLE_GAMING_URL: "http://rg.test:3012",
+      FEED_MAX: "50",
+      LOG_LEVEL: "silent",
+    });
+    const builtExcluded = await buildRealtimeService({
+      env: envExcluded,
+      useRedisAdapter: false,
+      game: countingGameStub(null).client,
+      checkResponsibleGaming: async () => ({
+        allowed: false,
+        code: "SELF_EXCLUDED",
+        message: "This account is self-excluded and cannot be used.",
+        until: null,
+      }),
+    });
+    const addr = await builtExcluded.app.listen({ port: 0, host: "127.0.0.1" });
+    try {
+      const socket = ioClient(`http://127.0.0.1:${addr.split(":").pop()}`, {
+        transports: ["websocket"],
+        forceNew: true,
+        reconnection: false,
+        timeout: 5000,
+        auth: { token: accessToken(PLAYER), deviceId: "dev-excluded-connect" },
+      });
+      const frames: string[] = [];
+      socket.onAny((e) => { if (typeof e === "string" && !e.startsWith("socket.io")) frames.push(e); });
+
+      const outcome = await new Promise<string>((resolve) => {
+        socket.on("connect", () => resolve("connected"));
+        socket.on("connect_error", (e) => resolve(`refused:${(e as { data?: { code?: string } }).data?.code ?? e.message}`));
+      });
+
+      expect(outcome).toBe("refused:SELF_EXCLUDED");
+      // and it received nothing: no round feed, no live wins, nothing to read
+      expect(frames).toEqual([]);
+      socket.close();
+    } finally {
+      await builtExcluded.close().catch(() => undefined);
+    }
+  }, 30_000);
+
   it("refuses a bet that a responsible-gaming control denies, without spending anything", async () => {
     /**
      * The control the gateway documents as the single entry point for responsible gaming,
@@ -332,12 +398,18 @@ describe("a real Socket.io client against the realtime service", () => {
       env: rgEnv,
       useRedisAdapter: false,
       game: stub.client,
-      checkResponsibleGaming: async () => ({
-        allowed: false,
-        code: "SELF_EXCLUDED",
-        message: "This account is self-excluded and cannot be used.",
-        until: null,
-      }),
+      // may sign in, may not wager: the ordinary state of a player who is over a loss
+      // limit. Connecting is allowed on purpose -- they should be able to see why they
+      // cannot bet -- so this isolates the *bet* gate from the handshake gate.
+      checkResponsibleGaming: async (o) =>
+        o.method === "GET"
+          ? { allowed: true }
+          : {
+              allowed: false,
+              code: "LOSS_LIMIT",
+              message: "loss limit reached",
+              until: null,
+            },
     });
     const addr = await builtRg.app.listen({ port: 0, host: "127.0.0.1" });
     try {
@@ -346,7 +418,7 @@ describe("a real Socket.io client against the realtime service", () => {
         forceNew: true,
         reconnection: false,
         timeout: 5000,
-        auth: { token: accessToken(PLAYER), deviceId: "dev-excluded" },
+        auth: { token: accessToken(PLAYER), deviceId: "dev-over-limit" },
       });
       await new Promise<void>((resolve, reject) => {
         socket.on("connect", () => resolve());
@@ -362,7 +434,7 @@ describe("a real Socket.io client against the realtime service", () => {
       });
 
       expect(ack.ok).toBe(false);
-      expect(ack.code).toBe("SELF_EXCLUDED");
+      expect(ack.code).toBe("LOSS_LIMIT");
       // the whole point: the bet never reached the game service, so no money moved
       expect(stub.calls.placeBet).toBe(0);
       socket.close();
@@ -371,7 +443,7 @@ describe("a real Socket.io client against the realtime service", () => {
     }
   }, 30_000);
 
-  it("fails the bet closed when the responsible-gaming service cannot be reached", async () => {
+  it("fails the connection closed when the responsible-gaming service cannot be reached", async () => {
     /**
      * A dependency outage must not switch off a player protection. If the RG service
      * cannot be consulted the bet is refused -- the same posture the gateway takes, and
@@ -412,21 +484,22 @@ describe("a real Socket.io client against the realtime service", () => {
         timeout: 5000,
         auth: { token: accessToken(PLAYER), deviceId: "dev-rg-down" },
       });
-      await new Promise<void>((resolve, reject) => {
-        socket.on("connect", () => resolve());
-        socket.on("connect_error", (e) => reject(new Error(`connect failed: ${e.message}`)));
-      });
 
-      const ack = await new Promise<{ ok?: boolean; code?: string }>((resolve) => {
-        socket.emit(
-          "bet:place",
-          { roundId: randomUUID(), amount: "10.00000000", idempotencyKey: `k-${randomUUID()}` },
-          (a: { ok?: boolean; code?: string }) => resolve(a),
-        );
+      /**
+       * Refused at the handshake, not at the bet -- and that follows from where the
+       * control now lives. An unreachable RG service means no account can be shown to be
+       * eligible, so no socket is established at all.
+       *
+       * The blast radius is deliberately larger than refusing one bet, and it is the same
+       * trade for the same reason: the alternative is an outage quietly reopening a player
+       * protection. Betting is refused either way, so this costs availability and no
+       * money, which is the right side of that trade.
+       */
+      const outcome = await new Promise<string>((resolve) => {
+        socket.on("connect", () => resolve("connected"));
+        socket.on("connect_error", (e) => resolve(`refused:${(e as { data?: { code?: string } }).data?.code ?? e.message}`));
       });
-
-      expect(ack.ok).toBe(false);
-      expect(ack.code).toBe("RG_UNAVAILABLE");
+      expect(outcome).toBe("refused:RG_UNAVAILABLE");
       expect(stub.calls.placeBet).toBe(0);
       socket.close();
     } finally {

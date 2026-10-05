@@ -163,7 +163,7 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
       ? new Server(opts.httpServer, { cors: { origin: env.CORS_ORIGIN, credentials: true } })
       : new Server({ cors: { origin: env.CORS_ORIGIN, credentials: true } });
 
-  // ---- authentication on handshake ----
+  // ---- authentication and player-protection on handshake ----
   io.use((socket, next) => {
     const token = socket.handshake.auth?.token ?? socket.handshake.query?.token;
     const verdict = verifyHandshakeToken(token, env.JWT_ACCESS_SECRET, Math.floor(now() / 1000));
@@ -178,7 +178,49 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
       return next(Object.assign(new Error(verdict.reason), { data: { code } }));
     }
     socket.data.identity = verdict.identity as SocketIdentity;
-    next();
+
+    /**
+     * Responsible gaming, before the connection exists.
+     *
+     * Betting is already gated, but the handshake is where a *self-excluded* account has
+     * to be stopped. The invariant the responsible-gaming service states is that such an
+     * account must not be able to "read, bet, deposit, or withdraw -- not even to see its
+     * own balance", and a connected socket is a read: it receives the round feed and every
+     * live win on the platform. Checking only at bet time left an excluded player able to
+     * sit on a live feed indefinitely.
+     *
+     * Action `read` is the right one to ask about. The RG service evaluates exclusion
+     * *before* its `action === "read"` early return, so this asks precisely "may this
+     * account exist at all" -- and it does not make a player who is merely over a loss
+     * limit unable to connect, which would be wrong: they should be able to sign in and
+     * see why they cannot bet.
+     *
+     * Fails closed, like the gateway and like the bet path. An unreachable control means no
+     * socket is established, which is a larger blast radius than refusing one bet -- and it
+     * is the same trade, for the same reason: an outage must not quietly reopen a player
+     * protection at the moment it is needed.
+     */
+    const checkRg = opts.checkResponsibleGaming ?? checkResponsibleGaming;
+    void (async () => {
+      const identity = socket.data.identity as SocketIdentity;
+      const rgVerdict = await checkRg({
+        url: env.RESPONSIBLE_GAMING_URL,
+        serviceToken: env.SERVICE_TOKEN,
+        userId: identity.userId,
+        method: "GET",
+        path: "/v1/realtime/connect",
+      });
+      if (!rgVerdict.allowed) {
+        log.warn({ userId: identity.userId, code: rgVerdict.code }, "refusing socket: responsible gaming control");
+        next(
+          Object.assign(new Error(rgVerdict.message ?? "blocked by a responsible gaming control"), {
+            data: { code: rgVerdict.code ?? "BLOCKED" },
+          }),
+        );
+        return;
+      }
+      next();
+    })();
   });
 
   io.on("connection", (socket) => {
