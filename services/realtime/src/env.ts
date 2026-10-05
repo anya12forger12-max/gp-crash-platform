@@ -17,6 +17,20 @@ export const realtimeEnvSchema = z.object({
   GAME_URL: z.string().url().default("http://localhost:3003"),
   /** spec: heartbeat/ping every 25s, disconnect stale sockets */
   HEARTBEAT_MS: z.coerce.number().int().positive().default(25_000),
+  /**
+   * How many client events one connection may send per window.
+   *
+   * The gateway limits *connections* per IP at the handshake, which bounds how many
+   * sockets can exist but not what one of them does afterwards: `bet:place`,
+   * `bet:cashout` and `bet:cancel` each drive a full round trip to the game service,
+   * with database reads and a wallet call, so a single authenticated socket could
+   * otherwise generate unbounded internal request rate from one permitted connection.
+   *
+   * The default is far above what a client sends -- a human places a handful of bets per
+   * round -- so this is a ceiling on abuse rather than a throttle on play.
+   */
+  SOCKET_MAX_EVENTS_PER_WINDOW: z.coerce.number().int().positive().default(120),
+  SOCKET_EVENTS_WINDOW_MS: z.coerce.number().int().positive().default(10_000),
   /** how long a socket may miss a heartbeat before it is force-disconnected */
   STALE_SOCKET_MS: z.coerce.number().int().positive().default(60_000),
   /** cap the public bet feed so a heavy round cannot grow unbounded memory */

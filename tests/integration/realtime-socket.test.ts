@@ -63,6 +63,29 @@ function gameStub(current: unknown) {
   } as never;
 }
 
+/** Counts place/cashout/cancel calls, so "refused before generating traffic" is observable. */
+function countingGameStub(current: unknown) {
+  const calls = { placeBet: 0, cashoutBet: 0, cancelBet: 0 };
+  return {
+    calls,
+    client: {
+      currentRound: async () => current,
+      placeBet: async () => {
+        calls.placeBet++;
+        return { ok: false, status: 400, reason: "stubbed", code: "STUB" };
+      },
+      cashoutBet: async () => {
+        calls.cashoutBet++;
+        return { ok: false, status: 400, reason: "stubbed", code: "STUB" };
+      },
+      cancelBet: async () => {
+        calls.cancelBet++;
+        return { ok: false, status: 400, reason: "stubbed", code: "STUB" };
+      },
+    } as never,
+  };
+}
+
 beforeAll(async () => {
   const env = realtimeEnvSchema.parse({
     NODE_ENV: "test",
@@ -196,6 +219,83 @@ describe("a real Socket.io client against the realtime service", () => {
     expect(pong).toBeTruthy();
     socket.close();
   });
+
+  it("stops one connection generating unbounded game traffic", async () => {
+    /**
+     * The gateway rate-limits *connections* per IP at the handshake, which bounds how many
+     * sockets can exist but not what one of them does afterwards. Each bet intent drives a
+     * full round trip to the game service, so a single permitted socket could otherwise
+     * generate unlimited internal request rate.
+     *
+     * The load-bearing assertion is the call count, not the refusal: the budget has to be
+     * enforced *before* the outbound call, otherwise the server still does the work it
+     * was trying to avoid and only declines to tell the client.
+     */
+    const budgetedEnv = realtimeEnvSchema.parse({
+      NODE_ENV: "test",
+      PORT: 3011,
+      HOST: "127.0.0.1",
+      REDIS_URL,
+      JWT_ACCESS_SECRET: JWT_SECRET,
+      SERVICE_TOKEN: SERVICE,
+      GAME_URL: "http://127.0.0.1:1",
+      FEED_MAX: "50",
+      LOG_LEVEL: "silent",
+      SOCKET_MAX_EVENTS_PER_WINDOW: 3,
+      SOCKET_EVENTS_WINDOW_MS: 60_000,
+    });
+    const stub = countingGameStub({
+      roundId: randomUUID(),
+      game: "crash",
+      status: "waiting",
+      roundNumber: "1",
+      multiplier: "1.00",
+      serverSeedHash: "a".repeat(64),
+      startsAt: "",
+      startedAt: "",
+      crashPoint: "2.00",
+    });
+    const builtLimited = await buildRealtimeService({
+      env: budgetedEnv,
+      useRedisAdapter: false,
+      game: stub.client,
+    });
+    const addr = await builtLimited.app.listen({ port: 0, host: "127.0.0.1" });
+    const limitedUrl = `http://127.0.0.1:${addr.split(":").pop()}`;
+    try {
+      const socket = ioClient(limitedUrl, {
+        transports: ["websocket"],
+        forceNew: true,
+        reconnection: false,
+        timeout: 5000,
+        auth: { token: accessToken(PLAYER), deviceId: "dev-flood" },
+      });
+      await new Promise<void>((resolve, reject) => {
+        socket.on("connect", () => resolve());
+        socket.on("connect_error", (e) => reject(new Error(`connect failed: ${e.message}`)));
+      });
+
+      const acks: Array<{ ok?: boolean; code?: string }> = [];
+      const send = () =>
+        new Promise<void>((resolve) => {
+          socket.emit("bet:place", { roundId: randomUUID(), amount: "1.00000000", idempotencyKey: `k-${randomUUID()}` }, (a: { ok?: boolean; code?: string }) => {
+            acks.push(a);
+            resolve();
+          });
+        });
+
+      // well past the ceiling
+      for (let i = 0; i < 10; i++) await send();
+
+      // refused, on the channel the web client already handles
+      expect(acks.some((a) => a.code === "RATE_LIMITED")).toBe(true);
+      // and -- the part that matters -- the work never happened
+      expect(stub.calls.placeBet).toBe(3);
+      socket.close();
+    } finally {
+      await builtLimited.close().catch(() => undefined);
+    }
+  }, 30_000);
 
   it("refuses a client with no service token", async () => {
     // the handshake gate. A public websocket would let anyone watch every bet and

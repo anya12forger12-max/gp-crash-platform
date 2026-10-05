@@ -48,6 +48,43 @@ export const CLIENT_EVENTS = {
 
 export const GAME_ROOM = "game:crash";
 
+/**
+ * A fixed-window budget of client events, per connection.
+ *
+ * Fixed window rather than a token bucket on purpose: the thing being protected is the
+ * game service's request rate, and a bucket would keep this class more intricate than
+ * the guarantee it provides. The boundary is slightly bursty -- a client can spend the
+ * whole budget at the end of one window and again at the start of the next -- which for
+ * an abuse ceiling is the right trade.
+ */
+export class ConnectionEventBudget {
+  private count = 0;
+  private windowStart: number;
+
+  constructor(
+    private readonly max: number,
+    private readonly windowMs: number,
+    private readonly now: () => number,
+  ) {
+    this.windowStart = now();
+  }
+
+  /** True when the event is within budget; false means the caller should reject it. */
+  take(): boolean {
+    const t = this.now();
+    if (t - this.windowStart >= this.windowMs) {
+      this.windowStart = t;
+      this.count = 0;
+    }
+    this.count += 1;
+    return this.count <= this.max;
+  }
+
+  get used(): number {
+    return this.count;
+  }
+}
+
 export interface FeedEntry {
   username: string;
   amount: string;
@@ -169,6 +206,37 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
       socket.offAny(onAny);
     });
 
+    /**
+     * Per-connection event budget.
+     *
+     * Enforced here rather than per handler so no client event can skip it by accident,
+     * and so an over-budget event is refused *before* it turns into game-service traffic.
+     * Only intents are charged: the server's own heartbeat does not go through this, and
+     * a keep-alive ping is not what the budget is protecting against.
+     */
+    const budget = new ConnectionEventBudget(
+      env.SOCKET_MAX_EVENTS_PER_WINDOW,
+      env.SOCKET_EVENTS_WINDOW_MS,
+      now,
+    );
+    const withinBudget = (ack?: Ack): boolean => {
+      if (budget.take()) return true;
+      /**
+       * Refused on the channel the client already handles, not a new event name.
+       *
+       * Emitting an undeclared `server:error` would leave the web client with a frame it
+       * does not subscribe to, so the player would see nothing at all when they tripped
+       * the ceiling -- silence is a bad way to say "slow down".
+       */
+      const reason = "too many requests on this connection";
+      io.to(`user:${identity.userId}`).emit(SERVER_EVENTS.betRejected, {
+        reason,
+        code: ERROR_CODES.RATE_LIMITED,
+      });
+      if (typeof ack === "function") ack({ ok: false, reason, code: ERROR_CODES.RATE_LIMITED });
+      return false;
+    };
+
     socket.on(CLIENT_EVENTS.pingCheck, (_payload: unknown, ack?: (r: unknown) => void) => {
       lastSeen.at = now();
       if (typeof ack === "function") ack({ ok: true, at: now() });
@@ -176,12 +244,15 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
 
     // ---- client intents ----
     socket.on(CLIENT_EVENTS.betPlace, (raw: unknown, ack?: Ack) => {
+      if (!withinBudget(ack)) return;
       void placeBet(identity, raw, ack);
     });
     socket.on(CLIENT_EVENTS.betCashout, (raw: unknown, ack?: Ack) => {
+      if (!withinBudget(ack)) return;
       void betTransition(identity, raw, ack, "cashout");
     });
     socket.on(CLIENT_EVENTS.betCancel, (raw: unknown, ack?: Ack) => {
+      if (!withinBudget(ack)) return;
       void betTransition(identity, raw, ack, "cancel");
     });
 
