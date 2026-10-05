@@ -77,6 +77,9 @@ function makeHandle(game: GameClient = new StubGame(), bus = new FakeEventBus())
     eventBus: bus.asBus(),
     logger: silentLogger,
     httpServer: http.server,
+    // the bet path is fail-closed, so this suite must say its player may play.
+    // Silence is not "unrestricted", it is "no control", which refuses every bet.
+    checkResponsibleGaming: async () => ({ allowed: true }),
   });
   return { handle, bus, game: game as StubGame, http };
 }

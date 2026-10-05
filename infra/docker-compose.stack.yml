@@ -99,6 +99,7 @@ services:
       NODE_ENV: "production"
       OTA_URL: "http://ota:3009"
       PAYMENT_URL: "http://payment:3006"
+      REALTIME_SOCKET_PATH: "LLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLL"
       REALTIME_URL: "http://realtime:3010"
       REDIS_URL: "redis://redis:6379"
       REFERRAL_URL: "http://referral:3008"
@@ -318,6 +319,7 @@ services:
       NODE_ENV: "production"
       PAYMENT_URL: "http://payment:3006"
       REDIS_URL: "redis://redis:6379"
+      RESPONSIBLE_GAMING_URL: "http://responsible-gaming:3012"
       SERVICE_TOKEN: "local-internal-service-token-0123456789"
       WALLET_URL: "http://wallet:3002"
     depends_on:

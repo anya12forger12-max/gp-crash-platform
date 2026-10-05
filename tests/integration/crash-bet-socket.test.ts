@@ -231,6 +231,11 @@ beforeAll(async () => {
     // the client takes the whole validated env, not a URL and a token: my first
     // attempt passed the URL, so it fetched "undefined/internal/bets/place"
     game: new HttpGameClient(rtEnv) as never,
+    // The RG control is fail-closed, so a betting suite must say explicitly that its
+    // player is allowed to play. Silence here is not "no restriction" -- it is "no
+    // control", which refuses every bet. The dedicated responsible-gaming cases below
+    // are where the refusal path is exercised.
+    checkResponsibleGaming: async () => ({ allowed: true }),
   });
   const rtAddress = await rt.app.listen({ port: 0, host: "127.0.0.1" });
   realtimeUrl = `http://127.0.0.1:${rtAddress.split(":").pop()}`;

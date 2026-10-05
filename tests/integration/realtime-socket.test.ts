@@ -64,7 +64,7 @@ function gameStub(current: unknown) {
 }
 
 /** Counts place/cashout/cancel calls, so "refused before generating traffic" is observable. */
-function countingGameStub(current: unknown) {
+function countingGameStub(current: unknown, placeOk = false) {
   const calls = { placeBet: 0, cashoutBet: 0, cancelBet: 0 };
   return {
     calls,
@@ -72,7 +72,9 @@ function countingGameStub(current: unknown) {
       currentRound: async () => current,
       placeBet: async () => {
         calls.placeBet++;
-        return { ok: false, status: 400, reason: "stubbed", code: "STUB" };
+        return placeOk
+          ? { ok: true, betId: "bet-1", amount: "2.00000000", balance: "98.00000000" }
+          : { ok: false, status: 400, reason: "stubbed", code: "STUB" };
       },
       cashoutBet: async () => {
         calls.cashoutBet++;
@@ -259,6 +261,8 @@ describe("a real Socket.io client against the realtime service", () => {
       env: budgetedEnv,
       useRedisAdapter: false,
       game: stub.client,
+      // within budget for this case; the control is exercised by the cases below
+      checkResponsibleGaming: async () => ({ allowed: true }),
     });
     const addr = await builtLimited.app.listen({ port: 0, host: "127.0.0.1" });
     const limitedUrl = `http://127.0.0.1:${addr.split(":").pop()}`;
@@ -294,6 +298,139 @@ describe("a real Socket.io client against the realtime service", () => {
       socket.close();
     } finally {
       await builtLimited.close().catch(() => undefined);
+    }
+  }, 30_000);
+
+  it("refuses a bet that a responsible-gaming control denies, without spending anything", async () => {
+    /**
+     * The control the gateway documents as the single entry point for responsible gaming,
+     * applied to the path the gateway never sees.
+     *
+     * The web client places real bets over a WebSocket. A WebSocket upgrade is not a
+     * request that reaches a hook, so before this was enforced here, socket bets had no
+     * loss limit, no session limit and no exclusion check at all -- and the RG service's
+     * own invariant is that a self-excluded account must not be able to "read, bet,
+     * deposit, or withdraw".
+     *
+     * The load-bearing assertion is the game call count. Refusing the player while still
+     * placing the bet would satisfy an ack-level test and defeat the control entirely.
+     */
+    const rgEnv = realtimeEnvSchema.parse({
+      NODE_ENV: "test",
+      PORT: 3012,
+      HOST: "127.0.0.1",
+      REDIS_URL,
+      JWT_ACCESS_SECRET: JWT_SECRET,
+      SERVICE_TOKEN: SERVICE,
+      GAME_URL: "http://127.0.0.1:1",
+      RESPONSIBLE_GAMING_URL: "http://rg.test:3012",
+      FEED_MAX: "50",
+      LOG_LEVEL: "silent",
+    });
+    const stub = countingGameStub(null, true);
+    const builtRg = await buildRealtimeService({
+      env: rgEnv,
+      useRedisAdapter: false,
+      game: stub.client,
+      checkResponsibleGaming: async () => ({
+        allowed: false,
+        code: "SELF_EXCLUDED",
+        message: "This account is self-excluded and cannot be used.",
+        until: null,
+      }),
+    });
+    const addr = await builtRg.app.listen({ port: 0, host: "127.0.0.1" });
+    try {
+      const socket = ioClient(`http://127.0.0.1:${addr.split(":").pop()}`, {
+        transports: ["websocket"],
+        forceNew: true,
+        reconnection: false,
+        timeout: 5000,
+        auth: { token: accessToken(PLAYER), deviceId: "dev-excluded" },
+      });
+      await new Promise<void>((resolve, reject) => {
+        socket.on("connect", () => resolve());
+        socket.on("connect_error", (e) => reject(new Error(`connect failed: ${e.message}`)));
+      });
+
+      const ack = await new Promise<{ ok?: boolean; code?: string; reason?: string }>((resolve) => {
+        socket.emit(
+          "bet:place",
+          { roundId: randomUUID(), amount: "10.00000000", idempotencyKey: `k-${randomUUID()}` },
+          (a: { ok?: boolean; code?: string; reason?: string }) => resolve(a),
+        );
+      });
+
+      expect(ack.ok).toBe(false);
+      expect(ack.code).toBe("SELF_EXCLUDED");
+      // the whole point: the bet never reached the game service, so no money moved
+      expect(stub.calls.placeBet).toBe(0);
+      socket.close();
+    } finally {
+      await builtRg.close().catch(() => undefined);
+    }
+  }, 30_000);
+
+  it("fails the bet closed when the responsible-gaming service cannot be reached", async () => {
+    /**
+     * A dependency outage must not switch off a player protection. If the RG service
+     * cannot be consulted the bet is refused -- the same posture the gateway takes, and
+     * for the same reason: serving anyway means an outage silently disables every
+     * limit at the exact moment money is moving.
+     */
+    const rgEnv = realtimeEnvSchema.parse({
+      NODE_ENV: "test",
+      PORT: 3013,
+      HOST: "127.0.0.1",
+      REDIS_URL,
+      JWT_ACCESS_SECRET: JWT_SECRET,
+      SERVICE_TOKEN: SERVICE,
+      GAME_URL: "http://127.0.0.1:1",
+      RESPONSIBLE_GAMING_URL: "http://rg.test:3012",
+      FEED_MAX: "50",
+      LOG_LEVEL: "silent",
+    });
+    const stub = countingGameStub(null, true);
+    const builtDown = await buildRealtimeService({
+      env: rgEnv,
+      useRedisAdapter: false,
+      game: stub.client,
+      // what an unreachable control actually produces
+      checkResponsibleGaming: async () => ({
+        allowed: false,
+        code: "RG_UNAVAILABLE",
+        message: "responsible gaming check failed",
+        until: null,
+      }),
+    });
+    const addr = await builtDown.app.listen({ port: 0, host: "127.0.0.1" });
+    try {
+      const socket = ioClient(`http://127.0.0.1:${addr.split(":").pop()}`, {
+        transports: ["websocket"],
+        forceNew: true,
+        reconnection: false,
+        timeout: 5000,
+        auth: { token: accessToken(PLAYER), deviceId: "dev-rg-down" },
+      });
+      await new Promise<void>((resolve, reject) => {
+        socket.on("connect", () => resolve());
+        socket.on("connect_error", (e) => reject(new Error(`connect failed: ${e.message}`)));
+      });
+
+      const ack = await new Promise<{ ok?: boolean; code?: string }>((resolve) => {
+        socket.emit(
+          "bet:place",
+          { roundId: randomUUID(), amount: "10.00000000", idempotencyKey: `k-${randomUUID()}` },
+          (a: { ok?: boolean; code?: string }) => resolve(a),
+        );
+      });
+
+      expect(ack.ok).toBe(false);
+      expect(ack.code).toBe("RG_UNAVAILABLE");
+      expect(stub.calls.placeBet).toBe(0);
+      socket.close();
+    } finally {
+      await builtDown.close().catch(() => undefined);
     }
   }, 30_000);
 

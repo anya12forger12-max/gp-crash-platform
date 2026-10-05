@@ -5,6 +5,7 @@ import Redis from "ioredis";
 import jwt from "jsonwebtoken";
 
 import { ERROR_CODES, type InternalEventType } from "@gp/shared-types";
+import { checkResponsibleGaming } from "@gp/config";
 import type { EventBus, EventEnvelope } from "@gp/event-bus";
 
 import { verifyHandshakeToken, type SocketIdentity } from "./auth.js";
@@ -117,6 +118,12 @@ export interface RealtimeOptions {
   env: RealtimeEnv;
   game: GameClient;
   eventBus: EventBus;
+  /**
+   * Injectable for tests, and the seam that keeps this control honest: the same shape the
+   * gateway uses, so a test can make the RG service refuse a bet, or be unreachable, and
+   * assert the bet does not reach the game service either way.
+   */
+  checkResponsibleGaming?: typeof checkResponsibleGaming;
   /**
    * The http server to mount sockets on. When omitted socket.io creates its own
    * server, which is what a standalone deployment wants.
@@ -273,6 +280,32 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
       // double-tap or a reconnect-retry safe rather than a second bet
       if (typeof p.idempotencyKey !== "string" || p.idempotencyKey.length < 8 || p.idempotencyKey.length > 120) {
         return reject(id, "idempotencyKey required", ERROR_CODES.VALIDATION_ERROR, ack);
+      }
+
+      /**
+       * Responsible gaming, before anything is spent.
+       *
+       * The gateway's preHandler is the documented single entry point for this control,
+       * and that assumption is what let this gap exist: a WebSocket upgrade is not a
+       * request that reaches a hook, so socket bets -- the path the web client actually
+       * uses -- were never checked. Enforcement belongs here for the same reason it
+       * belongs in the gateway: one place per entry point, so no intent can skip it.
+       *
+       * Fails closed, like the gateway. If the RG service cannot be reached the bet is
+       * refused, because the alternative is a dependency outage silently switching off
+       * every player protection at the exact moment the money is moving.
+       */
+      const checkRg = opts.checkResponsibleGaming ?? checkResponsibleGaming;
+      const verdict = await checkRg({
+        url: env.RESPONSIBLE_GAMING_URL,
+        serviceToken: env.SERVICE_TOKEN,
+        userId: id.userId,
+        method: "POST",
+        path: "/v1/games/instant/bets",
+      });
+      if (!verdict.allowed) {
+        log.warn({ userId: id.userId, code: verdict.code }, "bet refused by a responsible gaming control");
+        return reject(id, verdict.message ?? "blocked by a responsible gaming control", verdict.code ?? "BLOCKED", ack);
       }
 
       try {

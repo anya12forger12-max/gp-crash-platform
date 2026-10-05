@@ -1,4 +1,4 @@
-import { registerErrorHandler } from "@gp/config";
+import { registerErrorHandler, checkResponsibleGaming } from "@gp/config";
 import Fastify from "fastify";
 import cors from "@fastify/cors";
 import { EventBus } from "@gp/event-bus";
@@ -23,6 +23,13 @@ export interface BuildRealtimeServiceOptions {
   game?: HttpGameClient;
   /** skip the redis adapter (single-instance dev / tests) */
   useRedisAdapter?: boolean;
+  /**
+   * Injectable responsible-gaming control, forwarded to the socket layer.
+   *
+   * The bet path fails closed, so this seam is not optional in practice for anything that
+   * places a bet: without a control -- real or stubbed -- every bet is refused.
+   */
+  checkResponsibleGaming?: typeof checkResponsibleGaming;
 }
 
 export async function buildRealtimeService(opts: BuildRealtimeServiceOptions): Promise<{
@@ -46,7 +53,15 @@ export async function buildRealtimeService(opts: BuildRealtimeServiceOptions): P
   // production serves no websockets at all. `app.server` is created by Fastify
   // before listen() and is the same socket clients connect to, so mounting here
   // makes the one in the tests and the one in production identical.
-  const realtime = buildRealtime({ env, eventBus, game, httpServer: app.server });
+  const realtime = buildRealtime({
+    env,
+    eventBus,
+    game,
+    httpServer: app.server,
+    // forwarded: without this the injected control is silently dropped and the caller
+    // believes it configured enforcement it never reached
+    checkResponsibleGaming: opts.checkResponsibleGaming,
+  });
 
   let adapter: { pub: ReturnType<typeof attachRedisAdapter>["pub"]; sub: ReturnType<typeof attachRedisAdapter>["sub"] } | null =
     null;

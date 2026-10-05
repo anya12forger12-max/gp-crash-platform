@@ -1,0 +1,170 @@
+import type { Redis } from "ioredis";
+
+/**
+ * The responsible-gaming check, shared by every entry point.
+ *
+ * It lives here rather than in one service because the gateway is **not** the only way
+ * in. The web client places real bets over a WebSocket, and that path reaches the game
+ * service without passing the gateway's HTTP hook -- so when the checker lived only in
+ * the gateway, a self-excluded account (which the responsible-gaming service's own
+ * invariant says must not be able to "read, bet, deposit, or withdraw") could connect
+ * and keep betting through the socket.
+ *
+ * One implementation, two call sites. Two implementations would drift, and a
+ * player-protection control that one caller interprets differently is not a control --
+ * the same reasoning the responsible-gaming service itself uses for owning the decision.
+ */
+export interface RgDecision {
+  allowed: boolean;
+  code?: string;
+  until?: string | null;
+  message?: string;
+}
+
+export interface CheckOptions {
+  /**
+   * Cache for the decision, and optional.
+   *
+   * The responsible-gaming service recomputes deposits and net loss from the database on
+   * every call, so an uncached checker on a hot path is a real cost. It is optional rather
+   * than required because the caller may legitimately have no client to offer -- the
+   * realtime service has no dedicated Redis connection -- and skipping the cache is a
+   * performance question, not a correctness one. Absent a cache the check still runs and
+   * still fails closed; it simply asks again.
+   */
+  redis?: Redis;
+  url: string | undefined;
+  serviceToken: string;
+  userId: string;
+  method: string;
+  path: string;
+  /** override for tests */
+  fetchImpl?: typeof fetch;
+  now?: () => number;
+}
+
+const TTL_SECONDS = 15;
+
+/** Paths a player may reach while excluded, so a refusal can be explained. */
+const ALLOWED_WHEN_EXCLUDED = new Set([
+  "/v1/rg/exclusions",
+  "/v1/rg/limits",
+  "/v1/rg/attestation",
+  "/v1/auth/me",
+  "/v1/health",
+]);
+
+/**
+ * Map a route to the action the responsible-gaming service understands.
+ * Defaulting to "read" is deliberate: a route nobody classified is treated as the
+ * least restrictive action, and a newly added money route inherits "play" only
+ * once it is classified -- so the conservative default is to NOT let it move
+ * money, which is why anything touching a payment path maps to deposit/play.
+ */
+export function classify(method: string, path: string): "read" | "play" | "deposit" | "withdraw" {
+  if (ALLOWED_WHEN_EXCLUDED.has(path)) return "read";
+  if (path.startsWith("/v1/payments/") && path.includes("withdraw")) return "withdraw";
+  if (path.startsWith("/v1/payments/") && (method === "POST" || method === "PATCH")) return "deposit";
+  /**
+   * Anything that mutates under the games prefix is wagering.
+   *
+   * This used to match `/v1/game/` and `/v1/bets`. Neither is routed: the gateway's route
+   * map sends the plural `games` prefix to the game service, and there is no `bets`
+   * prefix at all. So the "play" classification covered two paths that do not exist while
+   * the path that does exist and moves money -- `POST /v1/games/instant/:code/bets` --
+   * fell through to "read".
+   *
+   * That is a silent failure of a player-protection control: the responsible-gaming
+   * service applies wagering limits by action, so a request it believes is a read is
+   * checked for nothing that matters. A player past their loss limit, or in a session
+   * over the session limit, could still place real instant bets over HTTP.
+   *
+   * Non-GET under `games` is classified as play rather than trying to enumerate the
+   * betting routes, because a new money route must not be able to appear as a read.
+   * That deliberately over-classifies harmless writes like rotating a fairness seed --
+   * the conservative direction, since it means they are checked against wagering limits
+   * rather than exempt from them.
+   */
+  if (path.startsWith("/v1/games/")) return method === "GET" || method === "HEAD" ? "read" : "play";
+  // kept: the game service's own routes, in case a prefix is ever added to the map
+  if (path.startsWith("/v1/game/") || path.startsWith("/v1/bets")) return "play";
+
+  // Taking an entry in a tournament is wagering: it debits a fee. Without this
+  // it fell through to "read", so a player already over their loss limit could
+  // still enter paid tournaments -- the limit is only consulted for actions the
+  // RG service recognises as more than a read.
+  if (/^\/v1\/tournaments\/[^/]+\/enter$/.test(path)) return "play";
+
+  // Claiming a reward is an incentive to keep playing, which is the specific
+  // thing exclusion exists to stop. It is also "read" by default otherwise, so
+  // an excluded-but-not-hard-excluded player could farm one.
+  if (/^\/v1\/rewards\/claim$/.test(path)) return "play";
+
+  return "read";
+}
+
+export async function checkResponsibleGaming(opts: CheckOptions): Promise<RgDecision> {
+  const { redis, url, serviceToken, userId, method, path } = opts;
+  const now = opts.now ?? (() => Date.now());
+
+  // no service configured: only acceptable outside production, and the call
+  // site treats a missing URL in production as a closed decision
+  if (!url) {
+    return { allowed: false, code: "RG_UNAVAILABLE", message: "responsible gaming enforcement is not configured" };
+  }
+
+  const key = `rg:gw:${userId}`;
+  try {
+    const cached = await redis?.get(key);
+    if (cached) {
+      const parsed = JSON.parse(cached) as RgDecision;
+      // the cached decision applies to a hard-excluded account regardless of route
+      if (!parsed.allowed) return withMessage(parsed);
+    }
+  } catch {
+    // a cache read failure must not become a denial by accident; fall through to
+    // the authoritative call
+  }
+
+  const action = classify(method, path);
+  const fetchImpl = opts.fetchImpl ?? fetch;
+  let decision: RgDecision;
+  try {
+    const res = await fetchImpl(`${url}/v1/internal/check`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-service-token": serviceToken },
+      body: JSON.stringify({ userId, action }),
+      signal: AbortSignal.timeout(3000),
+    });
+    if (!res.ok) {
+      // fail closed: an erroring control stops the request
+      return { allowed: false, code: "RG_UNAVAILABLE", message: "responsible gaming check failed" };
+    }
+    const body = (await res.json()) as { data?: { decision?: RgDecision } };
+    decision = body.data?.decision ?? { allowed: true };
+  } catch {
+    return { allowed: false, code: "RG_UNAVAILABLE", message: "responsible gaming check failed" };
+  }
+
+  try {
+    await redis?.set(key, JSON.stringify(decision), "EX", TTL_SECONDS);
+  } catch {
+    // caching is an optimisation; never fail a request because of it
+  }
+  void now;
+  return withMessage(decision);
+}
+
+const MESSAGES: Record<string, string> = {
+  SELF_EXCLUDED: "This account is self-excluded and cannot be used.",
+  COOLING_OFF: "This account is in a cooling-off period.",
+  AGE_UNVERIFIED: "Age verification is required before this account can be used.",
+  DEPOSIT_LIMIT_REACHED: "Your deposit limit for this period has been reached.",
+  DEPOSIT_LIMIT_EXCEEDED: "This deposit exceeds your limit.",
+  LOSS_LIMIT_REACHED: "Your loss limit for this period has been reached.",
+};
+
+function withMessage(d: RgDecision): RgDecision {
+  if (d.allowed) return d;
+  return { ...d, message: d.message ?? MESSAGES[d.code ?? ""] ?? "Blocked by a responsible gaming control." };
+}

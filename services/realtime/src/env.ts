@@ -15,6 +15,20 @@ export const realtimeEnvSchema = z.object({
   JWT_ACCESS_SECRET: z.string().min(16),
   SERVICE_TOKEN: z.string().min(16),
   GAME_URL: z.string().url().default("http://localhost:3003"),
+  /**
+   * The responsible-gaming service, consulted before a bet is accepted.
+   *
+   * The gateway holds this for HTTP traffic, but the web client places real bets over a
+   * WebSocket, and that path never reaches the gateway's hook. Without it here, a
+   * self-excluded account -- which the RG service's own invariant says must not be able
+   * to "read, bet, deposit, or withdraw" -- could connect and keep betting through the
+   * socket, with no loss limit, session limit or exclusion applied at all.
+   *
+   * Optional in the schema so a developer can boot the service without it, but the bet
+   * path treats it as mandatory and fails closed: an unreachable control is not a
+   * passing control.
+   */
+  RESPONSIBLE_GAMING_URL: z.string().url().optional(),
   /** spec: heartbeat/ping every 25s, disconnect stale sockets */
   HEARTBEAT_MS: z.coerce.number().int().positive().default(25_000),
   /**
