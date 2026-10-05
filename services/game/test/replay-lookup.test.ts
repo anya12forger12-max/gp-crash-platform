@@ -55,6 +55,34 @@ describe("the replay lookup waits for a slow winner", () => {
     expect(calls).toBe(4);
   });
 
+  it("still finds a winner that is slow, at the default window", async () => {
+    /**
+     * This is the case that was got wrong. The window was 20 x 25ms -- 500ms, a guess --
+     * and the winner still owes three database round trips after its debit commits. Under
+     * load that exceeds half a second, the loser gave up, and it answered a conflict with
+     * no bet id: the player was told their bet failed while their stake was held.
+     *
+     * Two consecutive clean runs did not disprove it. The flake came back a dozen runs
+     * later, which is exactly what a too-tight window looks like.
+     *
+     * Asserted against the *defaults*, so tightening the window fails here rather than
+     * in production. The winner here appears on the 40th poll -- 2s in at the default
+     * 50ms interval -- which the previous configuration could not have reached.
+     */
+    let calls = 0;
+    const found = await findReplayBet(
+      {
+        async findBetByIdempotencyKey() {
+          calls++;
+          return calls >= 40 ? bet("b-very-slow") : null;
+        },
+      },
+      "key-slow-winner",
+      { sleep: async () => undefined },
+    );
+    expect(found?.id).toBe("b-very-slow");
+  });
+
   it("gives up rather than inventing an answer, and reports it as absent", async () => {
     let calls = 0;
     const found = await findReplayBet(

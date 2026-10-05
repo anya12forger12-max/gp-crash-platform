@@ -84,8 +84,25 @@ export async function findReplayBet(
   key: string,
   opts: { attempts?: number; delayMs?: number; sleep?: (ms: number) => Promise<void> } = {},
 ): Promise<BetRow | null> {
-  const attempts = opts.attempts ?? 20;
-  const delayMs = opts.delayMs ?? 25;
+  /**
+   * Bounded by the *client's* acknowledgement budget, not by a round number.
+   *
+   * The web client gives up after 8s and then tells the player "nothing was confirmed",
+   * which is strictly worse than waiting: the bet is real and the stake is held. So the
+   * wait must finish comfortably inside that, with headroom for the network.
+   *
+   * The first attempt at 20 x 25ms (500ms) was a guess and it was too short -- the
+   * winner still owes three database round trips after its debit commits, and under load
+   * that exceeds half a second, so the loser gave up and answered a conflict with no bet
+   * id. Two clean runs did not disprove it; the flake returned a dozen runs later.
+   *
+   * 60 x 50ms is ~3s: three seconds is ample for those queries while still leaving 5s of
+   * the client's 8s untouched. A duplicate is by definition rare and always means the
+   * player *did* place a bet, so spending a moment to say so is the right trade -- and
+   * the happy path, where there is no duplicate, does none of this waiting.
+   */
+  const attempts = opts.attempts ?? 60;
+  const delayMs = opts.delayMs ?? 50;
   const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   let lastError: unknown;
   for (let i = 0; i < attempts; i++) {
