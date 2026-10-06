@@ -81,7 +81,7 @@ function rowToWallet(r: Record<string, unknown>): WalletRow {
     id: String(r.id),
     userId: String(r.user_id),
     balance: toMoney(String(r.balance ?? "0")),
-    currency: String(r.currency ?? "INR"),
+    currency: String(r.currency ?? "COIN"),
     version: Number(r.version ?? 0),
     createdAt: new Date(String(r.created_at)).toISOString(),
     updatedAt: new Date(String(r.updated_at)).toISOString(),
@@ -107,8 +107,13 @@ export class PgWalletRepository implements WalletRepository {
 
   async createWallet(userId: string): Promise<WalletRow> {
     const res = await this.pool.query(
-      `INSERT INTO wallets (id, user_id, balance, currency, version, created_at, updated_at)
-       VALUES (gen_random_uuid(), $1, 0, 'INR', 0, now(), now())
+      `INSERT INTO wallets (id, user_id, balance, version, created_at, updated_at)
+       -- currency is deliberately omitted so the column default decides it. It used to be
+       -- hardcoded 'INR' here, which overrode that default and so survived the migration
+       -- that aligned every other INR to COIN: the ledger accounts are denominated in the
+       -- wallet row's currency, so a wallet born 'INR' made its balances unreadable to a
+       -- reader that asks for the platform's credits currency. One place decides now.
+       VALUES (gen_random_uuid(), $1, 0, 0, now(), now())
        ON CONFLICT (user_id) DO NOTHING
        RETURNING id, user_id, balance, currency, version, created_at, updated_at`,
       [userId],

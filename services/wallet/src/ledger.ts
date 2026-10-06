@@ -211,12 +211,30 @@ export class DoubleEntryLedger {
   }
 
   /** every account a player holds, so a withdrawal can be shown to draw only on main */
-  async balancesForUser(userId: string, currency = "COIN"): Promise<Record<AccountType, string>> {
+  /**
+   * The denomination a player's ledger accounts are in, taken from their wallet row.
+   *
+   * This must not be guessed. Accounts are created with the wallet row's currency (see
+   * `postMovement`), so a reader that assumes a currency can silently read nothing --
+   * which is exactly what happened: the reader assumed COIN while wallets defaulted to
+   * INR, and every balance that had moved through the wallet row read as zero.
+   */
+  async currencyOf(userId: string): Promise<string> {
+    const res = await this.pool.query<{ currency: string }>(
+      "SELECT currency FROM wallets WHERE user_id = $1",
+      [userId],
+    );
+    // no wallet row: COIN is the platform's internal credits currency, and the migration
+    // that aligned the two made it the column default everywhere
+    return res.rows[0]?.currency ?? "COIN";
+  }
+
+  async balancesForUser(userId: string, currency?: string): Promise<Record<AccountType, string>> {
     const res = await this.pool.query<{ accountType: AccountType; balance: string }>(
       `SELECT account_type AS "accountType", balance::text AS balance
        FROM ledger_accounts
        WHERE user_id = $1 AND currency = $2 AND account_type IN ('USER_MAIN','USER_BONUS','ESCROW_LOCK')`,
-      [userId, currency],
+      [userId, currency ?? (await this.currencyOf(userId))],
     );
     const zero = "0.00000000";
     const out = { USER_MAIN: zero, USER_BONUS: zero, ESCROW_LOCK: zero } as Record<AccountType, string>;

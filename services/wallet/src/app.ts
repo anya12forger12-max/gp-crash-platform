@@ -265,7 +265,10 @@ async function buildWalletService(opts: WalletBuildOptions): Promise<WalletServi
     if (!opts.ledger) return deny(reply, 503, ERROR_CODES.SERVICE_UNAVAILABLE, "ledger not configured");
     const userId = (req.params as { userId: string }).userId;
     const b = await opts.ledger.balancesForUser(userId);
-    return publicSend(req, { balance: b.USER_MAIN, bonus: b.USER_BONUS, escrow: b.ESCROW_LOCK, currency: "COIN" });
+    // the player's real currency, read from the same place the amounts come from, rather
+    // than a literal that was wrong for every wallet not created by the bonus route
+    const currency = await opts.ledger.currencyOf(userId);
+    return publicSend(req, { balance: b.USER_MAIN, bonus: b.USER_BONUS, escrow: b.ESCROW_LOCK, currency });
   });
 
   app.get("/internal/wallet/:userId", async (req, reply) => {
