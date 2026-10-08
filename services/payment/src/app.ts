@@ -2,6 +2,7 @@ import { registerErrorHandler } from "@gp/config";
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
 import cors, { type FastifyCorsOptions } from "@fastify/cors";
 import { randomUUID } from "node:crypto";
+import { Readable } from "node:stream";
 import { ERROR_CODES, type ApiErrorResponse, type ApiSuccessResponse, type InternalEventType, serviceTokenOk } from "@gp/shared-types";
 import type { PaymentEnv } from "./env.js";
 import { confirmationRequirements } from "./env.js";
@@ -73,6 +74,44 @@ export async function buildPaymentService(deps: PaymentAppDeps): Promise<Fastify
   const required = confirmationRequirements(env.CRYPTO_CONFIRMATIONS);
   const seed = deps.addressSeed ?? env.SERVICE_TOKEN;
   const app = Fastify({ logger: { level: env.LOG_LEVEL }, genReqId: () => randomUUID() });
+
+  /**
+   * Keep the exact bytes the provider sent, scoped to the webhook routes.
+   *
+   * A webhook signature covers the bytes on the wire, so verifying it against
+   * `JSON.stringify(parsedBody)` re-serialises rather than verifies. The two are identical
+   * only when the provider's serializer happens to match ours, and when they differ the
+   * HMAC simply does not match -- a legitimate deposit is answered 401 and the money is
+   * never credited, with nothing to explain why.
+   *
+   * Concretely: Python's `json.dumps` escapes non-ASCII by default, so one accented or
+   * non-Latin character in a memo or address changes the bytes; pretty-printed payloads and
+   * exponent notation do the same.
+   *
+   * Scoped to the webhook paths because this exists for their signature check, and a
+   * body-reading hook in front of every route would put that cost on unrelated paths for
+   * no gain. Returning the raw string hands it to the normal JSON parser, so nothing else
+   * about request handling changes.
+   */
+  app.addHook("preParsing", async (req, _reply, payload) => {
+    if (!req.url?.startsWith("/v1/payments/webhook/")) return payload;
+    // a body-less request has nothing to capture, and awaiting an absent stream hangs
+    if (!payload) return payload;
+
+    const chunks: Buffer[] = [];
+    if (typeof payload === "string") {
+      chunks.push(Buffer.from(payload, "utf8"));
+    } else if (Buffer.isBuffer(payload)) {
+      chunks.push(payload);
+    } else {
+      for await (const chunk of payload as AsyncIterable<Buffer>) chunks.push(Buffer.from(chunk));
+    }
+    const raw = Buffer.concat(chunks).toString("utf8");
+    (req as { rawBody?: string }).rawBody = raw;
+    // a stream, not the string: the JSON parser calls setEncoding on whatever comes back
+    // from preParsing, so handing it a string throws rather than parsing
+    return Readable.from([Buffer.from(raw, "utf8")]);
+  });
   registerErrorHandler(app);
 
   await app.register(cors, { origin: true, credentials: true } satisfies FastifyCorsOptions);
@@ -265,7 +304,8 @@ export async function buildPaymentService(deps: PaymentAppDeps): Promise<Fastify
   // ---- POST /v1/payments/webhook/crypto ----
   // Public route (no JWT): the provider calls it. Authenticated by HMAC instead.
   app.post("/v1/payments/webhook/crypto", async (req, reply) => {
-    const raw = JSON.stringify(req.body ?? {});
+    // the bytes the provider sent, not a re-serialisation of what we parsed
+    const raw = (req as { rawBody?: string }).rawBody ?? JSON.stringify(req.body ?? {});
     const signature = headerString(req.headers, "x-signature") ?? headerString(req.headers, "x-provider-signature");
     if (!verifyWebhookSignature(raw, signature, env.CRYPTO_WEBHOOK_SECRET)) {
       return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "invalid webhook signature");
@@ -325,7 +365,8 @@ export async function buildPaymentService(deps: PaymentAppDeps): Promise<Fastify
 
   // ---- POST /v1/payments/webhook/fiat ----
   app.post("/v1/payments/webhook/fiat", async (req, reply) => {
-    const raw = JSON.stringify(req.body ?? {});
+    // the bytes the provider sent, not a re-serialisation of what we parsed
+    const raw = (req as { rawBody?: string }).rawBody ?? JSON.stringify(req.body ?? {});
     const signature = headerString(req.headers, "x-signature") ?? headerString(req.headers, "x-provider-signature");
     if (!verifyWebhookSignature(raw, signature, env.FIAT_WEBHOOK_SECRET)) {
       return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "invalid webhook signature");
