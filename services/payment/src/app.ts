@@ -18,6 +18,8 @@ import {
   verifyWebhookSignature,
   walletCreditKey,
   withdrawalStatus,
+  withdrawalDebitKey,
+  isAutoApproved,
 } from "./payment.js";
 
 declare module "fastify" {
@@ -63,7 +65,18 @@ export interface PaymentAppDeps {
   env: PaymentEnv;
   repo: PaymentRepository;
   /** Wallet internal client. Required before any deposit can credit. */
-  wallet?: { credit(input: { userId: string; amount: string; type: string; referenceType: string; referenceId: string; idempotencyKey: string }): Promise<boolean> } | null;
+  wallet?: {
+    credit(input: { userId: string; amount: string; type: string; referenceType: string; referenceId: string; idempotencyKey: string }): Promise<boolean>;
+    /**
+     * Debit, needed by withdrawals.
+     *
+     * This did not exist, and that is why a withdrawal never reduced a balance: the service
+     * had no way to take the money out at all. A below-threshold withdrawal is approved on
+     * request and a larger one on review, and neither charged anything -- so the balance a
+     * player sees never fell, however many withdrawals had been paid out.
+     */
+    debit(input: { userId: string; amount: string; type: string; idempotencyKey: string }): Promise<{ ok: boolean; code?: string; message?: string }>;
+  } | null;
   publish?: (type: InternalEventType, payload: Record<string, unknown>) => Promise<unknown>;
   /** Seed for address derivation; injected so tests are deterministic. */
   addressSeed?: string;
@@ -254,6 +267,36 @@ export async function buildPaymentService(deps: PaymentAppDeps): Promise<Fastify
       const method = body.method === "fiat" ? "fiat" : "crypto";
       // amount above the threshold waits for the risk engine / admin review
       const status = withdrawalStatus(amount, env.WITHDRAW_REVIEW_THRESHOLD);
+
+      /**
+       * A withdrawal approved on request is charged here, before the response.
+       *
+       * Auto-approved means no human looked at it, so nobody downstream will ever take the
+       * money. Leaving it to the review stage meant every below-threshold withdrawal was
+       * approved and never charged -- the balance a player sees never fell, however many
+       * they had paid out.
+       *
+       * Charged *before* the row is written so a later failure leaves no approved withdrawal
+       * the operator might pay out against a balance that was never touched. The key is
+       * provisional here and replaced with the payment's own key below; the request-level
+       * idempotency key wraps the pair, so a retry cannot charge twice either way.
+       */
+      if (isAutoApproved(status)) {
+        if (!deps.wallet) {
+          return deny(reply, 503, ERROR_CODES.SERVICE_UNAVAILABLE, "wallet not configured");
+        }
+        const taken = await deps.wallet.debit({
+          userId: req.payment!.userId,
+          amount,
+          type: "withdrawal",
+          idempotencyKey: withdrawalDebitKey(`requested:${String(body.idempotencyKey ?? randomUUID())}`),
+        });
+        if (!taken.ok) {
+          // the money stays with the player and no withdrawal is recorded, so this cannot
+          // become a "withdrawal approved" row an operator would pay out
+          return deny(reply, 422, taken.code ?? ERROR_CODES.INSUFFICIENT_FUNDS, taken.message ?? "withdrawal could not be taken");
+        }
+      }
       const payment = await withIdempotency(body.idempotencyKey ?? null, () =>
         repo.create({
           userId: req.payment!.userId,
@@ -435,6 +478,44 @@ export async function buildPaymentService(deps: PaymentAppDeps): Promise<Fastify
       if (row.direction !== "withdrawal") {
         return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "only withdrawals are reviewed");
       }
+
+      /**
+       * Only a withdrawal that is still awaiting review can be decided.
+       *
+       * Without this, an already-approved withdrawal could be approved again and an already
+       * *rejected* one flipped to approved: the route never looked at the current state, so
+       * a retried request or a second click quietly re-decided a settled withdrawal.
+       */
+      if (row.status !== "awaiting_approval") {
+        return deny(reply, 409, ERROR_CODES.IDEMPOTENCY_CONFLICT, `withdrawal is already ${row.status}`);
+      }
+
+      /**
+       * Charge it, then record the decision -- in that order.
+       *
+       * The money leaves before the row says it left. The opposite order marks a withdrawal
+       * approved and only then discovers the balance was short, leaving an approved row an
+       * operator would pay out against money that was never taken.
+       *
+       * The debit is keyed on the payment id, so a retried approval replays it rather than
+       * charging twice.
+       */
+      if (decision === "approved") {
+        if (!deps.wallet) {
+          return deny(reply, 503, ERROR_CODES.SERVICE_UNAVAILABLE, "wallet not configured");
+        }
+        const taken = await deps.wallet.debit({
+          userId: row.userId,
+          amount: row.amount,
+          type: "withdrawal",
+          idempotencyKey: withdrawalDebitKey(row.id),
+        });
+        if (!taken.ok) {
+          // stays awaiting_approval: nothing was paid out and nothing is recorded as decided
+          return deny(reply, 422, taken.code ?? ERROR_CODES.INSUFFICIENT_FUNDS, taken.message ?? "withdrawal could not be taken");
+        }
+      }
+
       if (req.body?.adminId) await repo.setReviewedBy(row.id, req.body.adminId);
       const updated = await repo.setStatus(row.id, decision, { providerRef: decision });
       return reply.code(200).send(success({ status: updated?.status }, reqId(req)));

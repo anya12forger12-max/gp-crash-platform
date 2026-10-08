@@ -35,6 +35,34 @@ const wallet = env.WALLET_URL
           return false;
         }
       },
+      /**
+       * Debits, which withdrawals depend on.
+       *
+       * The wallet's reason travels back rather than being flattened to a boolean: a
+       * withdrawal that cannot be taken has to say *why*, so the player is told their
+       * balance is short instead of seeing a generic failure. Failures are reported as
+       * `ok: false`, never swallowed as `true` -- an approval that believed it charged a
+       * balance it never touched is how money leaves without leaving.
+       */
+      debit: async (input: {
+        userId: string;
+        amount: string;
+        type: string;
+        idempotencyKey: string;
+      }): Promise<{ ok: boolean; code?: string; message?: string }> => {
+        try {
+          const res = await fetch(`${env.WALLET_URL}/internal/wallet/debit`, {
+            method: "POST",
+            headers: { "content-type": "application/json", "x-service-token": env.SERVICE_TOKEN },
+            body: JSON.stringify(input),
+          });
+          if (res.ok) return { ok: true };
+          const body = (await res.json().catch(() => ({}))) as { error?: { code?: string; message?: string } };
+          return { ok: false, code: body.error?.code ?? "WALLET_ERROR", message: body.error?.message };
+        } catch (err) {
+          return { ok: false, code: "WALLET_UNAVAILABLE", message: err instanceof Error ? err.message : "wallet unreachable" };
+        }
+      },
     }
   : null;
 

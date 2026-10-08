@@ -133,3 +133,25 @@ export function isFullyConfirmed(confirmations: number, network: string, require
 export function walletCreditKey(paymentId: string): string {
   return `deposit:${paymentId}`;
 }
+
+/**
+ * The wallet idempotency key a withdrawal's debit must carry.
+ *
+ * Derived from the payment id, so a retried request, a re-sent approval or an operator
+ * clicking twice cannot take the money out twice. The payment id is the one identifier
+ * that exists for exactly this withdrawal.
+ */
+export function withdrawalDebitKey(paymentId: string): string {
+  return `withdrawal:${paymentId}`;
+}
+
+/**
+ * Whether a withdrawal reached an approved state without a human looking at it.
+ *
+ * `withdrawalStatus` approves anything below the review threshold immediately, so those
+ * requests are charged where they are made. Anything still awaiting approval is charged on
+ * the review decision instead.
+ */
+export function isAutoApproved(status: string): boolean {
+  return status === "approved";
+}

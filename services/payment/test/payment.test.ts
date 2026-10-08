@@ -102,12 +102,15 @@ describe("payment rules", () => {
 describe("payment service HTTP", () => {
   let repo: FakePaymentRepository;
   let credits: Array<{ userId: string; amount: string; idempotencyKey: string }>;
+  let debits: Array<{ userId: string; amount: string; idempotencyKey: string }> & { fail?: boolean };
   const user = { "x-user-id": "user-1" };
   const service = { "x-service-token": env.SERVICE_TOKEN };
 
   beforeEach(() => {
     repo = new FakePaymentRepository();
     credits = [];
+    debits = [];
+    debits.fail = false;
   });
 
   const build = (wallet: boolean = true) =>
@@ -119,6 +122,12 @@ describe("payment service HTTP", () => {
             credit: async (input) => {
                 credits.push({ userId: input.userId, amount: input.amount, idempotencyKey: input.idempotencyKey });
                 return true;
+              },
+            // withdrawals have to be able to take the money: without this the service had no
+            // way to charge one, so an approved withdrawal left the balance untouched
+            debit: async (input) => {
+                debits.push({ userId: input.userId, amount: input.amount, idempotencyKey: input.idempotencyKey });
+                return debits.fail ? { ok: false, code: "INSUFFICIENT_FUNDS" } : { ok: true };
               },
           }
         : null,
@@ -230,6 +239,112 @@ describe("payment service HTTP", () => {
     expect(res.json().data).toMatchObject({ processed: true, credited: false, reason: "wallet_not_configured" });
     // the payment is still recorded as confirmed so reconciliation can finish it
     expect((await repo.findById(paymentId))?.status).toBe("confirmed");
+    await app.close();
+  });
+
+  /**
+   * A withdrawal has to take the money.
+   *
+   * It did not, anywhere. The wallet client the service was given had `credit` and nothing
+   * else, so the service *could not* debit: a below-threshold withdrawal is approved on
+   * request and a larger one on review, and neither path charged the player. The balance
+   * they see never fell, however many withdrawals had been paid out.
+   *
+   * The existing suite passed throughout because its one withdrawal case asserted the
+   * request stage does not debit -- which is correct -- and nothing ever asserted that the
+   * approval does.
+   */
+  it("charges a withdrawal that is approved on request", async () => {
+    const app = await build();
+    // below the review threshold, so it is approved immediately with no human involved
+    const res = await app.inject({
+      method: "POST", url: "/v1/payments/withdraw", headers: user,
+      payload: { method: "crypto", amount: "50.00000000", destination: { address: "0xabc" } },
+    });
+    expect(res.statusCode).toBe(201);
+    expect(res.json().data.status).toBe("approved");
+    expect(debits).toHaveLength(1);
+    expect(debits[0]?.amount).toBe("50.00000000");
+    expect(debits[0]?.userId).toBe(user["x-user-id"]);
+    await app.close();
+  });
+
+  it("refuses a withdrawal the balance cannot cover, and records nothing", async () => {
+    const app = await build();
+    debits.fail = true;
+    const res = await app.inject({
+      method: "POST", url: "/v1/payments/withdraw", headers: user,
+      payload: { method: "crypto", amount: "50.00000000", destination: { address: "0xabc" } },
+    });
+    expect(res.statusCode).toBe(422);
+    // no withdrawal row the operator could pay out against money that was never taken
+    expect(repo.payments.filter((x) => x.direction === "withdrawal")).toHaveLength(0);
+    await app.close();
+  });
+
+  it("charges a held withdrawal when it is approved", async () => {
+    const app = await build();
+    const req = await app.inject({
+      method: "POST", url: "/v1/payments/withdraw", headers: user,
+      payload: { method: "crypto", amount: "5000.00000000", destination: { address: "0xabc" } },
+    });
+    expect(req.json().data.status).toBe("awaiting_approval");
+    // held means held: nothing is taken until a decision is made
+    expect(debits).toHaveLength(0);
+
+    const id = req.json().data.paymentId;
+    const approved = await app.inject({
+      method: "POST", url: `/internal/payments/${id}/review`, headers: { "x-service-token": env.SERVICE_TOKEN },
+      payload: { decision: "approved", adminId: "22222222-2222-4222-8222-222222222222" },
+    });
+    expect(approved.statusCode).toBe(200);
+    expect(debits).toHaveLength(1);
+    expect(debits[0]?.amount).toBe("5000.00000000");
+    await app.close();
+  });
+
+  it("refuses to decide a withdrawal that is not awaiting review", async () => {
+    /**
+     * The route never looked at the current state, so an already-approved withdrawal could be
+     * approved again -- and an already *rejected* one flipped to approved. A retried request
+     * or a second click quietly re-decided a settled withdrawal.
+     */
+    const app = await build();
+    const req = await app.inject({
+      method: "POST", url: "/v1/payments/withdraw", headers: user,
+      payload: { method: "crypto", amount: "5000.00000000", destination: { address: "0xabc" } },
+    });
+    const id = req.json().data.paymentId;
+    const headers = { "x-service-token": env.SERVICE_TOKEN };
+
+    expect((await app.inject({
+      method: "POST", url: `/internal/payments/${id}/review`, headers, payload: { decision: "rejected" },
+    })).statusCode).toBe(200);
+    // now rejected: approving it must not quietly re-decide it
+    expect((await app.inject({
+      method: "POST", url: `/internal/payments/${id}/review`, headers, payload: { decision: "approved" },
+    })).statusCode).toBe(409);
+    // and nothing was taken
+    expect(debits).toHaveLength(0);
+    await app.close();
+  });
+
+  it("leaves a held withdrawal undecided when the balance cannot cover it", async () => {
+    const app = await build();
+    const req = await app.inject({
+      method: "POST", url: "/v1/payments/withdraw", headers: user,
+      payload: { method: "crypto", amount: "5000.00000000", destination: { address: "0xabc" } },
+    });
+    const id = req.json().data.paymentId;
+    debits.fail = true;
+    const res = await app.inject({
+      method: "POST", url: `/internal/payments/${id}/review`,
+      headers: { "x-service-token": env.SERVICE_TOKEN }, payload: { decision: "approved" },
+    });
+    expect(res.statusCode).toBe(422);
+    // still awaiting review, so it is not sitting in the queue as approved-and-unpaid
+    const row = (await repo.findById(id))!;
+    expect(row.status).toBe("awaiting_approval");
     await app.close();
   });
 
