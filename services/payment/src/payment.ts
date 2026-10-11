@@ -155,3 +155,27 @@ export function withdrawalDebitKey(paymentId: string): string {
 export function isAutoApproved(status: string): boolean {
   return status === "approved";
 }
+
+/**
+ * Whether a reported deposit address is the one issued for this payment.
+ *
+ * Each deposit gets its own derived address, so a provider reporting a *different* address
+ * for a payment id is either confused or is describing money that arrived somewhere else.
+ * Crediting anyway would bank a deposit the player may never have sent, against an address
+ * we did not hand them -- and if two players' events were ever crossed up, it would bank
+ * one player's funds to the other.
+ *
+ * Case-insensitive, because an EVM address's checksum casing is a presentation detail and
+ * providers are inconsistent about it; a case-sensitive compare would refuse legitimate
+ * deposits.
+ *
+ * `null` when there is nothing to compare against -- a provider that does not report an
+ * address at all, or a payment with no issued address -- so absence never becomes a refusal.
+ * Only a positive mismatch refuses.
+ */
+export function depositAddressMatches(issued: string | null | undefined, reported: string | null | undefined): boolean | null {
+  const a = (issued ?? "").trim().toLowerCase();
+  const b = (reported ?? "").trim().toLowerCase();
+  if (!a || !b) return null;
+  return a === b;
+}

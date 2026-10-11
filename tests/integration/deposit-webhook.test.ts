@@ -282,6 +282,68 @@ describe("a crypto deposit over real HTTP into the real wallet", () => {
     expect(await depositMovements()).toBe(1);
   });
 
+  it("refuses to credit when the funds arrived at a different address", async () => {
+    /**
+     * Every deposit gets its own derived address, so a provider reporting a different one
+     * for a payment id is describing money that arrived somewhere else. Crediting it would
+     * bank a deposit the player may never have sent, against an address we never handed
+     * them.
+     *
+     * Answered 200 and left uncredited, deliberately: a webhook receiver that answers
+     * anything else is retried, and retrying cannot fix this. The event is already recorded,
+     * so the mismatch is on record for reconciliation.
+     */
+    const paymentId = await seedPendingPayment("40.00000000");
+    // the address is minted when the player *requests* the deposit, so the payment carries
+    // one before any webhook can arrive -- without it there is nothing to compare against
+    await paymentPool.query("UPDATE payments SET crypto_address = $2 WHERE id = $1", [paymentId, "0xIssuedForThisPayment"]);
+    const res = await postWebhook(JSON.stringify({
+      eventId: randomUUID(), paymentId, txHash: `0x${"9".repeat(64)}`,
+      amount: "40.00000000", confirmations: 3, network: "ERC20",
+      address: "0xsomeone-elses-address",
+    }));
+    expect(res.status, res.body).toBe(200);
+    expect(JSON.parse(res.body).data).toMatchObject({ processed: false, reason: "address_mismatch" });
+    expect((await ledgerBalance()).toString()).toBe("0");
+    expect(await depositMovements()).toBe(0);
+  });
+
+  it("accepts a matching address regardless of checksum casing", async () => {
+    /**
+     * An EVM address's checksum casing is a presentation detail and providers are
+     * inconsistent about it, so a case-sensitive comparison would refuse legitimate
+     * deposits -- the failure mode being guarded against here, but caused by the guard.
+     */
+    const paymentId = await seedPendingPayment("40.00000000");
+    const issued = "0xAbCdEf0123456789aBcDeF0123456789aBcDeF01";
+    await paymentPool.query("UPDATE payments SET crypto_address = $2 WHERE id = $1", [paymentId, issued]);
+
+    const res = await postWebhook(JSON.stringify({
+      eventId: randomUUID(), paymentId, txHash: `0x${"8".repeat(64)}`,
+      amount: "40.00000000", confirmations: 3, network: "ERC20",
+      // same address, opposite casing
+      address: issued.toLowerCase(),
+    }));
+    expect(res.status, res.body).toBe(200);
+    expect(JSON.parse(res.body).data.credited?.ok).toBe(true);
+    expect((await ledgerBalance()).toFixed(8)).toBe("40.00000000");
+  });
+
+  it("still credits when the provider does not report an address at all", async () => {
+    /**
+     * Absence is not a mismatch. A provider that simply does not include the field cannot
+     * be refused on it, or deposits would stop working against that provider entirely.
+     */
+    const paymentId = await seedPendingPayment("40.00000000");
+    await paymentPool.query("UPDATE payments SET crypto_address = $2 WHERE id = $1", [paymentId, "0xIssuedAddress"]);
+    const res = await postWebhook(JSON.stringify({
+      eventId: randomUUID(), paymentId, txHash: `0x${"7".repeat(64)}`,
+      amount: "40.00000000", confirmations: 3, network: "ERC20",
+    }));
+    expect(res.status, res.body).toBe(200);
+    expect(JSON.parse(res.body).data.credited?.ok).toBe(true);
+  });
+
   it("does not credit below the confirmation threshold, then credits once", async () => {
     const paymentId = await seedPendingPayment("250.00000000");
     const base = { paymentId, txHash: `0x${"e".repeat(64)}`, amount: "250.00000000", network: "ERC20" };

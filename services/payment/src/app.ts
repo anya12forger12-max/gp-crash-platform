@@ -3,7 +3,7 @@ import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest }
 import cors, { type FastifyCorsOptions } from "@fastify/cors";
 import { randomUUID } from "node:crypto";
 import { Readable } from "node:stream";
-import { ERROR_CODES, type ApiErrorResponse, type ApiSuccessResponse, type InternalEventType, serviceTokenOk } from "@gp/shared-types";
+import { ERROR_CODES, type ApiErrorResponse, type ApiSuccessResponse, type InternalEventType, serviceTokenOk, toDecimal } from "@gp/shared-types";
 import type { PaymentEnv } from "./env.js";
 import { confirmationRequirements } from "./env.js";
 import type { PaymentRepository, PaymentRow } from "./repo.js";
@@ -19,6 +19,7 @@ import {
   walletCreditKey,
   withdrawalStatus,
   withdrawalDebitKey,
+  depositAddressMatches,
   isAutoApproved,
 } from "./payment.js";
 
@@ -378,11 +379,48 @@ export async function buildPaymentService(deps: PaymentAppDeps): Promise<Fastify
     const row = body.paymentId ? await repo.findById(body.paymentId) : null;
     if (!row) return reply.code(200).send(success({ processed: false, reason: "unknown_payment" }, reqId(req)));
 
+    /**
+     * The funds have to have arrived at the address we issued for *this* payment.
+     *
+     * Every deposit gets its own derived address, so a provider reporting a different one
+     * is describing money that arrived somewhere else -- and crediting it would bank a
+     * deposit the player may never have sent, against an address we never handed them.
+     *
+     * Answered 200 and not credited, deliberately: a webhook receiver that answers anything
+     * else is retried, and retrying this forever cannot fix it. The event is already recorded
+     * above, so the mismatch is on record for reconciliation.
+     */
+    const addressOk = depositAddressMatches(row.cryptoAddress, body.address);
+    if (addressOk === false) {
+      req.log.error(
+        { paymentId: row.id, issued: row.cryptoAddress, reported: body.address },
+        "deposit address does not match the address issued for this payment",
+      );
+      return reply.code(200).send(
+        success({ processed: false, credited: false, reason: "address_mismatch" }, reqId(req)),
+      );
+    }
+
     const confirmations = Number(body.confirmations ?? 0);
     const network = String(body.network ?? "").toUpperCase();
     // store progress even below the threshold so the client can show n/N
     const enough = isFullyConfirmed(confirmations, network, required);
+    /**
+     * Credit what actually arrived, and say so when that is not what was asked for.
+     *
+     * The provider's figure is the money that exists, so it is the one credited -- capping at
+     * the requested amount would silently absorb an overpayment, which is worse than the
+     * alternative. But a difference between what a player asked for and what arrived is a
+     * real reconciliation item, and it was previously invisible: nothing compared the two,
+     * so an overpayment was banked and never noticed by anyone.
+     */
     const amount = normaliseAmount(String(body.amount ?? row.amount));
+    if (!toDecimal(amount).eq(toDecimal(row.amount))) {
+      req.log.warn(
+        { paymentId: row.id, requested: row.amount, received: amount },
+        "deposit amount differs from the amount requested",
+      );
+    }
     if (!enough) {
       await repo.setStatus(row.id, "pending", { txHash: body.txHash, confirmations });
       return reply.code(200).send(success({ processed: true, credited: false, confirmations }, reqId(req)));
