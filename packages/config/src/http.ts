@@ -32,6 +32,26 @@ export function registerErrorHandler(app: FastifyInstance): void {
     const log = status >= 500 ? app.log.error.bind(app.log) : app.log.warn.bind(app.log);
     log({ err: error, method: request.method, url: request.url, requestId: request.id }, "request failed");
 
+    /**
+     * Under test, also write the failure to stderr, because a test runner only surfaces
+     * stderr and Fastify's default logger writes to stdout -- which it swallows.
+     *
+     * This is not cosmetic. An unhandled 500 while debugging a test was *completely*
+     * invisible: the response body is deliberately generic ("internal error", by the
+     * design above), so nothing said what had thrown. That turned one intermittent
+     * money-path failure into three wrong diagnoses in a row, because each guess could be
+     * neither confirmed nor refuted from anything the harness showed.
+     *
+     * Production is unaffected: the condition is the test environment, and stdout there is
+     * collected normally.
+     */
+    if (status >= 500 && process.env.NODE_ENV === "test") {
+      process.stderr.write(
+        `[${request.id}] ${request.method} ${request.url} failed: ` +
+          `${error?.stack ?? error?.message ?? String(error)}\n`,
+      );
+    }
+
     const body: ApiErrorResponse = {
       request_id: String(request.id ?? ""),
       error: {
