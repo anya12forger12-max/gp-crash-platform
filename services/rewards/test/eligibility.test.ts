@@ -177,6 +177,15 @@ describe("monetary rewards", () => {
 describe("claim references", () => {
   const now = new Date("2026-09-20T12:00:00.000Z");
 
+  it("does not collide for two ids that collided under the old 32-bit digest", () => {
+    // These two real uuids both hashed to "claim-na78uf-1h" for ten-bets/forever.
+    // Under the old digest the second player was refused by the wallet on every retry,
+    // permanently, and one player's second reward was silently paid nothing.
+    expect(claimReference("c3819e02-70f8-4497-89f8-49538cabf662", "ten-bets", "forever")).not.toBe(
+      claimReference("ff3ef80e-7161-4542-af35-f295769633f8", "ten-bets", "forever"),
+    );
+  });
+
   it("is stable for the same player, reward and period", () => {
     const a = claimReference("u1", "first-100-bets", "p1");
     const b = claimReference("u1", "first-100-bets", "p1");

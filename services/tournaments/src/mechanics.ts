@@ -1,4 +1,4 @@
-import { checkMoney, toDecimal } from "@gp/shared-types";
+import { checkMoney, stableRef, toDecimal } from "@gp/shared-types";
 
 /**
  * Tournament mechanics as pure functions.
@@ -250,8 +250,15 @@ export function settle(input: {
  * one place.
  */
 export function prizeReference(tournamentCode: string, userId: string): string {
-  let h = 0;
-  const key = `prize:${tournamentCode}:${userId}`;
-  for (let i = 0; i < key.length; i++) h = (h * 31 + key.charCodeAt(i)) >>> 0;
-  return `prize-${h.toString(36)}`;
+  /**
+   * This is the wallet idempotency key for a real prize payout, so it has to be
+   * collision-free. It was a 32-bit digest, which collides readily, and a collision here
+   * is worse than it sounds: two players colliding means the second is refused and
+   * re-refused on every retry, so the prize is never paid; one player with two
+   * tournaments colliding means the wallet replays the first payout and the second
+   * prize is recorded as paid without money ever moving.
+   *
+   * A truncated sha256, with the colliding pair pinned in the tests.
+   */
+  return stableRef("prize", tournamentCode, userId);
 }

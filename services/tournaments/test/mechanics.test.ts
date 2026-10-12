@@ -268,6 +268,15 @@ describe("settlement", () => {
 });
 
 describe("prize references", () => {
+  it("does not collide for two players that collided under the old 32-bit digest", () => {
+    // These two real uuids both hashed to "prize-tz2oh8". Under the old digest the second
+    // player's prize was refused and re-refused forever, and a player winning two
+    // colliding tournaments saw the second payout replayed: recorded paid, never sent.
+    expect(prizeReference("weekly-2026-w12", "f77886aa-f05b-40a5-811e-128f1191e32d")).not.toBe(
+      prizeReference("weekly-2026-w12", "98b3fdac-0999-4fec-a130-8611affaa38a"),
+    );
+  });
+
   it("is stable for the same tournament and player", () => {
     expect(prizeReference("c", "u1")).toBe(prizeReference("c", "u1"));
   });

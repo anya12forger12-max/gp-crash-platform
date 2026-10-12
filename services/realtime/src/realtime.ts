@@ -1,4 +1,5 @@
 import type { Server as HttpServer } from "node:http";
+import { createHash } from "node:crypto";
 import { Server, type Socket } from "socket.io";
 import { createAdapter } from "@socket.io/redis-adapter";
 import Redis from "ioredis";
@@ -144,11 +145,21 @@ export interface RealtimeHandle {
 }
 
 export function anonFor(userId: string): string {
-  // never broadcast a raw id: prefix + short digest, so the feed leaks neither an
-  // account identifier nor a stable per-user pseudonymous id
-  let h = 0;
-  for (let i = 0; i < userId.length; i++) h = (h * 31 + userId.charCodeAt(i)) >>> 0;
-  return `player_${h.toString(36).slice(0, 5)}`;
+  /**
+   * Never broadcast a raw id: the public bet feed shows this instead, so the feed leaks
+   * no account identifier.
+   *
+   * This is deliberately a *stable* per-player alias -- the same player should look the
+   * same from one bet to the next. The old comment claimed it was not a stable
+   * pseudonymous id, which was simply wrong.
+   *
+   * Unlike the two money keys it feeds, a collision here is cosmetic: the value is only
+   * ever a display name in a room every player can already see, so two players sharing
+   * one alias reveals nothing. It was a 32-bit digest truncated to five base36 characters
+   * though, which is a narrow space to be choosing aliases from -- and it was the same
+   * copy-pasted shape as the two genuine money defects, so it is fixed with them.
+   */
+  return `player_${createHash("sha256").update(userId).digest("hex").slice(0, 16)}`;
 }
 
 export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {

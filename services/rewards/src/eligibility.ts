@@ -1,4 +1,4 @@
-import { checkMoney, toDecimal } from "@gp/shared-types";
+import { checkMoney, stableRef, toDecimal } from "@gp/shared-types";
 
 /**
  * Reward eligibility, as pure functions.
@@ -170,11 +170,24 @@ export function evaluate(input: EvaluateInput): ClaimOutcome {
  * distinguishable per period.
  */
 export function claimReference(userId: string, rewardCode: string, periodKey: string): string {
-  // stable, non-crypto: this is a dedupe key, not a security boundary
-  let h = 0;
-  const key = `${userId}:${rewardCode}:${periodKey}`;
-  for (let i = 0; i < key.length; i++) h = (h * 31 + key.charCodeAt(i)) >>> 0;
-  return `claim-${h.toString(36)}-${key.length.toString(36)}`;
+  /**
+   * This is a *money* dedupe key, not a security boundary -- but it still has to be
+   * collision-free, which is a different requirement and the old version missed it.
+   *
+   * It was a 32-bit `h * 31 + charCode` digest. Collisions are findable in under a
+   * million random ids, and every collision was one of two real money faults:
+   *
+   *  - two *different* players colliding: the second reaches the wallet with a key
+   *    already spent, so it is refused as an idempotency conflict -- and refused again
+   *    on every retry, forever, because the collision never goes away. The player is
+   *    permanently locked out of a reward they earned.
+   *  - one player, two rewards colliding: the wallet *replays* the first credit, so the
+   *    second reward is recorded as claimed and never paid. Silent under-payment.
+   *
+   * Now a truncated sha256. The pair that collided under the old digest is pinned in the
+   * tests so this cannot quietly regress.
+   */
+  return stableRef("claim", userId, rewardCode, periodKey);
 }
 
 /** UTC period key, so a repeatable reward cannot be claimed twice in a window. */

@@ -204,6 +204,13 @@ describe("bounded feed", () => {
 });
 
 describe("username anonymisation", () => {
+  it("does not collide for two ids that collided under the old 32-bit digest", () => {
+    // These two real uuids both hashed to "player_1wi5v". Cosmetic here -- the alias is
+    // only a display name in a room everyone can already see -- but the same
+    // copy-pasted digest fed two real money keys, so it is fixed with them.
+    expect(anonFor("ae5d165f-de1d-4b3f-afe1-7000073c8b89")).not.toBe(anonFor("c82ceabc-9c78-49c6-8f58-204e560e8bd3"));
+  });
+
   it("never emits a raw user id", () => {
     const uid = "11111111-2222-3333-4444-555555555555";
     const name = anonFor(uid);
