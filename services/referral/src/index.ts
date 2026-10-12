@@ -5,6 +5,7 @@ import { EventBus } from "@gp/event-bus";
 import { referralEnvSchema } from "./env.js";
 import { PgReferralRepository, type ReferralRepository } from "./repo.js";
 import { attachReferral, buildReferralService } from "./app.js";
+import { runBatchCredit } from "./batch.js";
 import { commissionFor } from "./referral.js";
 
 const env = loadEnv(referralEnvSchema);
@@ -140,27 +141,11 @@ const creditTimer = setInterval(() => {
   void (async () => {
     if (!wallet) return;
     try {
-      const pending = await repo.listUncredited(500);
-      if (pending.length === 0) return;
-      const byReferrer = new Map<string, typeof pending>();
-      for (const row of pending) {
-        const list = byReferrer.get(row.referrerId) ?? [];
-        list.push(row);
-        byReferrer.set(row.referrerId, list);
-      }
-      for (const [referrerId, rows] of byReferrer) {
-        const total = rows.reduce((acc, r) => acc + Number(r.amount), 0);
-        const ok = await wallet.credit({
-          userId: referrerId,
-          amount: total.toFixed(8),
-          type: "referral_commission",
-          referenceType: "referral",
-          referenceId: referrerId,
-          // stable per batch: retrying the same batch cannot double-credit
-          idempotencyKey: `referral-batch:${referrerId}:${rows.map((r) => r.id).sort().join(",")}`,
-        });
-        if (ok) await repo.markCredited(rows.map((r) => r.id));
-      }
+      // The key derivation and money total live in `batch.ts` so they are
+      // testable: the inline version concatenated every commission id into a
+      // key past the wallet's 128-char column from the third row on, and summed
+      // money with JavaScript floats.
+      await runBatchCredit(repo, wallet);
     } catch (err) {
       app.log.error({ err }, "referral batch credit failed");
     }
