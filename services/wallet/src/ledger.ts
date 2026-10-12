@@ -292,8 +292,35 @@ export class DoubleEntryLedger {
     try {
       await client.query("BEGIN");
 
-      // Replay probe. The journal is written in the same transaction as the
-      // money, so it is the authority on "has this already happened".
+      // The wallet row, locked: the same FOR UPDATE the old path took, so
+      // concurrent debits still serialise on the player's own row.
+      const wres = await client.query<{ id: string; balance: string; currency: string }>(
+        `SELECT id, balance::text, currency FROM wallets WHERE user_id = $1 FOR UPDATE`,
+        [input.userId],
+      );
+      const wrow = wres.rows[0];
+      if (!wrow) {
+        await client.query("ROLLBACK");
+        return { ok: false, created: false, code: "NO_WALLET", message: "wallet not found" };
+      }
+
+      /**
+       * Replay probe -- after the row lock, deliberately.
+       *
+       * It used to run first, before `FOR UPDATE`. That ordering is the bug: the probe is
+       * a plain read, so two concurrent movements carrying the same idempotency key both saw
+       * "nothing here yet", then serialised on the wallet row and both went on to insert.
+       * The second collided with the unique index on `wallet_transactions.idempotency_key`
+       * and surfaced as an internal error, so a player whose movement had already succeeded
+       * was told it had failed.
+       *
+       * The unique index is the only thing standing between this and a double spend --
+       * remove it and both inserts succeed. Taking the lock first makes the probe
+       * authoritative: the second transaction blocks until the first commits, then sees
+       * the movement and replays it rather than colliding with it.
+       */
+      // The journal is written in the same transaction as the money, so it is the
+      // authority on "has this already happened".
       const prior = await client.query<{ id: string; balance_after: string; user_id: string }>(
         `SELECT t.id, t.balance_after::text, w.user_id
            FROM wallet_transactions t JOIN wallets w ON w.id = t.wallet_id
@@ -322,18 +349,6 @@ export class DoubleEntryLedger {
           balance: prior.rows[0].balance_after,
           entryId: prior.rows[0].id,
         };
-      }
-
-      // The wallet row, locked: the same FOR UPDATE the old path took, so
-      // concurrent debits still serialise on the player's own row.
-      const wres = await client.query<{ id: string; balance: string; currency: string }>(
-        `SELECT id, balance::text, currency FROM wallets WHERE user_id = $1 FOR UPDATE`,
-        [input.userId],
-      );
-      const wrow = wres.rows[0];
-      if (!wrow) {
-        await client.query("ROLLBACK");
-        return { ok: false, created: false, code: "NO_WALLET", message: "wallet not found" };
       }
 
       const next = toDecimal(wrow.balance).plus(delta);

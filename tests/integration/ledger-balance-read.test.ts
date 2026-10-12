@@ -149,6 +149,63 @@ describe("a balance is readable through the ledger after a wallet-row movement",
     expect((await ledgerBalance()).toFixed(8)).toBe("200.00000000");
   });
 
+  it("serialises two concurrent movements that share an idempotency key", async () => {
+    /**
+     * The replay probe used to run *before* the wallet row was locked. Two concurrent
+     * movements with the same key therefore both read "nothing here yet", then serialised
+     * on the row lock and both inserted -- and the second collided with the unique index on
+     * `wallet_transactions.idempotency_key`, surfacing as an internal error.
+     *
+     * So a client that fired the same request twice -- a retry, a double tap, two replicas
+     * racing -- was told its money had moved when it had not. The unique index was the only
+     * thing stopping that being a double spend: with the index gone, both inserts succeed.
+     *
+     * Asserted on both halves: both callers get an answer (not one an error), and the money
+     * moves once.
+     */
+    await credit("1000.00000000", `deposit-${randomUUID()}`);
+
+    /**
+     * Repeated, because a race that reproduces roughly one time in four cannot prove
+     * anything from a single attempt -- the first version of this test passed with the
+     * defect restored, which is exactly the trap: a test that cannot fail is not evidence.
+     *
+     * Each round uses its own idempotency key and asserts both halves independently, so a
+     * collision anywhere in the loop fails the test rather than being averaged away.
+     */
+    const ROUNDS = 12;
+    for (let round = 1; round <= ROUNDS; round++) {
+      const key = `withdraw-${round}-${randomUUID()}`;
+
+      const debit = () =>
+        fetch(`${walletUrl}/internal/wallet/debit`, {
+          method: "POST",
+          headers: { "content-type": "application/json", "x-service-token": SECRET },
+          body: JSON.stringify({
+            userId: PLAYER, amount: "10.00000000", type: "withdrawal",
+            referenceType: "bet", idempotencyKey: key,
+          }),
+        });
+
+      const [first, second] = await Promise.all([debit(), debit()]);
+      for (const [label, res] of [["first", first], ["second", second]] as const) {
+        const body = await res.text();
+        expect(res.status, `round ${round} ${label}: ${body}`).toBe(200);
+        expect(JSON.parse(body).success, `round ${round} ${label}: ${body}`).toBe(true);
+      }
+
+      // the money moved once for this key
+      const { rows } = await pool.query<{ n: string }>(
+        "SELECT count(*)::text AS n FROM wallet_transactions WHERE idempotency_key = $1",
+        [key],
+      );
+      expect(Number(rows[0]?.n), `round ${round}: key applied more than once`).toBe(1);
+    }
+
+    // and the running total agrees: 1000 less ten per round, once each
+    expect((await ledgerBalance()).toFixed(8)).toBe((1000 - 10 * ROUNDS).toFixed(8));
+  });
+
   it("holds every account of a player in one denomination", async () => {
     /**
      * The invariant that makes the read reliable: a single-currency read is only safe while

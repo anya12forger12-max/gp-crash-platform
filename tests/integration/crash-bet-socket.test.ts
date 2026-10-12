@@ -407,9 +407,18 @@ describe("a bet placed over a real socket, against real money in Postgres", () =
      * So a missing id here is not cosmetic: it means one of the two players' views of
      * their own money is wrong.
      */
-    expect(a.betId).toBeDefined();
-    expect(b.betId).toBeDefined();
-    expect(a.betId).toBe(b.betId);
+    /**
+     * Both callers must be told the bet exists, and on failure the *whole* ack is reported.
+     *
+     * A bare `toBeDefined()` says only "something was missing" -- it cannot distinguish a
+     * replay that gave up waiting from a 500, an RG refusal, or a malformed ack. Those have
+     * different causes, and guessing between them has already been wrong once here: the
+     * first diagnosis was a too-short replay window, when the ack may never have been a
+     * timeout at all. So the payload travels with the failure.
+     */
+    expect(a.betId, `loser ack without a bet id: ${JSON.stringify(a)}`).toBeDefined();
+    expect(b.betId, `other ack without a bet id: ${JSON.stringify(b)}`).toBeDefined();
+    expect(a.betId, `acks disagree: ${JSON.stringify({ a, b })}`).toBe(b.betId);
     socket.close();
   }, 30_000);
 
