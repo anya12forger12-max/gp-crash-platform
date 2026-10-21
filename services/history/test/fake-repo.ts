@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import Decimal from "decimal.js";
 import type { BetFilter, BetHistoryRow, HistoryRepository, RecordBetInput } from "../src/repo.js";
 import type { BetStatus } from "../src/history.js";
 
@@ -183,18 +184,23 @@ export class FakeHistoryRepository implements HistoryRepository {
       (b) => b.placedAt >= from.toISOString() && b.placedAt < to.toISOString(),
     );
     const settled = placed.filter((b) => b.status === "cashed_out");
-    const totalWagered = placed.reduce((sum, b) => sum + Number(b.amount), 0);
-    const totalPayout = placed.reduce((sum, b) => sum + Number(b.payout ?? 0), 0);
+    // Money accumulators mirror the real repository: Decimal, never float, so
+    // the fake has the same contract it is standing in for (float subtraction
+    // of near-equal totals rounds GGR to the wrong 1e-8 digit).
+    let wagered = new Decimal(0);
+    for (const b of placed) wagered = wagered.plus(b.amount || "0");
+    let payout = new Decimal(0);
+    for (const b of placed) payout = payout.plus(b.payout || "0");
     const winners = settled.filter((b) => Number(b.payout) > 0).length;
     return {
       bets: placed.length,
       settled: settled.length,
-      totalWagered: totalWagered.toFixed(8),
-      totalPayout: totalPayout.toFixed(8),
-      ggr: (totalWagered - totalPayout).toFixed(8),
-      rtpPercent: totalWagered > 0 ? ((totalPayout / totalWagered) * 100).toFixed(4) : "0.0000",
-      avgBet: placed.length > 0 ? (totalWagered / placed.length).toFixed(8) : "0.00000000",
-      avgPayout: settled.length > 0 ? (totalPayout / settled.length).toFixed(8) : "0.00000000",
+      totalWagered: wagered.toFixed(8),
+      totalPayout: payout.toFixed(8),
+      ggr: wagered.minus(payout).toFixed(8),
+      rtpPercent: wagered.gt(0) ? payout.div(wagered).times(100).toFixed(4) : "0.0000",
+      avgBet: placed.length > 0 ? wagered.div(placed.length).toFixed(8) : "0.00000000",
+      avgPayout: settled.length > 0 ? payout.div(settled.length).toFixed(8) : "0.00000000",
       winRate: placed.length > 0 ? ((winners / placed.length) * 100).toFixed(4) : "0.0000",
       bestMultiplier: placed.length > 0 ? String(Math.max(...placed.map((b) => Number(b.multiplier ?? 0)))) : "0",
     };

@@ -1,4 +1,5 @@
 import type { Pool } from "pg";
+import Decimal from "decimal.js";
 import type { BetStatus } from "./history.js";
 
 /** Closed set of leaderboard categories; the SQL ordering is mapped from this. */
@@ -285,16 +286,19 @@ export class PgHistoryRepository implements HistoryRepository {
     const bets = Number(row.bets ?? 0);
     const settled = Number(row.settled ?? 0);
     const wageredNum = Number(totalWagered);
-    const payoutNum = Number(totalPayout);
     // RTP = payout / wagered. GGR is its complement: what the house keeps.
-    const rtp = wageredNum > 0 ? (payoutNum / wageredNum) * 100 : 0;
+    // All money-derived values here use Decimal, never float subtraction:
+    // floats suffer catastrophic cancellation on near-equal totals, whose
+    // absolute error (~ULP at USDT magnitudes) exceeds the 1e-8 resolution.
+    // The test fake mirrors this exactly so tests assert the real contract.
+    const rtpExact = wageredNum > 0 ? new Decimal(totalPayout).div(totalWagered).times(100) : new Decimal(0);
     return {
       bets,
       settled,
       totalWagered,
       totalPayout,
-      ggr: (wageredNum - payoutNum).toFixed(8),
-      rtpPercent: rtp.toFixed(4),
+      ggr: new Decimal(totalWagered).minus(totalPayout).toFixed(8),
+      rtpPercent: rtpExact.toFixed(4),
       avgBet: String(row.avgBet ?? "0"),
       avgPayout: String(row.avgPayout ?? "0"),
       winRate: settled > 0 ? ((settled / bets) * 100).toFixed(4) : "0.0000",
