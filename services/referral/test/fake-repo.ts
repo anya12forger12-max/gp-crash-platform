@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import Decimal from "decimal.js";
 import type {
   CommissionRow,
   InsertCommissionInput,
@@ -60,16 +61,19 @@ export class FakeReferralRepository implements ReferralRepository {
   }
 
   async tierStatsFor(referrerId: string): Promise<TierStats[]> {
-    const byTier = new Map<number, { count: number; percent: string; earned: number }>();
+    // Decimal accumulators: the real repo returns exact Postgres NUMERIC sums
+    // (::text), so a float accumulate here would let HTTP tests assert the
+    // bug's own contract instead of the contract the service actually ships.
+    const byTier = new Map<number, { count: number; percent: string; earned: Decimal }>();
     for (const rel of this.relations.filter((r) => r.referrerId === referrerId)) {
-      const entry = byTier.get(rel.tierLevel) ?? { count: 0, percent: rel.commissionPercent, earned: 0 };
+      const entry = byTier.get(rel.tierLevel) ?? { count: 0, percent: rel.commissionPercent, earned: new Decimal(0) };
       entry.count += 1;
       byTier.set(rel.tierLevel, entry);
     }
     for (const c of this.commissions.filter((c) => c.referrerId === referrerId)) {
       const rel = this.relations.find((r) => r.referrerId === referrerId && r.tierLevel === c.tierLevel);
       const entry = byTier.get(c.tierLevel);
-      if (entry && rel) entry.earned += Number(c.amount);
+      if (entry && rel) entry.earned = entry.earned.plus(c.amount);
     }
     return [...byTier.entries()]
       .sort((a, b) => a[0] - b[0])
@@ -98,9 +102,11 @@ export class FakeReferralRepository implements ReferralRepository {
   }
 
   async sumUncredited(referrerId: string): Promise<string> {
+    // the real repo sums NUMERIC in Postgres and returns exact ::text;
+    // mirror it with Decimal so pendingClaim cannot round the wrong way
     const total = this.commissions
       .filter((c) => c.referrerId === referrerId && !c.credited)
-      .reduce((acc, c) => acc + Number(c.amount), 0);
+      .reduce((acc, c) => acc.plus(c.amount), new Decimal(0));
     return total.toFixed(8);
   }
 

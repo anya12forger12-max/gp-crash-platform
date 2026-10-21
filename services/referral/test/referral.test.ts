@@ -331,4 +331,32 @@ describe("referral service HTTP", () => {
     expect(second).toBeNull();
     expect(repo.commissions).toHaveLength(1);
   });
+
+  it("sums tier earnings exactly (Decimal, never float) in /v1/referral/stats", async () => {
+    // adversarial triple measured to diverge under float accumulation:
+    // float sum renders 25539244.32514855, exact 8dp sum is 25539244.32514854
+    const rows = [
+      { tierLevel: 1, percent: "5.00", amount: "9840394.32649094", referred: "referred-a" },
+      { tierLevel: 2, percent: "2.00", amount: "9489226.66957106", referred: "referred-b" },
+      { tierLevel: 3, percent: "0.50", amount: "6209623.32908654", referred: "referred-c" },
+    ];
+    for (const t of rows) {
+      await repo.insertRelations([{
+        referrerId: "user-1", referredId: t.referred, tierLevel: t.tierLevel, commissionPercent: t.percent,
+      }]);
+      await repo.insertCommission({
+        referrerId: "user-1", referredId: t.referred, betId: `bet-${t.referred}`, roundId: `round-${t.referred}`,
+        tierLevel: t.tierLevel, amount: t.amount,
+      });
+    }
+    const app = await build();
+    const res = await app.inject({ method: "GET", url: "/v1/referral/stats", headers: auth });
+    expect(res.statusCode).toBe(200);
+    const { totalEarned, pendingClaim, tiers: tierRows } = res.json().data;
+    expect(totalEarned).toBe("25539244.32514854");
+    expect(pendingClaim).toBe("25539244.32514854");
+    // each tier row is a single NUMERIC value: exact as stored
+    expect(tierRows.map((t: { earned: string }) => t.earned)).toEqual(rows.map((t) => t.amount));
+    await app.close();
+  });
 });

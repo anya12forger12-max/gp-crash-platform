@@ -153,7 +153,10 @@ export async function buildReferralService(deps: ReferralAppDeps): Promise<Fasti
     const userId = req.referral!.userId;
     const tiers = await repo.tierStatsFor(userId);
     const pending = await repo.sumUncredited(userId);
-    const totalEarned = tiers.reduce((acc, t) => acc + Number(t.earned), 0);
+    // Decimal, never float: tier earnings arrive as exact NUMERIC text and a
+    // float sum rounds the wrong way in the 1e-8 digit at large aggregates
+    // (measured: float diverges from the exact sum at >= 1e7 total earned).
+    const totalEarned = tiers.reduce((acc, t) => acc.plus(toDecimal(t.earned)), new Decimal(0));
     return reply.code(200).send(
       success(
         {
