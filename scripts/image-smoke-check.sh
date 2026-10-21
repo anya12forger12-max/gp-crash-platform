@@ -65,6 +65,7 @@ fi
 # no datastores would be asserting that a healthy service is unhealthy. Wire the
 # datastores in when they are available; /health does not need migrations, so the
 # point stays the image and its startup, not the schema.
+HAVE_DATASTORES=0
 if [ "${SMOKE_SKIP_DATASTORES:-0}" != "1" ] \
    && docker ps --format '{{.Names}}' | grep -qx gp-postgres \
    && docker ps --format '{{.Names}}' | grep -qx gp-redis; then
@@ -78,14 +79,16 @@ if [ "${SMOKE_SKIP_DATASTORES:-0}" != "1" ] \
     -e "DATABASE_URL=postgres://${DB_USER}:${DB_PASS}@host.docker.internal:5432/${DB_NAME}?options=-csearch_path%3D${SCHEMA}"
     -e "REDIS_URL=redis://host.docker.internal:6379"
   )
+  HAVE_DATASTORES=1
 fi
 
 # Apply this service's real migrations to the same database first. Without them the
 # container boots, passes its dependency check, and then dies on a missing relation --
 # which says nothing about the image, and would make this check flap for a reason
-# that has nothing to do with packaging.
-if [ "${#ENV_ARGS[@]}" -gt 1 ] && [ -d "services/${SVC}/migrations" ]; then
-  SCHEMA_DIR="$(basename "$SVC")"
+# that has nothing to do with packaging. Guard on the datastore flag, not on ENV_ARGS
+# length: `--env-file path` is already two elements, so length alone is always true
+# when .env.example exists and would run migrations with DB_USER unset under set -u.
+if [ "$HAVE_DATASTORES" = "1" ] && [ -d "services/${SVC}/migrations" ]; then
   (
     cd "services/${SVC}" \
     && DATABASE_URL="postgres://${DB_USER}:${DB_PASS}@localhost:5432/${DB_NAME}?options=-csearch_path%3D${SCHEMA}" \
