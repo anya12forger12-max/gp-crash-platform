@@ -153,7 +153,7 @@ describe("vip loyalty, executed by Postgres", () => {
     await expect(repo.addWagered(missing, "1.00000000")).rejects.toThrow(/addWagered/);
     await expect(repo.addRakeback(missing, "1.00000000")).rejects.toThrow(/addRakeback/);
     await expect(repo.addLoyaltyCoins(missing, "1.00000000")).rejects.toThrow(/addLoyaltyCoins/);
-    await expect(repo.setRakebackAccrued(missing, "1.00000000")).rejects.toThrow(/setRakebackAccrued/);
+    await expect(repo.subtractRakebackAccrued(missing, "1.00000000")).rejects.toThrow(/subtractRakebackAccrued/);
     // and it is a typed error carrying the user, not a generic failure
     await expect(repo.addWagered(missing, "1.00000000")).rejects.toBeInstanceOf(VipRowMissingError);
   });

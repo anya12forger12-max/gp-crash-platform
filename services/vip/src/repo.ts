@@ -7,6 +7,8 @@ export interface RakebackClaim {
   amount: string;
   loyaltyCoins: string;
   walletIdempotencyKey: string;
+  /** "pending" until the wallet credit is confirmed, then "credited". */
+  status: "pending" | "credited";
   createdAt: string;
 }
 
@@ -17,7 +19,15 @@ export interface VipRepository {
   ensureProgress(userId: string, baseTierId: number): Promise<ProgressRow>;
   addWagered(userId: string, amount: string): Promise<ProgressRow>;
   addRakeback(userId: string, amount: string): Promise<ProgressRow>;
-  setRakebackAccrued(userId: string, amount: string): Promise<ProgressRow>;
+  /**
+   * Subtract an amount from rakeback_accrued, clamped at zero.
+   *
+   * Replaces setRakebackAccrued(userId, "0"): a concurrent activity report can
+   * add more accrual between the claim's initial read and its settle, so wiping
+   * to zero would silently discard those extra coins. GREATEST keeps the residual
+   * claimable.
+   */
+  subtractRakebackAccrued(userId: string, amount: string): Promise<ProgressRow>;
   addLoyaltyCoins(userId: string, amount: string): Promise<ProgressRow>;
   /**
    * Persist a tier change and append a vip_tier_history row, atomically.
@@ -29,7 +39,19 @@ export interface VipRepository {
   listTierHistory(userId: string, limit?: number): Promise<TierChange[]>;
   /** How many claims this user has made; see the implementation for why the key needs it. */
   countClaims(userId: string): Promise<number>;
+  /**
+   * Insert a claim row with status='pending'.
+   *
+   * Returns null when (a) a row with the same wallet_idempotency_key already
+   * exists (retry of a settled claim) or (b) a pending row already exists for
+   * this user (the one-pending-per-user invariant, enforced by a partial unique
+   * index). Either way the caller must not credit the wallet.
+   */
   createClaim(input: { userId: string; amount: string; loyaltyCoins: string; walletIdempotencyKey: string }): Promise<RakebackClaim | null>;
+  /** The user's open claim, if one exists. Used to settle an ambiguous retry. */
+  findPendingClaim(userId: string): Promise<RakebackClaim | null>;
+  /** Flip a pending claim to credited. Idempotent on an already-credited row. */
+  markClaimCredited(id: string): Promise<void>;
 }
 
 export interface TierChange {
@@ -115,13 +137,14 @@ export class PgVipRepository implements VipRepository {
     return PgVipRepository.expect(res.rows, userId, "addRakeback");
   }
 
-  async setRakebackAccrued(userId: string, amount: string): Promise<ProgressRow> {
+  async subtractRakebackAccrued(userId: string, amount: string): Promise<ProgressRow> {
     const res = await this.pool.query<ProgressRow>(
-      `UPDATE vip_progress SET rakeback_accrued = $2::numeric, updated_at = now()
+      `UPDATE vip_progress
+          SET rakeback_accrued = GREATEST(rakeback_accrued - $2::numeric, 0), updated_at = now()
         WHERE user_id = $1 RETURNING ${PROGRESS_COLUMNS}`,
       [userId, amount],
     );
-    return PgVipRepository.expect(res.rows, userId, "setRakebackAccrued");
+    return PgVipRepository.expect(res.rows, userId, "subtractRakebackAccrued");
   }
 
   async addLoyaltyCoins(userId: string, amount: string): Promise<ProgressRow> {
@@ -136,16 +159,11 @@ export class PgVipRepository implements VipRepository {
   /**
    * How many claims this user has already made.
    *
-   * The claim's wallet idempotency key has to differ for each *genuinely new* claim
-   * while still being identical for a *retry of the same one*. Deriving it from the
-   * accrued balance did the second but not the first: a player who claimed 5.00,
-   * accrued another 5.00 and claimed again presented a key the wallet had already
-   * seen, so the wallet replayed and moved no money. The route then cleared the
-   * accrual and answered 200 -- the player was told they had been paid for money that
-   * never arrived.
-   *
-   * A per-claim sequence gives both properties: a retry before the first claim row
-   * exists still computes the same number, while the next real claim does not.
+   * Retained for diagnostics and historical key compatibility; the claim route
+   * no longer derives a fresh key from this count (that was the V1 double-pay
+   * defect — a retry after an ambiguous credit rotated the key and the wallet
+   * credited again). Keys are now minted once per pending claim and reused on
+   * settle.
    */
   async countClaims(userId: string): Promise<number> {
     const { rows } = await this.pool.query<{ n: string }>(
@@ -161,17 +179,44 @@ export class PgVipRepository implements VipRepository {
     loyaltyCoins: string;
     walletIdempotencyKey: string;
   }): Promise<RakebackClaim | null> {
-    // UNIQUE(wallet_idempotency_key) makes a retried claim a no-op
+    // Bare ON CONFLICT DO NOTHING (no conflict target) covers BOTH unique
+    // violations: (a) UNIQUE(wallet_idempotency_key) — a retry of a claim whose
+    // row already exists — and (b) the partial unique index
+    // rakeback_claims_one_pending_idx ON (user_id) WHERE status='pending' — a
+    // staggered concurrent request that minted a *different* key but must not
+    // create a second pending claim for the same accrual (V2). Returning no row
+    // means "someone else owns this; do not credit".
     const res = await this.pool.query<RakebackClaim>(
-      `INSERT INTO rakeback_claims (user_id, amount, loyalty_coins, wallet_idempotency_key)
-       VALUES ($1, $2, $3, $4)
-       ON CONFLICT (wallet_idempotency_key) DO NOTHING
+      `INSERT INTO rakeback_claims (user_id, amount, loyalty_coins, wallet_idempotency_key, status)
+       VALUES ($1, $2, $3, $4, 'pending')
+       ON CONFLICT DO NOTHING
        RETURNING id, user_id AS "userId", amount::text AS amount,
                  loyalty_coins::text AS "loyaltyCoins",
-                 wallet_idempotency_key AS "walletIdempotencyKey", created_at AS "createdAt"`,
+                 wallet_idempotency_key AS "walletIdempotencyKey", status, created_at AS "createdAt"`,
       [input.userId, input.amount, input.loyaltyCoins, input.walletIdempotencyKey],
     );
     return res.rows[0] ?? null;
+  }
+
+  async findPendingClaim(userId: string): Promise<RakebackClaim | null> {
+    const res = await this.pool.query<RakebackClaim>(
+      `SELECT id, user_id AS "userId", amount::text AS amount,
+              loyalty_coins::text AS "loyaltyCoins",
+              wallet_idempotency_key AS "walletIdempotencyKey", status, created_at AS "createdAt"
+         FROM rakeback_claims
+        WHERE user_id = $1 AND status = 'pending'
+        ORDER BY created_at ASC
+        LIMIT 1`,
+      [userId],
+    );
+    return res.rows[0] ?? null;
+  }
+
+  async markClaimCredited(id: string): Promise<void> {
+    await this.pool.query(
+      `UPDATE rakeback_claims SET status = 'credited' WHERE id = $1 AND status = 'pending'`,
+      [id],
+    );
   }
 
   async applyTierChange(input: {

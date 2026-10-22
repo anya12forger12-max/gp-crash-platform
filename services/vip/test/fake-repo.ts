@@ -52,8 +52,11 @@ export class FakeVipRepository implements VipRepository {
   async addRakeback(userId: string, amount: string) {
     return this.bump(userId, "rakebackAccrued", amount, true);
   }
-  async setRakebackAccrued(userId: string, amount: string) {
-    return this.bump(userId, "rakebackAccrued", amount, false);
+  async subtractRakebackAccrued(userId: string, amount: string) {
+    const row = this.progress.get(userId)!;
+    const next = Math.max(0, Number(row.rakebackAccrued) - Number(amount));
+    row.rakebackAccrued = next.toFixed(8);
+    return { ...row };
   }
   async addLoyaltyCoins(userId: string, amount: string) {
     return this.bump(userId, "loyaltyCoins", amount, true);
@@ -72,16 +75,29 @@ export class FakeVipRepository implements VipRepository {
   }): Promise<RakebackClaim | null> {
     // UNIQUE(wallet_idempotency_key)
     if (this.claims.some((c) => c.walletIdempotencyKey === input.walletIdempotencyKey)) return null;
+    // Partial unique index ON (user_id) WHERE status='pending'
+    if (this.claims.some((c) => c.userId === input.userId && c.status === "pending")) return null;
     const claim: RakebackClaim = {
       id: randomUUID(),
       userId: input.userId,
       amount: input.amount,
       loyaltyCoins: input.loyaltyCoins,
       walletIdempotencyKey: input.walletIdempotencyKey,
+      status: "pending",
       createdAt: new Date().toISOString(),
     };
     this.claims.push(claim);
     return { ...claim };
+  }
+
+  async findPendingClaim(userId: string): Promise<RakebackClaim | null> {
+    const claim = this.claims.find((c) => c.userId === userId && c.status === "pending");
+    return claim ? { ...claim } : null;
+  }
+
+  async markClaimCredited(id: string): Promise<void> {
+    const claim = this.claims.find((c) => c.id === id);
+    if (claim && claim.status === "pending") claim.status = "credited";
   }
 
   async applyTierChange(input: {

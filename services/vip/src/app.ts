@@ -139,11 +139,46 @@ export async function buildVipService(deps: VipAppDeps): Promise<FastifyInstance
   });
 
   // ---- POST /v1/vip/rakeback/claim ----
+  //
+  // Settle-pending-first claim flow. The previous design derived the wallet
+  // idempotency key from `countClaims(userId)`, which rotated on every retry
+  // after an ambiguous credit — the wallet saw a "new" key and credited again
+  // (V1). A staggered concurrent request minted a different key from a count
+  // read *after* the twin's insert, so the UNIQUE key guard alone also missed
+  // (V2). Both are closed here: exactly one pending claim may exist per user
+  // (partial unique index), and a retry with an open claim settles the *stored*
+  // key/amount rather than minting a new one.
   app.post("/v1/vip/rakeback/claim", { preHandler: requireUser }, async (req, reply) => {
     const userId = userOf(req);
     if (!deps.wallet) {
       return deny(reply, 503, ERROR_CODES.SERVICE_UNAVAILABLE, "wallet service not configured");
     }
+
+    // --- Path A: an open claim exists. Retry it with the *stored* key/amount. ---
+    const pending = await repo.findPendingClaim(userId);
+    if (pending) {
+      const credited = await deps.wallet.credit({
+        userId,
+        amount: pending.amount,
+        type: "rakeback",
+        referenceType: "vip",
+        referenceId: userId,
+        idempotencyKey: pending.walletIdempotencyKey,
+      });
+      if (!credited) {
+        // Ambiguous or real rejection. Leave the row pending so a later retry
+        // re-uses the same key (wallet replays if the first credit committed).
+        return deny(reply, 502, ERROR_CODES.SERVICE_UNAVAILABLE, "wallet rejected the credit");
+      }
+      await repo.markClaimCredited(pending.id);
+      await repo.subtractRakebackAccrued(userId, pending.amount);
+      await repo.addLoyaltyCoins(userId, pending.loyaltyCoins);
+      return reply.code(200).send(
+        success({ claimed: pending.amount, loyaltyCoins: pending.loyaltyCoins }, reqId(req)),
+      );
+    }
+
+    // --- Path B: no open claim. Read current accrual; 422 if there is nothing. ---
     const progress = await ensure(userId);
     const accrued = new Decimal(progress.rakebackAccrued || "0");
     if (accrued.lte(0)) {
@@ -154,23 +189,9 @@ export async function buildVipService(deps: VipAppDeps): Promise<FastifyInstance
     const coins = loyaltyFor(accrued.toFixed(8), tier.loyaltyCoinRate);
     const amount = accrued.toFixed(8);
 
-    /**
-     * The claim row is created **first** and is the authority on whether this
-     * accrual has been claimed.
-     *
-     * The previous order was credit-then-claim with the wallet key derived from the
-     * accrued balance. Three things went wrong at once: a second claim at the same
-     * accrued level reused the key, so the wallet replayed and paid nothing; the route
-     * cleared the accrual regardless; and it answered 200. The player saw a successful
-     * payout, lost the accrual, and received nothing -- and because the wallet had
-     * "already" paid that key, no retry could ever recover it.
-     *
-     * Now: a per-claim sequence makes each real claim's key unique while keeping a
-     * retry identical, the claim row is written first so a losing twin is detected
-     * before any money moves, and the accrual is cleared only once the credit has
-     * actually succeeded -- so a wallet outage leaves the claim claimable rather than
-     * accrual-shaped dust.
-     */
+    // Mint the key ONCE per genuine claim. countClaims is still the sequence
+    // source so each real claim gets a fresh key while an ambiguous retry of a
+    // *settled* claim hits the UNIQUE key guard and 409s.
     const claimKey = `rakeback:${userId}:${await repo.countClaims(userId)}`;
     const claim = await repo.createClaim({
       userId,
@@ -179,9 +200,8 @@ export async function buildVipService(deps: VipAppDeps): Promise<FastifyInstance
       walletIdempotencyKey: claimKey,
     });
     if (!claim) {
-      // a concurrent twin claimed this exact accrual first. It is paying, and it is
-      // clearing the accrual -- so this request must move no money and must not claim
-      // success.
+      // Either a twin claimed first (same key or the pending-index fired) or a
+      // settled row already owns this key. Either way: move no money, 409.
       return deny(reply, 409, ERROR_CODES.IDEMPOTENCY_CONFLICT, "this rakeback has already been claimed");
     }
 
@@ -194,10 +214,12 @@ export async function buildVipService(deps: VipAppDeps): Promise<FastifyInstance
       idempotencyKey: claimKey,
     });
     if (!credited) {
+      // Leave the claim pending. A retry hits Path A and re-uses claimKey.
       return deny(reply, 502, ERROR_CODES.SERVICE_UNAVAILABLE, "wallet rejected the credit");
     }
 
-    await repo.setRakebackAccrued(userId, "0");
+    await repo.markClaimCredited(claim.id);
+    await repo.subtractRakebackAccrued(userId, amount);
     await repo.addLoyaltyCoins(userId, coins);
     return reply.code(200).send(success({ claimed: amount, loyaltyCoins: coins }, reqId(req)));
   });

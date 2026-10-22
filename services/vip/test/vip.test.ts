@@ -175,6 +175,164 @@ describe("vip service HTTP", () => {
     await app.close();
   });
 
+  /**
+   * The V1 double-pay defect, made reproducible.
+   *
+   * A wallet that *commits* the credit and then fails the HTTP response is the
+   * ambiguous case: the money moved, the caller saw a failure. Before this fix
+   * the route derived a *new* key on retry (countClaims rotated), the wallet
+   * credited again, and the ledger had two entries for one accrual.
+   *
+   * Now the first request leaves the claim pending; the retry settles the
+   * *stored* key. The wallet mock replays same-key credits like the real
+   * `move()` does, so the ledger grows only on the first commit.
+   */
+  it("does not double-pay when the first credit is ambiguous (V1)", async () => {
+    const ledger = new Map<string, string>();
+    let ambiguous = true;
+    const app = await buildVipService({
+      env,
+      repo,
+      wallet: {
+        credit: async (input) => {
+          credits.push({ userId: input.userId, amount: input.amount, idempotencyKey: input.idempotencyKey });
+          // commit to the ledger, keyed by idempotency (same replay rule as wallet.move)
+          if (!ledger.has(input.idempotencyKey)) ledger.set(input.idempotencyKey, input.amount);
+          // first call: response lost after the commit
+          if (ambiguous) { ambiguous = false; return false; }
+          return true;
+        },
+      },
+    });
+
+    await repo.ensureProgress("user-1", 1);
+    await repo.addRakeback("user-1", "5");
+
+    // first claim: wallet commits then returns false → 502, claim stays pending
+    const first = await app.inject({ method: "POST", url: "/v1/vip/rakeback/claim", headers: user });
+    expect(first.statusCode).toBe(502);
+    expect(repo.claims).toHaveLength(1);
+    expect(repo.claims[0]!.status).toBe("pending");
+    expect(ledger).toHaveLength(1);
+
+    // retry: settles the *same* stored key → wallet replays, ledger stays 1
+    const retry = await app.inject({ method: "POST", url: "/v1/vip/rakeback/claim", headers: user });
+    expect(retry.statusCode).toBe(200);
+    expect(retry.json().data.claimed).toBe("5.00000000");
+
+    // two credit *calls*, same key, one ledger entry — the property that matters
+    expect(credits).toHaveLength(2);
+    expect(credits[0]!.idempotencyKey).toBe(credits[1]!.idempotencyKey);
+    expect(ledger).toHaveLength(1);
+    expect(repo.claims).toHaveLength(1);
+    expect(repo.claims[0]!.status).toBe("credited");
+
+    // accrual cleared exactly once, coins awarded once
+    const progress = await repo.getProgress("user-1");
+    expect(progress!.rakebackAccrued).toBe("0.00000000");
+    expect(progress!.loyaltyCoins).toBe("0.50000000");
+    await app.close();
+  });
+
+  /**
+   * The V2 staggered race, as a sequential invariant.
+   *
+   * A concurrent request that reads the count *after* the twin's insert mints a
+   * different key; the UNIQUE(key) guard alone cannot stop it. The partial
+   * unique index on (user_id) WHERE status='pending' is the only thing that
+   * does. This pins the invariant: a second createClaim for the same user while
+   * the first is still pending returns null regardless of key.
+   */
+  it("refuses a second pending claim for the same user even with a different key (V2)", async () => {
+    const first = await repo.createClaim({
+      userId: "user-1", amount: "5.00000000", loyaltyCoins: "0.50000000",
+      walletIdempotencyKey: "rakeback:user-1:0",
+    });
+    expect(first).not.toBeNull();
+
+    // a staggered twin: different key, same user — must be rejected
+    const twin = await repo.createClaim({
+      userId: "user-1", amount: "5.00000000", loyaltyCoins: "0.50000000",
+      walletIdempotencyKey: "rakeback:user-1:1",
+    });
+    expect(twin).toBeNull();
+    expect(repo.claims).toHaveLength(1);
+  });
+
+  /**
+   * Settle-with-remainder: concurrent activity can raise the accrual *above*
+   * the pending claim's amount between the initial read and the settle. The
+   * old `setRakebackAccrued(userId, "0")` wiped the extra coins; the new
+   * `subtractRakebackAccrued` leaves the residual claimable.
+   */
+  it("leaves concurrent extra accrual claimable after settling a pending claim", async () => {
+    const app = await build();
+    await repo.ensureProgress("user-1", 1);
+    await repo.addRakeback("user-1", "5");
+
+    // wallet goes down mid-claim: pending = 5, accrual = 5
+    let walletUp = false;
+    const appDown = await buildVipService({
+      env, repo,
+      wallet: { credit: async () => { walletUp = false; return false; } },
+    });
+    const down = await appDown.inject({ method: "POST", url: "/v1/vip/rakeback/claim", headers: user });
+    expect(down.statusCode).toBe(502);
+    await appDown.close();
+
+    // more rakeback accrues while the claim is still pending → accrual = 7
+    await repo.addRakeback("user-1", "2");
+
+    // wallet comes back: retry settles the *stored* 5, leaving 2
+    const up = await buildVipService({
+      env, repo,
+      wallet: { credit: async () => { walletUp = true; return true; } },
+    });
+    const retry = await up.inject({ method: "POST", url: "/v1/vip/rakeback/claim", headers: user });
+    expect(retry.statusCode).toBe(200);
+    expect(retry.json().data.claimed).toBe("5.00000000");
+    await up.close();
+
+    const progress = await repo.getProgress("user-1");
+    expect(progress!.rakebackAccrued).toBe("2.00000000");
+    expect(repo.claims).toHaveLength(1);
+    expect(repo.claims[0]!.status).toBe("credited");
+    expect(walletUp).toBe(true);
+    await app.close();
+  });
+
+  /**
+   * A real wallet rejection (not ambiguous) still leaves the claim pending so
+   * a later retry can settle the same key — the player is never told the payout
+   * failed *and* forced into a fresh key that might credit twice.
+   */
+  it("keeps the claim pending when the wallet rejects the credit", async () => {
+    let call = 0;
+    const app = await buildVipService({
+      env, repo,
+      wallet: {
+        credit: async (input) => {
+          credits.push({ userId: input.userId, amount: input.amount, idempotencyKey: input.idempotencyKey });
+          call += 1;
+          return call >= 2; // first call rejected, second accepted
+        },
+      },
+    });
+    await repo.ensureProgress("user-1", 1);
+    await repo.addRakeback("user-1", "5");
+
+    const first = await app.inject({ method: "POST", url: "/v1/vip/rakeback/claim", headers: user });
+    expect(first.statusCode).toBe(502);
+    expect(repo.claims[0]!.status).toBe("pending");
+
+    const retry = await app.inject({ method: "POST", url: "/v1/vip/rakeback/claim", headers: user });
+    expect(retry.statusCode).toBe(200);
+    // same key both times
+    expect(credits).toHaveLength(2);
+    expect(credits[0]!.idempotencyKey).toBe(credits[1]!.idempotencyKey);
+    await app.close();
+  });
+
   it("401s player routes without a user context and internal routes without a token", async () => {
     const app = await build();
     expect((await app.inject({ method: "GET", url: "/v1/vip/status" })).statusCode).toBe(401);
