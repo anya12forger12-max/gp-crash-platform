@@ -8,7 +8,7 @@ import { buildWalletService, type WalletService } from "../../services/wallet/sr
 import { PgWalletRepository } from "../../services/wallet/src/repo.js";
 import { DoubleEntryLedger } from "../../services/wallet/src/ledger.js";
 import { walletEnvSchema } from "../../services/wallet/src/env.js";
-import { HttpWalletClient } from "../../services/game/src/wallet.js";
+import { HttpWalletClient, type WalletClient, type WalletMoveResult } from "../../services/game/src/wallet.js";
 import { buildGameService } from "../../services/game/src/app.js";
 import { CrashRoundEngine } from "../../services/game/src/engine.js";
 import { PgGameRepository } from "../../services/game/src/repo.js";
@@ -94,6 +94,37 @@ async function spin(amount: string, key = `k-${randomUUID()}`): Promise<{
   return { status: res.status, body: (await res.json().catch(() => ({}))) as never };
 }
 
+/**
+ * A real wallet client that can be told to fail credits. Debit always passes
+ * through to the real wallet so the stake is genuinely held; only the payout
+ * leg is cut. That is how the "credit failed after retries" branch of the
+ * instant-bet route is exercised against real Postgres without mocking the
+ * settlement itself.
+ */
+class ControllableWallet implements WalletClient {
+  creditShouldFail = false;
+
+  constructor(private readonly inner: HttpWalletClient) {}
+
+  debit(input: { userId: string; amount: string; type: string; idempotencyKey: string }): Promise<WalletMoveResult> {
+    return this.inner.debit(input as never);
+  }
+
+  async credit(input: {
+    userId: string;
+    amount: string;
+    type: string;
+    idempotencyKey: string;
+  }): Promise<WalletMoveResult> {
+    if (this.creditShouldFail) {
+      return { ok: false, balance: null, code: "WALLET_UNAVAILABLE", message: "simulated credit failure" };
+    }
+    return this.inner.credit(input as never);
+  }
+}
+
+let controllableWallet: ControllableWallet;
+
 beforeAll(async () => {
   pool = new Pool({ connectionString: DATABASE_URL, max: 6 });
   gamePool = new Pool({ connectionString: GAME_DATABASE_URL, max: 4 });
@@ -124,6 +155,8 @@ beforeAll(async () => {
   // slot reachable by a route at all
   const registry = new GameRegistry().register(createCrashAdapter()).register(createSlotEngine());
 
+  controllableWallet = new ControllableWallet(new HttpWalletClient(walletUrl, SERVICE_TOKEN));
+
   const game = await buildGameService({
     env: {
       NODE_ENV: "test", PORT: 0, DATABASE_URL: GAME_DATABASE_URL, REDIS_URL, SERVICE_TOKEN,
@@ -132,7 +165,7 @@ beforeAll(async () => {
     repo: gameRepo as never,
     redis: redis as never,
     engine: engine as never,
-    wallet: new HttpWalletClient(walletUrl, SERVICE_TOKEN) as never,
+    wallet: controllableWallet as never,
     registry: registry as never,
   });
   const gAddr = await game.listen({ port: 0, host: "127.0.0.1" });
@@ -169,6 +202,7 @@ async function seedRound(): Promise<void> {
 }
 
 beforeEach(async () => {
+  controllableWallet.creditShouldFail = false;
   await pool.query("TRUNCATE wallets, wallet_transactions RESTART IDENTITY CASCADE");
   await pool.query("TRUNCATE journal_lines, journal_entries, ledger_accounts RESTART IDENTITY CASCADE");
   await gamePool.query("TRUNCATE bets RESTART IDENTITY CASCADE");
@@ -245,5 +279,57 @@ describe("an instant (slot) bet, against real money in Postgres", () => {
     });
     expect(res.status).toBe(422);
     expect(await storedBalance()).toBe("1000.00000000");
+  }, 30_000);
+
+  it("reports a win whose payout never reached the wallet as unpaid, not cashed out", async () => {
+    /**
+     * The stake was taken and the engine decided a win, but the credit leg failed
+     * after retries. The contract is honesty: the bet stays `placed` (never
+     * `cashed_out`), both the bet's payout and the reported payout are zero, and
+     * the stored row matches the response -- so no client or leaderboard can be
+     * told money moved when it did not. Without this guard the pre-fix route
+     * promoted the bet to `cashed_out` and reported a non-zero payout that the
+     * player's balance never received.
+     */
+    controllableWallet.creditShouldFail = true;
+    const before = await storedBalance();
+
+    // the slot loses on any reel showing symbol 0 (~1/8 per reel), so spin until a
+    // win surfaces -- only a win attempts the credit and reaches the failure branch.
+    // every spin debits its stake, so the balance drop is spins x 10, not one stake.
+    let status = 0;
+    let spins = 0;
+    let body: { data?: { bet?: { status?: string; payout?: string }; outcome?: { status?: string; payout?: string }; payoutDelivered?: boolean } } = {};
+    for (let i = 0; i < 20; i++) {
+      const spun = await spin("10.00000000");
+      spins += 1;
+      status = spun.status;
+      body = spun.body as typeof body;
+      if (body.data?.outcome?.status === "won") break;
+    }
+    expect(status, `spin refused: ${JSON.stringify(body)}`).toBe(200);
+    expect(body.data?.outcome?.status, "never reached a winning spin").toBe("won");
+
+    // the behavioural contract first: an unpaid win is still `placed` with zero
+    // payout. if the pre-fix route runs, bet.status is `cashed_out` and the
+    // payout is the multiplier amount, and this is the line that names it.
+    expect(body.data?.bet?.status, "an unpaid win must not be reported as cashed_out").toBe("placed");
+    expect(body.data?.bet?.payout).toBe("0.00000000");
+    expect(body.data?.outcome?.payout).toBe("0.00000000");
+    expect(body.data?.payoutDelivered).toBe(false);
+
+    // the stored row must match the response: still placed, still zero payout
+    const { rows } = await gamePool.query<{ status: string; payout: string }>(
+      "SELECT status, payout::text AS payout FROM bets ORDER BY created_at DESC LIMIT 1",
+    );
+    expect(rows[0]?.status).toBe("placed");
+    expect(rows[0]?.payout).toBe("0.00000000");
+
+    // every spin's stake was taken, and the winning spin's payout was not credited
+    expectMoney(
+      await storedBalance(),
+      new Decimal(before).minus(new Decimal(spins).times("10.00000000")).toFixed(8),
+      `balance after ${spins} spins, the last an unpaid win`,
+    );
   }, 30_000);
 });

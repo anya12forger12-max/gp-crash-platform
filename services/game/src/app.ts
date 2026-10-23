@@ -372,6 +372,7 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
     });
 
     let paidBalance: string | null = null;
+    let payoutDelivered = false;
     if (outcome.status === "won") {
       const paid = await creditWithRetry(wallet, {
         userId: body.userId,
@@ -381,18 +382,19 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
       });
       if (!paid.ok) {
         /**
-         * Still unpaid after the retry window. The outcome is decided and the stake is
-         * held, so the bet is recorded as won -- that part is true -- and the failure is
-         * logged for reconciliation. Recorded here as a known limit rather than papered
-         * over: the leaderboard sums recorded `cashed_out` payouts, so until this is
-         * retried out of band a persistently unavailable wallet leaves a ranked win that
-         * has not been paid. Closing that needs a durable retry queue, not a loop.
+         * Still unpaid after the retry window. The stake was taken and the outcome
+         * is decided, but no money reached the player. The bet is deliberately left
+         * as `placed` -- not promoted to `cashed_out` -- because leaderboard sums
+         * and the API response both read that status, and neither should count a
+         * payout that never moved. The failure is logged for reconciliation;
+         * closing it properly needs a durable retry queue, not another loop here.
          */
         req.log.error({ betId, userId: body.userId, code: paid.code }, "instant payout failed after retries");
       } else {
         paidBalance = paid.balance ?? null;
+        payoutDelivered = true;
+        await repo.setBetCashout(betId, outcome.multiplier, payout);
       }
-      await repo.setBetCashout(betId, outcome.multiplier, payout);
     } else {
       await repo.setBetLost(betId);
     }
@@ -411,10 +413,25 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
     // standings exactly as a crash bet does. Publishing it once is the point:
     // a second event would double a player's bet counters.
 
+    // The API response is constructed from what actually happened, not from what
+    // the engine hoped would happen. A win whose payout never reached the wallet
+    // is reported as still `placed` with a zero payout, matching the DB row, so
+    // neither the client nor a leaderboard reader can be told money moved when
+    // it did not.
     return pub(reply, {
-      bet: { ...bet, status: outcome.status === "won" ? "cashed_out" : "lost", payout, multiplier: outcome.multiplier },
-      outcome: { status: outcome.status, multiplier: outcome.multiplier, payout },
+      bet: {
+        ...bet,
+        status: payoutDelivered ? "cashed_out" : outcome.status === "won" ? "placed" : "lost",
+        payout: payoutDelivered ? payout : "0.00000000",
+        multiplier: outcome.multiplier,
+      },
+      outcome: {
+        status: outcome.status,
+        multiplier: outcome.multiplier,
+        payout: payoutDelivered ? payout : "0.00000000",
+      },
       balance: paidBalance ?? wm.balance,
+      payoutDelivered,
     });
   });
 
