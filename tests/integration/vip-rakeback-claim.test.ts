@@ -34,6 +34,12 @@ const DATABASE_URL = BASE_IT_URL ? `${BASE_IT_URL.split("?")[0]}?options=-csearc
 const VIP_DATABASE_URL = BASE_IT_URL ? `${BASE_IT_URL.split("?")[0]}?options=-csearch_path%3Dvip` : "";
 const REDIS_URL = process.env.IT_REDIS_URL;
 const SERVICE_TOKEN = "integration-service-token-0123456789";
+/**
+ * Mutable so a test can make the wallet reject the credit with a real HTTP 401
+ * (the wallet's `serviceAuthed` check runs before any ledger movement, so a bad
+ * token proves the rejection path moves no money).
+ */
+let walletToken = SERVICE_TOKEN;
 
 if (!DATABASE_URL || !VIP_DATABASE_URL || !REDIS_URL) {
   throw new Error("tests/integration must run via scripts/integration-test.sh");
@@ -100,16 +106,30 @@ beforeAll(async () => {
   const walletUrl = `http://127.0.0.1:${typeof wAddr === "object" && wAddr ? wAddr.port : 0}`;
   (globalThis as Record<string, string>).__walletUrl = walletUrl;
 
-  // the same wallet client production builds for the vip service
+  /**
+   * The wallet client production builds for the vip service — byte-for-byte the
+   * contract at `services/vip/src/index.ts`: `Promise<boolean>`, `res.ok`, and
+   * `catch → false`.
+   *
+   * The previous version of this returned `{ok: true, balance}` / `{ok: false,
+   * message}` objects instead. `if (!credited)` in the claim route tests *truthiness*,
+   * so `{ok: false}` counted as paid: the double was structurally incapable of
+   * reporting a rejected credit, and the failure branch of both claim paths was
+   * unreachable here. The `as never` cast on `wallet:` hid the mismatch from
+   * typecheck. Nothing failed because no test in this file made the wallet say no.
+   */
   const walletClient = {
-    credit: async (input: { userId: string; amount: string; type: string; referenceType: string; referenceId: string; idempotencyKey: string }) => {
-      const res = await fetch(`${walletUrl}/internal/wallet/credit`, {
-        method: "POST",
-        headers: { "content-type": "application/json", "x-service-token": SERVICE_TOKEN },
-        body: JSON.stringify(input),
-      });
-      const body = (await res.json().catch(() => ({}))) as { data?: { balance?: string }; error?: { message?: string } };
-      return res.ok ? { balance: body.data?.balance ?? "0", ok: true } : { ok: false, message: body.error?.message ?? "credit failed" };
+    credit: async (input: { userId: string; amount: string; type: string; referenceType: string; referenceId: string; idempotencyKey: string }): Promise<boolean> => {
+      try {
+        const res = await fetch(`${walletUrl}/internal/wallet/credit`, {
+          method: "POST",
+          headers: { "content-type": "application/json", "x-service-token": walletToken },
+          body: JSON.stringify(input),
+        });
+        return res.ok;
+      } catch {
+        return false;
+      }
     },
   };
 
@@ -138,6 +158,7 @@ afterAll(async () => {
 });
 
 beforeEach(async () => {
+  walletToken = SERVICE_TOKEN;
   await pool.query("TRUNCATE wallets, wallet_transactions RESTART IDENTITY CASCADE");
   await pool.query("TRUNCATE journal_lines, journal_entries, ledger_accounts RESTART IDENTITY CASCADE");
   await vipPool.query("DELETE FROM rakeback_claims");
@@ -204,5 +225,62 @@ describe("the VIP rakeback claim, against real money", () => {
       );
     }
     expect(new Decimal(afterSecond).gt(new Decimal(afterFirst))).toBe(true);
+  }, 30_000);
+
+  it("keeps the claim pending when the wallet rejects the credit, then settles it on retry", async () => {
+    /**
+     * The failure branch the previous double made unreachable.
+     *
+     * `if (!credited)` is the only thing standing between a rejected wallet
+     * credit and a 200 that claims money was paid. With the wallet saying no
+     * here, the route must answer 502, move no money, leave the claim row
+     * pending (so the retry re-uses the stored idempotency key) and leave the
+     * accrual intact (so nothing is wiped without being paid).
+     *
+     * The rejection is real, not stubbed: a wrong `x-service-token` gets a
+     * genuine HTTP 401 from the wallet's `serviceAuthed` check, which runs
+     * before any ledger movement.
+     */
+    await reportActivity("100.00000000", "5.00000000");
+
+    walletToken = "wrong-service-token";
+    const rejected = await claim();
+    walletToken = SERVICE_TOKEN;
+
+    expect(rejected.status, JSON.stringify(rejected.body)).toBe(502);
+    expect((rejected.body as { error?: { message?: string } }).error?.message).toBe(
+      "wallet rejected the credit",
+    );
+
+    // no money moved, the claim is still open, and the accrual was not wiped
+    expectMoney(await storedBalance(), "0.00000000", "balance after a rejected credit");
+    const { rows } = await vipPool.query<{ status: string; amount: string }>(
+      "SELECT status, amount::text AS amount FROM rakeback_claims WHERE user_id = $1",
+      [USER],
+    );
+    expect(rows).toHaveLength(1);
+    expect(rows[0].status).toBe("pending");
+    expectMoney(rows[0].amount, "5.00000000", "pending claim amount");
+    const { rows: progress } = await vipPool.query<{ accrued: string }>(
+      "SELECT rakeback_accrued::text AS accrued FROM vip_progress WHERE user_id = $1",
+      [USER],
+    );
+    expectMoney(progress[0]?.accrued ?? "0", "5.00000000", "accrual after a rejected credit");
+
+    // the retry takes Path A: settle the pending row, exactly one payment
+    const retry = await claim();
+    expect(retry.status, JSON.stringify(retry.body)).toBe(200);
+    expectMoney(await storedBalance(), "5.00000000", "balance after the retry");
+    const { rows: settled } = await vipPool.query<{ status: string }>(
+      "SELECT status FROM rakeback_claims WHERE user_id = $1",
+      [USER],
+    );
+    expect(settled).toHaveLength(1);
+    expect(settled[0].status).toBe("credited");
+    const { rows: after } = await vipPool.query<{ accrued: string }>(
+      "SELECT rakeback_accrued::text AS accrued FROM vip_progress WHERE user_id = $1",
+      [USER],
+    );
+    expectMoney(after[0]?.accrued ?? "0", "0.00000000", "accrual after the settled retry");
   }, 30_000);
 });
