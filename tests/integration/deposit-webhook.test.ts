@@ -56,6 +56,9 @@ const walletPool = new Pool({ connectionString: WALLET_DATABASE_URL, max: 6 });
 const paymentPool = new Pool({ connectionString: PAYMENT_DATABASE_URL, max: 6 });
 
 const SECRET = "local-internal-service-token-0123456789";
+// mutable so a test can point the double at the wrong token and prove a wallet
+// rejection is reported as credited:false rather than swallowed
+let walletToken = SECRET;
 const WEBHOOK_SECRET = "integration-webhook-secret-0123456789";
 const PLAYER = randomUUID();
 
@@ -102,28 +105,34 @@ beforeAll(async () => {
     }),
     repo: new PgPaymentRepository(paymentPool),
     wallet: {
-      // the real wallet, over real HTTP: the point is what actually lands in the ledger
-      credit: async (input: { userId: string; amount: string; referenceId?: string; idempotencyKey: string }) => {
-        const res = await fetch(`${walletUrl}/internal/wallet/credit`, {
-          method: "POST",
-          headers: { "content-type": "application/json", "x-service-token": SECRET },
-          body: JSON.stringify({
-            userId: input.userId,
-            amount: input.amount,
-            type: "deposit",
-            referenceType: "payment",
-            referenceId: input.referenceId,
-            idempotencyKey: input.idempotencyKey,
-          }),
-        });
-        const raw = await res.text();
-        const json = JSON.parse(raw) as { success?: boolean; data?: { balance?: string }; error?: { code?: string; message?: string } };
-        if (!res.ok || json.success !== true) {
-          return { ok: false as const, balance: null, code: `${json.error?.code ?? "WALLET_ERROR"}: ${json.error?.message ?? raw.slice(0, 160)}` };
+      // the real wallet, over real HTTP, behind the production boolean contract: the
+      // point is what actually lands in the ledger, and what the route reports must be
+      // the same shape a deployed payment service would report
+      credit: async (input: { userId: string; amount: string; type: string; referenceType: string; referenceId: string; idempotencyKey: string }) => {
+        try {
+          const res = await fetch(`${walletUrl}/internal/wallet/credit`, {
+            method: "POST",
+            headers: { "content-type": "application/json", "x-service-token": walletToken },
+            body: JSON.stringify({
+              userId: input.userId,
+              amount: input.amount,
+              type: input.type,
+              referenceType: input.referenceType,
+              referenceId: input.referenceId,
+              idempotencyKey: input.idempotencyKey,
+            }),
+          });
+          return res.ok;
+        } catch {
+          return false;
         }
-        return { ok: true as const, balance: json.data?.balance ?? null };
       },
-    } as never,
+      // withdrawals are not exercised here; a throwing stub keeps the dep honest
+      // against the production type without masking a call this suite never makes
+      debit: async () => {
+        throw new Error("withdrawals are not exercised by this suite");
+      },
+    },
   });
   await payment.listen({ port: 0, host: "127.0.0.1" });
   const pAddr = payment.server.address();
@@ -182,6 +191,7 @@ async function depositMovements(): Promise<number> {
 }
 
 beforeEach(async () => {
+  walletToken = SECRET;
   await walletPool.query("TRUNCATE wallets, wallet_transactions RESTART IDENTITY CASCADE");
   // the ledger tables too: a move writes journal and ledger rows, so leaving them behind
   // makes the next test's move fail on the previous one's leftovers
@@ -325,7 +335,7 @@ describe("a crypto deposit over real HTTP into the real wallet", () => {
       address: issued.toLowerCase(),
     }));
     expect(res.status, res.body).toBe(200);
-    expect(JSON.parse(res.body).data.credited?.ok).toBe(true);
+    expect(JSON.parse(res.body).data.credited).toBe(true);
     expect((await ledgerBalance()).toFixed(8)).toBe("40.00000000");
   });
 
@@ -341,7 +351,7 @@ describe("a crypto deposit over real HTTP into the real wallet", () => {
       amount: "40.00000000", confirmations: 3, network: "ERC20",
     }));
     expect(res.status, res.body).toBe(200);
-    expect(JSON.parse(res.body).data.credited?.ok).toBe(true);
+    expect(JSON.parse(res.body).data.credited).toBe(true);
   });
 
   it("does not credit below the confirmation threshold, then credits once", async () => {
@@ -362,5 +372,47 @@ describe("a crypto deposit over real HTTP into the real wallet", () => {
     // the property the whole path leans on, stated directly
     expect(walletCreditKey("pay-1")).toBe(walletCreditKey("pay-1"));
     expect(walletCreditKey("pay-1")).not.toBe(walletCreditKey("pay-2"));
+  });
+
+  it("reports credited:false when the wallet rejects the credit, and the next event retries cleanly", async () => {
+    /**
+     * The crypto path marks the payment confirmed *before* calling the wallet, on purpose:
+     * a crash between the two leaves a confirmed payment with no credit -- visible to
+     * reconciliation -- never a credit with no record. So a wallet rejection here must
+     * answer 200 with credited:false (retrying a 401 cannot fix it), leave the balance
+     * untouched, and leave the payment confirmed.
+     *
+     * The credit is idempotent on the payment id, so a later event for the same payment
+     * banks it exactly once the wallet accepts again -- the rejected attempt never wrote a
+     * ledger row, so the key was never consumed.
+     */
+    const paymentId = await seedPendingPayment("90.00000000");
+    walletToken = "not-the-service-token";
+
+    const rejected = await postWebhook(JSON.stringify({
+      eventId: randomUUID(), paymentId, txHash: `0x${"5".repeat(64)}`,
+      amount: "90.00000000", confirmations: 3, network: "ERC20",
+    }));
+    expect(rejected.status, rejected.body).toBe(200);
+    expect(JSON.parse(rejected.body).data).toMatchObject({ processed: true, credited: false });
+    expect((await ledgerBalance()).toString()).toBe("0");
+    expect(await depositMovements()).toBe(0);
+    // final state first: the payment is confirmed even though the credit failed
+    const { rows } = await paymentPool.query<{ status: string }>(
+      "SELECT status FROM payments WHERE id = $1", [paymentId],
+    );
+    expect(rows[0]?.status).toBe("confirmed");
+
+    // a later event for the same payment banks it: the rejected attempt never wrote a
+    // ledger row, so the idempotency key is free and the credit lands exactly once
+    walletToken = SECRET;
+    const retried = await postWebhook(JSON.stringify({
+      eventId: randomUUID(), paymentId, txHash: `0x${"5".repeat(64)}`,
+      amount: "90.00000000", confirmations: 6, network: "ERC20",
+    }));
+    expect(retried.status, retried.body).toBe(200);
+    expect(JSON.parse(retried.body).data.credited).toBe(true);
+    expect((await ledgerBalance()).toFixed(8)).toBe("90.00000000");
+    expect(await depositMovements()).toBe(1);
   });
 }, 60_000);
