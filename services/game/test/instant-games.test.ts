@@ -64,7 +64,19 @@ async function build(withRegistry = true, walletOverride?: FakeWalletClient): Pr
   const published: Built["published"] = [];
   // an instant game derives its outcome from the active server seed, so one has
   // to exist -- there is no round whose creation would have made one
-  await repo.createServerSeed("ab".repeat(32));
+  const seed = await repo.createServerSeed("ab".repeat(32));
+  // instant bets are recorded against the latest round *of that same game*
+  // (NOT NULL round_id), so the slot game needs a round of its own.
+  await repo.createRound({
+    id: randomUUID(),
+    gameId: 2,
+    roundNumber: "1",
+    serverSeedId: seed.id,
+    seedHash: seed.seedHash,
+    clientSeed: "slot-harness",
+    nonce: "1",
+    crashPoint: "1",
+  });
   const engine = new CrashRoundEngine({
     repo,
     redis,
@@ -132,6 +144,9 @@ describe("instant games through the service", () => {
     const settled = published.filter((p) => p.type === "bet.settled");
     expect(settled).toHaveLength(1);
     expect(settled[0]?.payload.game).toBe("slot");
+    // history drops settlements without roundId, so the spin must reach the ledger
+    expect(typeof settled[0]?.payload.roundId).toBe("string");
+    expect((settled[0]?.payload.roundId as string).length).toBeGreaterThan(0);
   });
 
   it("credits a win for exactly the engine's payout", async () => {

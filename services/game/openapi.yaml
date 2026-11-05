@@ -149,6 +149,75 @@ paths:
                 $ref: "#/components/schemas/ApiSuccess"
         "404":
           description: Round not found
+  /v1/games/instant:
+    get:
+      summary: List registered games with their mode (timed vs instant)
+      description: |
+        Lets a client hide the cash-out control for games that have no
+        cash-out window. `/v1/games` lists DB-enabled games; this lists
+        the engines the registry actually has, which is the set of games
+        that can resolve a bet.
+      operationId: listInstantGames
+      responses:
+        "200":
+          description: Games with mode + auto-cashout support
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiSuccess"
+  /v1/games/instant/{code}/bets:
+    post:
+      summary: Place a bet on an instant game; the bet is resolved immediately
+      description: |
+        Instant games (slot) have no round window, no ticker and no
+        cash-out: the outcome is derived from the fairness commitment
+        (HMAC of serverSeed + clientSeed:nonce) and settled in this
+        request. A timed game reached through this route is refused
+        (422) rather than half-handled. The stake is debited, a win is
+        credited with retry, and exactly one `bet.settled` is published.
+      operationId: placeInstantBet
+      security:
+        - GatewayUserHeader: []
+      parameters:
+        - name: code
+          in: path
+          required: true
+          schema:
+            type: string
+            example: slot
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [userId, amount, idempotencyKey]
+              properties:
+                userId:
+                  type: string
+                  format: uuid
+                amount:
+                  type: string
+                  description: 8dp money string
+                idempotencyKey:
+                  type: string
+                  minLength: 8
+                  maxLength: 128
+      responses:
+        "200":
+          description: Bet resolved (settled) or idempotently replayed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiSuccess"
+        "400":
+          description: VALIDATION_ERROR (missing userId, amount, idempotencyKey)
+        "404":
+          description: Unknown game code
+        "422":
+          description: BET_LIMIT (amount outside min/max) / INSUFFICIENT_FUNDS / VALIDATION_ERROR (timed game on the instant route)
+        "503":
+          description: No game registry configured, or the game is not enabled / no round exists yet
   /internal/bets/place:
     post:
       summary: Place a bet on the current waiting round (only internal services)

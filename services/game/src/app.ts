@@ -297,10 +297,15 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
       return pub(reply, { bet: existing, replay: true, balance: null });
     }
 
+    const gameRow = await repo.getGameByCode(code);
+    if (!gameRow || !gameRow.enabled) {
+      return denom(reply, 503, ERROR_CODES.SERVICE_UNAVAILABLE, `game ${code} is not enabled`);
+    }
+
     // resolved before the wallet is touched: a bet cannot be recorded without a round
     // to record it against, and discovering that after the debit would take the
     // player's money and then refuse to store it
-    const latestRoundId = await repo.getLatestRoundId(game.id);
+    const latestRoundId = await repo.getLatestRoundId(gameRow.id);
     if (!latestRoundId) {
       return denom(reply, 503, ERROR_CODES.SERVICE_UNAVAILABLE, "no round exists yet, cannot record a bet");
     }
@@ -355,15 +360,14 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
       id: betId,
       userId: body.userId,
       // An instant game has no round of its own, so the bet is recorded against the
-      // most recent round purely so the row satisfies its NOT NULL constraint and
-      // history queries keep working; the round is not part of the outcome.
-      //
-      // It must be that round's **id**: the column is a uuid with a foreign key to
-      // `game_rounds(id)`, and passing the round *number* made every slot bet fail
-      // its insert -- after the stake had already been debited, so the player's money
-      // left the wallet and the spin returned a 500.
+      // most recent round *of that same game* purely so the row satisfies its NOT NULL
+      // constraint and history queries keep working; the round is not part of the
+      // outcome. It must be that round's **id** (bets.round_id is a uuid FK to
+      // game_rounds(id)) and it must be the slot game's round, not crash's: passing
+      // game.id here recorded every slot bet against a crash round, so any consumer
+      // joining bets -> game_rounds -> games read the spin as a crash bet.
       roundId: latestRoundId,
-      gameId: game.id,
+      gameId: gameRow.id,
       amount,
       autoCashout: null,
       clientSeed,
@@ -402,6 +406,10 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
     await publish("bet.settled", {
       betId,
       userId: body.userId,
+      // the round this bet was recorded against. History drops a settlement
+      // whose roundId is absent (`if (!p.roundId ...) return`), so without
+      // this the spin never reached the ledger even though it was paid.
+      roundId: latestRoundId,
       game: code,
       amount,
       payout,

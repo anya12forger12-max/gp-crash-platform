@@ -17,7 +17,10 @@ const nextId = (): string => `00000000-0000-4000-8000-${String(++seq).padStart(1
 const now = (): string => new Date().toISOString();
 
 export class FakeGameRepository implements GameRepository {
-  games: GameRow[] = [{ id: 1, code: "crash", name: "Crash", enabled: true }];
+  games: GameRow[] = [
+    { id: 1, code: "crash", name: "Crash", enabled: true },
+    { id: 2, code: "slot", name: "Reel Slots", enabled: true },
+  ];
   serverSeeds: ServerSeedRow[] = [];
   userSeeds: UserSeedRow[] = [];
   rounds: RoundRow[] = [];
@@ -139,12 +142,15 @@ export class FakeGameRepository implements GameRepository {
   }
 
   /**
-   * The round's **id**. Added alongside the interface change for the slot route, and
-   * it returns a real uuid rather than a number precisely because bets.round_id is a
-   * uuid -- the bug this fake would otherwise have hidden a third time.
+   * The most recent round of the given game, by round number -- ignoring
+   * other games. A fake that returns a constant regardless of gameId would
+   * mask a caller that looks up the wrong game's round, which is exactly
+   * the cross-game attribution bug the slot route had.
    */
-  async getLatestRoundId(_gameId: number): Promise<string | null> {
-    return "00000000-0000-4000-8000-000000000000";
+  async getLatestRoundId(gameId: number): Promise<string | null> {
+    const mine = this.rounds.filter((r) => r.gameId === gameId);
+    if (!mine.length) return null;
+    return mine.sort((a, b) => Number(b.roundNumber) - Number(a.roundNumber))[0]!.id;
   }
 
   async getLatestRoundNumber(gameId: number): Promise<string> {

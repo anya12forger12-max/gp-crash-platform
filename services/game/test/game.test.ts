@@ -81,11 +81,15 @@ describe("game-service routes", () => {
     await app.close();
   });
 
-  it("GET /v1/games lists crash", async () => {
+  it("GET /v1/games lists crash and slot", async () => {
     const { app } = await buildApp();
     const res = await app.inject({ method: "GET", url: "/v1/games" });
     expect(res.statusCode).toBe(200);
-    expect(res.json().data.items).toEqual([{ id: 1, code: "crash", name: "Crash", enabled: true }]);
+    // mirrors production seeds: 001_game ('crash') + 003_register_slot ('slot')
+    expect(res.json().data.items).toEqual([
+      { id: 1, code: "crash", name: "Crash", enabled: true },
+      { id: 2, code: "slot", name: "Reel Slots", enabled: true },
+    ]);
     await app.close();
   });
 
