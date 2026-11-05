@@ -1,0 +1,101 @@
+# TODO (human-gated): what only a human can provide
+
+Per `00_MASTER_INSTRUCTIONS.md`: "If you need something only a human can
+provide (provider keys, keystore, domain), add a placeholder to
+`.env.example`, list it in `docs/TODO_HUMAN.md`, and continue."
+
+This file collects **every** item that blocks the sports-betting
+addendum (`docs/specs/11_SPORTS_BETTING_ADDENDUM.md`) from being built,
+plus the standing licence items from `README.md#licensing-and-compliance`
+that block *operating* the existing crash platform for real money.
+Engineers cannot close these; the placeholders are so the work stops
+being blocked on missing values once the decisions are made.
+
+## A. Decisions (owner: product/legal — unblocks all engineering)
+
+- [ ] **D1 — Crash-only vs new sports book.** Record in
+  `docs/DECISIONS.md`. If crash-only: close this addendum as declined.
+- [ ] **D2 — Real-money vs free-play/social.** If free-play: no gaming
+  licence, no money rails, no payout — a different backend configuration,
+  not a flag (README Store distribution §). If real-money: items B1–B6
+  are the critical path.
+- [ ] **D3 — V1 scope**: named sports/leagues, bet types (single /
+  accumulator / system / teaser / future), and the odds provider.
+  Decides the data model in the addendum §2; no migrations are written
+  before this is recorded.
+
+## B. Licence and compliance (owner: legal — blocks real-money operation)
+
+- [ ] **B1 — Gaming licence** in every jurisdiction where a player is
+  served, including a sports-betting sub-licence where required.
+- [ ] **B2 — Player-funds segregation** and a documented safeguarding
+  policy. Funds must not be the operator's working capital.
+- [ ] **B3 — KYC/AML provider**: customer identification, sanctions/PEP
+  screening, transaction monitoring, suspicious-activity reporting.
+  The detection harness (`tools/detection`) supplies signals; it is not
+  a reporting system and does not know the regulator.
+- [ ] **B4 — Age-verification provider.** `responsible-gaming` records
+  attestations; the external check itself is not implemented.
+- [ ] **B5 — Independent RNG/odds certification** for the relevant game
+  engine, plus a published fairness methodology.
+- [ ] **B6 — Tax, accounting and audit treatment** of the rake / payout
+  liability.
+
+## C. Data rights (owner: commercial — blocks the sports book specifically)
+
+- [ ] **C1 — Odds/results data licence**: fixture, odds and result
+  redistribution rights; latency tier; low-margin and stale-odds
+  handling; termination rights. This is a data-rights problem before it
+  is a code problem (ROADMAP §1).
+- [ ] **C2 — Provider credentials** (see env placeholders below): API
+  key, webhook signing secret, sandbox vs production endpoint, result
+  source of truth.
+
+## D. Published rules of engagement (owner: product/legal — blocks settlement code)
+
+- [ ] **D1 — Odds and rounding at acceptance**; re-price vs reject when
+  the price moves between slip display and acceptance.
+- [ ] **D2 — Stale-odds threshold** (feed silence, in seconds) after which
+  markets auto-suspend.
+- [ ] **D3 — Postponement / abandonment deadlines**: when a parked bet is
+  voided and refunded; how voided legs recompute accumulator odds.
+- [ ] **D4 — Cash-out**: in scope or explicitly out of v1.
+- [ ] **D5 — Max stake and max payout** per selection and per user;
+  geofencing rules by jurisdiction.
+
+## E. Distribution and operations (owner: release/ops)
+
+- [ ] **E1 — Store distribution decision.** Real-money gambling is
+  prohibited by Apple's App Store Review Guidelines outright (except
+  regional programs) and restricted by Google Play to narrow licensed,
+  country-limited programs (README Store distribution §). Default path
+  if real-money: direct APK via `apps/landing`, not the stores.
+- [ ] **E2 — Domain(s)**: `api.<domain>`, `ws.<domain>`, `app.<domain>`,
+  `cdn.<domain>`, `admin.<domain>` (per `09_DEPLOYMENT.md` §2), DNS,
+  TLS (Let's Encrypt / CDN).
+- [ ] **E3 — Release keystore** for `apps/mobile` (outside the repo,
+  0600, per DECISIONS.md Android section) and the CI secret that signs
+  it (`apk-release.yml`).
+- [ ] **E4 — Push credentials** if native push is wanted: FCM/APNs
+  project, store consent copy. In-app real-time does not need this.
+- [ ] **E5 — Payment-processor account** if fiat rails beyond the crypto
+  rail are wanted: processor account, PCI-DSS posture (tokenisation at
+  the processor; card data never touches this platform), 3DS/SCA,
+  chargeback handling (ROADMAP §3).
+
+## F. Env placeholders (to add when a service is built)
+
+No code exists for these yet, so no placeholders are written into any
+`.env.example`. When `services/sports` is created, add to its
+`.env.example` (gitignored `.env` holds the real values):
+
+```
+SPORTS_PROVIDER_ID=
+SPORTS_PROVIDER_API_KEY=
+SPORTS_PROVIDER_WEBHOOK_SECRET=
+SPORTS_PROVIDER_BASE_URL=
+SPORTS_PROVIDER_SANDBOX=true
+SPORTS_FEED_STALE_THRESHOLD_MS=   # from D2 above
+SPORTS_MAX_STAKE=                 # from D5 above
+SPORTS_MAX_PAYOUT=
+```
