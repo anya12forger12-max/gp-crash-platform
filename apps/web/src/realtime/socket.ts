@@ -32,6 +32,8 @@ export interface ServerToClient {
   "wallet:update": (p: { balance: string }) => void;
   "feed:all_bets": (e: FeedEntry) => void;
   "feed:live_wins": (e: FeedEntry) => void;
+  "chat:message": (p: { username: string; text: string; at: number; vipTier?: string }) => void;
+  "chat:snapshot": (p: { messages: Array<{ username: string; text: string; at: number; vipTier?: string }> }) => void;
   "server:ping": (p: { at: number }) => void;
 }
 
@@ -42,6 +44,7 @@ export interface ClientToServer {
   ) => void;
   "bet:cashout": (p: { betId: string }, ack: (r: { ok: boolean }) => void) => void;
   "bet:cancel": (p: { betId: string }, ack: (r: { ok: boolean }) => void) => void;
+  "chat:send": (p: { message: string }) => void;
   "app:ping": (p: Record<string, never>, ack: (r: { ok: boolean }) => void) => void;
 }
 
@@ -176,6 +179,26 @@ export function connectRealtime(opts: RealtimeOptions): RealtimeConnection {
 
   socket.on("feed:live_wins", (entry) => {
     dispatch({ type: "feed/win", payload: entry });
+  });
+
+  socket.on("chat:message", (p) => {
+    dispatch({
+      type: "chat/message",
+      payload: { id: `${p.at}-${p.username}`, username: p.username, text: p.text, at: p.at, vipTier: p.vipTier },
+    });
+  });
+
+  socket.on("chat:snapshot", (p) => {
+    dispatch({
+      type: "chat/replaced",
+      payload: (p.messages ?? []).map((m) => ({
+        id: `${m.at}-${m.username}`,
+        username: m.username,
+        text: m.text,
+        at: m.at,
+        vipTier: m.vipTier,
+      })),
+    });
   });
 
   socket.on("disconnect", () => {

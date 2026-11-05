@@ -1,5 +1,6 @@
 import { configureStore, createSlice, type PayloadAction } from "@reduxjs/toolkit";
 import { feedReducer } from "../realtime/feed-slice.js";
+import { chatReducer } from "../realtime/chat-slice.js";
 
 /**
  * Session + wallet + connection state (06_FRONTEND.md Part 2). Tokens live in
@@ -166,7 +167,7 @@ export const sessionReducer = slice.reducer;
 
 /** Single store. Kept here (not in a component) so tests can import state freely. */
 export const store = configureStore({
-  reducer: { session: sessionReducer, feed: feedReducer },
+  reducer: { session: sessionReducer, feed: feedReducer, chat: chatReducer },
 });
 
 export type RootState = ReturnType<typeof store.getState>;

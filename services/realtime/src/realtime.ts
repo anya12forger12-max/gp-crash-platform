@@ -39,6 +39,8 @@ export const SERVER_EVENTS = {
   feedAllBets: "feed:all_bets",
   feedLiveWins: "feed:live_wins",
   hello: "connection:ready",
+  chatMessage: "chat:message",
+  chatSnapshot: "chat:snapshot",
 } as const;
 
 export const CLIENT_EVENTS = {
@@ -46,6 +48,7 @@ export const CLIENT_EVENTS = {
   betCashout: "bet:cashout",
   betCancel: "bet:cancel",
   pingCheck: "app:ping",
+  chatSend: "chat:send",
 } as const;
 
 export const GAME_ROOM = "game:crash";
@@ -167,6 +170,8 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
   const now = opts.now ?? (() => Date.now());
   const log = opts.logger ?? console;
   const feed = new BoundedFeed(env.FEED_MAX);
+  const chatHistory: Array<{ username: string; text: string; at: number }> = [];
+  const CHAT_MAX = 100;
 
   const io = opts.createServer
     ? opts.createServer(opts.httpServer)
@@ -244,6 +249,7 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
       heartbeatMs: env.HEARTBEAT_MS,
       feed: feed.all(),
     });
+    socket.emit(SERVER_EVENTS.chatSnapshot, { messages: [...chatHistory] });
 
     // ---- liveness: spec says ping every 25s and disconnect stale sockets ----
     const lastSeen = { at: now() };
@@ -314,6 +320,17 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
     socket.on(CLIENT_EVENTS.betCancel, (raw: unknown, ack?: Ack) => {
       if (!withinBudget(ack)) return;
       void betTransition(identity, raw, ack, "cancel");
+    });
+
+    socket.on(CLIENT_EVENTS.chatSend, (raw: unknown) => {
+      if (!withinBudget()) return;
+      const p = (raw ?? {}) as { message?: unknown };
+      const text = typeof p.message === "string" ? p.message.trim().slice(0, 200) : "";
+      if (!text) return;
+      const entry = { username: anonFor(identity.userId), text, at: now() };
+      chatHistory.push(entry);
+      if (chatHistory.length > CHAT_MAX) chatHistory.splice(0, chatHistory.length - CHAT_MAX);
+      io.to(GAME_ROOM).emit(SERVER_EVENTS.chatMessage, entry);
     });
 
     async function placeBet(id: SocketIdentity, raw: unknown, ack?: Ack): Promise<void> {

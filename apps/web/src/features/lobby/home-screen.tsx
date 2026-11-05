@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useDispatch, useSelector } from "react-redux";
-import { Button, Card, Money, Stat, Badge, SectionTitle, Skeleton, ErrorState } from "@gp/ui";
-import { Rocket, Wallet, Gift, Trophy, Zap } from "lucide-react";
+import { Button, Card, Money, Stat, Badge, SectionTitle, Skeleton, ErrorState, Multiplier, MaskedName, ProgressBar, Chip } from "@gp/ui";
+import { Rocket, Wallet, Gift, Trophy, Zap, History, Radio, CalendarClock } from "lucide-react";
+import { LeaderboardScreen } from "../leaderboard/leaderboard-screen.js";
 import type { RootState, AppDispatch } from "../../app/store.js";
 import { balanceUpdated } from "../../app/store.js";
 import { endpoints } from "../../api/client.js";
@@ -24,18 +25,27 @@ const ART: Record<string, { emoji: string; gradient: string }> = {
 export function HomeScreen() {
   const dispatch = useDispatch<AppDispatch>();
   const { balance, currency, user, online } = useSelector((s: RootState) => s.session);
+  const feedWins = useSelector((s: RootState) => s.feed.wins);
+  const crashStatus = useSelector((s: RootState) => s.session.crash.status);
+  const crashNextIn = useSelector((s: RootState) => s.session.crash.nextRoundIn);
   const navigate = useNavigate();
   const [games, setGames] = useState<Game[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [vipStatus, setVipStatus] = useState<{ tier: { name: string }; percentToNext: number } | null>(null);
 
   useEffect(() => {
     let stop = false;
     const load = async () => {
       try {
-        const [g, b] = await Promise.all([endpoints.games(), endpoints.balance()]);
+        const [g, b, vip] = await Promise.all([
+          endpoints.games(),
+          endpoints.balance(),
+          endpoints.vipStatus().catch(() => null),
+        ]);
         if (stop) return;
         setGames(g);
         dispatch(balanceUpdated(b.balance));
+        if (vip) setVipStatus({ tier: { name: vip.tier.name }, percentToNext: vip.percentToNext });
       } catch (e) {
         if (!stop) setError(e instanceof Error ? e.message : "Could not load the lobby");
       }
@@ -124,20 +134,69 @@ export function HomeScreen() {
       </section>
 
       <section>
+        <SectionTitle>Quick nav</SectionTitle>
+        <div className="grid grid-cols-3 gap-2">
+          <button
+            type="button"
+            onClick={() => navigate("/crash")}
+            className="flex min-h-16 flex-col items-center justify-center gap-1 rounded-[var(--radius-card)] border border-[var(--border)] bg-[var(--surface)] p-2 text-[var(--text-sm)] font-semibold"
+          >
+            <Radio size={18} className="text-[var(--success)]" /> Live Now
+            <span className="text-[var(--text-xs)] text-[var(--text-muted)]">{crashStatus === "running" ? "LIVE" : "Waiting"}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => navigate("/crash")}
+            className="flex min-h-16 flex-col items-center justify-center gap-1 rounded-[var(--radius-card)] border border-[var(--border)] bg-[var(--surface)] p-2 text-[var(--text-sm)] font-semibold"
+          >
+            <CalendarClock size={18} className="text-[var(--info)]" /> Upcoming
+            <span className="text-[var(--text-xs)] text-[var(--text-muted)]">{crashNextIn ? `${crashNextIn.toFixed(1)}s` : "Next round"}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => navigate("/history")}
+            className="flex min-h-16 flex-col items-center justify-center gap-1 rounded-[var(--radius-card)] border border-[var(--border)] bg-[var(--surface)] p-2 text-[var(--text-sm)] font-semibold"
+          >
+            <History size={18} className="text-[var(--warning)]" /> Bet History
+          </button>
+        </div>
+      </section>
+
+      <section>
+        <SectionTitle action={<Badge tone="live" pulse>Live Wins</Badge>}>Live wins</SectionTitle>
+        {feedWins.length === 0 ? (
+          <Card className="p-3 text-[var(--text-sm)] text-[var(--text-muted)]">No wins yet — cash-outs appear here in real time.</Card>
+        ) : (
+          <div className="no-scrollbar -mx-3 flex gap-2 overflow-x-auto px-3">
+            {feedWins.slice(0, 20).map((w, i) => (
+              <Chip key={`${i}-${w.at}`} className="flex items-center gap-2">
+                <MaskedName name={w.username} />
+                {w.multiplier ? <Multiplier value={Number(w.multiplier)} size="sm" /> : null}
+                <Money value={w.payout ?? "0"} size="sm" sign="none" />
+              </Chip>
+            ))}
+          </div>
+        )}
+      </section>
+
+      <section>
         <SectionTitle>Your progress</SectionTitle>
         <Card className="flex flex-col gap-2 p-3">
           <div className="flex items-center justify-between text-[var(--text-sm)]">
             <span className="text-[var(--text-muted)]">VIP tier</span>
-            <span className="font-bold text-[var(--warning)]">{user?.vipTier ?? "Bronze"}</span>
+            <span className="font-bold text-[var(--warning)]">{vipStatus?.tier.name ?? user?.vipTier ?? "Bronze"}</span>
           </div>
-          <div className="h-2 overflow-hidden rounded-full bg-[var(--surface-2)]">
-            <div className="h-full w-[18%]" style={{ background: "linear-gradient(90deg, var(--warning), var(--primary))" }} />
-          </div>
+          <ProgressBar percent={vipStatus?.percentToNext ?? 18} />
           <p className="text-[var(--text-xs)] text-[var(--text-muted)]">
             <Trophy size={12} className="mr-1 inline" />
             Wager to level up and unlock rakeback
           </p>
         </Card>
+      </section>
+
+      <section>
+        <SectionTitle>Leaderboard preview</SectionTitle>
+        <LeaderboardScreen compact />
       </section>
 
       <button

@@ -1,8 +1,9 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useSelector } from "react-redux";
-import { Button, Card, Money, Chip, EmptyState, SectionTitle, Badge, MovementAmount } from "@gp/ui";
+import { Button, Card, Money, Chip, EmptyState, SectionTitle, Badge, MovementAmount, ErrorState, TimeAgo } from "@gp/ui";
 import { Bitcoin, Banknote, ArrowDownToLine, ArrowUpFromLine } from "lucide-react";
+import { endpoints } from "../../api/client.js";
 import type { RootState } from "../../app/store.js";
 import type { WalletTransaction } from "../../api/client.js";
 
@@ -21,7 +22,20 @@ export function WalletScreen() {
   const navigate = useNavigate();
   const [tab, setTab] = useState<Tab>("deposit");
   const [method, setMethod] = useState<"crypto" | "fiat">("crypto");
-  const [rows] = useState<WalletTransaction[]>([]);
+  const [rows, setRows] = useState<WalletTransaction[] | null>(null);
+  const [txError, setTxError] = useState<string | null>(null);
+  const [filter, setFilter] = useState<string>("all");
+
+  useEffect(() => {
+    if (tab !== "transactions") return;
+    endpoints.transactions(undefined, 50)
+      .then((r) => setRows(r.items))
+      .catch((e) => setTxError(e instanceof Error ? e.message : "Could not load transactions"));
+  }, [tab]);
+
+  const visibleRows = (rows ?? []).filter((r) =>
+    filter === "all" ? true : r.type.toLowerCase().includes(filter),
+  );
 
   return (
     <div className="flex flex-col gap-4 p-3">
@@ -92,23 +106,27 @@ export function WalletScreen() {
           <SectionTitle>History</SectionTitle>
           <div className="no-scrollbar mb-3 flex gap-2 overflow-x-auto">
             {FILTERS.map((f) => (
-              <Chip key={f.id} onClick={() => undefined}>
+              <Chip key={f.id} active={filter === f.id} onClick={() => setFilter(f.id)}>
                 {f.icon} {f.label}
               </Chip>
             ))}
           </div>
           <Card>
-            {rows.length === 0 ? (
+            {txError ? (
+              <ErrorState message={txError} onRetry={() => setTxError(null)} />
+            ) : !rows ? (
+              <p className="p-6 text-center text-[var(--text-sm)] text-[var(--text-muted)]">Loading…</p>
+            ) : visibleRows.length === 0 ? (
               <EmptyState icon="🧾" title="No transactions yet" message="Your deposits, bets and payouts will appear here." />
             ) : (
-              rows.map((r) => (
+              visibleRows.map((r) => (
                 <div key={r.id} className="flex items-center gap-3 border-b border-[var(--border)] p-3 last:border-0">
                   <span aria-hidden className="text-xl">
                     {r.type.includes("bet") ? "🎲" : r.type.includes("payout") ? "💰" : "⬇️"}
                   </span>
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-[var(--text-sm)] font-semibold capitalize">{r.type.replace(/_/g, " ")}</p>
-                    <p className="text-[var(--text-xs)] text-[var(--text-muted)]">{new Date(r.createdAt).toLocaleString()}</p>
+                    <p className="text-[var(--text-xs)] text-[var(--text-muted)]"><TimeAgo at={r.createdAt} /></p>
                   </div>
                   <div className="text-right">
                     <MovementAmount type={r.type} amount={r.amount} size="sm" />

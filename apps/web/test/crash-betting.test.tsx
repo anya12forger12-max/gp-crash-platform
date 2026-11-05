@@ -9,6 +9,7 @@ import { CrashScreen } from "../src/features/crash/crash-screen.js";
 import { RealtimeContext, type RealtimeApi } from "../src/realtime/RealtimeProvider.js";
 import { sessionReducer, roundSnapshot } from "../src/app/store.js";
 import { feedReducer } from "../src/realtime/feed-slice.js";
+import { chatReducer } from "../src/realtime/chat-slice.js";
 import type { BetResult } from "../src/realtime/RealtimeProvider.js";
 
 /**
@@ -68,9 +69,9 @@ vi.mock("../src/realtime/socket.js", async () => {
 });
 
 function renderScreen() {
-  const store = configureStore({ reducer: { session: sessionReducer, feed: feedReducer } });
-  store.dispatch(roundSnapshot({ roundId: "round-1", status: "running", serverSeedHash: "a".repeat(64) }));
-  expect(store.getState().session.crash.status).toBe("running");
+  const store = configureStore({ reducer: { session: sessionReducer, feed: feedReducer, chat: chatReducer } });
+  store.dispatch(roundSnapshot({ roundId: "round-1", status: "waiting", serverSeedHash: "a".repeat(64) }));
+  expect(store.getState().session.crash.status).toBe("waiting");
   const value: RealtimeApi = {
     connected: api.connected,
     placeBet: api.placeBet as unknown as RealtimeApi["placeBet"],
@@ -127,13 +128,54 @@ describe("placing a real bet", () => {
   });
 
   it("offers cash out for a real bet rather than computing a payout", async () => {
-    renderScreen();
+    const store = configureStore({ reducer: { session: sessionReducer, feed: feedReducer, chat: chatReducer } });
+    store.dispatch(roundSnapshot({ roundId: "round-1", status: "waiting", serverSeedHash: "a".repeat(64) }));
+    const value: RealtimeApi = {
+      connected: true,
+      placeBet: api.placeBet as unknown as RealtimeApi["placeBet"],
+      cashout: api.cashout as unknown as RealtimeApi["cashout"],
+      cancel: api.cancel as unknown as RealtimeApi["cancel"],
+    };
+    render(
+      <Provider store={store}>
+        <RealtimeContext.Provider value={value}>
+          <MemoryRouter>
+            <CrashScreen />
+          </MemoryRouter>
+        </RealtimeContext.Provider>
+      </Provider>,
+    );
     fireEvent.click(screen.getByTestId("place-bet"));
-    const cashout = await screen.findByRole("button", { name: /cash out this bet/i });
+    expect(await screen.findByTestId("cancel-bet")).toBeTruthy();
+    store.dispatch(roundSnapshot({ roundId: "round-1", status: "running", startedAt: Date.now() }));
+    const cashout = await screen.findByRole("button", { name: /cash out/i });
     // the button must not carry a rupee figure, because no payout exists yet
     expect(cashout.textContent ?? "").not.toMatch(/₹/);
     fireEvent.click(cashout);
     await waitFor(() => expect(api.cashout).toHaveBeenCalledWith("bet-1"));
+  });
+
+  it("queues a bet for the next round while the round is running", async () => {
+    const store = configureStore({ reducer: { session: sessionReducer, feed: feedReducer, chat: chatReducer } });
+    store.dispatch(roundSnapshot({ roundId: "round-1", status: "running", serverSeedHash: "a".repeat(64) }));
+    const value: RealtimeApi = {
+      connected: true,
+      placeBet: api.placeBet as unknown as RealtimeApi["placeBet"],
+      cashout: api.cashout as unknown as RealtimeApi["cashout"],
+      cancel: api.cancel as unknown as RealtimeApi["cancel"],
+    };
+    render(
+      <Provider store={store}>
+        <RealtimeContext.Provider value={value}>
+          <MemoryRouter>
+            <CrashScreen />
+          </MemoryRouter>
+        </RealtimeContext.Provider>
+      </Provider>,
+    );
+    fireEvent.click(screen.getByTestId("place-bet"));
+    expect(await screen.findByTestId("cancel-queued")).toBeTruthy();
+    expect(api.placeBet).not.toHaveBeenCalled();
   });
 
   it("explains a responsible-gambling refusal instead of showing a generic error", async () => {

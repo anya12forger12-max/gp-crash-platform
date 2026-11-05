@@ -148,6 +148,68 @@ export const endpoints = {
     if (cursor) q.set("cursor", cursor);
     return api<{ items: WalletTransaction[]; nextCursor: string | null }>(`/v1/wallet/transactions?${q}`);
   },
+  updateProfile: (body: { username?: string; avatarUrl?: string }) =>
+    api<{ username: string; email?: string; phone?: string }>("/v1/user/profile", { method: "PATCH", body }),
+  historyBets: (params: { game?: string; status?: string; from?: string; to?: string; limit?: number; offset?: number } = {}) => {
+    const q = new URLSearchParams();
+    if (params.game) q.set("game", params.game);
+    if (params.status) q.set("status", params.status);
+    if (params.from) q.set("from", params.from);
+    if (params.to) q.set("to", params.to);
+    q.set("limit", String(params.limit ?? 20));
+    q.set("offset", String(params.offset ?? 0));
+    return api<{
+      items: Array<{
+        betId: string; roundId: string; game: string; amount: string;
+        multiplier?: string | null; payout: string; status: string;
+        placedAt: string; settledAt?: string | null;
+      }>;
+      total: number; limit: number; offset: number;
+      summary: { totalWagered: string; totalWon: string; net: string };
+    }>(`/v1/history/bets?${q}`);
+  },
+  historyBet: (id: string) =>
+    api<{
+      betId: string; roundId: string; game: string; amount: string;
+      multiplier?: string | null; payout: string; status: string;
+      placedAt: string; settledAt?: string | null;
+      serverSeedHash?: string; clientSeed?: string; nonce?: number;
+      verifyPath?: string;
+    }>(`/v1/history/bets/${id}`),
+  leaderboard: (period: "daily" | "weekly" = "daily") =>
+    api<{
+      period: string;
+      entries: Array<{ rank: number; userId: string; username: string; totalPayout: string; bestMultiplier: string }>;
+    }>(`/v1/leaderboard?period=${period}`),
+  vipStatus: () =>
+    api<{
+      tier: { id: number; name: string; level: number; rakebackPercent?: string };
+      nextTier: { id: number; name: string; level: number } | null;
+      totalWagered: string; percentToNext: number; wageredToNext: string;
+      rakebackAccrued: string; loyaltyCoins: string;
+    }>("/v1/vip/status"),
+  vipTiers: () =>
+    api<{ items: Array<{ id: number; name: string; level: number; minWager: string; rakebackPercent: string; loyaltyCoinRate: string }> }>("/v1/vip/tiers"),
+  claimRakeback: () => api<{ claimed: string; loyaltyCoins: string }>("/v1/vip/rakeback/claim", { method: "POST" }),
+  depositCrypto: (body: { coin: string; network: string; idempotencyKey?: string }) =>
+    api<{ paymentId: string; address: string; qrData: string; requiredConfirmations: number; expiresInSeconds: number }>(
+      "/v1/payments/deposit/crypto",
+      { method: "POST", body },
+    ),
+  depositFiat: (body: { amount: string; currency?: string; provider?: string; idempotencyKey?: string }) =>
+    api<{ paymentId: string; redirectUrl: string }>("/v1/payments/deposit/fiat", { method: "POST", body }),
+  createWithdrawal: (body: { method?: string; amount: string; currency?: string; destination: Record<string, unknown>; idempotencyKey?: string }) =>
+    api<{ paymentId: string; status: string; requiresApproval: boolean }>("/v1/payments/withdraw", { method: "POST", body }),
+  paymentStatus: (id: string) =>
+    api<{
+      id: string; direction: string; method: string; currency: string; amount: string;
+      status: string; provider: string; cryptoAddress?: string; txHash?: string;
+      confirmations: number; createdAt: string; updatedAt: string;
+    }>(`/v1/payments/${id}`),
+  paymentsList: (limit = 20, offset = 0) =>
+    api<{ items: Array<{ id: string; direction: string; method: string; amount: string; status: string; createdAt: string }> }>(
+      `/v1/payments?limit=${limit}&offset=${offset}`,
+    ),
   games: () => api<Array<{ code: string; name: string; enabled: boolean }>>("/v1/games"),
   crashCurrent: () => api<CrashRoundSnapshot>("/v1/games/crash/current"),
   crashRounds: (limit = 20) => api<{ rounds: Array<{ roundId: string; crashPoint: number }> }>(`/v1/games/crash/rounds?limit=${limit}`),

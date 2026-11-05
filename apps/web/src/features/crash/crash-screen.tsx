@@ -4,7 +4,8 @@ import { useBetting } from "../../realtime/RealtimeProvider.js";
 import { realtimeSocket } from "../../realtime/socket.js";
 import { newIdempotencyKey } from "../../realtime/socket.js";
 import { useDispatch, useSelector } from "react-redux";
-import { Button, AmountInput, Card, Multiplier, Badge, Chip, EmptyState } from "@gp/ui";
+import { Button, AmountInput, Card, Multiplier, Badge, Chip, EmptyState, Switch } from "@gp/ui";
+import { ChatPanel } from "../chat/chat-panel.js";
 import { CrashRenderer } from "./canvas.js";
 import type { RootState, AppDispatch } from "../../app/store.js";
 import { balanceUpdated, roundSnapshot } from "../../app/store.js";
@@ -64,7 +65,7 @@ export function CrashScreen() {
   const recent = useSelector((s: RootState) => s.session.recentCrashPoints);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const rendererRef = useRef<CrashRenderer | null>(null);
-  const [tab, setTab] = useState<"all" | "wins" | "mine">("all");
+  const [tab, setTab] = useState<"all" | "wins" | "mine" | "chat">("all");
   const feed = useSelector((s: RootState) => s.feed);
   const feedStatus = feed.status;
 
@@ -104,8 +105,11 @@ export function CrashScreen() {
    */
   const [openBet, setOpenBet] = useState<{ betId: string; amount: string } | null>(null);
   const [placing, setPlacing] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
   const [betError, setBetError] = useState<string | null>(null);
   const [settled, setSettled] = useState<{ payout: string; betId: string } | null>(null);
+  /** "Bet next round" while running queues an intent fired on the next WAITING. */
+  const [queued, setQueued] = useState(false);
   const betting = useBetting();
 
   // mount the Pixi stage once
@@ -205,7 +209,40 @@ export function CrashScreen() {
   }, [dispatch]);
 
   const running = crash.status === "running";
-  const canBet = running && !openBet && !placing && betting.connected;
+  const waiting = crash.status === "waiting";
+  const canBetNow = (running || waiting) && !openBet && !placing && betting.connected;
+
+  async function cancelBet(): Promise<void> {
+    if (!openBet) return;
+    setCancelling(true);
+    const result = await betting.cancel(openBet.betId);
+    setCancelling(false);
+    if (result.ok) {
+      setOpenBet(null);
+      setSettled(null);
+    } else {
+      setBetError(refusalMessage(result.reason ?? "cancel was refused", undefined));
+    }
+  }
+
+  // Fire a queued "bet next round" when the next WAITING window opens.
+  useEffect(() => {
+    if (queued && waiting && crash.roundId && !openBet && !placing) {
+      setQueued(false);
+      void (async () => {
+        setPlacing(true);
+        const result = await betting.placeBet({
+          roundId: crash.roundId, amount: amount.trim(),
+          ...(autoCashout && autoAt.trim() ? { autoCashout: autoAt.trim() } : {}),
+          idempotencyKey: newIdempotencyKey(),
+        });
+        setPlacing(false);
+        if (result.ok) setOpenBet({ betId: result.betId, amount: amount.trim() });
+        else setBetError(refusalMessage(result.reason, result.code));
+      })();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [queued, waiting]);
 
   /**
    * Place a real bet.
@@ -322,20 +359,7 @@ export function CrashScreen() {
 
         <div className="flex items-center justify-between">
           <span className="text-[var(--text-sm)] font-semibold text-[var(--text)]">Auto cash-out</span>
-          <button
-            type="button"
-            role="switch"
-            aria-checked={autoCashout}
-            aria-label="Auto cash-out"
-            onClick={() => setAutoCashout((v) => !v)}
-            className="relative h-7 w-12 rounded-full transition-colors"
-            style={{ background: autoCashout ? "var(--success)" : "var(--surface-2)" }}
-          >
-            <span
-              className="absolute top-1 h-5 w-5 rounded-full bg-white transition-all"
-              style={{ left: autoCashout ? 24 : 4 }}
-            />
-          </button>
+          <Switch value={autoCashout} onChange={setAutoCashout} label="Auto cash-out" />
         </div>
         {autoCashout ? (
           <div className="flex items-center gap-2">
@@ -351,19 +375,46 @@ export function CrashScreen() {
         ) : null}
 
         {openBet ? (
-          <Button variant="success" size="lg" fullWidth onClick={() => void cashOut()}>
-            💰 Cash out this bet
-          </Button>
-        ) : (
+          waiting ? (
+            <Button variant="warning" size="lg" fullWidth loading={cancelling} onClick={() => void cancelBet()} data-testid="cancel-bet">
+              Cancel bet
+            </Button>
+          ) : (
+            <Button variant="success" size="lg" fullWidth loading={cancelling} onClick={() => void cashOut()} data-testid="cash-out">
+              💰 Cash out {running ? `@ ${crash.multiplier.toFixed(2)}×` : "this bet"}
+            </Button>
+          )
+        ) : running && !queued ? (
           <Button
             variant="primary"
             size="lg"
             fullWidth
-            disabled={!canBet}
+            disabled={!betting.connected || placing}
+            loading={placing}
+            onClick={() => setQueued(true)}
+            data-testid="place-bet"
+          >
+            Bet next round
+          </Button>
+        ) : running && queued ? (
+          <Button variant="warning" size="lg" fullWidth onClick={() => setQueued(false)} data-testid="cancel-queued">
+            Queued — cancel
+          </Button>
+        ) : waiting && !openBet ? (
+          <Button
+            variant="primary"
+            size="lg"
+            fullWidth
+            disabled={!canBetNow}
+            loading={placing}
             onClick={() => void place()}
             data-testid="place-bet"
           >
-            {running ? "🚀 Place bet" : "⏳ Wait for round"}
+            {queued ? "Placing…" : `🚀 Bet ${amount}`}
+          </Button>
+        ) : (
+          <Button fullWidth disabled size="lg" data-testid="place-bet">
+            ⏳ Wait for round
           </Button>
         )}
       </Card>
@@ -371,13 +422,15 @@ export function CrashScreen() {
       {/* tabs */}
       <Card className="flex flex-col">
         <div className="flex gap-2 border-b border-[var(--border)] p-2">
-          {(["all", "wins", "mine"] as const).map((t) => (
+          {([["all", "🎰 All"], ["wins", "✨ Wins"], ["mine", "🎯 Mine"], ["chat", "💬 Chat"]] as const).map(([t, label]) => (
             <Chip key={t} active={tab === t} onClick={() => setTab(t)} className="flex-1">
-              {t === "all" ? "🎰 All Bets" : t === "wins" ? "✨ Live Wins" : "🎯 My Bets"}
+              {label}
             </Chip>
           ))}
         </div>
-        {rows.length === 0 ? (
+        {tab === "chat" ? (
+          <ChatPanel />
+        ) : rows.length === 0 ? (
           <EmptyState
             icon={tab === "mine" ? "🎯" : "🎰"}
             title={
