@@ -9,10 +9,10 @@ RUN pnpm --filter @gp/support-service build
 FROM node:20-alpine
 WORKDIR /app
 ENV NODE_ENV=production
-ENV PORT=3013
+ENV PORT=3015
 COPY --from=build /app ./
 COPY --from=build /app/node_modules ./node_modules
 USER node
-EXPOSE 3013
-HEALTHCHECK CMD wget -qO- http://127.0.0.1:3013/health || exit 1
+EXPOSE 3015
+HEALTHCHECK CMD wget -qO- http://127.0.0.1:3015/health || exit 1
 CMD ["node", "--import", "tsx", "services/support/dist/index.js"]

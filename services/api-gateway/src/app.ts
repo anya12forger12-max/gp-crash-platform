@@ -68,6 +68,7 @@ const ROUTE_MAP: Record<string, keyof Pick<
   | "AUTH_URL" | "WALLET_URL" | "GAME_URL" | "REALTIME_URL"
   | "HISTORY_URL" | "PAYMENT_URL" | "VIP_URL" | "REFERRAL_URL"
   | "OTA_URL" | "ADMIN_RISK_URL" | "REWARDS_URL" | "TOURNAMENTS_URL"
+  | "SUPPORT_URL"
   | "RESPONSIBLE_GAMING_URL"
 >> = {
   auth: "AUTH_URL",
@@ -89,6 +90,9 @@ const ROUTE_MAP: Record<string, keyof Pick<
   // reached them. Both are player-scoped, so they receive the identity header.
   rewards: "REWARDS_URL",
   tournaments: "TOURNAMENTS_URL",
+  // Support tickets: player opens/follows own tickets; the agent queue is
+  // admin-risk's to proxy (admin-risk -> support /internal/* with the service token).
+  support: "SUPPORT_URL",
   // The key is the *path prefix*, and this was mapped as "responsible" while the
   // route is /v1/responsible-gaming/... -- so the entry never matched anything and
   // the surface was dead on arrival. The classifier's allow-list uses the same

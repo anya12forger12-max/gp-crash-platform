@@ -89,6 +89,12 @@ x-gateway-routing:
     openapi: services/game/openapi.yaml
     auth: player
     rateLimit: per-user
+  - prefix: /v1/support
+    upstreamEnv: SUPPORT_URL
+    service: "@gp/support-service"
+    openapi: services/support/openapi.yaml
+    auth: player
+    rateLimit: per-user
   - prefix: /v1/admin
     upstreamEnv: ADMIN_RISK_URL
     service: "@gp/admin-risk-service"

@@ -10,7 +10,7 @@ import { z } from "zod";
  */
 export const supportEnvSchema = z.object({
   NODE_ENV: z.enum(["development", "test", "production", "staging"]).default("development"),
-  PORT: z.coerce.number().int().positive().default(3013),
+  PORT: z.coerce.number().int().positive().default(3015),
   DATABASE_URL: z.string().min(1).url(),
   REDIS_URL: z.string().min(1).url(),
   SERVICE_TOKEN: z.string().min(16),
