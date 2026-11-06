@@ -364,6 +364,7 @@ export function SupportScreen() {
                   <span className="flex items-center gap-2">
                     <span className="text-[var(--text-sm)] font-semibold">{t.subject}</span>
                     <Badge tone={statusTone(t.status)}>{t.status}</Badge>
+                    <Badge tone={priorityTone(t.priority)}>{t.priority}</Badge>
                   </span>
                   <span className="text-[var(--text-xs)] text-[var(--text-muted)]">
                     {CATEGORY_LABELS[t.category] ?? t.category} · priority{" "}
