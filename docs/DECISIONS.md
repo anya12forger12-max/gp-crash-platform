@@ -232,3 +232,11 @@ provider/licence, real-money terms) or out of the governing spec's feature set.
 **Move to implementation:** only after the three open human-gated decisions above are
 resolved would new sports-book code be authorized; until then the authorized work is the
 existing verified platform surface plus the ops/monitoring work mapped in steps 9–12.
+
+### Security + reliability fixes (2026-11-06)
+
+- **Rate limiter fails closed**: `checkRateLimit` (`services/api-gateway/src/ratelimit.ts`) returns `allowed: false` when Redis errors, so the gateway denies (429) instead of waving through. Previously a Redis error bubbled to the generic 500 handler — also closed, but indistinguishable from an app bug. Verified by `services/api-gateway/test/ratelimit.test.ts` ("fails closed when Redis is down").
+- **Redis streams capped**: all `XADD` in `packages/event-bus/src/index.ts` (`publish` + both DLQ paths) now use `MAXLEN ~ 10000` (`STREAM_MAXLEN`). Previously streams were unbounded with `noeviction`, so a misbehaving producer could fill Redis memory. Pub/sub `round.tick` is unaffected (not stored).
+- **`round.tick` rides the pub/sub channel**: `CrashRoundEngine` now publishes ticks via `publishChannel("round.tick", …)` (wired in `services/game/src/index.ts`), matching `services/realtime/src/realtime.ts` which already subscribed on the channel. Previously ticks went to the `events:round.tick` stream that nobody read — realtime never received them.
+
+TLS was verified, not changed: `infra/nginx/default.conf` terminates TLS on 443 (TLS 1.2/1.3, mounted certs, security headers, WebSocket upgrade) in front of `api-gateway:8080`; services stay on plain HTTP behind it.
