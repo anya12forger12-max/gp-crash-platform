@@ -157,6 +157,29 @@ Unresolved ambiguities and intentional deviations from the specs, recorded per A
   and odds provider) and the human-gated licence/compliance/data-rights/rules-of-engagement items
   in `docs/TODO_HUMAN.md` remain the gating set for any sports-bet code.
 
+## Gameplay & casino requirements re-issue (2026-11-06)
+
+- **Re-issued gameplay/casino brief** (owner, 2026-11-06): core elements —
+  multiplayer mode; gameplay mechanics (dynamic game world, game stats,
+  progression); casino games (roulette, blackjack, poker, high-quality
+  graphics); crash multiplier (cash out before the plane flies away); UI/UX
+  design (aesthetics, UI elements, controls); implementation steps (SDK choice,
+  design assets, multiplayer, crash integration, tooling, testing/optimization).
+- **Crash multiplier requirement is already satisfied**: "cash out before the
+  plane flies away" is implemented and shipped — the crash engine
+  (`services/game`, code `crash`) computes the multiplier curve, exposes the
+  cash-out path, and keeps provably-fair seeds per round (DECISIONS.md Game
+  Service). The "digital plane" language maps to the crash round metaphor.
+- **Multiplayer**: crash rounds already support many players per round (shared
+  crash point, per-user cashout via `bet.settled`); what the brief's "multi-user
+  interaction" may still mean beyond rounds (shared game state, rooms) is new and
+  would ride the existing realtime transport/rooms pattern, not a new one.
+- **Casino games (roulette/blackjack/poker), dynamic game world, game stats,
+  progression system**: not built. They sit behind the `GameEngine` interface
+  backlog (ROADMAP §1) and need the human-gated decisions (real-money licensing,
+  store policy, game-genre scope) before any code; nothing here authorizes new
+  game code.
+
 ## Sports-betting proposal (2026-11-05)
 
 The following entries record a **proposal** to build a sports-betting product on this platform. They are planning artifacts, not an authorization to build. The sports-book code does not exist; the crash engine remains the only game (`services/game`, code `crash`). The sequencing follows `docs/ROADMAP.md` ("Sports betting — last; needs a data licence and multi-leg settlement") and `README.md#licensing-and-compliance`. No service, migration, or client code was added by this entry.
