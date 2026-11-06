@@ -8,6 +8,9 @@ import type { WalletClient } from "./wallet.js";
 
 export type PublishEvent = (type: InternalEventType, payload: Record<string, unknown>) => Promise<unknown>;
 
+/** High-frequency, non-durable pub/sub publish (round.tick). */
+export type PublishChannel = (channel: string, payload: Record<string, unknown>) => Promise<void>;
+
 export interface RoundEngineConfig {
   gameCode: string;
   bettingWindowMs: number;
@@ -38,6 +41,8 @@ export interface EngineDeps {
   config: RoundEngineConfig;
   wallet: WalletClient;
   publish: PublishEvent;
+  /** Optional pub/sub channel publish; round.tick requires it to reach realtime. */
+  publishChannel?: PublishChannel;
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
   log?: (msg: string) => void;
@@ -76,6 +81,7 @@ export class CrashRoundEngine {
   private readonly config: RoundEngineConfig;
   private readonly wallet: WalletClient;
   private readonly publish: PublishEvent;
+  private readonly publishChannel: PublishChannel | null;
   private readonly now: () => number;
   private readonly sleep: (ms: number) => Promise<void>;
   private readonly log: (msg: string) => void;
@@ -91,6 +97,7 @@ export class CrashRoundEngine {
     this.config = deps.config;
     this.wallet = deps.wallet;
     this.publish = deps.publish;
+    this.publishChannel = deps.publishChannel ?? null;
     this.now = deps.now ?? (() => Date.now());
     this.sleep = deps.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
     this.log = deps.log ?? ((msg) => console.log(`[game] ${msg}`));
@@ -256,7 +263,15 @@ export class CrashRoundEngine {
       const multDecimal = toDecimal(multiplier);
       if (multDecimal.gte(crashDecimal)) break;
 
-      await this.publish("round.tick", { roundId, multiplier, elapsedMs });
+      // round.tick is high-frequency and non-durable: pub/sub channel, not a
+      // stream. Realtime subscribes on the channel; a stream entry here would
+      // never reach clients and would grow an unbounded events:round.tick
+      // stream the realtime service never reads.
+      if (this.publishChannel) {
+        await this.publishChannel("round.tick", { roundId, multiplier, elapsedMs });
+      } else {
+        await this.publish("round.tick", { roundId, multiplier, elapsedMs });
+      }
       const ticked: LiveRound = { ...round, multiplier };
       this.current = ticked;
       await this.redis.hset(ROUND_CURRENT_KEY, this.liveRoundToHash(ticked));

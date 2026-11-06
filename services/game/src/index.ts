@@ -29,6 +29,7 @@ const engine = new CrashRoundEngine({
   config,
   wallet,
   publish,
+  publishChannel: (channel, payload) => bus.publishChannel(channel, payload),
 });
 
 // The registry is what makes a second game reachable. Without it the slot exists
