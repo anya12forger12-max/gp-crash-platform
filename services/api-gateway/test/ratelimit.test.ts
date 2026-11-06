@@ -16,3 +16,14 @@ it("rate limiter: 3 requests against max 2 – third blocked", async () => {
   expect(ttl).toBeGreaterThan(0);
   expect(ttl).toBeLessThanOrEqual(60_000);
 });
+
+it("rate limiter: fails closed when Redis is down", async () => {
+  const redis = new Redis();
+  // Force every Redis command to reject, as an outage would.
+  redis.incr = () => {
+    throw new Error("ECONNREFUSED");
+  };
+  const decision = await checkRateLimit(redis, "user-123", "1.1.1.1", 2, 60_000);
+  expect(decision.allowed).toBe(false);
+  expect(decision.retryAfterMs).toBe(60_000);
+});
