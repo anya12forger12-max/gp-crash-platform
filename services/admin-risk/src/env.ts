@@ -27,6 +27,7 @@ export const adminRiskEnvSchema = z.object({
   GAME_URL: z.string().url().optional(),
   PAYMENT_URL: z.string().url().optional(),
   OTA_URL: z.string().url().optional(),
+  SUPPORT_URL: z.string().url().optional(),
   LOG_LEVEL: z.enum(["fatal", "error", "warn", "info", "debug", "trace", "silent"]).default("info"),
 });
 

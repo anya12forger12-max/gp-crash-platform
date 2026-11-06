@@ -141,6 +141,120 @@ paths:
         "200": { description: Updated flag }
         "400": { description: VALIDATION_ERROR }
         "404": { description: NOT_FOUND }
+  /v1/admin/support/tickets:
+    get:
+      summary: "List support tickets (roles: support, risk, superadmin)"
+      operationId: adminListSupportTickets
+      parameters:
+        - { name: status, in: query, schema: { type: string, enum: [open, pending, resolved, closed] } }
+        - { name: priority, in: query, schema: { type: string, enum: [low, normal, high, urgent] } }
+        - { name: limit, in: query, schema: { type: integer, default: 50, maximum: 200 } }
+      responses:
+        "200": { description: Tickets }
+        "503": { description: SERVICE_UNAVAILABLE — support service not configured/unreachable }
+  /v1/admin/support/tickets/{id}:
+    get:
+      summary: "Ticket detail with messages (roles: support, risk, superadmin)"
+      operationId: adminGetSupportTicket
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200": { description: Ticket + messages }
+        "503": { description: SERVICE_UNAVAILABLE — support service not configured/unreachable }
+  /v1/admin/support/tickets/{id}/view:
+    post:
+      summary: "Record an agent view of a ticket, with justification (roles: support, risk, superadmin)"
+      operationId: adminViewSupportTicket
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [justification]
+              properties:
+                justification: { type: string, minLength: 3, maxLength: 500 }
+      responses:
+        "200": { description: Ticket + messages }
+        "400": { description: VALIDATION_ERROR — justification required }
+        "503": { description: SERVICE_UNAVAILABLE }
+  /v1/admin/support/tickets/{id}/reply:
+    post:
+      summary: "Agent reply to a ticket (moves open -> pending; closed tickets refuse) (roles: support, risk, superadmin)"
+      operationId: adminReplySupportTicket
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [body]
+              properties:
+                body: { type: string, minLength: 1, maxLength: 4000 }
+      responses:
+        "200": { description: Agent message posted }
+        "422": { description: VALIDATION_ERROR — ticket closed }
+        "503": { description: SERVICE_UNAVAILABLE }
+  /v1/admin/support/tickets/{id}/assign:
+    post:
+      summary: "Assign a ticket to an admin (roles: support, risk, superadmin)"
+      operationId: adminAssignSupportTicket
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [adminId]
+              properties:
+                adminId: { type: string, minLength: 1, maxLength: 128 }
+      responses:
+        "200": { description: Ticket updated }
+        "503": { description: SERVICE_UNAVAILABLE }
+  /v1/admin/support/tickets/{id}/status:
+    patch:
+      summary: "Change ticket status; resolve requires a resolution note (roles: support, risk, superadmin)"
+      operationId: adminChangeSupportTicketStatus
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status: { type: string, enum: [open, pending, resolved, closed] }
+                resolutionNote: { type: string, minLength: 1, maxLength: 2000 }
+      responses:
+        "200": { description: Ticket updated }
+        "400": { description: VALIDATION_ERROR — resolutionNote required to resolve }
+        "503": { description: SERVICE_UNAVAILABLE }
+  /v1/admin/support/tickets/{id}/escalate:
+    post:
+      summary: "Escalate a ticket one priority level (low -> normal -> high -> urgent; refuse past urgent) (roles: support, risk, superadmin)"
+      operationId: adminEscalateSupportTicket
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                note: { type: string, maxLength: 1000 }
+      responses:
+        "200": { description: Ticket escalated }
+        "422": { description: VALIDATION_ERROR — already urgent }
+        "503": { description: SERVICE_UNAVAILABLE }
   /v1/admin/users/{id}:
     get:
       summary: "User detail — devices, wallet, bets, payments (roles: support+)"

@@ -17,6 +17,13 @@ export interface AdminAppBuildOptions {
   redis: Redis;
   bus?: EventBus;
   publish?: (type: InternalEventType, payload: Record<string, unknown>) => Promise<unknown>;
+  /**
+   * Outbound fetch for the internal peer clients. Injectable for the same reason
+   * the gateway's proxy is: the admin suite must exercise the proxy seams without
+   * a live support service, and the graceful-failure behaviour must not be
+   * weakened to accommodate the tests.
+   */
+  fetchImpl?: typeof fetch;
 }
 
 export interface HttpAdapter {
@@ -63,6 +70,7 @@ export async function buildAdminService(opts: AdminAppBuildOptions): Promise<Fas
   const gameApi = env.GAME_URL ? new GameInternalClient(env.GAME_URL, env.SERVICE_TOKEN) : null;
   const paymentApi = env.PAYMENT_URL ? new PaymentInternalClient(env.PAYMENT_URL, env.SERVICE_TOKEN) : null;
   const otaApi = env.OTA_URL ? new OtaInternalClient(env.OTA_URL, env.SERVICE_TOKEN) : null;
+  const supportApi = env.SUPPORT_URL ? new SupportInternalClient(env.SUPPORT_URL, env.SERVICE_TOKEN, opts.fetchImpl ?? fetch) : null;
 
   /**
    * Append to the hash-chained audit trail.
@@ -316,6 +324,96 @@ export async function buildAdminService(opts: AdminAppBuildOptions): Promise<Fas
     return pub(reply, { id, ok: true });
   });
 
+  // ---------- Support tickets (proxied to the support service) ----------
+  //
+  // The support service owns the ticket state machine (open -> pending on agent
+  // reply, resolve requires a note, escalation ladder, view justification). This
+  // is the operator entry point the admin console calls: admin-risk authenticates
+  // the admin JWT and enforces the RBAC family here, then forwards to the
+  // support service's /internal/* routes with the service token — the same shape
+  // as every other peer proxy, so the support service re-checks the agent identity
+  // (justification-gated views, closed-ticket replies) rather than trusting the
+  // caller to have done it.
+  const TICKET_AGENT_ROLES: AdminRole[] = ["support", "risk", "superadmin"];
+
+  app.get("/v1/admin/support/tickets", { preHandler: requireRole(TICKET_AGENT_ROLES) }, async (req, reply) => {
+    const admin = adminOf(req);
+    const q = req.query as { status?: string; priority?: string; limit?: string };
+    if (!supportApi) return deny(reply, 503, ERROR_CODES.SERVICE_UNAVAILABLE, "support service not configured");
+    const listed = await supportApi.listTickets({
+      status: q.status,
+      priority: q.priority,
+      limit: Math.min(Math.max(Number(q.limit ?? 50) || 50, 1), 200),
+    });
+    if (!listed) return deny(reply, 502, ERROR_CODES.SERVICE_UNAVAILABLE, "support service unreachable");
+    await audit(admin.id, admin.ip, admin.ua, { action: "SUPPORT_TICKET_LIST", targetResource: "support_ticket" });
+    return pub(reply, { tickets: listed.tickets });
+  });
+
+  app.get("/v1/admin/support/tickets/:id", { preHandler: requireRole(TICKET_AGENT_ROLES) }, async (req, reply) => {
+    const admin = adminOf(req);
+    const { id } = req.params as { id: string };
+    if (!supportApi) return deny(reply, 503, ERROR_CODES.SERVICE_UNAVAILABLE, "support service not configured");
+    const found = await supportApi.getTicket(id);
+    if (!found) return deny(reply, 502, ERROR_CODES.SERVICE_UNAVAILABLE, "support service unreachable");
+    await audit(admin.id, admin.ip, admin.ua, { action: "SUPPORT_TICKET_VIEW", targetResource: "support_ticket", targetId: id });
+    return pub(reply, found);
+  });
+
+  app.post("/v1/admin/support/tickets/:id/view", { preHandler: requireRole(TICKET_AGENT_ROLES) }, async (req, reply) => {
+    const admin = adminOf(req);
+    const { id } = req.params as { id: string };
+    if (!supportApi) return deny(reply, 503, ERROR_CODES.SERVICE_UNAVAILABLE, "support service not configured");
+    const parsed = (req.body ?? {}) as { justification?: string };
+    const viewed = await supportApi.viewTicket(id, parsed.justification ?? "");
+    if (!viewed) return deny(reply, 502, ERROR_CODES.SERVICE_UNAVAILABLE, "support service unreachable");
+    await audit(admin.id, admin.ip, admin.ua, { action: "SUPPORT_TICKET_VIEW", targetResource: "support_ticket", targetId: id });
+    return pub(reply, viewed);
+  });
+
+  app.post("/v1/admin/support/tickets/:id/reply", { preHandler: requireRole(TICKET_AGENT_ROLES) }, async (req, reply) => {
+    const admin = adminOf(req);
+    const { id } = req.params as { id: string };
+    if (!supportApi) return deny(reply, 503, ERROR_CODES.SERVICE_UNAVAILABLE, "support service not configured");
+    const parsed = (req.body ?? {}) as { body?: string };
+    const replied = await supportApi.addReply(id, parsed.body ?? "");
+    if (!replied) return deny(reply, 502, ERROR_CODES.SERVICE_UNAVAILABLE, "support service unreachable");
+    await audit(admin.id, admin.ip, admin.ua, { action: "SUPPORT_TICKET_REPLY", required: true, targetResource: "support_ticket", targetId: id });
+    return pub(reply, replied);
+  });
+
+  app.post("/v1/admin/support/tickets/:id/assign", { preHandler: requireRole(TICKET_AGENT_ROLES) }, async (req, reply) => {
+    const admin = adminOf(req);
+    const { id } = req.params as { id: string };
+    if (!supportApi) return deny(reply, 503, ERROR_CODES.SERVICE_UNAVAILABLE, "support service not configured");
+    const parsed = (req.body ?? {}) as { adminId?: string };
+    const assigned = await supportApi.assignTicket(id, parsed.adminId ?? "");
+    if (!assigned) return deny(reply, 502, ERROR_CODES.SERVICE_UNAVAILABLE, "support service unreachable");
+    await audit(admin.id, admin.ip, admin.ua, { action: "SUPPORT_TICKET_ASSIGN", required: true, targetResource: "support_ticket", targetId: id });
+    return pub(reply, assigned);
+  });
+
+  app.patch("/v1/admin/support/tickets/:id/status", { preHandler: requireRole(TICKET_AGENT_ROLES) }, async (req, reply) => {
+    const admin = adminOf(req);
+    const { id } = req.params as { id: string };
+    if (!supportApi) return deny(reply, 503, ERROR_CODES.SERVICE_UNAVAILABLE, "support service not configured");
+    const parsed = (req.body ?? {}) as { status?: string; resolutionNote?: string };
+    const changed = await supportApi.changeStatus(id, parsed.status ?? "", parsed.resolutionNote ?? "");
+    if (!changed) return deny(reply, 502, ERROR_CODES.SERVICE_UNAVAILABLE, "support service unreachable");
+    await audit(admin.id, admin.ip, admin.ua, { action: "SUPPORT_TICKET_STATUS", required: true, targetResource: "support_ticket", targetId: id });
+    return pub(reply, changed);
+  });
+
+  app.post("/v1/admin/support/tickets/:id/escalate", { preHandler: requireRole(TICKET_AGENT_ROLES) }, async (req, reply) => {
+    const admin = adminOf(req);
+    const { id } = req.params as { id: string };
+    if (!supportApi) return deny(reply, 503, ERROR_CODES.SERVICE_UNAVAILABLE, "support service not configured");
+    const escalated = await supportApi.escalateTicket(id, (req.body as { note?: string } | undefined)?.note ?? "");
+    if (!escalated) return deny(reply, 502, ERROR_CODES.SERVICE_UNAVAILABLE, "support service unreachable");
+    await audit(admin.id, admin.ip, admin.ua, { action: "SUPPORT_TICKET_ESCALATE", required: true, targetResource: "support_ticket", targetId: id });
+    return pub(reply, escalated);
+  });
+
   // ---------- Config (superadmin) ----------
   app.get("/v1/admin/config", { preHandler: requireRole(["superadmin"]) }, async (req, reply) => {
     const admin = adminOf(req);
@@ -418,11 +516,11 @@ export async function buildAdminService(opts: AdminAppBuildOptions): Promise<Fas
 
 interface InternalResponse<T> { success?: boolean; data?: T; error?: unknown }
 
-async function internalRequest<T>(method: "GET" | "POST" | "PATCH", baseUrl: string | undefined, path: string, token: string, body?: unknown): Promise<T | null> {
+async function internalRequest<T>(method: "GET" | "POST" | "PATCH", baseUrl: string | undefined, path: string, token: string, body?: unknown, fetchImpl: typeof fetch = fetch): Promise<T | null> {
   if (!baseUrl) return null;
   const url = `${baseUrl.replace(/\/$/, "")}${path}`;
   try {
-    const res = await fetch(url, {
+    const res = await fetchImpl(url, {
       method,
       headers: {
         "content-type": "application/json",
@@ -509,6 +607,49 @@ export class OtaInternalClient {
   }
   async setBundleActive(id: string, active: boolean): Promise<boolean> {
     return (await internalRequest("PATCH", this.base, `/internal/bundles/${id}`, this.token, { active })) !== null;
+  }
+}
+
+/**
+ * Support tickets. The operator-facing surface lives in this service
+ * (`/v1/admin/support/*`); everything below is the admin-risk side of the
+ * support-service internal API, called with the service token.
+ */
+export class SupportInternalClient {
+  constructor(private readonly base: string, private readonly token: string, private readonly fetchImpl: typeof fetch = fetch) {}
+
+  async listTickets(filter: { status?: string; priority?: string; limit?: number }): Promise<{ tickets: unknown[] } | null> {
+    const qs = new URLSearchParams();
+    if (filter.status) qs.set("status", filter.status);
+    if (filter.priority) qs.set("priority", filter.priority);
+    const query = qs.toString();
+    return internalRequest<{ tickets: unknown[] }>("GET", this.base, `/internal/tickets${query ? `?${query}` : ""}`, this.token, undefined, this.fetchImpl);
+  }
+
+  async getTicket(id: string): Promise<{ ticket: unknown; messages: unknown[] } | null> {
+    return internalRequest("GET", this.base, `/internal/tickets/${id}`, this.token, undefined, this.fetchImpl);
+  }
+
+  async viewTicket(id: string, justification: string): Promise<{ ticket: unknown; messages: unknown[] } | null> {
+    return internalRequest("POST", this.base, `/internal/tickets/${id}/view`, this.token, { justification }, this.fetchImpl);
+  }
+
+  async addReply(id: string, body: string): Promise<{ message: unknown } | null> {
+    return internalRequest("POST", this.base, `/internal/tickets/${id}/reply`, this.token, { body }, this.fetchImpl);
+  }
+
+  async assignTicket(id: string, adminId: string): Promise<{ ticket: unknown } | null> {
+    return internalRequest("POST", this.base, `/internal/tickets/${id}/assign`, this.token, { adminId }, this.fetchImpl);
+  }
+
+  async changeStatus(id: string, status: string, resolutionNote: string): Promise<{ ticket: unknown } | null> {
+    const body: Record<string, unknown> = { status };
+    if (resolutionNote) body.resolutionNote = resolutionNote;
+    return internalRequest("PATCH", this.base, `/internal/tickets/${id}/status`, this.token, body, this.fetchImpl);
+  }
+
+  async escalateTicket(id: string, note: string): Promise<{ ticket: unknown } | null> {
+    return internalRequest("POST", this.base, `/internal/tickets/${id}/escalate`, this.token, { note }, this.fetchImpl);
   }
 }
 

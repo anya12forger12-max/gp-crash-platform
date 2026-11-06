@@ -19,6 +19,7 @@ const env: AdminRiskEnv = adminRiskEnvSchema.parse({
   AUTH_URL: "http://localhost:3001",
   WALLET_URL: "http://localhost:3002",
   GAME_URL: "http://localhost:3003",
+  SUPPORT_URL: "http://support:3015",
 });
 
 function makeRedis(): TypeRedis {
@@ -46,7 +47,7 @@ describe("admin-risk-service", () => {
     published = [];
   });
 
-  const build = () =>
+  const build = (opts: { fetchImpl?: typeof fetch } = {}) =>
     buildAdminService({
       env,
       repo,
@@ -55,6 +56,7 @@ describe("admin-risk-service", () => {
         published.push({ type, payload: payload as Record<string, unknown> });
         return { streamKey: "", id: "" };
       },
+      ...(opts.fetchImpl ? { fetchImpl: opts.fetchImpl } : {}),
     });
 
   const tokenFor = (
@@ -254,6 +256,71 @@ describe("admin-risk-service", () => {
       expect(bad.statusCode).toBe(400);
       const missing = await app.inject({ method: "PATCH", url: `/v1/admin/risk/flags/${randomUUID()}`, headers: h, payload: { status: "dismissed" } });
       expect(missing.statusCode).toBe(404);
+    });
+  });
+
+  describe("support tickets (proxied to the support service)", () => {
+    const okResponse = (data: unknown, status = 200): Response =>
+      ({ ok: status >= 200 && status < 300, status, json: async () => ({ success: true, data }) }) as unknown as Response;
+
+    it("lists the ticket queue through the support service for a support-family admin", async () => {
+      const app = await build({
+        fetchImpl: (async () => okResponse({ tickets: [{ id: "ticket-1", status: "open" }] })) as unknown as typeof fetch,
+      });
+      const seed = await seedAdmin(repo, { role: "support" });
+      const res = await app.inject({ method: "GET", url: "/v1/admin/support/tickets", headers: { authorization: `Bearer ${tokenFor(seed.id, "support")}` } });
+      expect(res.statusCode).toBe(200);
+      expect(res.json().data.tickets).toHaveLength(1);
+    });
+
+    it("returns a ticket with its messages", async () => {
+      const app = await build({
+        fetchImpl: (async () => okResponse({ ticket: { id: "ticket-2", status: "open" }, messages: [{ id: "msg-1" }] })) as unknown as typeof fetch,
+      });
+      const seed = await seedAdmin(repo, { role: "risk" });
+      const res = await app.inject({ method: "GET", url: `/v1/admin/support/tickets/${randomUUID()}`, headers: { authorization: `Bearer ${tokenFor(seed.id, "risk")}` } });
+      expect(res.statusCode).toBe(200);
+      expect(res.json().data.ticket.id).toBe("ticket-2");
+      expect(res.json().data.messages).toHaveLength(1);
+    });
+
+    it("proxies an agent reply and returns the posted message", async () => {
+      const app = await build({
+        fetchImpl: (async () => okResponse({ message: { id: "msg-9", body: "We are reviewing this." } })) as unknown as typeof fetch,
+      });
+      const seed = await seedAdmin(repo, { role: "support" });
+      const res = await app.inject({
+        method: "POST",
+        url: `/v1/admin/support/tickets/${randomUUID()}/reply`,
+        headers: { authorization: `Bearer ${tokenFor(seed.id, "support")}` },
+        payload: { body: "We are reviewing this." },
+      });
+      expect(res.statusCode).toBe(200);
+      expect(res.json().data.message.body).toBe("We are reviewing this.");
+      expect(repo.auditLog.some((e) => e.action === "SUPPORT_TICKET_REPLY")).toBe(true);
+    });
+
+    it("proxies escalation and returns the updated ticket", async () => {
+      const app = await build({
+        fetchImpl: (async () => okResponse({ ticket: { id: "ticket-3", priority: "high" } })) as unknown as typeof fetch,
+      });
+      const seed = await seedAdmin(repo, { role: "superadmin" });
+      const res = await app.inject({
+        method: "POST",
+        url: `/v1/admin/support/tickets/${randomUUID()}/escalate`,
+        headers: { authorization: `Bearer ${tokenFor(seed.id, "superadmin")}` },
+        payload: {},
+      });
+      expect(res.statusCode).toBe(200);
+      expect(res.json().data.ticket.priority).toBe("high");
+    });
+
+    it("refuses a finance admin: the ticket surface is the support/risk family, not finance", async () => {
+      const app = await build();
+      const seed = await seedAdmin(repo, { role: "finance" });
+      const res = await app.inject({ method: "GET", url: "/v1/admin/support/tickets", headers: { authorization: `Bearer ${tokenFor(seed.id, "finance")}` } });
+      expect(res.statusCode).toBe(403);
+      expect(res.json().error.code).toBe("FORBIDDEN");
     });
   });
 
