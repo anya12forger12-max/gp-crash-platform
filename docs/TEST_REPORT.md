@@ -66,3 +66,24 @@ bash scripts/integration-coverage-check.sh   # every service must be exercised u
 ## 6. Verdict
 
 **All gates green; no known failing checks.** The platform is in a release-ready state for the v1.2.32+ lineage: lint, typecheck, unit, integration-coverage, secret-scan, nginx-MIME, landing, and pre-deploy all pass.
+
+## 7. Blueprint mapping status (steps 1–12, consolidated)
+
+The sports-betting blueprint was mapped section-by-section against the platform and the
+mapping phase closed on 2026-11-06.
+
+| Step | Blueprint area | Status |
+|---|---|---|
+| 1 | Planning the app (platform, features, multi-account, biometric, notifications) | 🟡 mobile+web via Capacitor wrapper; multi-account/biometric/notifications deferred |
+| 2 | Database design (user / matches / bet / transaction models) | 🟡 user+bet+ledger ✅; matches ❌ (odds-provider/licence decision) |
+| 3 | Backend setup (Node/Express-or-Django, JWT, hashing, bet endpoints) | ✅ Node/Fastify + JWT + hash + endpoints |
+| 4 | Frontend design (responsive, Material) | 🟡 Tailwind mobile-first ✅; Material = deviation |
+| 5 | Auth implementation (Firebase-or-similar, hashed, bet-user link) | 🟡 custom JWT (deviation); hashed ✅; link ✅ |
+| 6 | Betting logic (odds fetch, real-time, comparison) | 🟡 real-time ✅; odds/comparison → open go/no-go |
+| 7 | UI development (bet screens, history, accounts, notifications) | 🟡 screens ✅; notifications ❌ |
+| 8 | Testing (unit/native, manual Android) | ✅ JS suites + Android APK; native deviation |
+| 9 | Optimization & deployment (optimize, manual update, sign, upload) | ✅ gates + signing + MIME |
+| 10 | Post-launch (monitor, fix, update) | ✅ support/OTA/admin/crash/analytics mapped |
+
+**Closure**: spec-valid scope implemented and verified; remaining gaps deferred behind the
+open human-gated decisions.
