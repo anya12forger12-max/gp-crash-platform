@@ -1,10 +1,11 @@
 import { describe, it, expect } from "vitest";
-import { verifyServerSeed, serverSeedHash, toDecimal } from "@gp/shared-types";
+import { verifyServerSeed, serverSeedHash, toDecimal, hmacSha256Hex } from "@gp/shared-types";
 import { pad8 } from "../src/engines/index.js";
 
 import {
   createSlotEngine,
   createCrashAdapter,
+  createRouletteEngine,
   GameRegistry,
   assertEngineShape,
   stakePayout,
@@ -312,5 +313,43 @@ describe("the slot paytable is economically sound", () => {
       expect(r).toBeGreaterThan(85);
       expect(r).toBeLessThan(105);
     }
+  });
+});
+
+describe("the casino instant game (roulette)", () => {
+  const roulette = createRouletteEngine();
+  const serverSeed = "cd".repeat(32);
+  const clientSeed = "roulette-harness";
+
+  function draw(nonce: number): number {
+    const digest = hmacSha256Hex(serverSeed, `${clientSeed}:${nonce}`);
+    return parseInt(digest.slice(0, 8), 16) % 37;
+  }
+
+  it("is instant and cannot cash out", () => {
+    expect(roulette.code).toBe("roulette");
+    expect(roulette.displayName).toBe("Roulette");
+    expect(roulette.mode).toBe("instant");
+    expect(roulette.supportsAutoCashout).toBe(false);
+  });
+
+  it("pays a winning straight bet at 35:1 less the house edge", () => {
+    const outcome = draw(1);
+    const r = roulette.resolveBet!({ serverSeed, clientSeed, nonce: 1, stake: "10.00000000", houseEdge: 0.01 }, { kind: "straight", number: outcome });
+    expect(r.status).toBe("won");
+    expect(Number(r.multiplier)).toBeCloseTo(34.65, 5);
+    expect(Number(r.payout)).toBeCloseTo(346.5, 5);
+  });
+
+  it("loses a straight bet that does not match the drawn number", () => {
+    const r = roulette.resolveBet!({ serverSeed, clientSeed, nonce: 2, stake: "10.00000000", houseEdge: 0.01 }, { kind: "straight", number: 0 });
+    expect(r.status).toBe("lost");
+    expect(Number(r.payout)).toBe(0);
+  });
+
+  it("is deterministic for the same seed triple and nonce", () => {
+    const a = roulette.resolveBet!({ serverSeed, clientSeed, nonce: 3, stake: "10.00000000", houseEdge: 0.01 }, { kind: "straight", number: draw(3) });
+    const b = roulette.resolveBet!({ serverSeed, clientSeed, nonce: 3, stake: "10.00000000", houseEdge: 0.01 }, { kind: "straight", number: draw(3) });
+    expect(a).toEqual(b);
   });
 });

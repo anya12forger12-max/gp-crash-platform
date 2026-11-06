@@ -2,12 +2,13 @@ import { describe, it, expect, beforeEach } from "vitest";
 import { randomUUID } from "node:crypto";
 import RedisMock from "ioredis-mock";
 import type Redis from "ioredis";
+import { hmacSha256Hex } from "@gp/shared-types";
 
 type TypeRedis = Redis;
 
 import { buildGameService } from "../src/app.js";
 import { CrashRoundEngine, type RoundEngineConfig } from "../src/engine.js";
-import { createCrashAdapter, createSlotEngine, GameRegistry } from "../src/engines/index.js";
+import { createCrashAdapter, createRouletteEngine, createSlotEngine, GameRegistry } from "../src/engines/index.js";
 import { gameEnvSchema } from "../src/env.js";
 import { FakeGameRepository } from "./fake-repo.js";
 import { FakeWalletClient } from "./fake-wallet.js";
@@ -54,6 +55,7 @@ interface Built {
   app: Awaited<ReturnType<typeof buildGameService>>;
   wallet: FakeWalletClient;
   published: Array<{ type: string; payload: Record<string, unknown> }>;
+  repo: FakeGameRepository;
 }
 
 async function build(withRegistry = true, walletOverride?: FakeWalletClient): Promise<Built> {
@@ -99,10 +101,10 @@ async function build(withRegistry = true, walletOverride?: FakeWalletClient): Pr
     wallet,
     publish: publish as never,
     ...(withRegistry
-      ? { registry: new GameRegistry().register(createCrashAdapter()).register(createSlotEngine()) }
+      ? { registry: new GameRegistry().register(createCrashAdapter()).register(createRouletteEngine()).register(createSlotEngine()) }
       : {}),
   });
-  return { app, wallet, published };
+  return { app, wallet, published, repo };
 }
 
 const asUser = () => ({ "x-user-id": USER }) as Record<string, string>;
@@ -113,12 +115,16 @@ describe("instant games through the service", () => {
     const res = await app.inject({ method: "GET", url: "/v1/games/instant" });
     expect(res.statusCode).toBe(200);
     const data = res.json().data;
-    expect(data.items.map((i: { code: string }) => i.code).sort()).toEqual(["crash", "slot"]);
+    expect(data.items.map((i: { code: string }) => i.code).sort()).toEqual(["crash", "roulette", "slot"]);
     const slot = data.items.find((i: { code: string }) => i.code === "slot");
     expect(slot.mode).toBe("instant");
     expect(slot.supportsAutoCashout).toBe(false);
+    const roulette = data.items.find((i: { code: string }) => i.code === "roulette");
+    expect(roulette.mode).toBe("instant");
+    expect(roulette.supportsAutoCashout).toBe(false);
     expect(data.timed).toContain("crash");
     expect(data.instant).toContain("slot");
+    expect(data.instant).toContain("roulette");
   });
 
   it("resolves a bet, takes the stake, and records a settled outcome", async () => {
@@ -326,5 +332,75 @@ describe("instant games through the service", () => {
     // an unresolved spin must not reach rewards or tournament standings
     expect(wallet.ledger).toHaveLength(0);
     expect(published.filter((p) => p.type === "bet.settled")).toHaveLength(0);
+  });
+
+  it("settles a roulette casino bet and pays the win", async () => {
+    const { app, wallet, published, repo } = await build();
+    // roulette needs a round of its own to record the bet against (NOT NULL round_id)
+    repo.games.push({ id: 3, code: "roulette", name: "Roulette", enabled: true });
+    const seed = await repo.createServerSeed("ef".repeat(32));
+    repo.userSeeds.push({ id: randomUUID(), userId: USER, serverSeedId: seed.id, clientSeed: "roulette-harness", nonce: "0", active: true, createdAt: new Date().toISOString() });
+    await repo.createRound({
+      id: randomUUID(),
+      gameId: 3,
+      roundNumber: "1",
+      serverSeedId: seed.id,
+      seedHash: seed.seedHash,
+      clientSeed: "roulette-harness",
+      nonce: "1",
+      crashPoint: "1",
+    });
+
+    const digest = hmacSha256Hex("ef".repeat(32), "roulette-harness:2");
+    const drawn = parseInt(digest.slice(0, 8), 16) % 37;
+    const res = await app.inject({
+      method: "POST",
+      url: "/v1/games/instant/roulette/bets",
+      headers: asUser(),
+      payload: { userId: USER, amount: "10.00000000", idempotencyKey: randomUUID(), bet: { kind: "straight", number: drawn } },
+    });
+    expect(res.statusCode).toBe(200);
+    const data = res.json().data;
+    expect(data.bet.status).toBe("cashed_out");
+    expect(data.outcome.status).toBe("won");
+    // stake taken once, payout credited once, settlement published once
+    expect(wallet.ledger.filter((e) => e.type === "bet")).toHaveLength(1);
+    expect(wallet.ledger.filter((e) => e.type === "payout")).toHaveLength(1);
+    expect(Number(wallet.ledger.filter((e) => e.type === "payout")[0]?.amount)).toBe(Number(data.bet.payout));
+    expect(published.filter((p) => p.type === "bet.settled")).toHaveLength(1);
+    expect(published[0]?.payload.game).toBe("roulette");
+  });
+
+  it("settles a losing roulette bet without crediting a payout", async () => {
+    const { app, wallet, published, repo } = await build();
+    repo.games.push({ id: 3, code: "roulette", name: "Roulette", enabled: true });
+    const seed = await repo.createServerSeed("ef".repeat(32));
+    repo.userSeeds.push({ id: randomUUID(), userId: USER, serverSeedId: seed.id, clientSeed: "roulette-harness", nonce: "0", active: true, createdAt: new Date().toISOString() });
+    await repo.createRound({
+      id: randomUUID(),
+      gameId: 3,
+      roundNumber: "1",
+      serverSeedId: seed.id,
+      seedHash: seed.seedHash,
+      clientSeed: "roulette-harness",
+      nonce: "1",
+      crashPoint: "1",
+    });
+    const digest = hmacSha256Hex("ef".repeat(32), "roulette-harness:2");
+    const drawn = parseInt(digest.slice(0, 8), 16) % 37;
+    const res = await app.inject({
+      method: "POST",
+      url: "/v1/games/instant/roulette/bets",
+      headers: asUser(),
+      payload: { userId: USER, amount: "10.00000000", idempotencyKey: randomUUID(), bet: { kind: "straight", number: (drawn + 1) % 37 } },
+    });
+    expect(res.statusCode).toBe(200);
+    const data = res.json().data;
+    expect(data.bet.status).toBe("lost");
+    expect(data.outcome.status).toBe("lost");
+    expect(wallet.ledger.filter((e) => e.type === "payout")).toHaveLength(0);
+    expect(data.bet.payout).toBe("0.00000000");
+    expect(published.filter((p) => p.type === "bet.settled")).toHaveLength(1);
+    expect(published[0]?.payload.game).toBe("roulette");
   });
 });

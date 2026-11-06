@@ -280,7 +280,7 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
       return denom(reply, 422, ERROR_CODES.VALIDATION_ERROR, `${code} is a timed game; use the crash bet route`);
     }
 
-    const body = (req.body ?? {}) as { userId?: string; amount?: string; idempotencyKey?: string };
+    const body = (req.body ?? {}) as { userId?: string; amount?: string; idempotencyKey?: string; bet?: unknown };
     if (!body.userId || !body.amount || !body.idempotencyKey) {
       return denom(reply, 400, ERROR_CODES.VALIDATION_ERROR, "userId, amount and idempotencyKey are required");
     }
@@ -353,7 +353,7 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
       nonce: nonceNumber,
       stake: amount,
       houseEdge: config.houseEdge,
-    });
+    }, body.bet);
     const payout = outcome.status === "lost" ? "0.00000000" : stakePayout(amount, outcome.multiplier);
 
     const bet = await repo.insertBet({

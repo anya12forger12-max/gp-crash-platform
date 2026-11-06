@@ -79,9 +79,10 @@ export interface GameEngine {
   /**
    * Resolve a bet immediately. Required for instant engines, forbidden for timed
    * ones — the guard in `assertEngineShape` enforces it rather than trusting a
-   * convention.
+   * convention. Casino instant engines take the wager itself (`bet`) so the
+   * payout table can be evaluated against the drawn outcome.
    */
-  resolveBet?(request: OutcomeRequest): BetOutcome;
+  resolveBet?(request: OutcomeRequest, bet?: unknown): BetOutcome;
 }
 
 /** Shared stake helpers, so no engine re-implements the money arithmetic. */
@@ -249,6 +250,130 @@ class SlotEngine implements GameEngine {
     const slice = digestHex.slice(start, start + WINDOW);
     return parseInt(slice, 16) % this.reelSize;
   }
+}
+
+/**
+ * Roulette: the first casino instant game.
+ *
+ * Built through the same `GameEngine` seam as crash and the reel slot, so it
+ * inherits provable fairness (HMAC commitment + per-bet nonce) rather than
+ * re-deciding it, and inherits the instant-mode contract: the outcome is fully
+ * determined when the bet is placed, there is no cash-out window, and settlement
+ * happens in the placing request.
+ *
+ * The engine draws one roulette number (0-36) from the same per-bet HMAC
+ * commitment the fairness endpoints expose, then evaluates the wager:
+ *
+ *   straight  — picked number, pays 35:1
+ *   dozen     — picked dozen (1-3), pays 2:1
+ *   column    — picked column (1-3), pays 2:1
+ *   red/black, odd/even, low/high — flat bets paying 1:1
+ *
+ * The house edge is applied to the payout multiplier exactly as it is for the
+ * slot (once, at the combined multiplier), and a losing bet settles at zero.
+ */
+export type RouletteBetKind =
+  | "straight"
+  | "dozen"
+  | "column"
+  | "red"
+  | "black"
+  | "odd"
+  | "even"
+  | "low"
+  | "high";
+
+export interface RouletteBet {
+  kind: RouletteBetKind;
+  /** straight: picked number (0-36); dozen/column: 1-3; low/high: 1=bets 1-18, 2=bets 19-36. */
+  number?: number | null;
+  /** red/black side for color bets. */
+  color?: "red" | "black";
+  /** odd/even side for parity bets. */
+  parity?: "odd" | "even";
+}
+
+const RED_NUMBERS = new Set([1, 3, 5, 7, 9, 12, 14, 16, 18, 19, 21, 23, 25, 27, 30, 32, 34, 36]);
+const STRAIGHT_ODDS = 35;
+const LINE_ODDS = 2;
+const FLAT_ODDS = 1;
+
+const isRed = (n: number): boolean => n === 0 ? false : RED_NUMBERS.has(n);
+
+class RouletteEngine implements GameEngine {
+  readonly code = "roulette";
+  readonly displayName = "Roulette";
+  readonly mode = "instant" as const;
+  readonly supportsAutoCashout = false;
+  private readonly houseEdge: number;
+
+  constructor(cfg: { houseEdge?: number } = {}) {
+    this.houseEdge = cfg.houseEdge ?? 0.01;
+  }
+
+  isWinningAt(): boolean {
+    throw new Error("roulette: isWinningAt is not meaningful; an instant engine resolves at placement");
+  }
+
+  cashoutPayout(): string {
+    throw new Error("roulette: cashoutPayout is not meaningful; there is no cash-out window");
+  }
+
+  roundOutcome(request: Omit<OutcomeRequest, "stake">): RoundOutcome {
+    const outcome = this.#draw(request);
+    // For an instant casino game the round-level result is the drawn outcome;
+    // the authoritative per-bet settlement (odds + stake) lives in resolveBet.
+    return { multiplier: pad8("1"), detail: { outcome } };
+  }
+
+  resolveBet(request: OutcomeRequest, bet?: RouletteBet): BetOutcome {
+    const outcome = this.#draw(request);
+    const odds = bet ? this.#oddsFor(bet, outcome) : null;
+    if (!odds) {
+      return { status: "lost", multiplier: pad8("0"), payout: pad8("0") };
+    }
+    const multiplier = toDecimal(odds).times(toDecimal(1).minus(this.houseEdge));
+    if (multiplier.lte(0)) {
+      return { status: "lost", multiplier: pad8("0"), payout: pad8("0") };
+    }
+    return { status: "won", multiplier: pad8(multiplier), payout: stakePayout(request.stake, toMoney(multiplier)) };
+  }
+
+  #draw(request: Omit<OutcomeRequest, "stake">): number {
+    const digest = hmacSha256Hex(request.serverSeed, `${request.clientSeed}:${request.nonce}`);
+    return parseInt(digest.slice(0, 8), 16) % 37;
+  }
+
+  #oddsFor(bet: RouletteBet, outcome: number): number | null {
+    switch (bet.kind) {
+      case "straight":
+        return bet.number === outcome ? STRAIGHT_ODDS : null;
+      case "dozen":
+        return bet.number === Math.floor(outcome / 12) + 1 ? LINE_ODDS : null;
+      case "column":
+        return bet.number === Math.floor((outcome - 1) / 3) + 1 ? LINE_ODDS : null;
+      case "red":
+        return isRed(outcome) === (bet.color === "red") ? FLAT_ODDS : null;
+      case "black":
+        return isRed(outcome) === (bet.color === "black") ? FLAT_ODDS : null;
+      case "odd":
+        return (outcome % 2) === (bet.parity === "odd" ? 1 : 0) ? FLAT_ODDS : null;
+      case "even":
+        return (outcome % 2) === (bet.parity === "even" ? 1 : 0) ? FLAT_ODDS : null;
+      case "low":
+        return (outcome >= 1 && outcome <= 18) === (bet.number === 1) ? FLAT_ODDS : null;
+      case "high":
+        return (outcome >= 19 && outcome <= 36) === (bet.number === 2) ? FLAT_ODDS : null;
+      default:
+        return null;
+    }
+  }
+}
+
+export function createRouletteEngine(cfg: { houseEdge?: number } = {}): GameEngine {
+  const engine = new RouletteEngine(cfg);
+  assertEngineShape(engine);
+  return engine;
 }
 
 /** Crash engine, expressed against the interface so both are interchangeable. */

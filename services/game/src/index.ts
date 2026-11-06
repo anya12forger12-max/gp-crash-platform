@@ -7,7 +7,7 @@ import { PgGameRepository } from "./repo.js";
 import { CrashRoundEngine, type PublishEvent } from "./engine.js";
 import { HttpWalletClient } from "./wallet.js";
 import { buildGameService } from "./app.js";
-import { createCrashAdapter, createSlotEngine, GameRegistry } from "./engines/index.js";
+import { createCrashAdapter, createSlotEngine, createRouletteEngine, GameRegistry } from "./engines/index.js";
 import { loadEngineConfig, syncEngineConfig } from "./config-sync.js";
 
 const env = loadEnv(gameEnvSchema);
@@ -38,7 +38,8 @@ const engine = new CrashRoundEngine({
 // mis-declared engine fails at startup rather than at the first bet.
 const registry = new GameRegistry()
   .register(createCrashAdapter())
-  .register(createSlotEngine());
+  .register(createSlotEngine())
+  .register(createRouletteEngine());
 
 const app = await buildGameService({ env, repo, redis, engine, wallet, publish, registry });
 
