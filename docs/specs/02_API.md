@@ -22,6 +22,7 @@ Route /v1/* to the correct internal service:
 | /v1/vip | VIP Service |
 | /v1/referral | Referral Service |
 | /v1/app | Asset/OTA Service |
+| /v1/support | Support Service |
 | /v1/admin | Admin & Risk Service |
 Validate JWT on authenticated routes; inject X-User-Id and X-Device-Id headers downstream
 Public routes (no JWT): /v1/auth/register, /v1/auth/login, /v1/auth/refresh, /v1/app/version, /v1/payments/webhook/*
@@ -131,6 +132,25 @@ Operator Risk & Admin Dashboard Service — Endpoints (admin JWT + role check)
 | PATCH | /v1/admin/users/:id/status | risk | Suspend/activate → Auth internal |
 | GET | /v1/admin/config | superadmin | All config |
 | PATCH | /v1/admin/config/:key | superadmin | Update value → publish config.updated |
+
+Support Service — Public Endpoints (player; JWT via gateway, caller identity injected downstream)
+| Method | Endpoint | Purpose |
+|---|---|---|
+| POST | /v1/support/tickets | Open a ticket: `{ subject, category, priority?, body }` → `{ ticket, messages }` (201) |
+| GET | /v1/support/tickets | List the caller's own tickets → `{ tickets }` |
+| GET | /v1/support/tickets/:id | Read one of the caller's own tickets with messages → `{ ticket, messages }` (404, not 403, for another user's ticket) |
+| POST | /v1/support/tickets/:id/messages | Reply `{ body }` → `{ message }` (201); refused 422 once resolved/closed |
+
+Support Service — Internal Endpoints (called by Admin & Risk via service token; agent RBAC family `support`/`risk`/`superadmin` enforced in admin-risk before forwarding)
+| Method | Endpoint | Purpose |
+|---|---|---|
+| GET | /internal/tickets | Agent queue: `?status=&priority=&limit=` → `{ tickets }` |
+| POST | /internal/tickets/:id/view | Record agent view + justification `{ justification }` → `{ ticket, messages }` |
+| POST | /internal/tickets/:id/reply | Agent reply `{ body }` → `{ message }` (201); refuses 422 when resolved/closed; moves open → pending |
+| POST | /internal/tickets/:id/assign | Assign `{ adminId }` → `{ ticket }` |
+| PATCH | /internal/tickets/:id/status | `{ status, resolutionNote? }` → `{ ticket }`; resolve requires resolutionNote (400) |
+| POST | /internal/tickets/:id/escalate | `{ note? }` → `{ ticket }`; ladder low→normal→high→urgent, past urgent refused 422 |
+
 Added Endpoints (required for a complete working app)
 All Services — Health
 | Method | Endpoint | Purpose |

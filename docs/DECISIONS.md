@@ -127,6 +127,14 @@ Unresolved ambiguities and intentional deviations from the specs, recorded per A
 - **Synthetic labels must be backed by the activity they name**: a "funnel" account with no deposits, or a "round amounts" account with no bets, is a label the data does not support. Guarded in the generator and asserted in the tests, because training on mismatched labels teaches nothing.
 - **Three real bugs were caught by writing the harness rather than by code review**: withdrawals were emitted as `flow="withdraw"` while the feature extractor read `flow="withdrawal"`, so withdrawals were never counted and the velocity rule could not fire; the device-cluster feature read a pandas Series as if it were a dict, so every account silently got the default of 1; and the funnel ratio returned 0.0 for the most suspicious shape there is (deposited heavily, withdrew nothing).
 
+## Support Service (2026-11-06)
+
+- **Ticket state machine is fail-closed across both surfaces**: open → pending on the first agent reply; resolve requires a resolution note (400 without one); replies after resolve/closed refused with 422; escalation ladder low→normal→high→urgent refuses past urgent (422). Player and agent surfaces share the same repo transitions, so no surface can drift from the rule.
+- **`bet.settled` history consumption requires `roundId`**: settlement history reads the event with the round id attached; a slot settlement that cannot be resolved to a round is dropped rather than guessed, so no payout is ever fabricated for an unknown round.
+- **Agent actions are double-trailled**: the support-side ticket events (view justification, replies, assigns, status changes, escalations) and the admin-risk hash-chained audit log record the same actions from the operator side; either alone would be a half-trail.
+- **Admin support proxy is graceful-fail**: `/v1/admin/support/*` returns 503 when the support service is unconfigured, 502 when it is unreachable; admin JWT auth + the RBAC family (`support`, `risk`, `superadmin`) remain enforced in admin-risk in front of the forward.
+- **Player web surface parity**: the player SPA now calls the support endpoints end to end (`apps/web/src/features/support/support-screen.tsx` + `endpoints.support*`), mirroring the responsible-gambling screen pattern (useCallback load + useEffect, fail-closed error states, retry).
+
 ## Sports-betting proposal (2026-11-05)
 
 The following entries record a **proposal** to build a sports-betting product on this platform. They are planning artifacts, not an authorization to build. The sports-book code does not exist; the crash engine remains the only game (`services/game`, code `crash`). The sequencing follows `docs/ROADMAP.md` ("Sports betting — last; needs a data licence and multi-leg settlement") and `README.md#licensing-and-compliance`. No service, migration, or client code was added by this entry.
