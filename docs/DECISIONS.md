@@ -135,6 +135,28 @@ Unresolved ambiguities and intentional deviations from the specs, recorded per A
 - **Admin support proxy is graceful-fail**: `/v1/admin/support/*` returns 503 when the support service is unconfigured, 502 when it is unreachable; admin JWT auth + the RBAC family (`support`, `risk`, `superadmin`) remain enforced in admin-risk in front of the forward.
 - **Player web surface parity**: the player SPA now calls the support endpoints end to end (`apps/web/src/features/support/support-screen.tsx` + `endpoints.support*`), mirroring the responsible-gambling screen pattern (useCallback load + useEffect, fail-closed error states, retry).
 
+## BetMatch product brief (requirements re-issue, 2026-11-06)
+
+- **BetMatch is the re-issued betting-app product brief** (owner, 2026-11-06): the canonical
+  product requirements for the sports-betting product this platform will host. Restated in
+  seven sections — app name ("BetMatch"); overview (browse football/tennis/basketball, preferred
+  match types and leagues, event overview with odds and winning probabilities, accounts and
+  payment methods); features (auth, sport/league browsing, match detail, one-click and multi-bet
+  placement, odds comparison, real-time updates, cashout, account management, notifications,
+  transaction history, social sharing); technical (Android APK, memory/performance budget, payment
+  method bank, TLS); additional features (news/scores/fixtures real-time, in-play betting, media
+  odds integration, affiliate program, gamification such as virtual coins/badges/rewards); design
+  (user-friendly, dark/light, clear odds typography, responsive Android); analytics (user
+  behavior, conversion rates, win rates).
+- **The re-issue is a planning artifact, not a build authorization**: per `AGENTS.md`, nothing in
+  the brief adds product scope to the build. Its features map to existing spec equivalents (Home /
+  Lobby, games grid, crash bet panel, wallet + history) or to deliberate deferrals pending the
+  open decisions (odds feed/licence, multi-leg settlement, notifications, social sharing).
+- **No new decisions were made by the re-issue**: it restates the draft's open questions. The
+  three go/no-go decisions (crash-only vs new book; real-money vs free-play; v1 sports, bet types,
+  and odds provider) and the human-gated licence/compliance/data-rights/rules-of-engagement items
+  in `docs/TODO_HUMAN.md` remain the gating set for any sports-bet code.
+
 ## Sports-betting proposal (2026-11-05)
 
 The following entries record a **proposal** to build a sports-betting product on this platform. They are planning artifacts, not an authorization to build. The sports-book code does not exist; the crash engine remains the only game (`services/game`, code `crash`). The sequencing follows `docs/ROADMAP.md` ("Sports betting — last; needs a data licence and multi-leg settlement") and `README.md#licensing-and-compliance`. No service, migration, or client code was added by this entry.
