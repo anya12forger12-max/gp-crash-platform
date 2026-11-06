@@ -166,11 +166,21 @@ function isUniqueViolation(err: unknown): boolean {
 export async function buildGameService(opts: GameBuildOptions): Promise<FastifyInstance> {
   const { env, repo, redis, engine, wallet } = opts;
   const registry = opts.registry;
-  const publish: PublishEvent = opts.publish ?? (async (type, payload) => new EventBus(env.REDIS_URL).publish(type, payload));
+  // One shared EventBus for the fallback path. Building a new bus per publish
+  // created 4 Redis connections per event (producer/consumer/pub/sub), which
+  // leaked under load; the production entrypoint passes its own shared bus,
+  // but standalone/test builds hit this default. Lazy so apps that inject
+  // their own publish never open connections they don't use.
+  let fallbackBus: EventBus | null = null;
+  const getFallbackBus = (): EventBus => (fallbackBus ??= new EventBus(env.REDIS_URL));
+  const publish: PublishEvent = opts.publish ?? (async (type, payload) => getFallbackBus().publish(type, payload));
   void redis;
 
   const app = Fastify({ logger: { level: env.LOG_LEVEL } });
   registerErrorHandler(app);
+  app.addHook("onClose", async () => {
+    await fallbackBus?.close();
+  });
 
   const authedUserId = (req: { headers: Record<string, unknown> }): string | null => {
     const userId = req.headers["x-user-id"];
