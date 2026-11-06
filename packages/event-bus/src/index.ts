@@ -6,6 +6,9 @@ const STREAM_PREFIX = "events:";
 const DLQ_PREFIX = "dlq:";
 const SEEN_PREFIX = "event:seen:";
 
+/** Cap on entries per event/DLQ stream. `~` makes the trim approximate. */
+export const STREAM_MAXLEN = 10_000;
+
 export interface PublishOptions {
   /** optional dedupe window: if an event with the same id was already seen, skip publish */
   dedupeWindowMs?: number;
@@ -136,7 +139,15 @@ export class EventBus {
       publishedAt: new Date().toISOString(),
     };
     const streamKey = toStreamKey(type);
-    const messageId = await this.producer.xadd(streamKey, "*", "envelope", JSON.stringify(envelope));
+    const messageId = await this.producer.xadd(
+      streamKey,
+      "*",
+      "envelope",
+      JSON.stringify(envelope),
+      "MAXLEN",
+      "~",
+      String(STREAM_MAXLEN),
+    );
     if (messageId === null) {
       throw new Error(`xadd returned null for stream ${streamKey}`);
     }
@@ -226,7 +237,15 @@ export class EventBus {
             await this.consumer.xack(streamKey, group, streamId);
           } catch (err) {
             onError?.(err);
-            await this.consumer.xadd(toDlqKey(type), "*", "envelope", JSON.stringify({ ...envelope, error: String(err) }));
+            await this.consumer.xadd(
+              toDlqKey(type),
+              "*",
+              "envelope",
+              JSON.stringify({ ...envelope, error: String(err) }),
+              "MAXLEN",
+              "~",
+              String(STREAM_MAXLEN),
+            );
             await this.consumer.xack(streamKey, group, streamId);
           }
         }
@@ -253,7 +272,15 @@ export class EventBus {
   }
 
   async publishToDlq(type: string, envelope: EventEnvelope, cause: unknown): Promise<void> {
-    await this.producer.xadd(toDlqKey(type), "*", "envelope", JSON.stringify({ ...envelope, error: String(cause) }));
+    await this.producer.xadd(
+      toDlqKey(type),
+      "*",
+      "envelope",
+      JSON.stringify({ ...envelope, error: String(cause) }),
+      "MAXLEN",
+      "~",
+      String(STREAM_MAXLEN),
+    );
   }
 
   /** Count entries in dlq:<type> (for admin restart/backfill decisions). */
