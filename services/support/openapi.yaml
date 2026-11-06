@@ -1,0 +1,393 @@
+openapi: 3.0.3
+info:
+  title: Support Service
+  description: Player support tickets. Player routes read the caller's own tickets via the gateway-injected x-user-id header; agent routes are internal-only, called by admin-risk with the service token plus x-admin-id / x-admin-role headers re-checked here.
+  version: 0.1.0
+servers:
+  - url: http://localhost:3015
+paths:
+  /health:
+    get:
+      summary: Liveness probe
+      operationId: supportHealth
+      responses:
+        "200":
+          description: Service is up
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: ok
+                  service:
+                    type: string
+                    example: support
+  /v1/support/tickets:
+    post:
+      summary: Open a support ticket
+      operationId: createTicket
+      security:
+        - GatewayUserHeader: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [subject, category, body]
+              properties:
+                subject:
+                  type: string
+                  minLength: 3
+                  maxLength: 120
+                category:
+                  type: string
+                  enum: [account, payment, game, responsible_gaming, other]
+                priority:
+                  type: string
+                  enum: [low, normal, high, urgent]
+                body:
+                  type: string
+                  minLength: 1
+                  maxLength: 4000
+      responses:
+        "201":
+          description: Ticket created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiSuccess"
+        "400":
+          description: VALIDATION_ERROR (invalid ticket payload)
+        "401":
+          description: UNAUTHORIZED (missing user context)
+    get:
+      summary: List the caller's own tickets
+      operationId: listMyTickets
+      security:
+        - GatewayUserHeader: []
+      responses:
+        "200":
+          description: Caller's tickets
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiSuccess"
+        "401":
+          description: UNAUTHORIZED (missing user context)
+  /v1/support/tickets/{id}:
+    get:
+      summary: Read one of the caller's own tickets with its messages
+      operationId: getTicket
+      security:
+        - GatewayUserHeader: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Ticket and messages
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiSuccess"
+        "401":
+          description: UNAUTHORIZED (missing user context)
+        "404":
+          description: Ticket not found (includes other users' tickets)
+  /v1/support/tickets/{id}/messages:
+    post:
+      summary: Reply on one of the caller's own tickets
+      operationId: replyTicket
+      security:
+        - GatewayUserHeader: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [body]
+              properties:
+                body:
+                  type: string
+                  minLength: 1
+                  maxLength: 4000
+      responses:
+        "201":
+          description: Message posted
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiSuccess"
+        "400":
+          description: VALIDATION_ERROR (body is required)
+        "401":
+          description: UNAUTHORIZED (missing user context)
+        "404":
+          description: Ticket not found
+        "422":
+          description: Ticket is resolved or closed
+  /internal/tickets:
+    get:
+      summary: Agent ticket queue (internal; called by admin-risk)
+      operationId: listTicketsAgent
+      security:
+        - ServiceToken: []
+      parameters:
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [open, pending, resolved, closed]
+        - name: priority
+          in: query
+          schema:
+            type: string
+            enum: [low, normal, high, urgent]
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+      responses:
+        "200":
+          description: Ticket queue
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiSuccess"
+        "400":
+          description: VALIDATION_ERROR (invalid status or priority filter)
+        "403":
+          description: FORBIDDEN (insufficient role for this operation)
+  /internal/tickets/{id}/view:
+    post:
+      summary: View a ticket with justification (internal; recorded as an event)
+      operationId: viewTicket
+      security:
+        - ServiceToken: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [justification]
+              properties:
+                justification:
+                  type: string
+                  minLength: 3
+                  maxLength: 500
+      responses:
+        "200":
+          description: Ticket and messages
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiSuccess"
+        "400":
+          description: VALIDATION_ERROR (justification required)
+        "403":
+          description: FORBIDDEN (insufficient role for this operation)
+        "404":
+          description: Ticket not found
+  /internal/tickets/{id}/reply:
+    post:
+      summary: Reply to a ticket as an agent (internal; recorded as an event)
+      operationId: agentReply
+      security:
+        - ServiceToken: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [body]
+              properties:
+                body:
+                  type: string
+                  minLength: 1
+                  maxLength: 4000
+      responses:
+        "201":
+          description: Message posted
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiSuccess"
+        "400":
+          description: VALIDATION_ERROR (body is required)
+        "403":
+          description: FORBIDDEN (insufficient role for this operation)
+        "404":
+          description: Ticket not found
+        "422":
+          description: Ticket is resolved or closed
+  /internal/tickets/{id}/assign:
+    post:
+      summary: Assign a ticket to an admin (internal; recorded as an event)
+      operationId: assignTicket
+      security:
+        - ServiceToken: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [adminId]
+              properties:
+                adminId:
+                  type: string
+                  minLength: 1
+                  maxLength: 128
+      responses:
+        "200":
+          description: Ticket updated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiSuccess"
+        "400":
+          description: VALIDATION_ERROR (adminId is required)
+        "403":
+          description: FORBIDDEN (insufficient role for this operation)
+        "404":
+          description: Ticket not found
+  /internal/tickets/{id}/status:
+    patch:
+      summary: Change ticket status (internal; recorded as an event)
+      operationId: setTicketStatus
+      security:
+        - ServiceToken: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status:
+                  type: string
+                  enum: [open, pending, resolved, closed]
+                resolutionNote:
+                  type: string
+                  minLength: 1
+                  maxLength: 2000
+      responses:
+        "200":
+          description: Ticket updated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiSuccess"
+        "400":
+          description: VALIDATION_ERROR (invalid status payload; resolutionNote required to resolve a ticket)
+        "403":
+          description: FORBIDDEN (insufficient role for this operation)
+        "404":
+          description: Ticket not found
+  /internal/tickets/{id}/escalate:
+    post:
+      summary: Escalate a ticket's priority (internal; recorded as an event)
+      operationId: escalateTicket
+      security:
+        - ServiceToken: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                note:
+                  type: string
+                  minLength: 1
+                  maxLength: 1000
+      responses:
+        "200":
+          description: Ticket updated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiSuccess"
+        "403":
+          description: FORBIDDEN (insufficient role for this operation)
+        "404":
+          description: Ticket not found
+        "422":
+          description: Ticket is already urgent
+components:
+  securitySchemes:
+    ServiceToken:
+      type: apiKey
+      in: header
+      name: x-service-token
+    GatewayUserHeader:
+      type: apiKey
+      in: header
+      name: x-user-id
+  schemas:
+    ApiSuccess:
+      type: object
+      required: [request_id, success, data]
+      properties:
+        request_id:
+          type: string
+        success:
+          type: boolean
+          example: true
+        data:
+          type: object
