@@ -2,7 +2,7 @@ import { createRoot } from "react-dom/client";
 import { Provider, useSelector } from "react-redux";
 import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
 import { adminStore, type AdminRootState } from "./admin-store.js";
-import { AdminShell, AdminLogin, OverviewPage, ExposurePage, WithdrawalsPage, RiskFlagsPage, UsersPage, ConfigPage, BundlesPage, AuditPage } from "./pages/pages.js";
+import { AdminShell, AdminLogin, OverviewPage, ExposurePage, WithdrawalsPage, RiskFlagsPage, UsersPage, SupportTicketsPage, ConfigPage, BundlesPage, AuditPage } from "./pages/pages.js";
 import "@gp/ui/tokens.css";
 import "./styles.css";
 
@@ -23,6 +23,7 @@ function App() {
           <Route path="/withdrawals" element={<Gate><WithdrawalsPage /></Gate>} />
           <Route path="/risk" element={<Gate><RiskFlagsPage /></Gate>} />
           <Route path="/users" element={<Gate><UsersPage /></Gate>} />
+          <Route path="/support" element={<Gate><SupportTicketsPage /></Gate>} />
           <Route path="/config" element={<Gate><ConfigPage /></Gate>} />
           <Route path="/bundles" element={<Gate><BundlesPage /></Gate>} />
           <Route path="/audit" element={<Gate><AuditPage /></Gate>} />

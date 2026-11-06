@@ -14,6 +14,7 @@ const PAGES: Array<{ path: string; label: string; roles: AdminRole[] }> = [
   { path: "/withdrawals", label: "Withdrawals", roles: ["finance", "superadmin"] },
   { path: "/risk", label: "Risk Flags", roles: ["risk", "superadmin"] },
   { path: "/users", label: "Users", roles: ["support", "risk", "finance", "superadmin"] },
+  { path: "/support", label: "Support", roles: ["support", "risk", "superadmin"] },
   { path: "/config", label: "Config", roles: ["superadmin"] },
   { path: "/bundles", label: "OTA Bundles", roles: ["superadmin"] },
   { path: "/audit", label: "Audit Log", roles: ["superadmin"] },
@@ -294,6 +295,139 @@ export function AuditPage() {
             </div>
           ))}
         </Card>
+      )}
+    </div>
+  );
+}
+
+export function SupportTicketsPage() {
+  type Ticket = { id: string; userId: string; subject: string; category: string; priority: string; status: string; assignedAdminId: string | null; createdAt: string; updatedAt: string; resolvedAt: string | null };
+  type TicketMessage = { id: string; ticketId: string; authorType: string; authorId: string; body: string; createdAt: string };
+  type TicketDetail = { ticket: Ticket; messages: TicketMessage[] };
+
+  const [tickets, setTickets] = useState<Ticket[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [detail, setDetail] = useState<TicketDetail | null>(null);
+  const [replyBody, setReplyBody] = useState("");
+  const [resolutionNote, setResolutionNote] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const load = () =>
+    adminApi<{ tickets: Ticket[] }>("/v1/admin/support/tickets")
+      .then((r) => { setTickets(r.tickets); setError(null); })
+      .catch((e) => setError(e instanceof Error ? e.message : "Could not load tickets"));
+
+  useEffect(() => { void load(); }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!selectedId) { setDetail(null); return; }
+    adminApi<TicketDetail>(`/v1/admin/support/tickets/${selectedId}`)
+      .then((d) => { if (!cancelled) setDetail(d); })
+      .catch((e) => { if (!cancelled) setError(e instanceof Error ? e.message : "Could not load ticket"); });
+    return () => { cancelled = true; };
+  }, [selectedId]);
+
+  const reloadDetail = async (id: string) => {
+    try { setDetail(await adminApi<TicketDetail>(`/v1/admin/support/tickets/${id}`)); setError(null); }
+    catch (e) { setError(e instanceof Error ? e.message : "Could not load ticket"); }
+  };
+
+  const sendReply = async () => {
+    if (!selectedId || !replyBody.trim()) return;
+    setBusy(true);
+    try {
+      await adminApi(`/v1/admin/support/tickets/${selectedId}/reply`, { method: "POST", body: { body: replyBody.trim() } });
+      setReplyBody("");
+      await load();
+      await reloadDetail(selectedId);
+    } catch (e) { setError(e instanceof Error ? e.message : "Could not send reply"); }
+    finally { setBusy(false); }
+  };
+
+  const escalate = async () => {
+    if (!selectedId) return;
+    setBusy(true);
+    try {
+      await adminApi(`/v1/admin/support/tickets/${selectedId}/escalate`, { method: "POST", body: {} });
+      await load();
+      await reloadDetail(selectedId);
+    } catch (e) { setError(e instanceof Error ? e.message : "Could not escalate"); }
+    finally { setBusy(false); }
+  };
+
+  const resolve = async () => {
+    if (!selectedId) return;
+    if (!resolutionNote.trim()) { setError("A resolution note is required to resolve a ticket."); return; }
+    setBusy(true);
+    try {
+      await adminApi(`/v1/admin/support/tickets/${selectedId}/status`, { method: "PATCH", body: { status: "resolved", resolutionNote: resolutionNote.trim() } });
+      setResolutionNote("");
+      await load();
+      await reloadDetail(selectedId);
+    } catch (e) { setError(e instanceof Error ? e.message : "Could not resolve ticket"); }
+    finally { setBusy(false); }
+  };
+
+  if (error) return <ErrorState message={error} onRetry={() => void load()} />;
+  if (!tickets) return <div className="flex flex-col gap-3">{[0, 1, 2].map((i) => <Skeleton key={i} className="h-20" />)}</div>;
+
+  return (
+    <div className="flex flex-col gap-4">
+      <SectionTitle>Support tickets</SectionTitle>
+      {tickets.length === 0 ? <EmptyState icon="🎧" title="No tickets" message="The agent queue is currently empty." /> : (
+        <Card>
+          {tickets.map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => setSelectedId(t.id)}
+              className="flex w-full flex-col gap-1 border-b border-[var(--border)] p-3 text-left last:border-0 hover:bg-[var(--surface-2)]"
+            >
+              <span className="flex items-center gap-2">
+                <span className="text-[var(--text-sm)] font-semibold">{t.subject}</span>
+                <Badge tone={t.status === "open" ? "live" : t.status === "resolved" ? "success" : "warning"}>{t.status}</Badge>
+              </span>
+              <span className="text-[var(--text-xs)] text-[var(--text-muted)]">{t.userId} · {t.category} · priority {t.priority}</span>
+            </button>
+          ))}
+        </Card>
+      )}
+
+      {selectedId ? (
+        detail ? (
+          <Card className="p-4">
+            <SectionTitle
+              action={<Badge tone="info">{detail.ticket.status}</Badge>}
+            >
+              Ticket {detail.ticket.id.slice(0, 8)}
+            </SectionTitle>
+            <p className="text-[var(--text-sm)] font-semibold">{detail.ticket.subject}</p>
+            <p className="text-[var(--text-xs)] text-[var(--text-muted)]">User {detail.ticket.userId} · {detail.ticket.category} · priority {detail.ticket.priority}</p>
+            <div className="mt-3 flex flex-col gap-2">
+              {detail.messages.map((m) => (
+                <div key={m.id} className="rounded-[var(--radius-input)] border border-[var(--border)] bg-[var(--surface-2)] p-3">
+                  <p className="text-[var(--text-xs)] text-[var(--text-muted)]">{m.authorType} · {m.authorId} · {m.createdAt}</p>
+                  <p className="text-[var(--text-sm)]">{m.body}</p>
+                </div>
+              ))}
+            </div>
+            <div className="mt-3 flex flex-col gap-2">
+              <Input label="Agent reply" value={replyBody} onChange={(e) => setReplyBody(e.target.value)} placeholder="Reply to the player" />
+              <div className="flex gap-2">
+                <Button onClick={() => void sendReply()} loading={busy} disabled={!replyBody.trim()}>Send reply</Button>
+                <Button variant="ghost" onClick={() => void escalate()} disabled={busy}>Escalate</Button>
+                <Button variant="danger" onClick={() => void resolve()} disabled={busy}>Resolve</Button>
+              </div>
+              <Input label="Resolution note" value={resolutionNote} onChange={(e) => setResolutionNote(e.target.value)} placeholder="Required to resolve" />
+            </div>
+          </Card>
+        ) : (
+          <Skeleton className="h-40" />
+        )
+      ) : (
+        <EmptyState icon="🎫" title="Select a ticket" message="Pick a ticket from the queue to read the thread and act on it." />
       )}
     </div>
   );
