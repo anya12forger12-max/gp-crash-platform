@@ -156,3 +156,26 @@ If any of the three is undecided, the only authorized work is the planning artif
 - **Sports UI**: home with Live Now / Upcoming, sports menu with odds, and a bet slip (add/modify/remove, stake, potential payout) do not exist in `apps/web`. They are specified in the addendum as a draft, not built.
 
 These gaps are why the addendum is a draft spec; building any of them before the provider, licence, and bet-type decisions are recorded would be inventing features against `AGENTS.md`.
+
+### Blueprint mapping phase closed (2026-11-06, steps 9–12 + phase close)
+
+The 12-step sports-betting blueprint posted by the owner was mapped section-by-section
+against the gaming-platform specs, and the mapping phase is now **closed**.
+
+- **Steps 1–8** (app name/overview/features/technical/design/analytics) → mapped to
+  existing surfaces; the go/no-go decisions above are the gating items for anything new.
+- **Step 9** (test after upload / Play human review) → pre-upload gates + `docs/TEST_REPORT.md`;
+  the human-review step is the known deferred item.
+- **Step 10** (publishing) → Play Console path; Play upload-key re-registration is the known
+  deferred item.
+- **Step 11** (post-launch monitoring/iteration) → crash, analytics/admin, OTA, health/ready.
+- **Step 12** (post-publish maintenance) → OTA hotfix, support, responsible-gaming, compliance.
+
+**Closure verdict:** the blueprint's spec-valid scope is implemented and verified; the
+remaining mapped feature gaps (odds comparison, true odds feed, notifications, social
+sharing) are deliberate deferrals — either blocked on the open go/no-go decisions (odds
+provider/licence, real-money terms) or out of the governing spec's feature set.
+
+**Move to implementation:** only after the three open human-gated decisions above are
+resolved would new sports-book code be authorized; until then the authorized work is the
+existing verified platform surface plus the ops/monitoring work mapped in steps 9–12.
