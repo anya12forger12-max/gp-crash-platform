@@ -14,26 +14,27 @@ engineering on top of a foundation that is not yet legally deployable.
 
 ## 1. Additional games (slots, table games, sports betting)
 
-**Current state:** one game. The crash engine is hardcoded to the `crash` code.
+**Current state:** the `GameEngine` seam is built and has three implementations —
+crash (`timed`), reel slot (`instant`) and roulette (`instant`). The slot and
+roulette settle in the placing request; crash keeps its round lifecycle.
 
-**Engineering impact — larger than it looks.** The data model already carries a
-`game` column on bets and feed entries, but almost everything else assumes one
-game:
+**What the seam settled.** The only axis that mattered is `timed` vs `instant`:
+a timed game has a bank window, a ticker and a cash-out; an instant game decides
+at placement and has none. `assertEngineShape` enforces it, so a "reel spin" that
+reported a ticking multiplier cannot type-check. Provable fairness is inherited
+rather than re-implemented: every engine draws from the same per-bet HMAC
+commitment (`serverSeed` + `clientSeed:nonce`).
 
-- `services/game` engine: the multiplier curve, round lifecycle, and settlement
-  are crash-specific.
-- Provably-fair: seeds are committed per round; slots need a different
-  fairness proof (RTP verification, not a crash-point commitment).
-- Sports betting additionally needs an **odds feed** with its own data licence,
-  plus line/void/ postponed-event handling. That is a data-rights problem before
-  it is a code problem.
-- Settlement: a slot spin is a single outcome; sports is a multi-leg
-  accumulator. The ledger and idempotency model assumes one stake, one payout.
+**Still open beyond the seam:** blackjack and poker need multi-step hand state
+(deal/hit/stand/settle) and poker needs multiplayer rooms — neither is an instant
+outcome, so neither is a new `resolveBet` case. Sports betting additionally needs
+an **odds feed** with its own data licence, plus line/void/postponed-event
+handling; that is a data-rights problem before it is a code problem, and it
+replaces per-round provably-fair settlement with feed-driven multi-leg settlement.
 
-**Suggested order:** refactor the engine behind a `GameEngine` interface with
-crash as the first implementation, *then* add a deterministic second game
-(a simple slot) to prove the abstraction. Sports betting last, and only with a
-feed and a licence in hand.
+**Suggested order for what remains:** a deterministic second table game
+(blackjack) next if the multi-step hand model is wanted, then multiplayer poker,
+then sports — and sports only with a feed and a licence in hand.
 
 **Blocked on:** nothing in the code. Blocked in practice by licensing (§1) and by
 store policy, which gets worse with every addition.

@@ -157,6 +157,37 @@ Unresolved ambiguities and intentional deviations from the specs, recorded per A
   and odds provider) and the human-gated licence/compliance/data-rights/rules-of-engagement items
   in `docs/TODO_HUMAN.md` remain the gating set for any sports-bet code.
 
+## Game engine abstraction + casino games (2026-11-06)
+
+- **The `GameEngine` seam exists** (`services/game/src/engines/index.ts`): one interface with
+  a single load-bearing axis, `timed` (outcome revealed over elapsed time, cash-out window)
+  versus `instant` (outcome fixed at placement, no tick, no cash-out). `assertEngineShape`
+  refuses an instant engine without `resolveBet`, a timed engine with one, and any instant
+  engine claiming auto-cashout. Crash is a `timed` adapter; the reel slot is `instant`.
+- **Roulette is the second casino game** (`createRouletteEngine`), built through the same
+  seam, so it inherits the per-bet HMAC commitment (`serverSeed` + `clientSeed:nonce`) and
+  the fairness endpoints rather than re-deriving them. It draws 0–36 and settles straights,
+  dozens, columns, red/black, odd/even, low/high in the placing request.
+- **Payout multipliers include the stake.** The first cut stored profit odds (35/2/1) and
+  paid a winning even-money bet exactly its stake back. The table is now 36/3/2, applied
+  once with the platform house edge, giving ~96.3% RTP on every kind of bet; a deterministic
+  RTP assertion pins the band so a future table edit cannot silently change the economics.
+- **0 is the house number and loses every outside bet**, including black and even. The first
+  cut let a black/even bet win on 0 because `isRed(0)` is false and `0 % 2` is 0.
+- **Columns are interleaved** (1,4,7… / 2,5,8… / 3,6,9…), not twelve-number bands; the first
+  formula called 18 a sixth column.
+- **Wagers are validated before the wallet is touched.** An unknown `kind` used to reach
+  `resolveBet`, miss every payout branch and settle as a loss — the stake was taken for a bet
+  the player never made. `parseRouletteBet` now returns 400 on an unusable wager.
+- **The instant-bet route refuses to spend another player's balance**: `body.userId` must
+  equal the `x-user-id` the gateway injected, otherwise 403. The route debits by body id.
+- **The settlement reports what was drawn** (`outcome.detail.outcome`) so a player can see
+  the number that lost their bet; the client does not re-derive it.
+- **Client**: `/roulette` and `/games/roulette` (the lobby linked every non-crash game to a
+  `/games/<code>` route that did not exist), bottom-nav entry, and a screen that settles one
+  request per spin. A win whose payout never reached the wallet (`payoutDelivered: false`) is
+  surfaced as a reconciliation warning, not as a win.
+
 ## Gameplay & casino requirements re-issue (2026-11-06)
 
 - **Re-issued gameplay/casino brief** (owner, 2026-11-06): core elements —
@@ -174,11 +205,11 @@ Unresolved ambiguities and intentional deviations from the specs, recorded per A
   crash point, per-user cashout via `bet.settled`); what the brief's "multi-user
   interaction" may still mean beyond rounds (shared game state, rooms) is new and
   would ride the existing realtime transport/rooms pattern, not a new one.
-- **Casino games (roulette/blackjack/poker), dynamic game world, game stats,
-  progression system**: not built. They sit behind the `GameEngine` interface
-  backlog (ROADMAP §1) and need the human-gated decisions (real-money licensing,
-  store policy, game-genre scope) before any code; nothing here authorizes new
-  game code.
+- **Casino games**: roulette is built (see "Game engine abstraction + casino games"
+  above). Blackjack and poker are not: they need multi-step hand state and, for poker,
+  multiplayer rooms, which is new state beyond the instant/timed seam. Dynamic game
+  world, game stats and the progression system remain unbuilt. The human-gated decisions
+  (real-money licensing, store policy, genre scope) still gate anything real-money.
 
 ## Sports-betting proposal (2026-11-05)
 

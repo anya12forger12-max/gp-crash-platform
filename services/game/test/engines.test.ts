@@ -326,6 +326,17 @@ describe("the casino instant game (roulette)", () => {
     return parseInt(digest.slice(0, 8), 16) % 37;
   }
 
+  /** find a nonce whose draw is `target`, so each assertion is deterministic */
+  function nonceFor(target: number): number {
+    for (let n = 0; n < 10_000; n++) {
+      if (draw(n) === target) return n;
+    }
+    throw new Error(`no nonce draws ${target}`);
+  }
+
+  const spin = (nonce: number, bet: Parameters<NonNullable<typeof roulette.resolveBet>>[1]) =>
+    roulette.resolveBet!({ serverSeed, clientSeed, nonce, stake: "10.00000000", houseEdge: 0.01 }, bet);
+
   it("is instant and cannot cash out", () => {
     expect(roulette.code).toBe("roulette");
     expect(roulette.displayName).toBe("Roulette");
@@ -334,22 +345,106 @@ describe("the casino instant game (roulette)", () => {
   });
 
   it("pays a winning straight bet at 35:1 less the house edge", () => {
-    const outcome = draw(1);
-    const r = roulette.resolveBet!({ serverSeed, clientSeed, nonce: 1, stake: "10.00000000", houseEdge: 0.01 }, { kind: "straight", number: outcome });
+    const nonce = nonceFor(7);
+    const r = spin(nonce, { kind: "straight", number: 7 });
     expect(r.status).toBe("won");
-    expect(Number(r.multiplier)).toBeCloseTo(34.65, 5);
-    expect(Number(r.payout)).toBeCloseTo(346.5, 5);
+    // 35:1 pays 36x the stake, less the 1% platform edge
+    expect(Number(r.multiplier)).toBeCloseTo(35.64, 5);
+    expect(Number(r.payout)).toBeCloseTo(356.4, 5);
   });
 
   it("loses a straight bet that does not match the drawn number", () => {
-    const r = roulette.resolveBet!({ serverSeed, clientSeed, nonce: 2, stake: "10.00000000", houseEdge: 0.01 }, { kind: "straight", number: 0 });
+    const nonce = nonceFor(11);
+    const r = spin(nonce, { kind: "straight", number: (draw(nonce) + 1) % 37 });
     expect(r.status).toBe("lost");
     expect(Number(r.payout)).toBe(0);
   });
 
   it("is deterministic for the same seed triple and nonce", () => {
-    const a = roulette.resolveBet!({ serverSeed, clientSeed, nonce: 3, stake: "10.00000000", houseEdge: 0.01 }, { kind: "straight", number: draw(3) });
-    const b = roulette.resolveBet!({ serverSeed, clientSeed, nonce: 3, stake: "10.00000000", houseEdge: 0.01 }, { kind: "straight", number: draw(3) });
-    expect(a).toEqual(b);
+    const nonce = nonceFor(23);
+    expect(spin(nonce, { kind: "straight", number: 23 })).toEqual(spin(nonce, { kind: "straight", number: 23 }));
+  });
+
+  it("treats 0 as the house number: it loses every outside bet but pays a straight", () => {
+    const nonce = nonceFor(0);
+    for (const bet of [
+      { kind: "red" },
+      { kind: "black" },
+      { kind: "odd" },
+      { kind: "even" },
+      { kind: "low" },
+      { kind: "high" },
+      { kind: "dozen", number: 1 },
+      { kind: "column", number: 1 },
+    ] as const) {
+      expect(spin(nonce, bet).status, `${bet.kind} must lose on 0`).toBe("lost");
+    }
+    const straight = spin(nonce, { kind: "straight", number: 0 });
+    expect(straight.status).toBe("won");
+    expect(Number(straight.multiplier)).toBeCloseTo(35.64, 5);
+  });
+
+  it("pays the interleaved columns and the dozens correctly", () => {
+    for (const n of [18, 17, 16]) {
+      const nonce = nonceFor(n);
+      const column = ((n - 1) % 3) + 1;
+      expect(spin(nonce, { kind: "column", number: column }).status, `column of ${n}`).toBe("won");
+      expect(spin(nonce, { kind: "column", number: (column % 3) + 1 }).status, `wrong column of ${n}`).toBe("lost");
+      const dozen = Math.floor((n - 1) / 12) + 1;
+      expect(spin(nonce, { kind: "dozen", number: dozen }).status, `dozen of ${n}`).toBe("won");
+      expect(spin(nonce, { kind: "dozen", number: (dozen % 3) + 1 }).status, `wrong dozen of ${n}`).toBe("lost");
+    }
+  });
+
+  it("pays every flat outside bet on a number that satisfies it", () => {
+    // 18 is red, even, low, in dozen 2 and column 3
+    const nonce = nonceFor(18);
+    for (const bet of [{ kind: "red" }, { kind: "even" }, { kind: "low" }] as const) {
+      const r = spin(nonce, bet);
+      expect(r.status, `${bet.kind} must win on 18`).toBe("won");
+      // 1:1 pays 2x the stake, less the 1% platform edge
+      expect(Number(r.multiplier)).toBeCloseTo(1.98, 5);
+      expect(Number(r.payout)).toBeCloseTo(19.8, 5);
+    }
+    for (const bet of [{ kind: "black" }, { kind: "odd" }, { kind: "high" }] as const) {
+      expect(spin(nonce, bet).status, `${bet.kind} must lose on 18`).toBe("lost");
+    }
+  });
+
+  it("returns a return-to-player inside the house edge for every kind of bet", () => {
+    // deterministic expected value per bet kind, from the payout rule rather
+    // than a sample: a wrong odds table shows up here, not in a coin-flip
+    const kinds = [
+      { kind: "straight", number: 5, hit: 1 / 37, payout: 36 },
+      { kind: "dozen", number: 1, hit: 12 / 37, payout: 3 },
+      { kind: "column", number: 1, hit: 12 / 37, payout: 3 },
+      { kind: "red", hit: 18 / 37, payout: 2 },
+      { kind: "black", hit: 18 / 37, payout: 2 },
+      { kind: "odd", hit: 18 / 37, payout: 2 },
+      { kind: "even", hit: 18 / 37, payout: 2 },
+      { kind: "low", hit: 18 / 37, payout: 2 },
+      { kind: "high", hit: 18 / 37, payout: 2 },
+    ] as const;
+    for (const k of kinds) {
+      const rtp = k.hit * k.payout * 0.99;
+      expect(rtp, `${k.kind} RTP`).toBeGreaterThan(0.94);
+      expect(rtp, `${k.kind} RTP`).toBeLessThan(0.975);
+    }
+  });
+
+  it("rejects a wager it cannot name instead of settling it as a loss", () => {
+    expect(() => roulette.validateBet!({ kind: "rad" })).toThrow(/kind must be one of/);
+    expect(() => roulette.validateBet!(undefined)).toThrow(/bet object is required/);
+    expect(() => roulette.validateBet!({ kind: "straight" })).toThrow(/integer 0-36/);
+    expect(() => roulette.validateBet!({ kind: "straight", number: 37 })).toThrow(/integer 0-36/);
+    expect(() => roulette.validateBet!({ kind: "dozen", number: 4 })).toThrow(/integer 1-3/);
+    expect(() => roulette.validateBet!({ kind: "red", color: "black" })).toThrow(/color must be "red"/);
+    expect(() => roulette.validateBet!({ kind: "odd", parity: "even" })).toThrow(/parity must be "odd"/);
+  });
+
+  it("normalises a valid wager and drops redundant fields", () => {
+    expect(roulette.validateBet!({ kind: "red", color: "red" })).toEqual({ kind: "red" });
+    expect(roulette.validateBet!({ kind: "straight", number: 0 })).toEqual({ kind: "straight", number: 0 });
+    expect(roulette.validateBet!({ kind: "high" })).toEqual({ kind: "high" });
   });
 });

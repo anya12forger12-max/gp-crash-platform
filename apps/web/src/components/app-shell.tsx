@@ -2,13 +2,14 @@ import { NavLink, useNavigate } from "react-router-dom";
 import { useDispatch, useSelector } from "react-redux";
 import { useEffect, useState } from "react";
 import { Money, OfflineBanner, Badge } from "@gp/ui";
-import { Home, Plane, Wallet as WalletIcon, History, Menu as MenuIcon, LogOut, User as UserIcon, LifeBuoy } from "lucide-react";
+import { Home, Plane, Wallet as WalletIcon, History, Menu as MenuIcon, LogOut, User as UserIcon, LifeBuoy, Disc } from "lucide-react";
 import type { RootState, AppDispatch } from "../app/store.js";
 import { connectivityChanged, sessionCleared, themeChanged } from "../app/store.js";
 
 const NAV = [
   { to: "/", label: "Home", icon: Home },
   { to: "/crash", label: "Crash", icon: Plane },
+  { to: "/roulette", label: "Roulette", icon: Disc },
   { to: "/wallet", label: "Wallet", icon: WalletIcon },
   { to: "/history", label: "History", icon: History },
 ] as const;
@@ -111,7 +112,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       </main>
 
       <nav className="safe-bottom fixed inset-x-0 bottom-0 z-30 border-t border-[var(--border)] bg-[var(--surface)]">
-        <div className="grid h-[var(--bottomnav-h)] grid-cols-5">
+        <div className="grid h-[var(--bottomnav-h)] grid-cols-6">
           {NAV.map(({ to, label, icon: Icon }) => (
             <NavLink
               key={to}

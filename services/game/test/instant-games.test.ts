@@ -12,6 +12,7 @@ import { createCrashAdapter, createRouletteEngine, createSlotEngine, GameRegistr
 import { gameEnvSchema } from "../src/env.js";
 import { FakeGameRepository } from "./fake-repo.js";
 import { FakeWalletClient } from "./fake-wallet.js";
+import type { ServerSeedRow } from "../src/repo.js";
 
 /**
  * The instant-game bet path, through the real routes.
@@ -56,6 +57,8 @@ interface Built {
   wallet: FakeWalletClient;
   published: Array<{ type: string; payload: Record<string, unknown> }>;
   repo: FakeGameRepository;
+  /** the active server seed the instant-game path will draw from */
+  seed: ServerSeedRow;
 }
 
 async function build(withRegistry = true, walletOverride?: FakeWalletClient): Promise<Built> {
@@ -104,7 +107,7 @@ async function build(withRegistry = true, walletOverride?: FakeWalletClient): Pr
       ? { registry: new GameRegistry().register(createCrashAdapter()).register(createRouletteEngine()).register(createSlotEngine()) }
       : {}),
   });
-  return { app, wallet, published, repo };
+  return { app, wallet, published, repo, seed };
 }
 
 const asUser = () => ({ "x-user-id": USER }) as Record<string, string>;
@@ -335,10 +338,12 @@ describe("instant games through the service", () => {
   });
 
   it("settles a roulette casino bet and pays the win", async () => {
-    const { app, wallet, published, repo } = await build();
+    const { app, wallet, published, repo, seed } = await build();
     // roulette needs a round of its own to record the bet against (NOT NULL round_id)
     repo.games.push({ id: 3, code: "roulette", name: "Roulette", enabled: true });
-    const seed = await repo.createServerSeed("ef".repeat(32));
+    // The bet path draws with the *next* user-seed nonce, so the row starts at 0
+    // and the engine will use nonce 1. Setting it to 1 here would make the engine
+    // draw nonce 2 while the bet recorded nonce 1.
     repo.userSeeds.push({ id: randomUUID(), userId: USER, serverSeedId: seed.id, clientSeed: "roulette-harness", nonce: "0", active: true, createdAt: new Date().toISOString() });
     await repo.createRound({
       id: randomUUID(),
@@ -351,7 +356,7 @@ describe("instant games through the service", () => {
       crashPoint: "1",
     });
 
-    const digest = hmacSha256Hex("ef".repeat(32), "roulette-harness:2");
+    const digest = hmacSha256Hex(seed.seed, "roulette-harness:1");
     const drawn = parseInt(digest.slice(0, 8), 16) % 37;
     const res = await app.inject({
       method: "POST",
@@ -372,9 +377,8 @@ describe("instant games through the service", () => {
   });
 
   it("settles a losing roulette bet without crediting a payout", async () => {
-    const { app, wallet, published, repo } = await build();
+    const { app, wallet, published, repo, seed } = await build();
     repo.games.push({ id: 3, code: "roulette", name: "Roulette", enabled: true });
-    const seed = await repo.createServerSeed("ef".repeat(32));
     repo.userSeeds.push({ id: randomUUID(), userId: USER, serverSeedId: seed.id, clientSeed: "roulette-harness", nonce: "0", active: true, createdAt: new Date().toISOString() });
     await repo.createRound({
       id: randomUUID(),
@@ -386,7 +390,7 @@ describe("instant games through the service", () => {
       nonce: "1",
       crashPoint: "1",
     });
-    const digest = hmacSha256Hex("ef".repeat(32), "roulette-harness:2");
+    const digest = hmacSha256Hex(seed.seed, "roulette-harness:1");
     const drawn = parseInt(digest.slice(0, 8), 16) % 37;
     const res = await app.inject({
       method: "POST",
@@ -402,5 +406,87 @@ describe("instant games through the service", () => {
     expect(data.bet.payout).toBe("0.00000000");
     expect(published.filter((p) => p.type === "bet.settled")).toHaveLength(1);
     expect(published[0]?.payload.game).toBe("roulette");
+  });
+
+  it("rejects an invalid roulette wager with a 400 before taking the stake", async () => {
+    const { app, wallet, published, repo, seed } = await build();
+    repo.games.push({ id: 3, code: "roulette", name: "Roulette", enabled: true });
+    repo.userSeeds.push({ id: randomUUID(), userId: USER, serverSeedId: seed.id, clientSeed: "roulette-harness", nonce: "0", active: true, createdAt: new Date().toISOString() });
+    await repo.createRound({
+      id: randomUUID(),
+      gameId: 3,
+      roundNumber: "1",
+      serverSeedId: seed.id,
+      seedHash: seed.seedHash,
+      clientSeed: "roulette-harness",
+      nonce: "1",
+      crashPoint: "1",
+    });
+
+    // a wager the engine cannot name used to be settled as a loss -- the stake
+    // was taken for a bet the player never made
+    const res = await app.inject({
+      method: "POST",
+      url: "/v1/games/instant/roulette/bets",
+      headers: asUser(),
+      payload: { userId: USER, amount: "10.00000000", idempotencyKey: randomUUID(), bet: { kind: "rad" } },
+    });
+    expect(res.statusCode).toBe(400);
+    expect(res.json().error.code).toBe("VALIDATION_ERROR");
+    expect(res.json().error.message).toMatch(/kind must be one of/);
+    expect(wallet.ledger).toHaveLength(0);
+    expect(published.filter((p) => p.type === "bet.settled")).toHaveLength(0);
+    expect(repo.bets).toHaveLength(0);
+  });
+
+  it("requires a wager for roulette", async () => {
+    const { app, wallet, repo, seed } = await build();
+    repo.games.push({ id: 3, code: "roulette", name: "Roulette", enabled: true });
+    repo.userSeeds.push({ id: randomUUID(), userId: USER, serverSeedId: seed.id, clientSeed: "roulette-harness", nonce: "0", active: true, createdAt: new Date().toISOString() });
+    await repo.createRound({
+      id: randomUUID(),
+      gameId: 3,
+      roundNumber: "1",
+      serverSeedId: seed.id,
+      seedHash: seed.seedHash,
+      clientSeed: "roulette-harness",
+      nonce: "1",
+      crashPoint: "1",
+    });
+    const res = await app.inject({
+      method: "POST",
+      url: "/v1/games/instant/roulette/bets",
+      headers: asUser(),
+      payload: { userId: USER, amount: "10.00000000", idempotencyKey: randomUUID() },
+    });
+    expect(res.statusCode).toBe(400);
+    expect(res.json().error.message).toMatch(/bet object is required/);
+    expect(wallet.ledger).toHaveLength(0);
+  });
+
+  it("refuses to spend another player's balance", async () => {
+    const { app, wallet, published } = await build();
+    const victim = "00000000-0000-4000-8000-00000000beef";
+    const res = await app.inject({
+      method: "POST",
+      url: "/v1/games/instant/slot/bets",
+      headers: asUser(), // authenticated as USER
+      payload: { userId: victim, amount: "10.00000000", idempotencyKey: randomUUID() },
+    });
+    expect(res.statusCode).toBe(403);
+    expect(res.json().error.code).toBe("FORBIDDEN");
+    expect(wallet.ledger).toHaveLength(0);
+    expect(published.filter((p) => p.type === "bet.settled")).toHaveLength(0);
+  });
+
+  it("refuses an instant bet with no authenticated caller", async () => {
+    const { app, wallet } = await build();
+    const res = await app.inject({
+      method: "POST",
+      url: "/v1/games/instant/slot/bets",
+      payload: { userId: USER, amount: "10.00000000", idempotencyKey: randomUUID() },
+    });
+    expect(res.statusCode).toBe(401);
+    expect(wallet.ledger).toHaveLength(0);
   });
 });

@@ -96,8 +96,65 @@ export interface CrashRoundSnapshot {
   nextRoundIn?: number;
 }
 
-export interface AppVersionAnswer {
-  updateAvailable: boolean;
+/**
+ * A wager on a casino instant game. `kind` is what the engine evaluates; the
+ * optional `number` is the picked cell for straight/dozen/column bets.
+ */
+export type RouletteBetKind =
+  | "straight"
+  | "dozen"
+  | "column"
+  | "red"
+  | "black"
+  | "odd"
+  | "even"
+  | "low"
+  | "high";
+
+export interface RouletteWager {
+  kind: RouletteBetKind;
+  number?: number;
+}
+
+export interface InstantBetRecord {
+  id: string;
+  userId: string;
+  roundId: string;
+  gameId: number;
+  amount: string;
+  autoCashout: string | null;
+  cashoutMultiplier: string | null;
+  payout: string;
+  status: "placed" | "cashed_out" | "lost" | "cancelled";
+  clientSeed: string;
+  nonce: string;
+  idempotencyKey: string;
+  settledAt: string | null;
+  createdAt: string;
+  /** the round's multiplier, echoed from the settlement */
+  multiplier?: string;
+}
+
+export interface InstantBetResult {
+  bet: InstantBetRecord;
+  outcome: {
+    status: "won" | "lost";
+    multiplier: string;
+    payout: string;
+    /** casino games: what was drawn, e.g. `{ outcome: 17 }` for roulette */
+    detail?: { outcome?: number } & Record<string, unknown>;
+  };
+  balance: string | null;
+  /**
+   * false when the win's credit never reached the wallet. The bet then stays
+   * `placed` and the payout reads zero -- the UI must not celebrate a payout
+   * that did not move.
+   */
+  payoutDelivered: boolean;
+  replay?: boolean;
+}
+
+export interface AppVersionAnswer {  updateAvailable: boolean;
   version: string;
   bundleUrl: string;
   /** SHA-256 of the bundle, lower case. Empty when there is no update. */
@@ -248,6 +305,16 @@ export const endpoints = {
   games: () => api<Array<{ code: string; name: string; enabled: boolean }>>("/v1/games"),
   crashCurrent: () => api<CrashRoundSnapshot>("/v1/games/crash/current"),
   crashRounds: (limit = 20) => api<{ rounds: Array<{ roundId: string; crashPoint: number }> }>(`/v1/games/crash/rounds?limit=${limit}`),
+  /**
+   * Place and settle a casino instant-game wager (roulette, slot).
+   *
+   * The game service debits the stake, decides the outcome from the fairness
+   * commitment and credits a win in the same request, so this call is the whole
+   * round. `userId` must equal the caller the gateway authenticated; the service
+   * refuses a mismatch rather than debiting another player.
+   */
+  placeInstantBet: (code: string, body: { userId: string; amount: string; idempotencyKey: string; bet?: RouletteWager }) =>
+    api<InstantBetResult>(`/v1/games/instant/${encodeURIComponent(code)}/bets`, { method: "POST", body }),
   /**
    * Responsible-gambling state. These four endpoints existed and were never called:
    * the settings screen told players to "set deposit limits" and "take breaks" while

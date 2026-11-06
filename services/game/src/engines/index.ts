@@ -43,6 +43,12 @@ export interface BetOutcome {
   multiplier: string;
   /** the amount returned to the player, stake included for a win */
   payout: string;
+  /**
+   * What the game drew, for casino games. A roulette player cannot check a loss
+   * without knowing the number the wheel landed on, so the settlement carries it
+   * rather than making the client re-derive it and hope the two agree.
+   */
+  detail?: Record<string, unknown>;
 }
 
 export interface OutcomeRequest {
@@ -83,6 +89,13 @@ export interface GameEngine {
    * payout table can be evaluated against the drawn outcome.
    */
   resolveBet?(request: OutcomeRequest, bet?: unknown): BetOutcome;
+  /**
+   * Validate and normalise the client's wager for an instant casino game. Runs
+   * before the wallet is touched, so a malformed wager is rejected with a 400
+   * instead of being staked and settled as a loss. Engines that take no wager
+   * (the slot) simply do not implement it.
+   */
+  validateBet?(raw: unknown): unknown;
 }
 
 /** Shared stake helpers, so no engine re-implements the money arithmetic. */
@@ -285,18 +298,85 @@ export type RouletteBetKind =
 
 export interface RouletteBet {
   kind: RouletteBetKind;
-  /** straight: picked number (0-36); dozen/column: 1-3; low/high: 1=bets 1-18, 2=bets 19-36. */
+  /** straight: picked number (0-36); dozen/column: 1-3. Unused by the other kinds. */
   number?: number | null;
-  /** red/black side for color bets. */
+  /** optional redundancy for red/black; must agree with `kind` when present. */
   color?: "red" | "black";
-  /** odd/even side for parity bets. */
+  /** optional redundancy for odd/even; must agree with `kind` when present. */
   parity?: "odd" | "even";
 }
 
+export const ROULETTE_KINDS = [
+  "straight",
+  "dozen",
+  "column",
+  "red",
+  "black",
+  "odd",
+  "even",
+  "low",
+  "high",
+] as const;
+
+const asRouletteInt = (value: unknown, min: number, max: number, field: string): number => {
+  if (typeof value !== "number" || !Number.isInteger(value) || value < min || value > max) {
+    throw new Error(`roulette: ${field} must be an integer ${min}-${max}`);
+  }
+  return value;
+};
+
+/**
+ * Parse a roulette wager, or throw with a message the API can return verbatim.
+ *
+ * Rejecting unknown kinds is the point: `{ kind: "rad" }` used to reach
+ * `resolveBet`, miss every payout branch, and settle as a loss -- the stake was
+ * taken for a bet the player never made. A wager the engine cannot name is now a
+ * 400 before the debit.
+ */
+export function parseRouletteBet(raw: unknown): RouletteBet {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+    throw new Error("roulette: a bet object is required");
+  }
+  const bet = raw as Record<string, unknown>;
+  const kind = bet.kind;
+  if (typeof kind !== "string" || !(ROULETTE_KINDS as readonly string[]).includes(kind)) {
+    throw new Error(`roulette: kind must be one of ${ROULETTE_KINDS.join(", ")}`);
+  }
+  const k = kind as RouletteBetKind;
+  switch (k) {
+    case "straight":
+      return { kind: k, number: asRouletteInt(bet.number, 0, 36, "number") };
+    case "dozen":
+    case "column":
+      return { kind: k, number: asRouletteInt(bet.number, 1, 3, "number") };
+    case "red":
+    case "black":
+      if (bet.color !== undefined && bet.color !== k) {
+        throw new Error(`roulette: color must be "${k}" for a ${k} bet`);
+      }
+      return { kind: k };
+    case "odd":
+    case "even":
+      if (bet.parity !== undefined && bet.parity !== k) {
+        throw new Error(`roulette: parity must be "${k}" for a ${k} bet`);
+      }
+      return { kind: k };
+    case "low":
+    case "high":
+      return { kind: k };
+  }
+}
+
 const RED_NUMBERS = new Set([1, 3, 5, 7, 9, 12, 14, 16, 18, 19, 21, 23, 25, 27, 30, 32, 34, 36]);
-const STRAIGHT_ODDS = 35;
-const LINE_ODDS = 2;
-const FLAT_ODDS = 1;
+/**
+ * Payout *multipliers*, stake included -- `resolveBet` returns the total credited
+ * for a win, so a "35:1" straight is 36x and a "1:1" flat bet is 2x. The first
+ * cut of this table stored the profit odds (35/2/1) and paid a winning even-money
+ * bet exactly its own stake back.
+ */
+const STRAIGHT_PAYOUT = 36;
+const LINE_PAYOUT = 3;
+const FLAT_PAYOUT = 2;
 
 const isRed = (n: number): boolean => n === 0 ? false : RED_NUMBERS.has(n);
 
@@ -319,6 +399,10 @@ class RouletteEngine implements GameEngine {
     throw new Error("roulette: cashoutPayout is not meaningful; there is no cash-out window");
   }
 
+  validateBet(raw: unknown): RouletteBet {
+    return parseRouletteBet(raw);
+  }
+
   roundOutcome(request: Omit<OutcomeRequest, "stake">): RoundOutcome {
     const outcome = this.#draw(request);
     // For an instant casino game the round-level result is the drawn outcome;
@@ -328,15 +412,21 @@ class RouletteEngine implements GameEngine {
 
   resolveBet(request: OutcomeRequest, bet?: RouletteBet): BetOutcome {
     const outcome = this.#draw(request);
+    const detail = { outcome };
     const odds = bet ? this.#oddsFor(bet, outcome) : null;
     if (!odds) {
-      return { status: "lost", multiplier: pad8("0"), payout: pad8("0") };
+      return { status: "lost", multiplier: pad8("0"), payout: pad8("0"), detail };
     }
     const multiplier = toDecimal(odds).times(toDecimal(1).minus(this.houseEdge));
     if (multiplier.lte(0)) {
-      return { status: "lost", multiplier: pad8("0"), payout: pad8("0") };
+      return { status: "lost", multiplier: pad8("0"), payout: pad8("0"), detail };
     }
-    return { status: "won", multiplier: pad8(multiplier), payout: stakePayout(request.stake, toMoney(multiplier)) };
+    return {
+      status: "won",
+      multiplier: pad8(multiplier),
+      payout: stakePayout(request.stake, toMoney(multiplier)),
+      detail,
+    };
   }
 
   #draw(request: Omit<OutcomeRequest, "stake">): number {
@@ -345,25 +435,33 @@ class RouletteEngine implements GameEngine {
   }
 
   #oddsFor(bet: RouletteBet, outcome: number): number | null {
+    // 0 is the house number and loses every outside bet. Leaving this to fall
+    // through the arithmetic below is how a "black" or "even" bet quietly wins
+    // on 0 -- the checks have to start here, not at each case.
+    if (outcome === 0) {
+      return bet.kind === "straight" && bet.number === 0 ? STRAIGHT_PAYOUT : null;
+    }
     switch (bet.kind) {
       case "straight":
-        return bet.number === outcome ? STRAIGHT_ODDS : null;
+        return bet.number === outcome ? STRAIGHT_PAYOUT : null;
       case "dozen":
-        return bet.number === Math.floor(outcome / 12) + 1 ? LINE_ODDS : null;
+        return bet.number === Math.floor((outcome - 1) / 12) + 1 ? LINE_PAYOUT : null;
       case "column":
-        return bet.number === Math.floor((outcome - 1) / 3) + 1 ? LINE_ODDS : null;
+        // columns are interleaved (1,4,7,... / 2,5,8,... / 3,6,9,...), not
+        // twelve-number bands -- `floor((n-1)/3)+1` would call 18 a 6th column
+        return ((outcome - 1) % 3) + 1 === bet.number ? LINE_PAYOUT : null;
       case "red":
-        return isRed(outcome) === (bet.color === "red") ? FLAT_ODDS : null;
+        return isRed(outcome) ? FLAT_PAYOUT : null;
       case "black":
-        return isRed(outcome) === (bet.color === "black") ? FLAT_ODDS : null;
+        return isRed(outcome) ? null : FLAT_PAYOUT;
       case "odd":
-        return (outcome % 2) === (bet.parity === "odd" ? 1 : 0) ? FLAT_ODDS : null;
+        return outcome % 2 === 1 ? FLAT_PAYOUT : null;
       case "even":
-        return (outcome % 2) === (bet.parity === "even" ? 1 : 0) ? FLAT_ODDS : null;
+        return outcome % 2 === 0 ? FLAT_PAYOUT : null;
       case "low":
-        return (outcome >= 1 && outcome <= 18) === (bet.number === 1) ? FLAT_ODDS : null;
+        return outcome <= 18 ? FLAT_PAYOUT : null;
       case "high":
-        return (outcome >= 19 && outcome <= 36) === (bet.number === 2) ? FLAT_ODDS : null;
+        return outcome >= 19 ? FLAT_PAYOUT : null;
       default:
         return null;
     }

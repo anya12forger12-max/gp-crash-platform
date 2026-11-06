@@ -63,6 +63,8 @@ Game Service (Crash Engine + Provably Fair) — Public Endpoints
 | Method | Endpoint | Purpose |
 |---|---|---|
 | GET | /v1/games | List enabled games |
+| GET | /v1/games/instant | List registered engines with mode + auto-cashout support |
+| POST | /v1/games/instant/:code/bets | Place and settle a casino instant-game bet (`slot`, `roulette`) |
 | GET | /v1/games/crash/current | Current round state |
 | GET | /v1/games/crash/rounds | Recent rounds with crash points |
 | GET | /v1/games/fairness/seeds | Active client seed, server seed hash, nonce |

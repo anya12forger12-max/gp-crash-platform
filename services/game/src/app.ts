@@ -294,6 +294,14 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
     if (!body.userId || !body.amount || !body.idempotencyKey) {
       return denom(reply, 400, ERROR_CODES.VALIDATION_ERROR, "userId, amount and idempotencyKey are required");
     }
+    // The stake is debited from `body.userId`, so letting the body name a
+    // different player than the verified caller would spend someone else's
+    // balance. The gateway injects x-user-id from the JWT; the body must agree.
+    const caller = authedUserId(req);
+    if (!caller) return denom(reply, 401, ERROR_CODES.UNAUTHORIZED, "missing or invalid x-user-id");
+    if (body.userId !== caller) {
+      return denom(reply, 403, ERROR_CODES.FORBIDDEN, "userId must match the authenticated caller");
+    }
     const config = await loadConfig();
     const amount = toMoney(body.amount);
     if (toDecimal(amount).lt(toDecimal(config.minBet)) || toDecimal(amount).gt(toDecimal(config.maxBet))) {
@@ -318,6 +326,18 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
     const latestRoundId = await repo.getLatestRoundId(gameRow.id);
     if (!latestRoundId) {
       return denom(reply, 503, ERROR_CODES.SERVICE_UNAVAILABLE, "no round exists yet, cannot record a bet");
+    }
+
+    // The wager is validated before it reaches the wallet. An unusable bet must
+    // be a 400, not a debit followed by a settlement the player never asked for.
+    let wager: unknown;
+    if (typeof engineFor.validateBet === "function") {
+      try {
+        wager = engineFor.validateBet(body.bet);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : "invalid bet";
+        return denom(reply, 400, ERROR_CODES.VALIDATION_ERROR, message);
+      }
     }
 
     const seed = await activeSeed();
@@ -363,7 +383,7 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
       nonce: nonceNumber,
       stake: amount,
       houseEdge: config.houseEdge,
-    }, body.bet);
+    }, wager);
     const payout = outcome.status === "lost" ? "0.00000000" : stakePayout(amount, outcome.multiplier);
 
     const bet = await repo.insertBet({
@@ -447,6 +467,7 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
         status: outcome.status,
         multiplier: outcome.multiplier,
         payout: payoutDelivered ? payout : "0.00000000",
+        ...(outcome.detail ? { detail: outcome.detail } : {}),
       },
       balance: paidBalance ?? wm.balance,
       payoutDelivered,
