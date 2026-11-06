@@ -24,6 +24,7 @@ const SettingsScreen = lazy(() => import("../features/settings/settings-screen.j
 const ReferralScreen = lazy(() => import("../features/referral/referral-screen.js").then(m => ({ default: m.ReferralScreen })));
 const FairnessScreen = lazy(() => import("../features/fairness/fairness-screen.js").then(m => ({ default: m.FairnessScreen })));
 const ResponsibleGamingScreen = lazy(() => import("../features/responsible-gaming/responsible-gaming-screen.js").then(m => ({ default: m.ResponsibleGamingScreen })));
+const SupportScreen = lazy(() => import("../features/support/support-screen.js").then(m => ({ default: m.SupportScreen })));
 
 const NotReady = () => (
   <div className="grid min-h-[60vh] place-items-center text-[var(--text-muted)]">
@@ -65,6 +66,7 @@ export function AppRouter() {
                     <Route path="/fairness" element={<FairnessScreen />} />
                     <Route path="/fairness/verify/:roundId?" element={<FairnessScreen />} />
                     <Route path="/responsible-gaming" element={<ResponsibleGamingScreen />} />
+                    <Route path="/support" element={<SupportScreen />} />
                     <Route path="/vip" element={<VipScreen />} />
                     <Route path="/referral" element={<ReferralScreen />} />
                     <Route path="/leaderboard" element={<LeaderboardScreen />} />

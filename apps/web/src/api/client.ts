@@ -129,6 +129,41 @@ export function isVerifiableUpdate(answer: AppVersionAnswer): boolean {
   return isSha256(answer.checksum) && answer.bundleUrl.trim().length > 0;
 }
 
+/**
+ * Support ticket + message shapes. These mirror the support service's
+ * `TicketRow` / `MessageRow` (services/support/src/repo.ts) exactly, including the
+ * field names the service serialises with explicit `AS` aliases (`userId`, `authorType`,
+ * `assignedAdminId`, ...). Drift between the DB row and these types is a bug the type
+ * system should catch, not a thing to paper over here.
+ */
+export interface SupportTicketSummary {
+  id: string;
+  userId: string;
+  subject: string;
+  category: string;
+  priority: string;
+  status: string;
+  assignedAdminId: string | null;
+  resolutionNote: string | null;
+  createdAt: string;
+  updatedAt: string;
+  resolvedAt: string | null;
+}
+
+export interface SupportMessage {
+  id: string;
+  ticketId: string;
+  authorType: string;
+  authorId: string;
+  body: string;
+  createdAt: string;
+}
+
+export interface SupportTicketDetail {
+  ticket: SupportTicketSummary;
+  messages: SupportMessage[];
+}
+
 export const endpoints = {
   login: (body: { login: string; password: string; deviceId: string }) =>
     api<{ user: { id: string; username: string; role: string }; accessToken: string; refreshToken: string }>(
@@ -259,4 +294,17 @@ export const endpoints = {
       `/v1/app/version?current=${encodeURIComponent(current)}&native=${encodeURIComponent(native)}`,
       { anonymous: true },
     ),
+  /**
+   * Player support tickets (served by the support service through the gateway
+   * at /v1/support/*). The gateway injects the caller's identity downstream, so
+   * `tickets` here is always the signed-in player's own queue.
+   */
+  supportTickets: () =>
+    api<{ tickets: SupportTicketSummary[] }>("/v1/support/tickets"),
+  supportTicket: (id: string) =>
+    api<SupportTicketDetail>(`/v1/support/tickets/${id}`),
+  createSupportTicket: (body: { subject: string; category: string; priority?: string; body: string }) =>
+    api<SupportTicketDetail>(`/v1/support/tickets`, { method: "POST", body }),
+  supportReply: (id: string, body: string) =>
+    api<{ message: SupportMessage }>(`/v1/support/tickets/${id}/messages`, { method: "POST", body: { body } }),
 };

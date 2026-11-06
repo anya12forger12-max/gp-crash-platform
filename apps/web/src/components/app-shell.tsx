@@ -2,7 +2,7 @@ import { NavLink, useNavigate } from "react-router-dom";
 import { useDispatch, useSelector } from "react-redux";
 import { useEffect, useState } from "react";
 import { Money, OfflineBanner, Badge } from "@gp/ui";
-import { Home, Plane, Wallet as WalletIcon, History, Menu as MenuIcon, LogOut, User as UserIcon } from "lucide-react";
+import { Home, Plane, Wallet as WalletIcon, History, Menu as MenuIcon, LogOut, User as UserIcon, LifeBuoy } from "lucide-react";
 import type { RootState, AppDispatch } from "../app/store.js";
 import { connectivityChanged, sessionCleared, themeChanged } from "../app/store.js";
 
@@ -19,6 +19,7 @@ const DRAWER_LINKS = [
   { to: "/history", label: "Bet History", icon: History },
   { to: "/fairness", label: "Provably Fair", icon: UserIcon },
   { to: "/responsible-gaming", label: "Play Responsibly", icon: UserIcon },
+  { to: "/support", label: "Support", icon: LifeBuoy },
   { to: "/vip", label: "VIP Club", icon: UserIcon },
   { to: "/referral", label: "Refer & Earn", icon: UserIcon },
   { to: "/leaderboard", label: "Leaderboard", icon: UserIcon },
