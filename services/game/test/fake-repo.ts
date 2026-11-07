@@ -321,7 +321,7 @@ export class FakeGameRepository implements GameRepository {
       deckIndex: input.deckIndex,
       result: null,
       multiplier: null,
-      payout: money8(0),
+      payout: money8("0"),
       payoutDelivered: false,
       serverSeedId: input.serverSeedId,
       serverSeedHash: this.serverSeeds.find((s) => s.id === input.serverSeedId)?.seedHash ?? "",
