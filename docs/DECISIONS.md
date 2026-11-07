@@ -207,11 +207,12 @@ Unresolved ambiguities and intentional deviations from the specs, recorded per A
   would ride the existing realtime transport/rooms pattern, not a new one.
 - **Casino games**: roulette is built (see "Game engine abstraction + casino games"
   above). Blackjack is built as a third, stateful shape rather than an instant engine
-  (see "Blackjack — multi-step hand state" below). Poker is still not: it needs
-  multiplayer rooms and shared table state, which is new state beyond both the
-  instant/timed seam and a single hand. Dynamic game world, game stats and the
-  progression system remain unbuilt. The human-gated decisions (real-money licensing,
-  store policy, genre scope) still gate anything real-money.
+  (see "Blackjack — multi-step hand state" below). Poker's hand ranking is now built
+  as a pure exhaustive module (`services/game/src/poker.ts`); the table, the room and
+  the settlement are still to come, and are scoped in "Poker — multiplayer table
+  state" below. Dynamic game world, game stats and the progression system remain
+  unbuilt. The human-gated decisions (real-money licensing, store policy, genre
+  scope) still gate anything real-money.
 
 ## Blackjack — multi-step hand state (2026-11-07)
 
@@ -263,6 +264,53 @@ Unresolved ambiguities and intentional deviations from the specs, recorded per A
   room that deals once and then hits/stands on the service's hand id. It renders the
   service's totals, hides the hole card until settlement, and surfaces an undelivered
   win as a reconciliation warning. Tests: 19 service-route tests, 12 screen tests.
+
+## Poker — multiplayer table state (2026-11-07)
+
+- **Poker is the third shape: shared state between players, not a shared round.**
+  Crash shares a *round* (everyone sees the same multiplier and settles their own
+  bet) and blackjack shares *nothing* (one player, one hand). Poker needs a table:
+  seats, an order of action, cards that are private to their holder, and a pot that
+  is resolved once for everybody. It is therefore not a `GameEngine` (the seam's
+  axis is still `timed` vs `instant`), not a hand route (there is no single owner of
+  the state), and it rides the realtime transport's room pattern rather than the
+  feed.
+- **The specs do not describe poker.** `docs/specs/` covers crash, slot and roulette;
+  the owner's gameplay brief names poker among the casino games. Per `AGENTS.md` the
+  ambiguity is resolved with the simplest option that is still honestly poker, and
+  recorded here rather than left implicit.
+- **v1 rules — one table, equal stake, fold or post.** 2–6 seats. Every hand each
+  seat posts the same fixed stake (an ante, so there are no blinds and no button to
+  rotate). Two private hole cards each, then four decision rounds — pre-flop, flop,
+  turn, river — in seat order, where each still-live seat either **folds** or
+  **posts the next installment** (the same fixed amount for everyone). One seat
+  left takes the pot; otherwise the river ends in a showdown and the best five of
+  seven takes it, an equal split if the hands cannot be told apart.
+- **No raises, no all-in, and that is a deliberate simplification, not an omission.**
+  Raises bring turn-order bookkeeping, re-opening the betting, and — because a
+  player who cannot cover a raise — **side pots**, which are the single largest
+  source of wrong-money bugs in poker implementations. With a fixed installment and
+  no all-in, every surviving seat has contributed exactly the same amount, so the
+  pot has one owner and the payout is a single idempotent credit. Betting variants
+  (blinds, raises, side pots) are the natural next increment and are explicitly out
+  of v1.
+- **The ranking is a pure, exhaustive module** (`services/game/src/poker.ts`): all 21
+  five-card subsets of a seven-card hand are scored and the best kept, rather than a
+  hand-rolled seven-card evaluator. Tiebreaks are an ordered list of rank indices, so
+  "better kicker" and "exact draw" fall out of the comparison. The wheel
+  (A-2-3-4-5) is scored as the *lowest* straight. The shoe is the same deterministic
+  HMAC permutation blackjack uses, so a table's cards replay from the seed triple.
+- **Privacy is enforced by the service, not the client.** A seat's hole cards are
+  only ever sent to that seat; everyone else sees backs. Community cards are public.
+  This is the same rule blackjack's hole card follows, applied per recipient instead
+  of per phase.
+- **Money follows the blackjack pattern**: the stake is debited when the seat posts,
+  every wallet movement carries a stable idempotency key derived from the hand and
+  seat, and settlement publishes `bet.settled` with a status history accepts. Real
+  money is gated on the same three open human-gated decisions as everything else in
+  the casino.
+- **Build order:** ranking module (done) → pure table state machine with tests →
+  realtime room + routes → client table screen.
 
 ## Sports-betting proposal (2026-11-05)
 

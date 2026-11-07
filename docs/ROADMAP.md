@@ -19,7 +19,9 @@ crash (`timed`), reel slot (`instant`) and roulette (`instant`). The slot and
 roulette settle in the placing request; crash keeps its round lifecycle.
 Blackjack is built too, but as a third shape: stateful hand routes (deal → hit/
 stand → settle) with its own persisted hand state, because a hand is not one
-request. Poker is not built.
+request. Poker's hand ranking is built as a pure exhaustive module
+(`services/game/src/poker.ts`); the multiplayer table around it is the piece
+still being built.
 
 **What the seam settled.** The only axis that mattered is `timed` vs `instant`:
 a timed game has a bank window, a ticker and a cash-out; an instant game decides
