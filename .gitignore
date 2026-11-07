@@ -44,3 +44,4 @@ packages/*/test/**/*.js.map
 apps/web/test/**/*.js
 apps/web/test/**/*.js.map
 apps/landing/.venv/
+.vercel

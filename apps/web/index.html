@@ -22,7 +22,7 @@
               : saved;
           document.documentElement.dataset.theme = resolved;
           var m = document.querySelector('meta[name="theme-color"]');
-          if (m) m.setAttribute("content", resolved === "light" ? "#F5F7FA" : "#0B0E14");
+          if (m) m.setAttribute("content", resolved === "light" ? "#F5F7FA" : resolved === "aviator" ? "#0A192F" : "#0B0E14");
         } catch (e) {}
       })();
     </script>

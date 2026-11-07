@@ -74,3 +74,61 @@
   --danger: #dc2626;
   --info: #2563eb;
 }
+
+/* Aviator theme — airline industry palette: deep navy cockpit, aviation orange
+   accents, silver and white highlights. Multiplier hues stay identical across
+   all themes per the spec, so crash gameplay reads the same in every theme. */
+[data-theme="aviator"] {
+  color-scheme: dark;
+
+  --bg: #0a192f;
+  --surface: #112240;
+  --surface-2: #1e3a5f;
+  --border: #2d4a7a;
+  --text: #e8ecf2;
+  --text-muted: #8a9bb5;
+
+  --primary: #f5a623;
+  --success: #22c55e;
+  --warning: #f59e0b;
+  --danger: #ef4444;
+  --info: #3b82f6;
+
+  /* crash multiplier ranges — identical in all themes per spec */
+  --mult-low: #3b82f6;
+  --mult-mid: #a855f7;
+  --mult-high: #ec4899;
+
+  /* type scale: 12 / 14 / 16 / 20 / 24 / 32 / 56 */
+  --text-xs: 12px;
+  --text-sm: 14px;
+  --text-base: 16px;
+  --text-lg: 20px;
+  --text-xl: 24px;
+  --text-2xl: 32px;
+  --text-multiplier: 56px;
+
+  /* 4px grid */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-6: 24px;
+  --space-8: 32px;
+
+  --radius-input: 8px;
+  --radius-card: 12px;
+  --radius-chip: 999px;
+
+  --dur-press: 150ms;
+  --dur-sheet: 250ms;
+  --ease: cubic-bezier(0.16, 1, 0.3, 1);
+
+  --topbar-h: 56px;
+  --bottomnav-h: 64px;
+  --tap-min: 44px;
+
+  /* plane/curve accents used by the crash canvas */
+  --curve-glow: color-mix(in srgb, var(--primary) 55%, transparent);
+  --grid-line: color-mix(in srgb, var(--text) 8%, transparent);
+}

@@ -38,7 +38,7 @@ interface AuthState {
   currency: string;
   vipTier: string;
   online: boolean;
-  theme: "dark" | "light" | "system";
+  theme: "dark" | "light" | "system" | "aviator";
   crash: CrashRound;
   recentCrashPoints: number[];
   lastError: string | null;
@@ -53,7 +53,7 @@ function readStoredTheme(): ThemeChoice {
   // guard: this module is also imported by node-env tests
   if (typeof localStorage === "undefined") return "dark";
   const raw = localStorage.getItem(THEME_KEY);
-  return raw === "light" || raw === "system" || raw === "dark" ? raw : "dark";
+  return raw === "light" || raw === "system" || raw === "dark" || raw === "aviator" ? raw : "dark";
 }
 
 function persistTheme(theme: ThemeChoice): void {
