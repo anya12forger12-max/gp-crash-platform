@@ -299,15 +299,15 @@ export const endpoints = {
       { method: "POST", body, anonymous: true },
     ),
   me: () => api<{ id: string; username: string; email?: string; role: string }>("/v1/auth/me"),
-  profile: () => api<{ username: string; email?: string; phone?: string; createdAt?: string }>("/v1/user/profile"),
+  profile: () => api<{ username: string; name?: string; email?: string; phone?: string; address?: string; createdAt?: string }>("/v1/user/profile"),
   balance: () => api<WalletBalance>("/v1/wallet/balance"),
   transactions: (cursor?: string, limit = 20) => {
     const q = new URLSearchParams({ limit: String(limit) });
     if (cursor) q.set("cursor", cursor);
     return api<{ items: WalletTransaction[]; nextCursor: string | null }>(`/v1/wallet/transactions?${q}`);
   },
-  updateProfile: (body: { username?: string; avatarUrl?: string }) =>
-    api<{ username: string; email?: string; phone?: string }>("/v1/user/profile", { method: "PATCH", body }),
+  updateProfile: (body: { username?: string; name?: string; email?: string; phone?: string; address?: string; avatarUrl?: string }) =>
+    api<{ username: string; name?: string; email?: string; phone?: string; address?: string }>("/v1/user/profile", { method: "PATCH", body }),
   historyBets: (params: { game?: string; status?: string; from?: string; to?: string; limit?: number; offset?: number } = {}) => {
     const q = new URLSearchParams();
     if (params.game) q.set("game", params.game);

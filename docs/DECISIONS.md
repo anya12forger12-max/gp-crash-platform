@@ -324,3 +324,54 @@ existing verified platform surface plus the ops/monitoring work mapped in steps 
 - **`round.tick` rides the pub/sub channel**: `CrashRoundEngine` now publishes ticks via `publishChannel("round.tick", …)` (wired in `services/game/src/index.ts`), matching `services/realtime/src/realtime.ts` which already subscribed on the channel. Previously ticks went to the `events:round.tick` stream that nobody read — realtime never received them.
 
 TLS was verified, not changed: `infra/nginx/default.conf` terminates TLS on 443 (TLS 1.2/1.3, mounted certs, security headers, WebSocket upgrade) in front of `api-gateway:8080`; services stay on plain HTTP behind it.
+
+### Feature requirement mapping (2026-11-07)
+
+The 17-feature requirement re-issue was mapped against the governing specs and the
+existing platform surface. Per `AGENTS.md`, only what the specs describe is implemented;
+everything else is recorded here as blocked or out-of-spec.
+
+**Implemented now (#2):**
+- **Account Management — editable name, address, phone**: `profile()` already returns
+  `{ username, email, phone, createdAt }` and `updateProfile()` already accepts a PATCH
+  body. The profile screen previously only exposed `username` for editing. Added
+  `name`, `address`, `phone` as editable fields in `apps/web/src/features/profile/`
+  and extended `updateProfile` in `apps/web/src/api/client.ts` to accept them.
+  Email is shown read-only (it is an identity anchor); `createdAt` is read-only.
+
+**Already implemented (no work needed):**
+- **#11 Support Ticket System** — full open/reply/resolve/escalate lifecycle
+  (`apps/web/src/features/support/`, `services/support/`).
+- **#12 Fairness Verification** — server/client seeds, nonce, verify round
+  (`apps/web/src/features/fairness/`).
+- **#16 Loyalty Program** — VIP tiers, rakeback claim, loyalty coins
+  (`apps/web/src/features/vip/`, `services/vip/`).
+
+**Partially implemented (surface exists; deeper integration blocked):**
+- **#1 Authentication** — email/password + JWT + device ID ✅; social logins and biometric
+  = new third-party integration surface, not in spec → blocked.
+- **#8 Payment Gateway** — crypto + fiat deposits/withdrawals via webhook ✅; specific
+  provider integrations require the real-money licensing decision → blocked.
+- **#9 Game Analytics** — admin overview stats ✅; detailed engagement/win-rate/revenue
+  metrics require the real-money licensing decision → blocked.
+- **#17 Cross-Screen Integration** — Capacitor APK WebView + web SPA share codebase ✅;
+  seamless web→native transition = native-side work, out of frontend spec scope.
+
+**Blocked by open go/no-go decisions (cannot implement until resolved):**
+- **#4 Real-Time Multiplayer** (shared game state/betting pool) — blocked by
+  "crash-only vs sports book" decision (DECISIONS.md line 271).
+- **#5 Game Management** (multi-user same session) — same blocker.
+- **#6 Multi-User** (sessions tracked & visible) — same blocker.
+
+**Out of the governing spec's feature set (not described in 06_FRONTEND.md):**
+- **#3 Notifications & Reminders** (push, cash-out/win reminders) — not in spec.
+- **#7 In-App Notifications for real-time games** — not in spec.
+- **#10 Tournament Management** — not in spec.
+- **#13 Social Features** (groups) — not in spec.
+- **#14 Third-Party Login** (Slack/Discord/Facebook) — not in spec.
+- **#15 Offline Access** — conflicts with server-authoritative model; not in spec.
+
+**Closure verdict:** only #2 is within both the spec and the existing service surface;
+it is implemented below. Everything else is a deliberate deferral pending the open
+go/no-go decisions or a new spec surface.
+

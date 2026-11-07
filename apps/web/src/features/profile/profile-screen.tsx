@@ -8,16 +8,32 @@ import { endpoints } from "../../api/client.js";
 export function ProfileScreen() {
   const { user } = useSelector((s: RootState) => s.session);
   const navigate = useNavigate();
-  const [profile, setProfile] = useState<{ username: string; email?: string; phone?: string; createdAt?: string } | null>(null);
+  const [profile, setProfile] = useState<{
+    username: string;
+    name?: string;
+    email?: string;
+    phone?: string;
+    address?: string;
+    createdAt?: string;
+  } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
   const [username, setUsername] = useState("");
+  const [name, setName] = useState("");
+  const [phone, setPhone] = useState("");
+  const [address, setAddress] = useState("");
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
 
   useEffect(() => {
     endpoints.profile()
-      .then((p) => { setProfile(p); setUsername(p.username); })
+      .then((p) => {
+        setProfile(p);
+        setUsername(p.username);
+        setName(p.name ?? "");
+        setPhone(p.phone ?? "");
+        setAddress(p.address ?? "");
+      })
       .catch((e) => setError(e instanceof Error ? e.message : "Could not load profile"));
   }, []);
 
@@ -34,8 +50,11 @@ export function ProfileScreen() {
       </Card>
 
       <Card className="flex flex-col gap-2 p-4">
+        <Row label="Username" value={profile.username} />
+        <Row label="Name" value={profile.name ?? "—"} />
         <Row label="Email" value={profile.email ?? "—"} />
         <Row label="Phone" value={profile.phone ?? "—"} />
+        <Row label="Address" value={profile.address ?? "—"} />
         <Row label="Member since" value={profile.createdAt ? new Date(profile.createdAt).toLocaleDateString() : "—"} />
       </Card>
 
@@ -43,6 +62,15 @@ export function ProfileScreen() {
         {editing ? (
           <>
             <Input label="Username" value={username} onChange={(e) => setUsername(e.target.value)} />
+            <Input label="Name" value={name} onChange={(e) => setName(e.target.value)} />
+            <Input
+              label="Phone"
+              type="tel"
+              value={phone}
+              onChange={(e) => setPhone(e.target.value.replace(/\D/g, "").slice(0, 20))}
+              placeholder="+1 555 000 0000"
+            />
+            <Input label="Address" value={address} onChange={(e) => setAddress(e.target.value)} />
             <div className="flex gap-2">
               <Button
                 className="flex-1"
@@ -51,8 +79,17 @@ export function ProfileScreen() {
                 onClick={async () => {
                   setSaving(true);
                   try {
-                    const p = await endpoints.updateProfile({ username: username.trim() });
+                    const p = await endpoints.updateProfile({
+                      username: username.trim(),
+                      name: name.trim() || undefined,
+                      phone: phone.trim() || undefined,
+                      address: address.trim() || undefined,
+                    });
                     setProfile(p);
+                    setUsername(p.username);
+                    setName(p.name ?? "");
+                    setPhone(p.phone ?? "");
+                    setAddress(p.address ?? "");
                     setEditing(false);
                     setSaved(true);
                     setTimeout(() => setSaved(false), 2000);
@@ -64,10 +101,11 @@ export function ProfileScreen() {
               </Button>
               <Button variant="ghost" className="flex-1" onClick={() => setEditing(false)}>Cancel</Button>
             </div>
+            {saved ? <p role="status" className="text-center text-[var(--text-sm)] text-[var(--success)]">Saved ✓</p> : null}
           </>
         ) : (
           <>
-            <Button fullWidth variant="ghost" onClick={() => setEditing(true)}>Edit username</Button>
+            <Button fullWidth variant="ghost" onClick={() => setEditing(true)}>Edit profile</Button>
             {saved ? <p role="status" className="text-center text-[var(--text-sm)] text-[var(--success)]">Saved ✓</p> : null}
           </>
         )}
