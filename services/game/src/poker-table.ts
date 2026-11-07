@@ -310,7 +310,10 @@ export function act(state: TableState, userId: string, action: TableAction): Tab
   if (action === "fold") {
     seat.folded = true;
   } else {
-    if (seat.posts !== next.round + 1) {
+    // a seat that has posted every round up to this one holds `round` chips in
+    // (0 before the ante round, 3 by the river); anything else means it has
+    // either already posted here or was never in the earlier rounds
+    if (seat.posts !== next.round) {
       throw new TableError("ALREADY_POSTED", "poker: this seat has already posted this round");
     }
     seat.posts += 1;
