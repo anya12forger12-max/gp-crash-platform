@@ -252,6 +252,158 @@ paths:
           description: BET_LIMIT (amount outside min/max) / INSUFFICIENT_FUNDS / VALIDATION_ERROR (timed game on the instant route)
         "503":
           description: No game registry configured, or the game is not enabled / no round exists yet
+  /v1/games/blackjack/hands:
+    post:
+      summary: Deal a hand and debit the stake
+      description: |
+        Blackjack is stateful, so unlike an instant game the deal is not the
+        round. The opening hands are dealt from a shoe derived from the same
+        per-bet HMAC commitment used by every other game, alternating player,
+        dealer, player, dealer. The dealer's second card is hidden until the
+        hand settles.
+
+        A natural (two-card 21) settles here and pays 3:2; otherwise the hand is
+        `player_turn` and the player acts through the hit/stand routes. The
+        stake is taken on the deal, so `idempotencyKey` is required: a retry
+        replays the existing hand instead of staking the player twice.
+      operationId: dealBlackjackHand
+      security:
+        - GatewayUserHeader: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [userId, amount, idempotencyKey]
+              properties:
+                userId:
+                  type: string
+                  format: uuid
+                  description: Must equal the injected `x-user-id`
+                amount:
+                  type: string
+                  description: 8dp money string
+                idempotencyKey:
+                  type: string
+                  minLength: 8
+                  maxLength: 128
+      responses:
+        "200":
+          description: Hand dealt (or replayed); includes `outcome` when a natural settled it
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiSuccess"
+        "400":
+          description: VALIDATION_ERROR (missing userId, amount or idempotencyKey)
+        "401":
+          description: Missing or invalid x-user-id
+        "403":
+          description: FORBIDDEN (userId does not match the authenticated caller)
+        "422":
+          description: BET_LIMIT (amount outside min/max) / INSUFFICIENT_FUNDS
+        "503":
+          description: Blackjack is not enabled, or no ledger round could be prepared
+  /v1/games/blackjack/hands/{id}:
+    get:
+      summary: Read a hand
+      description: |
+        Safe to poll and to re-read after a reconnect. The hole card is reported
+        as `{ "hidden": true }` and excluded from the dealer total until the hand
+        is settled, so a read cannot leak the card the player is acting against.
+      operationId: getBlackjackHand
+      security:
+        - GatewayUserHeader: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: The hand as the service sees it
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiSuccess"
+        "401":
+          description: Missing or invalid x-user-id
+        "403":
+          description: FORBIDDEN (hand belongs to another user)
+        "404":
+          description: Hand not found
+  /v1/games/blackjack/hands/{id}/hit:
+    post:
+      summary: Draw one card for the player
+      description: |
+        Draws the next card of the committed shoe. A total above 21 settles the
+        hand as a loss immediately; the dealer never acts on a busted hand.
+        Other totals return `player_turn`.
+      operationId: hitBlackjackHand
+      security:
+        - GatewayUserHeader: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Updated hand; a bust includes `outcome`
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiSuccess"
+        "401":
+          description: Missing or invalid x-user-id
+        "403":
+          description: FORBIDDEN (hand belongs to another user)
+        "404":
+          description: Hand not found
+        "422":
+          description: BET_WINDOW_CLOSED (hand already settled)
+        "500":
+          description: The shoe is exhausted
+  /v1/games/blackjack/hands/{id}/stand:
+    post:
+      summary: Stand; the dealer plays and the hand settles
+      description: |
+        The dealer draws until standing on 17 (including soft 17) or busting.
+        A win pays 1:1, a tie returns the stake, a loss keeps it. Settlement is
+        a conditional update, so two concurrent stands cannot both settle or
+        both publish `bet.settled`.
+
+        Standing again on a settled hand is a harmless replay and is also how a
+        payout whose wallet credit failed is retried: the payout key is derived
+        from the hand id, so it can never pay twice.
+      operationId: standBlackjackHand
+      security:
+        - GatewayUserHeader: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Settled hand and its outcome
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiSuccess"
+        "401":
+          description: Missing or invalid x-user-id
+        "403":
+          description: FORBIDDEN (hand belongs to another user)
+        "404":
+          description: Hand not found
   /internal/bets/place:
     post:
       summary: Place a bet on the current waiting round (only internal services)
@@ -438,6 +590,127 @@ components:
           type: string
           minLength: 8
           maxLength: 128
+    BlackjackCard:
+      description: A dealt card, or the dealer's hole card while it is still down
+      oneOf:
+        - type: object
+          required: [rank, suit, value]
+          properties:
+            rank:
+              type: string
+              example: "A"
+            suit:
+              type: string
+              enum: ["♠", "♥", "♦", "♣"]
+            value:
+              type: integer
+              minimum: 2
+              maximum: 11
+              description: Ace is 11 until the hand has to reduce it
+        - type: object
+          required: [hidden]
+          properties:
+            hidden:
+              type: boolean
+              example: true
+    BlackjackHand:
+      type: object
+      required:
+        - id
+        - betId
+        - amount
+        - status
+        - playerCards
+        - dealerCards
+        - playerTotal
+        - dealerTotal
+        - payout
+        - payoutDelivered
+      properties:
+        id:
+          type: string
+          format: uuid
+        betId:
+          type: string
+          format: uuid
+        amount:
+          type: string
+          description: 8dp money string
+        status:
+          type: string
+          enum: [player_turn, settled]
+        playerCards:
+          type: array
+          items:
+            $ref: "#/components/schemas/BlackjackCard"
+        dealerCards:
+          type: array
+          description: The second card is `{ hidden: true }` until the hand settles
+          items:
+            $ref: "#/components/schemas/BlackjackCard"
+        playerTotal:
+          type: integer
+        playerSoft:
+          type: boolean
+          description: An ace is still counted as 11
+        dealerTotal:
+          type: integer
+          description: Visible cards only while the hole card is down
+        dealerSoft:
+          type: boolean
+        result:
+          type: string
+          nullable: true
+          enum: [won, lost, push, null]
+        multiplier:
+          type: string
+          nullable: true
+          description: Total multiplier (2.5 natural, 2 win, 1 push, 0 loss)
+        payout:
+          type: string
+          description: 8dp money string; zero while an owed payout is undelivered
+        payoutDelivered:
+          type: boolean
+        serverSeedHash:
+          type: string
+        clientSeed:
+          type: string
+        nonce:
+          type: integer
+        settledAt:
+          type: string
+          format: date-time
+          nullable: true
+        createdAt:
+          type: string
+          format: date-time
+    BlackjackOutcome:
+      type: object
+      required: [status, multiplier, payout]
+      properties:
+        status:
+          type: string
+          nullable: true
+          enum: [won, lost, push, null]
+        multiplier:
+          type: string
+        payout:
+          type: string
+        detail:
+          type: object
+          properties:
+            playerTotal:
+              type: integer
+            dealerTotal:
+              type: integer
+            playerCards:
+              type: array
+              items:
+                $ref: "#/components/schemas/BlackjackCard"
+            dealerCards:
+              type: array
+              items:
+                $ref: "#/components/schemas/BlackjackCard"
     ApiSuccess:
       type: object
       properties:
