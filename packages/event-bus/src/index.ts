@@ -139,14 +139,18 @@ export class EventBus {
       publishedAt: new Date().toISOString(),
     };
     const streamKey = toStreamKey(type);
+    // XADD takes its trimming options *before* the id: `XADD key [MAXLEN ...] *
+    // field value`. Putting MAXLEN after the pair makes Redis read a third
+    // field name with no value, and every durable publish in the platform dies
+    // with "wrong number of arguments for 'xadd'".
     const messageId = await this.producer.xadd(
       streamKey,
-      "*",
-      "envelope",
-      JSON.stringify(envelope),
       "MAXLEN",
       "~",
       String(STREAM_MAXLEN),
+      "*",
+      "envelope",
+      JSON.stringify(envelope),
     );
     if (messageId === null) {
       throw new Error(`xadd returned null for stream ${streamKey}`);
@@ -239,12 +243,12 @@ export class EventBus {
             onError?.(err);
             await this.consumer.xadd(
               toDlqKey(type),
-              "*",
-              "envelope",
-              JSON.stringify({ ...envelope, error: String(err) }),
               "MAXLEN",
               "~",
               String(STREAM_MAXLEN),
+              "*",
+              "envelope",
+              JSON.stringify({ ...envelope, error: String(err) }),
             );
             await this.consumer.xack(streamKey, group, streamId);
           }
@@ -274,12 +278,12 @@ export class EventBus {
   async publishToDlq(type: string, envelope: EventEnvelope, cause: unknown): Promise<void> {
     await this.producer.xadd(
       toDlqKey(type),
-      "*",
-      "envelope",
-      JSON.stringify({ ...envelope, error: String(cause) }),
       "MAXLEN",
       "~",
       String(STREAM_MAXLEN),
+      "*",
+      "envelope",
+      JSON.stringify({ ...envelope, error: String(cause) }),
     );
   }
 
