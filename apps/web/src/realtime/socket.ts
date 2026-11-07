@@ -17,7 +17,13 @@
 
 import { io, type Socket } from "socket.io-client";
 import type { AppDispatch, RootState } from "../app/store.js";
-import { balanceUpdated, roundCrashed, roundSnapshot, roundTick } from "../app/store.js";
+import {
+  balanceUpdated,
+  roundCrashed,
+  roundSnapshot,
+  roundTick,
+} from "../app/store.js";
+import { notificationAdded } from "../app/store.js";
 import type { FeedEntry } from "./feed-slice.js";
 
 export interface ServerToClient {
@@ -35,6 +41,27 @@ export interface ServerToClient {
   "chat:message": (p: { username: string; text: string; at: number; vipTier?: string }) => void;
   "chat:snapshot": (p: { messages: Array<{ username: string; text: string; at: number; vipTier?: string }> }) => void;
   "server:ping": (p: { at: number }) => void;
+  "notification:bet.accepted": (p: {
+    id: string; betId: string; amount: string; at: number;
+  }) => void;
+  "notification:bet.cashed_out": (p: {
+    id: string; betId: string; payout: string; balance: string; at: number;
+  }) => void;
+  "notification:bet.rejected": (p: {
+    id: string; betId: string; reason: string; code?: string; at: number;
+  }) => void;
+  "notification:round.crashed": (p: {
+    id: string; roundId: string; crashPoint: string; at: number;
+  }) => void;
+  "notification:wallet.update": (p: {
+    id: string; balance: string; direction: string; amount: string; at: number;
+  }) => void;
+  "notification:vip.claimed": (p: {
+    id: string; claimed: string; loyaltyCoins: string; at: number;
+  }) => void;
+  "notification:responsible-gaming": (p: {
+    id: string; type: string; note?: string; at: number;
+  }) => void;
 }
 
 export interface ClientToServer {
@@ -199,6 +226,90 @@ export function connectRealtime(opts: RealtimeOptions): RealtimeConnection {
         vipTier: m.vipTier,
       })),
     });
+  });
+
+  socket.on("notification:bet.accepted", (p) => {
+    dispatch(notificationAdded({
+      id: p.id,
+      type: "bet.accepted",
+      title: "Bet accepted",
+      body: `Your ${p.amount} stake on round ${p.betId.slice(0, 8)} was accepted.`,
+      at: p.at,
+      read: false,
+      link: "/history",
+    }));
+  });
+
+  socket.on("notification:bet.cashed_out", (p) => {
+    dispatch(notificationAdded({
+      id: p.id,
+      type: "bet.cashed_out",
+      title: "Bet cashed out",
+      body: `You cashed out ${p.payout} on round ${p.betId.slice(0, 8)}. New balance: ${p.balance}.`,
+      at: p.at,
+      read: false,
+      link: "/history",
+    }));
+  });
+
+  socket.on("notification:bet.rejected", (p) => {
+    dispatch(notificationAdded({
+      id: p.id,
+      type: "bet.rejected",
+      title: "Bet rejected",
+      body: `Your bet on round ${p.betId.slice(0, 8)} was refused: ${p.reason}`,
+      at: p.at,
+      read: false,
+      link: "/history",
+    }));
+  });
+
+  socket.on("notification:round.crashed", (p) => {
+    dispatch(notificationAdded({
+      id: p.id,
+      type: "round.crashed",
+      title: "Round crashed",
+      body: `Round ${p.roundId.slice(0, 8)} crashed at ${Number(p.crashPoint).toFixed(2)}×.`,
+      at: p.at,
+      read: false,
+      link: "/crash",
+    }));
+  });
+
+  socket.on("notification:wallet.update", (p) => {
+    dispatch(notificationAdded({
+      id: p.id,
+      type: "wallet.update",
+      title: "Wallet updated",
+      body: `Your balance is now ${p.balance} (${p.direction}: ${p.amount}).`,
+      at: p.at,
+      read: false,
+      link: "/wallet",
+    }));
+  });
+
+  socket.on("notification:vip.claimed", (p) => {
+    dispatch(notificationAdded({
+      id: p.id,
+      type: "vip.claimed",
+      title: "Rakeback claimed",
+      body: `You claimed ${p.claimed} rakeback. Loyalty coins: ${p.loyaltyCoins}.`,
+      at: p.at,
+      read: false,
+      link: "/vip",
+    }));
+  });
+
+  socket.on("notification:responsible-gaming", (p) => {
+    dispatch(notificationAdded({
+      id: p.id,
+      type: "responsible-gaming",
+      title: "Responsible gaming",
+      body: p.note ?? "A responsible gaming control was updated on your account.",
+      at: p.at,
+      read: false,
+      link: "/responsible-gaming",
+    }));
   });
 
   socket.on("disconnect", () => {

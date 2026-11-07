@@ -2,9 +2,11 @@ import { NavLink, useNavigate } from "react-router-dom";
 import { useDispatch, useSelector } from "react-redux";
 import { useEffect, useState } from "react";
 import { Money, OfflineBanner, Badge } from "@gp/ui";
-import { Home, Plane, Wallet as WalletIcon, History, Menu as MenuIcon, LogOut, User as UserIcon, LifeBuoy, Disc, Spade } from "lucide-react";
+import { Home, Plane, Wallet as WalletIcon, History, Menu as MenuIcon, LogOut, User as UserIcon, LifeBuoy, Disc, Spade, Bell } from "lucide-react";
 import type { RootState, AppDispatch } from "../app/store.js";
 import { connectivityChanged, sessionCleared, themeChanged } from "../app/store.js";
+import { NotificationBell } from "./notification-bell.js";
+import { NotificationPanel } from "./notification-panel.js";
 
 const NAV = [
   { to: "/", label: "Home", icon: Home },
@@ -26,12 +28,14 @@ const DRAWER_LINKS = [
   { to: "/referral", label: "Refer & Earn", icon: UserIcon },
   { to: "/leaderboard", label: "Leaderboard", icon: UserIcon },
   { to: "/settings", label: "Settings", icon: UserIcon },
+  { to: "/notifications", label: "Notifications", icon: Bell },
 ] as const;
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const dispatch = useDispatch<AppDispatch>();
   const { balance, currency, online, user, theme } = useSelector((s: RootState) => s.session);
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [notificationsOpen, setNotificationsOpen] = useState(false);
   const navigate = useNavigate();
 
   // connectivity drives the offline banner and disables money actions
@@ -104,6 +108,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           >
             Deposit
           </button>
+
+          <NotificationBell />
         </div>
         <OfflineBanner online={online} />
       </header>
@@ -203,6 +209,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </aside>
         </div>
       ) : null}
+
+      <NotificationPanel
+        open={notificationsOpen}
+        onClose={() => setNotificationsOpen(false)}
+      />
     </div>
   );
 }

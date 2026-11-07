@@ -1,6 +1,15 @@
 import { configureStore, createSlice, type PayloadAction } from "@reduxjs/toolkit";
 import { feedReducer } from "../realtime/feed-slice.js";
 import { chatReducer } from "../realtime/chat-slice.js";
+import notificationSlice, {
+  added as notificationAdded,
+  read as notificationRead,
+  readAll as notificationReadAll,
+  cleared as notificationCleared,
+  replaced as notificationReplaced,
+  type AppNotification,
+  type NotificationState,
+} from "../realtime/notification-slice.js";
 
 /**
  * Session + wallet + connection state (06_FRONTEND.md Part 2). Tokens live in
@@ -164,10 +173,24 @@ export const {
 } = slice.actions;
 
 export const sessionReducer = slice.reducer;
+export const notificationReducer = notificationSlice;
+export type { AppNotification, NotificationState };
+export {
+  notificationAdded,
+  notificationRead,
+  notificationReadAll,
+  notificationCleared,
+  notificationReplaced,
+};
 
 /** Single store. Kept here (not in a component) so tests can import state freely. */
 export const store = configureStore({
-  reducer: { session: sessionReducer, feed: feedReducer, chat: chatReducer },
+  reducer: {
+    session: sessionReducer,
+    feed: feedReducer,
+    chat: chatReducer,
+    notification: notificationReducer,
+  },
 });
 
 export type RootState = ReturnType<typeof store.getState>;

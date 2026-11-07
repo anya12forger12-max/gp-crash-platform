@@ -27,6 +27,7 @@ const ResponsibleGamingScreen = lazy(() => import("../features/responsible-gamin
 const SupportScreen = lazy(() => import("../features/support/support-screen.js").then(m => ({ default: m.SupportScreen })));
 const RouletteScreen = lazy(() => import("../features/roulette/roulette-screen.js").then(m => ({ default: m.RouletteScreen })));
 const BlackjackScreen = lazy(() => import("../features/blackjack/blackjack-screen.js").then(m => ({ default: m.BlackjackScreen })));
+const NotificationsScreen = lazy(() => import("../features/notifications/notifications-screen.js").then(m => ({ default: m.NotificationsScreen })));
 
 const NotReady = () => (
   <div className="grid min-h-[60vh] place-items-center text-[var(--text-muted)]">
@@ -66,6 +67,7 @@ export function AppRouter() {
                     <Route path="/games/roulette" element={<RouletteScreen />} />
                     <Route path="/blackjack" element={<BlackjackScreen />} />
                     <Route path="/games/blackjack" element={<BlackjackScreen />} />
+                    <Route path="/notifications" element={<NotificationsScreen />} />
                     <Route path="/wallet" element={<WalletScreen />} />
                     <Route path="/history" element={<HistoryScreen />} />
                     <Route path="/history/:betId" element={<HistoryDetailScreen />} />

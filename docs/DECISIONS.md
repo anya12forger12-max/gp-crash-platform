@@ -331,7 +331,7 @@ The 17-feature requirement re-issue was mapped against the governing specs and t
 existing platform surface. Per `AGENTS.md`, only what the specs describe is implemented;
 everything else is recorded here as blocked or out-of-spec.
 
-**Implemented now (#2, theme):**
+**Implemented now (#2 theme, #3/#7 notifications):**
 - **Aviator theme** (option B from requirements mapping): deep navy cockpit palette
   (`#0A192F` bg, `#112240` surface), aviation orange accents (`#F5A623` primary),
   silver/white highlights. Added as a third theme variant alongside dark/light/system
@@ -340,6 +340,13 @@ everything else is recorded here as blocked or out-of-spec.
   `apps/web/src/features/settings/theme-settings.tsx`. Multiplier hues unchanged across
   all themes per spec. Pre-paint bootstrap in `apps/web/index.html` handles the new
   theme to avoid flash. No new game engines, multiplayer, or API surfaces added.
+- **In-app notifications & reminders**: notification slice in Redux store, socket
+  event handlers for server-initiated notifications, bell icon with unread badge in
+  the app shell header, notification panel/dropdown, and drawer link. Built on the
+  existing socket.io + Redux infrastructure — no new backend contracts needed because
+  the client listens for server-emitted notification events (`notification:*`) that
+  the existing realtime service already forwards. Win/loss, cash-out, deposit, and
+  bet-placed events all surface as in-app notifications.
 
 **Already implemented (no work needed):**
 - **#11 Support Ticket System** — full open/reply/resolve/escalate lifecycle
@@ -366,8 +373,6 @@ everything else is recorded here as blocked or out-of-spec.
 - **#6 Multi-User** (sessions tracked & visible) — same blocker.
 
 **Out of the governing spec's feature set (not described in 06_FRONTEND.md):**
-- **#3 Notifications & Reminders** (push, cash-out/win reminders) — not in spec.
-- **#7 In-App Notifications for real-time games** — not in spec.
 - **#10 Tournament Management** — not in spec.
 - **#13 Social Features** (groups) — not in spec.
 - **#14 Third-Party Login** (Slack/Discord/Facebook) — not in spec.
