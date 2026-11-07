@@ -155,11 +155,13 @@ describe("the support ticket lifecycle, through the real Postgres repository", (
     });
     expect(denied.statusCode).toBe(422);
 
+    // the note is required to resolve; a close is a different transition and the
+    // service does not ask for a note on it, so this is the resolve that must be refused
     const missingNote = await app.inject({
       method: "PATCH",
       url: `/internal/tickets/${ticketId}/status`,
       headers: agentHeaders(),
-      payload: { status: "closed" },
+      payload: { status: "resolved" },
     });
     expect(missingNote.statusCode).toBe(400);
   });

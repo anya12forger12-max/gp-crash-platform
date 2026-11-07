@@ -88,7 +88,9 @@ async function spin(amount: string, key = `k-${randomUUID()}`): Promise<{
 }> {
   const res = await fetch(`${gameUrl}/v1/games/instant/slot/bets`, {
     method: "POST",
-    headers: { "content-type": "application/json", "x-service-token": SERVICE_TOKEN },
+    // the route debits body.userId, so the gateway identity must agree with it:
+    // 401 without the header, 403 when it disagrees
+    headers: { "content-type": "application/json", "x-service-token": SERVICE_TOKEN, "x-user-id": USER },
     body: JSON.stringify({ userId: USER, amount, idempotencyKey: key }),
   });
   return { status: res.status, body: (await res.json().catch(() => ({}))) as never };
@@ -188,7 +190,10 @@ afterAll(async () => {
  */
 async function seedRound(): Promise<void> {
   const { createHash } = await import("node:crypto");
-  const { rows: games } = await gamePool.query<{ id: number }>("SELECT id FROM games WHERE code = 'crash'");
+  // the bet is recorded against a round *of the game it was placed on*, so this
+  // has to be the slot game's round -- a crash round does not satisfy
+  // `getLatestRoundId(slotId)` and the route refuses before the debit
+  const { rows: games } = await gamePool.query<{ id: number }>("SELECT id FROM games WHERE code = 'slot'");
   const seed = "it-slot-seed";
   const { rows: seeds } = await gamePool.query<{ id: string }>(
     "INSERT INTO server_seeds (id, seed, seed_hash) VALUES ($1, $2, $3) RETURNING id",
@@ -274,11 +279,39 @@ describe("an instant (slot) bet, against real money in Postgres", () => {
     // round window, so reaching it here must be refused rather than fudged
     const res = await fetch(`${gameUrl}/v1/games/instant/crash/bets`, {
       method: "POST",
-      headers: { "content-type": "application/json", "x-service-token": SERVICE_TOKEN },
+      headers: { "content-type": "application/json", "x-service-token": SERVICE_TOKEN, "x-user-id": USER },
       body: JSON.stringify({ userId: USER, amount: "10.00000000", idempotencyKey: `k-${randomUUID()}` }),
     });
     expect(res.status).toBe(422);
     expect(await storedBalance()).toBe("1000.00000000");
+  }, 30_000);
+
+  it("writes the settlement to the durable stream, so a consumer can replay it", async () => {
+    /**
+     * The `XADD` argument order, against a real Redis.
+     *
+     * Redis wants its trimming options *before* the id (`XADD key [MAXLEN ...]
+     * * field value`); with MAXLEN after the pair it reads a third field name
+     * with no value and every durable publish in the platform failed with
+     * "wrong number of arguments for 'xadd'" -- including the credit leg of the
+     * bet this suite places. ioredis-mock never noticed, so this assertion is
+     * the only thing that names it.
+     */
+    const before = await redis.xlen("events:bet.settled");
+    const spun = await spin("10.00000000");
+    expect(spun.status, `spin refused: ${spun.body.error?.message}`).toBe(200);
+
+    const after = await redis.xlen("events:bet.settled");
+    expect(after, "the settlement was never appended to the stream").toBeGreaterThan(before);
+
+    const entries = await redis.xrange("events:bet.settled", "-", "+");
+    const last = entries[entries.length - 1];
+    expect(last).toBeDefined();
+    const [field, raw] = last![1];
+    expect(field).toBe("envelope");
+    const envelope = JSON.parse(String(raw)) as { type: string; payload: Record<string, unknown> };
+    expect(envelope.type).toBe("bet.settled");
+    expect(String(envelope.payload.status)).toMatch(/^(won|lost|cashed_out|cancelled)$/);
   }, 30_000);
 
   it("reports a win whose payout never reached the wallet as unpaid, not cashed out", async () => {
