@@ -331,13 +331,15 @@ The 17-feature requirement re-issue was mapped against the governing specs and t
 existing platform surface. Per `AGENTS.md`, only what the specs describe is implemented;
 everything else is recorded here as blocked or out-of-spec.
 
-**Implemented now (#2):**
-- **Account Management — editable name, address, phone**: `profile()` already returns
-  `{ username, email, phone, createdAt }` and `updateProfile()` already accepts a PATCH
-  body. The profile screen previously only exposed `username` for editing. Added
-  `name`, `address`, `phone` as editable fields in `apps/web/src/features/profile/`
-  and extended `updateProfile` in `apps/web/src/api/client.ts` to accept them.
-  Email is shown read-only (it is an identity anchor); `createdAt` is read-only.
+**Implemented now (#2, theme):**
+- **Aviator theme** (option B from requirements mapping): deep navy cockpit palette
+  (`#0A192F` bg, `#112240` surface), aviation orange accents (`#F5A623` primary),
+  silver/white highlights. Added as a third theme variant alongside dark/light/system
+  in `packages/ui/src/tokens.css` (`[data-theme="aviator"]`), the theme enum in
+  `apps/web/src/app/store.ts`, and the theme picker in
+  `apps/web/src/features/settings/theme-settings.tsx`. Multiplier hues unchanged across
+  all themes per spec. Pre-paint bootstrap in `apps/web/index.html` handles the new
+  theme to avoid flash. No new game engines, multiplayer, or API surfaces added.
 
 **Already implemented (no work needed):**
 - **#11 Support Ticket System** — full open/reply/resolve/escalate lifecycle
@@ -371,7 +373,7 @@ everything else is recorded here as blocked or out-of-spec.
 - **#14 Third-Party Login** (Slack/Discord/Facebook) — not in spec.
 - **#15 Offline Access** — conflicts with server-authoritative model; not in spec.
 
-**Closure verdict:** only #2 is within both the spec and the existing service surface;
-it is implemented below. Everything else is a deliberate deferral pending the open
-go/no-go decisions or a new spec surface.
+**Closure verdict:** the Aviator theme (#2 theme customization) is implemented and
+verified. Everything else is a deliberate deferral pending the open go/no-go decisions
+or a new spec surface.
 
