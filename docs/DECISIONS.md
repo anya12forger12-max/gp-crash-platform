@@ -206,10 +206,63 @@ Unresolved ambiguities and intentional deviations from the specs, recorded per A
   interaction" may still mean beyond rounds (shared game state, rooms) is new and
   would ride the existing realtime transport/rooms pattern, not a new one.
 - **Casino games**: roulette is built (see "Game engine abstraction + casino games"
-  above). Blackjack and poker are not: they need multi-step hand state and, for poker,
-  multiplayer rooms, which is new state beyond the instant/timed seam. Dynamic game
-  world, game stats and the progression system remain unbuilt. The human-gated decisions
-  (real-money licensing, store policy, genre scope) still gate anything real-money.
+  above). Blackjack is built as a third, stateful shape rather than an instant engine
+  (see "Blackjack — multi-step hand state" below). Poker is still not: it needs
+  multiplayer rooms and shared table state, which is new state beyond both the
+  instant/timed seam and a single hand. Dynamic game world, game stats and the
+  progression system remain unbuilt. The human-gated decisions (real-money licensing,
+  store policy, genre scope) still gate anything real-money.
+
+## Blackjack — multi-step hand state (2026-11-07)
+
+- **Blackjack is deliberately not a `GameEngine`.** The seam's load-bearing axis is
+  `timed` vs `instant`; blackjack is a third shape — a hand is dealt, the player acts
+  more than once, then the dealer acts. Expressing it as `resolveBet` would either
+  invent the player's decisions or settle before they were made. It therefore has its
+  own rules module (`services/game/src/blackjack.ts`), persistence and four routes:
+  deal, hit, stand, read. It is not in the engine registry, so `/v1/games/instant`
+  does not list it; `/v1/games` does, from the `games` row.
+- **The shoe is derived, not shuffled per card.** `deriveDeck` is a Fisher-Yates
+  permutation of the canonical 52-card deck using `HMAC(serverSeed,
+  clientSeed:nonce:deck:n)` words, rejection-sampled so the modulo cannot bias the
+  shuffle. The whole order is fixed before the first card is shown, so a hand can be
+  replayed from the seed triple recorded against it — the same fairness property
+  crash, slot and roulette have.
+- **Rules v1: dealer stands on every 17 including soft 17; a natural pays 3:2; equal
+  totals push; win pays 1:1; no split, double, insurance or surrender.** The house
+  edge is a property of those rules, not the platform's 1% `houseEdge`; applying the
+  platform percentage on top would change the prices the player is shown.
+- **The hole card never leaves the service before settlement.** Every hand view maps
+  the dealer's second card to `{ hidden: true }` and computes `dealerTotal` from the
+  visible cards only, including on `GET /hands/:id`, so polling or reconnecting cannot
+  reveal the card the player is acting against.
+- **`bets.round_id` is NOT NULL, so the first hand lazily creates a ledger round** for
+  blackjack (`ensureBlackjackRound`). No round is seeded by migration: a seeded round
+  would carry a publicly known server seed. The unique `(game_id, round_number)` index
+  settles the race between two first hands.
+- **Settlement is a conditional update, not a read-then-write.** Only the request that
+  still sees `player_turn` at the expected `deck_index` settles, so concurrent
+  hits/stands cannot both draw or both publish `bet.settled`. A repeated stand on a
+  settled hand is a replay: it re-attempts the same stable payout key
+  (`blackjack-payout:<handId>` / `blackjack-refund:<handId>`) and never pays twice.
+- **A payout that never reached the wallet is not shown as won.** The hand stays
+  `payout_delivered = false`, `payout` reads zero, the bet stays `placed`, and the
+  settlement event carries a valid `status` (`placed`) so history records the round
+  without booking a phantom win. The player's only retry surface — standing again —
+  retries the credit.
+- **The deal route refuses another player's balance**: `body.userId` must equal the
+  gateway-injected `x-user-id` (401 missing, 403 mismatch). Idempotency is checked
+  before the wallet, the bet id is deterministic from the key, and a hand that cannot
+  be recorded cancels the bet and returns the stake.
+- **Instant-game settlement events now carry a valid `status`.** The crash/slot/roulette
+  publish omitted it, and the history consumer drops any `bet.settled` without one, so
+  those rounds were paid but absent from history. The publish now reports `lost` for a
+  loss and `cashed_out`/`placed` for a delivered/undelivered win, with zero payout when
+  undelivered.
+- **Client**: `/blackjack` and `/games/blackjack`, a bottom-nav entry, lobby art, and a
+  room that deals once and then hits/stands on the service's hand id. It renders the
+  service's totals, hides the hole card until settlement, and surfaces an undelivered
+  win as a reconciliation warning. Tests: 19 service-route tests, 12 screen tests.
 
 ## Sports-betting proposal (2026-11-05)
 

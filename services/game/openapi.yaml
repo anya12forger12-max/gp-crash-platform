@@ -645,7 +645,7 @@ components:
             $ref: "#/components/schemas/BlackjackCard"
         dealerCards:
           type: array
-          description: The second card is `{ hidden: true }` until the hand settles
+          description: "The second card is `{ hidden: true }` until the hand settles"
           items:
             $ref: "#/components/schemas/BlackjackCard"
         playerTotal:

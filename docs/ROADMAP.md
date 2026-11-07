@@ -17,24 +17,28 @@ engineering on top of a foundation that is not yet legally deployable.
 **Current state:** the `GameEngine` seam is built and has three implementations —
 crash (`timed`), reel slot (`instant`) and roulette (`instant`). The slot and
 roulette settle in the placing request; crash keeps its round lifecycle.
+Blackjack is built too, but as a third shape: stateful hand routes (deal → hit/
+stand → settle) with its own persisted hand state, because a hand is not one
+request. Poker is not built.
 
 **What the seam settled.** The only axis that mattered is `timed` vs `instant`:
 a timed game has a bank window, a ticker and a cash-out; an instant game decides
 at placement and has none. `assertEngineShape` enforces it, so a "reel spin" that
 reported a ticking multiplier cannot type-check. Provable fairness is inherited
 rather than re-implemented: every engine draws from the same per-bet HMAC
-commitment (`serverSeed` + `clientSeed:nonce`).
+commitment (`serverSeed` + `clientSeed:nonce`). Blackjack reuses that commitment
+for a deterministic Fisher-Yates shoe; it sits outside the registry because
+`resolveBet` cannot express multiple player decisions.
 
-**Still open beyond the seam:** blackjack and poker need multi-step hand state
-(deal/hit/stand/settle) and poker needs multiplayer rooms — neither is an instant
-outcome, so neither is a new `resolveBet` case. Sports betting additionally needs
-an **odds feed** with its own data licence, plus line/void/postponed-event
+**Still open beyond the seam:** poker needs multiplayer rooms and shared table
+state (not an instant outcome and not a single hand). Sports betting additionally
+needs an **odds feed** with its own data licence, plus line/void/postponed-event
 handling; that is a data-rights problem before it is a code problem, and it
 replaces per-round provably-fair settlement with feed-driven multi-leg settlement.
 
-**Suggested order for what remains:** a deterministic second table game
-(blackjack) next if the multi-step hand model is wanted, then multiplayer poker,
-then sports — and sports only with a feed and a licence in hand.
+**Suggested order for what remains:** multiplayer poker next (rooms/shared state
+on the existing realtime transport), then sports — and sports only with a feed
+and a licence in hand.
 
 **Blocked on:** nothing in the code. Blocked in practice by licensing (§1) and by
 store policy, which gets worse with every addition.
