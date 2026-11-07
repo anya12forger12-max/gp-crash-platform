@@ -87,7 +87,10 @@ export function FairnessScreen() {
           <button
             type="button"
             className="rounded-lg border border-[var(--border)] px-3 py-1.5 text-sm disabled:opacity-60"
-            onClick={() => setCommitment(endpoints ? (prompt("Paste the commitment") ?? "") : "")}
+            onClick={() => {
+              const pasted = prompt("Paste the commitment") ?? "";
+              if (pasted.trim()) setCommitment(pasted.trim());
+            }}
             disabled={busy}
           >
             Paste it manually

@@ -170,6 +170,7 @@ export function RouletteScreen() {
                 key={n}
                 type="button"
                 data-testid={`cell-${n}`}
+                aria-label={`Straight ${n}`}
                 aria-pressed={wager?.kind === "straight" && wager.number === n}
                 onClick={() => setWager({ kind: "straight", number: n })}
                 className="h-10 w-12 rounded-[var(--radius-input)] border text-sm font-bold text-white"
@@ -192,6 +193,7 @@ export function RouletteScreen() {
                     key={n}
                     type="button"
                     data-testid={`cell-${n}`}
+                    aria-label={`Straight ${n}`}
                     aria-pressed={selected}
                     onClick={() => setWager({ kind: "straight", number: n })}
                     className="h-9 rounded-[var(--radius-input)] border text-xs font-bold text-white"

@@ -15,6 +15,7 @@ export function ChatPanel() {
   // messages live in the chat slice
   const chat = useSelector((s: RootState) => s.chat);
   const [text, setText] = useState("");
+  const [error, setError] = useState<string | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
   const [stuckUp, setStuckUp] = useState(false);
   const [newCount, setNewCount] = useState(0);
@@ -34,8 +35,13 @@ export function ChatPanel() {
     const msg = text.trim().slice(0, 200);
     if (!msg) return;
     const socket = realtimeSocket();
-    socket?.emit("chat:send", { message: msg });
+    if (!socket || !socket.connected) {
+      setError("You are offline — your message could not be sent.");
+      return;
+    }
+    socket.emit("chat:send", { message: msg });
     setText("");
+    setError(null);
   };
 
   if (chat.messages.length === 0) {
@@ -71,6 +77,11 @@ export function ChatPanel() {
           >
             {newCount} new
           </button>
+        ) : null}
+        {error ? (
+          <p role="alert" className="sticky bottom-0 mx-auto rounded-lg bg-[var(--danger)]/10 px-3 py-1 text-[var(--text-xs)] text-[var(--danger)] text-center w-full">
+            {error}
+          </p>
         ) : null}
       </div>
       <div className="flex items-center gap-2 border-t border-[var(--border)] p-2">
