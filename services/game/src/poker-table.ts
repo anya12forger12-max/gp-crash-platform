@@ -165,7 +165,7 @@ function clone(state: TableState): TableState {
  * player who wants out of a live hand, then let them leave.
  */
 export function join(state: TableState, userId: string): TableState {
-  if (state.status === "playing") {
+  if (state.status === "playing" || state.status === "showdown") {
     throw new TableError("HAND_IN_PROGRESS", "poker: cannot join while a hand is in progress");
   }
   if (state.seats.some((s) => s.userId === userId)) {
@@ -181,7 +181,10 @@ export function join(state: TableState, userId: string): TableState {
 
 /** Stand up. Only between hands -- a seat in a live hand has money in the pot. */
 export function leave(state: TableState, userId: string): TableState {
-  if (state.status === "playing") {
+  // a splice here would renumber the seats the settled result points at, so the
+  // result must be consumed (status back to `complete` only, next hand resets it)
+  // before anyone stands up
+  if (state.status === "playing" || state.status === "showdown") {
     throw new TableError("HAND_IN_PROGRESS", "poker: fold first, then leave between hands");
   }
   const index = seatOf(state, userId);
