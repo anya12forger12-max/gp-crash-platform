@@ -10,6 +10,7 @@ import { CrashRoundEngine, type RoundEngineConfig } from "../src/engine.js";
 import { createCrashAdapter, GameRegistry } from "../src/engines/index.js";
 import { gameEnvSchema } from "../src/env.js";
 import {
+  cardFromIndex,
   dealInitialHands,
   deriveDeck,
   handValue,
@@ -306,7 +307,7 @@ describe("dealing a blackjack hand", () => {
     expect(Number(debits(built.wallet)[0]?.amount)).toBe(10);
 
     // the dealt cards are the shoe derived from the recorded commitment
-    expect(data.hand.playerCards).toEqual(candidate.player.map((card) => expect.objectContaining({ rank: expect.any(String) })));
+    expect(data.hand.playerCards).toEqual(candidate.player.map(cardFromIndex));
     expect(data.hand.playerTotal).toBe(candidate.playerTotal);
     // only the up-card is visible, and the total counts only what is visible
     expect(data.hand.dealerCards).toHaveLength(2);
