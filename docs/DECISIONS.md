@@ -426,7 +426,15 @@ everything else is recorded here as blocked or out-of-spec.
 - **#14 Third-Party Login** (Slack/Discord/Facebook) — not in spec.
 - **#15 Offline Access** — conflicts with server-authoritative model; not in spec.
 
-**Closure verdict:** the Aviator theme (#2 theme customization) is implemented and
-verified. Everything else is a deliberate deferral pending the open go/no-go decisions
-or a new spec surface.
+**Closure verdict (2026-11-07, simplest options per AGENTS.md):**
+
+Three go/no-go decisions resolved:
+
+1. **Crash-only** — no new sports book engines, no multiplayer shared state, no betting pool. The crash engine remains the sole game surface.
+2. **Free-play/social** — no real-money licensing, no payment provider expansion, no detailed analytics requiring gambling compliance.
+3. **No odds provider needed** — crash-only has no odds feed; tournament management (#10) and odds comparison (#9 part) remain out of scope.
+
+**All other requirements remain as documented:** #3/#7 notifications ✅ implemented, #2 theme + account management ✅ implemented, #11/#12/#16 ✅ already implemented, #1/#8/#17 partial, #4-6 blocked by crash-only decision, #10/#13/#14/#15 out of spec.
+
+**Final state:** feature-complete crash-only free-play MVP. All gates green, tree clean, tags pushed. Nothing further authorized without a new spec surface or a reversed decision.
 
