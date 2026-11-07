@@ -8,13 +8,26 @@ import type {
   BetRow,
   CreateRoundInput,
   InsertBetInput,
+  BlackjackHandRow,
+  InsertBlackjackHandInput,
+  BlackjackHandUpdate,
 } from "../src/repo.js";
 import type { Money } from "@gp/shared-types";
-import { serverSeedHash, toMoney } from "@gp/shared-types";
+import { serverSeedHash, toDecimal, toMoney } from "@gp/shared-types";
+
+/** numeric(20,8) reads back at fixed precision, so the fake stores it that way. */
+const money8 = (value: Money): Money => toDecimal(value).toFixed(8);
 
 let seq = 0;
 const nextId = (): string => `00000000-0000-4000-8000-${String(++seq).padStart(12, "0")}`;
 const now = (): string => new Date().toISOString();
+
+/** The error shape the game service treats as a unique violation (pg code 23505). */
+function uniqueViolation(): Error & { code: string } {
+  const err = new Error("duplicate key value violates unique constraint") as Error & { code: string };
+  err.code = "23505";
+  return err;
+}
 
 export class FakeGameRepository implements GameRepository {
   games: GameRow[] = [
@@ -179,6 +192,12 @@ export class FakeGameRepository implements GameRepository {
 
   async insertBet(input: InsertBetInput): Promise<BetRow> {
     if (this.failInserts) throw new Error("simulated insert failure");
+    // bets has a primary key on id and a unique idempotency key; a duplicate
+    // request that lost the wallet race must see the same violation Postgres
+    // raises so the route can replay the winner instead of recording a twin
+    if (this.bets.some((b) => b.id === input.id || b.idempotencyKey === input.idempotencyKey)) {
+      throw uniqueViolation();
+    }
     const row: BetRow = {
       id: input.id,
       userId: input.userId,
@@ -276,6 +295,81 @@ export class FakeGameRepository implements GameRepository {
       bet.status = "cancelled";
       bet.payout = toMoney(0);
       bet.settledAt = now();
+    }
+  }
+
+  blackjackHands: BlackjackHandRow[] = [];
+
+  async insertBlackjackHand(input: InsertBlackjackHandInput): Promise<BlackjackHandRow> {
+    // mirrors the unique idempotency key on blackjack_hands: the loser of a
+    // double-tap must hit this and replay, not insert a second hand
+    if (
+      this.blackjackHands.some((h) => h.id === input.id || h.idempotencyKey === input.idempotencyKey)
+    ) {
+      throw uniqueViolation();
+    }
+    const row: BlackjackHandRow = {
+      id: input.id,
+      userId: input.userId,
+      gameId: input.gameId,
+      roundId: input.roundId,
+      betId: input.betId,
+      amount: money8(input.amount),
+      status: "player_turn",
+      playerCards: [...input.playerCards],
+      dealerCards: [...input.dealerCards],
+      deckIndex: input.deckIndex,
+      result: null,
+      multiplier: null,
+      payout: money8(0),
+      payoutDelivered: false,
+      serverSeedId: input.serverSeedId,
+      serverSeedHash: this.serverSeeds.find((s) => s.id === input.serverSeedId)?.seedHash ?? "",
+      clientSeed: input.clientSeed,
+      nonce: input.nonce,
+      idempotencyKey: input.idempotencyKey,
+      settledAt: null,
+      createdAt: now(),
+      updatedAt: now(),
+    };
+    this.blackjackHands.push(row);
+    return row;
+  }
+
+  async getBlackjackHand(id: string): Promise<BlackjackHandRow | null> {
+    return this.blackjackHands.find((h) => h.id === id) ?? null;
+  }
+
+  async findBlackjackHandByIdempotencyKey(key: string): Promise<BlackjackHandRow | null> {
+    return this.blackjackHands.find((h) => h.idempotencyKey === key) ?? null;
+  }
+
+  async updateBlackjackHand(
+    id: string,
+    expectedDeckIndex: number,
+    next: BlackjackHandUpdate,
+  ): Promise<BlackjackHandRow | null> {
+    const hand = this.blackjackHands.find((h) => h.id === id);
+    // mirrors the SQL predicate: only a hand still waiting at the expected shoe
+    // position may be changed, so concurrent hits/stands cannot both win
+    if (!hand || hand.status !== "player_turn" || hand.deckIndex !== expectedDeckIndex) return null;
+    hand.playerCards = [...next.playerCards];
+    hand.dealerCards = [...next.dealerCards];
+    hand.deckIndex = next.deckIndex;
+    hand.status = next.status;
+    hand.result = next.result;
+    hand.multiplier = next.multiplier;
+    hand.payout = money8(next.payout);
+    hand.settledAt = next.settledAt;
+    hand.updatedAt = now();
+    return hand;
+  }
+
+  async setBlackjackPayoutDelivered(id: string, delivered: boolean): Promise<void> {
+    const hand = this.blackjackHands.find((h) => h.id === id);
+    if (hand) {
+      hand.payoutDelivered = delivered;
+      hand.updatedAt = now();
     }
   }
 

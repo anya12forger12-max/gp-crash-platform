@@ -14,10 +14,19 @@ import {
 import { createHash, randomUUID } from "node:crypto";
 import { EventBus } from "@gp/event-bus";
 import type { GameEnv } from "./env.js";
-import type { GameRepository, RoundRow, BetRow, ServerSeedRow } from "./repo.js";
+import type { GameRepository, RoundRow, BetRow, ServerSeedRow, BlackjackHandRow } from "./repo.js";
 import type { CrashRoundEngine, PublishEvent } from "./engine.js";
-import { stakePayout, type GameRegistry } from "./engines/index.js";
+import { pad8, stakePayout, type GameRegistry } from "./engines/index.js";
 import type { WalletClient, WalletMoveResult } from "./wallet.js";
+import {
+  cardFromIndex,
+  dealInitialHands,
+  deriveDeck,
+  handValue,
+  playDealer,
+  resolveNatural,
+  resolveStand,
+} from "./blackjack.js";
 
 export interface GameConfig {
   minBet: Money;
@@ -224,6 +233,230 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
     const clientSeed = userSeed?.clientSeed ?? "changeme";
     const nonce = Number(userSeed?.nonce ?? "0");
     return { serverSeedHash: seed.seedHash, clientSeed, nonce };
+  };
+
+  // ---------- blackjack helpers ----------
+  //
+  // Blackjack is stateful: a hand is dealt, acted on and only then settled. It
+  // deliberately does not go through `resolveBet` (see src/blackjack.ts), so the
+  // routes below are the whole service surface for it.
+
+  /**
+   * The round a blackjack bet is recorded against.
+   *
+   * `bets.round_id` is NOT NULL, but a hand game has no round lifecycle, so the
+   * first hand creates a ledger round for the game. Without this the game is
+   * unreachable in a fresh database: the route would refuse every deal because
+   * no round of that game exists. `skipped`/`waiting` is irrelevant -- nothing
+   * reads this round for an outcome.
+   *
+   * The unique `(game_id, round_number)` index settles a race between two first
+   * hands: the loser re-reads and uses the winner's round rather than failing.
+   */
+  const ensureBlackjackRound = async (gameId: number): Promise<string> => {
+    const existing = await repo.getLatestRoundId(gameId);
+    if (existing) return existing;
+    const seed = await activeSeed();
+    const next = String(Number(await repo.getLatestRoundNumber(gameId)) + 1);
+    try {
+      const round = await repo.createRound({
+        id: randomUUID(),
+        gameId,
+        roundNumber: next,
+        serverSeedId: seed.id,
+        seedHash: seed.seedHash,
+        clientSeed: "blackjack-ledger",
+        nonce: "0",
+        crashPoint: "0",
+      });
+      return round.id;
+    } catch (err) {
+      if (isUniqueViolation(err)) {
+        const raced = await repo.getLatestRoundId(gameId);
+        if (raced) return raced;
+      }
+      throw err;
+    }
+  };
+
+  /**
+   * Wait briefly for a duplicate deal's hand to become visible.
+   *
+   * A duplicate deal loses the wallet race at the debit, which commits before the
+   * winner has written its hand. Polling a bounded moment lets the loser replay
+   * the real hand instead of answering a conflict with no hand id -- the same
+   * reasoning as `findReplayBet`, but for the hand row rather than the bet.
+   */
+  const findReplayBlackjackHand = async (key: string): Promise<BlackjackHandRow | null> => {
+    for (let i = 0; i < 60; i++) {
+      const hand = await repo.findBlackjackHandByIdempotencyKey(key);
+      if (hand) return hand;
+      await new Promise<void>((resolve) => setTimeout(resolve, 50));
+    }
+    return null;
+  };
+
+  const blackjackView = (hand: BlackjackHandRow) => {
+    const settled = hand.status === "settled";
+    const playerValue = handValue(hand.playerCards);
+    // the hole card is the dealer's second card; it stays hidden until settlement
+    const visibleDealer = settled ? hand.dealerCards : hand.dealerCards.slice(0, 1);
+    const dealerValue = handValue(visibleDealer);
+    return {
+      id: hand.id,
+      betId: hand.betId,
+      amount: pad8(hand.amount),
+      status: hand.status,
+      playerCards: hand.playerCards.map(cardFromIndex),
+      dealerCards: hand.dealerCards.map((card, index) =>
+        !settled && index === 1 ? { hidden: true } : cardFromIndex(card),
+      ),
+      playerTotal: playerValue.total,
+      playerSoft: playerValue.soft,
+      dealerTotal: dealerValue.total,
+      dealerSoft: dealerValue.soft,
+      result: hand.result,
+      // numeric column formatting differs by driver (10 vs 10.00000000); the API
+      // settles on one shape so a client never has to parse both
+      multiplier: hand.multiplier === null ? null : pad8(hand.multiplier),
+      // an owed payout that never reached the wallet is not shown as money won
+      payout: pad8(hand.payoutDelivered ? hand.payout : "0"),
+      payoutDelivered: hand.payoutDelivered,
+      serverSeedHash: hand.serverSeedHash,
+      clientSeed: hand.clientSeed,
+      nonce: Number(hand.nonce),
+      settledAt: hand.settledAt,
+      createdAt: hand.createdAt,
+    };
+  };
+
+  const blackjackOutcome = (hand: BlackjackHandRow) => ({
+    status: hand.result,
+    multiplier: pad8(hand.multiplier ?? 0),
+    payout: pad8(hand.payoutDelivered ? hand.payout : "0"),
+    detail: {
+      playerTotal: handValue(hand.playerCards).total,
+      dealerTotal: handValue(hand.dealerCards).total,
+      playerCards: hand.playerCards.map(cardFromIndex),
+      dealerCards: hand.dealerCards.map(cardFromIndex),
+    },
+  });
+
+  /**
+   * Settle a hand exactly once, then pay it.
+   *
+   * The conditional update is the claim: only the request that still sees
+   * `player_turn` at `expectedDeckIndex` settles. That matters for the same reason
+   * it does on the crash cash-out path -- a second settlement would publish a
+   * second `bet.settled`, and rewards, tournaments and history all advance from
+   * that event.
+   */
+  const settleBlackjack = async (
+    hand: BlackjackHandRow,
+    expectedDeckIndex: number,
+    state: { playerCards: number[]; dealerCards: number[]; deckIndex: number },
+    result: "won" | "lost" | "push",
+    multiplier: number,
+  ): Promise<{ hand: BlackjackHandRow; balance: string | null; payoutDelivered: boolean; settledNow: boolean }> => {
+    const multiplierText = pad8(multiplier);
+    const payout = result === "lost" ? pad8(0) : stakePayout(hand.amount, multiplierText);
+    const claimed = await repo.updateBlackjackHand(hand.id, expectedDeckIndex, {
+      ...state,
+      status: "settled",
+      result,
+      multiplier: multiplierText,
+      payout,
+      settledAt: new Date().toISOString(),
+    });
+    if (!claimed) {
+      const current = (await repo.getBlackjackHand(hand.id)) ?? hand;
+      return { hand: current, balance: null, payoutDelivered: current.payoutDelivered, settledNow: false };
+    }
+
+    let balance: string | null = null;
+    let payoutDelivered = true;
+    if (result === "lost") {
+      await repo.setBlackjackPayoutDelivered(claimed.id, true);
+    } else {
+      const credit = await creditWithRetry(wallet, {
+        userId: claimed.userId,
+        amount: payout,
+        type: result === "push" ? "bet_refund" : "payout",
+        idempotencyKey: `${result === "push" ? "blackjack-refund" : "blackjack-payout"}:${claimed.id}`,
+      });
+      if (!credit.ok) {
+        // the hand is settled and the outcome is decided, but no money moved. It
+        // stays `payout_delivered = false` so a later stand retries the same
+        // idempotency key rather than pretending the win was paid.
+        payoutDelivered = false;
+        app.log.error(
+          { handId: claimed.id, userId: claimed.userId, code: credit.code },
+          "blackjack payout failed after retries",
+        );
+      } else {
+        balance = credit.balance ?? null;
+        await repo.setBlackjackPayoutDelivered(claimed.id, true);
+      }
+    }
+
+    // The bet row is the record history, leaderboards and the live feed read, so it
+    // must agree with the money: an unpaid win stays `placed` with a zero payout.
+    if (result === "lost") {
+      await repo.setBetLost(claimed.betId);
+    } else if (payoutDelivered) {
+      if (result === "push") await repo.setBetCancelled(claimed.betId);
+      else await repo.setBetCashout(claimed.betId, multiplierText, payout);
+    }
+
+    await publish("bet.settled", {
+      betId: claimed.betId,
+      userId: claimed.userId,
+      roundId: claimed.roundId,
+      game: "blackjack",
+      amount: claimed.amount,
+      multiplier: multiplierText,
+      payout: payoutDelivered ? payout : "0.00000000",
+      won: result === "won",
+      status: result === "lost" ? "lost" : payoutDelivered ? (result === "push" ? "cancelled" : "cashed_out") : "placed",
+    });
+
+    return {
+      hand: { ...claimed, payoutDelivered },
+      balance,
+      payoutDelivered,
+      settledNow: true,
+    };
+  };
+
+  /**
+   * Retry the payout of a settled hand whose credit failed.
+   *
+   * Standing again on a settled hand is harmless and is the only retry surface a
+   * player has: the idempotency key is derived from the hand id, so a retry can
+   * never pay twice, and a successful retry clears the reconciliation warning.
+   */
+  const retryBlackjackPayout = async (
+    hand: BlackjackHandRow,
+  ): Promise<{ hand: BlackjackHandRow; balance: string | null; payoutDelivered: boolean }> => {
+    if (
+      hand.status !== "settled" ||
+      hand.result === "lost" ||
+      hand.payoutDelivered ||
+      toDecimal(hand.payout).lte(0)
+    ) {
+      return { hand, balance: null, payoutDelivered: hand.payoutDelivered };
+    }
+    const credit = await creditWithRetry(wallet, {
+      userId: hand.userId,
+      amount: hand.payout,
+      type: hand.result === "push" ? "bet_refund" : "payout",
+      idempotencyKey: `${hand.result === "push" ? "blackjack-refund" : "blackjack-payout"}:${hand.id}`,
+    });
+    if (!credit.ok) return { hand, balance: null, payoutDelivered: false };
+    await repo.setBlackjackPayoutDelivered(hand.id, true);
+    if (hand.result === "push") await repo.setBetCancelled(hand.betId);
+    else await repo.setBetCashout(hand.betId, hand.multiplier ?? pad8(0), hand.payout);
+    return { hand: { ...hand, payoutDelivered: true }, balance: credit.balance ?? null, payoutDelivered: true };
   };
 
   // ---------- health ----------
@@ -442,9 +675,14 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
       roundId: latestRoundId,
       game: code,
       amount,
-      payout,
+      // History also requires a valid `status` and records the payout verbatim.
+      // Publishing the engine's optimistic payout would book a win in history
+      // that the wallet never paid, so an undelivered win is reported `placed`
+      // with zero and a loss is `lost`.
+      payout: payoutDelivered ? payout : "0.00000000",
       won: outcome.status === "won",
       multiplier: outcome.multiplier,
+      status: outcome.status === "won" ? (payoutDelivered ? "cashed_out" : "placed") : "lost",
     });
     // The single bet.settled publish above is what rewards and tournaments both
     // advance off, so a slot spin counts towards milestones and tournament
@@ -491,6 +729,311 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
       timed: registry.timedGames(),
       instant: registry.instantGames(),
     });
+  });
+
+  // ---------- blackjack: multi-step hand state ----------
+  //
+  // A hand is dealt once, then the player hits or stands across separate
+  // requests. It is not an instant bet: the outcome is not known at deal time
+  // (unless a natural settles it), and it is not a timed round either. The hand
+  // row is the state between calls; the shoe is derived from the seed triple
+  // stored on that row, so no card order is invented mid-hand.
+
+  // Deal an opening hand and debit the stake.
+  app.post("/v1/games/blackjack/hands", async (req, reply) => {
+    const body = (req.body ?? {}) as { userId?: string; amount?: string; idempotencyKey?: string };
+    if (!body.userId || !body.amount || !body.idempotencyKey) {
+      return denom(reply, 400, ERROR_CODES.VALIDATION_ERROR, "userId, amount and idempotencyKey are required");
+    }
+    // the stake is debited from body.userId, so the body must agree with the
+    // identity the gateway injected -- the same guard the instant route uses
+    const caller = authedUserId(req);
+    if (!caller) return denom(reply, 401, ERROR_CODES.UNAUTHORIZED, "missing or invalid x-user-id");
+    if (body.userId !== caller) {
+      return denom(reply, 403, ERROR_CODES.FORBIDDEN, "userId must match the authenticated caller");
+    }
+
+    // idempotency before the wallet, so a retried deal replays the hand rather
+    // than staking the player twice
+    const existing = await repo.findBlackjackHandByIdempotencyKey(body.idempotencyKey);
+    if (existing) {
+      return pub(reply, {
+        hand: blackjackView(existing),
+        balance: null,
+        replay: true,
+        ...(existing.status === "settled"
+          ? { outcome: blackjackOutcome(existing), payoutDelivered: existing.payoutDelivered }
+          : {}),
+      });
+    }
+
+    const config = await loadConfig();
+    const amount = toMoney(body.amount);
+    if (toDecimal(amount).lt(toDecimal(config.minBet)) || toDecimal(amount).gt(toDecimal(config.maxBet))) {
+      return denom(reply, 422, ERROR_CODES.BET_LIMIT, "amount outside min/max bet");
+    }
+
+    const gameRow = await repo.getGameByCode("blackjack");
+    if (!gameRow || !gameRow.enabled) {
+      return denom(reply, 503, ERROR_CODES.SERVICE_UNAVAILABLE, "game blackjack is not enabled");
+    }
+
+    let roundId: string;
+    try {
+      roundId = await ensureBlackjackRound(gameRow.id);
+    } catch (err) {
+      req.log.error({ err }, "could not resolve a blackjack ledger round");
+      return denom(reply, 503, ERROR_CODES.SERVICE_UNAVAILABLE, "could not prepare a blackjack round");
+    }
+
+    const seed = await activeSeed();
+    const userSeed = await repo.getUserSeed(body.userId, seed.id);
+    const clientSeed = userSeed?.clientSeed ?? "changeme";
+    const nonce = await repo.nextUserSeedNonce(body.userId, seed.id);
+    const nonceNumber = Number(nonce);
+    if (!Number.isSafeInteger(nonceNumber) || nonceNumber < 0) {
+      return denom(reply, 500, ERROR_CODES.INTERNAL_ERROR, "stored nonce is not a usable number");
+    }
+
+    // Deterministic from the client key: a double-tap produces the same bet id,
+    // so the wallet's own idempotency dedupes the debit instead of taking two
+    // stakes, and the losing request can replay the winner's hand.
+    const betId = deterministicUuid(`blackjack-bet:${body.userId}:${body.idempotencyKey}`);
+    const wm = await wallet.debit({ userId: body.userId, amount, type: "bet", idempotencyKey: `bet:${betId}` });
+    if (!wm.ok) {
+      if (wm.code === "IDEMPOTENCY_CONFLICT") {
+        const twin = await findReplayBlackjackHand(body.idempotencyKey);
+        if (twin) {
+          return pub(reply, {
+            hand: blackjackView(twin),
+            balance: null,
+            replay: true,
+            ...(twin.status === "settled"
+              ? { outcome: blackjackOutcome(twin), payoutDelivered: twin.payoutDelivered }
+              : {}),
+          });
+        }
+      }
+      const status = wm.code === "INSUFFICIENT_FUNDS" ? 422 : wm.code === "IDEMPOTENCY_CONFLICT" ? 409 : 500;
+      return denom(reply, status, (wm.code ?? ERROR_CODES.SERVICE_UNAVAILABLE) as string, wm.message ?? "wallet debit failed");
+    }
+
+    try {
+      await repo.insertBet({
+        id: betId,
+        userId: body.userId,
+        roundId,
+        gameId: gameRow.id,
+        amount,
+        autoCashout: null,
+        clientSeed,
+        nonce,
+        idempotencyKey: body.idempotencyKey,
+      });
+    } catch (err) {
+      if (isUniqueViolation(err)) {
+        const twin = await findReplayBlackjackHand(body.idempotencyKey);
+        if (twin) {
+          return pub(reply, {
+            hand: blackjackView(twin),
+            balance: null,
+            replay: true,
+            ...(twin.status === "settled"
+              ? { outcome: blackjackOutcome(twin), payoutDelivered: twin.payoutDelivered }
+              : {}),
+          });
+        }
+        return denom(reply, 409, "IDEMPOTENCY_CONFLICT", "a duplicate hand is still being created");
+      }
+      // no hand exists and the stake is already held: return it rather than leave
+      // the money in escrow for a hand that cannot be recorded
+      const refund = await wallet.credit({
+        userId: body.userId,
+        amount,
+        type: "bet_refund",
+        idempotencyKey: `blackjack-rollback:${betId}`,
+      });
+      req.log.error({ err, userId: body.userId, refunded: refund.ok }, "blackjack bet insert failed; stake returned");
+      throw err;
+    }
+
+    const deck = deriveDeck(seed.seed, clientSeed, nonceNumber);
+    const dealt = dealInitialHands(deck);
+    const natural = resolveNatural(dealt.playerCards, dealt.dealerCards);
+
+    let hand: BlackjackHandRow;
+    try {
+      hand = await repo.insertBlackjackHand({
+        id: randomUUID(),
+        userId: body.userId,
+        gameId: gameRow.id,
+        roundId,
+        betId,
+        amount,
+        playerCards: dealt.playerCards,
+        dealerCards: dealt.dealerCards,
+        deckIndex: dealt.deckIndex,
+        serverSeedId: seed.id,
+        clientSeed,
+        nonce,
+        idempotencyKey: body.idempotencyKey,
+      });
+    } catch (err) {
+      if (isUniqueViolation(err)) {
+        const twin = await findReplayBlackjackHand(body.idempotencyKey);
+        if (twin) {
+          return pub(reply, {
+            hand: blackjackView(twin),
+            balance: null,
+            replay: true,
+            ...(twin.status === "settled"
+              ? { outcome: blackjackOutcome(twin), payoutDelivered: twin.payoutDelivered }
+              : {}),
+          });
+        }
+      }
+      // the bet row exists but the hand does not: cancel it and give the stake
+      // back, so the ledger never holds money for a hand nobody can play
+      await repo.setBetCancelled(betId);
+      const refund = await wallet.credit({
+        userId: body.userId,
+        amount,
+        type: "bet_refund",
+        idempotencyKey: `blackjack-rollback:${betId}`,
+      });
+      req.log.error({ err, userId: body.userId, refunded: refund.ok }, "blackjack hand insert failed; stake returned");
+      throw err;
+    }
+
+    if (natural) {
+      const settlement = await settleBlackjack(
+        hand,
+        dealt.deckIndex,
+        { playerCards: dealt.playerCards, dealerCards: dealt.dealerCards, deckIndex: dealt.deckIndex },
+        natural.result,
+        natural.multiplier,
+      );
+      return pub(reply, {
+        hand: blackjackView(settlement.hand),
+        outcome: blackjackOutcome(settlement.hand),
+        balance: settlement.balance ?? wm.balance,
+        payoutDelivered: settlement.payoutDelivered,
+        replay: !settlement.settledNow,
+      });
+    }
+
+    return pub(reply, { hand: blackjackView(hand), balance: wm.balance, replay: false });
+  });
+
+  // Draw one card for the player.
+  app.post("/v1/games/blackjack/hands/:id/hit", async (req, reply) => {
+    const caller = authedUserId(req);
+    if (!caller) return denom(reply, 401, ERROR_CODES.UNAUTHORIZED, "missing or invalid x-user-id");
+    const hand = await repo.getBlackjackHand((req.params as { id: string }).id);
+    if (!hand) return denom(reply, 404, ERROR_CODES.NOT_FOUND, "hand not found");
+    if (hand.userId !== caller) return denom(reply, 403, ERROR_CODES.FORBIDDEN, "hand belongs to another user");
+    if (hand.status === "settled") {
+      return denom(reply, 422, ERROR_CODES.BET_WINDOW_CLOSED, "hand is already settled");
+    }
+
+    const seed = await repo.getServerSeed(hand.serverSeedId);
+    if (!seed) return denom(reply, 503, ERROR_CODES.SERVICE_UNAVAILABLE, "hand seed is unavailable");
+    const deck = deriveDeck(seed.seed, hand.clientSeed, Number(hand.nonce));
+    const card = deck[hand.deckIndex];
+    if (card === undefined) return denom(reply, 500, ERROR_CODES.INTERNAL_ERROR, "the shoe is exhausted");
+
+    const playerCards = [...hand.playerCards, card];
+    const deckIndex = hand.deckIndex + 1;
+
+    if (handValue(playerCards).total > 21) {
+      // a bust is settled on the hit that caused it; the dealer never acts on a
+      // busted player hand
+      const settlement = await settleBlackjack(
+        hand,
+        hand.deckIndex,
+        { playerCards, dealerCards: hand.dealerCards, deckIndex },
+        "lost",
+        0,
+      );
+      return pub(reply, {
+        hand: blackjackView(settlement.hand),
+        outcome: blackjackOutcome(settlement.hand),
+        balance: null,
+        payoutDelivered: settlement.payoutDelivered,
+        replay: !settlement.settledNow,
+      });
+    }
+
+    const updated = await repo.updateBlackjackHand(hand.id, hand.deckIndex, {
+      playerCards,
+      dealerCards: hand.dealerCards,
+      deckIndex,
+      status: "player_turn",
+      result: null,
+      multiplier: null,
+      payout: hand.payout,
+      settledAt: null,
+    });
+    if (!updated) {
+      // another hit won the conditional update; report the state that actually won
+      const current = (await repo.getBlackjackHand(hand.id)) ?? hand;
+      return pub(reply, { hand: blackjackView(current), balance: null, replay: true });
+    }
+    return pub(reply, { hand: blackjackView(updated), balance: null, replay: false });
+  });
+
+  // Stand: the dealer plays, then the hand settles.
+  app.post("/v1/games/blackjack/hands/:id/stand", async (req, reply) => {
+    const caller = authedUserId(req);
+    if (!caller) return denom(reply, 401, ERROR_CODES.UNAUTHORIZED, "missing or invalid x-user-id");
+    const hand = await repo.getBlackjackHand((req.params as { id: string }).id);
+    if (!hand) return denom(reply, 404, ERROR_CODES.NOT_FOUND, "hand not found");
+    if (hand.userId !== caller) return denom(reply, 403, ERROR_CODES.FORBIDDEN, "hand belongs to another user");
+
+    if (hand.status === "settled") {
+      // a retry is the only way a player can recover a win whose credit failed;
+      // the payout key is stable, so this can never pay twice
+      const retried = await retryBlackjackPayout(hand);
+      return pub(reply, {
+        hand: blackjackView(retried.hand),
+        outcome: blackjackOutcome(retried.hand),
+        balance: retried.balance,
+        payoutDelivered: retried.payoutDelivered,
+        replay: true,
+      });
+    }
+
+    const seed = await repo.getServerSeed(hand.serverSeedId);
+    if (!seed) return denom(reply, 503, ERROR_CODES.SERVICE_UNAVAILABLE, "hand seed is unavailable");
+    const deck = deriveDeck(seed.seed, hand.clientSeed, Number(hand.nonce));
+    const played = playDealer(hand.dealerCards, deck, hand.deckIndex);
+    const resolution = resolveStand(hand.playerCards, played.dealerCards);
+
+    const settlement = await settleBlackjack(
+      hand,
+      hand.deckIndex,
+      { playerCards: hand.playerCards, dealerCards: played.dealerCards, deckIndex: played.deckIndex },
+      resolution.result,
+      resolution.multiplier,
+    );
+    return pub(reply, {
+      hand: blackjackView(settlement.hand),
+      outcome: blackjackOutcome(settlement.hand),
+      balance: settlement.balance,
+      payoutDelivered: settlement.payoutDelivered,
+      replay: !settlement.settledNow,
+    });
+  });
+
+  // Read a hand. The hole card stays hidden until settlement, so this is also
+  // safe to poll or to revisit after a reconnect.
+  app.get("/v1/games/blackjack/hands/:id", async (req, reply) => {
+    const caller = authedUserId(req);
+    if (!caller) return denom(reply, 401, ERROR_CODES.UNAUTHORIZED, "missing or invalid x-user-id");
+    const hand = await repo.getBlackjackHand((req.params as { id: string }).id);
+    if (!hand) return denom(reply, 404, ERROR_CODES.NOT_FOUND, "hand not found");
+    if (hand.userId !== caller) return denom(reply, 403, ERROR_CODES.FORBIDDEN, "hand belongs to another user");
+    return pub(reply, { hand: blackjackView(hand) });
   });
 
   app.get("/v1/games/fairness/seeds", async (req, reply) => {

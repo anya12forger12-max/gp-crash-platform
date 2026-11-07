@@ -146,10 +146,12 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
           () => resolve({ ok: false, reason: "the server did not answer in time; nothing was confirmed" } as T),
           ms,
         );
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        (conn.socket as any).emit(event, payload, (ack: T) => {
+        const socketEmit = conn.socket as unknown as {
+          emit: (event: string, payload: unknown, ack: (r: unknown) => void) => void;
+        };
+        socketEmit.emit(event, payload, (ack) => {
           clearTimeout(timer);
-          resolve(ack);
+          resolve(ack as T);
         });
       }),
     [],

@@ -107,8 +107,8 @@ export function LoginScreen() {
           <Link to="/register" className="font-semibold text-[var(--info)]">
             Create account
           </Link>
-          <Link to="/forgot" className="text-[var(--text-muted)]">
-            Forgot password?
+          <Link to="/support" className="text-[var(--text-muted)]">
+            Need help?
           </Link>
         </div>
       </Card>

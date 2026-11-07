@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useSelector } from "react-redux";
 import { Button, Card, Money, Chip, EmptyState, SectionTitle, Badge, MovementAmount, ErrorState, TimeAgo } from "@gp/ui";
@@ -26,12 +26,17 @@ export function WalletScreen() {
   const [txError, setTxError] = useState<string | null>(null);
   const [filter, setFilter] = useState<string>("all");
 
-  useEffect(() => {
-    if (tab !== "transactions") return;
+  const loadTransactions = useCallback(() => {
+    setTxError(null);
     endpoints.transactions(undefined, 50)
       .then((r) => setRows(r.items))
       .catch((e) => setTxError(e instanceof Error ? e.message : "Could not load transactions"));
-  }, [tab]);
+  }, []);
+
+  useEffect(() => {
+    if (tab !== "transactions") return;
+    void loadTransactions();
+  }, [tab, loadTransactions]);
 
   const visibleRows = (rows ?? []).filter((r) =>
     filter === "all" ? true : r.type.toLowerCase().includes(filter),
@@ -113,7 +118,7 @@ export function WalletScreen() {
           </div>
           <Card>
             {txError ? (
-              <ErrorState message={txError} onRetry={() => setTxError(null)} />
+              <ErrorState message={txError} onRetry={() => { setTxError(null); void loadTransactions(); }} />
             ) : !rows ? (
               <p className="p-6 text-center text-[var(--text-sm)] text-[var(--text-muted)]">Loading…</p>
             ) : visibleRows.length === 0 ? (

@@ -6,7 +6,7 @@ import type { RootState } from "./store.js";
 import { AppShell } from "../components/app-shell.js";
 import { LoginScreen, RegisterScreen } from "../features/auth/auth-screens.js";
 import { SplashScreen } from "../features/auth/splash-screen.js";
-import { HomeScreen } from "../features/lobby/home-screen.js";
+import { PublicHome } from "../features/landing/landing-screen.js";
 import { CrashScreen } from "../features/crash/crash-screen.js";
 
 /** Shell, login and crash are eager; everything else is lazy per the spec. */
@@ -49,6 +49,7 @@ export function AppRouter() {
       <Routes>
         <Route path="/login" element={<LoginScreen />} />
         <Route path="/register" element={<RegisterScreen />} />
+        <Route path="/" element={<PublicHome />} />
 
         <Route
           path="*"
@@ -57,7 +58,6 @@ export function AppRouter() {
               <AppShell>
                 <Suspense fallback={<NotReady />}>
                   <Routes>
-                    <Route path="/" element={<HomeScreen />} />
                     <Route path="/crash" element={<CrashScreen />} />
                     <Route path="/roulette" element={<RouletteScreen />} />
                     {/* the lobby links every non-crash game to /games/<code>; roulette

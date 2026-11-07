@@ -20,10 +20,6 @@ interface FeedRow {
   payout?: string;
 }
 
-
-/** Mirrors the server: m = elapsed * growth, snapped to each tick. See 05_SERVICE_LOGIC.md. */
-const GROWTH_PER_SECOND = 0.06;
-
 /**
  * Turn a server refusal into something a player can act on.
  *
@@ -126,16 +122,18 @@ export function CrashScreen() {
       }
       renderer.onFrame(() => {
         const state = crashRef.current;
-        // client mirrors the server's elapsed time; it never invents the outcome
-        const e = state.status === "running" && state.startedAt ? (Date.now() - state.startedAt) / 1000 : 0;
-        elapsedRef.current = e;
+        // client mirrors the server's elapsed time; it never invents the outcome,
+        // so the drawn multiplier is capped at what the server last confirmed --
+        // extrapolating ahead would show players a value they cannot cash out at.
+        elapsedRef.current =
+          state.status === "running" && state.startedAt ? (Date.now() - state.startedAt) / 1000 : 0;
         renderer.draw({
           phase: state.status,
-          multiplier: state.status === "running" ? Math.max(state.multiplier, 1 + e * GROWTH_PER_SECOND) : state.multiplier,
+          multiplier: state.multiplier,
           crashPoint: state.crashPoint ?? null,
           nextRoundIn: state.nextRoundIn,
           seedHash: state.serverSeedHash,
-          elapsed: e,
+          elapsed: elapsedRef.current,
         });
         renderer.tickEffects(performance.now());
       });

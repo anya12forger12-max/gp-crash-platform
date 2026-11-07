@@ -66,7 +66,7 @@ export function SettingsScreen() {
 
       <Card className="flex flex-col gap-2 p-3">
         <SectionTitle>App</SectionTitle>
-        <Row label="Version" value="1.0.0" />
+        <Row label="Version" value={import.meta.env.VITE_APP_VERSION ?? "1.0.0"} />
         <Row label="Theme" value={theme} />
       </Card>
 

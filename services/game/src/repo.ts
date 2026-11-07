@@ -61,6 +61,66 @@ export interface BetRow {
   createdAt: string;
 }
 
+export type BlackjackHandStatus = "player_turn" | "settled";
+export type BlackjackResult = "won" | "lost" | "push";
+
+/**
+ * A hand between requests. The shoe itself is not stored: it is derived from the
+ * recorded `serverSeedId` / `clientSeed` / `nonce` triple, so the row only needs
+ * to hold what has already been dealt, the position in the shoe, and settlement.
+ */
+export interface BlackjackHandRow {
+  id: string;
+  userId: string;
+  gameId: number;
+  roundId: string;
+  betId: string;
+  amount: Money;
+  status: BlackjackHandStatus;
+  playerCards: number[];
+  dealerCards: number[];
+  deckIndex: number;
+  result: BlackjackResult | null;
+  multiplier: Money | null;
+  payout: Money;
+  payoutDelivered: boolean;
+  serverSeedId: string;
+  serverSeedHash: string;
+  clientSeed: string;
+  nonce: string;
+  idempotencyKey: string;
+  settledAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface InsertBlackjackHandInput {
+  id: string;
+  userId: string;
+  gameId: number;
+  roundId: string;
+  betId: string;
+  amount: Money;
+  playerCards: number[];
+  dealerCards: number[];
+  deckIndex: number;
+  serverSeedId: string;
+  clientSeed: string;
+  nonce: string;
+  idempotencyKey: string;
+}
+
+export interface BlackjackHandUpdate {
+  playerCards: number[];
+  dealerCards: number[];
+  deckIndex: number;
+  status: BlackjackHandStatus;
+  result: BlackjackResult | null;
+  multiplier: Money | null;
+  payout: Money;
+  settledAt: string | null;
+}
+
 export interface CreateRoundInput {
   id: string;
   gameId: number;
@@ -154,6 +214,24 @@ export interface GameRepository {
   /** Undo a claim whose refund then failed, so the bet stays cancellable. */
   releaseBetCancel(betId: string): Promise<void>;
 
+  // blackjack hands
+  insertBlackjackHand(input: InsertBlackjackHandInput): Promise<BlackjackHandRow>;
+  getBlackjackHand(id: string): Promise<BlackjackHandRow | null>;
+  findBlackjackHandByIdempotencyKey(key: string): Promise<BlackjackHandRow | null>;
+  /**
+   * Conditional update: only the request that still sees `player_turn` at the
+   * expected shoe position may change the hand. Two concurrent hits therefore
+   * cannot both draw a card, and two concurrent stands cannot both settle (and
+   * both publish `bet.settled`).
+   */
+  updateBlackjackHand(
+    id: string,
+    expectedDeckIndex: number,
+    next: BlackjackHandUpdate,
+  ): Promise<BlackjackHandRow | null>;
+  /** Record whether an owed payout/refund actually reached the wallet. */
+  setBlackjackPayoutDelivered(id: string, delivered: boolean): Promise<void>;
+
   // platform config
   getConfig(key: string): Promise<unknown | null>;
   setConfig(key: string, value: unknown): Promise<void>;
@@ -162,6 +240,18 @@ export interface GameRepository {
 function numToMoney(v: string): Money {
   return v === null || v === undefined ? "0" : String(v);
 }
+
+/** Column list shared by every blackjack read, so the row shape cannot drift. */
+const BLACKJACK_COLUMNS = `
+  h.id AS "id", h.user_id AS "userId", h.game_id AS "gameId", h.round_id AS "roundId",
+  h.bet_id AS "betId", h.amount AS "amount", h.status AS "status",
+  h.player_cards AS "playerCards", h.dealer_cards AS "dealerCards", h.deck_index AS "deckIndex",
+  h.result AS "result", h.multiplier AS "multiplier", h.payout AS "payout",
+  h.payout_delivered AS "payoutDelivered",
+  h.server_seed_id AS "serverSeedId", s.seed_hash AS "serverSeedHash",
+  h.client_seed AS "clientSeed", h.nonce AS "nonce", h.idempotency_key AS "idempotencyKey",
+  h.settled_at AS "settledAt", h.created_at AS "createdAt", h.updated_at AS "updatedAt"
+`;
 
 export class PgGameRepository implements GameRepository {
   private readonly pool: Pool;
@@ -446,6 +536,97 @@ export class PgGameRepository implements GameRepository {
 
   async setBetCancelled(betId: string): Promise<void> {
     await this.pool.query(`UPDATE bets SET status = 'cancelled', payout = 0, settled_at = now() WHERE id = $1`, [betId]);
+  }
+
+  async insertBlackjackHand(input: InsertBlackjackHandInput): Promise<BlackjackHandRow> {
+    return this.one<BlackjackHandRow>(
+      `WITH inserted AS (
+         INSERT INTO blackjack_hands
+           (id, user_id, game_id, round_id, bet_id, amount, player_cards, dealer_cards, deck_index,
+            server_seed_id, client_seed, nonce, idempotency_key)
+         VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8::jsonb, $9, $10, $11, $12, $13)
+         RETURNING *
+       )
+       SELECT ${BLACKJACK_COLUMNS}
+       FROM inserted h JOIN server_seeds s ON s.id = h.server_seed_id`,
+      [
+        input.id,
+        input.userId,
+        input.gameId,
+        input.roundId,
+        input.betId,
+        input.amount,
+        JSON.stringify(input.playerCards),
+        JSON.stringify(input.dealerCards),
+        input.deckIndex,
+        input.serverSeedId,
+        input.clientSeed,
+        input.nonce,
+        input.idempotencyKey,
+      ],
+    ).then((r) => r as BlackjackHandRow);
+  }
+
+  async getBlackjackHand(id: string): Promise<BlackjackHandRow | null> {
+    return this.one<BlackjackHandRow>(
+      `SELECT ${BLACKJACK_COLUMNS}
+       FROM blackjack_hands h JOIN server_seeds s ON s.id = h.server_seed_id
+       WHERE h.id = $1`,
+      [id],
+    );
+  }
+
+  async findBlackjackHandByIdempotencyKey(key: string): Promise<BlackjackHandRow | null> {
+    return this.one<BlackjackHandRow>(
+      `SELECT ${BLACKJACK_COLUMNS}
+       FROM blackjack_hands h JOIN server_seeds s ON s.id = h.server_seed_id
+       WHERE h.idempotency_key = $1`,
+      [key],
+    );
+  }
+
+  async updateBlackjackHand(
+    id: string,
+    expectedDeckIndex: number,
+    next: BlackjackHandUpdate,
+  ): Promise<BlackjackHandRow | null> {
+    return this.one<BlackjackHandRow>(
+      `WITH updated AS (
+         UPDATE blackjack_hands
+         SET player_cards = $3::jsonb,
+             dealer_cards = $4::jsonb,
+             deck_index = $5,
+             status = $6,
+             result = $7,
+             multiplier = $8,
+             payout = $9,
+             settled_at = $10,
+             updated_at = now()
+         WHERE id = $1 AND status = 'player_turn' AND deck_index = $2
+         RETURNING *
+       )
+       SELECT ${BLACKJACK_COLUMNS}
+       FROM updated h JOIN server_seeds s ON s.id = h.server_seed_id`,
+      [
+        id,
+        expectedDeckIndex,
+        JSON.stringify(next.playerCards),
+        JSON.stringify(next.dealerCards),
+        next.deckIndex,
+        next.status,
+        next.result,
+        next.multiplier,
+        next.payout,
+        next.settledAt,
+      ],
+    );
+  }
+
+  async setBlackjackPayoutDelivered(id: string, delivered: boolean): Promise<void> {
+    await this.pool.query(
+      `UPDATE blackjack_hands SET payout_delivered = $2, updated_at = now() WHERE id = $1`,
+      [id, delivered],
+    );
   }
 
   async getConfig(key: string): Promise<unknown | null> {
