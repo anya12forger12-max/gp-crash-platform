@@ -26,6 +26,7 @@ const FairnessScreen = lazy(() => import("../features/fairness/fairness-screen.j
 const ResponsibleGamingScreen = lazy(() => import("../features/responsible-gaming/responsible-gaming-screen.js").then(m => ({ default: m.ResponsibleGamingScreen })));
 const SupportScreen = lazy(() => import("../features/support/support-screen.js").then(m => ({ default: m.SupportScreen })));
 const RouletteScreen = lazy(() => import("../features/roulette/roulette-screen.js").then(m => ({ default: m.RouletteScreen })));
+const BlackjackScreen = lazy(() => import("../features/blackjack/blackjack-screen.js").then(m => ({ default: m.BlackjackScreen })));
 
 const NotReady = () => (
   <div className="grid min-h-[60vh] place-items-center text-[var(--text-muted)]">
@@ -63,6 +64,8 @@ export function AppRouter() {
                     {/* the lobby links every non-crash game to /games/<code>; roulette
                         used to land on the catch-all and bounce back home */}
                     <Route path="/games/roulette" element={<RouletteScreen />} />
+                    <Route path="/blackjack" element={<BlackjackScreen />} />
+                    <Route path="/games/blackjack" element={<BlackjackScreen />} />
                     <Route path="/wallet" element={<WalletScreen />} />
                     <Route path="/history" element={<HistoryScreen />} />
                     <Route path="/history/:betId" element={<HistoryDetailScreen />} />

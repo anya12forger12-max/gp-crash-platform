@@ -19,6 +19,7 @@ const ART: Record<string, { emoji: string; gradient: string }> = {
   crash: { emoji: "🚀", gradient: "linear-gradient(135deg, var(--primary), var(--mult-high))" },
   mines: { emoji: "💣", gradient: "linear-gradient(135deg, var(--warning), var(--danger))" },
   roulette: { emoji: "🎡", gradient: "linear-gradient(135deg, var(--mult-mid), var(--info))" },
+  blackjack: { emoji: "🃏", gradient: "linear-gradient(135deg, var(--danger), var(--warning))" },
   slot: { emoji: "🎰", gradient: "linear-gradient(135deg, var(--success), var(--info))" },
   slots: { emoji: "🎰", gradient: "linear-gradient(135deg, var(--success), var(--info))" },
 };

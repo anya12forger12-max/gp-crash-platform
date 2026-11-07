@@ -154,6 +154,72 @@ export interface InstantBetResult {
   replay?: boolean;
 }
 
+/** A dealt card, or the dealer's still-hidden hole card. */
+export type BlackjackCard = { rank: string; suit: string; value: number } | { hidden: true };
+
+export function isHiddenCard(card: BlackjackCard): card is { hidden: true } {
+  return "hidden" in card;
+}
+
+/**
+ * The service's view of a blackjack hand.
+ *
+ * Blackjack is the first game with state between requests: a hand is dealt, the
+ * player hits or stands, and only then does the dealer play. The client stores the
+ * hand id and nothing else -- the cards, totals and hole-card visibility all come
+ * from the service, so a client can never show a hand the server has not dealt.
+ */
+export interface BlackjackHand {
+  id: string;
+  betId: string;
+  amount: string;
+  status: "player_turn" | "settled";
+  playerCards: BlackjackCard[];
+  dealerCards: BlackjackCard[];
+  playerTotal: number;
+  playerSoft: boolean;
+  dealerTotal: number;
+  dealerSoft: boolean;
+  result: "won" | "lost" | "push" | null;
+  multiplier: string | null;
+  payout: string;
+  payoutDelivered: boolean;
+  serverSeedHash: string;
+  clientSeed: string;
+  nonce: number;
+  settledAt: string | null;
+  createdAt: string;
+}
+
+export interface BlackjackOutcome {
+  status: "won" | "lost" | "push" | null;
+  multiplier: string;
+  payout: string;
+  detail: {
+    playerTotal: number;
+    dealerTotal: number;
+    playerCards: Array<{ rank: string; suit: string; value: number }>;
+    dealerCards: Array<{ rank: string; suit: string; value: number }>;
+  };
+}
+
+export interface BlackjackDealResult {
+  hand: BlackjackHand;
+  outcome?: BlackjackOutcome;
+  balance: string | null;
+  payoutDelivered?: boolean;
+  replay?: boolean;
+}
+
+export interface BlackjackActionResult {
+  hand: BlackjackHand;
+  /** absent while the hand is still live */
+  outcome?: BlackjackOutcome;
+  balance: string | null;
+  payoutDelivered?: boolean;
+  replay?: boolean;
+}
+
 export interface AppVersionAnswer {  updateAvailable: boolean;
   version: string;
   bundleUrl: string;
@@ -315,6 +381,26 @@ export const endpoints = {
    */
   placeInstantBet: (code: string, body: { userId: string; amount: string; idempotencyKey: string; bet?: RouletteWager }) =>
     api<InstantBetResult>(`/v1/games/instant/${encodeURIComponent(code)}/bets`, { method: "POST", body }),
+  /**
+   * Blackjack is not an instant game: the deal only starts a hand. The stake is
+   * debited here, then the player acts through `blackjackHit` / `blackjackStand`
+   * until the service settles. `userId` must equal the authenticated caller, as
+   * on the instant-bet route, because the deal debits by the body's id.
+   */
+  dealBlackjack: (body: { userId: string; amount: string; idempotencyKey: string }) =>
+    api<BlackjackDealResult>("/v1/games/blackjack/hands", { method: "POST", body }),
+  blackjackHit: (id: string) =>
+    api<BlackjackActionResult>(`/v1/games/blackjack/hands/${encodeURIComponent(id)}/hit`, {
+      method: "POST",
+      body: {},
+    }),
+  blackjackStand: (id: string) =>
+    api<BlackjackActionResult>(`/v1/games/blackjack/hands/${encodeURIComponent(id)}/stand`, {
+      method: "POST",
+      body: {},
+    }),
+  blackjackHand: (id: string) =>
+    api<{ hand: BlackjackHand }>(`/v1/games/blackjack/hands/${encodeURIComponent(id)}`),
   /**
    * Responsible-gambling state. These four endpoints existed and were never called:
    * the settings screen told players to "set deposit limits" and "take breaks" while
