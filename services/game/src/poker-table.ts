@@ -53,6 +53,7 @@ export type TableErrorCode =
   | "DECK_TOO_SHORT"
   | "NOT_YOUR_TURN"
   | "ALREADY_FOLDED"
+  | "ALREADY_POSTED"
   | "HAND_NOT_PLAYING";
 
 export class TableError extends Error {
@@ -71,8 +72,15 @@ export interface TableSeat {
   posts: number;
 }
 
+/**
+ * Who took how much, keyed by user.
+ *
+ * Deliberately **not** carrying a seat position: seats are an array, so a
+ * `leave()` between the hand ending and the payout being credited would
+ * renumber them under the result. The `userId` is the stable key and the only
+ * one a payout may be addressed to.
+ */
 export interface HandResult {
-  seatIndex: number;
   userId: string;
   /** Chips won, including their own stake back. */
   chips: number;
@@ -159,13 +167,15 @@ function clone(state: TableState): TableState {
 /**
  * Seat a player.
  *
- * Joining is only possible while no hand is in progress: mid-hand a seat has
- * cards, a stake and a place in the action order, and admitting a ninth player
+ * Joining is only refused while a hand is in progress: mid-hand a seat has
+ * cards, a stake and a place in the action order, and admitting another player
  * to a running hand would change who has to act. The service should fold a
- * player who wants out of a live hand, then let them leave.
+ * player who wants out of a live hand, then let them leave. Between hands --
+ * including after a showdown, while the result is still on the table -- a join
+ * is safe, because the next `startHand` deals every seat afresh.
  */
 export function join(state: TableState, userId: string): TableState {
-  if (state.status === "playing" || state.status === "showdown") {
+  if (state.status === "playing") {
     throw new TableError("HAND_IN_PROGRESS", "poker: cannot join while a hand is in progress");
   }
   if (state.seats.some((s) => s.userId === userId)) {
@@ -179,12 +189,16 @@ export function join(state: TableState, userId: string): TableState {
   return next;
 }
 
-/** Stand up. Only between hands -- a seat in a live hand has money in the pot. */
+/**
+ * Stand up. Only between hands -- a seat in a live hand has money in the pot,
+ * and the service must fold them first.
+ *
+ * Safe even while a settled result is still on the table: the result is keyed
+ * by `userId`, so splicing a seat out from under it changes nothing the payout
+ * reads.
+ */
 export function leave(state: TableState, userId: string): TableState {
-  // a splice here would renumber the seats the settled result points at, so the
-  // result must be consumed (status back to `complete` only, next hand resets it)
-  // before anyone stands up
-  if (state.status === "playing" || state.status === "showdown") {
+  if (state.status === "playing") {
     throw new TableError("HAND_IN_PROGRESS", "poker: fold first, then leave between hands");
   }
   const index = seatOf(state, userId);
@@ -247,7 +261,7 @@ function settle(state: TableState): void {
     state.result =
       winner === undefined
         ? []
-        : [{ seatIndex: winner, userId: state.seats[winner]!.userId, chips }];
+        : [{ userId: state.seats[winner]!.userId, chips }];
     state.status = "complete";
     return;
   }
@@ -267,7 +281,6 @@ function settle(state: TableState): void {
   // stake
   const remainder = chips - share * winners.length;
   state.result = winners.map((entry, i) => ({
-    seatIndex: entry.index,
     userId: state.seats[entry.index]!.userId,
     chips: share + (i < remainder ? 1 : 0),
   }));
@@ -298,7 +311,7 @@ export function act(state: TableState, userId: string, action: TableAction): Tab
     seat.folded = true;
   } else {
     if (seat.posts !== next.round + 1) {
-      throw new TableError("ALREADY_FOLDED", "poker: this seat has already posted this round");
+      throw new TableError("ALREADY_POSTED", "poker: this seat has already posted this round");
     }
     seat.posts += 1;
   }
@@ -355,7 +368,11 @@ export interface PublicTable {
 }
 
 export function publicView(state: TableState, viewerId: string | null): PublicTable {
-  const revealed = state.status === "showdown" || state.status === "complete";
+  // revealed only at a contested showdown. A hand that ended because everyone
+  // else folded completes without turning the winner's cards over -- the same
+  // muck a live table allows -- so `complete` keeps every card face-down except
+  // the viewer's own.
+  const revealed = state.status === "showdown";
   return {
     status: state.status,
     round: state.round,
