@@ -1,0 +1,17 @@
+{
+	"appId": "com.gp.crash",
+	"appName": "Aviator",
+	"webDir": "../web/dist",
+	"android": {
+		"allowMixedContent": false,
+		"webContentsDebuggingEnabled": false
+	},
+	"server": {
+		"androidScheme": "https"
+	},
+	"plugins": {
+		"CapacitorHttp": {
+			"enabled": false
+		}
+	}
+}
