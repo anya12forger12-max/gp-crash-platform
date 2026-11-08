@@ -20,6 +20,7 @@ const ART: Record<string, { emoji: string; gradient: string }> = {
   mines: { emoji: "💣", gradient: "linear-gradient(135deg, var(--warning), var(--danger))" },
   roulette: { emoji: "🎡", gradient: "linear-gradient(135deg, var(--mult-mid), var(--info))" },
   blackjack: { emoji: "🃏", gradient: "linear-gradient(135deg, var(--danger), var(--warning))" },
+  poker: { emoji: "♠️", gradient: "linear-gradient(135deg, var(--text), var(--primary))" },
   slot: { emoji: "🎰", gradient: "linear-gradient(135deg, var(--success), var(--info))" },
   slots: { emoji: "🎰", gradient: "linear-gradient(135deg, var(--success), var(--info))" },
 };

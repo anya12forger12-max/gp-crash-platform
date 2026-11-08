@@ -220,6 +220,53 @@ export interface BlackjackActionResult {
   replay?: boolean;
 }
 
+/**
+ * A seat at the shared poker table.
+ *
+ * `holeCards` is the viewer's own cards and `null` for everyone else's -- the
+ * service sends this per recipient, so the client only ever renders what it is
+ * allowed to see. At a showdown every seat's cards come back non-null.
+ */
+export interface PokerSeat {
+  userId: string;
+  folded: boolean;
+  posts: number;
+  holeCards: number[] | null;
+}
+
+/**
+ * The table as one player may see it.
+ *
+ * Shared state, unlike a blackjack hand: the client never computes the round,
+ * the pot, the turn or the winner. It renders this snapshot, sends a decision
+ * when asked, and re-reads on any doubt.
+ */
+export interface PokerTableSnapshot {
+  status: "waiting" | "playing" | "showdown" | "complete";
+  round: number;
+  roundName: "pre_flop" | "flop" | "turn" | "river" | null;
+  handNo: number;
+  potChips: number;
+  community: number[];
+  toAct: string | null;
+  seats: PokerSeat[];
+  result: Array<{ userId: string; chips: number }> | null;
+}
+
+export interface PokerTableData {
+  tableId: string;
+  /** the hand's fixed installment, 8dp money string */
+  installment: string;
+  potAmount: string;
+  /** false while a finished hand still owes its payout; a read retries it */
+  settled: boolean;
+  view: PokerTableSnapshot;
+  /** true when the request reached the state it asked for instead of changing it */
+  replay?: boolean;
+  /** the caller's balance after a post, null when no money moved */
+  balance?: string | null;
+}
+
 export interface AppVersionAnswer {  updateAvailable: boolean;
   version: string;
   bundleUrl: string;
@@ -401,6 +448,25 @@ export const endpoints = {
     }),
   blackjackHand: (id: string) =>
     api<{ hand: BlackjackHand }>(`/v1/games/blackjack/hands/${encodeURIComponent(id)}`),
+  /**
+   * Multiplayer poker: one shared table row, five routes. The read doubles as
+   * the settlement retry -- a hand whose payout failed comes back `settled:
+   * false` and the next read finishes it, so the screen never has to invent a
+   * "retry payout" action of its own.
+   *
+   * Every mutation names the caller in the body as well as the auth header and
+   * the service refuses a mismatch, exactly like the instant-bet route: these
+   * requests move money for the id they carry.
+   */
+  pokerTable: () => api<PokerTableData>("/v1/games/poker/table"),
+  pokerJoin: (userId: string) =>
+    api<PokerTableData>("/v1/games/poker/table/join", { method: "POST", body: { userId } }),
+  pokerLeave: (userId: string) =>
+    api<PokerTableData>("/v1/games/poker/table/leave", { method: "POST", body: { userId } }),
+  pokerDeal: () =>
+    api<PokerTableData>("/v1/games/poker/table/hands", { method: "POST", body: {} }),
+  pokerAct: (userId: string, action: "fold" | "post") =>
+    api<PokerTableData>("/v1/games/poker/table/acts", { method: "POST", body: { userId, action } }),
   /**
    * Responsible-gambling state. These four endpoints existed and were never called:
    * the settings screen told players to "set deposit limits" and "take breaks" while

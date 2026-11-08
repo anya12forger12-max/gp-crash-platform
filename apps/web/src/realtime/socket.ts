@@ -16,6 +16,7 @@
  */
 
 import { io, type Socket } from "socket.io-client";
+import type { PokerTableSnapshot } from "../api/client.js";
 import type { AppDispatch, RootState } from "../app/store.js";
 import {
   balanceUpdated,
@@ -62,6 +63,13 @@ export interface ServerToClient {
   "notification:responsible-gaming": (p: {
     id: string; type: string; note?: string; at: number;
   }) => void;
+  /**
+   * The shared poker table, fanned out to `poker:{tableId}`: spectator shape
+   * only, so it can never carry anyone's hole cards. The seat's own view
+   * (`poker:hand`, addressed to `user:{id}`) is the frame with hole cards in it.
+   */
+  "poker:table": (p: PokerTableSnapshot) => void;
+  "poker:hand": (p: { tableId: string; view: PokerTableSnapshot }) => void;
 }
 
 export interface ClientToServer {
@@ -73,6 +81,8 @@ export interface ClientToServer {
   "bet:cancel": (p: { betId: string }, ack: (r: { ok: boolean }) => void) => void;
   "chat:send": (p: { message: string }) => void;
   "app:ping": (p: Record<string, never>, ack: (r: { ok: boolean }) => void) => void;
+  /** Join the table's room; once per screen open, no budget line server-side. */
+  "poker:join": (p: { tableId: string }, ack: (r: { ok: boolean; reason?: string }) => void) => void;
 }
 
 type RealtimeSocket = Socket<ServerToClient, ClientToServer>;

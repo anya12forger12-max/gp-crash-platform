@@ -27,6 +27,7 @@ const ResponsibleGamingScreen = lazy(() => import("../features/responsible-gamin
 const SupportScreen = lazy(() => import("../features/support/support-screen.js").then(m => ({ default: m.SupportScreen })));
 const RouletteScreen = lazy(() => import("../features/roulette/roulette-screen.js").then(m => ({ default: m.RouletteScreen })));
 const BlackjackScreen = lazy(() => import("../features/blackjack/blackjack-screen.js").then(m => ({ default: m.BlackjackScreen })));
+const PokerScreen = lazy(() => import("../features/poker/poker-screen.js").then(m => ({ default: m.PokerScreen })));
 const NotificationsScreen = lazy(() => import("../features/notifications/notifications-screen.js").then(m => ({ default: m.NotificationsScreen })));
 const SlotScreen = lazy(() => import("../features/slot/slot-screen.js").then(m => ({ default: m.SlotScreen })));
 const TermsOfServiceScreen = lazy(() => import("../features/legal/terms-of-service-screen.js").then(m => ({ default: m.TermsOfServiceScreen })));
@@ -76,6 +77,8 @@ export function AppRouter() {
                     <Route path="/games/roulette" element={<RouletteScreen />} />
                     <Route path="/blackjack" element={<BlackjackScreen />} />
                     <Route path="/games/blackjack" element={<BlackjackScreen />} />
+                    <Route path="/poker" element={<PokerScreen />} />
+                    <Route path="/games/poker" element={<PokerScreen />} />
                     <Route path="/slot" element={<SlotScreen />} />
                     <Route path="/games/slot" element={<SlotScreen />} />
                     <Route path="/notifications" element={<NotificationsScreen />} />

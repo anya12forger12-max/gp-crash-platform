@@ -13,6 +13,7 @@ const NAV = [
   { to: "/crash", label: "Crash", icon: Plane },
   { to: "/roulette", label: "Roulette", icon: Disc },
   { to: "/blackjack", label: "Blackjack", icon: Spade },
+  { to: "/poker", label: "Poker", icon: Spade },
   { to: "/wallet", label: "Wallet", icon: WalletIcon },
   { to: "/history", label: "History", icon: History },
 ] as const;
