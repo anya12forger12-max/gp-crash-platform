@@ -1,0 +1,17 @@
+{
+  "name": "great-gatsby",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Real-time multiplayer chat + gaming platform with a Roaring Twenties theme",
+  "scripts": {
+    "dev": "pnpm --filter @gg/auth dev & pnpm --filter @gg/realtime dev & pnpm --filter @gg/chat dev & pnpm --filter @gg/game-engine dev",
+    "test": "pnpm -r test",
+    "lint": "pnpm -r lint",
+    "typecheck": "pnpm -r typecheck",
+    "build": "pnpm -r build",
+    "start": "pnpm -r start"
+  },
+  "devDependencies": {
+    "typescript": "^5.6.0"
+  }
+}
