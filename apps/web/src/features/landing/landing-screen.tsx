@@ -31,7 +31,7 @@ export function LandingScreen() {
             ✈️
           </div>
           <h1 className="mb-3 text-[var(--text-3xl)] font-extrabold tracking-tight">
-            GP<span style={{ color: "var(--primary)" }}>CRASH</span>
+            Aviator
           </h1>
           <p className="mb-6 max-w-lg mx-auto text-[var(--text-lg)] text-[var(--text-muted)]">
             Place your bet, watch the multiplier climb, and cash out before it flies away.
@@ -51,7 +51,7 @@ export function LandingScreen() {
       {/* features */}
       <section className="px-3 py-8 border-t border-[var(--border)]">
         <div className="max-w-4xl mx-auto">
-          <SectionTitle>Why GP Crash</SectionTitle>
+          <SectionTitle>Why Aviator</SectionTitle>
           <div className="mt-6 grid gap-4 md:grid-cols-2 lg:grid-cols-4">
             {FEATURES.map((f) => (
               <Card key={f.label} className="p-4">
@@ -106,7 +106,7 @@ export function LandingScreen() {
 
       <footer className="px-3 py-8 border-t border-[var(--border)]">
         <div className="max-w-4xl mx-auto flex flex-col sm:flex-row gap-6 justify-between items-center text-[var(--text-xs)] text-[var(--text-muted)]">
-          <p>GP Crash · Play responsibly. 18+ only.</p>
+          <p>Aviator · Play responsibly. 18+ only.</p>
           <div className="flex gap-4">
             <Link to="/legal/terms" className="hover:text-[var(--primary)]">Terms of Service</Link>
             <Link to="/legal/privacy" className="hover:text-[var(--primary)]">Privacy Policy</Link>

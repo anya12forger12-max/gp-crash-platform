@@ -145,7 +145,7 @@ def create_app(apk: Path | None = None, sdk_root: str | None = None) -> Flask:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="GP Crash landing page + APK download")
+    parser = argparse.ArgumentParser(description="Aviator landing page + APK download")
     sub = parser.add_subparsers(dest="command", required=True)
 
     serve = sub.add_parser("serve", help="run the landing server")

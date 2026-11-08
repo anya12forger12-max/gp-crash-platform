@@ -1,6 +1,6 @@
 {
-  "name": "GP Crash",
-  "short_name": "GPCrash",
+  "name": "Aviator",
+  "short_name": "Avi",
   "description": "Provably fair crash betting — place your stake, cash out before it flies. Instant payouts, VIP rakeback, built for mobile.",
   "start_url": "/",
   "display": "standalone",

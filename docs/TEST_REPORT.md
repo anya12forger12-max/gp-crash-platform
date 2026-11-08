@@ -1,4 +1,4 @@
-# Test Report — GP Crash / Hybrid Gaming Platform
+# Test Report — Aviator / Hybrid Gaming Platform
 
 Part of the OpenCode build docs. Read 00_MASTER_INSTRUCTIONS.md and 08_TESTING.md first.
 

@@ -49,10 +49,10 @@ export function ReferralScreen() {
 
   const share = () => {
     if (!info) return;
-    const text = `Join me on GP Crash — use my code ${info.code}: ${info.link}`;
+    const text = `Join me on Aviator — use my code ${info.code}: ${info.link}`;
     // native share sheet inside the APK, clipboard elsewhere
     if (navigator.share) {
-      void navigator.share({ title: "GP Crash", text, url: info.link }).catch(() => undefined);
+      void navigator.share({ title: "Aviator", text, url: info.link }).catch(() => undefined);
     } else {
       void navigator.clipboard?.writeText(text);
     }

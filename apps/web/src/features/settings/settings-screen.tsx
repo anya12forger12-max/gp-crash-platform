@@ -73,7 +73,7 @@ export function SettingsScreen() {
       <Card className="flex flex-col gap-2 p-3">
         <SectionTitle>Legal</SectionTitle>
         <p className="text-[var(--text-sm)] leading-relaxed text-[var(--text-muted)]">
-          The documents that govern your use of GP Crash. These are templates pending legal review — read
+          The documents that govern your use of Aviator. These are templates pending legal review — read
           before playing.
         </p>
         <div className="flex flex-col gap-2">
@@ -91,7 +91,7 @@ export function SettingsScreen() {
 
       {confirmLogout ? (
         <Card className="flex flex-col gap-3 p-3">
-          <p className="text-[var(--text-sm)] font-semibold">Log out of GP Crash?</p>
+          <p className="text-[var(--text-sm)] font-semibold">Log out of Aviator?</p>
           <div className="flex gap-2">
             <Button variant="ghost" className="flex-1" onClick={() => setConfirmLogout(false)}>
               Cancel

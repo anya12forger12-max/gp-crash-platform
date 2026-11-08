@@ -1,4 +1,4 @@
-# GP Crash Platform
+# Aviator Platform
 
 Real-money crash game platform: 11 Fastify microservices, a React web client, a
 Capacitor Android shell, and a red-team detection harness.

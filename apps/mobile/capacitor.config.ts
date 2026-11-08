@@ -6,7 +6,7 @@ import type { CapacitorConfig } from "@capacitor/cli";
  */
 const config: CapacitorConfig = {
   appId: "com.gp.crash",
-  appName: "GP Crash",
+  appName: "Aviator",
   webDir: "../web/dist",
   android: {
     allowMixedContent: false,

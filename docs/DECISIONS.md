@@ -502,7 +502,7 @@ Three go/no-go decisions resolved:
 
 ### Intellectual property & consumer protection (2026-11-07, legal — not code)
 
-- **Game name selection**: not decided. Selecting a unique, memorable name and clearing it through trademark databases is a business/legal decision requiring human action. Code cannot search trademark databases or adopt a name. Place the chosen name in `apps/web/src/components/app-shell.tsx` (header), `apps/web/index.html` (title), and `apps/web/public/manifest.json` once cleared.
+- **Game name selection**: ✅ decided (2026-11-08) — final name adopted: **Aviator**. Wired into app header (`apps/web/src/components/app-shell.tsx`), `apps/web/index.html` title, `apps/web/public/manifest.json` (name + short_name), landing hero/footer, referral share copy, Android shell `appName`/launcher strings, and landing page (server + template). Trademark clearance for "Aviator" in the operating jurisdictions remains a human/legal step before public release; code cannot clear trademarks.
 - **Terms of service / privacy policy**: not drafted. Legal documents requiring counsel. Reference them from the landing page footer and settings screen once written; they govern real-money/gambling terms even in free-play mode.
 - **Age verification**: ✅ built — `/v1/player/attestation` endpoint records attestation outcome; responsible-gaming screen shows attestation status.
 - **Maximum bet limits**: ✅ built — `/v1/player/limits` enforces deposit/loss/session limits; player can only lower, never raise.

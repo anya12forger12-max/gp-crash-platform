@@ -10,7 +10,7 @@ import { Clipboard } from "@capacitor/clipboard";
  *  1. `app://r/CODE` deep link — the reliable path, delivered by the
  *     `singleTask` activity's onNewIntent.
  *  2. the clipboard — best effort; Android only lets a *focused* app read it,
- *     which is fine because the user just tapped "Open GP Crash".
+ *     which is fine because the user just tapped "Open Aviator".
  *
  * The code is stashed so registration can pick it up even if the deep link
  * arrived before the SPA was ready.

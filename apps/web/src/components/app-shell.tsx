@@ -86,9 +86,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             >
               ✈️
             </span>
-            <span>
-              GP<span style={{ color: "var(--primary)" }}>CRASH</span>
-            </span>
+            <span>Aviator</span>
           </button>
 
           <div className="flex-1" />
