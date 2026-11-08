@@ -70,6 +70,25 @@ export function SettingsScreen() {
         <Row label="Theme" value={theme} />
       </Card>
 
+      <Card className="flex flex-col gap-2 p-3">
+        <SectionTitle>Legal</SectionTitle>
+        <p className="text-[var(--text-sm)] leading-relaxed text-[var(--text-muted)]">
+          The documents that govern your use of GP Crash. These are templates pending legal review — read
+          before playing.
+        </p>
+        <div className="flex flex-col gap-2">
+          <Link className="text-[var(--text-sm)] font-semibold text-[var(--info)] underline" to="/legal/terms">
+            Terms of Service
+          </Link>
+          <Link className="text-[var(--text-sm)] font-semibold text-[var(--info)] underline" to="/legal/privacy">
+            Privacy Policy
+          </Link>
+          <Link className="text-[var(--text-sm)] font-semibold text-[var(--info)] underline" to="/legal/disclaimer">
+            Legal Disclaimer
+          </Link>
+        </div>
+      </Card>
+
       {confirmLogout ? (
         <Card className="flex flex-col gap-3 p-3">
           <p className="text-[var(--text-sm)] font-semibold">Log out of GP Crash?</p>

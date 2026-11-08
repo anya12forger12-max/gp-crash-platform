@@ -8,3 +8,12 @@ qualified legal counsel before use.
 - `articles-of-association.md` — company structure and governance rules
 - `memorandum-of-association.md` — purpose and main activities
 - `compliance-checklist.md` — registration and compliance steps
+- `legal-disclaimer.md` — no-warranty / liability / free-play / geo-age template
+- `terms-of-service.md` — draft Terms of Service template
+- `privacy-policy.md` — draft Privacy Policy template
+
+The Terms of Service, Privacy Policy and Legal Disclaimer are also served in-app at
+`/legal/terms`, `/legal/privacy` and `/legal/disclaimer` respectively (see
+`apps/web/src/features/legal/` and the public routes in `apps/web/src/app/router.tsx`).
+- `payment-gateway-compliance.md` — payment gateway licensing and compliance (Item 9 — Financial Regulation)
+- `legal-disclaimer.md` — legal disclaimer template

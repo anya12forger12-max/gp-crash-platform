@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { Pool } from "pg";
 import type { Money } from "@gp/shared-types";
 import { serverSeedHash } from "@gp/shared-types";
+import type { TableState } from "./poker-table.js";
 
 export interface GameRow {
   id: number;
@@ -121,6 +122,45 @@ export interface BlackjackHandUpdate {
   settledAt: string | null;
 }
 
+/**
+ * The shared poker table between requests: one row for the whole platform.
+ *
+ * `state` is the pure state machine's output; `version` is the guard every
+ * write commits against, so of two requests that both computed a valid next
+ * state from the same read, exactly one wins and the other re-reads. The seed
+ * triple is the fairness commitment the hand's shoe derives from, and
+ * `installment` is the money one chip was worth in the hand currently on the
+ * table.
+ */
+export interface PokerTableRow {
+  id: string;
+  state: TableState;
+  version: number;
+  serverSeedId: string;
+  clientSeed: string;
+  nonce: string;
+  installment: Money;
+  settledAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface InsertPokerTableInput {
+  id: string;
+  state: TableState;
+  serverSeedId: string;
+  clientSeed: string;
+}
+
+export interface ClaimPokerTableInput {
+  id: string;
+  expectedVersion: number;
+  state: TableState;
+  installment: Money;
+  /** null only for the request that starts a new hand; every other write passes the value it read. */
+  settledAt: string | null;
+}
+
 export interface CreateRoundInput {
   id: string;
   gameId: number;
@@ -199,6 +239,16 @@ export interface GameRepository {
    */
   releaseBetCashout(betId: string, multiplier: Money): Promise<void>;
   setBetLost(betId: string): Promise<void>;
+  /**
+   * Claim a loss, returning true only for the request that performed it.
+   *
+   * Settlement must publish `bet.settled` exactly once per bet even when it
+   * runs twice -- which it does, because a failed credit leaves the hand
+   * unsettled and the GET route retries it. The conditional `status = 'placed'`
+   * predicate is that guarantee: the loser of the race sees `false` and stays
+   * silent, so history, rewards and tournaments advance once.
+   */
+  claimBetLost(betId: string): Promise<boolean>;
   setBetCancelled(betId: string): Promise<void>;
   /**
    * Claim a cancellation, returning true only for the request that performed it.
@@ -232,6 +282,21 @@ export interface GameRepository {
   /** Record whether an owed payout/refund actually reached the wallet. */
   setBlackjackPayoutDelivered(id: string, delivered: boolean): Promise<void>;
 
+  // poker table (one shared row for the whole platform)
+  getPokerTable(id: string): Promise<PokerTableRow | null>;
+  /** First writer wins the fixed id; a duplicate raises the unique violation, so the caller re-reads. */
+  insertPokerTable(input: InsertPokerTableInput): Promise<PokerTableRow>;
+  /**
+   * Compare-and-swap the table state: only the request that still sees
+   * `expectedVersion` may write. Returns null when another request won, in
+   * which case the caller must re-read and recompute its transition against
+   * the state that actually committed -- otherwise two concurrent joins would
+   * both write their own copy of the seat list and one player would vanish.
+   */
+  claimPokerTable(input: ClaimPokerTableInput): Promise<PokerTableRow | null>;
+  /** Mark the current hand's settlement complete; idempotent, and only ever set. */
+  setPokerSettled(id: string): Promise<void>;
+
   // platform config
   getConfig(key: string): Promise<unknown | null>;
   setConfig(key: string, value: unknown): Promise<void>;
@@ -251,6 +316,13 @@ const BLACKJACK_COLUMNS = `
   h.server_seed_id AS "serverSeedId", s.seed_hash AS "serverSeedHash",
   h.client_seed AS "clientSeed", h.nonce AS "nonce", h.idempotency_key AS "idempotencyKey",
   h.settled_at AS "settledAt", h.created_at AS "createdAt", h.updated_at AS "updatedAt"
+`;
+
+/** Column list shared by every poker table read, so the row shape cannot drift. */
+const POKER_COLUMNS = `
+  id, state, version, server_seed_id AS "serverSeedId", client_seed AS "clientSeed",
+  nonce::text AS "nonce", installment::text AS "installment",
+  settled_at AS "settledAt", created_at AS "createdAt", updated_at AS "updatedAt"
 `;
 
 export class PgGameRepository implements GameRepository {
@@ -517,6 +589,14 @@ export class PgGameRepository implements GameRepository {
     await this.pool.query(`UPDATE bets SET status = 'lost', payout = 0, settled_at = now() WHERE id = $1`, [betId]);
   }
 
+  async claimBetLost(betId: string): Promise<boolean> {
+    const res = await this.pool.query(
+      `UPDATE bets SET status = 'lost', payout = 0, settled_at = now() WHERE id = $1 AND status = 'placed'`,
+      [betId],
+    );
+    return res.rowCount === 1;
+  }
+
   async claimBetCancel(betId: string): Promise<boolean> {
     const res = await this.pool.query(
       `UPDATE bets SET status = 'cancelled', payout = 0, settled_at = now()
@@ -627,6 +707,43 @@ export class PgGameRepository implements GameRepository {
       `UPDATE blackjack_hands SET payout_delivered = $2, updated_at = now() WHERE id = $1`,
       [id, delivered],
     );
+  }
+
+  async getPokerTable(id: string): Promise<PokerTableRow | null> {
+    return this.one<PokerTableRow>(`SELECT ${POKER_COLUMNS} FROM poker_tables WHERE id = $1`, [id]);
+  }
+
+  async insertPokerTable(input: InsertPokerTableInput): Promise<PokerTableRow> {
+    // a duplicate id raises the unique violation rather than returning the
+    // row: the caller that raced on the fixed id re-reads, which is the same
+    // protocol the ledger-round creation follows
+    return this.one<PokerTableRow>(
+      `INSERT INTO poker_tables (id, state, version, server_seed_id, client_seed, nonce, installment)
+       VALUES ($1, $2::jsonb, 0, $3, $4, 0, 0)
+       RETURNING ${POKER_COLUMNS}`,
+      [input.id, JSON.stringify(input.state), input.serverSeedId, input.clientSeed],
+    ).then((r) => {
+      if (!r) throw new Error("poker table insert returned no row");
+      return r;
+    });
+  }
+
+  async claimPokerTable(input: ClaimPokerTableInput): Promise<PokerTableRow | null> {
+    // the WHERE version = ... predicate is the whole guard: two requests that
+    // read version 7 both offer a write, and the second finds no row
+    return this.one<PokerTableRow>(
+      `UPDATE poker_tables
+       SET state = $3::jsonb, version = version + 1, installment = $4, settled_at = $5, updated_at = now()
+       WHERE id = $1 AND version = $2
+       RETURNING ${POKER_COLUMNS}`,
+      [input.id, input.expectedVersion, JSON.stringify(input.state), input.installment, input.settledAt],
+    );
+  }
+
+  async setPokerSettled(id: string): Promise<void> {
+    // `AND settled_at IS NULL` keeps a retry from moving the marker of a hand
+    // that is already closed
+    await this.pool.query(`UPDATE poker_tables SET settled_at = now() WHERE id = $1 AND settled_at IS NULL`, [id]);
   }
 
   async getConfig(key: string): Promise<unknown | null> {

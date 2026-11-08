@@ -1,4 +1,4 @@
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { useSelector } from "react-redux";
 import { lazy, Suspense } from "react";
 import { Button, Card, Stat, SectionTitle } from "@gp/ui";
@@ -108,6 +108,9 @@ export function LandingScreen() {
         <div className="max-w-4xl mx-auto flex flex-col sm:flex-row gap-6 justify-between items-center text-[var(--text-xs)] text-[var(--text-muted)]">
           <p>GP Crash · Play responsibly. 18+ only.</p>
           <div className="flex gap-4">
+            <Link to="/legal/terms" className="hover:text-[var(--primary)]">Terms of Service</Link>
+            <Link to="/legal/privacy" className="hover:text-[var(--primary)]">Privacy Policy</Link>
+            <Link to="/legal/disclaimer" className="hover:text-[var(--primary)]">Disclaimer</Link>
             <a href="/responsible-gaming" className="hover:text-[var(--primary)]">Play responsibly</a>
             <a href="/support" className="hover:text-[var(--primary)]">Support</a>
             <a href="/fairness" className="hover:text-[var(--primary)]">Provably fair</a>

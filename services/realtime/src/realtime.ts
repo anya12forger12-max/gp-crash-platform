@@ -38,6 +38,8 @@ export const SERVER_EVENTS = {
   walletUpdate: "wallet:update",
   feedAllBets: "feed:all_bets",
   feedLiveWins: "feed:live_wins",
+  pokerTable: "poker:table",
+  pokerHand: "poker:hand",
   hello: "connection:ready",
   chatMessage: "chat:message",
   chatSnapshot: "chat:snapshot",
@@ -49,6 +51,7 @@ export const CLIENT_EVENTS = {
   betCancel: "bet:cancel",
   pingCheck: "app:ping",
   chatSend: "chat:send",
+  pokerJoin: "poker:join",
 } as const;
 
 export const GAME_ROOM = "game:crash";
@@ -333,6 +336,27 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
       io.to(GAME_ROOM).emit(SERVER_EVENTS.chatMessage, entry);
     });
 
+    /**
+     * Follow the poker table's room.
+     *
+     * Table state fans out to `poker:{tableId}`; a socket only receives it
+     * after asking for that table, so a player on the crash screen is not
+     * sent frames for a game they are not watching. No budget line: this is
+     * once per screen open and never reaches the game service.
+     */
+    socket.on(CLIENT_EVENTS.pokerJoin, (raw: unknown, ack?: Ack) => {
+      lastSeen.at = now();
+      const p = (raw ?? {}) as { tableId?: unknown };
+      if (typeof p.tableId !== "string" || p.tableId.length === 0 || p.tableId.length > 64) {
+        if (typeof ack === "function") {
+          ack({ ok: false, reason: "tableId required", code: ERROR_CODES.VALIDATION_ERROR });
+        }
+        return;
+      }
+      void socket.join(`poker:${p.tableId}`);
+      if (typeof ack === "function") ack({ ok: true });
+    });
+
     async function placeBet(id: SocketIdentity, raw: unknown, ack?: Ack): Promise<void> {
       const p = (raw ?? {}) as { roundId?: string; amount?: string; autoCashout?: string; idempotencyKey?: string };
       // validate before spending an outbound call: a hostile payload must not be
@@ -515,11 +539,24 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
           case "wallet.updated":
             io.to(`user:${String(p.userId)}`).emit(SERVER_EVENTS.walletUpdate, { balance: p.balance });
             break;
+          case "poker.table":
+            // spectator shape only: a room frame reaches every member equally,
+            // so it can never carry anyone's hole cards
+            io.to(`poker:${String(p.tableId)}`).emit(SERVER_EVENTS.pokerTable, p.view);
+            break;
+          case "poker.hand":
+            // the per-seat frame that does carry hole cards, addressed to the
+            // seat's own room
+            io.to(`user:${String(p.userId)}`).emit(SERVER_EVENTS.pokerHand, {
+              tableId: p.tableId,
+              view: p.view,
+            });
+            break;
           default:
             break;
         }
       },
-      ["round.waiting", "round.started", "round.crashed", "bet.placed", "bet.settled", "wallet.updated"],
+      ["round.waiting", "round.started", "round.crashed", "bet.placed", "bet.settled", "wallet.updated", "poker.table", "poker.hand"],
       { group: "realtime", consumer: `realtime-${now()}` },
     )
     .then((stop) => stops.push(stop))

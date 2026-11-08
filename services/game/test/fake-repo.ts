@@ -11,6 +11,9 @@ import type {
   BlackjackHandRow,
   InsertBlackjackHandInput,
   BlackjackHandUpdate,
+  PokerTableRow,
+  InsertPokerTableInput,
+  ClaimPokerTableInput,
 } from "../src/repo.js";
 import type { Money } from "@gp/shared-types";
 import { serverSeedHash, toDecimal, toMoney } from "@gp/shared-types";
@@ -248,6 +251,7 @@ export class FakeGameRepository implements GameRepository {
     b.status = "cashed_out";
     b.cashoutMultiplier = multiplier;
     b.payout = payout;
+    b.settledAt = now();
     return { cashoutMultiplier: multiplier, payout };
   }
 
@@ -268,6 +272,17 @@ export class FakeGameRepository implements GameRepository {
       bet.payout = toMoney(0);
       bet.settledAt = now();
     }
+  }
+
+  async claimBetLost(betId: string): Promise<boolean> {
+    const bet = this.bets.find((b) => b.id === betId);
+    // mirrors the SQL predicate: only a bet still `placed` can be claimed, so a
+    // settlement retried after a failed credit cannot publish the loss twice
+    if (!bet || bet.status !== "placed") return false;
+    bet.status = "lost";
+    bet.payout = toMoney(0);
+    bet.settledAt = now();
+    return true;
   }
 
   async claimBetCancel(betId: string): Promise<boolean> {
@@ -371,6 +386,56 @@ export class FakeGameRepository implements GameRepository {
       hand.payoutDelivered = delivered;
       hand.updatedAt = now();
     }
+  }
+
+  pokerTables: PokerTableRow[] = [];
+
+  /** Deep-copy the state so a caller cannot mutate the stored row in place. */
+  private static copyState(state: PokerTableRow["state"]): PokerTableRow["state"] {
+    return JSON.parse(JSON.stringify(state)) as PokerTableRow["state"];
+  }
+
+  async getPokerTable(id: string): Promise<PokerTableRow | null> {
+    const row = this.pokerTables.find((t) => t.id === id);
+    if (!row) return null;
+    return { ...row, state: FakeGameRepository.copyState(row.state) };
+  }
+
+  async insertPokerTable(input: InsertPokerTableInput): Promise<PokerTableRow> {
+    // mirrors the primary key on poker_tables: the loser of the fixed-id race
+    // must see the same violation Postgres raises so it re-reads
+    if (this.pokerTables.some((t) => t.id === input.id)) throw uniqueViolation();
+    const row: PokerTableRow = {
+      id: input.id,
+      state: FakeGameRepository.copyState(input.state),
+      version: 0,
+      serverSeedId: input.serverSeedId,
+      clientSeed: input.clientSeed,
+      nonce: "0",
+      installment: money8("0"),
+      settledAt: null,
+      createdAt: now(),
+      updatedAt: now(),
+    };
+    this.pokerTables.push(row);
+    return { ...row, state: FakeGameRepository.copyState(row.state) };
+  }
+
+  async claimPokerTable(input: ClaimPokerTableInput): Promise<PokerTableRow | null> {
+    const row = this.pokerTables.find((t) => t.id === input.id);
+    // mirrors `WHERE id = $1 AND version = $2`: a stale read finds no row
+    if (!row || row.version !== input.expectedVersion) return null;
+    row.state = FakeGameRepository.copyState(input.state);
+    row.version += 1;
+    row.installment = money8(input.installment);
+    row.settledAt = input.settledAt;
+    row.updatedAt = now();
+    return { ...row, state: FakeGameRepository.copyState(row.state) };
+  }
+
+  async setPokerSettled(id: string): Promise<void> {
+    const row = this.pokerTables.find((t) => t.id === id);
+    if (row && row.settledAt === null) row.settledAt = now();
   }
 
   async getConfig(key: string): Promise<unknown | null> {

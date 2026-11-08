@@ -29,6 +29,9 @@ const RouletteScreen = lazy(() => import("../features/roulette/roulette-screen.j
 const BlackjackScreen = lazy(() => import("../features/blackjack/blackjack-screen.js").then(m => ({ default: m.BlackjackScreen })));
 const NotificationsScreen = lazy(() => import("../features/notifications/notifications-screen.js").then(m => ({ default: m.NotificationsScreen })));
 const SlotScreen = lazy(() => import("../features/slot/slot-screen.js").then(m => ({ default: m.SlotScreen })));
+const TermsOfServiceScreen = lazy(() => import("../features/legal/terms-of-service-screen.js").then(m => ({ default: m.TermsOfServiceScreen })));
+const PrivacyPolicyScreen = lazy(() => import("../features/legal/privacy-policy-screen.js").then(m => ({ default: m.PrivacyPolicyScreen })));
+const LegalDisclaimerScreen = lazy(() => import("../features/legal/legal-disclaimer-screen.js").then(m => ({ default: m.LegalDisclaimerScreen })));
 
 const NotReady = () => (
   <div className="grid min-h-[60vh] place-items-center text-[var(--text-muted)]">
@@ -53,6 +56,11 @@ export function AppRouter() {
         <Route path="/login" element={<LoginScreen />} />
         <Route path="/register" element={<RegisterScreen />} />
         <Route path="/" element={<PublicHome />} />
+        {/* legal surfaces are public: the landing page and pre-auth gate must be
+            able to show them without tripping the session gate */}
+        <Route path="/legal/terms" element={<TermsOfServiceScreen />} />
+        <Route path="/legal/privacy" element={<PrivacyPolicyScreen />} />
+        <Route path="/legal/disclaimer" element={<LegalDisclaimerScreen />} />
 
         <Route
           path="*"

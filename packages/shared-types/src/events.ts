@@ -1,6 +1,28 @@
 import type { Money } from "./money.js";
 
 /**
+ * A poker table as one recipient may see it.
+ *
+ * The game service builds this from its per-viewer table view before
+ * publishing: `poker.table` carries the spectator shape (every `holeCards`
+ * null) to the room, and `poker.hand` carries each seat's own shape to that
+ * seat alone. Structural on purpose -- the game service's view type is
+ * assignable to this, so a drift between the two fails typecheck at the
+ * publish site rather than at a client.
+ */
+export interface PokerTableSnapshot {
+  status: "waiting" | "playing" | "showdown" | "complete";
+  round: number;
+  roundName: "pre_flop" | "flop" | "turn" | "river" | null;
+  handNo: number;
+  potChips: number;
+  community: number[];
+  toAct: string | null;
+  seats: Array<{ userId: string; folded: boolean; posts: number; holeCards: number[] | null }>;
+  result: Array<{ userId: string; chips: number }> | null;
+}
+
+/**
  * Internal event bus payloads (docs/specs/04_REALTIME_EVENTS.md).
  * Event names are the Redis Stream keys.
  */
@@ -30,6 +52,8 @@ export type InternalEvent =
         status: "cashed_out" | "lost" | "cancelled";
       };
     }
+  | { type: "poker.table"; payload: { tableId: string; view: PokerTableSnapshot } }
+  | { type: "poker.hand"; payload: { tableId: string; userId: string; view: PokerTableSnapshot } }
   | { type: "wallet.updated"; payload: { userId: string; balance: Money } }
   | { type: "payment.confirmed"; payload: { paymentId: string; userId: string; direction: string; amount: Money; currency: string } }
   | { type: "withdrawal.reviewed"; payload: { paymentId: string; decision: "approved" | "rejected"; adminId: string } }

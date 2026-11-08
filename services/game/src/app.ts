@@ -14,7 +14,7 @@ import {
 import { createHash, randomUUID } from "node:crypto";
 import { EventBus } from "@gp/event-bus";
 import type { GameEnv } from "./env.js";
-import type { GameRepository, RoundRow, BetRow, ServerSeedRow, BlackjackHandRow } from "./repo.js";
+import type { GameRepository, RoundRow, BetRow, ServerSeedRow, BlackjackHandRow, PokerTableRow } from "./repo.js";
 import type { CrashRoundEngine, PublishEvent } from "./engine.js";
 import { pad8, stakePayout, type GameRegistry } from "./engines/index.js";
 import type { WalletClient, WalletMoveResult } from "./wallet.js";
@@ -27,6 +27,19 @@ import {
   resolveNatural,
   resolveStand,
 } from "./blackjack.js";
+import {
+  TableError,
+  act as actTable,
+  createTable as createPokerTable,
+  join as joinTable,
+  leave as leaveTable,
+  potChips,
+  startHand as startTableHand,
+  publicView,
+  type TableAction,
+  type TableErrorCode,
+  type TableState,
+} from "./poker-table.js";
 
 export interface GameConfig {
   minBet: Money;
@@ -242,7 +255,7 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
   // routes below are the whole service surface for it.
 
   /**
-   * The round a blackjack bet is recorded against.
+   * The round a hand-style bet is recorded against.
    *
    * `bets.round_id` is NOT NULL, but a hand game has no round lifecycle, so the
    * first hand creates a ledger round for the game. Without this the game is
@@ -252,8 +265,10 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
    *
    * The unique `(game_id, round_number)` index settles a race between two first
    * hands: the loser re-reads and uses the winner's round rather than failing.
+   * `label` is the round's client seed -- the marker that says which game's
+   * ledger this is when the round is later inspected.
    */
-  const ensureBlackjackRound = async (gameId: number): Promise<string> => {
+  const ensureLedgerRound = async (gameId: number, label: string): Promise<string> => {
     const existing = await repo.getLatestRoundId(gameId);
     if (existing) return existing;
     const seed = await activeSeed();
@@ -265,7 +280,7 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
         roundNumber: next,
         serverSeedId: seed.id,
         seedHash: seed.seedHash,
-        clientSeed: "blackjack-ledger",
+        clientSeed: label,
         nonce: "0",
         crashPoint: "0",
       });
@@ -457,6 +472,247 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
     if (hand.result === "push") await repo.setBetCancelled(hand.betId);
     else await repo.setBetCashout(hand.betId, hand.multiplier ?? pad8(0), hand.payout);
     return { hand: { ...hand, payoutDelivered: true }, balance: credit.balance ?? null, payoutDelivered: true };
+  };
+
+  // ---------- multiplayer poker: one shared table ----------
+  //
+  // Poker is the first game where several players act on the same row between
+  // requests. The pure state machine in src/poker-table.ts decides what a
+  // request *means*; everything below owns the three things it deliberately
+  // does not: moving money for a post, committing the next state against the
+  // table's version, and telling every seat what changed.
+
+  /** The single shared table, at a fixed id so every client finds the same one. */
+  const POKER_TABLE_ID = deterministicUuid("poker-table:main");
+
+  /**
+   * TableError codes to HTTP, in one table so the mapping cannot drift
+   * between routes. The 409s keep their raw codes: `NOT_YOUR_TURN` and
+   * `TABLE_FULL` are the client's actual problem, and translating them into a
+   * generic conflict would make the client guess.
+   */
+  const TABLE_ERROR_HTTP: Record<TableErrorCode, { status: number; code: string }> = {
+    SEAT_NOT_FOUND: { status: 404, code: ERROR_CODES.NOT_FOUND },
+    TABLE_FULL: { status: 409, code: "TABLE_FULL" },
+    ALREADY_SEATED: { status: 409, code: "ALREADY_SEATED" },
+    HAND_IN_PROGRESS: { status: 409, code: "HAND_IN_PROGRESS" },
+    TABLE_NOT_EMPTY: { status: 409, code: "TABLE_NOT_EMPTY" },
+    NOT_YOUR_TURN: { status: 409, code: "NOT_YOUR_TURN" },
+    ALREADY_FOLDED: { status: 409, code: "ALREADY_FOLDED" },
+    ALREADY_POSTED: { status: 409, code: "ALREADY_POSTED" },
+    NEED_MORE_SEATS: { status: 422, code: ERROR_CODES.VALIDATION_ERROR },
+    HAND_NOT_PLAYING: { status: 422, code: ERROR_CODES.BET_WINDOW_CLOSED },
+    DECK_TOO_SHORT: { status: 500, code: ERROR_CODES.INTERNAL_ERROR },
+  };
+
+  const tableError = (reply: FastifyReply, err: TableError): FastifyReply => {
+    const mapped = TABLE_ERROR_HTTP[err.code];
+    return denom(reply, mapped.status, mapped.code, err.message);
+  };
+
+  /**
+   * The table row, creating it on first touch.
+   *
+   * A read creates the table rather than 404ing: the client's first act on
+   * the poker screen is a GET, and telling a player "no table" because
+   * nobody has joined yet would be a strange answer to "show me the table".
+   * The fixed id means two concurrent first-touches race on the primary key,
+   * and the loser of that race simply re-reads the winner's row.
+   */
+  const ensurePokerTable = async (): Promise<PokerTableRow> => {
+    const existing = await repo.getPokerTable(POKER_TABLE_ID);
+    if (existing) return existing;
+    try {
+      return await repo.insertPokerTable({
+        id: POKER_TABLE_ID,
+        state: createPokerTable(),
+        serverSeedId: (await activeSeed()).id,
+        clientSeed: "poker-table",
+      });
+    } catch (err) {
+      if (isUniqueViolation(err)) {
+        const raced = await repo.getPokerTable(POKER_TABLE_ID);
+        if (raced) return raced;
+      }
+      throw err;
+    }
+  };
+
+  /** The table as one player may see it: their own hole cards, nobody else's. */
+  const pokerTablePayload = (row: PokerTableRow, viewerId: string) => ({
+    tableId: row.id,
+    installment: pad8(row.installment),
+    potAmount: moneyMul(row.installment, String(potChips(row.state))),
+    settled: row.settledAt !== null,
+    view: publicView(row.state, viewerId),
+  });
+
+  /**
+   * Publish the table to the room and each seat's own view to that seat.
+   *
+   * A Stream event reaches every subscriber of a room equally, so hole cards
+   * cannot be per-recipient in one frame: `poker.table` carries the spectator
+   * view (no hole cards at all) to `poker:{tableId}`, and `poker.hand`
+   * carries each seat's view to their own `user:{id}` room. A client merges
+   * the two -- the same split blackjack's hole card relies on, per seat.
+   *
+   * Failures are logged, not thrown: the state is already committed, and
+   * failing the request would tell a player their successful action failed.
+   */
+  const publishPokerState = async (row: PokerTableRow): Promise<void> => {
+    try {
+      await publish("poker.table", { tableId: row.id, view: publicView(row.state, null) });
+      for (const seat of row.state.seats) {
+        await publish("poker.hand", {
+          tableId: row.id,
+          userId: seat.userId,
+          view: publicView(row.state, seat.userId),
+        });
+      }
+    } catch (err) {
+      app.log.error({ err, tableId: row.id }, "poker fan-out publish failed");
+    }
+  };
+
+  /**
+   * Settle the hand on the table, exactly once per bet.
+   *
+   * Three properties this has to hold, and each explains where something is:
+   *
+   * - **Money before claims, for winners.** A winner's credit is idempotent
+   *   (keyed by table, hand and seat), so a retry re-pays nothing; the bet
+   *   rows are only claimed *after* the credit lands, because a
+   *   claimed-but-unpaid win is the one state a retry cannot repair -- the
+   *   claim would report it settled and skip it forever.
+   * - **Conditional claims publish once.** Every bet leaves `placed` exactly
+   *   once (`claimBetLost` / `claimBetCashout`), and only the request that
+   *   won the claim publishes `bet.settled`. A settlement that fails halfway
+   *   and is retried from GET therefore cannot double-count in history,
+   *   rewards, tournaments or the feed.
+   * - **`settled_at` is the completion marker**, written only after every bet
+   *   of the hand has transitioned, so a failed settlement stays visibly
+   *   unfinished and the GET route keeps retrying it.
+   *
+   * Returns false when a winner's credit failed; true when there was nothing
+   * left to do. Throws on a database or publish error, which callers log and
+   * leave for the same retry path.
+   */
+  const settlePokerHand = async (row: PokerTableRow): Promise<boolean> => {
+    if (row.settledAt) return true;
+    const state = row.state;
+    if (!state.result) return true;
+    const stake = row.installment;
+    const handNo = state.handNo;
+    const winners = new Set(state.result.map((r) => r.userId));
+    const chipsWon = new Map(state.result.map((r) => [r.userId, r.chips]));
+
+    /** The bet rows one seat posted this hand: posts happen in round order, so posts k means rounds 0..k-1. */
+    const betsOf = (seat: { userId: string; posts: number }): string[] =>
+      Array.from({ length: seat.posts }, (_, round) =>
+        deterministicUuid(`poker-bet:${row.id}:${handNo}:${seat.userId}:${round}`),
+      );
+
+    // Resolved only when something is published: a pot nobody posted to has
+    // no bets to settle and never needs the ledger.
+    let ledgerRoundId: string | null = null;
+    const roundForPublish = async (): Promise<string> => {
+      if (ledgerRoundId) return ledgerRoundId;
+      const gameRow = await repo.getGameByCode("poker");
+      if (!gameRow) throw new Error("poker game row missing; cannot settle the hand");
+      ledgerRoundId = await ensureLedgerRound(gameRow.id, "poker-ledger");
+      return ledgerRoundId;
+    };
+
+    // Losers first: no money moves in this half, so it cannot fail halfway
+    // and leave a winner unpaid while their claim already went through.
+    for (const seat of state.seats) {
+      if (winners.has(seat.userId)) continue;
+      for (const betId of betsOf(seat)) {
+        if (await repo.claimBetLost(betId)) {
+          await publish("bet.settled", {
+            betId,
+            userId: seat.userId,
+            roundId: await roundForPublish(),
+            game: "poker",
+            amount: pad8(stake),
+            multiplier: pad8(0),
+            payout: pad8(0),
+            won: false,
+            status: "lost",
+          });
+        }
+      }
+    }
+
+    for (const seat of state.seats) {
+      const chips = chipsWon.get(seat.userId);
+      if (chips === undefined || chips <= 0) continue;
+      const bets = betsOf(seat);
+      const payout = moneyMul(stake, String(chips));
+      const credit = await creditWithRetry(wallet, {
+        userId: seat.userId,
+        amount: payout,
+        type: "payout",
+        idempotencyKey: `poker-payout:${deterministicUuid(`${row.id}:${handNo}:${seat.userId}`)}`,
+      });
+      if (!credit.ok) {
+        app.log.error(
+          { tableId: row.id, handNo, userId: seat.userId, code: credit.code },
+          "poker payout failed; hand stays unsettled",
+        );
+        return false;
+      }
+      if (bets.length === 0) {
+        // unreachable -- a seat that wins chips has posted, since a live seat
+        // must act (and therefore post or fold) before the hand can end -- but
+        // an unrecorded win would be money paid with no history behind it
+        app.log.error({ tableId: row.id, handNo, userId: seat.userId, chips }, "poker winner has no bet rows");
+        continue;
+      }
+      // Split the winner's chips across their own posts: one chip per bet,
+      // the indivisible remainder to the last, so the shares sum to exactly
+      // what was credited. A chip lost here would be a player's stake.
+      const share = Math.floor(chips / bets.length);
+      const remainder = chips - share * bets.length;
+      for (let i = 0; i < bets.length; i++) {
+        const won = share + (i < remainder ? 1 : 0);
+        const claimed = await repo.claimBetCashout(bets[i]!, pad8(won), moneyMul(stake, String(won)));
+        if (claimed) {
+          await publish("bet.settled", {
+            betId: bets[i]!,
+            userId: seat.userId,
+            roundId: await roundForPublish(),
+            game: "poker",
+            amount: pad8(stake),
+            multiplier: pad8(won),
+            payout: moneyMul(stake, String(won)),
+            won: true,
+            status: "cashed_out",
+          });
+        }
+      }
+    }
+
+    await repo.setPokerSettled(row.id);
+    return true;
+  };
+
+  /**
+   * Run the settlement if the hand has ended but not finished paying, and
+   * return the table as it now stands. Used by the read route and after an
+   * action: a credit that failed leaves the hand unsettled on purpose, and
+   * this is the retry that closes it.
+   */
+  const settlePokerIfDone = async (req: { log: FastifyInstance["log"] }, row: PokerTableRow): Promise<PokerTableRow> => {
+    if (!row.state.result || row.settledAt) return row;
+    try {
+      if (await settlePokerHand(row)) {
+        return (await repo.getPokerTable(row.id)) ?? row;
+      }
+    } catch (err) {
+      req.log.error({ err, tableId: row.id }, "poker settlement failed; will retry on the next read");
+    }
+    return row;
   };
 
   // ---------- health ----------
@@ -780,7 +1036,7 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
 
     let roundId: string;
     try {
-      roundId = await ensureBlackjackRound(gameRow.id);
+      roundId = await ensureLedgerRound(gameRow.id, "blackjack-ledger");
     } catch (err) {
       req.log.error({ err }, "could not resolve a blackjack ledger round");
       return denom(reply, 503, ERROR_CODES.SERVICE_UNAVAILABLE, "could not prepare a blackjack round");
@@ -1034,6 +1290,414 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
     if (!hand) return denom(reply, 404, ERROR_CODES.NOT_FOUND, "hand not found");
     if (hand.userId !== caller) return denom(reply, 403, ERROR_CODES.FORBIDDEN, "hand belongs to another user");
     return pub(reply, { hand: blackjackView(hand) });
+  });
+
+  // ---------- multiplayer poker: the table surface ----------
+  //
+  // Five routes around one shared row. Every mutation reads the row, computes
+  // the next state with the pure state machine, and commits it with a
+  // compare-and-swap on `version`; the loser of a race re-reads and
+  // recomputes against the state that won rather than overwriting it.
+
+  // Read the table. Also the settlement retry: a hand that ended owes its
+  // payouts, and a credit that failed is repaired here -- the player has no
+  // other surface that can safely re-run settlement.
+  app.get("/v1/games/poker/table", async (req, reply) => {
+    const caller = authedUserId(req);
+    if (!caller) return denom(reply, 401, ERROR_CODES.UNAUTHORIZED, "missing or invalid x-user-id");
+    let row = await ensurePokerTable();
+    row = await settlePokerIfDone(req, row);
+    return pub(reply, pokerTablePayload(row, caller));
+  });
+
+  // Seat a player. A duplicate join replays rather than conflicts: the state
+  // the request asked for is already the state that holds.
+  app.post("/v1/games/poker/table/join", async (req, reply) => {
+    const body = (req.body ?? {}) as { userId?: string };
+    if (!body.userId) return denom(reply, 400, ERROR_CODES.VALIDATION_ERROR, "userId is required");
+    const caller = authedUserId(req);
+    if (!caller) return denom(reply, 401, ERROR_CODES.UNAUTHORIZED, "missing or invalid x-user-id");
+    if (body.userId !== caller) {
+      return denom(reply, 403, ERROR_CODES.FORBIDDEN, "userId must match the authenticated caller");
+    }
+
+    let row = await ensurePokerTable();
+    for (let attempt = 0; attempt < 3; attempt++) {
+      let next: TableState;
+      try {
+        next = joinTable(row.state, body.userId);
+      } catch (err) {
+        if (!(err instanceof TableError)) throw err;
+        if (err.code === "ALREADY_SEATED") {
+          return pub(reply, { ...pokerTablePayload(row, caller), replay: true });
+        }
+        return tableError(reply, err);
+      }
+      const claimed = await repo.claimPokerTable({
+        id: row.id,
+        expectedVersion: row.version,
+        state: next,
+        installment: row.installment,
+        settledAt: row.settledAt,
+      });
+      if (claimed) {
+        await publishPokerState(claimed);
+        return pub(reply, { ...pokerTablePayload(claimed, caller), replay: false });
+      }
+      row = (await repo.getPokerTable(row.id)) ?? row;
+    }
+    return denom(reply, 409, ERROR_CODES.DUPLICATE, "the table changed concurrently; retry");
+  });
+
+  // Stand up. Only between hands -- the state machine refuses a seat with
+  // money in a live pot, which is the same guard the rules enforce.
+  app.post("/v1/games/poker/table/leave", async (req, reply) => {
+    const body = (req.body ?? {}) as { userId?: string };
+    if (!body.userId) return denom(reply, 400, ERROR_CODES.VALIDATION_ERROR, "userId is required");
+    const caller = authedUserId(req);
+    if (!caller) return denom(reply, 401, ERROR_CODES.UNAUTHORIZED, "missing or invalid x-user-id");
+    if (body.userId !== caller) {
+      return denom(reply, 403, ERROR_CODES.FORBIDDEN, "userId must match the authenticated caller");
+    }
+
+    let row = await ensurePokerTable();
+    for (let attempt = 0; attempt < 3; attempt++) {
+      let next: TableState;
+      try {
+        next = leaveTable(row.state, body.userId);
+      } catch (err) {
+        if (!(err instanceof TableError)) throw err;
+        // not being seated is the state leaving asks for
+        if (err.code === "SEAT_NOT_FOUND") {
+          return pub(reply, { ...pokerTablePayload(row, caller), replay: true });
+        }
+        return tableError(reply, err);
+      }
+      const claimed = await repo.claimPokerTable({
+        id: row.id,
+        expectedVersion: row.version,
+        state: next,
+        installment: row.installment,
+        settledAt: row.settledAt,
+      });
+      if (claimed) {
+        await publishPokerState(claimed);
+        return pub(reply, { ...pokerTablePayload(claimed, caller), replay: false });
+      }
+      row = (await repo.getPokerTable(row.id)) ?? row;
+    }
+    return denom(reply, 409, ERROR_CODES.DUPLICATE, "the table changed concurrently; retry");
+  });
+
+  // Deal a hand. Any seated player may; the hand's fixed installment is
+  // captured from config here, so a config change mid-hand cannot reprice it.
+  app.post("/v1/games/poker/table/hands", async (req, reply) => {
+    const caller = authedUserId(req);
+    if (!caller) return denom(reply, 401, ERROR_CODES.UNAUTHORIZED, "missing or invalid x-user-id");
+    let row = await ensurePokerTable();
+    if (!row.state.seats.some((s) => s.userId === caller)) {
+      return denom(reply, 404, ERROR_CODES.NOT_FOUND, "join the table before dealing a hand");
+    }
+
+    for (let attempt = 0; attempt < 3; attempt++) {
+      // The previous hand must be fully settled first: starting clears the
+      // result the settlement reads, so an unsettled payout would be lost
+      // with it. A credit that failed stops the deal rather than skipping it.
+      if (row.state.result && !row.settledAt) {
+        const settled = await settlePokerIfDone(req, row);
+        if (!settled.settledAt) {
+          return denom(reply, 503, ERROR_CODES.SERVICE_UNAVAILABLE, "the previous hand has not finished settling");
+        }
+        row = settled;
+        continue;
+      }
+
+      const config = await loadConfig();
+      const seed = await repo.getServerSeed(row.serverSeedId);
+      if (!seed) return denom(reply, 503, ERROR_CODES.SERVICE_UNAVAILABLE, "table seed is unavailable");
+      // The shoe for the hand about to be dealt: nonce = the hand number it
+      // is about to become, so every hand on the table derives a different
+      // deck from the same recorded commitment.
+      const deck = deriveDeck(seed.seed, row.clientSeed, row.state.handNo + 1);
+
+      let next: TableState;
+      try {
+        next = startTableHand(row.state, deck);
+      } catch (err) {
+        if (!(err instanceof TableError)) throw err;
+        return tableError(reply, err);
+      }
+
+      const claimed = await repo.claimPokerTable({
+        id: row.id,
+        expectedVersion: row.version,
+        state: next,
+        installment: config.minBet,
+        settledAt: null,
+      });
+      if (!claimed) {
+        row = (await repo.getPokerTable(row.id)) ?? row;
+        continue;
+      }
+      await publishPokerState(claimed);
+      return pub(reply, { ...pokerTablePayload(claimed, caller), replay: false });
+    }
+    return denom(reply, 409, ERROR_CODES.DUPLICATE, "the table changed concurrently; retry");
+  });
+
+  // Fold or post, for the seat whose turn it is.
+  app.post("/v1/games/poker/table/acts", async (req, reply) => {
+    const body = (req.body ?? {}) as { userId?: string; action?: string };
+    if (!body.userId || !body.action) {
+      return denom(reply, 400, ERROR_CODES.VALIDATION_ERROR, "userId and action are required");
+    }
+    if (body.action !== "fold" && body.action !== "post") {
+      return denom(reply, 400, ERROR_CODES.VALIDATION_ERROR, "action must be fold or post");
+    }
+    const caller = authedUserId(req);
+    if (!caller) return denom(reply, 401, ERROR_CODES.UNAUTHORIZED, "missing or invalid x-user-id");
+    if (body.userId !== caller) {
+      return denom(reply, 403, ERROR_CODES.FORBIDDEN, "userId must match the authenticated caller");
+    }
+    const action: TableAction = body.action;
+
+    let row = await ensurePokerTable();
+
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const state = row.state;
+      const handNo = state.handNo;
+      const readRound = state.round;
+      const seat = state.seats.find((s) => s.userId === body.userId);
+
+      // A duplicate whose action is already in the state replays instead of
+      // conflicting -- and, for a post, instead of being accepted as a fresh
+      // action: once the round has moved on the state machine would post
+      // again, taking a second stake for one decision.
+      if (seat && readRound >= 0) {
+        const applied = action === "fold" ? seat.folded : seat.posts === readRound + 1;
+        if (applied) {
+          return pub(reply, { ...pokerTablePayload(row, caller), replay: true });
+        }
+      }
+
+      let next: TableState;
+      try {
+        next = actTable(state, body.userId, action);
+      } catch (err) {
+        if (!(err instanceof TableError)) throw err;
+        return tableError(reply, err);
+      }
+
+      /**
+       * A post's stake moves before the state commits.
+       *
+       * The order matters: a committed post with no money behind it would
+       * inflate the pot past the money held and the settlement would pay out
+       * more than was ever debited. Holding the stake first has the opposite
+       * failure -- money escrowed against a post that never commits -- and
+       * every path below either commits the post, replays it, or returns the
+       * stake.
+       */
+      let betId: string | null = null;
+      let ledgerRoundId: string | null = null;
+      let postBalance: string | null = null;
+      if (action === "post") {
+        // Deterministic in table, hand, seat and round: a duplicate post hits
+        // the wallet's own idempotency and can never take a second stake.
+        const postKey = `poker-bet:${row.id}:${handNo}:${body.userId}:${readRound}`;
+        betId = deterministicUuid(postKey);
+
+        const gameRow = await repo.getGameByCode("poker");
+        if (!gameRow || !gameRow.enabled) {
+          return denom(reply, 503, ERROR_CODES.SERVICE_UNAVAILABLE, "game poker is not enabled");
+        }
+        ledgerRoundId = await ensureLedgerRound(gameRow.id, "poker-ledger");
+
+        let bet = await repo.findBetByIdempotencyKey(postKey);
+        if (!bet) {
+          const wm = await wallet.debit({
+            userId: body.userId,
+            amount: row.installment,
+            type: "bet",
+            idempotencyKey: `bet:${betId}`,
+          });
+          if (!wm.ok) {
+            if (wm.code === "IDEMPOTENCY_CONFLICT") {
+              // the twin's debit committed before its bet row; wait for the
+              // row so the loser reports the post that exists, not a conflict
+              const twin = await findReplayBet(repo, postKey);
+              if (twin) bet = twin;
+            }
+            if (!bet) {
+              req.log.error(
+                { userId: body.userId, code: wm.code, postKey },
+                "poker post debit failed with no bet row to replay",
+              );
+              const status =
+                wm.code === "INSUFFICIENT_FUNDS" ? 422 : wm.code === "IDEMPOTENCY_CONFLICT" ? 409 : 500;
+              return denom(
+                reply,
+                status,
+                (wm.code ?? ERROR_CODES.SERVICE_UNAVAILABLE) as string,
+                wm.message ?? "wallet debit failed",
+              );
+            }
+          } else {
+            postBalance = wm.balance ?? null;
+            try {
+              await repo.insertBet({
+                id: betId,
+                userId: body.userId,
+                roundId: ledgerRoundId,
+                gameId: gameRow.id,
+                amount: row.installment,
+                autoCashout: null,
+                clientSeed: row.clientSeed,
+                nonce: String(handNo),
+                idempotencyKey: postKey,
+              });
+            } catch (err) {
+              if (isUniqueViolation(err)) {
+                const twin = await repo.findBetByIdempotencyKey(postKey);
+                if (twin) bet = twin;
+              }
+              if (!bet) {
+                // no bet row can be written and the stake is held: return it
+                // rather than leave money escrowed against an unrecordable post
+                const refund = await wallet.credit({
+                  userId: body.userId,
+                  amount: row.installment,
+                  type: "bet_refund",
+                  idempotencyKey: `poker-rollback:${betId}`,
+                });
+                req.log.error({ err, refunded: refund.ok }, "poker post insert failed; stake returned");
+                throw err;
+              }
+            }
+          }
+        }
+      }
+
+      const claimed = await repo.claimPokerTable({
+        id: row.id,
+        expectedVersion: row.version,
+        state: next,
+        installment: row.installment,
+        settledAt: row.settledAt,
+      });
+
+      if (!claimed) {
+        const fresh = (await repo.getPokerTable(row.id)) ?? row;
+        row = fresh;
+        const freshSeat = fresh.state.seats.find((s) => s.userId === body.userId);
+
+        /**
+         * Refuse an action whose stake was just returned.
+         *
+         * Once the post's key has been refunded, accepting that post later
+         * would debit the same wallet key again -- which replays as success
+         * without moving money -- so a stake-less post must be impossible
+         * from here on. Re-running the state machine is what proves that:
+         * it refuses a finished hand and a folded seat, which is exactly
+         * where a refund is issued.
+         */
+        const refuse = (): FastifyReply => {
+          try {
+            // captured rather than read from `body` inside the closure: TS
+            // resets property narrowing in a nested function
+            actTable(fresh.state, caller, action);
+          } catch (err) {
+            if (err instanceof TableError) return tableError(reply, err);
+            throw err;
+          }
+          return denom(reply, 409, ERROR_CODES.DUPLICATE, "the action could not be applied; retry");
+        };
+
+        if (betId !== null) {
+          const bet = await repo.getBet(betId);
+          const held = bet !== null && bet.status === "placed";
+
+          if (fresh.state.handNo !== handNo) {
+            // the hand moved on. A post that reached the settled hand is
+            // settled with it; one that did not must not keep the stake.
+            if (held) {
+              await repo.setBetCancelled(betId);
+              const refund = await wallet.credit({
+                userId: body.userId,
+                amount: fresh.installment,
+                type: "bet_refund",
+                idempotencyKey: `poker-rollback:${betId}`,
+              });
+              req.log.error({ betId, refunded: refund.ok }, "poker post lost its hand; stake returned");
+            }
+            return pub(reply, { ...pokerTablePayload(fresh, caller), replay: true });
+          }
+
+          if (freshSeat) {
+            const applied = action === "fold" ? freshSeat.folded : freshSeat.posts > readRound;
+            if (applied) {
+              return pub(reply, { ...pokerTablePayload(fresh, caller), replay: true });
+            }
+            if (held && (fresh.state.status !== "playing" || freshSeat.folded)) {
+              // this post can never enter a pot: the hand is over or the seat
+              // is out, so the stake goes back instead of sitting forever
+              // against a post nothing will ever read
+              await repo.setBetCancelled(betId);
+              const refund = await wallet.credit({
+                userId: body.userId,
+                amount: fresh.installment,
+                type: "bet_refund",
+                idempotencyKey: `poker-rollback:${betId}`,
+              });
+              req.log.error({ betId, refunded: refund.ok }, "poker post can no longer apply; stake returned");
+              return refuse();
+            }
+          }
+          // not applied but still possible: recompute against the state that
+          // won. The stake is already held under this post's key, so the next
+          // attempt finds the bet row and skips the debit -- which is also how
+          // a twin that died between its debit and its claim gets repaired.
+          continue;
+        }
+
+        // a fold has no money to worry about: recompute, or report what the
+        // winning state now says about this seat
+        if (freshSeat) {
+          const applied = action === "fold" ? freshSeat.folded : freshSeat.posts > readRound;
+          if (applied) {
+            return pub(reply, { ...pokerTablePayload(fresh, caller), replay: true });
+          }
+          if (fresh.state.handNo !== handNo || fresh.state.status !== "playing") {
+            return pub(reply, { ...pokerTablePayload(fresh, caller), replay: true });
+          }
+        }
+        continue;
+      }
+
+      if (action === "post" && betId !== null && ledgerRoundId !== null) {
+        await publish("bet.placed", {
+          betId,
+          userId: body.userId,
+          roundId: ledgerRoundId,
+          game: "poker",
+          amount: row.installment,
+        });
+      }
+
+      // A hand that just ended pays out here. A failed credit leaves it
+      // unsettled on purpose; the read route retries until it completes.
+      let responseRow = claimed;
+      if (next.result !== null) {
+        responseRow = await settlePokerIfDone(req, claimed);
+      }
+      await publishPokerState(responseRow);
+      return pub(reply, {
+        ...pokerTablePayload(responseRow, caller),
+        balance: postBalance,
+        replay: false,
+      });
+    }
+    return denom(reply, 409, ERROR_CODES.DUPLICATE, "the action could not be applied; retry");
   });
 
   app.get("/v1/games/fairness/seeds", async (req, reply) => {

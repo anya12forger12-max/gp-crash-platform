@@ -90,6 +90,18 @@ export async function buildPaymentService(deps: PaymentAppDeps): Promise<Fastify
   const app = Fastify({ logger: { level: env.LOG_LEVEL }, genReqId: () => randomUUID() });
 
   /**
+   * Validate payment gateway configuration before registering routes.
+   *
+   * Item 9 — Financial Regulation: Payment gateway licensing compliance.
+   * Real-money payment processing requires provider-specific webhook secrets
+   * and a configured wallet service. Missing configuration is logged as a
+   * warning in development/test and rejected as a hard error in production
+   * to prevent silently processing payments without proper gateway
+   * configuration.
+   */
+  validatePaymentGatewayConfig(env);
+
+  /**
    * Keep the exact bytes the provider sent, scoped to the webhook routes.
    *
    * A webhook signature covers the bytes on the wire, so verifying it against
@@ -561,4 +573,55 @@ export async function buildPaymentService(deps: PaymentAppDeps): Promise<Fastify
   );
 
   return app;
+}
+
+/**
+ * Validate payment gateway configuration before registering routes.
+ *
+ * Item 9 — Financial Regulation: Payment gateway licensing compliance.
+ *
+ * Real-money payment processing requires provider-specific webhook secrets
+ * and a configured wallet service. Missing configuration is logged as a
+ * warning in development/test and rejected as a hard error in production
+ * to prevent silently processing payments without proper gateway
+ * configuration.
+ */
+function validatePaymentGatewayConfig(env: PaymentEnv): void {
+  const problems: string[] = [];
+
+  if (!env.CRYPTO_WEBHOOK_SECRET) {
+    problems.push(
+      "CRYPTO_WEBHOOK_SECRET is not set — crypto deposit webhooks cannot be verified. " +
+        "Obtain the webhook secret from your licensed crypto payment provider.",
+    );
+  }
+  if (!env.FIAT_WEBHOOK_SECRET) {
+    problems.push(
+      "FIAT_WEBHOOK_SECRET is not set — fiat deposit webhooks cannot be verified. " +
+        "Obtain the webhook secret from your licensed fiat payment provider.",
+    );
+  }
+  if (!env.WALLET_URL) {
+    problems.push(
+      "WALLET_URL is not set — deposits cannot be credited and withdrawals cannot " +
+        "be debited without a configured wallet service.",
+    );
+  }
+
+  if (problems.length === 0) return;
+
+  const message = [
+    "Payment gateway configuration incomplete:",
+    ...problems.map((p) => `  - ${p}`),
+    "",
+    "See docs/legal/payment-gateway-compliance.md for licensing requirements.",
+    "Real-money payment processing is blocked until all required configuration is set.",
+  ].join("\n");
+
+  if (env.NODE_ENV === "production") {
+    throw new Error(message);
+  }
+
+  // Development/test: warn but do not block.
+  console.warn(message);
 }
