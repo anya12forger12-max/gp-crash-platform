@@ -542,7 +542,9 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
   const pokerTablePayload = (row: PokerTableRow, viewerId: string) => ({
     tableId: row.id,
     installment: pad8(row.installment),
-    potAmount: moneyMul(row.installment, String(potChips(row.state))),
+    // padded like every other money field: `toMoney` renders "20", the API
+    // contract says money travels as an 8-decimal string
+    potAmount: pad8(moneyMul(row.installment, String(potChips(row.state)))),
     settled: row.settledAt !== null,
     view: publicView(row.state, viewerId),
   });
@@ -648,7 +650,7 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
       const chips = chipsWon.get(seat.userId);
       if (chips === undefined || chips <= 0) continue;
       const bets = betsOf(seat);
-      const payout = moneyMul(stake, String(chips));
+      const payout = pad8(moneyMul(stake, String(chips)));
       const credit = await creditWithRetry(wallet, {
         userId: seat.userId,
         amount: payout,
@@ -676,7 +678,8 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
       const remainder = chips - share * bets.length;
       for (let i = 0; i < bets.length; i++) {
         const won = share + (i < remainder ? 1 : 0);
-        const claimed = await repo.claimBetCashout(bets[i]!, pad8(won), moneyMul(stake, String(won)));
+        const wonPayout = pad8(moneyMul(stake, String(won)));
+        const claimed = await repo.claimBetCashout(bets[i]!, pad8(won), wonPayout);
         if (claimed) {
           await publish("bet.settled", {
             betId: bets[i]!,
@@ -685,7 +688,7 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
             game: "poker",
             amount: pad8(stake),
             multiplier: pad8(won),
-            payout: moneyMul(stake, String(won)),
+            payout: wonPayout,
             won: true,
             status: "cashed_out",
           });

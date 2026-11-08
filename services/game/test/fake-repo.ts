@@ -280,7 +280,8 @@ export class FakeGameRepository implements GameRepository {
     // settlement retried after a failed credit cannot publish the loss twice
     if (!bet || bet.status !== "placed") return false;
     bet.status = "lost";
-    bet.payout = toMoney(0);
+    // padded, as a NUMERIC(20,8) column returns it
+    bet.payout = "0.00000000";
     bet.settledAt = now();
     return true;
   }
