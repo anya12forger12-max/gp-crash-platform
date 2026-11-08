@@ -1,0 +1,221 @@
+services:
+  # ---------------------------------------------------------------
+  # Infrastructure
+  # ---------------------------------------------------------------
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: great_gatsby
+      POSTGRES_USER: gg
+      POSTGRES_PASSWORD: gg
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U gg -d great_gatsby"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    command: redis-server --appendonly yes
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ---------------------------------------------------------------
+  # Backend Services
+  # ---------------------------------------------------------------
+  auth:
+    build:
+      context: .
+      dockerfile: services/auth/Dockerfile
+    environment:
+      PORT: 3001
+      DATABASE_URL: postgres://gg:gg@postgres:5432/great_gatsby
+      REDIS_URL: redis://redis:6379
+      JWT_ACCESS_SECRET: ${AUTH_JWT_ACCESS_SECRET:-change-me-to-a-32-character-or-longer-secret}
+      JWT_REFRESH_SECRET: ${AUTH_JWT_REFRESH_SECRET:-change-me-to-a-32-character-or-longer-secret}
+      JWT_ACCESS_TTL_MS: 900000
+      JWT_REFRESH_TTL_MS: 604800000
+      BCRYPT_ROUNDS: 12
+      LOG_LEVEL: info
+    ports:
+      - "3001:3001"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  chat:
+    build:
+      context: .
+      dockerfile: services/chat/Dockerfile
+    environment:
+      PORT: 3002
+      REDIS_URL: redis://redis:6379
+      JWT_ACCESS_SECRET: ${AUTH_JWT_ACCESS_SECRET:-change-me-to-a-32-character-or-longer-secret}
+      LOG_LEVEL: info
+    ports:
+      - "3002:3002"
+    depends_on:
+      auth:
+        condition: service_started
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  game-engine:
+    build:
+      context: .
+      dockerfile: services/game-engine/Dockerfile
+    environment:
+      PORT: 3003
+      REDIS_URL: redis://redis:6379
+      JWT_ACCESS_SECRET: ${AUTH_JWT_ACCESS_SECRET:-change-me-to-a-32-character-or-longer-secret}
+      LOG_LEVEL: info
+    ports:
+      - "3003:3003"
+    depends_on:
+      auth:
+        condition: service_started
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  pictionary:
+    build:
+      context: .
+      dockerfile: services/pictionary/Dockerfile
+    environment:
+      PORT: 3004
+      REDIS_URL: redis://redis:6379
+      JWT_ACCESS_SECRET: ${AUTH_JWT_ACCESS_SECRET:-change-me-to-a-32-character-or-longer-secret}
+      LOG_LEVEL: info
+    ports:
+      - "3004:3004"
+    depends_on:
+      auth:
+        condition: service_started
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  codenames:
+    build:
+      context: .
+      dockerfile: services/codenames/Dockerfile
+    environment:
+      PORT: 3005
+      REDIS_URL: redis://redis:6379
+      JWT_ACCESS_SECRET: ${AUTH_JWT_ACCESS_SECRET:-change-me-to-a-32-character-or-longer-secret}
+      LOG_LEVEL: info
+    ports:
+      - "3005:3005"
+    depends_on:
+      auth:
+        condition: service_started
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  gin-rummy:
+    build:
+      context: .
+      dockerfile: services/gin-rummy/Dockerfile
+    environment:
+      PORT: 3006
+      REDIS_URL: redis://redis:6379
+      JWT_ACCESS_SECRET: ${AUTH_JWT_ACCESS_SECRET:-change-me-to-a-32-character-or-longer-secret}
+      LOG_LEVEL: info
+    ports:
+      - "3006:3006"
+    depends_on:
+      auth:
+        condition: service_started
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  leaderboard:
+    build:
+      context: .
+      dockerfile: services/leaderboard/Dockerfile
+    environment:
+      PORT: 3007
+      REDIS_URL: redis://redis:6379
+      JWT_ACCESS_SECRET: ${AUTH_JWT_ACCESS_SECRET:-change-me-to-a-32-character-or-longer-secret}
+      LOG_LEVEL: info
+    ports:
+      - "3007:3007"
+    depends_on:
+      auth:
+        condition: service_started
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  api-gateway:
+    build:
+      context: .
+      dockerfile: services/api-gateway/Dockerfile
+    environment:
+      PORT: 8080
+      JWT_ACCESS_SECRET: ${AUTH_JWT_ACCESS_SECRET:-change-me-to-a-32-character-or-longer-secret}
+      AUTH_URL: http://auth:3001
+      CHAT_URL: http://chat:3002
+      GAME_ENGINE_URL: http://game-engine:3003
+      PICTIONARY_URL: http://pictionary:3004
+      CODENAMES_URL: http://codenames:3005
+      GIN_RUMMY_URL: http://gin-rummy:3006
+      LEADERBOARD_URL: http://leaderboard:3007
+      REALTIME_URL: http://realtime:3008
+      LOG_LEVEL: info
+    ports:
+      - "8080:8080"
+    depends_on:
+      auth:
+        condition: service_started
+      chat:
+        condition: service_started
+      game-engine:
+        condition: service_started
+      pictionary:
+        condition: service_started
+      codenames:
+        condition: service_started
+      gin-rummy:
+        condition: service_started
+      leaderboard:
+        condition: service_started
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------
+  # Frontend (built static assets served by nginx)
+  # ---------------------------------------------------------------
+  web:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+    environment:
+      VITE_API_URL: http://localhost:8080
+    ports:
+      - "5173:5173"
+    depends_on:
+      api-gateway:
+        condition: service_started
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
+  redis_data:
