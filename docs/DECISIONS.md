@@ -207,10 +207,12 @@ Unresolved ambiguities and intentional deviations from the specs, recorded per A
   would ride the existing realtime transport/rooms pattern, not a new one.
 - **Casino games**: roulette is built (see "Game engine abstraction + casino games"
   above). Blackjack is built as a third, stateful shape rather than an instant engine
-  (see "Blackjack — multi-step hand state" below). Poker's hand ranking is now built
-  as a pure exhaustive module (`services/game/src/poker.ts`); the table, the room and
-  the settlement are still to come, and are scoped in "Poker — multiplayer table
-  state" below. Dynamic game world, game stats and the progression system remain
+  (see "Blackjack — multi-step hand state" below). Poker's hand ranking is a
+  pure exhaustive module (`services/game/src/poker.ts`) and the multiplayer
+  table is built around it — state machine, routes, settlement and realtime
+  room (see "Poker — multiplayer table state" and "Poker — table routes and
+  settlement" below); the client table screen is the piece still to come.
+  Dynamic game world, game stats and the progression system remain
   unbuilt. The human-gated decisions (real-money licensing, store policy, genre
   scope) still gate anything real-money.
 
@@ -311,6 +313,66 @@ Unresolved ambiguities and intentional deviations from the specs, recorded per A
   the casino.
 - **Build order:** ranking module (done) → pure table state machine with tests →
   realtime room + routes → client table screen.
+
+## Poker — table routes and settlement (2026-11-08)
+
+The state machine shipped earlier; this records how it is wired to HTTP, money
+and the event bus.
+
+- **One singleton table row, committed by compare-and-swap.** `poker_tables` is
+  a single id (`POKER_TABLE_ID`) holding `state jsonb`, `version`, the seed
+  triple, the hand's `installment` and a `settled_at` marker. Every mutation
+  reads the row, runs the pure state machine, and claims with
+  `expectedVersion = version`; the loser of a race re-reads and recomputes
+  against the state that won (3 attempts, then 409 `DUPLICATE`). This is the
+  simplest thing that is correct for 2–6 players on one table — no event
+  sourcing, no per-seat rows.
+- **A post's stake moves before the state commits.** The bet is debited and
+  inserted *before* the CAS claim, because a committed post with no money
+  behind it would inflate the pot past the money held. The inverse failure —
+  money escrowed against a post that never commits — is closed on every path:
+  a claim loss refunds the stake (`setBetCancelled` + `bet_refund` credit) and
+  then **refuses** the action by re-running the state machine, because the
+  refunded wallet key would replay as success if the post were accepted later.
+- **The bet key is deterministic**: `poker-bet:{table}:{handNo}:{user}:{round}`
+  (wallet key `bet:{uuid(postKey)}`). A duplicate post therefore collides with
+  itself at the wallet's idempotency and can never take a second stake for one
+  decision; a duplicate whose action is already in the state replays as
+  success instead of conflicting.
+- **Known gap — a late duplicate after the round advanced.** A post retry
+  arriving *after* the round moved on is indistinguishable from a fresh post:
+  the deterministic key includes the round the request names, so the state
+  machine would accept it as that seat's post for the new round. Detecting it
+  would require a client-supplied action id on every act. Accepted for v1 —
+  the window is one in-flight request per seat — and recorded here rather than
+  papered over.
+- **Settlement is losers-first, then winner, then marker.** `claimBetLost`
+  per losing bet (no money moves, so this half cannot fail halfway), then one
+  idempotent winner credit (`poker-payout:{uuid(table:handNo:user)}`), then the
+  winner's pot split across their own posts with a chip-space floor-share
+  allocation whose shares sum exactly to the pot, then `settled_at` last. The
+  completion marker is what makes a failed credit *visibly* unfinished: the
+  read route keeps retrying until it lands, and `POST /hands` refuses (503)
+  rather than start a hand that would clear the result settlement reads.
+- **`bet.settled` is published exactly once per bet** — the `claim*` calls are
+  conditional on `status = 'placed'`, so a retry from GET cannot double-count
+  in history, rewards, tournaments or the feed. Statuses are `lost` /
+  `cashed_out` with `roundId` from `ensureLedgerRound(gameId, "poker-ledger")`,
+  which is the same ledger seam blackjack uses.
+- **Realtime fan-out uses two rooms.** `poker.table` → `poker:{tableId}` is a
+  spectator frame and can never carry hole cards (a room frame reaches every
+  member equally); `poker.hand` → `user:{id}` is the per-seat frame that does.
+  The client asks for a table with `poker:join` (no event budget — it is once
+  per screen open and never reaches the game service).
+- **Errors map through one `TABLE_ERROR_HTTP` table**: state-machine codes to
+  the HTTP/status the situation deserves (`HAND_IN_PROGRESS` → 409,
+  `BET_WINDOW_CLOSED` → 422, `DECK_TOO_SHORT` → 500 …), and `join`/`leave`
+  replay their not-seated/not-leaving codes as success rather than conflict.
+- **Money fields travel padded.** `potAmount`, payouts and multipliers go
+  through `pad8` so every money field in a response is an 8-decimal string,
+  matching the `Money` contract; the test fakes store `toMoney` (trailing
+  zeros trimmed) and are asserted numerically where they represent a
+  `NUMERIC(20,8)` column.
 
 ## Sports-betting proposal (2026-11-05)
 

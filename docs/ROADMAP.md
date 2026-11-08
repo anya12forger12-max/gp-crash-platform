@@ -19,9 +19,11 @@ crash (`timed`), reel slot (`instant`) and roulette (`instant`). The slot and
 roulette settle in the placing request; crash keeps its round lifecycle.
 Blackjack is built too, but as a third shape: stateful hand routes (deal → hit/
 stand → settle) with its own persisted hand state, because a hand is not one
-request. Poker's hand ranking is built as a pure exhaustive module
-(`services/game/src/poker.ts`); the multiplayer table around it is the piece
-still being built.
+request. Poker is built as a fourth shape: a shared table row committed by
+compare-and-swap, with five routes (`GET /table`, `join`, `leave`, `hands`,
+`acts`), a fixed-installment fold-or-post ruleset, settlement from a single
+idempotent winner credit, and a `poker:table` / `poker:hand` room pair on the
+realtime transport (hole cards only ever to their owner's room).
 
 **What the seam settled.** The only axis that mattered is `timed` vs `instant`:
 a timed game has a bank window, a ticker and a cash-out; an instant game decides
@@ -32,15 +34,16 @@ commitment (`serverSeed` + `clientSeed:nonce`). Blackjack reuses that commitment
 for a deterministic Fisher-Yates shoe; it sits outside the registry because
 `resolveBet` cannot express multiple player decisions.
 
-**Still open beyond the seam:** poker needs multiplayer rooms and shared table
-state (not an instant outcome and not a single hand). Sports betting additionally
-needs an **odds feed** with its own data licence, plus line/void/postponed-event
-handling; that is a data-rights problem before it is a code problem, and it
-replaces per-round provably-fair settlement with feed-driven multi-leg settlement.
+**Still open beyond the seam:** poker's server side is complete; the player
+table screen (`/poker`) is the remaining poker piece. Sports betting
+additionally needs an **odds feed** with its own data licence, plus line/void/
+postponed-event handling; that is a data-rights problem before it is a code
+problem, and it replaces per-round provably-fair settlement with feed-driven
+multi-leg settlement.
 
-**Suggested order for what remains:** multiplayer poker next (rooms/shared state
-on the existing realtime transport), then sports — and sports only with a feed
-and a licence in hand.
+**Suggested order for what remains:** the poker table screen (rooms/shared
+state already ride the existing realtime transport), then sports — and sports
+only with a feed and a licence in hand.
 
 **Blocked on:** nothing in the code. Blocked in practice by licensing (§1) and by
 store policy, which gets worse with every addition.

@@ -404,6 +404,200 @@ paths:
           description: FORBIDDEN (hand belongs to another user)
         "404":
           description: Hand not found
+  /v1/games/poker/table:
+    get:
+      summary: Read the shared poker table
+      description: |
+        The singleton table for 2-6 seats, created on first read. The response
+        is the viewer's own perspective: their hole cards are included, every
+        other seat's are null, and at a showdown all hands are public. A fold
+        never reveals the mucked cards.
+
+        This route is also the settlement retry: a hand whose winner's credit
+        failed stays `settled: false`, and this read completes it. Safe to
+        poll and to re-read after a reconnect.
+      operationId: getPokerTable
+      security:
+        - GatewayUserHeader: []
+      responses:
+        "200":
+          description: The table as the caller may see it
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiSuccess"
+        "401":
+          description: Missing or invalid x-user-id
+  /v1/games/poker/table/join:
+    post:
+      summary: Take a seat at the table
+      description: |
+        Seats the caller at the first free seat. Refused while a hand is in
+        progress (`HAND_IN_PROGRESS`) and at six seats (`TABLE_FULL`). A
+        duplicate join replays as success rather than conflicting: the state
+        it asked for is already the state that holds.
+      operationId: joinPokerTable
+      security:
+        - GatewayUserHeader: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [userId]
+              properties:
+                userId:
+                  type: string
+                  format: uuid
+                  description: Must equal the injected `x-user-id`
+      responses:
+        "200":
+          description: "Seated (or already seated: `replay: true`)"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiSuccess"
+        "400":
+          description: VALIDATION_ERROR (missing userId)
+        "401":
+          description: Missing or invalid x-user-id
+        "403":
+          description: FORBIDDEN (userId does not match the authenticated caller)
+        "409":
+          description: TABLE_FULL / ALREADY_SEATED / HAND_IN_PROGRESS
+        "422":
+          description: VALIDATION_ERROR (fewer than two seats can play a hand)
+  /v1/games/poker/table/leave:
+    post:
+      summary: Stand up between hands
+      description: |
+        Only permitted between hands: a seat with money in a live pot cannot
+        simply leave (`HAND_IN_PROGRESS`). Not being seated is the state
+        leaving asks for, so it replays as success.
+      operationId: leavePokerTable
+      security:
+        - GatewayUserHeader: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [userId]
+              properties:
+                userId:
+                  type: string
+                  format: uuid
+                  description: Must equal the injected `x-user-id`
+      responses:
+        "200":
+          description: "Standing (or already standing: `replay: true`)"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiSuccess"
+        "400":
+          description: VALIDATION_ERROR (missing userId)
+        "401":
+          description: Missing or invalid x-user-id
+        "403":
+          description: FORBIDDEN (userId does not match the authenticated caller)
+        "404":
+          description: SEAT_NOT_FOUND (replayed as success in practice)
+        "409":
+          description: HAND_IN_PROGRESS
+  /v1/games/poker/table/hands:
+    post:
+      summary: Deal a hand
+      description: |
+        Any seated player may deal. The hand's fixed installment is captured
+        from `min_bet` config here, so a config change mid-hand cannot reprice
+        it, and the shoe is derived from the table's committed seed triple with
+        the hand number as nonce — every hand on the table deals a different
+        deck from the same commitment.
+
+        The previous hand must be settled first; if its payout is still owed
+        this returns 503 rather than clear the result settlement reads.
+      operationId: dealPokerHand
+      security:
+        - GatewayUserHeader: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        "200":
+          description: Hand dealt; the viewer sees only their own hole cards
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiSuccess"
+        "401":
+          description: Missing or invalid x-user-id
+        "404":
+          description: Caller has not joined the table
+        "409":
+          description: NEED_MORE_SEATS is reported as 422; HAND_IN_PROGRESS / DUPLICATE
+        "422":
+          description: NEED_MORE_SEATS (fewer than two live seats)
+        "503":
+          description: The previous hand has not finished settling, or the table seed is unavailable
+  /v1/games/poker/table/acts:
+    post:
+      summary: Fold or post, for the seat whose turn it is
+      description: |
+        One decision per round, in seat order. `post` debits the installment
+        under a deterministic key (table, hand, seat, round) before the state
+        commits, so a duplicate post collides with itself at the wallet and
+        can never take a second stake for one decision; a duplicate whose
+        action is already in the state replays as success.
+
+        The last live seat takes the pot; the river ends in a showdown where
+        the best five of seven takes it. Settlement runs here when the hand
+        ends, and a credit that fails leaves `settled: false` for the read
+        route to finish.
+      operationId: actPokerTable
+      security:
+        - GatewayUserHeader: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [userId, action]
+              properties:
+                userId:
+                  type: string
+                  format: uuid
+                  description: Must equal the injected `x-user-id`
+                action:
+                  type: string
+                  enum: [fold, post]
+      responses:
+        "200":
+          description: Updated table; a post includes the new `balance`
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiSuccess"
+        "400":
+          description: VALIDATION_ERROR (missing or unknown action)
+        "401":
+          description: Missing or invalid x-user-id
+        "403":
+          description: FORBIDDEN (userId does not match the authenticated caller)
+        "404":
+          description: SEAT_NOT_FOUND (caller is not seated)
+        "409":
+          description: NOT_YOUR_TURN / ALREADY_FOLDED / ALREADY_POSTED / HAND_NOT_PLAYING / DUPLICATE
+        "422":
+          description: BET_WINDOW_CLOSED / INSUFFICIENT_FUNDS
+        "500":
+          description: DECK_TOO_SHORT (shoe exhausted mid-hand)
   /internal/bets/place:
     post:
       summary: Place a bet on the current waiting round (only internal services)
