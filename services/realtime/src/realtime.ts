@@ -256,6 +256,8 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
 
     // ---- liveness: spec says ping every 25s and disconnect stale sockets ----
     const lastSeen = { at: now() };
+    /** The one poker room this socket follows; see the poker:join handler. */
+    let followedTable: string | null = null;
     const onAny = () => {
       lastSeen.at = now();
     };
@@ -341,11 +343,19 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
      *
      * Table state fans out to `poker:{tableId}`; a socket only receives it
      * after asking for that table, so a player on the crash screen is not
-     * sent frames for a game they are not watching. No budget line: this is
-     * once per screen open and never reaches the game service.
+     * sent frames for a game they are not watching.
+     *
+     * Charged to the connection budget like every other client intent: a join
+     * is cheap, but it is also the one intent that *accumulates* state -- each
+     * distinct tableId leaves this socket in another room -- so an uncharged
+     * handler would be the hole the budget exists to close. The previous
+     * table's room is left first, which also matches the product: the table is
+     * a singleton and a screen follows one of it, so a socket needs at most
+     * one room however many ids it is sent.
      */
     socket.on(CLIENT_EVENTS.pokerJoin, (raw: unknown, ack?: Ack) => {
       lastSeen.at = now();
+      if (!withinBudget(ack)) return;
       const p = (raw ?? {}) as { tableId?: unknown };
       if (typeof p.tableId !== "string" || p.tableId.length === 0 || p.tableId.length > 64) {
         if (typeof ack === "function") {
@@ -353,6 +363,10 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
         }
         return;
       }
+      if (followedTable && followedTable !== p.tableId) {
+        void socket.leave(`poker:${followedTable}`);
+      }
+      followedTable = p.tableId;
       void socket.join(`poker:${p.tableId}`);
       if (typeof ack === "function") ack({ ok: true });
     });

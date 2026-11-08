@@ -437,3 +437,126 @@ describe("socket behaviour", () => {
     s.disconnect(); await cleanup();
   });
 });
+
+/**
+ * The poker table's rooms.
+ *
+ * Two frames leave the service for every table change: `poker.table`, the
+ * spectator shape, to `poker:{tableId}`, and `poker.hand`, the per-seat shape
+ * that carries hole cards, to `user:{id}`. The privacy of the second depends
+ * entirely on the first never being sent to the wrong room and the second
+ * never being addressed to anyone but its owner, so these tests pin the
+ * routing rather than the payload -- the payload is the service's own.
+ */
+describe("poker table rooms", () => {
+  let http: { server: HttpServer };
+  let handle: ReturnType<typeof buildRealtime>;
+  let bus: FakeEventBus;
+  let port: number;
+
+  beforeEach(async () => {
+    const made = makeHandle();
+    http = made.http; handle = made.handle; bus = made.bus;
+    port = await listen(http);
+  });
+
+  const cleanup = async () => { await handle.shutdown(); await new Promise((r) => http.server.close(r)); };
+
+  const joinTable = (socket: ClientSocket, tableId: string): Promise<{ ok: boolean; reason?: string; code?: string }> =>
+    new Promise((resolve) => socket.emit(CLIENT_EVENTS.pokerJoin, { tableId }, resolve));
+
+  const spectatorView = { status: "playing", round: 0, seats: [{ userId: "user-a", holeCards: null }] };
+
+  it("delivers table frames only to sockets that asked for that table", async () => {
+    const a = (await connect(port, makeToken(env.JWT_ACCESS_SECRET, "user-a"))).socket;
+    const b = (await connect(port, makeToken(env.JWT_ACCESS_SECRET, "user-b"))).socket;
+    const c = (await connect(port, makeToken(env.JWT_ACCESS_SECRET, "user-c"))).socket;
+    // c never joins: a player on the crash screen must not be sent table frames
+    let leaked = false;
+    c.on(SERVER_EVENTS.pokerTable, () => { leaked = true; });
+
+    expect((await joinTable(a, "table-1")).ok).toBe(true);
+    expect((await joinTable(b, "table-1")).ok).toBe(true);
+
+    const mine = once<{ status: string }>(a, SERVER_EVENTS.pokerTable);
+    const theirs = once<{ status: string }>(b, SERVER_EVENTS.pokerTable);
+    await bus.streamHandler!({ id: "p1", type: "poker.table", publishedAt: "", payload: { tableId: "table-1", view: spectatorView } } as never);
+    expect((await mine).status).toBe("playing");
+    expect((await theirs).status).toBe("playing");
+
+    await new Promise((r) => setTimeout(r, 120));
+    expect(leaked).toBe(false);
+    a.disconnect(); b.disconnect(); c.disconnect(); await cleanup();
+  });
+
+  it("addresses hand frames to the owning user only, never to the room", async () => {
+    const a = (await connect(port, makeToken(env.JWT_ACCESS_SECRET, "user-a"))).socket;
+    const b = (await connect(port, makeToken(env.JWT_ACCESS_SECRET, "user-b"))).socket;
+    expect((await joinTable(a, "table-1")).ok).toBe(true);
+    expect((await joinTable(b, "table-1")).ok).toBe(true);
+
+    // b is in the same table room, so a room-addressed hand frame would reach
+    // it with a's hole cards; only the user room may carry this event
+    let leaked = false;
+    b.on(SERVER_EVENTS.pokerHand, () => { leaked = true; });
+
+    const mine = once<{ tableId: string; view: { seats: Array<{ userId: string }> } }>(a, SERVER_EVENTS.pokerHand);
+    await bus.streamHandler!({ id: "p2", type: "poker.hand", publishedAt: "", payload: { tableId: "table-1", userId: "user-a", view: spectatorView } } as never);
+    const out = await mine;
+    expect(out.tableId).toBe("table-1");
+
+    await new Promise((r) => setTimeout(r, 120));
+    expect(leaked).toBe(false);
+    a.disconnect(); b.disconnect(); await cleanup();
+  });
+
+  it("follows only the most recently joined table", async () => {
+    const a = (await connect(port, makeToken(env.JWT_ACCESS_SECRET, "user-a"))).socket;
+    expect((await joinTable(a, "table-1")).ok).toBe(true);
+    expect((await joinTable(a, "table-2")).ok).toBe(true);
+
+    let oldTable = false;
+    a.on(SERVER_EVENTS.pokerTable, () => { oldTable = true; });
+    // the screen moved on: frames for the table it left must stop arriving,
+    // otherwise a socket accumulates a room per id it is ever sent
+    await bus.streamHandler!({ id: "p3", type: "poker.table", publishedAt: "", payload: { tableId: "table-1", view: spectatorView } } as never);
+    await new Promise((r) => setTimeout(r, 120));
+    expect(oldTable).toBe(false);
+
+    const mine = once<{ status: string }>(a, SERVER_EVENTS.pokerTable);
+    await bus.streamHandler!({ id: "p4", type: "poker.table", publishedAt: "", payload: { tableId: "table-2", view: spectatorView } } as never);
+    expect((await mine).status).toBe("playing");
+    a.disconnect(); await cleanup();
+  });
+
+  it("refuses a table id that is not a sane room name", async () => {
+    const a = (await connect(port, makeToken(env.JWT_ACCESS_SECRET, "user-a"))).socket;
+    const reply = await joinTable(a, "");
+    expect(reply.ok).toBe(false);
+    expect(reply.code).toBe("VALIDATION_ERROR");
+    const tooLong = await joinTable(a, "x".repeat(65));
+    expect(tooLong.ok).toBe(false);
+    expect(tooLong.code).toBe("VALIDATION_ERROR");
+    a.disconnect(); await cleanup();
+  });
+
+  it("charges joins to the connection budget like every other intent", async () => {
+    // a join is cheap but it is the one intent that accumulates state: an
+    // uncharged handler would be the hole the budget exists to close
+    const a = (await connect(port, makeToken(env.JWT_ACCESS_SECRET, "user-a"))).socket;
+    const ceiling = env.SOCKET_MAX_EVENTS_PER_WINDOW;
+    for (let i = 0; i < ceiling; i++) {
+      const r = await joinTable(a, `table-${i}`);
+      expect(r.ok, `join ${i} of ${ceiling} should be allowed`).toBe(true);
+    }
+    const refused = await joinTable(a, "table-over");
+    expect(refused.ok).toBe(false);
+    expect(refused.code).toBe("RATE_LIMITED");
+    a.disconnect(); await cleanup();
+  });
+
+  it("subscribes to both poker event types", () => {
+    expect(bus.subscribed).toContain("poker.table");
+    expect(bus.subscribed).toContain("poker.hand");
+  });
+});
