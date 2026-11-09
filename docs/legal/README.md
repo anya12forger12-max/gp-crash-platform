@@ -14,6 +14,7 @@ qualified legal counsel before use.
 - `cookie-policy.md` — draft Cookie Policy template
 - `legal-counsel-handoff.md` — AVIATOR-LEGAL-001 legal counsel review & handoff document
 - `community-guidelines.md` — draft Community Guidelines template
+- `advertising-disclosure-policy.md` — draft Advertising Disclosure Policy template
 
 The Terms of Service, Privacy Policy and Legal Disclaimer are also served in-app at
 `/legal/terms`, `/legal/privacy` and `/legal/disclaimer` respectively (see
