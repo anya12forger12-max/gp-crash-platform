@@ -508,3 +508,31 @@ Three go/no-go decisions resolved:
 - **Maximum bet limits**: ✅ built — `/v1/player/limits` enforces deposit/loss/session limits; player can only lower, never raise.
 - **Self-exclusion program**: ✅ built — `/v1/player/exclusions` with one-way exclusion, no lifting route by design.
 
+
+### Realtime stream fan-out latency — bounded `blockMs` (2026-11-09, found by the socket integration suite)
+
+- **The finding**: the event-bus pump consumes a service's subscribed streams
+  **in sequence on one connection**, blocking `blockMs` (default 5000ms) on each
+  empty one — so worst-case delivery for a stream is one full cycle across the
+  service's whole list. The realtime service subscribes to **8 types**, making it
+  the outlier (game and wallet subscribe to 1-2): a probe against a real Redis
+  measured `poker.table` taking **25.2s** end-to-end, with all three published
+  frames arriving together ~25s late. For turn-based poker that is a frame
+  deciding a turn arriving after the turn; `wallet.updated` and `bet.settled`
+  fan-out lag the same way.
+- **Why no test caught it until now**: the unit harness injects envelopes into
+  the handler directly (`FakeEventBus.streamHandler`), which is past both the
+  subscription list and the pump — the fake was standing in for the thing that
+  was missing. `tests/integration/poker-socket.test.ts` (real EventBus → real
+  Redis → real Socket.io) went red at its 5s waits and pinned it.
+- **Simplest option chosen**: realtime's `subscribe` call passes
+  **`blockMs: 250`**. One full cycle of all eight streams is then ~2s worst case
+  (measured 1.4s worst, 4ms typical after the change) for ~32 idle
+  XREADGROUP/s against Redis. Single- and double-stream services keep the
+  default, where a cycle costs one or two blocks; chat and `round.tick` ride
+  Pub/Sub channels and were never on this path.
+- **Rejected**: per-type consumer connections inside the shared bus (invasive
+  surgery on a package every service imports, for one latency-sensitive
+  consumer); splitting realtime into two `subscribe` calls (both pumps would
+  share one ioredis connection, and blocking commands execute FIFO on it, so
+  the second pump's reads would queue behind the first pump's block anyway).
