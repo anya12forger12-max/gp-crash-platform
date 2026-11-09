@@ -11,6 +11,7 @@ qualified legal counsel before use.
 - `legal-disclaimer.md` — no-warranty / liability / free-play / geo-age template
 - `terms-of-service.md` — draft Terms of Service template
 - `privacy-policy.md` — draft Privacy Policy template
+- `legal-counsel-handoff.md` — AVIATOR-LEGAL-001 legal counsel review & handoff document
 
 The Terms of Service, Privacy Policy and Legal Disclaimer are also served in-app at
 `/legal/terms`, `/legal/privacy` and `/legal/disclaimer` respectively (see
