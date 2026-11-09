@@ -33,6 +33,7 @@ const SlotScreen = lazy(() => import("../features/slot/slot-screen.js").then(m =
 const TermsOfServiceScreen = lazy(() => import("../features/legal/terms-of-service-screen.js").then(m => ({ default: m.TermsOfServiceScreen })));
 const PrivacyPolicyScreen = lazy(() => import("../features/legal/privacy-policy-screen.js").then(m => ({ default: m.PrivacyPolicyScreen })));
 const LegalDisclaimerScreen = lazy(() => import("../features/legal/legal-disclaimer-screen.js").then(m => ({ default: m.LegalDisclaimerScreen })));
+const IntellectualPropertyPolicyScreen = lazy(() => import("../features/legal/intellectual-property-screen.js").then(m => ({ default: m.IntellectualPropertyPolicyScreen })));
 
 const NotReady = () => (
   <div className="grid min-h-[60vh] place-items-center text-[var(--text-muted)]">
@@ -62,6 +63,7 @@ export function AppRouter() {
         <Route path="/legal/terms" element={<TermsOfServiceScreen />} />
         <Route path="/legal/privacy" element={<PrivacyPolicyScreen />} />
         <Route path="/legal/disclaimer" element={<LegalDisclaimerScreen />} />
+        <Route path="/legal/intellectual-property" element={<IntellectualPropertyPolicyScreen />} />
 
         <Route
           path="*"
