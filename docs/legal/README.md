@@ -18,4 +18,5 @@ The Terms of Service, Privacy Policy and Legal Disclaimer are also served in-app
 `/legal/terms`, `/legal/privacy` and `/legal/disclaimer` respectively (see
 `apps/web/src/features/legal/` and the public routes in `apps/web/src/app/router.tsx`).
 - `payment-gateway-compliance.md` — payment gateway licensing and compliance (Item 9 — Financial Regulation)
+- `refund-cancellation-policy.md` — no-refund, no-cancellation policy template
 - `legal-disclaimer.md` — legal disclaimer template
