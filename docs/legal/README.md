@@ -15,10 +15,12 @@ qualified legal counsel before use.
 - `legal-counsel-handoff.md` — AVIATOR-LEGAL-001 legal counsel review & handoff document
 - `community-guidelines.md` — draft Community Guidelines template
 - `advertising-disclosure-policy.md` — draft Advertising Disclosure Policy template
+- `data-retention-policy.md` — draft Data Retention Policy template
 
 The Terms of Service, Privacy Policy and Legal Disclaimer are also served in-app at
 `/legal/terms`, `/legal/privacy` and `/legal/disclaimer` respectively (see
 `apps/web/src/features/legal/` and the public routes in `apps/web/src/app/router.tsx`).
 - `payment-gateway-compliance.md` — payment gateway licensing and compliance (Item 9 — Financial Regulation)
 - `refund-cancellation-policy.md` — no-refund, no-cancellation policy template
+- `intellectual-property-policy.md` — intellectual property rights and copyright complaint policy template
 - `legal-disclaimer.md` — legal disclaimer template
