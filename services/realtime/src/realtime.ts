@@ -571,7 +571,24 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
         }
       },
       ["round.waiting", "round.started", "round.crashed", "bet.placed", "bet.settled", "wallet.updated", "poker.table", "poker.hand"],
-      { group: "realtime", consumer: `realtime-${now()}` },
+      {
+        group: "realtime",
+        consumer: `realtime-${now()}`,
+        /**
+         * The bus pump reads these streams in sequence on one connection,
+         * blocking `blockMs` on each empty one, so fan-out latency is bounded
+         * by (position in list) x blockMs -- worst case the whole cycle.
+         * At the bus default of 5000ms that is ~35s for the last stream:
+         * measured at 25.2s end-to-end against a real Redis by
+         * tests/integration/poker-socket.test.ts, which is a poker frame
+         * arriving after the turn it decides. 250ms bounds one full cycle of
+         * all eight streams at ~2s, for 32 idle XREADGROUPs/s against Redis.
+         * Chat and round.tick ride Pub/Sub channels and never see this path;
+         * services with one or two streams keep the default, where a full
+         * cycle costs one or two blocks.
+         */
+        blockMs: 250,
+      },
     )
     .then((stop) => stops.push(stop))
     .catch((err) => log.error({ err }, "stream subscribe failed"));
