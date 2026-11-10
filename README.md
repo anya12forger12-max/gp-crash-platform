@@ -3,8 +3,9 @@
 Real-money crash game platform: 11 Fastify microservices, a React web client, a
 Capacitor Android shell, and a red-team detection harness.
 
-**Status: engineering-complete, not deployable.** The code is covered by a full
-CI gate and every service migrates and starts. It is **not** licensed to operate,
+**Status: partial implementation — not deployable.** Several declared services
+have no source code (currently: `chat`, `codenames`, `game-engine`, `gin-rummy`,
+`leaderboard`, `pictionary` — only `node_modules/` present). It is **not** licensed to operate,
 and it has not been through the regulatory work that real-money gaming requires.
 See [Licensing and compliance](#licensing-and-compliance) — that section is not
 boilerplate, and it is the reason this README does not claim the platform is
