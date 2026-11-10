@@ -32,12 +32,17 @@ export function LoginScreen() {
     setBusy(true);
     setError(null);
     try {
-      const res = await endpoints.login({ login, password, deviceId: deviceId() });
+      const res = await endpoints.login({
+        login,
+        password,
+        deviceId: deviceId(),
+        appVersion: import.meta.env.VITE_APP_VERSION,
+      });
       dispatch(
         sessionEstablished({
           user: { ...res.user, role: res.user.role },
-          accessToken: res.accessToken,
-          refreshToken: res.refreshToken,
+          accessToken: res.tokens.accessToken,
+          refreshToken: res.tokens.refreshToken,
         }),
       );
       navigate("/");
@@ -163,12 +168,19 @@ export function RegisterScreen() {
         email: email || undefined,
         password,
         deviceId: deviceId(),
+        appVersion: import.meta.env.VITE_APP_VERSION,
         // prefer whatever was captured natively over the typed field
         referralCode: pendingReferral() ?? (referral || undefined),
       });
       // the code is spent once the account exists; the mapping is permanent
       consumeReferral();
-      dispatch(sessionEstablished({ user: res.user, accessToken: res.accessToken, refreshToken: res.refreshToken }));
+      dispatch(
+        sessionEstablished({
+          user: res.user,
+          accessToken: res.tokens.accessToken,
+          refreshToken: res.tokens.refreshToken,
+        }),
+      );
       navigate("/");
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not create the account");

@@ -334,18 +334,36 @@ export interface SupportTicketDetail {
   messages: SupportMessage[];
 }
 
+/**
+ * What auth actually answers for register/login: the user and the token pair
+ * nested under `tokens` (`services/auth/src/app.ts`). It used to be typed flat
+ * -- `{ user, accessToken, refreshToken }` -- so the screens read
+ * `res.accessToken`, got `undefined`, and dispatched a session with no token:
+ * every later request went out unauthenticated. Typed from the service, not
+ * from the guess.
+ */
+interface AuthSessionPayload {
+  user: { id: string; username: string; email?: string | null; role: string };
+  tokens: { accessToken: string; refreshToken: string };
+}
+
 export const endpoints = {
-  login: (body: { login: string; password: string; deviceId: string }) =>
-    api<{ user: { id: string; username: string; role: string }; accessToken: string; refreshToken: string }>(
-      "/v1/auth/login",
-      { method: "POST", body, anonymous: true },
-    ),
-  register: (body: { username: string; email?: string; password: string; deviceId: string; referralCode?: string }) =>
-    api<{ user: { id: string; username: string; role: string }; accessToken: string; refreshToken: string }>(
-      "/v1/auth/register",
-      { method: "POST", body, anonymous: true },
-    ),
-  me: () => api<{ id: string; username: string; email?: string; role: string }>("/v1/auth/me"),
+  // `appVersion` is required by `loginBodySchema`/`registerBodySchema` and by
+  // the spec (02_API.md:37-38). Omitting it made both routes answer 400
+  // VALIDATION_ERROR, so the web sign-in/sign-up forms could never succeed --
+  // found driving the real screen in a browser.
+  login: (body: { login: string; password: string; deviceId: string; appVersion: string }) =>
+    api<AuthSessionPayload>("/v1/auth/login", { method: "POST", body, anonymous: true }),
+  register: (body: {
+    username: string;
+    email?: string;
+    password: string;
+    deviceId: string;
+    appVersion: string;
+    referralCode?: string;
+  }) => api<AuthSessionPayload>("/v1/auth/register", { method: "POST", body, anonymous: true }),
+  // the service answers `{ user }` (app.ts:287), not a bare user object
+  me: () => api<{ user: { id: string; username: string; email?: string | null; role: string } }>("/v1/auth/me"),
   profile: () => api<{ username: string; name?: string; email?: string; phone?: string; address?: string; createdAt?: string }>("/v1/user/profile"),
   balance: () => api<WalletBalance>("/v1/wallet/balance"),
   transactions: (cursor?: string, limit = 20) => {
