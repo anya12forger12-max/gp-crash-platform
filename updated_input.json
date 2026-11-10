@@ -1,0 +1,250 @@
+{
+  "audit_commit": "ebb05dbbfb8e8e5b88c8ed838a3d859974c83d50",
+  "missing_services": [],
+  "dependencies_and_imports": [
+    {
+      "name": "@capacitor/android",
+      "url": "https://www.npmjs.com/package/@capacitor/android"
+    },
+    {
+      "name": "@capacitor/app",
+      "url": "https://www.npmjs.com/package/@capacitor/app"
+    },
+    {
+      "name": "@capacitor/cli",
+      "url": "https://www.npmjs.com/package/@capacitor/cli"
+    },
+    {
+      "name": "@capacitor/clipboard",
+      "url": "https://www.npmjs.com/package/@capacitor/clipboard"
+    },
+    {
+      "name": "@capacitor/core",
+      "url": "https://www.npmjs.com/package/@capacitor/core"
+    },
+    {
+      "name": "@capacitor/device",
+      "url": "https://www.npmjs.com/package/@capacitor/device"
+    },
+    {
+      "name": "@capacitor/network",
+      "url": "https://www.npmjs.com/package/@capacitor/network"
+    },
+    {
+      "name": "@eslint/js",
+      "url": "https://www.npmjs.com/package/@eslint/js"
+    },
+    {
+      "name": "@fastify/cors",
+      "url": "https://www.npmjs.com/package/@fastify/cors"
+    },
+    {
+      "name": "@fastify/helmet",
+      "url": "https://www.npmjs.com/package/@fastify/helmet"
+    },
+    {
+      "name": "@fastify/jwt",
+      "url": "https://www.npmjs.com/package/@fastify/jwt"
+    },
+    {
+      "name": "@gp/config",
+      "url": "https://www.npmjs.com/package/@gp/config"
+    },
+    {
+      "name": "@gp/event-bus",
+      "url": "https://www.npmjs.com/package/@gp/event-bus"
+    },
+    {
+      "name": "@gp/shared-types",
+      "url": "https://www.npmjs.com/package/@gp/shared-types"
+    },
+    {
+      "name": "@gp/ui",
+      "url": "https://www.npmjs.com/package/@gp/ui"
+    },
+    {
+      "name": "@reduxjs/toolkit",
+      "url": "https://www.npmjs.com/package/@reduxjs/toolkit"
+    },
+    {
+      "name": "@socket.io/redis-adapter",
+      "url": "https://www.npmjs.com/package/@socket.io/redis-adapter"
+    },
+    {
+      "name": "@testing-library/react",
+      "url": "https://www.npmjs.com/package/@testing-library/react"
+    },
+    {
+      "name": "@types/bcryptjs",
+      "url": "https://www.npmjs.com/package/@types/bcryptjs"
+    },
+    {
+      "name": "@types/js-yaml",
+      "url": "https://www.npmjs.com/package/@types/js-yaml"
+    },
+    {
+      "name": "@types/jsonwebtoken",
+      "url": "https://www.npmjs.com/package/@types/jsonwebtoken"
+    },
+    {
+      "name": "@types/node",
+      "url": "https://www.npmjs.com/package/@types/node"
+    },
+    {
+      "name": "@types/pg",
+      "url": "https://www.npmjs.com/package/@types/pg"
+    },
+    {
+      "name": "@types/react",
+      "url": "https://www.npmjs.com/package/@types/react"
+    },
+    {
+      "name": "@types/react-dom",
+      "url": "https://www.npmjs.com/package/@types/react-dom"
+    },
+    {
+      "name": "@types/ws",
+      "url": "https://www.npmjs.com/package/@types/ws"
+    },
+    {
+      "name": "@typescript-eslint/eslint-plugin",
+      "url": "https://www.npmjs.com/package/@typescript-eslint/eslint-plugin"
+    },
+    {
+      "name": "@typescript-eslint/parser",
+      "url": "https://www.npmjs.com/package/@typescript-eslint/parser"
+    },
+    {
+      "name": "@vitejs/plugin-react",
+      "url": "https://www.npmjs.com/package/@vitejs/plugin-react"
+    },
+    {
+      "name": "autoprefixer",
+      "url": "https://www.npmjs.com/package/autoprefixer"
+    },
+    {
+      "name": "bcryptjs",
+      "url": "https://www.npmjs.com/package/bcryptjs"
+    },
+    {
+      "name": "decimal.js",
+      "url": "https://www.npmjs.com/package/decimal.js"
+    },
+    {
+      "name": "eslint",
+      "url": "https://www.npmjs.com/package/eslint"
+    },
+    {
+      "name": "eslint-plugin-react-hooks",
+      "url": "https://www.npmjs.com/package/eslint-plugin-react-hooks"
+    },
+    {
+      "name": "fastify",
+      "url": "https://www.npmjs.com/package/fastify"
+    },
+    {
+      "name": "ioredis",
+      "url": "https://www.npmjs.com/package/ioredis"
+    },
+    {
+      "name": "ioredis-mock",
+      "url": "https://www.npmjs.com/package/ioredis-mock"
+    },
+    {
+      "name": "js-yaml",
+      "url": "https://www.npmjs.com/package/js-yaml"
+    },
+    {
+      "name": "jsdom",
+      "url": "https://www.npmjs.com/package/jsdom"
+    },
+    {
+      "name": "jsonwebtoken",
+      "url": "https://www.npmjs.com/package/jsonwebtoken"
+    },
+    {
+      "name": "lucide-react",
+      "url": "https://www.npmjs.com/package/lucide-react"
+    },
+    {
+      "name": "node-pg-migrate",
+      "url": "https://www.npmjs.com/package/node-pg-migrate"
+    },
+    {
+      "name": "pg",
+      "url": "https://www.npmjs.com/package/pg"
+    },
+    {
+      "name": "pino",
+      "url": "https://www.npmjs.com/package/pino"
+    },
+    {
+      "name": "pixi.js",
+      "url": "https://www.npmjs.com/package/pixi.js"
+    },
+    {
+      "name": "postcss",
+      "url": "https://www.npmjs.com/package/postcss"
+    },
+    {
+      "name": "prettier",
+      "url": "https://www.npmjs.com/package/prettier"
+    },
+    {
+      "name": "react",
+      "url": "https://www.npmjs.com/package/react"
+    },
+    {
+      "name": "react-dom",
+      "url": "https://www.npmjs.com/package/react-dom"
+    },
+    {
+      "name": "react-redux",
+      "url": "https://www.npmjs.com/package/react-redux"
+    },
+    {
+      "name": "react-router-dom",
+      "url": "https://www.npmjs.com/package/react-router-dom"
+    },
+    {
+      "name": "socket.io",
+      "url": "https://www.npmjs.com/package/socket.io"
+    },
+    {
+      "name": "socket.io-client",
+      "url": "https://www.npmjs.com/package/socket.io-client"
+    },
+    {
+      "name": "tailwindcss",
+      "url": "https://www.npmjs.com/package/tailwindcss"
+    },
+    {
+      "name": "tsx",
+      "url": "https://www.npmjs.com/package/tsx"
+    },
+    {
+      "name": "typescript",
+      "url": "https://www.npmjs.com/package/typescript"
+    },
+    {
+      "name": "typescript-eslint",
+      "url": "https://www.npmjs.com/package/typescript-eslint"
+    },
+    {
+      "name": "vite",
+      "url": "https://www.npmjs.com/package/vite"
+    },
+    {
+      "name": "vitest",
+      "url": "https://www.npmjs.com/package/vitest"
+    },
+    {
+      "name": "ws",
+      "url": "https://www.npmjs.com/package/ws"
+    },
+    {
+      "name": "zod",
+      "url": "https://www.npmjs.com/package/zod"
+    }
+  ]
+}
