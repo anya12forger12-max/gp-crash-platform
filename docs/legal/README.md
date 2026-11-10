@@ -16,6 +16,7 @@ qualified legal counsel before use.
 - `community-guidelines.md` — draft Community Guidelines template
 - `advertising-disclosure-policy.md` — draft Advertising Disclosure Policy template
 - `data-retention-policy.md` — draft Data Retention Policy template
+- `third-party-services-sdks-register.md` — draft Third-Party Services & SDK Disclosure Register template
 
 The Terms of Service, Privacy Policy and Legal Disclaimer are also served in-app at
 `/legal/terms`, `/legal/privacy` and `/legal/disclaimer` respectively (see
