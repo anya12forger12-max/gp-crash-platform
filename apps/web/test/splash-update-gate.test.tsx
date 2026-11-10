@@ -140,3 +140,42 @@ describe("a mandatory update, on the splash screen", () => {
     expect(screen.queryByText(/update required/i)).toBeNull();
   });
 });
+
+describe("the stored token, on the splash screen", () => {
+  const stored = {
+    user: { id: "u1", username: "tester", role: "player" },
+    accessToken: "stored-token",
+  };
+
+  it("checks the stored token and establishes the session from it", async () => {
+    // 06_FRONTEND.md:125 -- "then checks stored token → Home or Login"
+    api.appVersion.mockResolvedValue(answer({ updateAvailable: false, mandatory: false }));
+    const store = freshStore();
+    store.dispatch(sessionEstablished(stored));
+
+    renderSplash(store);
+
+    await waitFor(() => expect(api.me).toHaveBeenCalled());
+    await waitFor(() => expect(store.getState().session.status).toBe("authenticated"));
+    expect(store.getState().session.accessToken).toBe("stored-token");
+    // the { user } envelope is unwrapped, not stored as the user
+    expect(store.getState().session.user?.username).toBe("tester");
+  });
+
+  it("keeps a returning session when the version endpoint is unreachable", async () => {
+    // An unreachable `/v1/app/version` is not an update decision. It used to
+    // clear the session -- logging every signed-in player out on a transient
+    // outage -- while an anonymous visitor walked straight past the same
+    // failure. The version failure is now reported and the stored-token check
+    // still runs.
+    api.appVersion.mockRejectedValue(new Error("gateway unreachable"));
+    const store = freshStore();
+    store.dispatch(sessionEstablished(stored));
+
+    renderSplash(store);
+
+    await waitFor(() => expect(api.me).toHaveBeenCalled());
+    await waitFor(() => expect(store.getState().session.status).toBe("authenticated"));
+    expect(store.getState().session.accessToken).toBe("stored-token");
+  });
+});
