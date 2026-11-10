@@ -118,7 +118,6 @@ export async function buildAuthService(opts: AuthBuildOptions): Promise<FastifyI
       user.role,
       env.REFRESH_TOKEN_TTL_MS,
       env.ACCESS_TOKEN_TTL_MS,
-      nowMs,
     );
     let deviceRowId: string | null = null;
     if (deviceString !== null) {
@@ -244,7 +243,6 @@ export async function buildAuthService(opts: AuthBuildOptions): Promise<FastifyI
       user.role,
       env.REFRESH_TOKEN_TTL_MS,
       env.ACCESS_TOKEN_TTL_MS,
-      nowMs,
       session.id,
     );
     await repo.rotateSession(session.id, hashRefreshToken(pair.refreshToken), new Date(nowMs + env.REFRESH_TOKEN_TTL_MS).toISOString());

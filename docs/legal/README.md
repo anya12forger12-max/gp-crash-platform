@@ -25,4 +25,5 @@ The Terms of Service, Privacy Policy and Legal Disclaimer are also served in-app
 - `intellectual-property-policy.md` — intellectual property rights and copyright complaint policy template
 - `indian-gaming-regulatory-compliance-assessment.md` — Indian gaming regulatory compliance assessment template
 - `user-consent-and-acceptance-policy.md` — user consent and acceptance policy template
+- `age-verification-child-protection-policy.md` — age verification and child protection policy template
 - `legal-disclaimer.md` — legal disclaimer template

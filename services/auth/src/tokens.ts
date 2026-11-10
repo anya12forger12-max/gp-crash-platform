@@ -28,12 +28,18 @@ export function mintAccessToken(
   role: string,
   deviceId: string | null,
   ttlMs: number,
-  now: number,
 ): string {
+  // No `notBefore`. jsonwebtoken treats a numeric notBefore as a DELTA IN
+  // SECONDS from iat, and passing Date.now() (milliseconds) here once produced
+  // nbf = iat + ~1.79e12 -- a not-before roughly 58,000 years out -- so every
+  // RFC-compliant verifier (the gateway's request auth, realtime's handshake)
+  // refused each freshly minted token as "not yet valid" while this suite
+  // stayed green, because it only ever decoded. iat already states when the
+  // token starts being valid.
   return jwt.sign(
     { type: ACCESS_TOKEN_TYPE, role, deviceId },
     secret,
-    { algorithm: "HS256", subject: userId, issuer: "gp-auth", expiresIn: Math.floor(ttlMs / 1000), notBefore: now },
+    { algorithm: "HS256", subject: userId, issuer: "gp-auth", expiresIn: Math.floor(ttlMs / 1000) },
   );
 }
 
@@ -44,7 +50,6 @@ export function mintRefreshTokenPair(
   role: string,
   ttlMs: number,
   accessTtlMs: number,
-  now: number,
   sessionIdOverride?: string,
 ): { refreshToken: string; sessionId: string; accessToken: string; accessTokenExpiresInMs: number } {
   const sessionId = sessionIdOverride ?? newUuid();
@@ -53,7 +58,7 @@ export function mintRefreshTokenPair(
     secret,
     { algorithm: "HS256", subject: userId, issuer: "gp-auth", expiresIn: Math.floor(ttlMs / 1000) },
   );
-  const accessToken = mintAccessToken(secret, userId, role, deviceId, accessTtlMs, now);
+  const accessToken = mintAccessToken(secret, userId, role, deviceId, accessTtlMs);
   return { refreshToken, sessionId, accessToken, accessTokenExpiresInMs: accessTtlMs };
 }
 

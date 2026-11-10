@@ -93,6 +93,21 @@ def value_for(key, rule):
         target = key.removesuffix("_URL").lower().replace("_", "-")
         if target in url:
             return url[target]
+    # The schema's own default is the most faithful value there is: it is what
+    # the service documents for an unset variable, and it is a value the schema
+    # author chose to be meaningful. The fabricated placeholder below is only a
+    # fallback, and for any key whose VALUE is consulted it was actively wrong:
+    # `REALTIME_SOCKET_PATH: z.string().default("/socket.io/")` came out as 32
+    # L's, `new URL("LLLL..", realtimeUrl)` resolved it as a relative path, and
+    # every /ws handshake 404'd; CORS_ORIGIN as 32 L's allowed no browser
+    # origin at all. Checked after the _URL mapping, because a URL default may
+    # name localhost while inside compose the service has its own host name.
+    dm = re.search(r"\.default\(\s*([\"'])(.*?)\1\s*\)", rule)
+    if dm:
+        return dm.group(2)
+    dm = re.search(r"\.default\(\s*(-?\d+(?:\.\d+)?|true|false)\s*\)", rule)
+    if dm:
+        return dm.group(1)
     if ".url(" in rule or ".url()" in rule:
         return f"http://{key.lower().replace('_', '-')}.localhost:9999"
     if ".email(" in rule:

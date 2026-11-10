@@ -34,6 +34,7 @@ const TermsOfServiceScreen = lazy(() => import("../features/legal/terms-of-servi
 const PrivacyPolicyScreen = lazy(() => import("../features/legal/privacy-policy-screen.js").then(m => ({ default: m.PrivacyPolicyScreen })));
 const LegalDisclaimerScreen = lazy(() => import("../features/legal/legal-disclaimer-screen.js").then(m => ({ default: m.LegalDisclaimerScreen })));
 const IntellectualPropertyPolicyScreen = lazy(() => import("../features/legal/intellectual-property-screen.js").then(m => ({ default: m.IntellectualPropertyPolicyScreen })));
+const AgeVerificationPolicyScreen = lazy(() => import("../features/legal/age-verification-policy-screen.js").then(m => ({ default: m.AgeVerificationPolicyScreen })));
 
 const NotReady = () => (
   <div className="grid min-h-[60vh] place-items-center text-[var(--text-muted)]">
@@ -60,10 +61,11 @@ export function AppRouter() {
         <Route path="/" element={<PublicHome />} />
         {/* legal surfaces are public: the landing page and pre-auth gate must be
             able to show them without tripping the session gate */}
-        <Route path="/legal/terms" element={<TermsOfServiceScreen />} />
+                <Route path="/legal/terms" element={<TermsOfServiceScreen />} />
         <Route path="/legal/privacy" element={<PrivacyPolicyScreen />} />
         <Route path="/legal/disclaimer" element={<LegalDisclaimerScreen />} />
         <Route path="/legal/intellectual-property" element={<IntellectualPropertyPolicyScreen />} />
+        <Route path="/legal/age-verification" element={<AgeVerificationPolicyScreen />} />
 
         <Route
           path="*"

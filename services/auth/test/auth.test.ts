@@ -3,7 +3,7 @@ import TypeRedis from "ioredis";
 import RedisMock from "ioredis-mock";
 import jwt from "jsonwebtoken";
 import { createHash } from "node:crypto";
-import { hashRefreshToken, refreshTokenMatches } from "../src/tokens.js";
+import { hashRefreshToken, mintAccessToken, refreshTokenMatches } from "../src/tokens.js";
 import { authEnvSchema, type AuthEnv } from "../src/env.js";
 import { buildAuthService } from "../src/app.js";
 import { FakeAuthRepository } from "./fake-repo.js";
@@ -390,5 +390,42 @@ describe("refresh token comparison", () => {
   it("compares hashes, so a stored value of the wrong shape cannot match", () => {
     expect(refreshTokenMatches(store, store)).toBe(false);
     expect(refreshTokenMatches(store, "")).toBe(false);
+  });
+});
+
+describe("a minted access token is acceptable to a standard verifier", () => {
+  /**
+   * jwt.verify, the way the gateway's request auth and realtime's handshake
+   * call it -- no lenient flags, because a verifier in production does not
+   * pass any.
+   *
+   * This suite used to stay green while every token auth minted was refused
+   * live: `notBefore` in jsonwebtoken sign options is a DELTA IN SECONDS, and
+   * the mint passed `Date.now()` (milliseconds), producing
+   * nbf = iat + ~1.79e12 -- roughly 58,000 years not-yet-valid. The tests here
+   * only ever *decoded* tokens, and decoding skips time claims entirely, so
+   * nothing in the unit suite could see it. Found by the first live-stack
+   * verification: register answered 201, then the gateway answered 401
+   * "invalid or expired token" on the very next request.
+   */
+  const SECRET = "test-access-secret-0123456789";
+
+  it("verifies immediately after minting", () => {
+    const token = mintAccessToken(SECRET, "user-1", "player", "dev-1", 15 * 60 * 1000);
+    const decoded = jwt.verify(token, SECRET, {
+      algorithms: ["HS256"],
+      issuer: "gp-auth",
+    }) as { sub?: string; nbf?: number };
+    expect(decoded.sub).toBe("user-1");
+    // and the claim that did the damage is gone: iat alone states validity
+    expect(decoded.nbf).toBeUndefined();
+  });
+
+  it("does not carry a not-before in the future", () => {
+    const token = mintAccessToken(SECRET, "user-1", "player", "dev-1", 15 * 60 * 1000);
+    const nowSec = Math.floor(Date.now() / 1000);
+    // 60s of slack is a clock-skew allowance; the bug put this ~1.79e12 out
+    const nbf = (jwt.decode(token) as { nbf?: number } | null)?.nbf;
+    if (nbf !== undefined) expect(nbf).toBeLessThanOrEqual(nowSec + 60);
   });
 });
