@@ -112,6 +112,7 @@ export async function buildAuthService(opts: AuthBuildOptions): Promise<FastifyI
   ): Promise<{ tokens: TokenPair; sessionId: string; deviceRowId: string | null }> => {
     const nowMs = Date.now();
     const pair = mintRefreshTokenPair(
+      env.JWT_ACCESS_SECRET,
       env.JWT_REFRESH_SECRET,
       user.id,
       deviceString,
@@ -237,6 +238,7 @@ export async function buildAuthService(opts: AuthBuildOptions): Promise<FastifyI
 
     const nowMs = Date.now();
     const pair = mintRefreshTokenPair(
+      env.JWT_ACCESS_SECRET,
       env.JWT_REFRESH_SECRET,
       user.id,
       null,

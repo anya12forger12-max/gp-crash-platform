@@ -169,14 +169,35 @@ export class PgResponsibleGamingRepository implements ResponsibleGamingRepositor
   async setAttestation(
     input: Partial<Omit<Attestation, "userId" | "updatedAt">> & { userId: string },
   ): Promise<Attestation> {
+    /**
+     * Two constraints shape this statement, and the obvious version violated
+     * both:
+     *
+     *  * `age_status` and `kyc_status` are NOT NULL with default 'unverified'
+     *    (migration 001). Passing an explicit NULL for an unset field -- as the
+     *    first version did -- overrides the column default on INSERT and the
+     *    database rejects the row, so `POST /v1/internal/attestation` answered
+     *    500 for every partial update (found live: attesting only `ageStatus`
+     *    and `ageBand`).
+     *  * the UPDATE must not read `EXCLUDED.<col>` for an unset field: a
+     *    column omitted from the INSERT carries its DEFAULT into EXCLUDED, so
+     *    'unverified' would overwrite a previously verified status.
+     *
+     * Referencing the parameter again on the conflict side gives the intended
+     * meaning of "unset": keep what the row already has, and let the column
+     * default fill what the row has never had. This is exactly what the fake
+     * repository in this service's unit tests implements
+     * (`input.x ?? prev?.x ?? "unverified"`), which is why the unit suite
+     * stayed green while the real database refused the write.
+     */
     const res = await this.pool.query<Attestation>(
       `INSERT INTO attestations (user_id, age_status, age_band, kyc_status, kyc_reference)
-       VALUES ($1, $2, $3, $4, $5)
+       VALUES ($1, COALESCE($2, 'unverified'), $3, COALESCE($4, 'unverified'), $5)
        ON CONFLICT (user_id) DO UPDATE SET
-         age_status = COALESCE(EXCLUDED.age_status, attestations.age_status),
-         age_band = COALESCE(EXCLUDED.age_band, attestations.age_band),
-         kyc_status = COALESCE(EXCLUDED.kyc_status, attestations.kyc_status),
-         kyc_reference = COALESCE(EXCLUDED.kyc_reference, attestations.kyc_reference),
+         age_status = COALESCE($2, attestations.age_status),
+         age_band = COALESCE($3, attestations.age_band),
+         kyc_status = COALESCE($4, attestations.kyc_status),
+         kyc_reference = COALESCE($5, attestations.kyc_reference),
          updated_at = now()
        RETURNING ${ATTESTATION_COLUMNS}`,
       [input.userId, input.ageStatus ?? null, input.ageBand ?? null, input.kycStatus ?? null, input.kycReference ?? null],

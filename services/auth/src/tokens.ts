@@ -43,8 +43,22 @@ export function mintAccessToken(
   );
 }
 
+/**
+ * Mint the refresh/access pair.
+ *
+ * Two secrets, not one: the platform verifies refresh tokens with
+ * JWT_REFRESH_SECRET and access tokens with JWT_ACCESS_SECRET (the gateway's
+ * request auth, realtime's handshake). The pair used to take a single `secret`
+ * and sign both tokens with it, and both callers passed JWT_REFRESH_SECRET --
+ * so every access token auth issued failed its signature at every consumer
+ * outside auth, while auth's own tests stayed green by decoding tokens and
+ * never checking which secret had signed what. The split makes the call site
+ * state the convention instead of inheriting a default that is wrong outside
+ * this service.
+ */
 export function mintRefreshTokenPair(
-  secret: string,
+  accessSecret: string,
+  refreshSecret: string,
   userId: string,
   deviceId: string | null,
   role: string,
@@ -55,10 +69,10 @@ export function mintRefreshTokenPair(
   const sessionId = sessionIdOverride ?? newUuid();
   const refreshToken = jwt.sign(
     { type: REFRESH_TOKEN_TYPE, [SESSION_ID_CLAIM]: sessionId, role, deviceId },
-    secret,
+    refreshSecret,
     { algorithm: "HS256", subject: userId, issuer: "gp-auth", expiresIn: Math.floor(ttlMs / 1000) },
   );
-  const accessToken = mintAccessToken(secret, userId, role, deviceId, accessTtlMs);
+  const accessToken = mintAccessToken(accessSecret, userId, role, deviceId, accessTtlMs);
   return { refreshToken, sessionId, accessToken, accessTokenExpiresInMs: accessTtlMs };
 }
 

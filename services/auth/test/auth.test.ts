@@ -75,6 +75,36 @@ describe("auth-service", () => {
     await app.close();
   });
 
+  it("issues an access token the rest of the platform can verify with the access secret", async () => {
+    /**
+     * The gateway's request auth and realtime's handshake verify ACCESS tokens
+     * with JWT_ACCESS_SECRET. The pair minting took one secret and signed both
+     * tokens with it, and both callers passed JWT_REFRESH_SECRET -- so every
+     * access token auth issued failed its signature at every consumer outside
+     * auth, while this suite stayed green because it decoded tokens and never
+     * checked which secret had signed what. Found by the first live-stack
+     * verification: register answered 201, then the gateway refused the very
+     * next request with "invalid token".
+     */
+    const app = await buildApp();
+    const res = await app.inject({ method: "POST", url: "/v1/auth/register", payload: registerBody });
+    expect(res.statusCode).toBe(201);
+    const { accessToken, refreshToken } = res.json().data.tokens;
+
+    const verified = jwt.verify(accessToken, env.JWT_ACCESS_SECRET, {
+      algorithms: ["HS256"],
+      issuer: "gp-auth",
+    }) as { type?: string; sub?: string };
+    expect(verified.type).toBe("access");
+
+    // each token belongs to its own secret, in both directions
+    expect(() => jwt.verify(accessToken, env.JWT_REFRESH_SECRET, { algorithms: ["HS256"] })).toThrow();
+    expect(() =>
+      jwt.verify(refreshToken, env.JWT_REFRESH_SECRET, { algorithms: ["HS256"], issuer: "gp-auth" }),
+    ).not.toThrow();
+    await app.close();
+  });
+
   it("rejects a duplicate username with 409 DUPLICATE", async () => {
     const app = await buildApp();
     await app.inject({ method: "POST", url: "/v1/auth/register", payload: registerBody });
@@ -145,6 +175,10 @@ describe("auth-service", () => {
     expect(res.statusCode).toBe(200);
     const newRefresh = res.json().data.tokens.refreshToken;
     expect(newRefresh).not.toBe(oldRefresh);
+    // the rotated access token must satisfy the same verifier the gateway uses
+    expect(() =>
+      jwt.verify(res.json().data.tokens.accessToken, env.JWT_ACCESS_SECRET, { algorithms: ["HS256"], issuer: "gp-auth" }),
+    ).not.toThrow();
     expect(oldSession.refreshTokenHash).not.toBe(oldHash);
     // old token no longer usable
     const again = await app.inject({ method: "POST", url: "/v1/auth/refresh", payload: { refreshToken: oldRefresh } });
