@@ -56,7 +56,9 @@ export function SplashScreen() {
         if (accessToken) {
           const me = await endpoints.me();
           if (cancelled) return;
-          dispatch(sessionEstablished({ user: me, accessToken }));
+          // `/v1/auth/me` answers `{ user }`; passing the envelope itself as
+          // the user would store `{ user: {...} }` and render an empty name
+          dispatch(sessionEstablished({ user: { ...me.user, email: me.user.email ?? undefined }, accessToken }));
         } else {
           dispatch(sessionCleared());
         }

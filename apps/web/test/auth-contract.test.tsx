@@ -1,0 +1,141 @@
+// @vitest-environment jsdom
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import type { ReactElement } from "react";
+import { render, screen, fireEvent, waitFor, cleanup } from "@testing-library/react";
+import { Provider } from "react-redux";
+import { MemoryRouter } from "react-router-dom";
+
+import { LoginScreen, RegisterScreen } from "../src/features/auth/auth-screens.js";
+import { store, sessionCleared } from "../src/app/store.js";
+import { endpoints } from "../src/api/client.js";
+
+/**
+ * The auth contract between these screens and the auth service, pinned.
+ *
+ * Two defects were found by driving the real screen in a browser against the
+ * live stack, both invisible to every other test because the client's types
+ * were wrong rather than the code:
+ *
+ *  1. The forms never sent `appVersion`, which `registerBodySchema` /
+ *     `loginBodySchema` require and `docs/specs/02_API.md:37-38` mandates.
+ *     The service answered 400 VALIDATION_ERROR for every sign-up and sign-in
+ *     the browser ever submitted — the screen could not be used at all.
+ *
+ *  2. The response was typed flat (`{ user, accessToken, refreshToken }`) while
+ *     auth nests the pair (`{ user, tokens: { accessToken, refreshToken } }`),
+ *     so the screens dispatched `accessToken: undefined`: a "signed in" session
+ *     with no token, and every later request sent unauthenticated.
+ *
+ * Both are asserted here through the real `api()` and the real store, with only
+ * `fetch` stubbed — the point is the bytes on the wire and the state that
+ * results, which is exactly what the browser saw.
+ */
+
+const ACCESS = "access-token-fixture";
+const REFRESH = "refresh-token-fixture";
+
+const user = { id: "user-1", username: "contractuser", email: null, role: "player" };
+const sessionEnvelope = {
+  request_id: "req-1",
+  success: true,
+  data: { user, tokens: { accessToken: ACCESS, refreshToken: REFRESH } },
+};
+
+const fetchMock = vi.fn(async (_url: unknown, _init?: RequestInit) => {
+  const body = JSON.stringify(sessionEnvelope);
+  return new Response(body, {
+    status: 200,
+    headers: { "content-type": "application/json" },
+  });
+});
+
+function renderScreen(screenEl: ReactElement) {
+  return render(
+    <Provider store={store}>
+      <MemoryRouter>{screenEl}</MemoryRouter>
+    </Provider>,
+  );
+}
+
+/** The JSON body the screen actually sent, parsed. */
+function sentBody(callIndex = 0): Record<string, unknown> {
+  const call = fetchMock.mock.calls[callIndex];
+  const init = call?.[1] as RequestInit | undefined;
+  return JSON.parse(String(init?.body)) as Record<string, unknown>;
+}
+
+beforeEach(() => {
+  store.dispatch(sessionCleared());
+  fetchMock.mockClear();
+  vi.stubGlobal("fetch", fetchMock);
+});
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+describe("register screen against the auth contract", () => {
+  it("sends appVersion and stores the nested token pair", async () => {
+    renderScreen(<RegisterScreen />);
+    fireEvent.change(screen.getByLabelText(/username/i), { target: { value: "contractuser" } });
+    fireEvent.change(screen.getByLabelText(/^password/i), { target: { value: "live-verify-pass1" } });
+    fireEvent.click(screen.getByRole("button", { name: /sign up/i }));
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+
+    const body = sentBody();
+    // the 400: without this field the service refuses the payload
+    expect(typeof body.appVersion).toBe("string");
+    expect((body.appVersion as string).length).toBeGreaterThan(0);
+    expect(String(fetchMock.mock.calls[0]?.[0])).toContain("/v1/auth/register");
+
+    await waitFor(() => expect(store.getState().session.status).toBe("authenticated"));
+    const session = store.getState().session;
+    // the undefined-token bug: the pair lives under `tokens`, not at the root
+    expect(session.accessToken).toBe(ACCESS);
+    expect(session.refreshToken).toBe(REFRESH);
+    expect(session.user?.username).toBe("contractuser");
+  });
+});
+
+describe("login screen against the auth contract", () => {
+  it("sends appVersion and stores the nested token pair", async () => {
+    renderScreen(<LoginScreen />);
+    fireEvent.change(screen.getByLabelText(/email, phone or username/i), {
+      target: { value: "contractuser" },
+    });
+    fireEvent.change(screen.getByLabelText(/^password/i), { target: { value: "live-verify-pass1" } });
+    fireEvent.click(screen.getByRole("button", { name: /sign in/i }));
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+
+    const body = sentBody();
+    expect(typeof body.appVersion).toBe("string");
+    expect((body.appVersion as string).length).toBeGreaterThan(0);
+    expect(String(fetchMock.mock.calls[0]?.[0])).toContain("/v1/auth/login");
+
+    await waitFor(() => expect(store.getState().session.status).toBe("authenticated"));
+    const session = store.getState().session;
+    expect(session.accessToken).toBe(ACCESS);
+    expect(session.refreshToken).toBe(REFRESH);
+    expect(session.user?.username).toBe("contractuser");
+  });
+});
+
+describe("me() against the auth contract", () => {
+  it("unwraps the { user } envelope the service actually returns", async () => {
+    // auth answers `data: { user }` (services/auth/src/app.ts /v1/auth/me);
+    // treating the envelope as the user would store `{ user: {...} }`
+    fetchMock.mockResolvedValueOnce(
+      new Response(JSON.stringify({ request_id: "req-2", success: true, data: { user } }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      }),
+    );
+    const me = await endpoints.me();
+    expect(me).toHaveProperty("user");
+    expect(me.user.id).toBe("user-1");
+    expect(me.user.username).toBe("contractuser");
+  });
+});

@@ -40,7 +40,9 @@ export function LoginScreen() {
       });
       dispatch(
         sessionEstablished({
-          user: { ...res.user, role: res.user.role },
+          // auth answers `email: string | null`; the store's User models it as
+          // optional, so normalise here rather than widening User for one field
+          user: { ...res.user, email: res.user.email ?? undefined, role: res.user.role },
           accessToken: res.tokens.accessToken,
           refreshToken: res.tokens.refreshToken,
         }),
@@ -176,7 +178,7 @@ export function RegisterScreen() {
       consumeReferral();
       dispatch(
         sessionEstablished({
-          user: res.user,
+          user: { ...res.user, email: res.user.email ?? undefined },
           accessToken: res.tokens.accessToken,
           refreshToken: res.tokens.refreshToken,
         }),
