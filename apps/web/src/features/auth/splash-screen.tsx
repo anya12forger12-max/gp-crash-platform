@@ -31,9 +31,22 @@ export function SplashScreen() {
         // The real build version, injected from package.json. It used to be the
         // literal "1.0.0" while package.json said 0.1.0, so every OTA comparison ran
         // against a fiction.
-        const version = await endpoints.appVersion(import.meta.env.VITE_APP_VERSION, import.meta.env.VITE_APP_VERSION);
+        //
+        // Checked in its own try/catch: an unreachable OTA endpoint is not an
+        // update decision. Falling through to the outer catch used to clear the
+        // session, so a transient `/v1/app/version` failure logged every signed-in
+        // player out -- while an anonymous visitor hitting the exact same failure
+        // walked straight past the gate. Failing closed on the *session* and open
+        // on the *gate* protected nothing. Now the version failure is reported,
+        // and the stored-token check below still runs.
+        let version: AppVersionAnswer | null = null;
+        try {
+          version = await endpoints.appVersion(import.meta.env.VITE_APP_VERSION, import.meta.env.VITE_APP_VERSION);
+        } catch (e) {
+          if (!cancelled) dispatch(errorRaised(e instanceof Error ? e.message : "version check failed"));
+        }
         if (cancelled) return;
-        if (version.updateAvailable && version.mandatory) {
+        if (version && version.updateAvailable && version.mandatory) {
           /**
            * Previously this set a message -- "A mandatory update is downloading" --
            * and then fell straight through to `endpoints.me()` and logged the user
