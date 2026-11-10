@@ -1,14 +1,19 @@
 #!/usr/bin/env python3
-import os, sys, glob, json, subprocess
+import os, sys, glob, json, subprocess, argparse
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 os.chdir(ROOT)
+
+parser = argparse.ArgumentParser()
+parser.add_argument('--audit-snapshot-id', default=None)
+args = parser.parse_args()
 
 # Freeze to the current commit so results are reproducible.
 try:
     rev = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
 except Exception:
     rev = None
+audit_snapshot = args.audit_snapshot_id or rev
 
 # 1. Missing services = declared service dirs with no source files.
 missing = []
@@ -38,7 +43,7 @@ npm = lambda name: f"https://www.npmjs.com/package/{name}"
 dependencies_and_imports = [{"name": n, "url": npm(n)} for n in sorted(deps)]
 
 out = {
-    "audit_commit": rev,
+    "audit_commit": audit_snapshot,
     "missing_services": missing,
     "dependencies_and_imports": dependencies_and_imports,
 }

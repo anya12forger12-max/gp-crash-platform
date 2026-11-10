@@ -1,0 +1,20 @@
+name: Audit services
+on:
+  push:
+    branches: [main]
+  pull_request:
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Audit services
+        run: |
+          python3 audit-services.py --audit-snapshot-id audit-snapshot-2026-11-10
+          count=$(jq -r '.missing_services | length' updated_input.json)
+          echo "missing_services count: $count"
+          if [ "$count" != "0" ]; then
+            echo "Error: missing_services is not empty:"
+            jq -r '.missing_services[]' updated_input.json
+            exit 1
+          fi
