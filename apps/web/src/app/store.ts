@@ -56,6 +56,62 @@ interface AuthState {
 /** Theme key shared with the pre-paint bootstrap in index.html. */
 const THEME_KEY = "gp.theme";
 
+/**
+ * Session key: the token pair survives a reload.
+ *
+ * 06_FRONTEND.md:77 keeps auth "tokens (in memory + Capacitor Preferences)",
+ * and :125 has the splash "check stored token → Home or Login". The pair was
+ * held only in the Redux store, which is memory: a refresh -- or opening the
+ * app again -- dropped the session and bounced a signed-in player to /login,
+ * so the splash's stored-token branch could never be taken on the web.
+ *
+ * `localStorage` is the web form of that storage (06_FRONTEND.md:227 maps the
+ * Capacitor Preferences plugin to localStorage). Only the pair is written; the
+ * user object is re-fetched through `/v1/auth/me`, so nothing but tokens --
+ * the thing the server can re-validate -- outlives the page.
+ */
+const TOKENS_KEY = "gp.auth";
+
+interface StoredTokens {
+  accessToken: string;
+  refreshToken: string | null;
+}
+
+function readStoredTokens(): StoredTokens | null {
+  // guard: this module is also imported by node-env tests
+  if (typeof localStorage === "undefined") return null;
+  try {
+    const raw = localStorage.getItem(TOKENS_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<StoredTokens>;
+    // a token that is not a non-empty string is not a token; treat it as absent
+    return typeof parsed.accessToken === "string" && parsed.accessToken.length > 0
+      ? { accessToken: parsed.accessToken, refreshToken: typeof parsed.refreshToken === "string" ? parsed.refreshToken : null }
+      : null;
+  } catch {
+    // corrupt or unreadable storage must not stop the app booting
+    return null;
+  }
+}
+
+function persistTokens(tokens: StoredTokens): void {
+  if (typeof localStorage === "undefined") return;
+  try {
+    localStorage.setItem(TOKENS_KEY, JSON.stringify(tokens));
+  } catch {
+    // private-mode / quota: the in-memory value still works for this session
+  }
+}
+
+function clearStoredTokens(): void {
+  if (typeof localStorage === "undefined") return;
+  try {
+    localStorage.removeItem(TOKENS_KEY);
+  } catch {
+    // nothing to recover from: the session is being dropped anyway
+  }
+}
+
 type ThemeChoice = AuthState["theme"];
 
 function readStoredTheme(): ThemeChoice {
@@ -74,11 +130,14 @@ function persistTheme(theme: ThemeChoice): void {
   }
 }
 
+/** Restored once at module load, so the splash's first render can already see it. */
+const storedTokens = readStoredTokens();
+
 const initialState: AuthState = {
   status: "idle",
   user: null,
-  accessToken: null,
-  refreshToken: null,
+  accessToken: storedTokens?.accessToken ?? null,
+  refreshToken: storedTokens?.refreshToken ?? null,
   balance: "0",
   currency: "₹",
   vipTier: "Bronze",
@@ -105,12 +164,19 @@ const slice = createSlice({
       state.accessToken = action.payload.accessToken;
       state.refreshToken = action.payload.refreshToken ?? null;
       state.lastError = null;
+      persistTokens({
+        accessToken: action.payload.accessToken,
+        refreshToken: action.payload.refreshToken ?? null,
+      });
     },
     sessionCleared(state) {
       state.status = "anonymous";
       state.user = null;
       state.accessToken = null;
       state.refreshToken = null;
+      // including the stored copy: a 401 through onUnauthorized lands here too,
+      // and a revoked token left on disk would be replayed on the next boot
+      clearStoredTokens();
     },
     balanceUpdated(state, action: PayloadAction<string>) {
       state.balance = action.payload;
