@@ -5,7 +5,7 @@ import { Provider } from "react-redux";
 import { configureStore } from "@reduxjs/toolkit";
 
 import { SplashScreen } from "../src/features/auth/splash-screen.js";
-import { sessionReducer, feedReducer } from "../src/app/store.js";
+import { sessionReducer, feedReducer, sessionEstablished } from "../src/app/store.js";
 import type { AppVersionAnswer } from "../src/api/client.js";
 
 /**
@@ -48,8 +48,11 @@ const answer = (over: Partial<AppVersionAnswer> = {}): AppVersionAnswer => ({
   ...over,
 });
 
-function renderSplash() {
-  const store = configureStore({ reducer: { session: sessionReducer, feed: feedReducer } });
+function freshStore() {
+  return configureStore({ reducer: { session: sessionReducer, feed: feedReducer } });
+}
+
+function renderSplash(store = freshStore()) {
   return render(
     <Provider store={store}>
       <SplashScreen />
@@ -59,7 +62,9 @@ function renderSplash() {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  api.me.mockResolvedValue({ id: "u1", username: "tester", role: "player" });
+  // the service answers `data: { user }` (services/auth/src/app.ts /v1/auth/me)
+  api.me.mockResolvedValue({ user: { id: "u1", username: "tester", role: "player" } });
+  localStorage.clear();
 });
 
 // the project runs vitest with globals disabled, so testing-library's automatic
