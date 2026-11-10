@@ -1,0 +1,70 @@
+openapi: 3.0.3
+info:
+  title: Gin Rummy Service
+  version: 0.1.0
+paths:
+  /v1/gin-rummy/games:
+    post:
+      summary: Create a gin rummy game
+      operationId: createGinRummyGame
+      responses:
+        "201":
+          description: Game created
+          content:
+            application/json:
+              schema:
+                type: object
+  /v1/gin-rummy/games/{gameId}:
+    get:
+      summary: Get a gin rummy game
+      operationId: getGinRummyGame
+      parameters:
+        - name: gameId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Game state
+          content:
+            application/json:
+              schema:
+                type: object
+  /v1/gin-rummy/games/{gameId}/end:
+    post:
+      summary: End a gin rummy game
+      operationId: endGinRummyGame
+      parameters:
+        - name: gameId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Game ended
+          content:
+            application/json:
+              schema:
+                type: object
+  /v1/gin-rummy/games/{gameId}/join:
+    post:
+      summary: Join a gin rummy game
+      operationId: joinGinRummyGame
+      parameters:
+        - name: gameId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Joined
+          content:
+            application/json:
+              schema:
+                type: object

@@ -1,0 +1,70 @@
+openapi: 3.0.3
+info:
+  title: Codenames Service
+  version: 0.1.0
+paths:
+  /v1/codenames/games:
+    post:
+      summary: Create a codenames game
+      operationId: createCodenamesGame
+      responses:
+        "201":
+          description: Game created
+          content:
+            application/json:
+              schema:
+                type: object
+  /v1/codenames/games/{gameId}:
+    get:
+      summary: Get a codenames game
+      operationId: getCodenamesGame
+      parameters:
+        - name: gameId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Game state
+          content:
+            application/json:
+              schema:
+                type: object
+  /v1/codenames/games/{gameId}/clue:
+    post:
+      summary: Post a codenames clue
+      operationId: postCodenamesClue
+      parameters:
+        - name: gameId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "201":
+          description: Clue posted
+          content:
+            application/json:
+              schema:
+                type: object
+  /v1/codenames/games/{gameId}/status:
+    post:
+      summary: Update codenames game status
+      operationId: updateCodenamesGameStatus
+      parameters:
+        - name: gameId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Game status updated
+          content:
+            application/json:
+              schema:
+                type: object

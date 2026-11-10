@@ -1,0 +1,49 @@
+openapi: 3.0.3
+info:
+  title: Chat Service
+  version: 0.1.0
+paths:
+  /v1/chat/rooms:
+    get:
+      summary: List chat rooms
+      operationId: listChatRooms
+      responses:
+        "200":
+          description: Chat room list
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  rooms:
+                    type: array
+                    items:
+                      type: object
+    post:
+      summary: Create a chat room
+      operationId: createChatRoom
+      responses:
+        "201":
+          description: Chat room created
+          content:
+            application/json:
+              schema:
+                type: object
+  /v1/chat/rooms/{roomId}/messages:
+    post:
+      summary: Post a chat message
+      operationId: postChatMessage
+      parameters:
+        - name: roomId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "201":
+          description: Chat message posted
+          content:
+            application/json:
+              schema:
+                type: object

@@ -1,0 +1,21 @@
+import { z } from "zod";
+
+export const GameEngineEnvSchema = z.object({
+  PORT: z.coerce.number().int().positive().default(3003),
+  REDIS_URL: z.string().url(),
+  JWT_ACCESS_SECRET: z.string().min(32, "JWT_ACCESS_SECRET must be at least 32 characters"),
+  REALTIME_URL: z.string().url().default("http://localhost:3008"),
+  LOG_LEVEL: z.string().default("info"),
+});
+
+export type GameEngineEnv = z.infer<typeof GameEngineEnvSchema>;
+
+export function loadGameEngineEnv(): GameEngineEnv {
+  return GameEngineEnvSchema.parse({
+    PORT: process.env.PORT,
+    REDIS_URL: process.env.REDIS_URL,
+    JWT_ACCESS_SECRET: process.env.JWT_ACCESS_SECRET,
+    REALTIME_URL: process.env.REALTIME_URL,
+    LOG_LEVEL: process.env.LOG_LEVEL,
+  });
+}

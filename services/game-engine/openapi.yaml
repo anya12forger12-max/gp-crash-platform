@@ -1,0 +1,70 @@
+openapi: 3.0.3
+info:
+  title: Game Engine Service
+  version: 0.1.0
+paths:
+  /v1/game/sessions:
+    post:
+      summary: Create a game session
+      operationId: createGameSession
+      responses:
+        "201":
+          description: Game session created
+          content:
+            application/json:
+              schema:
+                type: object
+  /v1/game/sessions/{sessionId}:
+    get:
+      summary: Get a game session
+      operationId: getGameSession
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Game session
+          content:
+            application/json:
+              schema:
+                type: object
+  /v1/game/sessions/{sessionId}/join:
+    post:
+      summary: Join a game session
+      operationId: joinGameSession
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Joined
+          content:
+            application/json:
+              schema:
+                type: object
+  /v1/game/sessions/{sessionId}/end:
+    post:
+      summary: End a game session
+      operationId: endGameSession
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Session ended
+          content:
+            application/json:
+              schema:
+                type: object

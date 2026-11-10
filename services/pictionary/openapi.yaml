@@ -1,0 +1,52 @@
+openapi: 3.0.3
+info:
+  title: Pictionary Service
+  version: 0.1.0
+paths:
+  /v1/pictionary/rounds:
+    post:
+      summary: Create a pictionary round
+      operationId: createPictionaryRound
+      responses:
+        "201":
+          description: Round created
+          content:
+            application/json:
+              schema:
+                type: object
+  /v1/pictionary/rounds/{roundId}:
+    get:
+      summary: Get a pictionary round
+      operationId: getPictionaryRound
+      parameters:
+        - name: roundId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Round
+          content:
+            application/json:
+              schema:
+                type: object
+  /v1/pictionary/rounds/{roundId}/guess:
+    post:
+      summary: Submit a pictionary guess
+      operationId: submitPictionaryGuess
+      parameters:
+        - name: roundId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "201":
+          description: Guess submitted
+          content:
+            application/json:
+              schema:
+                type: object
