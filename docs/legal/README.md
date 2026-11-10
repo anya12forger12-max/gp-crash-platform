@@ -17,6 +17,7 @@ qualified legal counsel before use.
 - `advertising-disclosure-policy.md` — draft Advertising Disclosure Policy template
 - `data-retention-policy.md` — draft Data Retention Policy template
 - `third-party-services-sdks-register.md` — draft Third-Party Services & SDK Disclosure Register template
+- `master-legal-document-review-tracker.md` — AVIATOR legal master document review & implementation tracker template
 
 The Terms of Service, Privacy Policy and Legal Disclaimer are also served in-app at
 `/legal/terms`, `/legal/privacy` and `/legal/disclaimer` respectively (see
