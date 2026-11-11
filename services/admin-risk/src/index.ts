@@ -6,7 +6,7 @@ import { EventBus } from "@gp/event-bus";
 import { randomUUID } from "node:crypto";
 import { adminRiskEnvSchema } from "./env.js";
 import { PgAdminRiskRepository } from "./repo.js";
-import { generateTotpSecret, totp } from "./totp.js";
+import { generateTotpSecret } from "./totp.js";
 import { buildAdminService, AuthInternalClient } from "./app.js";
 import { detectMultiAccountCluster } from "./cluster.js";
 
@@ -34,13 +34,10 @@ async function seedSuperAdmin(): Promise<void> {
     role: "superadmin",
     totpSecret: secret,
   });
-  // The provisioning URI + current code are logged once so the operator can
-  // enroll their authenticator. The secret is stored in the DB; only the
-  // QR-encoded otpauth URI is printed (logs are internal/VPN-only).
-  const uri = `otpauth://totp/${encodeURIComponent(`GP Platform:${email}`)}?secret=${secret}&issuer=${encodeURIComponent("GP-Platform")}`;
-  console.log(`[admin-risk] seeded superadmin ${email}. Enroll your authenticator with:`);
-  console.log(`[admin-risk]   uri: ${uri}`);
-  console.log(`[admin-risk]   current code (valid ~30s): ${totp(secret)}`);
+  // Security: never log the TOTP secret or the current code; the otpauth URI
+  // embeds the secret and is therefore not logged either. The secret stays in
+  // the database and only the enrollment flow consumes it.
+  app.log.info({ event: "admin_totp_enrollment_pending", email }, "admin authenticator enrollment pending");
 }
 
 async function startRiskConsumers(): Promise<Array<() => Promise<void>>> {

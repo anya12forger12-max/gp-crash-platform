@@ -71,10 +71,17 @@ function toSessionInfo(row: AuthSessionRow): AuthSessionInfo {
 export async function buildAuthService(opts: AuthBuildOptions): Promise<FastifyInstance> {
   const { env, repo, redis, sendOtp } = opts;
   const publish: PublishEvent = opts.publish ?? (async (type, payload) => new EventBus(env.REDIS_URL).publish(type, payload));
-  const otpSend: OtpSender = sendOtp ?? (async (userId, code) => console.log(`[auth] OTP for ${userId}: ${code}`));
-
   const app = Fastify({ logger: { level: env.LOG_LEVEL } });
   registerErrorHandler(app);
+
+  /**
+   * Security: never log the OTP value. The default adapter emits only an audit
+   * signal; transport delivery is injected via `sendOtp` and must not echo the
+   * code into logs.
+   */
+  const otpSend: OtpSender = sendOtp ?? (async (userId, _code) => {
+    app.log.info({ event: "auth_otp_sent", userId }, "auth otp sent");
+  });
   const sessionKey = (sid: string): string => `session:${sid}`;
 
   app.get("/health", async (_req, reply) => {

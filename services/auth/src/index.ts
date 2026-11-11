@@ -17,10 +17,10 @@ const app = await buildAuthService({
   repo: new PgAuthRepository(pool),
   redis,
   publish: (type, payload) => new EventBus(env.REDIS_URL).publish(type, payload),
-  sendOtp: async (_userId, code) => {
-    // 05_SERVICE_LOGIC.md: OTP delivery is adapter-based; local dev logs the code
-    // so reset flows can be exercised without a real SMS/email provider.
-    console.log(`[auth] OTP for user ${_userId}: ${code}`);
+  sendOtp: async (userId, _code) => {
+    // Security: never log the OTP value; delivery transport is injected via the
+    // adapter. Local dev exercises reset flows without a real provider.
+    app.log.info({ event: "auth_otp_sent", userId }, "auth otp sent");
   },
 });
 
