@@ -536,3 +536,95 @@ Three go/no-go decisions resolved:
   consumer); splitting realtime into two `subscribe` calls (both pumps would
   share one ioredis connection, and blocking commands execute FIFO on it, so
   the second pump's reads would queue behind the first pump's block anyway).
+
+### Live-stack verification of the player app — the defects it surfaced (2026-11-10/11)
+
+- **Why**: the poker screen was driven end-to-end in a real browser (system chromium
+  through puppeteer-core) against the dockerised stack, plus a REST walkthrough
+  and a socket handshake probe. Every defect below passed `pnpm -r test`,
+  `lint` and `typecheck` before it was found. The common cause: **the client's
+  own types were the thing that was wrong**, so the type agreed with the code
+  that read it and nothing could fail.
+- **Auth `notBefore` was in the wrong unit**: `jsonwebtoken` reads a numeric
+  `nbf` as a **seconds** delta, and the token was minted with `Date.now()`
+  (milliseconds), so every access token carried a not-before ~58,000 years in
+  the future. Removed.
+- **The token pair was signed with the wrong secret**: access tokens were
+  verified against `JWT_ACCESS_SECRET` but signed with the refresh secret, so
+  every access token failed verification while the refresh token verified.
+  `mintRefreshTokenPair(accessSecret, refreshSecret, ...)` now signs each half
+  with its own secret.
+- **The compose generator fabricated secrets**: `value_for` returned `"L" * 32`
+  for any secret the schema did not define. It now returns the schema's own
+  `.default(...)` literal before falling back to a placeholder, which is what
+  turned 34 generated values into real defaults (CORS origins, the socket path,
+  and the service secrets the stack actually uses).
+- **The age-attestation write 500'd**: `setAttestation` inserted explicit NULLs
+  into `age_status`/`kyc_status` (NOT NULL with default `'unverified'`) and read
+  `EXCLUDED.<col>` on conflict, which would have overwritten a verified status
+  with the column default. It now inserts `COALESCE($n, 'unverified')` and
+  re-references the *parameters*, so an unset field means "keep what the row
+  has" — exactly what the unit suite's fake repository models, which is why the
+  unit tests stayed green while the database refused the write. Regression test:
+  `services/responsible-gaming/test/repo.integration.test.ts` (real Postgres).
+- **The web auth forms could not authenticate at all**: register/login omitted
+  `appVersion`, which `registerBodySchema`/`loginBodySchema` require and
+  `02_API.md:37-38` mandates, so every submission answered 400
+  `VALIDATION_ERROR`; and the client read a flat `{ user, accessToken,
+  refreshToken }` while the service answers `{ user, tokens: { accessToken,
+  refreshToken } }`, so the screens dispatched `accessToken: undefined` — a
+  "signed in" session with no token. The service's shape is the contract
+  (it is what every other client reads); the client was corrected.
+- **Session tokens were memory-only**: `06_FRONTEND.md:77` keeps auth "tokens
+  (in memory + Capacitor Preferences)" and `:125` has the splash "check stored
+  token → Home or Login", but the pair lived only in the Redux store, so a
+  refresh dropped the session and bounced a signed-in player to `/login`, and
+  the splash's stored-token branch could never be taken. The pair is now
+  written to `gp.auth` (localStorage — the web form of Capacitor Preferences)
+  on sign-in and removed on sign-out or a 401. Only tokens are stored; the user
+  record is re-fetched through `/v1/auth/me`.
+- **An unreachable `/v1/app/version` logged every returning player out**: the
+  splash's outer `catch` cleared the session, while an anonymous visitor
+  hitting the very same failure walked straight past the gate — failing closed
+  on the session and open on the gate protected nothing. **Decision**: an
+  unreachable OTA endpoint is not an update decision. The version check now
+  fails on its own and reports the error; the stored-token check still runs.
+  A *known* mandatory update still blocks, and an update that cannot be
+  integrity-checked is still refused.
+- **Client/service envelope mismatches, found by auditing every endpoint the
+  app calls against live responses**: `/v1/games` answers `{ items: [...] }`
+  and the client read a bare array, so **the lobby crashed on its first
+  render** (`h.map is not a function`) and the wallet balance never appeared;
+  `/v1/games/crash/current` answers `{ state: {...} }` with the crash point as
+  a decimal *string*; `/v1/games/crash/rounds` answers `{ items: [...] }`;
+  `/v1/history/bets` names the payout total `summary.totalPayout`; and
+  `/v1/user/profile` answers `{ profile: {...} }`. All are corrected, and
+  `apps/web/test/api-contract.test.ts` pins each one to a **captured** live
+  body. **Rule adopted**: a client's response type is written from a captured
+  response, never from a guess.
+- **The profile screen edited fields the platform does not store**: name and
+  address have no columns (`services/auth/migrations/001_auth.cjs` has
+  username/email/phone) and `02_API.md` defines `PATCH /v1/user/profile` as
+  "update username/avatar", so those edits were accepted by the request and
+  dropped by the server — a player could type a name, press Save and watch it
+  disappear. **Decision**: the screen now edits what is stored (username) and
+  shows email/phone read-only, rather than offering fields that cannot persist.
+- **The dev stack's databases were not fully provisioned**: the `ota`, `history`
+  and `vip` schemas had never been migrated, so `/v1/app/version` answered 502
+  and `/v1/leaderboard` and `/v1/vip/status` answered 500 ("relation does not
+  exist"). Recorded because the symptom reads as a broken service and the cause
+  is a missing migration: the migrations were applied, and the same class of
+  gap is what `scripts/migrate-check.sh` exists to catch in CI.
+- **Age attestation is operator-side by design**: betting routes refuse an
+  unattested account with 403 `AGE_UNVERIFIED`, and no vendor is wired, so the
+  walkthrough records the attestation through `POST /v1/internal/attestation`
+  (service token) exactly as a vendor callback would. This is the gate
+  working, not a defect.
+- **The gateway's responsible-gaming decision cache is user-scoped** (key
+  `rg:gw:{userId}`, 15s TTL) and replays a denial on *any* route. A read that
+  answers 403 shortly after a play refusal is the cached denial, not a new
+  refusal — recorded so it is not mistaken for a bug during a walkthrough.
+- **Observed, not changed**: the poker screen draws a single card back for a
+  hidden hand. The API returns `holeCards: null` for another player's cards, so
+  nothing is leaked, and the front-end spec says nothing about it; the API
+  shape is what the privacy guarantee rests on.

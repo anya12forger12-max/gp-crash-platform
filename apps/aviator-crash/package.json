@@ -29,7 +29,9 @@
     "build": "set \"GENERATE_SOURCEMAP=false\" && react-app-rewired build",
     "start1": "set PORT=4002 && react-scripts start",
     "build1": "react-scripts build",
-    "test": "react-scripts test",
+    "test": "vitest run",
+    "lint": "eslint .",
+    "typecheck": "tsc --noEmit",
     "eject": "react-scripts eject"
   },
   "eslintConfig": {

@@ -3,36 +3,40 @@ import { useSelector } from "react-redux";
 import { Button, Card, SectionTitle, Skeleton, ErrorState, Avatar, Input, Badge } from "@gp/ui";
 import type { RootState } from "../../app/store.js";
 import { useNavigate } from "react-router-dom";
-import { endpoints } from "../../api/client.js";
+import { endpoints, type UserProfile } from "../../api/client.js";
 
+/**
+ * The player's own record.
+ *
+ * Two things this screen had wrong, both found by reading the live service
+ * rather than the client's own types:
+ *
+ *  * the auth service answers `{ profile }` (services/auth/src/app.ts), not a
+ *    bare profile object, so the screen read an envelope and rendered an empty
+ *    username;
+ *  * the screen offered name, address and phone edits, and the platform stores
+ *    none of them that way: the users table has username/email/phone
+ *    (services/auth/migrations/001_auth.cjs) and 02_API.md defines
+ *    `PATCH /v1/user/profile` as "update username/avatar". The extra fields
+ *    were accepted by the request and dropped by the server, so a player could
+ *    type a name, press Save and see it disappear on the next load. The screen
+ *    now edits what is stored and shows the rest read-only.
+ */
 export function ProfileScreen() {
   const { user } = useSelector((s: RootState) => s.session);
   const navigate = useNavigate();
-  const [profile, setProfile] = useState<{
-    username: string;
-    name?: string;
-    email?: string;
-    phone?: string;
-    address?: string;
-    createdAt?: string;
-  } | null>(null);
+  const [profile, setProfile] = useState<UserProfile | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
   const [username, setUsername] = useState("");
-  const [name, setName] = useState("");
-  const [phone, setPhone] = useState("");
-  const [address, setAddress] = useState("");
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
 
   useEffect(() => {
     endpoints.profile()
-      .then((p) => {
-        setProfile(p);
-        setUsername(p.username);
-        setName(p.name ?? "");
-        setPhone(p.phone ?? "");
-        setAddress(p.address ?? "");
+      .then((r) => {
+        setProfile(r.profile);
+        setUsername(r.profile.username);
       })
       .catch((e) => setError(e instanceof Error ? e.message : "Could not load profile"));
   }, []);
@@ -51,10 +55,8 @@ export function ProfileScreen() {
 
       <Card className="flex flex-col gap-2 p-4">
         <Row label="Username" value={profile.username} />
-        <Row label="Name" value={profile.name ?? "—"} />
         <Row label="Email" value={profile.email ?? "—"} />
         <Row label="Phone" value={profile.phone ?? "—"} />
-        <Row label="Address" value={profile.address ?? "—"} />
         <Row label="Member since" value={profile.createdAt ? new Date(profile.createdAt).toLocaleDateString() : "—"} />
       </Card>
 
@@ -62,15 +64,6 @@ export function ProfileScreen() {
         {editing ? (
           <>
             <Input label="Username" value={username} onChange={(e) => setUsername(e.target.value)} />
-            <Input label="Name" value={name} onChange={(e) => setName(e.target.value)} />
-            <Input
-              label="Phone"
-              type="tel"
-              value={phone}
-              onChange={(e) => setPhone(e.target.value.replace(/\D/g, "").slice(0, 20))}
-              placeholder="+1 555 000 0000"
-            />
-            <Input label="Address" value={address} onChange={(e) => setAddress(e.target.value)} />
             <div className="flex gap-2">
               <Button
                 className="flex-1"
@@ -79,17 +72,11 @@ export function ProfileScreen() {
                 onClick={async () => {
                   setSaving(true);
                   try {
-                    const p = await endpoints.updateProfile({
-                      username: username.trim(),
-                      name: name.trim() || undefined,
-                      phone: phone.trim() || undefined,
-                      address: address.trim() || undefined,
-                    });
-                    setProfile(p);
-                    setUsername(p.username);
-                    setName(p.name ?? "");
-                    setPhone(p.phone ?? "");
-                    setAddress(p.address ?? "");
+                    const r = await endpoints.updateProfile({ username: username.trim() });
+                    if (r.profile) {
+                      setProfile(r.profile);
+                      setUsername(r.profile.username);
+                    }
                     setEditing(false);
                     setSaved(true);
                     setTimeout(() => setSaved(false), 2000);

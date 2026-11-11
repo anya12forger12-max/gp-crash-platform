@@ -1,0 +1,164 @@
+// @vitest-environment jsdom
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+
+import { endpoints } from "../src/api/client.js";
+
+/**
+ * The client half of the API contract, checked against bodies copied from the
+ * live stack.
+ *
+ * Every payload below is what a running service actually answered on
+ * 2026-11-10 (`curl` against the gateway on :8080 with a real bearer token),
+ * not what the client wished the service answered. Each one exposed a
+ * mismatch that no unit test could see, because the client's own types were
+ * the thing that was wrong:
+ *
+ *   /v1/games            -> `{ items: [...] }`, read as a bare array: the
+ *                           lobby crashed on its first render (`h.map is not
+ *                           a function`) and the wallet balance never appeared
+ *   /v1/games/crash/current -> `{ state: {...} }`, read as the round itself,
+ *                           with the crash point a decimal *string*
+ *   /v1/games/crash/rounds  -> `{ items: [...] }`, read as `{ rounds: [...] }`
+ *   /v1/history/bets      -> `summary.totalPayout`, read as `summary.totalWon`
+ *   /v1/user/profile      -> `{ profile: {...} }`, read as the profile itself
+ *
+ * The rule the failures share: a client that types a response it has never
+ * seen cannot fail, because the type agrees with the code that reads it. Only
+ * the service's own answer settles it.
+ */
+
+const fetchMock = vi.fn();
+
+beforeEach(() => {
+  fetchMock.mockReset();
+  vi.stubGlobal("fetch", fetchMock);
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+/** Answer the next call with `{ data: <payload> }`, as the gateway does. */
+function answer(payload: unknown, status = 200): void {
+  fetchMock.mockResolvedValueOnce(
+    new Response(JSON.stringify({ request_id: "req-1", success: true, data: payload }), {
+      status,
+      headers: { "content-type": "application/json" },
+    }),
+  );
+}
+
+describe("the client reads what the services actually answer", () => {
+  it("reads the game list out of the shared `{ items }` envelope", async () => {
+    answer({
+      items: [
+        { id: 1, code: "crash", name: "Crash", enabled: true },
+        { id: 2, code: "slot", name: "Reel Slots", enabled: true },
+      ],
+    });
+
+    const games = await endpoints.games();
+
+    expect(Array.isArray(games.items)).toBe(true);
+    expect(games.items.map((g) => g.code)).toEqual(["crash", "slot"]);
+  });
+
+  it("reads the current crash round out of `{ state }`, with a numeric crash point", async () => {
+    answer({
+      state: {
+        roundId: "5311aa1a-582e-4db8-89be-fa15e45ce112",
+        game: "crash",
+        status: "waiting",
+        roundNumber: 332,
+        serverSeedHash: "f41478312bb63f30e5d386736d37eae891458e43d2ae65a945fe5d883a99b0c6",
+        startsAt: "2026-11-10T17:23:21.110Z",
+        crashPoint: "2.03",
+      },
+    });
+
+    const current = await endpoints.crashCurrent();
+
+    expect(current.state.roundId).toBe("5311aa1a-582e-4db8-89be-fa15e45ce112");
+    expect(current.state.status).toBe("waiting");
+    // the multiplier arrives as a decimal string and has to be converted
+    expect(Number(current.state.crashPoint)).toBe(2.03);
+  });
+
+  it("reads the crash round list out of `{ items }`", async () => {
+    answer({
+      items: [
+        { roundId: "round-1", roundNumber: 332, crashPoint: "2.03", status: "waiting" },
+        { roundId: "round-2", roundNumber: 331, crashPoint: "11.24", status: "settled" },
+      ],
+    });
+
+    const rounds = await endpoints.crashRounds(2);
+
+    expect(rounds.items).toHaveLength(2);
+    expect(rounds.items[0]?.roundId).toBe("round-1");
+  });
+
+  it("reads the history summary's payout total under the name the service uses", async () => {
+    answer({
+      items: [],
+      total: 0,
+      limit: 20,
+      offset: 0,
+      summary: { totalWagered: "0.00000000", totalPayout: "0.00000000", net: "0.00000000" },
+    });
+
+    const history = await endpoints.historyBets();
+
+    expect(history.summary.totalPayout).toBe("0.00000000");
+    expect(history.summary.net).toBe("0.00000000");
+  });
+
+  it("reads the profile out of the `{ profile }` envelope", async () => {
+    answer({
+      profile: {
+        id: "65c907c4-8d1e-411f-bd08-cac84832a777",
+        username: "contractuser",
+        email: null,
+        phone: null,
+        status: "active",
+        role: "player",
+        language: "en",
+        theme: "dark",
+        avatarUrl: null,
+        createdAt: "2026-11-10T17:23:16.544Z",
+      },
+    });
+
+    const { profile } = await endpoints.profile();
+
+    expect(profile.username).toBe("contractuser");
+    expect(profile.role).toBe("player");
+    expect(profile.createdAt).toBe("2026-11-10T17:23:16.544Z");
+  });
+
+  it("reads a balance that carries only the fields the wallet sends", async () => {
+    answer({ balance: "1000", currency: "COIN" });
+
+    const balance = await endpoints.balance();
+
+    expect(balance.balance).toBe("1000");
+    expect(balance.currency).toBe("COIN");
+    // the bonus/escrow split is not part of the answer; a screen must not
+    // render it as undefined
+    expect(balance.bonus ?? "").toBe("");
+  });
+
+  it("reads the leaderboard out of `{ entries }`", async () => {
+    answer({
+      period: "daily",
+      from: "2026-11-10T00:00:00.000Z",
+      to: "2026-11-11T00:00:00.000Z",
+      entries: [],
+    });
+
+    const board = await endpoints.leaderboard("daily");
+
+    expect(board.entries).toEqual([]);
+    expect(board.period).toBe("daily");
+  });
+});

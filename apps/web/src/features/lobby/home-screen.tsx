@@ -46,7 +46,9 @@ export function HomeScreen() {
           endpoints.vipStatus().catch(() => null),
         ]);
         if (stop) return;
-        setGames(g);
+        // the game service answers the shared list envelope `{ items: [...] }`;
+        // reading it as an array crashed the lobby on its first render
+        setGames(g.items);
         dispatch(balanceUpdated(b.balance));
         if (vip) setVipStatus({ tier: { name: vip.tier.name }, percentToNext: vip.percentToNext });
       } catch (e) {

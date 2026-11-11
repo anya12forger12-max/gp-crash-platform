@@ -20,7 +20,9 @@ export function HistoryScreen() {
   const navigate = useNavigate();
   const [status, setStatus] = useState<string>("");
   const [bets, setBets] = useState<Bet[] | null>(null);
-  const [summary, setSummary] = useState<{ totalWagered: string; totalWon: string; net: string } | null>(null);
+  // the history service names this figure `totalPayout`; the client asked for
+  // `totalWon`, so the "Won" row on this screen was always undefined
+  const [summary, setSummary] = useState<{ totalWagered: string; totalPayout: string; net: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [offset, setOffset] = useState(0);
 
@@ -69,7 +71,7 @@ export function HistoryScreen() {
           </div>
           <div>
             <p className="text-[var(--text-xs)] text-[var(--text-muted)]">Won</p>
-            <Money value={summary.totalWon} size="sm" sign="none" />
+            <Money value={summary.totalPayout} size="sm" sign="none" />
           </div>
           <div>
             <p className="text-[var(--text-xs)] text-[var(--text-muted)]">Net</p>

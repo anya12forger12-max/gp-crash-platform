@@ -157,15 +157,20 @@ export function CrashScreen() {
       try {
         const snap = await endpoints.crashCurrent();
         if (stop) return;
+        // the service answers `{ state }`, and the crash point is a decimal
+        // *string* ("2.03") -- read as an object it was undefined, and read as a
+        // number it was a string, so the ticker multiplied by "2.03"
+        const state = snap.state;
+        const crashPoint = state.crashPoint != null ? Number(state.crashPoint) : undefined;
         dispatch(
           roundSnapshot({
-            roundId: snap.roundId,
-            status: snap.status,
-            startedAt: snap.startedAt ? Date.parse(snap.startedAt) : null,
-            crashPoint: snap.crashPoint ?? undefined,
-            serverSeedHash: snap.serverSeedHash,
-            nextRoundIn: snap.nextRoundIn,
-            multiplier: snap.crashPoint ?? 1,
+            roundId: state.roundId,
+            status: state.status as "waiting" | "running" | "crashed",
+            startedAt: state.startsAt ? Date.parse(state.startsAt) : null,
+            crashPoint,
+            serverSeedHash: state.serverSeedHash,
+            nextRoundIn: undefined,
+            multiplier: crashPoint ?? 1,
           }),
         );
       } catch {

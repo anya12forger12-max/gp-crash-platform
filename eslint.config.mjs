@@ -10,6 +10,8 @@ export default tseslint.config(
       "**/migrations/**/*.cjs", "**/migrations/**/*.js",
       // Capacitor generates the whole native project; Gradle/Groovy/XML is not TS
       "apps/mobile/android/**",
+      // Unity WebGL loader is a generated vendor file
+      "apps/aviator-crash/public/unity/**",
     ],
   },
   js.configs.recommended,
@@ -27,6 +29,27 @@ export default tseslint.config(
     files: ["**/*.cjs"],
     languageOptions: { sourceType: "commonjs", globals: { module: "writable", require: "readonly", process: "readonly" } },
     rules: { "@typescript-eslint/no-require-imports": "off" }
+  },
+  {
+    // Aviator bot is a CommonJS Node.js project, not TypeScript.
+    files: ["services/aviator-bot/**/*.js"],
+    languageOptions: { sourceType: "commonjs", globals: { module: "writable", require: "readonly", process: "readonly", console: "readonly" } },
+    rules: { "@typescript-eslint/no-require-imports": "off", "no-undef": "off" }
+  },
+  {
+    // Aviator crash CommonJS config files.
+    files: ["apps/aviator-crash/config-overrides.js", "apps/aviator-crash/tailwind.config.js"],
+    languageOptions: { sourceType: "commonjs", globals: { module: "writable", require: "readonly", process: "readonly", console: "readonly" } },
+    rules: { "@typescript-eslint/no-require-imports": "off", "no-undef": "off" }
+  },
+  {
+    // Aviator crash source is integrated third-party code; keep style rules permissive.
+    files: ["apps/aviator-crash/src/**/*.{ts,tsx}"],
+    rules: {
+      "prefer-const": "off",
+      "no-extra-boolean-cast": "off",
+      "@typescript-eslint/no-unused-expressions": "off",
+    }
   },
   {
     // hook correctness in the React app + shared UI package

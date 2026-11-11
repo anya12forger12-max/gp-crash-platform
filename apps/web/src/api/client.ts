@@ -72,8 +72,10 @@ export async function api<T>(path: string, opts: RequestOptions = {}): Promise<T
 
 export interface WalletBalance {
   balance: string;
-  bonus: string;
-  escrow: string;
+  /** the wallet service returns the spendable balance and its currency; the
+   *  bonus/escrow splits are optional so a screen cannot render "undefined" */
+  bonus?: string;
+  escrow?: string;
   currency: string;
 }
 
@@ -94,6 +96,39 @@ export interface CrashRoundSnapshot {
   crashPoint?: number;
   serverSeedHash?: string;
   nextRoundIn?: number;
+}
+
+/**
+ * The current crash round as the game service answers it.
+ *
+ * `GET /v1/games/crash/current` returns the round under `state` -- not as the
+ * bare object the client used to expect -- and the crash point is a decimal
+ * *string* ("2.03"), because money and multipliers travel as strings
+ * everywhere else in this API. Typing it as a number made the client believe
+ * it had a number when it had a string.
+ */
+export interface CrashRoundState {
+  roundId: string;
+  game: string;
+  status: string;
+  roundNumber?: number;
+  serverSeedHash?: string;
+  startsAt?: string | null;
+  crashPoint?: string | null;
+}
+
+/** The player record the auth service returns under `profile`. */
+export interface UserProfile {
+  id: string;
+  username: string;
+  email: string | null;
+  phone: string | null;
+  status: string;
+  role: string;
+  language: string;
+  theme: string;
+  avatarUrl: string | null;
+  createdAt: string;
 }
 
 /**
@@ -364,15 +399,15 @@ export const endpoints = {
   }) => api<AuthSessionPayload>("/v1/auth/register", { method: "POST", body, anonymous: true }),
   // the service answers `{ user }` (app.ts:287), not a bare user object
   me: () => api<{ user: { id: string; username: string; email?: string | null; role: string } }>("/v1/auth/me"),
-  profile: () => api<{ username: string; name?: string; email?: string; phone?: string; address?: string; createdAt?: string }>("/v1/user/profile"),
+  profile: () => api<{ profile: UserProfile }>("/v1/user/profile"),
   balance: () => api<WalletBalance>("/v1/wallet/balance"),
   transactions: (cursor?: string, limit = 20) => {
     const q = new URLSearchParams({ limit: String(limit) });
     if (cursor) q.set("cursor", cursor);
     return api<{ items: WalletTransaction[]; nextCursor: string | null }>(`/v1/wallet/transactions?${q}`);
   },
-  updateProfile: (body: { username?: string; name?: string; email?: string; phone?: string; address?: string; avatarUrl?: string }) =>
-    api<{ username: string; name?: string; email?: string; phone?: string; address?: string }>("/v1/user/profile", { method: "PATCH", body }),
+  updateProfile: (body: { username?: string; name?: string; phone?: string; address?: string; avatarUrl?: string }) =>
+    api<{ profile: UserProfile | null }>("/v1/user/profile", { method: "PATCH", body }),
   historyBets: (params: { game?: string; status?: string; from?: string; to?: string; limit?: number; offset?: number } = {}) => {
     const q = new URLSearchParams();
     if (params.game) q.set("game", params.game);
@@ -388,7 +423,10 @@ export const endpoints = {
         placedAt: string; settledAt?: string | null;
       }>;
       total: number; limit: number; offset: number;
-      summary: { totalWagered: string; totalWon: string; net: string };
+      // the history service names the payout total `totalPayout`; the client
+      // asked for `totalWon`, so the "Won" figure on the history screen was
+      // undefined
+      summary: { totalWagered: string; totalPayout: string; net: string };
     }>(`/v1/history/bets?${q}`);
   },
   historyBet: (id: string) =>
@@ -433,9 +471,19 @@ export const endpoints = {
     api<{ items: Array<{ id: string; direction: string; method: string; amount: string; status: string; createdAt: string }> }>(
       `/v1/payments?limit=${limit}&offset=${offset}`,
     ),
-  games: () => api<Array<{ code: string; name: string; enabled: boolean }>>("/v1/games"),
-  crashCurrent: () => api<CrashRoundSnapshot>("/v1/games/crash/current"),
-  crashRounds: (limit = 20) => api<{ rounds: Array<{ roundId: string; crashPoint: number }> }>(`/v1/games/crash/rounds?limit=${limit}`),
+  games: () => api<{ items: Array<{ code: string; name: string; enabled: boolean }> }>("/v1/games"),
+  crashCurrent: () => api<{ state: CrashRoundState }>("/v1/games/crash/current"),
+  crashRounds: (limit = 20) =>
+    api<{
+      items: Array<{
+        roundId: string;
+        roundNumber?: number;
+        crashPoint?: string | null;
+        status?: string;
+        startedAt?: string | null;
+        endedAt?: string | null;
+      }>;
+    }>(`/v1/games/crash/rounds?limit=${limit}`),
   /**
    * Place and settle a casino instant-game wager (roulette, slot).
    *
