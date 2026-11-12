@@ -60,7 +60,7 @@ export async function buildHistoryService(deps: HistoryAppDeps): Promise<Fastify
   const app = Fastify({ logger: { level: env.LOG_LEVEL }, genReqId: () => randomUUID() });
   registerErrorHandler(app);
 
-  await app.register(cors, { origin: true, credentials: true } satisfies FastifyCorsOptions);
+  await app.register(cors, { origin: env.CORS_ORIGIN.split(","), credentials: true } satisfies FastifyCorsOptions);
 
   app.addHook("onRequest", async (req, reply) => {
     const requestId = req.headers["x-request-id"] ?? randomUUID();
@@ -176,7 +176,6 @@ export async function buildHistoryService(deps: HistoryAppDeps): Promise<Fastify
 
   // ---- internal, for the admin user-detail screen ----
   app.get<{ Params: { id: string } }>("/internal/users/:id/bets", async (req, reply) => {
-    const token = headerString(req.headers, "x-service-token");
     if (!serviceTokenOk(req.headers, env.SERVICE_TOKEN)) {
       return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "invalid service token");
     }

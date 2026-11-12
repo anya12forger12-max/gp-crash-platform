@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from "vitest";
+import { describe, it, expect } from "vitest";
 import { randomUUID } from "node:crypto";
 import RedisMock from "ioredis-mock";
 import type Redis from "ioredis";

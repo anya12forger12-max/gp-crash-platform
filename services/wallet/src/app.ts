@@ -70,7 +70,6 @@ async function buildWalletService(opts: WalletBuildOptions): Promise<WalletServi
   };
 
   const serviceAuthed = (req: { headers: Record<string, unknown> }): boolean => {
-    const token = req.headers["x-service-token"];
     return serviceTokenOk(req.headers, env.SERVICE_TOKEN);
   };
 

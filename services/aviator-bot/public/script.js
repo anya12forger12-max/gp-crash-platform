@@ -37,7 +37,7 @@ const lineChart = new Chart(chartElement, {
         },
         ticks: {
           color: 'rgba(75, 192, 192, 1)',
-          callback: function(value, index, values) {
+          callback: function(value, _index, _values) {
             const currentTime = new Date().getTime();
             const valueTime = new Date(value).getTime();
             const diffInSeconds = Math.round((currentTime - valueTime) / 1000);
@@ -101,22 +101,7 @@ function updatePredictionTable(predictions) {
 
 
 
-function movingAverage(values, windowSize) {
-  const result = [];
-  for (let i = 0; i <= values.length - windowSize; i++) {
-    result.push(values.slice(i, i + windowSize).reduce((a, b) => a + b) / windowSize);
-  }
-  return result;
-}
 
-function meanAbsolutePercentageError(y_true, y_pred) {
-  const n = y_true.length;
-  let totalError = 0;
-  for (let i = 0; i < n; i++) {
-    totalError += Math.abs((y_true[i] - y_pred[i]) / y_true[i]);
-  }
-  return (totalError / n) * 100;
-}
 
 
 let lastValue = null;

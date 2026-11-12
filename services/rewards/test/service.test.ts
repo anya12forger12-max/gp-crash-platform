@@ -1,5 +1,4 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
-import type { Pool } from "pg";
 import type { EventBus } from "@gp/event-bus";
 
 import {

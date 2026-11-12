@@ -69,7 +69,7 @@ export async function buildSupportService(opts: BuildOptions) {
   const { env, repo } = opts;
   const app = Fastify({ logger: env.LOG_LEVEL !== "silent" });
   registerErrorHandler(app);
-  await app.register(cors, { origin: true });
+  await app.register(cors, { origin: env.CORS_ORIGIN.split(",") });
 
   const deny = (reply: any, status: number, code: string, message: string) =>
     reply.code(status).send({ request_id: "", error: { code, message } });

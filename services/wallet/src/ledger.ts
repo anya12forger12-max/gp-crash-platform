@@ -363,7 +363,10 @@ export class DoubleEntryLedger {
         `SELECT id FROM ledger_accounts WHERE id = ANY($1::uuid[]) ORDER BY id FOR UPDATE`,
         [ordered],
       );
-      const entryId = await this.writeJournal(client, input.idempotencyKey, lines, ids, {
+      // The journal entry id is not returned here: callers resolve the movement
+      // by idempotency key and read the wallet transaction row, and the
+      // cross-check below reads the ledger balance directly.
+      await this.writeJournal(client, input.idempotencyKey, lines, ids, {
         referenceType: MOVEMENT_REFERENCE_TYPE,
         description: input.type,
       });

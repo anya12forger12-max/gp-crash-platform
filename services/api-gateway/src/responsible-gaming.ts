@@ -33,8 +33,6 @@ export interface CheckOptions {
   now?: () => number;
 }
 
-const TTL_SECONDS = 15;
-
 /** Paths a player may reach while excluded, so a refusal can be explained. */
 const ALLOWED_WHEN_EXCLUDED = new Set([
   "/v1/rg/exclusions",

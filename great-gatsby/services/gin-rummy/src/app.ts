@@ -30,7 +30,7 @@ type JWTPayload = {
 export async function buildGinRummyService(env: GinRummyEnv): Promise<FastifyInstance> {
   const app = Fastify({ logger: { level: env.LOG_LEVEL } });
 
-  await app.register(cors, { origin: true });
+  await app.register(cors, { origin: env.CORS_ORIGIN?.split(",") ?? ["http://localhost:5173"] });
   await app.register(jwt, {
     secret: env.JWT_ACCESS_SECRET,
     sign: { expiresIn: Math.floor(900) },

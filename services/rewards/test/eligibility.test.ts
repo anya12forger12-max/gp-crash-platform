@@ -9,7 +9,7 @@ import {
   type PlayerProgress,
   type EvaluateInput,
 } from "../src/eligibility.js";
-import { rewardsEnvSchema, type RewardsEnv } from "../src/env.js";
+import { rewardsEnvSchema } from "../src/env.js";
 
 /**
  * Reward eligibility.
@@ -175,7 +175,6 @@ describe("monetary rewards", () => {
 });
 
 describe("claim references", () => {
-  const now = new Date("2026-09-20T12:00:00.000Z");
 
   it("does not collide for two ids that collided under the old 32-bit digest", () => {
     // These two real uuids both hashed to "claim-na78uf-1h" for ten-bets/forever.

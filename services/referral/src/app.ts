@@ -97,7 +97,7 @@ export async function buildReferralService(deps: ReferralAppDeps): Promise<Fasti
   registerErrorHandler(app);
 
   await app.register(cors, {
-    origin: true,
+    origin: env.CORS_ORIGIN.split(","),
     credentials: true,
   } satisfies FastifyCorsOptions);
 
@@ -276,7 +276,6 @@ export async function buildReferralService(deps: ReferralAppDeps): Promise<Fasti
   app.post<{ Body: { userId?: string; referralCode?: string; deviceId?: string } }>(
     "/internal/referrals/attach",
     async (req, reply) => {
-      const token = headerString(req.headers, "x-service-token");
       if (!serviceTokenOk(req.headers, env.SERVICE_TOKEN)) {
         return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "invalid service token");
       }

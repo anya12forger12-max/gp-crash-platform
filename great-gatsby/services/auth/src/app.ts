@@ -41,7 +41,7 @@ async function authenticate(req: FastifyRequest, app: FastifyInstance): Promise<
 export async function buildAuthService(env: AuthEnv): Promise<FastifyInstance> {
   const app = Fastify({ logger: { level: env.LOG_LEVEL ?? "info" } });
 
-  await app.register(cors, { origin: true });
+  await app.register(cors, { origin: env.CORS_ORIGIN?.split(",") ?? ["http://localhost:5173"] });
   await app.register(jwt, {
     secret: env.JWT_ACCESS_SECRET,
     sign: { expiresIn: Math.floor(env.JWT_ACCESS_TTL_MS / 1000) },

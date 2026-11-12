@@ -3,7 +3,6 @@ const config = require('./util/config');
 const logger = require('./util/logger');
 const GameMonitor = require('./game/gameMonitor');
 const BettingStrategy = require('./game/strategies');
-const database = require('./database/database');
 const readline = require('readline');
 
 // Create readline interface for user input

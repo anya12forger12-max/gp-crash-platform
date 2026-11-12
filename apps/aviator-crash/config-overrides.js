@@ -1,6 +1,6 @@
 const webpack = require('webpack');
 
-module.exports = function override(config, env) {
+module.exports = function override(config, _env) {
     // Add fallback for node modules
     config.resolve.fallback = {
         ...config.resolve.fallback,

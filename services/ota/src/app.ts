@@ -32,7 +32,7 @@ export async function buildOtaService(deps: OtaAppDeps): Promise<FastifyInstance
   const app = Fastify({ logger: { level: env.LOG_LEVEL }, genReqId: () => randomUUID() });
   registerErrorHandler(app);
 
-  await app.register(cors, { origin: true, credentials: true } satisfies FastifyCorsOptions);
+  await app.register(cors, { origin: env.CORS_ORIGIN.split(","), credentials: true } satisfies FastifyCorsOptions);
 
   app.addHook("onRequest", async (req, reply) => {
     const requestId = req.headers["x-request-id"] ?? randomUUID();

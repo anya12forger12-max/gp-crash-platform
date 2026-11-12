@@ -14,7 +14,7 @@ import {
 import { createHash, randomUUID } from "node:crypto";
 import { EventBus } from "@gp/event-bus";
 import type { GameEnv } from "./env.js";
-import type { GameRepository, RoundRow, BetRow, ServerSeedRow, BlackjackHandRow, PokerTableRow } from "./repo.js";
+import type { GameRepository, BetRow, RoundRow, ServerSeedRow, BlackjackHandRow, PokerTableRow } from "./repo.js";
 import type { CrashRoundEngine, PublishEvent } from "./engine.js";
 import { pad8, stakePayout, type GameRegistry } from "./engines/index.js";
 import type { WalletClient, WalletMoveResult } from "./wallet.js";
@@ -209,7 +209,6 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
     return typeof userId === "string" && userId.length > 0 ? userId : null;
   };
   const serviceAuthed = (req: { headers: Record<string, unknown> }): boolean => {
-    const token = req.headers["x-service-token"];
     return serviceTokenOk(req.headers, env.SERVICE_TOKEN);
   };
 
@@ -2052,4 +2051,4 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
   return app;
 }
 
-export type { BetRow, RoundRow };
+export { BetRow, RoundRow };

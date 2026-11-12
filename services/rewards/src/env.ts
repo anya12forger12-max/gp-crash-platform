@@ -28,6 +28,7 @@ export const rewardsEnvSchema = z.object({
   MAX_MONETARY_REWARD: z.string().default("50"),
   /** a reward may never push a player past this share of their own loss limit */
   MAX_REWARD_VS_LOSS_LIMIT: z.coerce.number().min(0).max(1).default(0.1),
+  CORS_ORIGIN: z.string().default("http://localhost:5173"),
   LOG_LEVEL: z.enum(["fatal", "error", "warn", "info", "debug", "trace", "silent"]).default("info"),
 });
 

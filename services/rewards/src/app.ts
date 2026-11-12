@@ -5,7 +5,7 @@ import { ERROR_CODES, serviceTokenOk } from "@gp/shared-types";
 import type { EventBus } from "@gp/event-bus";
 
 import { rewardsEnvSchema, type RewardsEnv } from "./env.js";
-import { claimReference, evaluate, periodKey, type PlayerProgress, type RewardDefinition } from "./eligibility.js";
+import { claimReference, evaluate, periodKey, type PlayerProgress } from "./eligibility.js";
 import type { RewardsRepository } from "./repo.js";
 
 /**
@@ -184,7 +184,7 @@ export async function buildRewardsService(opts: BuildRewardsServiceOptions): Pro
   const env = rewardsEnvSchema.parse(opts.env);
   const app = Fastify({ logger: { level: env.LOG_LEVEL } });
   registerErrorHandler(app);
-  await app.register(cors, { origin: true, credentials: true });
+  await app.register(cors, { origin: env.CORS_ORIGIN.split(","), credentials: true });
 
   const wallet = opts.wallet ?? realWallet(env);
   const playerState = opts.playerState ?? realPlayerState(env);
@@ -234,7 +234,7 @@ export async function buildRewardsService(opts: BuildRewardsServiceOptions): Pro
 
   // The catalogue. Monetary entries are hidden while the flag is off, so a client
   // never renders a claim affordance for something that will be refused.
-  app.get("/v1/rewards", async (req, reply) => {
+  app.get("/v1/rewards", async (req, _reply) => {
     const all = await opts.repo.listActiveRewards();
     const items = env.MONETARY_REWARDS_ENABLED
       ? all

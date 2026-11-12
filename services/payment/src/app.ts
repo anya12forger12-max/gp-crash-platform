@@ -140,7 +140,7 @@ export async function buildPaymentService(deps: PaymentAppDeps): Promise<Fastify
   });
   registerErrorHandler(app);
 
-  await app.register(cors, { origin: true, credentials: true } satisfies FastifyCorsOptions);
+  await app.register(cors, { origin: env.CORS_ORIGIN.split(","), credentials: true } satisfies FastifyCorsOptions);
 
   app.addHook("onRequest", async (req, reply) => {
     const requestId = req.headers["x-request-id"] ?? randomUUID();
@@ -498,7 +498,6 @@ export async function buildPaymentService(deps: PaymentAppDeps): Promise<Fastify
 
   // ---- internal, called by the admin risk service ----
   app.get("/internal/payments", async (req, reply) => {
-    const token = headerString(req.headers, "x-service-token");
     if (!serviceTokenOk(req.headers, env.SERVICE_TOKEN)) {
       return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "invalid service token");
     }
@@ -515,7 +514,6 @@ export async function buildPaymentService(deps: PaymentAppDeps): Promise<Fastify
   app.post<{ Params: { id: string }; Body: { decision?: string; adminId?: string } }>(
     "/internal/payments/:id/review",
     async (req, reply) => {
-      const token = headerString(req.headers, "x-service-token");
       if (!serviceTokenOk(req.headers, env.SERVICE_TOKEN)) {
         return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "invalid service token");
       }

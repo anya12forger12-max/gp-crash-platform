@@ -5,7 +5,7 @@ import { ERROR_CODES, serviceTokenOk, toDecimal, checkMoney } from "@gp/shared-t
 
 import type { ResponsibleGamingEnv } from "./env.js";
 import { DecisionCache, type ResponsibleGamingRepository } from "./repo.js";
-import { evaluate, toCached, type CachedDecision, type DecisionInput } from "./decision.js";
+import { evaluate, toCached, type DecisionInput } from "./decision.js";
 
 /**
  * Responsible gaming service.
@@ -38,7 +38,7 @@ export async function buildResponsibleGamingService(opts: BuildOptions) {
   const now = opts.now ?? (() => new Date());
   const app = Fastify({ logger: env.LOG_LEVEL !== "silent" });
   registerErrorHandler(app);
-  await app.register(cors, { origin: true });
+  await app.register(cors, { origin: env.CORS_ORIGIN.split(",") });
 
   const nowIso = () => now().toISOString();
 

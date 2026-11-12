@@ -8,6 +8,7 @@ export const vipEnvSchema = z.object({
   REDIS_URL: z.string().min(1).url(),
   SERVICE_TOKEN: z.string().min(16),
   WALLET_URL: z.string().url().optional(),
+  CORS_ORIGIN: z.string().default("http://localhost:5173"),
   LOG_LEVEL: z.enum(["fatal", "error", "warn", "info", "debug", "trace", "silent"]).default("info"),
 });
 

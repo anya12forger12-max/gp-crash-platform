@@ -197,7 +197,7 @@ export async function buildTournamentsService(
   const env = tournamentsEnvSchema.parse(opts.env);
   const app = Fastify({ logger: { level: env.LOG_LEVEL } });
   registerErrorHandler(app);
-  await app.register(cors, { origin: true, credentials: true });
+  await app.register(cors, { origin: env.CORS_ORIGIN.split(","), credentials: true });
 
   const wallet = opts.wallet ?? realWallet(env);
   const playerState = opts.playerState ?? realPlayerState(env);

@@ -31,6 +31,7 @@ export const tournamentsEnvSchema = z.object({
   PRIZE_TO_STAKE_MINIMUM: z.coerce.number().min(0).max(10).default(0.5),
   /** how often a finished tournament may be settled before it is considered stuck */
   SETTLE_ATTEMPTS: z.coerce.number().int().positive().max(10).default(3),
+  CORS_ORIGIN: z.string().default("http://localhost:5173"),
   LOG_LEVEL: z.enum(["fatal", "error", "warn", "info", "debug", "trace", "silent"]).default("info"),
 });
 

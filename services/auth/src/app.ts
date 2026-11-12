@@ -25,6 +25,11 @@ import {
   mintRefreshTokenPair,
   verifyRefreshToken,
 } from "./tokens.js";
+import {
+  generateTOTPSecret,
+  verifyTOTP,
+  totpURL,
+} from "./totp.js";
 
 const RESET_OTP_MAX_ATTEMPTS = 5;
 const RESET_OTP_TTL_MS = 10 * 60 * 1000;
@@ -428,7 +433,6 @@ export async function buildAuthService(opts: AuthBuildOptions): Promise<FastifyI
 
   // ---------- Internal (service token) ----------
   const internalAuth = (req: { headers: Record<string, unknown> }): boolean => {
-    const token = headerString(req.headers, "x-service-token");
     return serviceTokenOk(req.headers, env.SERVICE_TOKEN);
   };
 
@@ -484,6 +488,69 @@ export async function buildAuthService(opts: AuthBuildOptions): Promise<FastifyI
     return reply.code(200).send(publicSend(req, { ok: true }));
   });
 
+  // ---------- MFA / TOTP ----------
+  const MFA_TTL_MS = 10 * 60 * 1000; // pending enrollment window
+
+  app.get("/v1/auth/mfa/status", async (req, reply) => {
+    const auth = await authedUser(req);
+    if (!auth) return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "missing or invalid x-user-id");
+    const enabled = await redis.get(`mfa:enabled:${auth.user.id}`);
+    return reply.code(200).send(publicSend(req, { mfaEnabled: enabled === "1" }));
+  });
+
+  app.post("/v1/auth/mfa/enroll", async (req, reply) => {
+    const auth = await authedUser(req);
+    if (!auth) return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "missing or invalid x-user-id");
+    const existing = await redis.get(`mfa:enabled:${auth.user.id}`);
+    if (existing === "1") {
+      return deny(reply, 409, ERROR_CODES.DUPLICATE, "MFA already enabled");
+    }
+    const secret = generateTOTPSecret();
+    await redis.set(`mfa:pending:${auth.user.id}`, secret, "PX", MFA_TTL_MS);
+    return reply.code(200).send(publicSend(req, {
+      secret,
+      qrUrl: totpURL(secret, auth.user.username ?? auth.user.id),
+    }));
+  });
+
+  app.post("/v1/auth/mfa/verify", async (req, reply) => {
+    const auth = await authedUser(req);
+    if (!auth) return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "missing or invalid x-user-id");
+    const body = (req.body ?? {}) as { code?: string };
+    if (!body.code || !/^\d{6}$/.test(body.code)) {
+      return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "6-digit code required");
+    }
+    const secret = await redis.get(`mfa:pending:${auth.user.id}`);
+    if (!secret) {
+      return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "no pending enrollment; call /v1/auth/mfa/enroll first");
+    }
+    if (!verifyTOTP(secret, body.code)) {
+      return deny(reply, 422, ERROR_CODES.INVALID_OTP, "invalid verification code");
+    }
+    await redis.set(`mfa:enabled:${auth.user.id}`, "1");
+    await redis.set(`mfa:secret:${auth.user.id}`, secret);
+    await redis.del(`mfa:pending:${auth.user.id}`);
+    return reply.code(200).send(publicSend(req, { mfaEnabled: true }));
+  });
+
+  app.post("/v1/auth/mfa/disable", async (req, reply) => {
+    const auth = await authedUser(req);
+    if (!auth) return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "missing or invalid x-user-id");
+    const body = (req.body ?? {}) as { code?: string };
+    const enabled = await redis.get(`mfa:enabled:${auth.user.id}`);
+    if (enabled !== "1") {
+      return deny(reply, 409, ERROR_CODES.DUPLICATE, "MFA not enabled");
+    }
+    if (body.code) {
+      const secret = await redis.get(`mfa:secret:${auth.user.id}`);
+      if (!secret || !verifyTOTP(secret, body.code)) {
+        return deny(reply, 422, ERROR_CODES.INVALID_OTP, "invalid verification code");
+      }
+    }
+    await redis.del(`mfa:enabled:${auth.user.id}`);
+    await redis.del(`mfa:secret:${auth.user.id}`);
+    return reply.code(200).send(publicSend(req, { mfaEnabled: false }));
+  });
+
   return app;
 }
-

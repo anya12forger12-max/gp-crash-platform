@@ -7,7 +7,7 @@ import type { EventBus, EventEnvelope } from "@gp/event-bus";
 import { realtimeEnvSchema, type RealtimeEnv } from "../src/env.js";
 import { verifyHandshakeToken, secondsUntilExpiry } from "../src/auth.js";
 import { isValidAmount, isValidBetId, HttpGameClient, type GameClient, type BetPlaceResult } from "../src/game-client.js";
-import { buildRealtime, BoundedFeed, anonFor, GAME_ROOM, SERVER_EVENTS, CLIENT_EVENTS, makeToken } from "../src/realtime.js";
+import { buildRealtime, BoundedFeed, anonFor, SERVER_EVENTS, CLIENT_EVENTS, makeToken } from "../src/realtime.js";
 
 const env: RealtimeEnv = realtimeEnvSchema.parse({
   NODE_ENV: "test",

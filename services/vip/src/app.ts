@@ -33,7 +33,7 @@ export async function buildVipService(deps: VipAppDeps): Promise<FastifyInstance
   const { env, repo } = deps;
   const app = Fastify({ logger: { level: env.LOG_LEVEL }, genReqId: () => randomUUID() });
   registerErrorHandler(app);
-  await app.register(cors, { origin: true, credentials: true } satisfies FastifyCorsOptions);
+  await app.register(cors, { origin: env.CORS_ORIGIN.split(","), credentials: true } satisfies FastifyCorsOptions);
 
   app.addHook("onRequest", async (req, reply) => {
     const requestId = req.headers["x-request-id"] ?? randomUUID();
@@ -228,7 +228,6 @@ export async function buildVipService(deps: VipAppDeps): Promise<FastifyInstance
   app.post<{ Body: { userId?: string; wageredAmount?: string; rakebackAmount?: string } }>(
     "/internal/vip/activity",
     async (req, reply) => {
-      const token = headerString(req.headers, "x-service-token");
       if (!serviceTokenOk(req.headers, env.SERVICE_TOKEN)) {
         return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "invalid service token");
       }

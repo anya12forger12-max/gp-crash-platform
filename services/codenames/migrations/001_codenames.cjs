@@ -8,7 +8,7 @@ export default async function (pgm: any) {
     red_team_words: { type: "text[]", notNull: true, default: pgm.func("ARRAY[]::text[]") },
     blue_team_words: { type: "text[]", notNull: true, default: pgm.func("ARRAY[]::text[]") },
     neutral_words: { type: "text[]", notNull: true, default: pgm.func("ARRAY[]::text[]") },
-    assassin_word: { type: "varchar(64)", notNull: true },
+    assassin_word: { type: "varchar(64)", notNull: true, default: "" },
     status: { type: "varchar(16)", notNull: true, default: "setup" },
     current_team: { type: "varchar(8)", notNull: true, default: "red" },
     created_at: { type: "timestamp with time zone", notNull: true, default: pgm.func("now()") },

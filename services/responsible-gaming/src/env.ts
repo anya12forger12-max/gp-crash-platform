@@ -32,6 +32,7 @@ export const responsibleGamingEnvSchema = z.object({
   DECISION_TTL_SECONDS: z.coerce.number().int().positive().max(300).default(15),
   /** allow an operator to lift a limit; players can only ever lower one */
   ALLOW_OPERATOR_LIMIT_RAISE: z.coerce.boolean().default(false),
+  CORS_ORIGIN: z.string().default("http://localhost:5173"),
   LOG_LEVEL: z.enum(["fatal", "error", "warn", "info", "debug", "trace", "silent"]).default("info"),
 });
 

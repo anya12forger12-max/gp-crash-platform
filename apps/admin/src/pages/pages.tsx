@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useNavigate, useLocation } from "react-router-dom";
 import { useSelector, useDispatch } from "react-redux";
 import { Button, Card, SectionTitle, Stat, Skeleton, ErrorState, EmptyState, ConfirmDialog, Input, Badge } from "@gp/ui";
@@ -313,12 +313,15 @@ export function SupportTicketsPage() {
   const [resolutionNote, setResolutionNote] = useState("");
   const [busy, setBusy] = useState(false);
 
-  const load = () =>
-    adminApi<{ tickets: Ticket[] }>("/v1/admin/support/tickets")
-      .then((r) => { setTickets(r.tickets); setError(null); })
-      .catch((e) => setError(e instanceof Error ? e.message : "Could not load tickets"));
+  const load = useCallback(
+    () =>
+      adminApi<{ tickets: Ticket[] }>("/v1/admin/support/tickets")
+        .then((r) => { setTickets(r.tickets); setError(null); })
+        .catch((e) => setError(e instanceof Error ? e.message : "Could not load tickets")),
+    [],
+  );
 
-  useEffect(() => { void load(); }, []);
+  useEffect(() => { void load(); }, [load]);
 
   useEffect(() => {
     let cancelled = false;

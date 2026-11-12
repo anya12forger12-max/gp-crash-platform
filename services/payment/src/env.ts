@@ -22,6 +22,7 @@ export const paymentEnvSchema = z.object({
   CRYPTO_WEBHOOK_SECRET: z.string().min(16).optional(),
   FIAT_WEBHOOK_SECRET: z.string().min(16).optional(),
   WALLET_URL: z.string().url().optional(),
+  CORS_ORIGIN: z.string().default("http://localhost:5173"),
   LOG_LEVEL: z.enum(["fatal", "error", "warn", "info", "debug", "trace", "silent"]).default("info"),
 });
 

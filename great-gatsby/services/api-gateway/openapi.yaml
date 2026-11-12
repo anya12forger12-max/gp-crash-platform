@@ -1,0 +1,19 @@
+openapi: 3.0.3
+info:
+  title: Great Gatsby API Gateway
+  version: 1.0.0
+servers:
+  - url: http://localhost:3000
+paths:
+  /health:
+    get:
+      summary: Health check
+      responses:
+        "200":
+          description: OK
+  /ready:
+    get:
+      summary: Readiness check
+      responses:
+        "200":
+          description: Ready

@@ -43,7 +43,6 @@ vi.mock("../src/api/client.js", async () => {
 
 const tableMock = endpoints.pokerTable as unknown as ReturnType<typeof vi.fn>;
 const joinMock = endpoints.pokerJoin as unknown as ReturnType<typeof vi.fn>;
-const leaveMock = endpoints.pokerLeave as unknown as ReturnType<typeof vi.fn>;
 const dealMock = endpoints.pokerDeal as unknown as ReturnType<typeof vi.fn>;
 const actMock = endpoints.pokerAct as unknown as ReturnType<typeof vi.fn>;
 

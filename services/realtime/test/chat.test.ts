@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, afterEach } from "vitest";
 import { CLIENT_EVENTS, SERVER_EVENTS } from "../src/realtime.js";
 import { realtimeEnvSchema } from "../src/env.js";
 import { buildRealtime, makeToken } from "../src/realtime.js";

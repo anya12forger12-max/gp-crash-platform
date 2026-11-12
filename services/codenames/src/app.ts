@@ -33,7 +33,7 @@ type JWTPayload = {
 export async function buildCodenamesService(env: CodenamesEnv): Promise<FastifyInstance> {
   const app = Fastify({ logger: { level: env.LOG_LEVEL } });
 
-  await app.register(cors, { origin: true });
+  await app.register(cors, { origin: env.CORS_ORIGIN.split(",") });
   await app.register(jwt, {
     secret: env.JWT_ACCESS_SECRET,
     sign: { expiresIn: Math.floor(900) },

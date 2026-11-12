@@ -1,5 +1,5 @@
 import Redis from "ioredis";
-import type { InternalEvent, InternalEventType } from "@gp/shared-types";
+import type { InternalEventType } from "@gp/shared-types";
 import { monoidUlid } from "@gp/shared-types";
 
 const STREAM_PREFIX = "events:";
@@ -29,7 +29,7 @@ export interface PublishResult {
 export interface PublishChannelResult {
   channel: string;
 }
-export interface ConsumerOptions<TEvent extends InternalEventType = InternalEventType> {
+export interface ConsumerOptions {
   group: string;
   consumer: string;
   /** max retries before an event goes to dlq:{event} (default 5) */
@@ -194,7 +194,7 @@ export class EventBus {
   async subscribe<TEvent extends InternalEventType>(
     handler: (envelope: EventEnvelope & { type: TEvent }) => Promise<void> | void,
     events: TEvent[],
-    options: ConsumerOptions<TEvent>
+    options: ConsumerOptions
   ): Promise<() => Promise<void>> {
     const { group, consumer, maxRetries = 5, blockMs = 5000, batchSize = 25, isProcessed, markProcessed, onError } = options;
     let stopping = false;
@@ -231,26 +231,37 @@ export class EventBus {
             await this.consumer.xack(streamKey, group, streamId);
             continue;
           }
-          try {
-            if (isProcessed && (await isProcessed(envelope))) {
+          // Retry the handler up to `maxRetries` times before dead-lettering.
+          // Previously every failure was DLQ'd on the first attempt, which
+          // silently ignored the documented `maxRetries` option.
+          let attempt = 0;
+          for (;;) {
+            try {
+              if (isProcessed && (await isProcessed(envelope))) {
+                await this.consumer.xack(streamKey, group, streamId);
+                break;
+              }
+              await handler(envelope as EventEnvelope & { type: TEvent });
+              if (markProcessed) await markProcessed(envelope);
               await this.consumer.xack(streamKey, group, streamId);
-              continue;
+              break;
+            } catch (err) {
+              attempt += 1;
+              onError?.(err);
+              if (attempt > maxRetries) {
+                await this.consumer.xadd(
+                  toDlqKey(type),
+                  "MAXLEN",
+                  "~",
+                  String(STREAM_MAXLEN),
+                  "*",
+                  "envelope",
+                  JSON.stringify({ ...envelope, error: String(err) }),
+                );
+                await this.consumer.xack(streamKey, group, streamId);
+                break;
+              }
             }
-            await handler(envelope as EventEnvelope & { type: TEvent });
-            if (markProcessed) await markProcessed(envelope);
-            await this.consumer.xack(streamKey, group, streamId);
-          } catch (err) {
-            onError?.(err);
-            await this.consumer.xadd(
-              toDlqKey(type),
-              "MAXLEN",
-              "~",
-              String(STREAM_MAXLEN),
-              "*",
-              "envelope",
-              JSON.stringify({ ...envelope, error: String(err) }),
-            );
-            await this.consumer.xack(streamKey, group, streamId);
           }
         }
       }
