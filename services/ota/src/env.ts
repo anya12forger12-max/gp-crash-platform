@@ -18,6 +18,8 @@ export const otaEnvSchema = z.object({
     .default("true")
     .transform((v) => v === "true"),
   CORS_ORIGIN: z.string().default("http://localhost:5173"),
+  RATELIMIT_MAX_REQUESTS: z.coerce.number().int().positive().default(120),
+  RATELIMIT_WINDOW_MS: z.coerce.number().int().positive().default(60_000),
   LOG_LEVEL: z.enum(["fatal", "error", "warn", "info", "debug", "trace", "silent"]).default("info"),
 });
 

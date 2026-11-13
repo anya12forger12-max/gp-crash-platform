@@ -1,6 +1,4 @@
-import { pgm } from "node-pg-migrate";
-
-export default async function (pgm: any) {
+const up = (pgm) => {
   pgm.createTable("gin_rummy_games", {
     id: { type: "uuid", notNull: true, primaryKey: true, default: pgm.func("gen_random_uuid()") },
     session_id: { type: "uuid", notNull: true },
@@ -20,3 +18,9 @@ export default async function (pgm: any) {
   pgm.createIndex("gin_rummy_games", ["player1_id"]);
   pgm.createIndex("gin_rummy_games", ["player2_id"]);
 }
+
+const down = (pgm) => {
+  pgm.dropTable("gin_rummy_games", { ifExists: true, cascade: true });
+};
+
+module.exports = { up, down };

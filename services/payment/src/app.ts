@@ -1,7 +1,8 @@
-import { registerErrorHandler } from "@gp/config";
+import { registerErrorHandler, checkRateLimit } from "@gp/config";
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
 import cors, { type FastifyCorsOptions } from "@fastify/cors";
 import { randomUUID } from "node:crypto";
+import { Redis } from "ioredis";
 import { Readable } from "node:stream";
 import { ERROR_CODES, type ApiErrorResponse, type ApiSuccessResponse, type InternalEventType, serviceTokenOk, toDecimal } from "@gp/shared-types";
 import type { PaymentEnv } from "./env.js";
@@ -87,7 +88,18 @@ export async function buildPaymentService(deps: PaymentAppDeps): Promise<Fastify
   const { env, repo } = deps;
   const required = confirmationRequirements(env.CRYPTO_CONFIRMATIONS);
   const seed = deps.addressSeed ?? env.SERVICE_TOKEN;
+  const redis = new Redis(env.REDIS_URL);
   const app = Fastify({ logger: { level: env.LOG_LEVEL }, genReqId: () => randomUUID() });
+
+  app.addHook("preHandler", async (req, reply) => {
+    const path = req.url.split("?")[0] ?? req.url;
+    if (path === "/health" || path === "/ready") return;
+    const decision = await checkRateLimit(redis, null, req.ip, env.RATELIMIT_MAX_REQUESTS, env.RATELIMIT_WINDOW_MS, "payment");
+    if (!decision.allowed) {
+      reply.header("retry-after", String(Math.ceil(decision.retryAfterMs / 1000)));
+      return reply.code(429).send({ error: { code: "RATE_LIMITED", message: "rate limit exceeded" } });
+    }
+  });
 
   /**
    * Validate payment gateway configuration before registering routes.

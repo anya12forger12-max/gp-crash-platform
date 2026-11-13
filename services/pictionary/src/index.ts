@@ -3,7 +3,7 @@ import { buildPictionaryService } from "./app.js";
 import { getPool } from "./db.js";
 
 const env = loadPictionaryEnv();
-const pool = getPool(env.REDIS_URL);
+const pool = getPool(env.DATABASE_URL);
 
 const app = await buildPictionaryService(env);
 

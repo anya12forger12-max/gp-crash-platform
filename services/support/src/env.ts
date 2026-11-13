@@ -9,6 +9,8 @@ import { z } from "zod";
  * which proxies agent calls here and writes the audit entry.
  */
 export const supportEnvSchema = z.object({
+  RATELIMIT_MAX_REQUESTS: z.coerce.number().int().positive().default(120),
+  RATELIMIT_WINDOW_MS: z.coerce.number().int().positive().default(60_000),
   NODE_ENV: z.enum(["development", "test", "production", "staging"]).default("development"),
   PORT: z.coerce.number().int().positive().default(3015),
   DATABASE_URL: z.string().min(1).url(),

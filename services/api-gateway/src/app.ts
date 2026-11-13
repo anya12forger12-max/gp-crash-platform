@@ -274,7 +274,7 @@ export async function buildGateway(opts: GatewayBuildOptions): Promise<FastifyIn
       // Public paths need no JWT, but credential-bearing ones are still rate
       // limited per IP so password/TOTP guessing is not free (admin prompt §B.1).
       if (!RATE_LIMITED_PUBLIC_PATHS.has(path)) return;
-      const decision = await checkRateLimit(redis, null, req.ip, env.PUBLIC_RATE_LIMIT_MAX_REQUESTS, env.PUBLIC_RATE_LIMIT_WINDOW_MS);
+      const decision = await checkRateLimit(redis, null, req.ip, env.PUBLIC_RATE_LIMIT_MAX_REQUESTS, env.PUBLIC_RATE_LIMIT_WINDOW_MS, "gateway");
       if (!decision.allowed) {
         reply.header("retry-after", String(Math.ceil(decision.retryAfterMs / 1000)));
         return deny(reply, 429, ERROR_CODES.RATE_LIMITED, "rate limit exceeded", decision.retryAfterMs);
@@ -293,7 +293,7 @@ export async function buildGateway(opts: GatewayBuildOptions): Promise<FastifyIn
       const admin = verifyAdminJwt(token, env.ADMIN_JWT_SECRET);
       if (!admin.ok) return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "invalid or expired admin token");
 
-      const decision = await checkRateLimit(redis, `admin:ip:${req.ip}`, req.ip, env.ADMIN_RATE_LIMIT_MAX_REQUESTS, env.ADMIN_RATE_LIMIT_WINDOW_MS);
+      const decision = await checkRateLimit(redis, `admin:ip:${req.ip}`, req.ip, env.ADMIN_RATE_LIMIT_MAX_REQUESTS, env.ADMIN_RATE_LIMIT_WINDOW_MS, "gateway");
       if (!decision.allowed) {
         reply.header("retry-after", String(Math.ceil(decision.retryAfterMs / 1000)));
         return deny(reply, 429, ERROR_CODES.RATE_LIMITED, "rate limit exceeded", decision.retryAfterMs);
@@ -333,7 +333,7 @@ export async function buildGateway(opts: GatewayBuildOptions): Promise<FastifyIn
     const movesMoney = action === "deposit" || action === "withdraw";
     const scopeKey = movesMoney ? `${verified.userId}:money` : verified.userId;
     const max = movesMoney ? env.MONEY_RATE_LIMIT_MAX_REQUESTS : env.RATE_LIMIT_MAX_REQUESTS;
-    const decision = await checkRateLimit(redis, scopeKey, req.ip, max, env.RATE_LIMIT_WINDOW_MS);
+    const decision = await checkRateLimit(redis, scopeKey, req.ip, max, env.RATE_LIMIT_WINDOW_MS, "gateway");
     if (!decision.allowed) {
       reply.header("retry-after", String(Math.ceil(decision.retryAfterMs / 1000)));
       return deny(reply, 429, ERROR_CODES.RATE_LIMITED, "rate limit exceeded", decision.retryAfterMs);
@@ -444,7 +444,7 @@ export async function buildGateway(opts: GatewayBuildOptions): Promise<FastifyIn
       // upgrades bypass the preHandler rate limiter entirely, so the socket path
       // needs its own budget
       rateLimit: async (ip: string) => {
-        const d = await checkRateLimit(redis, "ws:ip", ip, env.RATE_LIMIT_MAX_REQUESTS, env.RATE_LIMIT_WINDOW_MS);
+        const d = await checkRateLimit(redis, "ws:ip", ip, env.RATE_LIMIT_MAX_REQUESTS, env.RATE_LIMIT_WINDOW_MS, "gateway");
         return { allowed: d.allowed, retryAfterMs: d.retryAfterMs };
       },
     });

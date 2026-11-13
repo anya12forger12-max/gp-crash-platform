@@ -57,7 +57,7 @@ export async function buildGameEngineService(env: GameEngineEnv): Promise<Fastif
     const token = authHeader.replace("Bearer ", "");
     const decoded = await app.jwt.verify<JWTPayload>(token);
 
-    const pool = getPool(env.REDIS_URL);
+    const pool = getPool(env.DATABASE_URL);
     const session = await createSession(pool, {
       id: randomUUID(),
       game_type: parsed.data.game_type,
@@ -73,7 +73,7 @@ export async function buildGameEngineService(env: GameEngineEnv): Promise<Fastif
   // ---------- get session ----------
   app.get("/v1/game/sessions/:id", async (req, reply) => {
     const { id } = req.params as { id: string };
-    const pool = getPool(env.REDIS_URL);
+    const pool = getPool(env.DATABASE_URL);
     const session = await getSession(pool, id);
     if (!session) {
       return reply.code(404).send({ error: "SESSION_NOT_FOUND", message: "session not found" });
@@ -95,7 +95,7 @@ export async function buildGameEngineService(env: GameEngineEnv): Promise<Fastif
     }
     const decoded = await app.jwt.verify<JWTPayload>(token);
 
-    const pool = getPool(env.REDIS_URL);
+    const pool = getPool(env.DATABASE_URL);
     const session = await getSession(pool, parsed.data.session_id);
     if (!session) {
       return reply.code(404).send({ error: "SESSION_NOT_FOUND", message: "session not found" });
@@ -111,7 +111,7 @@ export async function buildGameEngineService(env: GameEngineEnv): Promise<Fastif
   // ---------- end session ----------
   app.post("/v1/game/sessions/:id/end", async (req, reply) => {
     const { id } = req.params as { id: string };
-    const pool = getPool(env.REDIS_URL);
+    const pool = getPool(env.DATABASE_URL);
     await endSession(pool, id);
     return reply.send({ ok: true });
   });

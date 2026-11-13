@@ -66,7 +66,7 @@ export async function buildPictionaryService(env: PictionaryEnv): Promise<Fastif
     const token = authHeader.replace("Bearer ", "");
     const decoded = await app.jwt.verify<JWTPayload>(token);
 
-    const pool = getPool(env.REDIS_URL);
+    const pool = getPool(env.DATABASE_URL);
     const word = await getRandomWord(pool);
     const round = await createRound(pool, {
       id: randomUUID(),
@@ -81,7 +81,7 @@ export async function buildPictionaryService(env: PictionaryEnv): Promise<Fastif
   // ---------- get round ----------
   app.get("/v1/pictionary/rounds/:id", async (req, reply) => {
     const { id } = req.params as { id: string };
-    const pool = getPool(env.REDIS_URL);
+    const pool = getPool(env.DATABASE_URL);
     const round = await getRound(pool, id);
     if (!round) {
       return reply.code(404).send({ error: "ROUND_NOT_FOUND", message: "round not found" });
@@ -105,7 +105,7 @@ export async function buildPictionaryService(env: PictionaryEnv): Promise<Fastif
     const token = authHeader.replace("Bearer ", "");
     const decoded = await app.jwt.verify<JWTPayload>(token);
 
-    const pool = getPool(env.REDIS_URL);
+    const pool = getPool(env.DATABASE_URL);
     const round = await getRound(pool, roundId);
     if (!round) {
       return reply.code(404).send({ error: "ROUND_NOT_FOUND", message: "round not found" });

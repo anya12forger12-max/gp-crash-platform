@@ -141,6 +141,8 @@ services:
       JWT_REFRESH_SECRET: "local-refresh-secret-0123456789abcdef"
       NODE_ENV: "production"
       PAYMENT_URL: "http://payment:3006"
+      RATELIMIT_MAX_REQUESTS: "120"
+      RATELIMIT_WINDOW_MS: "1"
       REDIS_URL: "redis://redis:6379"
       SERVICE_TOKEN: "local-internal-service-token-0123456789"
       WALLET_URL: "http://wallet:3002"
@@ -151,6 +153,78 @@ services:
         condition: service_healthy
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3001/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+  chat:
+    image: gp/chat:local
+    restart: unless-stopped
+    networks: [gp]
+    ports: ["3016:3016"]
+    environment:
+      ADMIN_JWT_SECRET: "local-admin-secret-0123456789abcdefghi"
+      ADMIN_RISK_URL: "http://admin-risk:3011"
+      AUTH_URL: "http://auth:3001"
+      CDN_BASE_URL: "http://cdn.localhost:9000"
+      CORS_ORIGIN: "http://localhost:5173"
+      CRYPTO_PROVIDER_BASE_URL: "http://crypto-provider.localhost:4010"
+      DATABASE_URL: "postgres://gp:gp_dev_password@postgres:5432/gp?options=-csearch_path%3Dchat"
+      FIAT_PROVIDER_BASE_URL: "http://fiat-provider.localhost:4011"
+      GAME_URL: "http://game:3003"
+      HISTORY_URL: "http://history:3005"
+      JWT_ACCESS_SECRET: "local-access-secret-0123456789abcdef"
+      JWT_REFRESH_SECRET: "local-refresh-secret-0123456789abcdef"
+      NODE_ENV: "production"
+      PAYMENT_URL: "http://payment:3006"
+      REALTIME_URL: "http://realtime:3010"
+      REDIS_URL: "redis://redis:6379"
+      SERVICE_TOKEN: "local-internal-service-token-0123456789"
+      WALLET_URL: "http://wallet:3002"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3016/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+  codenames:
+    image: gp/codenames:local
+    restart: unless-stopped
+    networks: [gp]
+    ports: ["3017:3017"]
+    environment:
+      ADMIN_JWT_SECRET: "local-admin-secret-0123456789abcdefghi"
+      ADMIN_RISK_URL: "http://admin-risk:3011"
+      AUTH_URL: "http://auth:3001"
+      CDN_BASE_URL: "http://cdn.localhost:9000"
+      CORS_ORIGIN: "http://localhost:5173"
+      CRYPTO_PROVIDER_BASE_URL: "http://crypto-provider.localhost:4010"
+      DATABASE_URL: "postgres://gp:gp_dev_password@postgres:5432/gp?options=-csearch_path%3Dcodenames"
+      FIAT_PROVIDER_BASE_URL: "http://fiat-provider.localhost:4011"
+      GAME_URL: "http://game:3003"
+      HISTORY_URL: "http://history:3005"
+      JWT_ACCESS_SECRET: "local-access-secret-0123456789abcdef"
+      JWT_REFRESH_SECRET: "local-refresh-secret-0123456789abcdef"
+      NODE_ENV: "production"
+      PAYMENT_URL: "http://payment:3006"
+      REALTIME_URL: "http://realtime:3010"
+      REDIS_URL: "redis://redis:6379"
+      SERVICE_TOKEN: "local-internal-service-token-0123456789"
+      WALLET_URL: "http://wallet:3002"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3017/health || exit 1"]
       interval: 10s
       timeout: 5s
       retries: 12
@@ -176,6 +250,8 @@ services:
       JWT_REFRESH_SECRET: "local-refresh-secret-0123456789abcdef"
       NODE_ENV: "production"
       PAYMENT_URL: "http://payment:3006"
+      RATELIMIT_MAX_REQUESTS: "120"
+      RATELIMIT_WINDOW_MS: "1"
       REDIS_URL: "redis://redis:6379"
       SERVICE_TOKEN: "local-internal-service-token-0123456789"
       WALLET_URL: "http://wallet:3002"
@@ -191,6 +267,78 @@ services:
       retries: 12
       start_period: 20s
 
+  game-engine:
+    image: gp/game-engine:local
+    restart: unless-stopped
+    networks: [gp]
+    ports: ["3018:3018"]
+    environment:
+      ADMIN_JWT_SECRET: "local-admin-secret-0123456789abcdefghi"
+      ADMIN_RISK_URL: "http://admin-risk:3011"
+      AUTH_URL: "http://auth:3001"
+      CDN_BASE_URL: "http://cdn.localhost:9000"
+      CORS_ORIGIN: "http://localhost:5173"
+      CRYPTO_PROVIDER_BASE_URL: "http://crypto-provider.localhost:4010"
+      DATABASE_URL: "postgres://gp:gp_dev_password@postgres:5432/gp?options=-csearch_path%3Dgame_engine"
+      FIAT_PROVIDER_BASE_URL: "http://fiat-provider.localhost:4011"
+      GAME_URL: "http://game:3003"
+      HISTORY_URL: "http://history:3005"
+      JWT_ACCESS_SECRET: "local-access-secret-0123456789abcdef"
+      JWT_REFRESH_SECRET: "local-refresh-secret-0123456789abcdef"
+      NODE_ENV: "production"
+      PAYMENT_URL: "http://payment:3006"
+      REALTIME_URL: "http://realtime:3010"
+      REDIS_URL: "redis://redis:6379"
+      SERVICE_TOKEN: "local-internal-service-token-0123456789"
+      WALLET_URL: "http://wallet:3002"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3018/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+  gin-rummy:
+    image: gp/gin-rummy:local
+    restart: unless-stopped
+    networks: [gp]
+    ports: ["3019:3019"]
+    environment:
+      ADMIN_JWT_SECRET: "local-admin-secret-0123456789abcdefghi"
+      ADMIN_RISK_URL: "http://admin-risk:3011"
+      AUTH_URL: "http://auth:3001"
+      CDN_BASE_URL: "http://cdn.localhost:9000"
+      CORS_ORIGIN: "http://localhost:5173"
+      CRYPTO_PROVIDER_BASE_URL: "http://crypto-provider.localhost:4010"
+      DATABASE_URL: "postgres://gp:gp_dev_password@postgres:5432/gp?options=-csearch_path%3Dgin_rummy"
+      FIAT_PROVIDER_BASE_URL: "http://fiat-provider.localhost:4011"
+      GAME_URL: "http://game:3003"
+      HISTORY_URL: "http://history:3005"
+      JWT_ACCESS_SECRET: "local-access-secret-0123456789abcdef"
+      JWT_REFRESH_SECRET: "local-refresh-secret-0123456789abcdef"
+      NODE_ENV: "production"
+      PAYMENT_URL: "http://payment:3006"
+      REALTIME_URL: "http://realtime:3010"
+      REDIS_URL: "redis://redis:6379"
+      SERVICE_TOKEN: "local-internal-service-token-0123456789"
+      WALLET_URL: "http://wallet:3002"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3019/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
   history:
     image: gp/history:local
     restart: unless-stopped
@@ -201,7 +349,7 @@ services:
       ADMIN_RISK_URL: "http://admin-risk:3011"
       AUTH_URL: "http://auth:3001"
       CDN_BASE_URL: "http://cdn.localhost:9000"
-      CORS_ORIGIN: "https://localhost,http://localhost:5173"
+      CORS_ORIGIN: "http://localhost:5173"
       CRYPTO_PROVIDER_BASE_URL: "http://crypto-provider.localhost:4010"
       DATABASE_URL: "postgres://gp:gp_dev_password@postgres:5432/gp?options=-csearch_path%3Dhistory"
       FIAT_PROVIDER_BASE_URL: "http://fiat-provider.localhost:4011"
@@ -226,6 +374,41 @@ services:
       retries: 12
       start_period: 20s
 
+  leaderboard:
+    image: gp/leaderboard:local
+    restart: unless-stopped
+    networks: [gp]
+    ports: ["3020:3020"]
+    environment:
+      ADMIN_JWT_SECRET: "local-admin-secret-0123456789abcdefghi"
+      ADMIN_RISK_URL: "http://admin-risk:3011"
+      AUTH_URL: "http://auth:3001"
+      CDN_BASE_URL: "http://cdn.localhost:9000"
+      CORS_ORIGIN: "http://localhost:5173"
+      CRYPTO_PROVIDER_BASE_URL: "http://crypto-provider.localhost:4010"
+      DATABASE_URL: "postgres://gp:gp_dev_password@postgres:5432/gp?options=-csearch_path%3Dleaderboard"
+      FIAT_PROVIDER_BASE_URL: "http://fiat-provider.localhost:4011"
+      GAME_URL: "http://game:3003"
+      HISTORY_URL: "http://history:3005"
+      JWT_ACCESS_SECRET: "local-access-secret-0123456789abcdef"
+      JWT_REFRESH_SECRET: "local-refresh-secret-0123456789abcdef"
+      NODE_ENV: "production"
+      PAYMENT_URL: "http://payment:3006"
+      REDIS_URL: "redis://redis:6379"
+      SERVICE_TOKEN: "local-internal-service-token-0123456789"
+      WALLET_URL: "http://wallet:3002"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3020/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
   ota:
     image: gp/ota:local
     restart: unless-stopped
@@ -236,7 +419,7 @@ services:
       ADMIN_RISK_URL: "http://admin-risk:3011"
       AUTH_URL: "http://auth:3001"
       CDN_BASE_URL: "http://cdn.localhost:9000"
-      CORS_ORIGIN: "https://localhost,http://localhost:5173"
+      CORS_ORIGIN: "http://localhost:5173"
       CRYPTO_PROVIDER_BASE_URL: "http://crypto-provider.localhost:4010"
       DATABASE_URL: "postgres://gp:gp_dev_password@postgres:5432/gp?options=-csearch_path%3Dota"
       FIAT_PROVIDER_BASE_URL: "http://fiat-provider.localhost:4011"
@@ -246,6 +429,8 @@ services:
       JWT_REFRESH_SECRET: "local-refresh-secret-0123456789abcdef"
       NODE_ENV: "production"
       PAYMENT_URL: "http://payment:3006"
+      RATELIMIT_MAX_REQUESTS: "120"
+      RATELIMIT_WINDOW_MS: "1"
       REDIS_URL: "redis://redis:6379"
       SERVICE_TOKEN: "local-internal-service-token-0123456789"
       WALLET_URL: "http://wallet:3002"
@@ -271,7 +456,7 @@ services:
       ADMIN_RISK_URL: "http://admin-risk:3011"
       AUTH_URL: "http://auth:3001"
       CDN_BASE_URL: "http://cdn.localhost:9000"
-      CORS_ORIGIN: "https://localhost,http://localhost:5173"
+      CORS_ORIGIN: "http://localhost:5173"
       CRYPTO_CONFIRMATIONS: "BTC:3,ETH:12,TRX:20,SOL:31"
       CRYPTO_PROVIDER_BASE_URL: "http://crypto-provider.localhost:4010"
       CRYPTO_WEBHOOK_SECRET: "LLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLL"
@@ -284,6 +469,8 @@ services:
       JWT_REFRESH_SECRET: "local-refresh-secret-0123456789abcdef"
       NODE_ENV: "production"
       PAYMENT_URL: "http://payment:3006"
+      RATELIMIT_MAX_REQUESTS: "120"
+      RATELIMIT_WINDOW_MS: "1"
       REDIS_URL: "redis://redis:6379"
       SERVICE_TOKEN: "local-internal-service-token-0123456789"
       WALLET_URL: "http://wallet:3002"
@@ -295,6 +482,42 @@ services:
         condition: service_healthy
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3006/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+  pictionary:
+    image: gp/pictionary:local
+    restart: unless-stopped
+    networks: [gp]
+    ports: ["3021:3021"]
+    environment:
+      ADMIN_JWT_SECRET: "local-admin-secret-0123456789abcdefghi"
+      ADMIN_RISK_URL: "http://admin-risk:3011"
+      AUTH_URL: "http://auth:3001"
+      CDN_BASE_URL: "http://cdn.localhost:9000"
+      CORS_ORIGIN: "http://localhost:5173"
+      CRYPTO_PROVIDER_BASE_URL: "http://crypto-provider.localhost:4010"
+      DATABASE_URL: "postgres://gp:gp_dev_password@postgres:5432/gp?options=-csearch_path%3Dpictionary"
+      FIAT_PROVIDER_BASE_URL: "http://fiat-provider.localhost:4011"
+      GAME_URL: "http://game:3003"
+      HISTORY_URL: "http://history:3005"
+      JWT_ACCESS_SECRET: "local-access-secret-0123456789abcdef"
+      JWT_REFRESH_SECRET: "local-refresh-secret-0123456789abcdef"
+      NODE_ENV: "production"
+      PAYMENT_URL: "http://payment:3006"
+      REALTIME_URL: "http://realtime:3010"
+      REDIS_URL: "redis://redis:6379"
+      SERVICE_TOKEN: "local-internal-service-token-0123456789"
+      WALLET_URL: "http://wallet:3002"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3021/health || exit 1"]
       interval: 10s
       timeout: 5s
       retries: 12
@@ -344,7 +567,7 @@ services:
       ADMIN_RISK_URL: "http://admin-risk:3011"
       AUTH_URL: "http://auth:3001"
       CDN_BASE_URL: "http://cdn.localhost:9000"
-      CORS_ORIGIN: "https://localhost,http://localhost:5173"
+      CORS_ORIGIN: "http://localhost:5173"
       CRYPTO_PROVIDER_BASE_URL: "http://crypto-provider.localhost:4010"
       DATABASE_URL: "postgres://gp:gp_dev_password@postgres:5432/gp?options=-csearch_path%3Dreferral"
       FIAT_PROVIDER_BASE_URL: "http://fiat-provider.localhost:4011"
@@ -382,7 +605,7 @@ services:
       ALLOW_OPERATOR_LIMIT_RAISE: "false"
       AUTH_URL: "http://auth:3001"
       CDN_BASE_URL: "http://cdn.localhost:9000"
-      CORS_ORIGIN: "https://localhost,http://localhost:5173"
+      CORS_ORIGIN: "http://localhost:5173"
       CRYPTO_PROVIDER_BASE_URL: "http://crypto-provider.localhost:4010"
       DATABASE_URL: "postgres://gp:gp_dev_password@postgres:5432/gp?options=-csearch_path%3Dresponsible_gaming"
       DECISION_TTL_SECONDS: "15"
@@ -423,7 +646,7 @@ services:
       ADMIN_RISK_URL: "http://admin-risk:3011"
       AUTH_URL: "http://auth:3001"
       CDN_BASE_URL: "http://cdn.localhost:9000"
-      CORS_ORIGIN: "https://localhost,http://localhost:5173"
+      CORS_ORIGIN: "http://localhost:5173"
       CRYPTO_PROVIDER_BASE_URL: "http://crypto-provider.localhost:4010"
       DATABASE_URL: "postgres://gp:gp_dev_password@postgres:5432/gp?options=-csearch_path%3Drewards"
       FIAT_PROVIDER_BASE_URL: "http://fiat-provider.localhost:4011"
@@ -462,7 +685,7 @@ services:
       ADMIN_RISK_URL: "http://admin-risk:3011"
       AUTH_URL: "http://auth:3001"
       CDN_BASE_URL: "http://cdn.localhost:9000"
-      CORS_ORIGIN: "https://localhost,http://localhost:5173"
+      CORS_ORIGIN: "http://localhost:5173"
       CRYPTO_PROVIDER_BASE_URL: "http://crypto-provider.localhost:4010"
       DATABASE_URL: "postgres://gp:gp_dev_password@postgres:5432/gp?options=-csearch_path%3Dsupport"
       FIAT_PROVIDER_BASE_URL: "http://fiat-provider.localhost:4011"
@@ -472,6 +695,8 @@ services:
       JWT_REFRESH_SECRET: "local-refresh-secret-0123456789abcdef"
       NODE_ENV: "production"
       PAYMENT_URL: "http://payment:3006"
+      RATELIMIT_MAX_REQUESTS: "120"
+      RATELIMIT_WINDOW_MS: "1"
       REDIS_URL: "redis://redis:6379"
       SERVICE_TOKEN: "local-internal-service-token-0123456789"
       WALLET_URL: "http://wallet:3002"
@@ -497,7 +722,7 @@ services:
       ADMIN_RISK_URL: "http://admin-risk:3011"
       AUTH_URL: "http://auth:3001"
       CDN_BASE_URL: "http://cdn.localhost:9000"
-      CORS_ORIGIN: "https://localhost,http://localhost:5173"
+      CORS_ORIGIN: "http://localhost:5173"
       CRYPTO_PROVIDER_BASE_URL: "http://crypto-provider.localhost:4010"
       DATABASE_URL: "postgres://gp:gp_dev_password@postgres:5432/gp?options=-csearch_path%3Dtournaments"
       ENTRY_FEE_CAP: "100"
@@ -510,6 +735,8 @@ services:
       NODE_ENV: "production"
       PAYMENT_URL: "http://payment:3006"
       PRIZE_TO_STAKE_MINIMUM: "0.5"
+      RATELIMIT_MAX_REQUESTS: "120"
+      RATELIMIT_WINDOW_MS: "1"
       REDIS_URL: "redis://redis:6379"
       RESPONSIBLE_GAMING_URL: "http://responsible-gaming:3012"
       SERVICE_TOKEN: "local-internal-service-token-0123456789"
@@ -537,7 +764,7 @@ services:
       ADMIN_RISK_URL: "http://admin-risk:3011"
       AUTH_URL: "http://auth:3001"
       CDN_BASE_URL: "http://cdn.localhost:9000"
-      CORS_ORIGIN: "https://localhost,http://localhost:5173"
+      CORS_ORIGIN: "http://localhost:5173"
       CRYPTO_PROVIDER_BASE_URL: "http://crypto-provider.localhost:4010"
       DATABASE_URL: "postgres://gp:gp_dev_password@postgres:5432/gp?options=-csearch_path%3Dvip"
       FIAT_PROVIDER_BASE_URL: "http://fiat-provider.localhost:4011"
@@ -547,6 +774,8 @@ services:
       JWT_REFRESH_SECRET: "local-refresh-secret-0123456789abcdef"
       NODE_ENV: "production"
       PAYMENT_URL: "http://payment:3006"
+      RATELIMIT_MAX_REQUESTS: "120"
+      RATELIMIT_WINDOW_MS: "1"
       REDIS_URL: "redis://redis:6379"
       SERVICE_TOKEN: "local-internal-service-token-0123456789"
       WALLET_URL: "http://wallet:3002"
@@ -582,6 +811,8 @@ services:
       JWT_REFRESH_SECRET: "local-refresh-secret-0123456789abcdef"
       NODE_ENV: "production"
       PAYMENT_URL: "http://payment:3006"
+      RATELIMIT_MAX_REQUESTS: "120"
+      RATELIMIT_WINDOW_MS: "1"
       REDIS_URL: "redis://redis:6379"
       SERVICE_TOKEN: "local-internal-service-token-0123456789"
       WALLET_URL: "http://wallet:3002"

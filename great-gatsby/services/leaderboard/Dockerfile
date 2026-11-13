@@ -27,8 +27,8 @@ RUN pnpm install --frozen-lockfile --prod
 COPY --from=builder /app/services/leaderboard/dist ./dist
 
 ENV NODE_ENV=production
-ENV PORT=3007
+ENV PORT=3020
 
-EXPOSE 3007
+EXPOSE 3020
 
 CMD ["node", "dist/index.js"]

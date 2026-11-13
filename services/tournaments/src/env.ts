@@ -16,6 +16,8 @@ import { z } from "zod";
  *   documented minimum ratio makes the event self-describing.
  */
 export const tournamentsEnvSchema = z.object({
+  RATELIMIT_MAX_REQUESTS: z.coerce.number().int().positive().default(120),
+  RATELIMIT_WINDOW_MS: z.coerce.number().int().positive().default(60_000),
   NODE_ENV: z.enum(["development", "test", "production", "staging"]).default("development"),
   PORT: z.coerce.number().int().positive().default(3014),
   DATABASE_URL: z.string().min(1).url(),

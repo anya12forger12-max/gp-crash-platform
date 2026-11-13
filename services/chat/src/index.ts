@@ -3,7 +3,7 @@ import { buildChatService } from "./app.js";
 import { getPool } from "./db.js";
 
 const env = loadChatEnv();
-const pool = getPool(env.REDIS_URL);
+const pool = getPool(env.DATABASE_URL);
 
 const app = await buildChatService(env);
 

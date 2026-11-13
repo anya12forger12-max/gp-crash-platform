@@ -46,7 +46,7 @@ export async function buildChatService(env: ChatEnv): Promise<FastifyInstance> {
 
   // ---------- list rooms ----------
   app.get("/v1/chat/rooms", async (_req, reply) => {
-    const pool = getPool(env.REDIS_URL);
+    const pool = getPool(env.DATABASE_URL);
     const rooms = await listRooms(pool);
     return reply.send({ rooms });
   });
@@ -57,7 +57,7 @@ export async function buildChatService(env: ChatEnv): Promise<FastifyInstance> {
     if (!parsed.success) {
       return reply.code(400).send({ error: "VALIDATION_ERROR", message: parsed.error.flatten() });
     }
-    const pool = getPool(env.REDIS_URL);
+    const pool = getPool(env.DATABASE_URL);
     const id = randomUUID();
     const room = await createRoom(pool, id, parsed.data.name);
     return reply.code(201).send({ room });
@@ -67,7 +67,7 @@ export async function buildChatService(env: ChatEnv): Promise<FastifyInstance> {
   app.get("/v1/chat/rooms/:room/messages", async (req, reply) => {
     const { room } = req.params as { room: string };
     const limit = (req.query as { limit?: string }).limit ? Number((req.query as { limit?: string }).limit) : 50;
-    const pool = getPool(env.REDIS_URL);
+    const pool = getPool(env.DATABASE_URL);
     const messages = await listMessages(pool, room, limit);
     return reply.send({ messages });
   });
@@ -88,7 +88,7 @@ export async function buildChatService(env: ChatEnv): Promise<FastifyInstance> {
     const token = authHeader.replace("Bearer ", "");
     const decoded = await app.jwt.verify<JWTPayload>(token);
 
-    const pool = getPool(env.REDIS_URL);
+    const pool = getPool(env.DATABASE_URL);
     const message = await createMessage(pool, {
       id: randomUUID(),
       room,

@@ -1,7 +1,8 @@
-import { registerErrorHandler } from "@gp/config";
+import { registerErrorHandler, checkRateLimit } from "@gp/config";
 import Fastify, { type FastifyRequest } from "fastify";
 import cors from "@fastify/cors";
 import { randomUUID } from "node:crypto";
+import { Redis } from "ioredis";
 import { z } from "zod";
 import { ERROR_CODES, serviceTokenOk } from "@gp/shared-types";
 
@@ -68,7 +69,18 @@ function headerString(req: FastifyRequest, name: string): string | null {
 export async function buildSupportService(opts: BuildOptions) {
   const { env, repo } = opts;
   const app = Fastify({ logger: env.LOG_LEVEL !== "silent" });
+  const redis = new Redis(env.REDIS_URL);
   registerErrorHandler(app);
+
+  app.addHook("preHandler", async (req, reply) => {
+    const path = req.url.split("?")[0] ?? req.url;
+    if (path === "/health" || path === "/ready") return;
+    const decision = await checkRateLimit(redis, null, req.ip, env.RATELIMIT_MAX_REQUESTS, env.RATELIMIT_WINDOW_MS, "support");
+    if (!decision.allowed) {
+      reply.header("retry-after", String(Math.ceil(decision.retryAfterMs / 1000)));
+      return reply.code(429).send({ error: { code: "RATE_LIMITED", message: "rate limit exceeded" } });
+    }
+  });
   await app.register(cors, { origin: env.CORS_ORIGIN.split(",") });
 
   const deny = (reply: any, status: number, code: string, message: string) =>

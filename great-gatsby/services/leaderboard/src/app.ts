@@ -38,7 +38,7 @@ export async function buildLeaderboardService(env: LeaderboardEnv): Promise<Fast
     const limit = (req.query as { limit?: string }).limit
       ? Number((req.query as { limit?: string }).limit)
       : 50;
-    const pool = getPool(env.REDIS_URL);
+    const pool = getPool(env.DATABASE_URL);
     const entries = await getLeaderboard(pool, gameType, limit);
     return reply.send({ gameType, entries });
   });
@@ -57,7 +57,7 @@ export async function buildLeaderboardService(env: LeaderboardEnv): Promise<Fast
     const token = authHeader.replace("Bearer ", "");
     const decoded = await app.jwt.verify<JWTPayload>(token);
 
-    const pool = getPool(env.REDIS_URL);
+    const pool = getPool(env.DATABASE_URL);
     const entry = await createLeaderboardEntry(pool, {
       user_id: decoded.userId,
       username: decoded.username,
@@ -77,7 +77,7 @@ export async function buildLeaderboardService(env: LeaderboardEnv): Promise<Fast
     const token = authHeader.replace("Bearer ", "");
     const decoded = await app.jwt.verify<JWTPayload>(token);
 
-    const pool = getPool(env.REDIS_URL);
+    const pool = getPool(env.DATABASE_URL);
     const entries = await getUserBestScores(pool, decoded.userId);
     const stats = await getUserStats(pool, decoded.userId);
     return reply.send({ entries, stats });

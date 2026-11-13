@@ -27,8 +27,8 @@ RUN pnpm install --frozen-lockfile --prod
 COPY --from=builder /app/services/pictionary/dist ./dist
 
 ENV NODE_ENV=production
-ENV PORT=3004
+ENV PORT=3021
 
-EXPOSE 3004
+EXPOSE 3021
 
 CMD ["node", "dist/index.js"]

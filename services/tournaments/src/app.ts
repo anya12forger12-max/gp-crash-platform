@@ -1,7 +1,8 @@
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
 import cors from "@fastify/cors";
-import { registerErrorHandler } from "@gp/config";
+import { registerErrorHandler, checkRateLimit } from "@gp/config";
 import { ERROR_CODES, serviceTokenOk, checkMoney } from "@gp/shared-types";
+import { Redis } from "ioredis";
 import type { EventBus } from "@gp/event-bus";
 import { toDecimal, toMoney } from "@gp/shared-types";
 
@@ -196,7 +197,18 @@ export async function buildTournamentsService(
 ): Promise<FastifyInstance> {
   const env = tournamentsEnvSchema.parse(opts.env);
   const app = Fastify({ logger: { level: env.LOG_LEVEL } });
+  const redis = new Redis(env.REDIS_URL);
   registerErrorHandler(app);
+
+  app.addHook("preHandler", async (req, reply) => {
+    const path = req.url.split("?")[0] ?? req.url;
+    if (path === "/health" || path === "/ready") return;
+    const decision = await checkRateLimit(redis, null, req.ip, env.RATELIMIT_MAX_REQUESTS, env.RATELIMIT_WINDOW_MS, "tournaments");
+    if (!decision.allowed) {
+      reply.header("retry-after", String(Math.ceil(decision.retryAfterMs / 1000)));
+      return reply.code(429).send({ error: { code: "RATE_LIMITED", message: "rate limit exceeded" } });
+    }
+  });
   await app.register(cors, { origin: env.CORS_ORIGIN.split(","), credentials: true });
 
   const wallet = opts.wallet ?? realWallet(env);

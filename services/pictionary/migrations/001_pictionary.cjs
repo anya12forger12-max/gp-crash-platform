@@ -1,6 +1,4 @@
-import { pgm } from "node-pg-migrate";
-
-export default async function (pgm: any) {
+const up = (pgm) => {
   pgm.createTable("pictionary_rounds", {
     id: { type: "uuid", notNull: true, primaryKey: true, default: pgm.func("gen_random_uuid()") },
     session_id: { type: "uuid", notNull: true },
@@ -32,3 +30,11 @@ export default async function (pgm: any) {
   });
   pgm.createIndex("pictionary_words", ["difficulty"]);
 }
+
+const down = (pgm) => {
+  pgm.dropTable("pictionary_words", { ifExists: true, cascade: true });
+  pgm.dropTable("pictionary_guesses", { ifExists: true, cascade: true });
+  pgm.dropTable("pictionary_rounds", { ifExists: true, cascade: true });
+};
+
+module.exports = { up, down };

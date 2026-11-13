@@ -3,7 +3,7 @@ import { buildGameEngineService } from "./app.js";
 import { getPool } from "./db.js";
 
 const env = loadGameEngineEnv();
-const pool = getPool(env.REDIS_URL);
+const pool = getPool(env.DATABASE_URL);
 
 const app = await buildGameEngineService(env);
 

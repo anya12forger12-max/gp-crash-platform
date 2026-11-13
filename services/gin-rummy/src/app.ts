@@ -63,7 +63,7 @@ export async function buildGinRummyService(env: GinRummyEnv): Promise<FastifyIns
     const token = authHeader.replace("Bearer ", "");
     const decoded = await app.jwt.verify<JWTPayload>(token);
 
-    const pool = getPool(env.REDIS_URL);
+    const pool = getPool(env.DATABASE_URL);
     const game = await createGame(pool, {
       id: randomUUID(),
       session_id: parsed.data.session_id,
@@ -76,7 +76,7 @@ export async function buildGinRummyService(env: GinRummyEnv): Promise<FastifyIns
   // ---------- get game ----------
   app.get("/v1/gin-rummy/games/:id", async (req, reply) => {
     const { id } = req.params as { id: string };
-    const pool = getPool(env.REDIS_URL);
+    const pool = getPool(env.DATABASE_URL);
     const game = await getGame(pool, id);
     if (!game) {
       return reply.code(404).send({ error: "GAME_NOT_FOUND", message: "game not found" });
@@ -98,7 +98,7 @@ export async function buildGinRummyService(env: GinRummyEnv): Promise<FastifyIns
     const token = authHeader.replace("Bearer ", "");
     const decoded = await app.jwt.verify<JWTPayload>(token);
 
-    const pool = getPool(env.REDIS_URL);
+    const pool = getPool(env.DATABASE_URL);
     const game = await getGame(pool, parsed.data.game_id);
     if (!game) {
       return reply.code(404).send({ error: "GAME_NOT_FOUND", message: "game not found" });
@@ -119,7 +119,7 @@ export async function buildGinRummyService(env: GinRummyEnv): Promise<FastifyIns
       return reply.code(400).send({ error: "VALIDATION_ERROR", message: body.error.flatten() });
     }
 
-    const pool = getPool(env.REDIS_URL);
+    const pool = getPool(env.DATABASE_URL);
     await setGameStatus(pool, id, "ended", body.data.winner_id ?? null);
     return reply.send({ ok: true });
   });

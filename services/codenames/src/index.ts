@@ -3,7 +3,7 @@ import { buildCodenamesService } from "./app.js";
 import { getPool } from "./db.js";
 
 const env = loadCodenamesEnv();
-const pool = getPool(env.REDIS_URL);
+const pool = getPool(env.DATABASE_URL);
 
 const app = await buildCodenamesService(env);
 

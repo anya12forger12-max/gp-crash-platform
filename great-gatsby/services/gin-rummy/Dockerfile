@@ -27,8 +27,8 @@ RUN pnpm install --frozen-lockfile --prod
 COPY --from=builder /app/services/gin-rummy/dist ./dist
 
 ENV NODE_ENV=production
-ENV PORT=3006
+ENV PORT=3019
 
-EXPOSE 3006
+EXPOSE 3019
 
 CMD ["node", "dist/index.js"]

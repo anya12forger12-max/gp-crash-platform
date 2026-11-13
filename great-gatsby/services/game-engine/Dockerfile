@@ -27,8 +27,8 @@ RUN pnpm install --frozen-lockfile --prod
 COPY --from=builder /app/services/game-engine/dist ./dist
 
 ENV NODE_ENV=production
-ENV PORT=3003
+ENV PORT=3018
 
-EXPOSE 3003
+EXPOSE 3018
 
 CMD ["node", "dist/index.js"]

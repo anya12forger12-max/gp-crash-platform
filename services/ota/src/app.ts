@@ -1,7 +1,8 @@
-import { registerErrorHandler } from "@gp/config";
+import { registerErrorHandler, checkRateLimit } from "@gp/config";
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
 import cors, { type FastifyCorsOptions } from "@fastify/cors";
 import { randomUUID } from "node:crypto";
+import { Redis } from "ioredis";
 import { ERROR_CODES, type ApiErrorResponse, type ApiSuccessResponse } from "@gp/shared-types";
 import type { OtaEnv } from "./env.js";
 import type { OtaRepository } from "./repo.js";
@@ -30,7 +31,18 @@ export interface OtaAppDeps {
 export async function buildOtaService(deps: OtaAppDeps): Promise<FastifyInstance> {
   const { env, repo } = deps;
   const app = Fastify({ logger: { level: env.LOG_LEVEL }, genReqId: () => randomUUID() });
+  const redis = new Redis(env.REDIS_URL);
   registerErrorHandler(app);
+
+  app.addHook("preHandler", async (req, reply) => {
+    const path = req.url.split("?")[0] ?? req.url;
+    if (path === "/health" || path === "/ready") return;
+    const decision = await checkRateLimit(redis, null, req.ip, env.RATELIMIT_MAX_REQUESTS, env.RATELIMIT_WINDOW_MS, "ota");
+    if (!decision.allowed) {
+      reply.header("retry-after", String(Math.ceil(decision.retryAfterMs / 1000)));
+      return reply.code(429).send({ error: { code: "RATE_LIMITED", message: "rate limit exceeded" } });
+    }
+  });
 
   await app.register(cors, { origin: env.CORS_ORIGIN.split(","), credentials: true } satisfies FastifyCorsOptions);
 
