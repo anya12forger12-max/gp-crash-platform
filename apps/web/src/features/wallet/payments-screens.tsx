@@ -47,6 +47,9 @@ export function CryptoDepositScreen() {
   );
 }
 
+/** Fiat deposit sanity bound; mirrors the platform-wide max bet cap. */
+const FIAT_DEPOSIT_MAX = 1_000_000;
+
 export function FiatDepositScreen() {
   const navigate = useNavigate();
   const [amount, setAmount] = useState("100");
@@ -54,6 +57,11 @@ export function FiatDepositScreen() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [paymentId, setPaymentId] = useState<string | null>(null);
+
+  const amountValid = useMemo(() => {
+    const n = Number(amount);
+    return Number.isFinite(n) && n > 0 && n <= FIAT_DEPOSIT_MAX;
+  }, [amount]);
 
   const create = async () => {
     setBusy(true);
@@ -79,7 +87,7 @@ export function FiatDepositScreen() {
           className="h-12 rounded-[var(--radius-input)] border border-[var(--border)] bg-[var(--surface-2)] px-3"
         />
         <Select label="Provider" value={provider} onChange={setProvider} options={[{ value: "p2p", label: "P2P" }, { value: "upi", label: "UPI" }]} />
-        <Button fullWidth size="lg" loading={busy} disabled={!amount || Number(amount) <= 0} onClick={() => void create()}>
+        <Button fullWidth size="lg" loading={busy} disabled={!amount || !amountValid} onClick={() => void create()}>
           Continue to provider
         </Button>
         {paymentId ? (
@@ -193,15 +201,22 @@ export function PaymentStatusScreen() {
   useEffect(() => {
     if (!id) return;
     let stop = false;
+    let attempts = 0;
+    const MAX_ATTEMPTS = 60; // ~5 minutes of polling before giving up
     const poll = async () => {
+      if (stop) return;
+      attempts += 1;
       try {
         const r = await endpoints.paymentStatus(id);
         if (!stop) setPayment(r);
       } catch (e) { if (!stop) setError(e instanceof Error ? e.message : "Could not load payment"); }
+      if (attempts >= MAX_ATTEMPTS) return;
     };
     void poll();
     const t = setInterval(() => {
-      if (!stop && !["completed", "rejected", "failed"].includes(paymentRef.current?.status ?? "")) void poll();
+      if (stop) return;
+      if (["completed", "rejected", "failed"].includes(paymentRef.current?.status ?? "")) return;
+      void poll();
     }, 5000);
     return () => { stop = true; clearInterval(t); };
   }, [id]);

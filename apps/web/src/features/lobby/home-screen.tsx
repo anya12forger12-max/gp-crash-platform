@@ -34,6 +34,7 @@ export function HomeScreen() {
   const navigate = useNavigate();
   const [games, setGames] = useState<Game[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [stats, setStats] = useState<{ betsToday: number; biggestWin: string } | null>(null);
   const [vipStatus, setVipStatus] = useState<{ tier: { name: string }; percentToNext: number } | null>(null);
 
   useEffect(() => {
@@ -51,6 +52,20 @@ export function HomeScreen() {
         setGames(g.items);
         dispatch(balanceUpdated(b.balance));
         if (vip) setVipStatus({ tier: { name: vip.tier.name }, percentToNext: vip.percentToNext });
+        // the lobby's "Bets today" / "Biggest win" figures come from the player's
+        // own bet history for the current local window -- never a made-up zero
+        const from = new Date();
+        from.setHours(0, 0, 0, 0);
+        const to = new Date();
+        const mine = await endpoints
+          .historyBets({ from: from.toISOString(), to: to.toISOString(), limit: 200 })
+          .catch(() => null);
+        if (stop || !mine) return;
+        const todays = mine.items.filter((bet) => new Date(bet.placedAt) >= from);
+        setStats({
+          betsToday: todays.length,
+          biggestWin: todays.reduce((best, bet) => (Number(bet.payout) > Number(best) ? bet.payout : best), "0"),
+        });
       } catch (e) {
         if (!stop) setError(e instanceof Error ? e.message : "Could not load the lobby");
       }
@@ -87,10 +102,12 @@ export function HomeScreen() {
         </div>
       </Card>
 
-      <div className="grid grid-cols-2 gap-2">
-        <Stat icon="🎯" label="Bets today" value={<span className="tabular-nums">0</span>} />
-        <Stat icon="🏆" label="Biggest win" value={<Money value="0" size="sm" sign="none" />} />
-      </div>
+      {stats ? (
+        <div className="grid grid-cols-2 gap-2">
+          <Stat icon="🎯" label="Bets today" value={<span className="tabular-nums">{stats.betsToday}</span>} />
+          <Stat icon="🏆" label="Biggest win" value={stats.biggestWin !== "0" ? <Money value={stats.biggestWin} size="sm" sign="none" /> : <span className="tabular-nums">—</span>} />
+        </div>
+      ) : null}
 
       <section>
         <SectionTitle action={online ? <Badge tone="live" pulse>Live</Badge> : <Badge tone="warning">Offline</Badge>}>

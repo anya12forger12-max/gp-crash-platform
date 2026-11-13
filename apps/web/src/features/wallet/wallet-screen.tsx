@@ -52,9 +52,9 @@ export function WalletScreen() {
           Available
         </p>
         <Money value={balance} currency={currency} size="xl" sign="none" />
-        <div className="mt-1 text-[var(--text-xs)] text-[var(--text-muted)]">
-          Held in escrow: <Money value="0" size="sm" sign="none" />
-        </div>
+        {/* The wallet balance is the spendable balance; the bonus/escrow split
+         * is optional server-side and not held in client session state, so no
+         * figure is fabricated here. */}
       </Card>
 
       <div className="flex gap-2">
