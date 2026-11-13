@@ -25,7 +25,8 @@ PASSWORD="migratecheck"
 KEEP=0
 [[ "${1:-}" == "--keep" ]] && KEEP=1
 
-SCHEMAS=(auth wallet game payment referral history ota vip admin responsible_gaming rewards tournaments)
+SCHEMAS=(auth wallet game payment referral history ota vip admin responsible_gaming rewards tournaments \
+  chat codenames game_engine gin_rummy leaderboard pictionary)
 # service dir -> migration schema, following each package.json migrate script
 declare -A _UNUSED_SERVICE_SCHEMA=(
   [auth]=auth [wallet]=wallet [game]=game [payment]=payment
@@ -80,7 +81,7 @@ fi
 export DATABASE_URL="postgres://gp:${PASSWORD}@localhost:${PORT}/gp"
 fail=0
 
-for svc in auth wallet game payment referral history ota vip admin-risk responsible-gaming rewards tournaments; do
+for svc in auth wallet game payment referral history ota vip admin-risk responsible-gaming rewards tournaments chat codenames game-engine gin-rummy leaderboard pictionary; do
   out="$(cd "$ROOT/services/$svc" && timeout 180 npm run --silent migrate 2>&1)"
   if grep -qiE "Error executing|SyntaxError|TypeError|^error:" <<<"$out"; then
     red "  $svc FAILED"
