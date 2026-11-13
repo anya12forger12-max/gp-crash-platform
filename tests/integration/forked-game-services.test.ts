@@ -88,7 +88,12 @@ describe("chat service", () => {
     });
     expect(unauth.statusCode).toBe(401);
 
-    const room = await app.inject({ method: "POST", url: "/v1/chat/rooms", payload: { name: "lobby" } });
+    const room = await app.inject({
+      method: "POST",
+      url: "/v1/chat/rooms",
+      headers: { authorization: `Bearer ${token}` },
+      payload: { name: "lobby" },
+    });
     expect(room.statusCode).toBe(201);
 
     const sent = await app.inject({
@@ -100,7 +105,11 @@ describe("chat service", () => {
     });
     expect(sent.statusCode).toBe(201);
 
-    const listed = await app.inject({ method: "GET", url: "/v1/chat/rooms/lobby/messages" });
+    const listed = await app.inject({
+      method: "GET",
+      url: "/v1/chat/rooms/lobby/messages",
+      headers: { authorization: `Bearer ${token}` },
+    });
     expect(listed.statusCode).toBe(200);
     const messages = listed.json().messages as Array<{ content: string; user_id: string }>;
     expect(messages.length).toBe(1);

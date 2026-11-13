@@ -136,7 +136,11 @@ beforeAll(async () => {
   const vipEnv = {
     NODE_ENV: "test", PORT: 0, DATABASE_URL: VIP_DATABASE_URL, REDIS_URL, SERVICE_TOKEN,
     WALLET_URL: walletUrl, LOG_LEVEL: "silent",
-      CORS_ORIGIN: "http://localhost:5173",
+    CORS_ORIGIN: "http://localhost:5173",
+    // the service rate-limits every route, and this suite reports activity
+    // far more often than a player would -- so the budget is raised rather
+    // than left to fail halfway through the run
+    RATELIMIT_MAX_REQUESTS: 100000, RATELIMIT_WINDOW_MS: 60000,
   };
 
   const app = await buildVipService({

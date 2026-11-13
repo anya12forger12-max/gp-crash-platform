@@ -32,7 +32,7 @@ export async function buildChatService(env: ChatEnv): Promise<FastifyInstance> {
 
   // Auth middleware
   app.addHook("onRequest", async (req, reply) => {
-    if (req.routerPath === "/v1/chat/rooms") return; // GET rooms is public
+    if (req.method === "GET" && req.routerPath === "/v1/chat/rooms") return; // GET rooms is public
     const authHeader = req.headers.authorization;
     if (!authHeader) {
       return reply.code(401).send({ error: "UNAUTHORIZED", message: "missing bearer token" });

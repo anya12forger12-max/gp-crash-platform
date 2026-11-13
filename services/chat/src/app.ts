@@ -32,8 +32,12 @@ export async function buildChatService(env: ChatEnv): Promise<FastifyInstance> {
 
   // Auth middleware
   app.addHook("onRequest", async (req, reply) => {
-    // @ts-expect-error - Fastify 5 removed routerPath
-    if (req.routerPath === "/v1/chat/rooms") return; // GET rooms is public
+    // Fastify 5 removed `req.routerPath`, so the path check that used to
+    // exempt the public listing silently stopped matching -- and every route,
+    // the public one included, demanded a token. `req.routeOptions.url` is
+    // its replacement. The exemption is for the listing only: creating a room
+    // needs a player, which the path-only check never meant to allow.
+    if (req.method === "GET" && req.routeOptions.url === "/v1/chat/rooms") return;
     const authHeader = req.headers.authorization;
     if (!authHeader) {
       return reply.code(401).send({ error: "UNAUTHORIZED", message: "missing bearer token" });
