@@ -186,7 +186,12 @@ describe("gin-rummy service", () => {
     });
     expect(joined.statusCode).toBe(200);
 
-    const read = await app.inject({ method: "GET", url: `/v1/gin-rummy/games/${gameId}` });
+    const read = await app.inject({
+      method: "GET",
+      url: `/v1/gin-rummy/games/${gameId}`,
+      headers: { authorization: `Bearer ${token1}` },
+    });
+    expect(read.statusCode).toBe(200);
     const game = read.json().game as { player1_id: string; player2_id: string };
     expect(game.player1_id).toBe(player1);
     expect(game.player2_id).toBe(player2);
@@ -218,15 +223,37 @@ describe("codenames service", () => {
     expect(created.statusCode).toBe(201);
     const gameId = created.json().game.id as string;
 
+    // a clue is only accepted while the game is active: a game that is still in
+    // setup is answered 409 GAME_NOT_ACTIVE, which is the rule, not a fault
+    const tooEarly = await app.inject({
+      method: "POST",
+      url: `/v1/codenames/games/${gameId}/clue`,
+      headers: { authorization: `Bearer ${token}` },
+      payload: { game_id: gameId, word: "platform", number: 3 },
+    });
+    expect(tooEarly.statusCode).toBe(409);
+
+    const activated = await app.inject({
+      method: "POST",
+      url: `/v1/codenames/games/${gameId}/status`,
+      headers: { authorization: `Bearer ${token}` },
+      payload: { status: "active" },
+    });
+    expect(activated.statusCode).toBe(200);
+
     const clued = await app.inject({
       method: "POST",
       url: `/v1/codenames/games/${gameId}/clue`,
       headers: { authorization: `Bearer ${token}` },
       payload: { game_id: gameId, word: "platform", number: 3 },
     });
-    expect(clued.statusCode).toBe(201);
+    expect(clued.statusCode).toBe(200);
 
-    const read = await app.inject({ method: "GET", url: `/v1/codenames/games/${gameId}` });
+    const read = await app.inject({
+      method: "GET",
+      url: `/v1/codenames/games/${gameId}`,
+      headers: { authorization: `Bearer ${token}` },
+    });
     const clues = read.json().clues as Array<{ word: string; number: number }>;
     expect(clues.length).toBe(1);
     expect(clues[0]?.word).toBe("platform");
@@ -293,19 +320,28 @@ describe("pictionary service", () => {
     });
     expect(created.statusCode).toBe(201);
     const roundId = created.json().round.id as string;
+    // the word is handed to the drawer; a guess of anything else is simply
+    // wrong, and a wrong guess does not end the round
+    const word = created.json().word as string;
+    expect(word.length).toBeGreaterThan(0);
 
     const guessed = await app.inject({
       method: "POST",
       url: `/v1/pictionary/rounds/${roundId}/guess`,
       headers: { authorization: `Bearer ${guesserToken}` },
-      payload: { round_id: roundId, guess: "platform" },
+      payload: { round_id: roundId, guess: word },
     });
-    expect(guessed.statusCode).toBe(201);
+    expect(guessed.statusCode).toBe(200);
+    expect(guessed.json().correct).toBe(true);
 
-    const read = await app.inject({ method: "GET", url: `/v1/pictionary/rounds/${roundId}` });
+    const read = await app.inject({
+      method: "GET",
+      url: `/v1/pictionary/rounds/${roundId}`,
+      headers: { authorization: `Bearer ${guesserToken}` },
+    });
     const guesses = read.json().guesses as Array<{ guess: string; user_id: string }>;
     expect(guesses.length).toBe(1);
-    expect(guesses[0]?.guess).toBe("platform");
+    expect(guesses[0]?.guess).toBe(word);
     expect(guesses[0]?.user_id).toBe(guesser);
   });
 });
