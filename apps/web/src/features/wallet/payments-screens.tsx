@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Button, Card, CopyField, ErrorState, SectionTitle, Select, Skeleton } from "@gp/ui";
 import { endpoints } from "../../api/client.js";
@@ -101,6 +101,15 @@ export function WithdrawScreen() {
   const [paymentId, setPaymentId] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
 
+  /** Withdrawal bounds: minimum 1.00000000, maximum 1000000.00000000. */
+  const WITHDRAW_MIN = 1;
+  const WITHDRAW_MAX = 1_000_000;
+
+  const amountValid = useMemo(() => {
+    const n = Number(amount);
+    return Number.isFinite(n) && n >= WITHDRAW_MIN && n <= WITHDRAW_MAX;
+  }, [amount]);
+
   if (paymentId) {
     return (
       <div className="flex flex-col gap-4 p-3">
@@ -135,7 +144,7 @@ export function WithdrawScreen() {
           className="h-12 rounded-[var(--radius-input)] border border-[var(--border)] bg-[var(--surface-2)] px-3"
         />
         {!confirming ? (
-          <Button fullWidth size="lg" disabled={!amount || !destination.trim()} onClick={() => setConfirming(true)}>
+          <Button fullWidth size="lg" disabled={!amount || !destination.trim() || !amountValid} onClick={() => setConfirming(true)}>
             Review
           </Button>
         ) : (

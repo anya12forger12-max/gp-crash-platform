@@ -42,8 +42,15 @@ export interface RequestOptions {
   signal?: AbortSignal;
 }
 
+/** Request timeout: 30s is longer than any server-side budget so the client
+ * never gives up before the server has answered. */
+const REQUEST_TIMEOUT_MS = 30_000;
+
 export async function api<T>(path: string, opts: RequestOptions = {}): Promise<T> {
   const token = opts.anonymous ? null : readToken();
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+
   const res = await fetch(`${BASE}${path}`, {
     method: opts.method ?? "GET",
     headers: {
@@ -51,11 +58,22 @@ export async function api<T>(path: string, opts: RequestOptions = {}): Promise<T
       ...(token ? { authorization: `Bearer ${token}` } : {}),
     },
     body: opts.body === undefined ? undefined : JSON.stringify(opts.body),
-    signal: opts.signal,
+    signal: opts.signal ?? controller.signal,
   });
 
+  clearTimeout(timeoutId);
+
+  let parsed: { data?: T; error?: { code: string; message: string } } = {};
   const text = await res.text();
-  const parsed = text ? (JSON.parse(text) as { data?: T; error?: { code: string; message: string } }) : {};
+  if (text) {
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      // non-JSON error body (e.g. a proxy HTML page) – report the status
+      // rather than crashing the client with a SyntaxError.
+      parsed = {};
+    }
+  }
 
   if (!res.ok) {
     const code = parsed.error?.code ?? "UNKNOWN";

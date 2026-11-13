@@ -369,7 +369,13 @@ export function CrashScreen() {
             <input
               inputMode="decimal"
               value={autoAt}
-              onChange={(e) => setAutoAt(e.target.value.replace(/[^\d.]/g, ""))}
+              onChange={(e) => {
+                const v = e.target.value.replace(/[^\d.]/g, "");
+                // clamp: auto cash-out must be > 1.00 and <= 1000.00
+                const n = Number(v);
+                if (Number.isFinite(n) && (n < 1.01 || n > 1000)) return;
+                setAutoAt(v);
+              }}
               aria-label="Auto cash-out multiplier"
               className="tabular-nums h-11 flex-1 rounded-[var(--radius-input)] border border-[var(--border)] bg-[var(--surface-2)] px-3 text-[var(--text-base)] font-bold"
             />

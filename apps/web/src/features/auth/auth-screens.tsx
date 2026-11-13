@@ -12,7 +12,13 @@ function deviceId(): string {
   const key = "gp.deviceId";
   let id = localStorage.getItem(key);
   if (!id) {
-    id = `web-${Math.random().toString(36).slice(2, 10)}${Date.now().toString(36)}`;
+    // Math.random is not cryptographically strong, so build the id from the
+    // browser's crypto API when available and fall back deterministically.
+    const randomPart =
+      typeof crypto !== "undefined" && "randomUUID" in crypto
+        ? crypto.randomUUID().replace(/-/g, "").slice(0, 16)
+        : Math.random().toString(36).slice(2, 18);
+    id = `web-${randomPart}-${Date.now().toString(36)}`;
     localStorage.setItem(key, id);
   }
   return id;
