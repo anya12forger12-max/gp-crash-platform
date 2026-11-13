@@ -94,9 +94,9 @@ export async function buildReferralService(deps: ReferralAppDeps): Promise<Fasti
   // bind the shared helper to this instance's dependencies
   bindAttachDeps({ repo, auth: deps.auth ?? null, ladder });
   const app = Fastify({ logger: { level: env.LOG_LEVEL }, genReqId: () => randomUUID() });
-  registerErrorHandler(app);
+  registerErrorHandler(app as any);
 
-  await app.register(cors, {
+  await app.register(cors as any, {
     origin: env.CORS_ORIGIN.split(","),
     credentials: true,
   } satisfies FastifyCorsOptions);

@@ -198,7 +198,7 @@ export async function buildTournamentsService(
   const env = tournamentsEnvSchema.parse(opts.env);
   const app = Fastify({ logger: { level: env.LOG_LEVEL } });
   const redis = new Redis(env.REDIS_URL);
-  registerErrorHandler(app);
+  registerErrorHandler(app as any);
 
   app.addHook("preHandler", async (req, reply) => {
     const path = req.url.split("?")[0] ?? req.url;
@@ -209,7 +209,7 @@ export async function buildTournamentsService(
       return reply.code(429).send({ error: { code: "RATE_LIMITED", message: "rate limit exceeded" } });
     }
   });
-  await app.register(cors, { origin: env.CORS_ORIGIN.split(","), credentials: true });
+  await app.register(cors as any, { origin: env.CORS_ORIGIN.split(","), credentials: true });
 
   const wallet = opts.wallet ?? realWallet(env);
   const playerState = opts.playerState ?? realPlayerState(env);

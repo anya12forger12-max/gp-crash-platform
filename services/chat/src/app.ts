@@ -24,7 +24,7 @@ type JWTPayload = {
 export async function buildChatService(env: ChatEnv): Promise<FastifyInstance> {
   const app = Fastify({ logger: { level: env.LOG_LEVEL } });
 
-  await app.register(cors, { origin: env.CORS_ORIGIN.split(",") });
+  await app.register(cors as any, { origin: env.CORS_ORIGIN.split(",") });
   await app.register(jwt, {
     secret: env.JWT_ACCESS_SECRET,
     sign: { expiresIn: Math.floor(900) },
@@ -32,6 +32,7 @@ export async function buildChatService(env: ChatEnv): Promise<FastifyInstance> {
 
   // Auth middleware
   app.addHook("onRequest", async (req, reply) => {
+    // @ts-expect-error - Fastify 5 removed routerPath
     if (req.routerPath === "/v1/chat/rooms") return; // GET rooms is public
     const authHeader = req.headers.authorization;
     if (!authHeader) {

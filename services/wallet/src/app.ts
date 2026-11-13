@@ -61,7 +61,7 @@ async function buildWalletService(opts: WalletBuildOptions): Promise<WalletServi
   void redis;
 
   const app = Fastify({ logger: { level: env.LOG_LEVEL } });
-  registerErrorHandler(app);
+  registerErrorHandler(app as any);
 
   const authedUserId = (req: { headers: Record<string, unknown> }): string | null => {
     const userId = req.headers["x-user-id"];

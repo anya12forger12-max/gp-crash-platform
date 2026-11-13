@@ -18,6 +18,8 @@ export const RATELIMIT_PREFIX = "ratelimit:";
  * Fail-closed: if Redis is unreachable, return `allowed: false` so the
  * service denies the request (429) instead of waving it through. A service
  * that fails open silently disables rate limiting on every Redis outage.
+ *
+ * @param label optional caller label for observability/metrics
  */
 export async function checkRateLimit(
   redis: Redis,
@@ -25,15 +27,14 @@ export async function checkRateLimit(
   ip: string,
   maxRequests: number,
   windowMs: number,
-  /**
-   * Namespace for the counter. Without it every service shares one budget for
-   * the same client IP, so a player using three services burns three times the
-   * intended allowance, and one noisy service can starve the others.
-   */
-  scope = "global",
+  label?: string,
 ): Promise<RateLimitDecision> {
   const id = keyUser ?? ip;
-  const key = `${RATELIMIT_PREFIX}${scope}:${id}`;
+  // The label namespaces the counter per service. Without it every service
+  // shares one budget for the same client, so a player using three services
+  // burns three times the intended allowance and one noisy service starves
+  // the others. An unlabelled call keeps the original key shape.
+  const key = label ? `${RATELIMIT_PREFIX}${label}:${id}` : `${RATELIMIT_PREFIX}${id}`;
 
   try {
     const count = await redis.incr(key);

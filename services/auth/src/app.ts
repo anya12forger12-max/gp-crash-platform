@@ -77,7 +77,7 @@ export async function buildAuthService(opts: AuthBuildOptions): Promise<FastifyI
   const { env, repo, redis, sendOtp } = opts;
   const publish: PublishEvent = opts.publish ?? (async (type, payload) => new EventBus(env.REDIS_URL).publish(type, payload));
   const app = Fastify({ logger: { level: env.LOG_LEVEL } });
-  registerErrorHandler(app);
+  registerErrorHandler(app as any);
 
   /**
    * Security: never log the OTP value. The default adapter emits only an audit

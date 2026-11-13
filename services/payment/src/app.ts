@@ -150,9 +150,9 @@ export async function buildPaymentService(deps: PaymentAppDeps): Promise<Fastify
     // from preParsing, so handing it a string throws rather than parsing
     return Readable.from([Buffer.from(raw, "utf8")]);
   });
-  registerErrorHandler(app);
+  registerErrorHandler(app as any);
 
-  await app.register(cors, { origin: env.CORS_ORIGIN.split(","), credentials: true } satisfies FastifyCorsOptions);
+  await app.register(cors as any, { origin: env.CORS_ORIGIN.split(","), credentials: true } satisfies FastifyCorsOptions);
 
   app.addHook("onRequest", async (req, reply) => {
     const requestId = req.headers["x-request-id"] ?? randomUUID();

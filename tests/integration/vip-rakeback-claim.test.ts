@@ -136,6 +136,7 @@ beforeAll(async () => {
   const vipEnv = {
     NODE_ENV: "test", PORT: 0, DATABASE_URL: VIP_DATABASE_URL, REDIS_URL, SERVICE_TOKEN,
     WALLET_URL: walletUrl, LOG_LEVEL: "silent",
+      CORS_ORIGIN: "http://localhost:5173",
   };
 
   const app = await buildVipService({

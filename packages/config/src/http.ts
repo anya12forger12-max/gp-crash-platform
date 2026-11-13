@@ -1,5 +1,23 @@
-import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { ERROR_CODES, type ApiErrorResponse } from "@gp/shared-types";
+
+/**
+ * Structural shape of the Fastify app this helper needs.
+ *
+ * It is deliberately structural rather than `FastifyInstance`: the shared
+ * package is consumed by services on Fastify 4 and by services already moved to
+ * Fastify 5, and those two major versions have incompatible `FastifyInstance`
+ * types even though the surface used here is identical. Typing the parameter
+ * structurally keeps one implementation working for both.
+ */
+export interface ErrorHandlerHost {
+  setErrorHandler: (
+    handler: (error: any, request: { method: string; url: string; id: string | number }, reply: { code: (statusCode: number) => { send: (body: unknown) => unknown } }) => void,
+  ) => unknown;
+  log: {
+    error: (obj: unknown, msg?: string) => void;
+    warn: (obj: unknown, msg?: string) => void;
+  };
+}
 
 /**
  * A single place where an unexpected error becomes a response.
@@ -22,8 +40,8 @@ import { ERROR_CODES, type ApiErrorResponse } from "@gp/shared-types";
  * that says only that it failed. The request id is echoed so an operator can join
  * a user report to the log line, which is the entire legitimate purpose.
  */
-export function registerErrorHandler(app: FastifyInstance): void {
-  app.setErrorHandler((error: Error & { statusCode?: number }, request: FastifyRequest, reply: FastifyReply) => {
+export function registerErrorHandler(app: ErrorHandlerHost): void {
+  app.setErrorHandler((error: Error & { statusCode?: number }, request, reply) => {
     // 4xx is a client's problem and is logged at warn; 5xx is ours and is logged
     // with the stack. Neither distinction is allowed to change the response body.
     const status = typeof error.statusCode === "number" && error.statusCode >= 400 && error.statusCode < 500

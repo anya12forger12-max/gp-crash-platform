@@ -95,7 +95,8 @@ describe("chat service", () => {
       method: "POST",
       url: "/v1/chat/rooms/lobby/messages",
       headers: { authorization: `Bearer ${token}` },
-      payload: { content: "hello from the integration suite" },
+      // the room is named in the body as well as in the path
+      payload: { room: "lobby", content: "hello from the integration suite" },
     });
     expect(sent.statusCode).toBe(201);
 
@@ -144,7 +145,11 @@ describe("game engine service", () => {
     });
     expect(joined.statusCode).toBe(200);
 
-    const read = await app.inject({ method: "GET", url: `/v1/game/sessions/${sessionId}` });
+    const read = await app.inject({
+      method: "GET",
+      url: `/v1/game/sessions/${sessionId}`,
+      headers: { authorization: `Bearer ${hostToken}` },
+    });
     expect(read.statusCode).toBe(200);
     const players = read.json().players as Array<{ user_id: string }>;
     expect(players.map((p) => p.user_id).sort()).toEqual([host, guest].sort());

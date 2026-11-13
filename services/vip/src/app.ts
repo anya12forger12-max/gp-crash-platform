@@ -34,7 +34,7 @@ export async function buildVipService(deps: VipAppDeps): Promise<FastifyInstance
   const { env, repo } = deps;
   const app = Fastify({ logger: { level: env.LOG_LEVEL }, genReqId: () => randomUUID() });
   const redis = new Redis(env.REDIS_URL);
-  registerErrorHandler(app);
+  registerErrorHandler(app as any);
 
   app.addHook("preHandler", async (req, reply) => {
     const path = req.url.split("?")[0] ?? req.url;
@@ -45,7 +45,7 @@ export async function buildVipService(deps: VipAppDeps): Promise<FastifyInstance
       return reply.code(429).send({ error: { code: "RATE_LIMITED", message: "rate limit exceeded" } });
     }
   });
-  await app.register(cors, { origin: env.CORS_ORIGIN.split(","), credentials: true } satisfies FastifyCorsOptions);
+  await app.register(cors as any, { origin: env.CORS_ORIGIN.split(","), credentials: true } satisfies FastifyCorsOptions);
 
   app.addHook("onRequest", async (req, reply) => {
     const requestId = req.headers["x-request-id"] ?? randomUUID();

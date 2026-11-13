@@ -116,6 +116,7 @@ beforeAll(async () => {
     env: {
       NODE_ENV: "test", PORT: 0, DATABASE_URL: REFERRAL_DATABASE_URL, REDIS_URL,
       SERVICE_TOKEN, WALLET_URL: walletUrl, LOG_LEVEL: "silent",
+      CORS_ORIGIN: "http://localhost:5173",
     } as never,
     repo: new PgReferralRepository(refPool) as never,
     wallet: walletClient as never,

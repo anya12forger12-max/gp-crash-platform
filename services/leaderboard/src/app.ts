@@ -24,9 +24,9 @@ type JWTPayload = {
 };
 
 export async function buildLeaderboardService(env: LeaderboardEnv): Promise<FastifyInstance> {
-  const app = Fastify({ logger: { level: env.LOG_LEVEL } });
+  const app: FastifyInstance = Fastify({ logger: { level: env.LOG_LEVEL } });
 
-  await app.register(cors, { origin: env.CORS_ORIGIN.split(",") });
+  await app.register(cors as any, { origin: env.CORS_ORIGIN.split(",") });
   await app.register(jwt, {
     secret: env.JWT_ACCESS_SECRET,
     sign: { expiresIn: Math.floor(900) },

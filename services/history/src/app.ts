@@ -58,9 +58,9 @@ export interface HistoryAppDeps {
 export async function buildHistoryService(deps: HistoryAppDeps): Promise<FastifyInstance> {
   const { env, repo } = deps;
   const app = Fastify({ logger: { level: env.LOG_LEVEL }, genReqId: () => randomUUID() });
-  registerErrorHandler(app);
+  registerErrorHandler(app as any);
 
-  await app.register(cors, { origin: env.CORS_ORIGIN.split(","), credentials: true } satisfies FastifyCorsOptions);
+  await app.register(cors as any, { origin: env.CORS_ORIGIN.split(","), credentials: true } satisfies FastifyCorsOptions);
 
   app.addHook("onRequest", async (req, reply) => {
     const requestId = req.headers["x-request-id"] ?? randomUUID();

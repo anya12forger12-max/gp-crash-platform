@@ -183,8 +183,8 @@ function progressFor(player: PlayerProgress): PlayerProgress {
 export async function buildRewardsService(opts: BuildRewardsServiceOptions): Promise<FastifyInstance> {
   const env = rewardsEnvSchema.parse(opts.env);
   const app = Fastify({ logger: { level: env.LOG_LEVEL } });
-  registerErrorHandler(app);
-  await app.register(cors, { origin: env.CORS_ORIGIN.split(","), credentials: true });
+  registerErrorHandler(app as any);
+  await app.register(cors as any, { origin: env.CORS_ORIGIN.split(","), credentials: true });
 
   const wallet = opts.wallet ?? realWallet(env);
   const playerState = opts.playerState ?? realPlayerState(env);
