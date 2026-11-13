@@ -628,3 +628,64 @@ Three go/no-go decisions resolved:
   hidden hand. The API returns `holeCards: null` for another player's cards, so
   nothing is leaked, and the front-end spec says nothing about it; the API
   shape is what the privacy guarantee rests on.
+
+### Integrating the forked game services (2026-11-12/13)
+
+- **Context**: six services forked in from great-gatsby — chat, codenames,
+  game-engine, gin-rummy, leaderboard, pictionary — landed in `services/` as
+  working code and as broken wiring. Four repository gates were red because of
+  them, and every one of the defects below was invisible from the code alone.
+- **Port collisions**: the forks arrived with the ports they used upstream,
+  where chat was 3002, codenames 3005, game-engine 3003, gin-rummy 3006,
+  leaderboard 3007 and pictionary 3004 — here those are wallet, history, game,
+  payment, vip and realtime's ports. Two services on one port is a connection
+  refused or, worse, a request answered by the wrong service. Each was given a
+  port of its own (3016–3021), and `services/<svc>/src/env.ts`'s PORT default
+  was moved with it: the default is what a developer gets when no PORT is set,
+  and it was pointing at another service.
+- **The pool was pointed at the wrong server**: every forked service passed
+  `env.REDIS_URL` to a **Postgres** pool. In this platform `REDIS_URL` is a
+  Redis address, so the pool could not connect and the service died on its
+  first query. The env schemas now declare `DATABASE_URL` and the pool uses it.
+- **`CORS_ORIGIN` was read but never declared**: the handlers read
+  `env.CORS_ORIGIN` and the schema had no such key, so the property did not
+  exist on the parsed type and `pnpm -r typecheck` failed on all six.
+- **The migrations could not be loaded**: they arrived as ESM (`import` /
+  `export default`) in `.cjs` files. node-pg-migrate loads a `.cjs` migration as
+  CommonJS, so the failure was a syntax error reported as "Can't get migration
+  files" — a message that reads like a missing file rather than a module-format
+  problem. They are CommonJS now, with the `up`/`down` pair the platform's own
+  migrations use.
+- **Two schema defects the code tripped over**: `codenames_games.assassin_word`
+  was NOT NULL with no default and nothing ever wrote it, so every game creation
+  failed with a constraint violation and the first clue could never be given;
+  and `pictionary_words` was never populated, so `getRandomWord` returned
+  nothing and the first player to create a round got a 500. The words are
+  seeded by a migration (`002_seed_words.cjs`), the way the VIP service seeds
+  its tier ladder.
+- **The `@fastify/cors` version was incompatible with the fastify version
+  beside it**: `@fastify/cors` 9 and 10 require fastify 5, and the platform
+  pins fastify 4.29.1 — so every service that registered CORS failed to boot
+  with "expected '5.x' fastify version, '4.29.1' is installed". The pairs are
+  now consistent per package: fastify 4 with `@fastify/cors` 8.5.0, fastify 5
+  with `@fastify/cors` 10.
+- **Fastify 5 removed `req.routerPath`**: the chat service's exemption for its
+  public room listing stopped matching, and every route — the public one
+  included — demanded a token. The listing is exempted again by method and
+  route (`req.routeOptions.url`), and the exemption is narrowed to the listing:
+  creating a room needs a player, which the path-only check never meant to
+  allow.
+- **The services are wired, not routed**: all six are in the generated stack,
+  addressable by name in `.env.example`, migrated by their own `migrate`
+  script and exercised by `tests/integration/forked-game-services.test.ts`
+  against a real database. The gateway does **not** route to them yet: the
+  player app's `/v1/leaderboard` is served by the history service and its
+  answer shape is not the forked leaderboard's, so repointing the prefix would
+  break a route that is verified working. Which games reach the player app is
+  a product decision, not a wiring one.
+- **`aviator-bot` moved out of `services/`** to `tools/aviator-bot`: it is a
+  Puppeteer client that automates a third-party crash site, with a MySQL
+  database, TensorFlow, a `readline` prompt on stdin and no HTTP API. It is
+  not a platform service — no `src/`, no env schema, no health endpoint — and
+  the service-scoped gates (runnable, wired, tested) are right to refuse it.
+  It keeps its own npm project and its own README.
