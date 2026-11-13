@@ -94,6 +94,7 @@ async function build(opts: {
   );
   const published: Built["published"] = [];
   const seed = await repo.createServerSeed(opts.seed ?? "blackjack-test-seed");
+  await repo.getOrCreateUserSeed(USER, seed.id, CLIENT_SEED, "0");
   const engine = new CrashRoundEngine({
     repo,
     redis,

@@ -242,7 +242,7 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
   const resolveUserSeed = async (userId: string): Promise<FairnessSeeds> => {
     const seed = await activeSeed();
     const userSeed = await repo.getUserSeed(userId, seed.id);
-    const clientSeed = userSeed?.clientSeed ?? "changeme";
+    const clientSeed = userSeed?.clientSeed ?? randomUUID();
     const nonce = Number(userSeed?.nonce ?? "0");
     return { serverSeedHash: seed.seedHash, clientSeed, nonce };
   };
@@ -833,7 +833,7 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
 
     const seed = await activeSeed();
     const userSeed = await repo.getUserSeed(body.userId, seed.id);
-    const clientSeed = userSeed?.clientSeed ?? "changeme";
+    const clientSeed = userSeed?.clientSeed ?? randomUUID();
     const nonce = await repo.nextUserSeedNonce(body.userId, seed.id);
 
     const betId = randomUUID();
@@ -1046,7 +1046,7 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
 
     const seed = await activeSeed();
     const userSeed = await repo.getUserSeed(body.userId, seed.id);
-    const clientSeed = userSeed?.clientSeed ?? "changeme";
+    const clientSeed = userSeed?.clientSeed ?? randomUUID();
     const nonce = await repo.nextUserSeedNonce(body.userId, seed.id);
     const nonceNumber = Number(nonce);
     if (!Number.isSafeInteger(nonceNumber) || nonceNumber < 0) {
@@ -1835,7 +1835,7 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
     }
 
     const userSeed = await repo.getUserSeed(body.userId, (await activeSeed()).id);
-    const clientSeed = userSeed?.clientSeed ?? "changeme";
+    const clientSeed = userSeed?.clientSeed ?? randomUUID();
     const nonce = await repo.nextUserSeedNonce(body.userId, (await activeSeed()).id);
 
     let bet;

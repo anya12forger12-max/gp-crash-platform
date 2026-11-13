@@ -151,7 +151,7 @@ describe("game-service routes", () => {
     const res = await app.inject({ method: "GET", url: "/v1/games/fairness/seeds", headers: auth });
     expect(res.statusCode).toBe(200);
     expect(res.json().data.serverSeedHash).toBe(serverSeedHash(seed));
-    expect(res.json().data.clientSeed).toBe("changeme");
+    expect(res.json().data.clientSeed).toMatch(/^[0-9a-f-]{36}$/);
     expect(res.json().data.nonce).toBe(0);
     await app.close();
   });
@@ -260,7 +260,7 @@ describe("game-service routes", () => {
     expect(body.balance).toBe("90");
     expect(repo.bets.length).toBe(1);
     expect(repo.bets[0]!.idempotencyKey).toBe("bet-place-abc-1");
-    expect(repo.bets[0]!.clientSeed).toBe("changeme");
+    expect(repo.bets[0]!.clientSeed).toMatch(/^[0-9a-f-]{36}$/);
     expect(repo.bets[0]!.nonce).toBe("1");
     expect(published.some((e) => e.type === "bet.placed" && e.payload.amount === "10")).toBe(true);
     // exposure tracked
