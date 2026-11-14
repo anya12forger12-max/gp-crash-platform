@@ -32,7 +32,10 @@ services:
 
   redis:
     image: redis:7-alpine
-    ports: ["6379:6379"]
+    # No published host port: stack services reach Redis as `redis:6379` on the
+    # compose network. Publishing 6379 here collides with the gp-redis container
+    # that host-side tooling runs on the same port (README, image smoke checks),
+    # which fails the whole stack at `up` with `address already in use`.
     networks: [gp]
     healthcheck:
       test: ["CMD-SHELL", "redis-cli ping | grep -q PONG"]

@@ -1,6 +1,6 @@
 import { Redis } from "ioredis";
 import pg from "pg";
-import { loadEnv } from "@gp/config";
+import { assertDependenciesReachable, loadEnv } from "@gp/config";
 import { EventBus } from "@gp/event-bus";
 import { gameEnvSchema } from "./env.js";
 import { PgGameRepository } from "./repo.js";
@@ -17,6 +17,14 @@ const pool = new pg.Pool({ connectionString: DATABASE_URL, max: 20 });
 const redis = new Redis(env.REDIS_URL, { maxRetriesPerRequest: 3 });
 const bus = new EventBus(env.REDIS_URL);
 const publish: PublishEvent = (type, payload) => bus.publish(type, payload);
+
+// A game service with no Redis or no database has nothing correct to serve. The
+// alternative is the crash this entrypoint used to produce: an unhandled
+// `MaxRetriesPerRequestError` from inside ioredis, with no line saying which
+// datastore was down. The check has to run before the first dependency *use*,
+// not merely before listening -- `await bus.subscribe(...)` below is itself a
+// Redis round trip, so a check placed in start() would never be reached.
+await assertDependenciesReachable({ redis, pool });
 
 const repo = new PgGameRepository(pool);
 const wallet = new HttpWalletClient(env.WALLET_URL, env.SERVICE_TOKEN);
