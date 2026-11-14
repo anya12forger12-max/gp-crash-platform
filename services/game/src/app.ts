@@ -734,7 +734,9 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
   });
 
   app.get("/v1/games/crash/current", async (_req, reply) => {
-    const current = await engine.readCurrentRound();
+    // cached read: this route is polled per client per second, so the uncached
+    // Redis HGETALL would dominate its traffic; the TTL bounds staleness
+    const current = await engine.readCurrentRoundCached();
     if (!current) return denom(reply, 404, ERROR_CODES.NOT_FOUND, "no active round");
     const state: RoundState = {
       roundId: current.roundId,

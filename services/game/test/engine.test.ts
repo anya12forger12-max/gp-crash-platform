@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach } from "vitest";
 import { randomUUID } from "node:crypto";
 import TypeRedis from "ioredis";
 import RedisMock from "ioredis-mock";
-import { CrashRoundEngine, type RoundEngineConfig, ROUND_BETS_KEY, ROUND_EXPOSURE_KEY } from "../src/engine.js";
+import { CrashRoundEngine, type RoundEngineConfig, ROUND_BETS_KEY, ROUND_EXPOSURE_KEY, ROUND_CURRENT_KEY } from "../src/engine.js";
 import { FakeGameRepository } from "./fake-repo.js";
 import { FakeWalletClient } from "./fake-wallet.js";
 import { computeCrashPoint, crashToMoney, multiplierAtElapsedMs, serverSeedHash } from "@gp/shared-types";
@@ -220,5 +220,66 @@ describe("crash engine round lifecycle", () => {
     const distinct = new Set<number>();
     for (let ms = 0; ms < 60000; ms += 500) distinct.add(Number(multiplierAtElapsedMs(ms)));
     expect(distinct.size).toBeGreaterThan(20);
+  });
+});
+
+describe("crash engine current-round read cache", () => {
+  const h = new Harness();
+
+  beforeEach(async () => {
+    await h.reset();
+  });
+
+  function makeEngine(): CrashRoundEngine {
+    return new CrashRoundEngine({
+      repo: h.repo,
+      redis: h.redis,
+      config,
+      wallet: h.wallet,
+      publish: async () => ({ streamKey: "events:x", id: "1" }),
+    });
+  }
+
+  it("serves the cached round inside the TTL and refreshes after it", async () => {
+    const engine = makeEngine();
+    await h.redis.hset(ROUND_CURRENT_KEY, {
+      roundId: "11111111-0000-4000-8000-000000000001",
+      game: "crash",
+      status: "running",
+      roundNumber: "1",
+      serverSeedHash: "a".repeat(64),
+      crashPoint: "10000",
+      multiplier: "1",
+    });
+    const first = await engine.readCurrentRoundCached(50);
+    expect(first?.roundId).toBe("11111111-0000-4000-8000-000000000001");
+
+    // Redis is the source of truth, but within the TTL the cache must win --
+    // that is the whole point of the poll path.
+    await h.redis.hset(ROUND_CURRENT_KEY, "roundId", "22222222-0000-4000-8000-000000000002");
+    const cached = await engine.readCurrentRoundCached(50);
+    expect(cached?.roundId).toBe("11111111-0000-4000-8000-000000000001");
+
+    // and after the TTL the fresh value is read again
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    const refreshed = await engine.readCurrentRoundCached(50);
+    expect(refreshed?.roundId).toBe("22222222-0000-4000-8000-000000000002");
+  });
+
+  it("readCurrentRound stays uncached for the money paths", async () => {
+    const engine = makeEngine();
+    await h.redis.hset(ROUND_CURRENT_KEY, {
+      roundId: "11111111-0000-4000-8000-000000000001",
+      game: "crash",
+      status: "running",
+      roundNumber: "1",
+      serverSeedHash: "a".repeat(64),
+      crashPoint: "10000",
+      multiplier: "1",
+    });
+    await engine.readCurrentRoundCached(50);
+    await h.redis.hset(ROUND_CURRENT_KEY, "roundId", "22222222-0000-4000-8000-000000000002");
+    const fresh = await engine.readCurrentRound();
+    expect(fresh?.roundId).toBe("22222222-0000-4000-8000-000000000002");
   });
 });

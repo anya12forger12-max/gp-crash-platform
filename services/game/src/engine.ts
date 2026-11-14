@@ -90,6 +90,8 @@ export class CrashRoundEngine {
   private leader = false;
   private current: LiveRound | null = null;
   private leaderLockValue: string | null = null;
+  /** Short-TTL snapshot for the public current-round poll; see readCurrentRoundCached. */
+  private currentCache: { at: number; value: LiveRound | null } | null = null;
 
   constructor(deps: EngineDeps) {
     this.repo = deps.repo;
@@ -400,6 +402,27 @@ export class CrashRoundEngine {
   async readCurrentRound(): Promise<LiveRound | null> {
     const hash = await this.redis.hgetall(ROUND_CURRENT_KEY);
     return CrashRoundEngine.liveRoundFromHash(hash);
+  }
+
+  /**
+   * Short-TTL read for the hot `/v1/games/crash/current` poll.
+   *
+   * The leader rewrites `round:current:crash` on every tick, so a client polling
+   * once a second turned every poll into a Redis HGETALL. Within the TTL the
+   * cached value is served instead, which coalesces the herd of concurrent polls
+   * onto one read. The TTL is deliberately short: this response decides whether
+   * a round is still open, so staleness must stay in the hundreds of milliseconds.
+   * Bet placement and cashout keep using readCurrentRound(), uncached and exact
+   * at the round boundary.
+   */
+  async readCurrentRoundCached(ttlMs = 250): Promise<LiveRound | null> {
+    const now = Date.now();
+    if (this.currentCache && now - this.currentCache.at < ttlMs) {
+      return this.currentCache.value;
+    }
+    const value = await this.readCurrentRound();
+    this.currentCache = { at: now, value };
+    return value;
   }
 
   async addLiveBet(roundId: string, bet: LiveBet): Promise<void> {
