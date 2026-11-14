@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { baseEnvSchema, loadEnv } from "../src/index";
+import { baseEnvSchema, classify, loadEnv } from "../src/index";
 
 const base = {
   SERVICE_TOKEN: "x".repeat(16),
@@ -27,5 +27,24 @@ describe("loadEnv", () => {
     const { SERVICE_TOKEN: _omitted, ...rest } = base;
     void _omitted;
     expect(() => loadEnv(baseEnvSchema, rest)).toThrow(/SERVICE_TOKEN/);
+  });
+});
+
+describe("responsible-gaming route classification", () => {
+  /**
+   * The player-facing control surface is served under /v1/player/*. The
+   * allow-list used to name /v1/rg/* instead -- paths no service serves -- so the
+   * routes a blocked player needs to read were classified against nothing.
+   */
+  it("treats the real player control-state routes as reads", () => {
+    for (const path of ["/v1/player/limits", "/v1/player/exclusions", "/v1/player/attestation"]) {
+      expect(classify("GET", path)).toBe("read");
+    }
+  });
+
+  it("still classifies wagering and money movement as more than a read", () => {
+    expect(classify("POST", "/v1/games/instant/slot/bets")).toBe("play");
+    expect(classify("POST", "/v1/payments/deposits")).toBe("deposit");
+    expect(classify("POST", "/v1/payments/withdrawals")).toBe("withdraw");
   });
 });

@@ -1,6 +1,6 @@
 import type { Pool } from "pg";
 
-export type UserStatus = "active" | "suspended";
+export type UserStatus = "active" | "suspended" | "deleted";
 
 export interface AuthUserRow {
   id: string;
@@ -70,6 +70,7 @@ export interface AuthRepository {
   updateProfile(userId: string, patch: { username?: string; avatarUrl?: string | null }): Promise<AuthUserRow | null>;
   updateSettings(userId: string, patch: { language?: string; theme?: string }): Promise<AuthUserRow | null>;
   updateStatus(userId: string, status: UserStatus): Promise<void>;
+  deleteUser(userId: string): Promise<void>;
   usernameExists(username: string): Promise<boolean>;
   emailExists(email: string): Promise<boolean>;
   phoneExists(phone: string): Promise<boolean>;
@@ -239,6 +240,19 @@ export class PgAuthRepository implements AuthRepository {
 
   async updateStatus(userId: string, status: UserStatus): Promise<void> {
     await this.pool.query("UPDATE users SET status = $1, updated_at = now() WHERE id = $2", [status, userId]);
+  }
+
+  async deleteUser(userId: string): Promise<void> {
+    // GDPR right-to-erasure: anonymise PII, revoke all sessions/devices/resets,
+    // and mark the account closed. Financial ledger rows are retained (with
+    // user_id retained for audit) — only the identity data is erased.
+    await this.pool.query("DELETE FROM auth_sessions WHERE user_id = $1", [userId]);
+    await this.pool.query("DELETE FROM auth_devices WHERE user_id = $1", [userId]);
+    await this.pool.query("DELETE FROM auth_password_resets WHERE user_id = $1", [userId]);
+    await this.pool.query(
+      "UPDATE users SET status = 'deleted', username = NULL, email = NULL, phone = NULL, avatar_url = NULL, updated_at = now() WHERE id = $1",
+      [userId],
+    );
   }
 
   async usernameExists(username: string): Promise<boolean> {

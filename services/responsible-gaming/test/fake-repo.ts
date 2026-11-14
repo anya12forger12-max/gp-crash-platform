@@ -105,4 +105,10 @@ export class FakeResponsibleGamingRepository implements ResponsibleGamingReposit
   async netLossSince(userId: string): Promise<string> {
     return this.losses.get(userId) ?? "0";
   }
+
+  async deleteUser(userId: string): Promise<void> {
+    this.exclusions = this.exclusions.filter((e) => e.userId !== userId);
+    this.limitsRows.delete(userId);
+    this.attestations.delete(userId);
+  }
 }

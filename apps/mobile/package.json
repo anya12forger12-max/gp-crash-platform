@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "cap:sync": "cap sync android",
+    "cap:sync:dev": "CAP_DEV=1 cap sync android",
     "cap:open": "cap open android",
     "apk:debug": "pnpm --filter @gp/web build && cap sync android && cd android && ./gradlew assembleDebug",
     "apk:release": "pnpm --filter @gp/web build && cap sync android && cd android && ./gradlew assembleRelease",

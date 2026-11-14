@@ -86,8 +86,10 @@ describe("classify", () => {
   });
 
   it("always permits the control-state routes, so a refusal can be explained", () => {
-    // a player who cannot read why they are blocked will try to work around it
-    for (const p of ["/v1/rg/exclusions", "/v1/rg/limits", "/v1/rg/attestation", "/v1/auth/me"]) {
+    // a player who cannot read why they are blocked will try to work around it.
+    // These are the paths the service actually serves and the web client calls;
+    // an /v1/rg/* alias here was dead while /v1/player/* 404'd at the gateway.
+    for (const p of ["/v1/player/exclusions", "/v1/player/limits", "/v1/player/attestation", "/v1/auth/me"]) {
       expect(classify("GET", p)).toBe("read");
     }
   });

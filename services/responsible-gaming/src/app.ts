@@ -255,6 +255,15 @@ export async function buildResponsibleGamingService(opts: BuildOptions) {
     return reply.code(200).send({ data: { attestation } });
   });
 
+  // GDPR right-to-erasure: internal cascade endpoint.
+  app.delete("/internal/users/:id", async (req, reply) => {
+    if (!requireService(req, reply)) return reply;
+    const { id } = req.params as { id: string };
+    await repo.deleteUser(id);
+    await opts.cache?.invalidate(id);
+    return reply.code(200).send({ data: { ok: true } });
+  });
+
   return { app };
 }
 

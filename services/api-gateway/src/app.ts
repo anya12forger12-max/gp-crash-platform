@@ -93,10 +93,14 @@ const ROUTE_MAP: Record<string, keyof Pick<
   // Support tickets: player opens/follows own tickets; the agent queue is
   // admin-risk's to proxy (admin-risk -> support /internal/* with the service token).
   support: "SUPPORT_URL",
-  // The key is the *path prefix*, and this was mapped as "responsible" while the
-  // route is /v1/responsible-gaming/... -- so the entry never matched anything and
-  // the surface was dead on arrival. The classifier's allow-list uses the same
-  // prefix, which is the thing that made the mismatch easy to miss.
+  // The responsible-gaming *player* surface is served under `/v1/player/...`
+  // (limits, exclusions, attestation) -- that is the prefix the web client calls,
+  // so `player` is the key that has to be mapped. Mapping only a
+  // `responsible-gaming` key left all three endpoints at 404: the client could
+  // not read or set its own limits, self-exclude, or record an age/KYC
+  // attestation. `responsible-gaming` is kept for callers that use the service's
+  // own name, but the client path is the one that matters.
+  player: "RESPONSIBLE_GAMING_URL",
   "responsible-gaming": "RESPONSIBLE_GAMING_URL",
 };
 

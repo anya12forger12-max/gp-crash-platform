@@ -106,7 +106,15 @@ export const walletDebitSchema = z.object({
   // it produced a 500 carrying "22P02 invalid input syntax for type uuid" back to
   // the caller. ULIDs are also legitimate here -- the platform mints them for
   // internal entities -- so the field accepts either rather than uuid alone.
-  referenceId: z.union([idSchema, z.string().regex(/^[0-9A-HJKMNP-TV-Z]{26}$/i)]).nullish(),
+  // A reference to another entity, and the platform mints those itself:
+  // `deterministicUuid` (sha256, formatted 8-4-4-4-12) has arbitrary version
+  // and variant nibbles, so `z.string().uuid()` -- which zod 4 enforces as
+  // RFC 9562 -- refuses a reference the platform just created. ULIDs are
+  // legitimate too, as the internal entities mint them.
+  referenceId: z.union([
+    z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i),
+    z.string().regex(/^[0-9A-HJKMNP-TV-Z]{26}$/i),
+  ]).nullish(),
   idempotencyKey: z.string().min(8).max(128),
 });
 export const walletCreditSchema = z.object({
@@ -118,7 +126,15 @@ export const walletCreditSchema = z.object({
   // it produced a 500 carrying "22P02 invalid input syntax for type uuid" back to
   // the caller. ULIDs are also legitimate here -- the platform mints them for
   // internal entities -- so the field accepts either rather than uuid alone.
-  referenceId: z.union([idSchema, z.string().regex(/^[0-9A-HJKMNP-TV-Z]{26}$/i)]).nullish(),
+  // A reference to another entity, and the platform mints those itself:
+  // `deterministicUuid` (sha256, formatted 8-4-4-4-12) has arbitrary version
+  // and variant nibbles, so `z.string().uuid()` -- which zod 4 enforces as
+  // RFC 9562 -- refuses a reference the platform just created. ULIDs are
+  // legitimate too, as the internal entities mint them.
+  referenceId: z.union([
+    z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i),
+    z.string().regex(/^[0-9A-HJKMNP-TV-Z]{26}$/i),
+  ]).nullish(),
   idempotencyKey: z.string().min(8).max(128),
 });
 

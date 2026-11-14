@@ -1086,6 +1086,52 @@ importers:
         specifier: 2.1.5
         version: 2.1.5(@types/node@20.16.10)(jsdom@25.0.1)(sass@1.108.2)(terser@5.51.2)
 
+  services/promotions:
+    dependencies:
+      '@fastify/cors':
+        specifier: 10.0.0
+        version: 10.0.0
+      '@gp/config':
+        specifier: workspace:*
+        version: link:../../packages/config
+      '@gp/event-bus':
+        specifier: workspace:*
+        version: link:../../packages/event-bus
+      '@gp/shared-types':
+        specifier: workspace:*
+        version: link:../../packages/shared-types
+      decimal.js:
+        specifier: 10.4.3
+        version: 10.4.3
+      fastify:
+        specifier: 5.12.8
+        version: 5.12.8
+      ioredis:
+        specifier: 5.4.1
+        version: 5.4.1
+      pg:
+        specifier: 8.13.1
+        version: 8.13.1
+      tsx:
+        specifier: 4.19.2
+        version: 4.19.2
+      zod:
+        specifier: 4.0.0
+        version: 4.0.0
+    devDependencies:
+      '@types/node':
+        specifier: 20.16.10
+        version: 20.16.10
+      '@types/pg':
+        specifier: 8.11.10
+        version: 8.11.10
+      typescript:
+        specifier: 5.6.3
+        version: 5.6.3
+      vitest:
+        specifier: 2.1.9
+        version: 2.1.9(@types/node@20.16.10)(jsdom@25.0.1)(sass@1.108.2)(terser@5.51.2)
+
   services/realtime:
     dependencies:
       '@fastify/cors':
@@ -1344,7 +1390,7 @@ importers:
     dependencies:
       '@fastify/cors':
         specifier: ^10.0.0
-        version: 10.1.0
+        version: 10.0.0
       '@gp/config':
         specifier: workspace:*
         version: link:../../packages/config
@@ -2763,6 +2809,9 @@ packages:
 
   '@fastify/ajv-compiler@4.0.7':
     resolution: {integrity: sha512-VP0yIfwlc1ohj733keYDqyHm1VWeP9VQxYomunhr90jkC4aNNibbkrRiaNgPgqj1ORxUenILR4qzA/ppYBNAtQ==}
+
+  '@fastify/cors@10.0.0':
+    resolution: {integrity: sha512-kb9fkc/LVbLTQ3lhA+ZZjC/Styzysodo/MTCdVCvTtgHa/gBwxrEEkcp3fuoKIfAQt85wksrpXjUGbw5NQffEQ==}
 
   '@fastify/cors@10.1.0':
     resolution: {integrity: sha512-MZyBCBJtII60CU9Xme/iE4aEy8G7QpzGR8zkdXZkDFt7ElEMachbE61tfhAG/bvSaULlqlf0huMT12T7iqEmdQ==}
@@ -7034,6 +7083,9 @@ packages:
     engines: {node: '>=10'}
     hasBin: true
 
+  mnemonist@0.39.8:
+    resolution: {integrity: sha512-vyWo2K3fjrUw8YeeZ1zF0fy6Mu59RHokURlld8ymdUPjMlD9EC9ov1/YPqTgqRvUN9nTr3Gqfz29LYAmu0PHPQ==}
+
   mnemonist@0.40.0:
     resolution: {integrity: sha512-kdd8AFNig2AD5Rkih7EPCXhu/iMvwevQFX/uEiGhZyPZi7fHqOoF4V4kHLpCfysxXMgQ4B52kdPMCwARshKvEg==}
 
@@ -11242,6 +11294,11 @@ snapshots:
       ajv: 8.20.0
       ajv-formats: 3.0.1(ajv@8.20.0)
       fast-uri: 4.2.3
+
+  '@fastify/cors@10.0.0':
+    dependencies:
+      fastify-plugin: 5.1.0
+      mnemonist: 0.39.8
 
   '@fastify/cors@10.1.0':
     dependencies:
@@ -16588,6 +16645,10 @@ snapshots:
       minimist: 1.2.8
 
   mkdirp@1.0.4: {}
+
+  mnemonist@0.39.8:
+    dependencies:
+      obliterator: 2.0.5
 
   mnemonist@0.40.0:
     dependencies:

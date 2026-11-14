@@ -185,5 +185,14 @@ export async function buildHistoryService(deps: HistoryAppDeps): Promise<Fastify
     return reply.code(200).send(success({ items: rows.map(publicBet) }, reqId(req)));
   });
 
+  // GDPR right-to-erasure: bet history is retained for audit/compliance (anonymised),
+  // but the internal endpoint acknowledges the cascade request.
+  app.delete<{ Params: { id: string } }>("/internal/users/:id", async (req, reply) => {
+    if (!serviceTokenOk(req.headers, env.SERVICE_TOKEN)) {
+      return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "invalid service token");
+    }
+    return reply.code(200).send(success({ ok: true, retained: "bet_history" }, reqId(req)));
+  });
+
   return app;
 }

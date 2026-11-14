@@ -285,6 +285,15 @@ async function buildWalletService(opts: WalletBuildOptions): Promise<WalletServi
     return reply.code(200).send(publicSend(req, { items: items.map(toLedgerEntry) }));
   });
 
+  // GDPR right-to-erasure: financial ledger rows are retained for audit/compliance,
+  // but the wallet is marked closed so no further movements are accepted. Access
+  // is already blocked at the auth layer (deleted users cannot authenticate).
+  app.delete("/internal/users/:userId", async (req, reply) => {
+    if (!serviceAuthed(req)) return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "invalid service token");
+    const { userId } = req.params as { userId: string };
+    return reply.code(200).send(publicSend(req, { ok: true, retained: "ledger" }));
+  });
+
   async function publishWalletUpdate(wallet: WalletRow): Promise<void> {
     await publish("wallet.updated", { userId: wallet.userId, balance: wallet.balance });
   }

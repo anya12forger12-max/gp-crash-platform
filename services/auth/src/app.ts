@@ -112,7 +112,7 @@ export async function buildAuthService(opts: AuthBuildOptions): Promise<FastifyI
     const userId = headerString(req.headers, "x-user-id");
     if (!userId) return null;
     const user = await repo.findById(userId);
-    if (!user) return null;
+    if (!user || user.status === "deleted") return null;
     return { user, deviceId: headerString(req.headers, "x-device-id") };
   };
 
@@ -486,6 +486,32 @@ export async function buildAuthService(opts: AuthBuildOptions): Promise<FastifyI
     await revokeAllUserSessions(id);
     await publish("session.revoked", { userId: id });
     return reply.code(200).send(publicSend(req, { ok: true }));
+  });
+
+  // GDPR right-to-erasure: internal cascade endpoint. Other services call this
+  // to remove a user's identity data; auth owns the canonical user record.
+  app.delete("/internal/users/:id", async (req, reply) => {
+    if (!internalAuth(req)) return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "service token required");
+    const { id } = req.params as { id: string };
+    const user = await repo.findById(id);
+    if (!user) return deny(reply, 404, ERROR_CODES.NOT_FOUND, "user not found");
+    await revokeAllUserSessions(id);
+    await repo.deleteUser(id);
+    await publish("session.revoked", { userId: id });
+    return reply.code(200).send(publicSend(req, { ok: true }));
+  });
+
+  // Player-facing account closure. Requires an authenticated session; revokes
+  // all sessions and erases identity data. Financial ledger rows are retained
+  // (anonymised user_id) for audit/compliance.
+  app.delete("/v1/auth/account", async (req, reply) => {
+    const authed = await authedUser(req);
+    if (!authed) return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "not authenticated");
+    const userId = authed.user.id;
+    await revokeAllUserSessions(userId);
+    await repo.deleteUser(userId);
+    await publish("session.revoked", { userId });
+    return reply.code(200).send({ success: true, message: "Account closed and data erased" });
   });
 
   // ---------- MFA / TOTP ----------

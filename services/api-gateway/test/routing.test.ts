@@ -101,6 +101,12 @@ describe("gateway routes every prefix it maps", () => {
     { prefix: "tournaments", host: "http://tournaments:3014", path: "/v1/tournaments/winter-cup/standings", method: "GET" },
     { prefix: "tournaments", host: "http://tournaments:3014", path: "/v1/tournaments/winter-cup/enter", method: "POST" },
     { prefix: "responsible", host: "http://responsible-gaming:3012", path: "/v1/responsible-gaming/limits", method: "GET" },
+    // The client calls the player-facing surface, which the service serves under
+    // /v1/player/... . Routing only "responsible-gaming" left every one of these
+    // at 404, so the whole player-protection screen was dead in the app.
+    { prefix: "player", host: "http://responsible-gaming:3012", path: "/v1/player/limits", method: "GET" },
+    { prefix: "player", host: "http://responsible-gaming:3012", path: "/v1/player/exclusions", method: "GET" },
+    { prefix: "player", host: "http://responsible-gaming:3012", path: "/v1/player/attestation", method: "GET" },
     { prefix: "support", host: "http://support:3013", path: "/v1/support/tickets", method: "GET" },
     { prefix: "support", host: "http://support:3013", path: "/v1/support/tickets", method: "POST" },
   ];

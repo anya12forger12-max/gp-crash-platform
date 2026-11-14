@@ -66,6 +66,12 @@ export class FakeAuthRepository implements AuthRepository {
     if (u) { u.status = status; u.updatedAt = now(); }
   }
 
+  async deleteUser(userId: string): Promise<void> {
+    this.users = this.users.filter((u) => u.id !== userId);
+    this.sessions = this.sessions.filter((s) => s.userId !== userId);
+    this.devices = this.devices.filter((d) => d.userId !== userId);
+  }
+
   async usernameExists(username: string): Promise<boolean> {
     return this.users.some((u) => u.username === username);
   }

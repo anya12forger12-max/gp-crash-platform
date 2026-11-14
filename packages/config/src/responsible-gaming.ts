@@ -47,9 +47,13 @@ const TTL_SECONDS = 15;
 
 /** Paths a player may reach while excluded, so a refusal can be explained. */
 const ALLOWED_WHEN_EXCLUDED = new Set([
-  "/v1/rg/exclusions",
-  "/v1/rg/limits",
-  "/v1/rg/attestation",
+  // These are the paths the responsible-gaming service actually serves. The
+  // earlier /v1/rg/* aliases matched no route at all: the client calls
+  // /v1/player/limits, /v1/player/exclusions and /v1/player/attestation, so an
+  // excluded player could not read the very control that was blocking them.
+  "/v1/player/exclusions",
+  "/v1/player/limits",
+  "/v1/player/attestation",
   "/v1/auth/me",
   "/v1/health",
 ]);

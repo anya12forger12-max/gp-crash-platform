@@ -71,6 +71,9 @@ export interface ResponsibleGamingRepository {
   depositedSince(userId: string, since: string): Promise<string>;
   /** net loss inside the rolling window */
   netLossSince(userId: string, since: string): Promise<string>;
+
+  /** GDPR right-to-erasure: remove all responsible-gaming records for a user. */
+  deleteUser(userId: string): Promise<void>;
 }
 
 const EXCLUSION_COLUMNS = `id, user_id AS "userId", exclusion_type AS type, reason, starts_at AS "startsAt",
@@ -278,6 +281,13 @@ export class PgResponsibleGamingRepository implements ResponsibleGamingRepositor
       [userId, since],
     );
     return res.rows[0]?.total ?? "0";
+  }
+
+  async deleteUser(userId: string): Promise<void> {
+    // GDPR right-to-erasure: remove exclusions, limits, attestation.
+    await this.pool.query("DELETE FROM responsible_gaming.exclusions WHERE user_id = $1", [userId]);
+    await this.pool.query("DELETE FROM responsible_gaming.limits WHERE user_id = $1", [userId]);
+    await this.pool.query("DELETE FROM responsible_gaming.attestations WHERE user_id = $1", [userId]);
   }
 }
 

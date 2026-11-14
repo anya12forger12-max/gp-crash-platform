@@ -204,7 +204,7 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
   void redis;
 
   const app = Fastify({ logger: { level: env.LOG_LEVEL } });
-  registerErrorHandler(app);
+  registerErrorHandler(app as any);
   app.addHook("onClose", async () => {
     await fallbackBus?.close();
   });

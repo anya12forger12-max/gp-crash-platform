@@ -3,18 +3,28 @@ import type { CapacitorConfig } from "@capacitor/cli";
 /**
  * Phase 7 of OPENCODE_MASTER_APK_PROMPT.md — Capacitor 6 Android shell.
  * webDir points at the built SPA so the APK ships the real bundle.
+ *
+ * `CAP_DEV=1` is for local device/emulator testing only. The emulator reaches the
+ * host at `http://10.0.2.2:8080`, and a page served from `https://localhost`
+ * cannot request an `http://` API — the WebView blocks it as mixed content, which
+ * is how the first emulator run failed with `Mixed Content: ... has been blocked`.
+ * Dev builds therefore serve the WebView over `http` and permit mixed content;
+ * release builds keep `https` and mixed content off, which
+ * `scripts/predeploy` + the APK manifest check assert.
  */
+const dev = process.env.CAP_DEV === "1";
+
 const config: CapacitorConfig = {
   appId: "com.gp.crash",
   appName: "Aviator",
   webDir: "../web/dist",
   android: {
-    allowMixedContent: false,
+    allowMixedContent: dev,
     // capture the JS-side back button + hardware back routing
-    webContentsDebuggingEnabled: false,
+    webContentsDebuggingEnabled: dev,
   },
   server: {
-    androidScheme: "https",
+    androidScheme: dev ? "http" : "https",
   },
   plugins: {
     CapacitorHttp: { enabled: false },

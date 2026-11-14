@@ -7,6 +7,8 @@
       content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1, user-scalable=no"
     />
     <meta name="theme-color" content="#0B0E14" />
+    <meta name="description" content="Provably fair crash betting — place your stake, cash out before it flies away." />
+    <link rel="manifest" href="/manifest.json" />
     <title>Aviator</title>
     <script>
       // Apply the theme before first paint so a light-theme user never sees a
@@ -20,12 +22,12 @@
               : saved;
           document.documentElement.dataset.theme = resolved;
           var m = document.querySelector('meta[name="theme-color"]');
-          if (m) m.setAttribute("content", resolved === "light" ? "#F5F7FA" : "#0B0E14");
+          if (m) m.setAttribute("content", resolved === "light" ? "#F5F7FA" : resolved === "aviator" ? "#0A192F" : "#0B0E14");
         } catch (e) {}
       })();
     </script>
-    <script type="module" crossorigin src="/assets/index-Ds7DGN_9.js"></script>
-    <link rel="stylesheet" crossorigin href="/assets/index-DRCnN4hu.css">
+    <script type="module" crossorigin src="/assets/index-CBMmlQYq.js"></script>
+    <link rel="stylesheet" crossorigin href="/assets/index-bL466ff0.css">
   </head>
   <body>
     <div id="root"></div>
