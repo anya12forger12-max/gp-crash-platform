@@ -37,14 +37,28 @@ Frontend builds (`@gp/web`, `@gp/admin`) built clean inside predeploy.
 
 Final tree also verified: runtime-error scan of the last full run — error-level entries were only the expected/handled ones (poker payout failed ×5, blackjack payout failed ×1, poker post debit failed ×1).
 
-## 3. Commits / push (closing session)
+## 3. Vulnerability & security remediation (final stretch)
+
+`pnpm audit` sweep on the final tree:
+
+- Before: **140 vulnerabilities** (all deps) / **59 prod** (7 low, 31 moderate, 17 high, **4 critical**).
+- Critical (prod): `fast-jwt` ×3, `@capacitor/android` ×1; high: `zod`.
+- Applied: `pnpm audit --fix` → `pnpm install` (root `pnpm.overrides` + lockfile sync).
+- Result: **6 vulnerabilities remaining** (2 low / 3 moderate / 1 high) — residual items live in the `apps/aviator-crash` build/dev toolchain (uglify-js, react-router ×2, minimatch) and an unpatched elliptic.
+- Backend criticals concretely resolved: `fast-jwt` → 6.3.6, `@capacitor/android` → ≥6.2.2, `zod` → ≥4.6.6.
+- Regression caught & reverted during remediation: react-router override → ≥7.18 required React 19 (app runs React 18.3.1) → `useOptimistic` suite failure → override removed; full gates re-verified green.
+
+Commit: `ef85936f` — `fix(security): apply pnpm audit overrides for vulnerable dependencies` (root `package.json` + `pnpm-lock.yaml`).
+Push: `2ed07d49..ef85936f main -> main`; in sync at `ef85936f`.
+
+## 4. Commits / push (closing session)
 
 - `ec4ac5fb` — `fix(web): harden api client and feature input validation`
 - `d68f840c` — `chore(deps): bump fastify to 5.12.8 and finalize dependency versions`
 - Push: `7438c9ae..d68f840c main -> main` — `origin/main` now = `d68f840c` (in sync, no ahead/behind).
 - Working tree: clean.
 
-## 4. Remaining human-gated wrap-up (owner decisions — engineers cannot close)
+## 5. Remaining human-gated wrap-up (owner decisions — engineers cannot close)
 
 Per `docs/TODO_HUMAN.md` and the arc close-out position:
 
@@ -56,7 +70,7 @@ Per `docs/TODO_HUMAN.md` and the arc close-out position:
 
 Deferred (pre-existing): ODC native `dependencyCheckAggregate` (needs NVD API key; India region unsupported), authshield-lab mypy `--strict` cleanup.
 
-## 5. Close-out position
+## 6. Close-out position
 
 Technical phase complete and **fully green** at hand-off:
 
