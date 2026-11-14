@@ -4,12 +4,17 @@ import type { Redis } from "ioredis";
 import type { GameInfo, RoundState, FairnessSeeds, FairnessVerifyResult, Money } from "@gp/shared-types";
 import {
   ERROR_CODES,
+  blackjackHandBodySchema,
   clientSeedSchema,
-  toMoney,
-  toDecimal,
+  crashBetBodySchema,
+  instantBetBodySchema,
   moneyMul,
   multiplierAtElapsedMs,
+  pokerActBodySchema,
+  pokerSeatBodySchema,
   serviceTokenOk,
+  toMoney,
+  toDecimal,
 } from "@gp/shared-types";
 import { createHash, randomUUID } from "node:crypto";
 import { EventBus } from "@gp/event-bus";
@@ -781,10 +786,14 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
       return denom(reply, 422, ERROR_CODES.VALIDATION_ERROR, `${code} is a timed game; use the crash bet route`);
     }
 
-    const body = (req.body ?? {}) as { userId?: string; amount?: string; idempotencyKey?: string; bet?: unknown };
-    if (!body.userId || !body.amount || !body.idempotencyKey) {
-      return denom(reply, 400, ERROR_CODES.VALIDATION_ERROR, "userId, amount and idempotencyKey are required");
+    const parsedBet = instantBetBodySchema.safeParse(req.body);
+    if (!parsedBet.success) {
+      // shape and money-grammar failures are a 400 naming the problem, never a
+      // debit -- the player must not pay for a request that never named a valid
+      // bet
+      return denom(reply, 400, ERROR_CODES.VALIDATION_ERROR, "invalid bet");
     }
+    const body = parsedBet.data;
     // The stake is debited from `body.userId`, so letting the body name a
     // different player than the verified caller would spend someone else's
     // balance. The gateway injects x-user-id from the JWT; the body must agree.
@@ -999,12 +1008,15 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
 
   // Deal an opening hand and debit the stake.
   app.post("/v1/games/blackjack/hands", async (req, reply) => {
-    const body = (req.body ?? {}) as { userId?: string; amount?: string; idempotencyKey?: string };
-    if (!body.userId || !body.amount || !body.idempotencyKey) {
-      return denom(reply, 400, ERROR_CODES.VALIDATION_ERROR, "userId, amount and idempotencyKey are required");
+    const parsedHand = blackjackHandBodySchema.safeParse(req.body);
+    if (!parsedHand.success) {
+      // the deal debits the stake, so an unshapeable body must be refused before
+      // any wallet movement -- the same fail-closed rule the instant route uses
+      return denom(reply, 400, ERROR_CODES.VALIDATION_ERROR, "invalid bet");
     }
+    const body = parsedHand.data;
     // the stake is debited from body.userId, so the body must agree with the
-    // identity the gateway injected -- the same guard the instant route uses
+    // identity the gateway injected
     const caller = authedUserId(req);
     if (!caller) return denom(reply, 401, ERROR_CODES.UNAUTHORIZED, "missing or invalid x-user-id");
     if (body.userId !== caller) {
@@ -1315,8 +1327,11 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
   // Seat a player. A duplicate join replays rather than conflicts: the state
   // the request asked for is already the state that holds.
   app.post("/v1/games/poker/table/join", async (req, reply) => {
-    const body = (req.body ?? {}) as { userId?: string };
-    if (!body.userId) return denom(reply, 400, ERROR_CODES.VALIDATION_ERROR, "userId is required");
+    const parsed = pokerSeatBodySchema.safeParse(req.body);
+    if (!parsed.success) {
+      return denom(reply, 400, ERROR_CODES.VALIDATION_ERROR, "userId must be a valid identifier");
+    }
+    const body = parsed.data;
     const caller = authedUserId(req);
     if (!caller) return denom(reply, 401, ERROR_CODES.UNAUTHORIZED, "missing or invalid x-user-id");
     if (body.userId !== caller) {
@@ -1354,8 +1369,11 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
   // Stand up. Only between hands -- the state machine refuses a seat with
   // money in a live pot, which is the same guard the rules enforce.
   app.post("/v1/games/poker/table/leave", async (req, reply) => {
-    const body = (req.body ?? {}) as { userId?: string };
-    if (!body.userId) return denom(reply, 400, ERROR_CODES.VALIDATION_ERROR, "userId is required");
+    const parsed = pokerSeatBodySchema.safeParse(req.body);
+    if (!parsed.success) {
+      return denom(reply, 400, ERROR_CODES.VALIDATION_ERROR, "userId must be a valid identifier");
+    }
+    const body = parsed.data;
     const caller = authedUserId(req);
     if (!caller) return denom(reply, 401, ERROR_CODES.UNAUTHORIZED, "missing or invalid x-user-id");
     if (body.userId !== caller) {
@@ -1449,13 +1467,11 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
 
   // Fold or post, for the seat whose turn it is.
   app.post("/v1/games/poker/table/acts", async (req, reply) => {
-    const body = (req.body ?? {}) as { userId?: string; action?: string };
-    if (!body.userId || !body.action) {
-      return denom(reply, 400, ERROR_CODES.VALIDATION_ERROR, "userId and action are required");
-    }
-    if (body.action !== "fold" && body.action !== "post") {
+    const parsed = pokerActBodySchema.safeParse(req.body);
+    if (!parsed.success) {
       return denom(reply, 400, ERROR_CODES.VALIDATION_ERROR, "action must be fold or post");
     }
+    const body = parsed.data;
     const caller = authedUserId(req);
     if (!caller) return denom(reply, 401, ERROR_CODES.UNAUTHORIZED, "missing or invalid x-user-id");
     if (body.userId !== caller) {
@@ -1756,16 +1772,13 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
   // ---------- internal: bets (called by realtime gateway) ----------
   app.post("/internal/bets/place", async (req, reply) => {
     if (!serviceAuthed(req)) return denom(reply, 401, ERROR_CODES.UNAUTHORIZED, "invalid service token");
-    const body = (req.body ?? {}) as {
-      userId?: string;
-      roundId?: string;
-      amount?: string;
-      autoCashout?: string;
-      idempotencyKey?: string;
-    };
-    if (!body.userId || !body.roundId || !body.amount || !body.idempotencyKey) {
-      return denom(reply, 400, ERROR_CODES.VALIDATION_ERROR, "userId, roundId, amount, idempotencyKey required");
+    const parsedBet = crashBetBodySchema.safeParse(req.body);
+    if (!parsedBet.success) {
+      // internal caller, but the money grammar and identifiers still have to be
+      // sound before a debit; a malformed placement is a 400, never a transfer
+      return denom(reply, 400, ERROR_CODES.VALIDATION_ERROR, "invalid bet");
     }
+    const body = parsedBet.data;
     const round = await engine.readCurrentRound();
     if (!round || round.roundId !== body.roundId) {
       return denom(reply, 404, ERROR_CODES.NOT_FOUND, "round not found");

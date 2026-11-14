@@ -11,6 +11,7 @@ COPY services/game-engine/package.json ./services/game-engine/package.json
 RUN pnpm install --frozen-lockfile
 
 COPY services/game-engine/src ./services/game-engine/src
+COPY services/game-engine/tsconfig.json services/game-engine/tsconfig.build.json ./services/game-engine/
 RUN pnpm --filter @gg/game-engine build
 
 # Runtime stage

@@ -11,6 +11,7 @@ COPY services/pictionary/package.json ./services/pictionary/package.json
 RUN pnpm install --frozen-lockfile
 
 COPY services/pictionary/src ./services/pictionary/src
+COPY services/pictionary/tsconfig.json services/pictionary/tsconfig.build.json ./services/pictionary/
 RUN pnpm --filter @gg/pictionary build
 
 # Runtime stage

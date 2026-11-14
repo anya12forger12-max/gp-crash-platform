@@ -11,6 +11,7 @@ COPY services/leaderboard/package.json ./services/leaderboard/package.json
 RUN pnpm install --frozen-lockfile
 
 COPY services/leaderboard/src ./services/leaderboard/src
+COPY services/leaderboard/tsconfig.json services/leaderboard/tsconfig.build.json ./services/leaderboard/
 RUN pnpm --filter @gg/leaderboard build
 
 # Runtime stage

@@ -11,6 +11,7 @@ COPY services/chat/package.json ./services/chat/package.json
 RUN pnpm install --frozen-lockfile
 
 COPY services/chat/src ./services/chat/src
+COPY services/chat/tsconfig.json services/chat/tsconfig.build.json ./services/chat/
 RUN pnpm --filter @gg/chat build
 
 # Runtime stage

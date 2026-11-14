@@ -11,6 +11,7 @@ COPY services/gin-rummy/package.json ./services/gin-rummy/package.json
 RUN pnpm install --frozen-lockfile
 
 COPY services/gin-rummy/src ./services/gin-rummy/src
+COPY services/gin-rummy/tsconfig.json services/gin-rummy/tsconfig.build.json ./services/gin-rummy/
 RUN pnpm --filter @gg/gin-rummy build
 
 # Runtime stage

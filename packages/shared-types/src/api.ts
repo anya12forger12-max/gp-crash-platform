@@ -14,18 +14,20 @@ export const idSchema = z.string().uuid();
  */
 export const moneySchema = z
   .string()
-  .refine(
-    (v) => checkMoney(v).ok,
-    (v) => ({ message: describeMoneyProblem(checkMoney(v).problem) }),
-  );
+  .superRefine((v, ctx) => {
+    if (!checkMoney(v).ok) {
+      ctx.addIssue({ code: "custom", message: describeMoneyProblem(checkMoney(v).problem) });
+    }
+  });
 
 /** For the rare case a zero amount is meaningful (a recorded no-op adjustment). */
 export const nonNegativeMoneySchema = z
   .string()
-  .refine(
-    (v) => checkMoney(v, { allowZero: true }).ok,
-    (v) => ({ message: describeMoneyProblem(checkMoney(v, { allowZero: true }).problem) }),
-  );
+  .superRefine((v, ctx) => {
+    if (!checkMoney(v, { allowZero: true }).ok) {
+      ctx.addIssue({ code: "custom", message: describeMoneyProblem(checkMoney(v, { allowZero: true }).problem) });
+    }
+  });
 export const paginationQuerySchema = z.object({
   cursor: idSchema.optional(),
   limit: z.coerce.number().int().min(1).max(100).default(50),
@@ -119,6 +121,39 @@ export const walletCreditSchema = z.object({
   referenceId: z.union([idSchema, z.string().regex(/^[0-9A-HJKMNP-TV-Z]{26}$/i)]).nullish(),
   idempotencyKey: z.string().min(8).max(128),
 });
+
+// ---------- Game bets ----------
+/**
+ * The shape every money-moving bet or hand stake carries. One schema at this
+ * choke point replaces the per-route "cast the body and hope" pattern: fields
+ * are typed by kind, money crosses as a canonical string, and identifiers are
+ * uuid-checked before they reach SQL.
+ */
+export const betPlacementBodySchema = z.object({
+  userId: idSchema,
+  amount: moneySchema,
+  idempotencyKey: z.string().min(8).max(128),
+});
+export const instantBetBodySchema = betPlacementBodySchema.extend({
+  /** The wager itself; its shape is owned by the engine that resolves it. */
+  bet: z.unknown().optional(),
+});
+export const crashBetBodySchema = betPlacementBodySchema.extend({
+  roundId: idSchema,
+  autoCashout: moneySchema.optional(),
+});
+export const blackjackHandBodySchema = betPlacementBodySchema;
+export const pokerSeatBodySchema = z.object({ userId: idSchema });
+export const pokerActBodySchema = z.object({
+  userId: idSchema,
+  action: z.enum(["fold", "post"]),
+});
+export type BetPlacementBody = z.infer<typeof betPlacementBodySchema>;
+export type InstantBetBody = z.infer<typeof instantBetBodySchema>;
+export type CrashBetBody = z.infer<typeof crashBetBodySchema>;
+export type BlackjackHandBody = z.infer<typeof blackjackHandBodySchema>;
+export type PokerSeatBody = z.infer<typeof pokerSeatBodySchema>;
+export type PokerActBody = z.infer<typeof pokerActBodySchema>;
 
 export interface LedgerEntry {
   id: string;

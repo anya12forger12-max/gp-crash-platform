@@ -236,9 +236,27 @@ describe("poker table: seats", () => {
     expect(spoofed.json()).toMatchObject({ error: { code: "FORBIDDEN" } });
   });
 
+  it("refuses a seat request that does not name a valid identifier", async () => {
+    const built = await build();
+    const res = await built.app.inject({
+      method: "POST",
+      url: "/v1/games/poker/table/join",
+      headers: headers(ALICE),
+      payload: { userId: "not-a-uuid" },
+    });
+    expect(res.statusCode).toBe(400);
+    expect(res.json()).toMatchObject({ error: { code: "VALIDATION_ERROR" } });
+  });
+
   it("fills to six seats and then refuses, and lets a player stand up between hands", async () => {
     const built = await build();
-    const extras = ["p1", "p2", "p3", "p4", "p5"].map((n) => `00000000-0000-4000-8000-0000000000${n.slice(1)}`);
+    const extras = [
+      "00000000-0000-4000-8000-810000000000",
+      "00000000-0000-4000-8000-820000000000",
+      "00000000-0000-4000-8000-830000000000",
+      "00000000-0000-4000-8000-840000000000",
+      "00000000-0000-4000-8000-850000000000",
+    ];
     for (const user of [ALICE, ...extras]) await join(built, user);
 
     const full = await join(built, BOB);

@@ -464,6 +464,19 @@ describe("instant games through the service", () => {
     expect(wallet.ledger).toHaveLength(0);
   });
 
+  it("rejects a bet body that fails the shared money grammar before taking the stake", async () => {
+    const { app, wallet } = await build();
+    const res = await app.inject({
+      method: "POST",
+      url: "/v1/games/instant/slot/bets",
+      headers: asUser(),
+      payload: { userId: USER, amount: "-5", idempotencyKey: randomUUID(), bet: { kind: "slot" } },
+    });
+    expect(res.statusCode).toBe(400);
+    expect(res.json().error.code).toBe("VALIDATION_ERROR");
+    expect(wallet.ledger).toHaveLength(0);
+  });
+
   it("refuses to spend another player's balance", async () => {
     const { app, wallet, published } = await build();
     const victim = "00000000-0000-4000-8000-00000000beef";
