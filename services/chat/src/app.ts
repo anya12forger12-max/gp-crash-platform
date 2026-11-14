@@ -7,6 +7,18 @@ import jwt from "@fastify/jwt";
 import { type ChatEnv } from "./env.js";
 import { getPool, closePool, createMessage, listMessages, createRoom, listRooms } from "./db.js";
 
+/**
+ * The request's route path.
+ *
+ * Fastify 4 exposes it as `req.routerPath`; Fastify 5 removed that and
+ * answers `req.routeOptions.url`. The service is on one of them depending on
+ * which copy it was built from, and a probe that silently stopped matching is
+ * how a container ends up "unhealthy" while serving perfectly.
+ */
+function requestPath(req: { routerPath?: string; routeOptions?: { url?: string }; url?: string }): string {
+  return String(req.routeOptions?.url ?? req.routerPath ?? req.url ?? "");
+}
+
 const SendMessageSchema = z.object({
   room: z.string().min(1).max(64),
   content: z.string().min(1).max(4000),
@@ -32,6 +44,10 @@ export async function buildChatService(env: ChatEnv): Promise<FastifyInstance> {
 
   // Auth middleware
   app.addHook("onRequest", async (req, reply) => {
+    // the probes are not player calls: a container that cannot be probed
+    // cannot be reported ready
+    if (requestPath(req) === "/health" || requestPath(req) === "/ready") return;
+
     // Fastify 5 removed `req.routerPath`, so the path check that used to
     // exempt the public listing silently stopped matching -- and every route,
     // the public one included, demanded a token. `req.routeOptions.url` is
@@ -103,6 +119,20 @@ export async function buildChatService(env: ChatEnv): Promise<FastifyInstance> {
     });
 
     return reply.code(201).send({ message });
+  });
+
+  // ---- health and readiness ----
+  // The generated stack health-checks every service on /health, so a service
+  // without it is reported unhealthy while serving perfectly.
+  app.get("/health", async () => ({ status: "ok", service: "chat" }));
+  app.get("/ready", async (_req, reply) => {
+    try {
+      const pool = getPool(env.DATABASE_URL);
+      await pool.query("SELECT 1");
+      return reply.code(200).send({ status: "ready" });
+    } catch {
+      return reply.code(503).send({ status: "not_ready", reason: "database unavailable" });
+    }
   });
 
   app.addHook("onClose", async () => {

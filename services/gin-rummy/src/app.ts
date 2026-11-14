@@ -14,6 +14,18 @@ import {
   setGameStatus,
 } from "./db.js";
 
+/**
+ * The request's route path.
+ *
+ * Fastify 4 exposes it as `req.routerPath`; Fastify 5 removed that and
+ * answers `req.routeOptions.url`. The service is on one of them depending on
+ * which copy it was built from, and a probe that silently stopped matching is
+ * how a container ends up "unhealthy" while serving perfectly.
+ */
+function requestPath(req: { routerPath?: string; routeOptions?: { url?: string }; url?: string }): string {
+  return String(req.routeOptions?.url ?? req.routerPath ?? req.url ?? "");
+}
+
 const CreateGameSchema = z.object({
   session_id: z.string().uuid(),
 });
@@ -38,6 +50,10 @@ export async function buildGinRummyService(env: GinRummyEnv): Promise<FastifyIns
 
   // Auth middleware
   app.addHook("onRequest", async (req, reply) => {
+    // the probes are not player calls: a container that cannot be probed
+    // cannot be reported ready
+    if (requestPath(req) === "/health" || requestPath(req) === "/ready") return;
+
     try {
       const token = req.headers.authorization?.replace("Bearer ", "");
       if (!token) {
@@ -122,6 +138,20 @@ export async function buildGinRummyService(env: GinRummyEnv): Promise<FastifyIns
     const pool = getPool(env.DATABASE_URL);
     await setGameStatus(pool, id, "ended", body.data.winner_id ?? null);
     return reply.send({ ok: true });
+  });
+
+  // ---- health and readiness ----
+  // The generated stack health-checks every service on /health, so a service
+  // without it is reported unhealthy while serving perfectly.
+  app.get("/health", async () => ({ status: "ok", service: "gin-rummy" }));
+  app.get("/ready", async (_req, reply) => {
+    try {
+      const pool = getPool(env.DATABASE_URL);
+      await pool.query("SELECT 1");
+      return reply.code(200).send({ status: "ready" });
+    } catch {
+      return reply.code(503).send({ status: "not_ready", reason: "database unavailable" });
+    }
   });
 
   app.addHook("onClose", async () => {
