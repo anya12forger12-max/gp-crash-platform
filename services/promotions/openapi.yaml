@@ -1,0 +1,60 @@
+openapi: 3.0.3
+info:
+  title: Promotions Service
+  description: Promotion listing, claiming, and eligibility checks.
+  version: 0.1.0
+servers:
+  - url: http://localhost:3014
+paths:
+  /health:
+    get:
+      summary: Liveness probe
+      operationId: promotionsHealth
+      responses:
+        "200":
+          description: Service is up
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: ok
+                  service:
+                    type: string
+                    example: promotions
+  /v1/promotions:
+    get:
+      summary: List active promotions
+      operationId: listPromotions
+      responses:
+        "200":
+          description: Promotions list
+  /v1/promotions/{code}/claim:
+    post:
+      summary: Claim a promotion
+      operationId: claimPromotion
+      parameters:
+        - in: path
+          name: code
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Claim result
+  /v1/promotions/claims:
+    get:
+      summary: List claims for the user
+      operationId: listClaims
+      responses:
+        "200":
+          description: Claims list
+  /v1/internal/check:
+    post:
+      summary: Internal eligibility check
+      operationId: internalCheck
+      responses:
+        "200":
+          description: Eligibility result
