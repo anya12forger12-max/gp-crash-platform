@@ -31,4 +31,4 @@ ENV PORT=3019
 
 EXPOSE 3019
 
-CMD ["node", "dist/index.js"]
+CMD ["node", "--import", "tsx", "great-gatsby/services/gin-rummy/dist/index.js"]

@@ -31,4 +31,4 @@ ENV PORT=3017
 
 EXPOSE 3017
 
-CMD ["node", "dist/index.js"]
+CMD ["node", "--import", "tsx", "great-gatsby/services/codenames/dist/index.js"]

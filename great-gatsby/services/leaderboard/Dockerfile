@@ -31,4 +31,4 @@ ENV PORT=3020
 
 EXPOSE 3020
 
-CMD ["node", "dist/index.js"]
+CMD ["node", "--import", "tsx", "great-gatsby/services/leaderboard/dist/index.js"]

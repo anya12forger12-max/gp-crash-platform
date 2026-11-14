@@ -31,4 +31,4 @@ ENV PORT=3016
 
 EXPOSE 3016
 
-CMD ["node", "dist/index.js"]
+CMD ["node", "--import", "tsx", "great-gatsby/services/chat/dist/index.js"]

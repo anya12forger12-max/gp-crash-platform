@@ -23,13 +23,13 @@ RUN corepack enable
 COPY pnpm-workspace.yaml package.json pnpm-lock.yaml* ./
 COPY services/game-engine/package.json ./services/game-engine/package.json
 
-RUN pnpm install --frozen-lockfile --prod
-
-COPY --from=builder /app/services/game-engine/dist ./dist
+# the builder already installed this service's dependencies; the runtime
+# stage takes that install with it, so `dist` can resolve them
+COPY --from=builder /app ./
 
 ENV NODE_ENV=production
 ENV PORT=3018
 
 EXPOSE 3018
 
-CMD ["node", "dist/index.js"]
+CMD ["node", "--import", "tsx", "services/game-engine/dist/index.js"]

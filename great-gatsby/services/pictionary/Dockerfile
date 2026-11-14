@@ -31,4 +31,4 @@ ENV PORT=3021
 
 EXPOSE 3021
 
-CMD ["node", "dist/index.js"]
+CMD ["node", "--import", "tsx", "great-gatsby/services/pictionary/dist/index.js"]

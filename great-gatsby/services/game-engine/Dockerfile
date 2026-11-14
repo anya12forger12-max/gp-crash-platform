@@ -31,4 +31,4 @@ ENV PORT=3018
 
 EXPOSE 3018
 
-CMD ["node", "dist/index.js"]
+CMD ["node", "--import", "tsx", "great-gatsby/services/game-engine/dist/index.js"]

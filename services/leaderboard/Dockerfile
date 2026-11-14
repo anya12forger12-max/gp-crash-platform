@@ -23,13 +23,13 @@ RUN corepack enable
 COPY pnpm-workspace.yaml package.json pnpm-lock.yaml* ./
 COPY services/leaderboard/package.json ./services/leaderboard/package.json
 
-RUN pnpm install --frozen-lockfile --prod
-
-COPY --from=builder /app/services/leaderboard/dist ./dist
+# the builder already installed this service's dependencies; the runtime
+# stage takes that install with it, so `dist` can resolve them
+COPY --from=builder /app ./
 
 ENV NODE_ENV=production
 ENV PORT=3020
 
 EXPOSE 3020
 
-CMD ["node", "dist/index.js"]
+CMD ["node", "--import", "tsx", "services/leaderboard/dist/index.js"]
