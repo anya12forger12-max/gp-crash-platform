@@ -24,7 +24,7 @@ describe("game config sync", () => {
     const engine = fakeEngine();
     await syncEngineConfig(repo, engine, { key: "house_edge", value: 0.05 });
 
-    expect(repo.getConfig("house_edge")).resolves.toBe(0.05);
+    expect(await repo.getConfig("house_edge")).toBe(0.05);
     expect(engine.applied).toHaveLength(1);
     expect(engine.applied[0]!.houseEdge).toBe(0.05);
   });

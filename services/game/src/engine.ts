@@ -418,8 +418,11 @@ export class CrashRoundEngine {
   }
 
   async countLiveBets(roundId: string): Promise<number> {
-    const bets = await this.redis.hgetall(ROUND_BETS_KEY(roundId));
-    return bets === null ? 0 : Object.keys(bets).length;
+    // HLEN is O(1); the previous shape pulled the whole hash and counted keys
+    // in JS, which is wasteful for the per-round bet count on the internal
+    // endpoint
+    const count = await this.redis.hlen(ROUND_BETS_KEY(roundId));
+    return count ?? 0;
   }
 }
 
