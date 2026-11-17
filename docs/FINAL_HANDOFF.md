@@ -80,6 +80,19 @@ Technical phase complete and **fully green** at hand-off:
 
 Remaining: human-gated items only.
 
+## 7. Poker web live-verification close-out (2026-11-17)
+
+Final round of the poker arc: the live dockerised stack was rebuilt after the
+fairness/client-seed and wallet-debit fixes, and the poker web screen was walked
+end-to-end against it.
+
+- **Live REST walkthrough** (`/tmp/opencode/poker-e2e/rest-flow.mjs`): **17/17 PASS** — register → session → fund → attest → join ×2 → deal → installment padded (`1.00000000`) → hole-card privacy → post debit (`1000 → 999`) → fold → settle (`settled: true`) → stake returned.
+- **Live browser walkthrough** (`puppeteer` against the built web bundle on the preview server): **30/30 PASS** — register through the UI, token stored under `gp.auth`, reload reuses the stored token, seated via Join, dealt, own hole cards face-up / opponent face-down, pot, post, fold, result, wallet balance, ledger — no console errors, no failed HTTP.
+- **Socket**: gateway `/ws` handshake `connected` (feed=4).
+- **Defects fixed in this close-out**: zod-4-strict `referenceId` rejected the platform's own `deterministicUuid` bet ids → relaxed to sha256-derived + ULID (instant-bet debit now validates); fairness outcome paths drifted to fresh `randomUUID()` client seeds → unified via `clientSeedFor` (`"changeme"` default); stale support-service residue (env/OpenAPI/probe/migrations) cleaned so the service-scoped gates pass again.
+- **Final gate state**: `pnpm -r lint` ✅ · `pnpm -r typecheck` ✅ · `pnpm -r test` ✅ · all eight repo checks PASS (incl. integration-coverage, migrate, dockerfile, money-route, latency) · integration suite **24 files / 213 tests green**.
+- Commit: `5067c59d` — `docs(decisions): record the fairness client-seed and referenceId contract fixes` (push: `0895baa6..5067c59d main -> main`, in sync).
+
 ---
 
 **Hand-off owner**: product/legal (items 1–5 above) + release operator (Play Store).
