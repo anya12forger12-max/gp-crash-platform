@@ -689,3 +689,22 @@ Three go/no-go decisions resolved:
   not a platform service — no `src/`, no env schema, no health endpoint — and
   the service-scoped gates (runnable, wired, tested) are right to refuse it.
   It keeps its own npm project and its own README.
+
+## Fairness & API contract — fixes surfaced by the live verification (2026-11-17)
+
+- **The fairness client seed has one value, not three** (game service): the
+  outcome paths that derive from a server's commitment — the fairness endpoint,
+  an instant bet, a blackjack hand — each defaulted to
+  `userSeed?.clientSeed ?? randomUUID()`. The seed a player was *shown* and the
+  seed the outcome was *derived from* were therefore two different random UUIDs
+  unless the player had set their own, and a hand could not be reproduced from
+  the published commitment at all. They now share one helper
+  (`clientSeedFor`) that returns the stored seed or the documented default
+  `"changeme"` — the same value `user_seeds.client_seed` defaults to.
+- **`referenceId` accepts ids the platform mints itself** (shared-types + game
+  service): `walletDebitSchema` accepted `z.string().uuid()` plus a 26-char ULID,
+  but the platform mints bet ids as a sha256 hex formatted `8-4-4-4-12`
+  (`deterministicUuid`) — arbitrary version/variant nibbles that zod 4's
+  RFC-strict `.uuid()` refuses, so a legitimate debit was rejected with
+  `invalid wallet debit input` and the player got a 500 instead of a bet. The
+  schema now accepts the sha256-derived form and the ULID form.
