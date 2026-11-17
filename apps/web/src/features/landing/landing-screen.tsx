@@ -112,7 +112,7 @@ export function LandingScreen() {
             <Link to="/legal/privacy" className="hover:text-[var(--primary)]">Privacy Policy</Link>
             <Link to="/legal/disclaimer" className="hover:text-[var(--primary)]">Disclaimer</Link>
             <a href="/responsible-gaming" className="hover:text-[var(--primary)]">Play responsibly</a>
-            <a href="/support" className="hover:text-[var(--primary)]">Support</a>
+
             <a href="/fairness" className="hover:text-[var(--primary)]">Provably fair</a>
           </div>
         </div>

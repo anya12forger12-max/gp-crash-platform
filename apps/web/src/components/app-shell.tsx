@@ -24,7 +24,7 @@ const DRAWER_LINKS = [
   { to: "/history", label: "Bet History", icon: History },
   { to: "/fairness", label: "Provably Fair", icon: UserIcon },
   { to: "/responsible-gaming", label: "Play Responsibly", icon: UserIcon },
-  { to: "/support", label: "Support", icon: LifeBuoy },
+
   { to: "/vip", label: "VIP Club", icon: UserIcon },
   { to: "/referral", label: "Refer & Earn", icon: UserIcon },
   { to: "/leaderboard", label: "Leaderboard", icon: UserIcon },

@@ -13,8 +13,17 @@
   },
   "dependencies": {
     "@capacitor/app": "6.0.2",
+    "@capacitor/browser": "6",
     "@capacitor/clipboard": "6.0.2",
     "@capacitor/core": "6.2.0",
+    "@capacitor/device": "6.0.2",
+    "@capacitor/haptics": "6",
+    "@capacitor/keyboard": "6",
+    "@capacitor/network": "6.0.3",
+    "@capacitor/preferences": "6",
+    "@capacitor/share": "6",
+    "@capacitor/status-bar": "6",
+    "@capacitor/toast": "6",
     "@gp/shared-types": "workspace:*",
     "@gp/ui": "workspace:*",
     "@reduxjs/toolkit": "2.2.7",
@@ -38,6 +47,7 @@
     "tailwindcss": "3.4.13",
     "typescript": "5.6.3",
     "vite": "5.4.8",
+    "vite-plugin-javascript-obfuscator": "^3.1.0",
     "vitest": "2.1.5"
   }
 }

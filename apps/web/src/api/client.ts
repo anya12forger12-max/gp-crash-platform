@@ -667,17 +667,4 @@ export const endpoints = {
       `/v1/app/version?current=${encodeURIComponent(current)}&native=${encodeURIComponent(native)}`,
       { anonymous: true },
     ),
-  /**
-   * Player support tickets (served by the support service through the gateway
-   * at /v1/support/*). The gateway injects the caller's identity downstream, so
-   * `tickets` here is always the signed-in player's own queue.
-   */
-  supportTickets: () =>
-    api<{ tickets: SupportTicketSummary[] }>("/v1/support/tickets"),
-  supportTicket: (id: string) =>
-    api<SupportTicketDetail>(`/v1/support/tickets/${id}`),
-  createSupportTicket: (body: { subject: string; category: string; priority?: string; body: string }) =>
-    api<SupportTicketDetail>(`/v1/support/tickets`, { method: "POST", body }),
-  supportReply: (id: string, body: string) =>
-    api<{ message: SupportMessage }>(`/v1/support/tickets/${id}/messages`, { method: "POST", body: { body } }),
 };
