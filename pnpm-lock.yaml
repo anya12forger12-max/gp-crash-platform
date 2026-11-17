@@ -212,27 +212,27 @@ importers:
   apps/mobile:
     dependencies:
       '@capacitor/android':
-        specifier: 6.2.0
-        version: 6.2.0(@capacitor/core@6.2.0)
+        specifier: 6.2.3
+        version: 6.2.3(@capacitor/core@6.2.3)
       '@capacitor/app':
         specifier: 6.0.2
-        version: 6.0.2(@capacitor/core@6.2.0)
+        version: 6.0.2(@capacitor/core@6.2.3)
       '@capacitor/clipboard':
         specifier: 6.0.2
-        version: 6.0.2(@capacitor/core@6.2.0)
+        version: 6.0.2(@capacitor/core@6.2.3)
       '@capacitor/core':
-        specifier: 6.2.0
-        version: 6.2.0
+        specifier: 6.2.3
+        version: 6.2.3
       '@capacitor/device':
         specifier: 6.0.2
-        version: 6.0.2(@capacitor/core@6.2.0)
+        version: 6.0.2(@capacitor/core@6.2.3)
       '@capacitor/network':
         specifier: 6.0.3
-        version: 6.0.3(@capacitor/core@6.2.0)
+        version: 6.0.3(@capacitor/core@6.2.3)
     devDependencies:
       '@capacitor/cli':
-        specifier: 6.2.0
-        version: 6.2.0
+        specifier: 6.2.3
+        version: 6.2.3
       typescript:
         specifier: 5.6.3
         version: 5.6.3
@@ -1337,55 +1337,6 @@ importers:
         specifier: 2.1.5
         version: 2.1.5(@types/node@20.16.10)(jsdom@25.0.1)(sass@1.108.2)(terser@5.51.2)
 
-  services/support:
-    dependencies:
-      '@fastify/cors':
-        specifier: ^10.0.0
-        version: 10.1.0
-      '@gp/config':
-        specifier: workspace:*
-        version: link:../../packages/config
-      '@gp/event-bus':
-        specifier: workspace:*
-        version: link:../../packages/event-bus
-      '@gp/shared-types':
-        specifier: workspace:*
-        version: link:../../packages/shared-types
-      decimal.js:
-        specifier: 10.4.3
-        version: 10.4.3
-      fastify:
-        specifier: 5.12.8
-        version: 5.12.8
-      ioredis:
-        specifier: 5.4.1
-        version: 5.4.1
-      node-pg-migrate:
-        specifier: 7.9.0
-        version: 7.9.0(@types/pg@8.11.10)(pg@8.13.1)
-      pg:
-        specifier: 8.13.1
-        version: 8.13.1
-      tsx:
-        specifier: 4.19.2
-        version: 4.19.2
-      zod:
-        specifier: 4.0.0
-        version: 4.0.0
-    devDependencies:
-      '@types/node':
-        specifier: 20.16.10
-        version: 20.16.10
-      '@types/pg':
-        specifier: 8.11.10
-        version: 8.11.10
-      typescript:
-        specifier: 5.6.3
-        version: 5.6.3
-      vitest:
-        specifier: 2.1.5
-        version: 2.1.5(@types/node@20.16.10)(jsdom@25.0.1)(sass@1.108.2)(terser@5.51.2)
-
   services/tournaments:
     dependencies:
       '@fastify/cors':
@@ -2319,8 +2270,8 @@ packages:
   '@bcoe/v8-coverage@0.2.3':
     resolution: {integrity: sha512-0hYQ8SB4Db5zvZB4axdMHGwEaQjkZzFjQiN9LVYvIFB2nSUHW9tYpxWriPrWDASIxiaXax83REcLxuSdnGPZtw==}
 
-  '@capacitor/android@6.2.0':
-    resolution: {integrity: sha512-3YIDPylV0Q2adEQ/H568p496QdYG0jK/XGMdx7OGSqdBZen92ciAsYdyhLtyl91UVsN1lBhDi5H6j3T2KS6aJg==}
+  '@capacitor/android@6.2.3':
+    resolution: {integrity: sha512-1x7HUUy5XdQUmAwkMcI8qz0pAmSDXGHVq0XVdCvFswqbE74VGxRuGeo7hUGcgQUWkmqXkVWzMSlAm3Z8NrmQjA==}
     peerDependencies:
       '@capacitor/core': ^6.2.0
 
@@ -2329,8 +2280,8 @@ packages:
     peerDependencies:
       '@capacitor/core': ^6.0.0
 
-  '@capacitor/cli@6.2.0':
-    resolution: {integrity: sha512-EWcXG39mZh35zrHhOqzN1ILeSyMRyEqWVtQDXqMGjCXYRH6b6p5TvyvLDN8ZNy26tbhI3i79gfrgirt+mNwuuw==}
+  '@capacitor/cli@6.2.3':
+    resolution: {integrity: sha512-jqmqpe8K/kdw2/imsii+taG7qsv0bbYKsxwrOfcgPpm+omxBGg4j81Hf9FIvlxB3zV2EAORPBKeUfCkkV+o83A==}
     engines: {node: '>=18.0.0'}
     hasBin: true
 
@@ -2341,6 +2292,9 @@ packages:
 
   '@capacitor/core@6.2.0':
     resolution: {integrity: sha512-B9IlJtDpUqhhYb+T8+cp2Db/3RETX36STgjeU2kQZBs/SLAcFiMama227o+msRjLeo3DO+7HJjWVA1+XlyyPEg==}
+
+  '@capacitor/core@6.2.3':
+    resolution: {integrity: sha512-zajW/Fu1RFi42CC6KDjjgOIJ57hCl0Mo9FixpWpm6wXYAsFOU04dk+CBLvRt6rtO3sd6Lce4xxu68Pvi1oR99w==}
 
   '@capacitor/device@6.0.2':
     resolution: {integrity: sha512-WDUxUkkuqEtbmE1YmyDzzGVJD8r5oRFgs/1zy+Xa7Da3MlBrgKaiQKZoRVdr6FTnAVyHnVP4LabN3w2sCuA3+A==}
@@ -10931,15 +10885,19 @@ snapshots:
 
   '@bcoe/v8-coverage@0.2.3': {}
 
-  '@capacitor/android@6.2.0(@capacitor/core@6.2.0)':
+  '@capacitor/android@6.2.3(@capacitor/core@6.2.3)':
     dependencies:
-      '@capacitor/core': 6.2.0
+      '@capacitor/core': 6.2.3
 
   '@capacitor/app@6.0.2(@capacitor/core@6.2.0)':
     dependencies:
       '@capacitor/core': 6.2.0
 
-  '@capacitor/cli@6.2.0':
+  '@capacitor/app@6.0.2(@capacitor/core@6.2.3)':
+    dependencies:
+      '@capacitor/core': 6.2.3
+
+  '@capacitor/cli@6.2.3':
     dependencies:
       '@ionic/cli-framework-output': 2.2.8
       '@ionic/utils-fs': 3.1.7
@@ -10965,17 +10923,25 @@ snapshots:
     dependencies:
       '@capacitor/core': 6.2.0
 
+  '@capacitor/clipboard@6.0.2(@capacitor/core@6.2.3)':
+    dependencies:
+      '@capacitor/core': 6.2.3
+
   '@capacitor/core@6.2.0':
     dependencies:
       tslib: 2.8.1
 
-  '@capacitor/device@6.0.2(@capacitor/core@6.2.0)':
+  '@capacitor/core@6.2.3':
     dependencies:
-      '@capacitor/core': 6.2.0
+      tslib: 2.8.1
 
-  '@capacitor/network@6.0.3(@capacitor/core@6.2.0)':
+  '@capacitor/device@6.0.2(@capacitor/core@6.2.3)':
     dependencies:
-      '@capacitor/core': 6.2.0
+      '@capacitor/core': 6.2.3
+
+  '@capacitor/network@6.0.3(@capacitor/core@6.2.3)':
+    dependencies:
+      '@capacitor/core': 6.2.3
 
   '@csstools/color-helpers@5.1.0': {}
 

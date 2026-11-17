@@ -1,3 +1,4 @@
+import { fetchWithTimeout } from "@gp/config";
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
 import cors from "@fastify/cors";
 import { registerErrorHandler } from "@gp/config";
@@ -81,7 +82,7 @@ function realWallet(env: RewardsEnv): BonusWallet {
       if (!env.WALLET_URL) {
         return { ok: false, code: "SERVICE_UNAVAILABLE", message: "wallet is not configured" };
       }
-      const res = await fetch(`${env.WALLET_URL.replace(/\/$/, "")}/internal/wallet/credit-bonus`, {
+      const res = await fetchWithTimeout(`${env.WALLET_URL.replace(/\/$/, "")}/internal/wallet/credit-bonus`, {
         method: "POST",
         headers: { "content-type": "application/json", "x-service-token": env.SERVICE_TOKEN },
         body: JSON.stringify(input),
@@ -139,7 +140,7 @@ function realPlayerState(env: RewardsEnv): PlayerStateLookup {
     async exclusionState(userId) {
       if (!base) return "unknown";
       try {
-        const res = await fetch(`${base}/v1/player/exclusions`, asPlayer(userId));
+        const res = await fetchWithTimeout(`${base}/v1/player/exclusions`, asPlayer(userId));
         if (res.status === 404) return "not-excluded";
         if (!res.ok) return "unknown";
         const body = (await res.json().catch(() => ({}))) as {
@@ -156,7 +157,7 @@ function realPlayerState(env: RewardsEnv): PlayerStateLookup {
     async lossWindow(userId) {
       if (!base) return null;
       try {
-        const res = await fetch(`${base}/v1/player/limits`, asPlayer(userId));
+        const res = await fetchWithTimeout(`${base}/v1/player/limits`, asPlayer(userId));
         if (!res.ok) return null;
         const body = (await res.json().catch(() => ({}))) as {
           data?: { limits?: { lossLimit?: string | null } | null; defaults?: { lossLimit?: string }; netLoss?: string };

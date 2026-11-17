@@ -238,6 +238,23 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
     };
   };
 
+
+  /**
+   * The client seed the published commitment will be read against.
+   *
+   * It must be one value, and it is: `user_seeds.client_seed` defaults to
+   * 'changeme' when the row is first created (see `nextUserSeedNonce`), and a
+   * player overrides it through POST /v1/games/fairness/client-seed. The three
+   * places that derive an outcome -- the fairness endpoint, an instant bet and
+   * a blackjack hand -- each had their own `userSeed?.clientSeed ?? randomUUID()`
+   * instead, so the seed a player was *shown* and the seed the outcome was
+   * *derived from* were two different random UUIDs. The proof only worked for a
+   * player who had set a seed by hand; for everyone else, the cards they were
+   * dealt could not be reproduced from the published commitment at all.
+   */
+  const clientSeedFor = (userSeed: { clientSeed: string } | null): string =>
+    userSeed?.clientSeed ?? "changeme";
+
   const activeSeed = async (): Promise<ServerSeedRow> => {
     const seed = await repo.getActiveServerSeed();
     if (seed) return seed;
@@ -247,7 +264,7 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
   const resolveUserSeed = async (userId: string): Promise<FairnessSeeds> => {
     const seed = await activeSeed();
     const userSeed = await repo.getUserSeed(userId, seed.id);
-    const clientSeed = userSeed?.clientSeed ?? randomUUID();
+    const clientSeed = clientSeedFor(userSeed);
     const nonce = Number(userSeed?.nonce ?? "0");
     return { serverSeedHash: seed.seedHash, clientSeed, nonce };
   };
@@ -844,7 +861,7 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
 
     const seed = await activeSeed();
     const userSeed = await repo.getUserSeed(body.userId, seed.id);
-    const clientSeed = userSeed?.clientSeed ?? randomUUID();
+    const clientSeed = clientSeedFor(userSeed);
     const nonce = await repo.nextUserSeedNonce(body.userId, seed.id);
 
     const betId = randomUUID();
@@ -1060,7 +1077,7 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
 
     const seed = await activeSeed();
     const userSeed = await repo.getUserSeed(body.userId, seed.id);
-    const clientSeed = userSeed?.clientSeed ?? randomUUID();
+    const clientSeed = clientSeedFor(userSeed);
     const nonce = await repo.nextUserSeedNonce(body.userId, seed.id);
     const nonceNumber = Number(nonce);
     if (!Number.isSafeInteger(nonceNumber) || nonceNumber < 0) {
@@ -1850,7 +1867,7 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
     }
 
     const userSeed = await repo.getUserSeed(body.userId, (await activeSeed()).id);
-    const clientSeed = userSeed?.clientSeed ?? randomUUID();
+    const clientSeed = clientSeedFor(userSeed);
     const nonce = await repo.nextUserSeedNonce(body.userId, (await activeSeed()).id);
 
     let bet;

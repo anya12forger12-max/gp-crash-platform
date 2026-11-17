@@ -1,3 +1,4 @@
+import { fetchWithTimeout } from "@gp/config";
 import { Redis } from "ioredis";
 import pg from "pg";
 import { loadEnv } from "@gp/config";
@@ -25,7 +26,7 @@ const wallet = env.WALLET_URL
         idempotencyKey: string;
       }): Promise<boolean> => {
         try {
-          const res = await fetch(`${env.WALLET_URL}/internal/wallet/credit`, {
+          const res = await fetchWithTimeout(`${env.WALLET_URL}/internal/wallet/credit`, {
             method: "POST",
             headers: { "content-type": "application/json", "x-service-token": env.SERVICE_TOKEN },
             body: JSON.stringify(input),
@@ -51,7 +52,7 @@ const wallet = env.WALLET_URL
         idempotencyKey: string;
       }): Promise<{ ok: boolean; code?: string; message?: string }> => {
         try {
-          const res = await fetch(`${env.WALLET_URL}/internal/wallet/debit`, {
+          const res = await fetchWithTimeout(`${env.WALLET_URL}/internal/wallet/debit`, {
             method: "POST",
             headers: { "content-type": "application/json", "x-service-token": env.SERVICE_TOKEN },
             body: JSON.stringify(input),

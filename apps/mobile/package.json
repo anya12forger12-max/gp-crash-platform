@@ -7,22 +7,24 @@
     "cap:sync": "cap sync android",
     "cap:sync:dev": "CAP_DEV=1 cap sync android",
     "cap:open": "cap open android",
-    "apk:debug": "pnpm --filter @gp/web build && cap sync android && cd android && ./gradlew assembleDebug",
+    "cap:sync": "cap sync android",
+    "cap:sync:dev": "CAP_DEV=1 cap sync android",
+    "apk:debug": "pnpm --filter @gp/web build && CAP_DEV=1 cap sync android && node scripts/dev-android-manifest.mjs && cd android && ./gradlew assembleDebug",
     "apk:release": "pnpm --filter @gp/web build && cap sync android && cd android && ./gradlew assembleRelease",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
   },
   "dependencies": {
-    "@capacitor/android": "6.2.0",
+    "@capacitor/android": "6.2.3",
     "@capacitor/app": "6.0.2",
     "@capacitor/clipboard": "6.0.2",
-    "@capacitor/core": "6.2.0",
+    "@capacitor/core": "6.2.3",
     "@capacitor/device": "6.0.2",
     "@capacitor/network": "6.0.3"
   },
   "devDependencies": {
-    "@capacitor/cli": "6.2.0",
+    "@capacitor/cli": "6.2.3",
     "typescript": "5.6.3",
     "vitest": "2.1.5"
   }

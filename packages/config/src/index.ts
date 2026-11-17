@@ -54,4 +54,5 @@ export * from "./http.js";
 
 export { assertDependenciesReachable } from "./dependencies.js";
 export * from "./responsible-gaming.js";
+export { fetchWithTimeout, CircuitBreaker, type FetchOptions } from "./http-client.js";
 export { checkRateLimit, type RateLimitDecision, RATELIMIT_PREFIX } from "./ratelimit.js";

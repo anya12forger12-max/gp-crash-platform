@@ -1,3 +1,4 @@
+import { fetchWithTimeout } from "@gp/config";
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
 import cors from "@fastify/cors";
 import { registerErrorHandler, checkRateLimit } from "@gp/config";
@@ -93,7 +94,7 @@ function authedUserId(req: { headers: Record<string, unknown> }): string | null 
 function realWallet(env: TournamentsEnv): TournamentWallet {
   const post = async (path: string, body: unknown) => {
     if (!env.WALLET_URL) return { ok: false, code: "SERVICE_UNAVAILABLE", message: "wallet is not configured" };
-    const res = await fetch(`${env.WALLET_URL.replace(/\/$/, "")}${path}`, {
+    const res = await fetchWithTimeout(`${env.WALLET_URL.replace(/\/$/, "")}${path}`, {
       method: "POST",
       headers: { "content-type": "application/json", "x-service-token": env.SERVICE_TOKEN },
       body: JSON.stringify(body),
@@ -147,7 +148,7 @@ function realPlayerState(env: TournamentsEnv): PlayerStateLookup {
     async exclusionState(userId) {
       if (!base) return "unknown";
       try {
-        const res = await fetch(`${base}/v1/player/exclusions`, asPlayer(userId));
+        const res = await fetchWithTimeout(`${base}/v1/player/exclusions`, asPlayer(userId));
         if (res.status === 404) return "not-excluded";
         if (!res.ok) return "unknown";
         const body = (await res.json().catch(() => ({}))) as {
@@ -163,7 +164,7 @@ function realPlayerState(env: TournamentsEnv): PlayerStateLookup {
     async lossWindow(userId) {
       if (!base) return null;
       try {
-        const res = await fetch(`${base}/v1/player/limits`, asPlayer(userId));
+        const res = await fetchWithTimeout(`${base}/v1/player/limits`, asPlayer(userId));
         if (!res.ok) return null;
         const body = (await res.json().catch(() => ({}))) as {
           data?: { limits?: { lossLimit?: string | null } | null; defaults?: { lossLimit?: string }; netLoss?: string };
@@ -179,7 +180,7 @@ function realPlayerState(env: TournamentsEnv): PlayerStateLookup {
     async balance(userId) {
       if (!wallet) return "0";
       try {
-        const res = await fetch(`${wallet}/internal/wallet/${encodeURIComponent(userId)}`, {
+        const res = await fetchWithTimeout(`${wallet}/internal/wallet/${encodeURIComponent(userId)}`, {
           headers: { "x-service-token": env.SERVICE_TOKEN },
         });
         if (!res.ok) return "0";

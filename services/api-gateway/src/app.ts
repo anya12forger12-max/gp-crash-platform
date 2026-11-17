@@ -1,4 +1,4 @@
-import { registerErrorHandler } from "@gp/config";
+import { registerErrorHandler, fetchWithTimeout } from "@gp/config";
 import { randomUUID } from "node:crypto";
 import Fastify, { type FastifyInstance, type FastifyReply } from "fastify";
 import cors, { type FastifyCorsOptions } from "@fastify/cors";
@@ -209,7 +209,7 @@ async function defaultProxy(
   url: string,
   init: RequestInit,
 ): Promise<{ status: number; headers: Headers; body: string }> {
-  const res = await fetch(url, init);
+  const res = await fetchWithTimeout(url, { ...init, timeoutMs: 2000 });
   return { status: res.status, headers: res.headers, body: await res.text() };
 }
 

@@ -1,3 +1,4 @@
+import { fetchWithTimeout } from "@gp/config";
 import { Redis } from "ioredis";
 import { loadEnv } from "@gp/config";
 import { EventBus } from "@gp/event-bus";
@@ -14,7 +15,7 @@ const wallet = env.WALLET_URL
   ? {
       credit: async (input: { userId: string; amount: string; type: string; referenceType: string; referenceId: string; idempotencyKey: string }): Promise<boolean> => {
         try {
-          const res = await fetch(`${env.WALLET_URL}/internal/wallet/credit`, {
+          const res = await fetchWithTimeout(`${env.WALLET_URL}/internal/wallet/credit`, {
             method: "POST",
             headers: { "content-type": "application/json", "x-service-token": env.SERVICE_TOKEN },
             body: JSON.stringify(input),
@@ -31,7 +32,7 @@ const rg = env.RESPONSIBLE_GAMING_URL
   ? {
       check: async (userId: string, action: string, amount?: string) => {
         try {
-          const res = await fetch(`${env.RESPONSIBLE_GAMING_URL}/v1/internal/check`, {
+          const res = await fetchWithTimeout(`${env.RESPONSIBLE_GAMING_URL}/v1/internal/check`, {
             method: "POST",
             headers: { "content-type": "application/json", "x-service-token": env.SERVICE_TOKEN },
             body: JSON.stringify({ userId, action, amount }),
