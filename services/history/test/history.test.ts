@@ -129,6 +129,19 @@ describe("history service HTTP", () => {
     await app.close();
   });
 
+  it("rejects a from/to it cannot parse, instead of failing inside Postgres", async () => {
+    const app = await build();
+    for (const query of ["from=not-a-date", "to=not-a-date", "from=2026-01-01&to=%20"]) {
+      const res = await app.inject({ method: "GET", url: `/v1/history/bets?${query}`, headers: user });
+      expect(res.statusCode, query).toBe(400);
+      expect(res.json().error.code).toBe("VALIDATION_ERROR");
+    }
+    // a real timestamp still filters
+    const ok = await app.inject({ method: "GET", url: "/v1/history/bets?from=2026-01-01T00:00:00Z", headers: user });
+    expect(ok.statusCode).toBe(200);
+    await app.close();
+  });
+
   it("paginates", async () => {
     const app = await build();
     for (let i = 0; i < 5; i++) await repo.seed({ userId: "user-1", amount: "10", payout: "0", status: "lost" });

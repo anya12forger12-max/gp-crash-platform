@@ -33,6 +33,16 @@ function deny(reply: FastifyReply, status: number, code: string, message: string
   return reply.code(status).send(body);
 }
 
+/**
+ * Undefined is fine (no bound); a string must parse as a timestamp.
+ *
+ * The repository binds these with `::timestamptz`, and Postgres rejects an
+ * unparseable value with an error the route turned into a 500.
+ */
+function isTimestamp(value: string | undefined): boolean {
+  return value === undefined || !Number.isNaN(Date.parse(value));
+}
+
 function publicBet(row: BetHistoryRow) {
   return {
     betId: row.betId,
@@ -94,6 +104,11 @@ export async function buildHistoryService(deps: HistoryAppDeps): Promise<Fastify
     const q = req.query as { game?: string; status?: string; from?: string; to?: string; limit?: string; offset?: string };
     if (q.status && !isBetStatus(q.status)) {
       return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "status must be cashed_out, lost or cancelled");
+    }
+    // from/to are bound as ::timestamptz, so a value Postgres cannot parse
+    // surfaced as a 500 from inside the query; a client typo is a 400
+    if (!isTimestamp(q.from) || !isTimestamp(q.to)) {
+      return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "from and to must be valid timestamps");
     }
     const limit = Math.min(100, Math.max(1, Number(q.limit ?? 20) || 20));
     const offset = Math.max(0, Number(q.offset ?? 0) || 0);
