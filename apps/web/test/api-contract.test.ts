@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
-import { ApiError, endpoints } from "../src/api/client.js";
+import { ApiError, bindApi, endpoints } from "../src/api/client.js";
 
 /**
  * The client half of the API contract, checked against bodies copied from the
@@ -36,6 +36,11 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  // the silent-refresh test rebinds the client to a fake store; do not leak it
+  bindApi({
+    getState: () => ({ session: { accessToken: null, refreshToken: null, status: "anonymous" } } as never),
+    dispatch: (() => undefined) as never,
+  });
 });
 
 /** Answer the next call with `{ data: <payload> }`, as the gateway does. */
@@ -185,5 +190,53 @@ describe("a 2xx without the API envelope fails at the client, not in a screen", 
 
     await expect(login).rejects.toBeInstanceOf(ApiError);
     await expect(login).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+  });
+});
+
+describe("an expired access token is refreshed, not logged out", () => {
+  it("rotates the pair once, persists it and retries the original request", async () => {
+    // Access tokens live 15 minutes; the 30-day refresh token is stored
+    // precisely so the next launch does not bounce a returning player to
+    // /login. The emulator hit exactly that after 15 minutes of testing.
+    const dispatched: unknown[] = [];
+    const state = {
+      session: { accessToken: "expired", refreshToken: "refresh-1", status: "authenticated" },
+    };
+    bindApi({
+      getState: () => state as never,
+      dispatch: ((action: unknown) => {
+        dispatched.push(action);
+        // the fake store must behave like Redux: the retry reads the token
+        // back from getState(), so the dispatched action has to mutate it
+        const a = action as { type?: string; payload?: { accessToken: string; refreshToken: string } };
+        if (a.type === "session/tokensRefreshed" && a.payload) {
+          state.session.accessToken = a.payload.accessToken;
+          state.session.refreshToken = a.payload.refreshToken;
+        }
+      }) as never,
+    });
+
+    fetchMock
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ error: { code: "UNAUTHORIZED", message: "token expired" } }), { status: 401 }),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({ success: true, data: { tokens: { accessToken: "fresh", refreshToken: "refresh-2" } } }),
+          { status: 200 },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ success: true, data: { balance: "100", currency: "INR" } }), { status: 200 }),
+      );
+
+    const balance = await endpoints.balance();
+
+    expect(balance.balance).toBe("100");
+    expect(dispatched).toEqual([
+      { type: "session/tokensRefreshed", payload: { accessToken: "fresh", refreshToken: "refresh-2" } },
+    ]);
+    expect(fetchMock.mock.calls).toHaveLength(3);
+    expect(fetchMock.mock.calls[2][1].headers.authorization).toBe("Bearer fresh");
   });
 });

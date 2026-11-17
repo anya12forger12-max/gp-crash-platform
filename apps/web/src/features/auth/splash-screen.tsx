@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { useDispatch, useSelector } from "react-redux";
 import { Button, Card } from "@gp/ui";
 import type { AppDispatch, RootState } from "../../app/store.js";
-import { sessionCleared, sessionEstablished, errorRaised } from "../../app/store.js";
+import { sessionCleared, sessionRestored, errorRaised } from "../../app/store.js";
 import { endpoints, isVerifiableUpdate, type AppVersionAnswer } from "../../api/client.js";
 
 /**
@@ -70,8 +70,12 @@ export function SplashScreen() {
           const me = await endpoints.me();
           if (cancelled) return;
           // `/v1/auth/me` answers `{ user }`; passing the envelope itself as
-          // the user would store `{ user: {...} }` and render an empty name
-          dispatch(sessionEstablished({ user: { ...me.user, email: me.user.email ?? undefined }, accessToken }));
+          // the user would store `{ user: {...} }` and render an empty name.
+          // `sessionRestored` only fills in the user: if `me()` hit an expired
+          // access token, the api client has already refreshed and rotated the
+          // pair in the store, and re-dispatching the token from this closure
+          // would put the expired one back.
+          dispatch(sessionRestored({ user: { ...me.user, email: me.user.email ?? undefined } }));
         } else {
           dispatch(sessionCleared());
         }
