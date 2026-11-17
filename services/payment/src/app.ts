@@ -30,6 +30,9 @@ declare module "fastify" {
   }
 }
 
+/** Canonical UUID (any version) as Postgres' uuid type accepts it. */
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 function headerString(headers: Record<string, unknown>, name: string): string | null {
   const value = headers[name];
   return typeof value === "string" && value.length > 0 ? value : null;
@@ -352,6 +355,15 @@ export async function buildPaymentService(deps: PaymentAppDeps): Promise<Fastify
 
   // ---- GET /v1/payments/:id ----
   app.get<{ Params: { id: string } }>("/v1/payments/:id", { preHandler: requireUser }, async (req, reply) => {
+    /**
+     * A path segment that is not a UUID cannot name a payment. Without this guard
+     * `GET /v1/payments/methods` (or any typo) reached Postgres and returned 500
+     * `invalid input syntax for type uuid` instead of a clean 404 -- the same
+     * "do not confirm existence" answer a stranger's id gets.
+     */
+    if (!UUID_RE.test(req.params.id)) {
+      return deny(reply, 404, ERROR_CODES.NOT_FOUND, "payment not found");
+    }
     const row = await repo.findById(req.params.id);
     // 404 rather than 403 for someone else's payment: do not confirm it exists
     if (!row || row.userId !== req.payment!.userId) {

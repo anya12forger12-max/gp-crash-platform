@@ -68,7 +68,6 @@ const ROUTE_MAP: Record<string, keyof Pick<
   | "AUTH_URL" | "WALLET_URL" | "GAME_URL" | "REALTIME_URL"
   | "HISTORY_URL" | "PAYMENT_URL" | "VIP_URL" | "REFERRAL_URL"
   | "OTA_URL" | "ADMIN_RISK_URL" | "REWARDS_URL" | "TOURNAMENTS_URL"
-  | "SUPPORT_URL"
   | "RESPONSIBLE_GAMING_URL"
 >> = {
   auth: "AUTH_URL",
@@ -90,9 +89,6 @@ const ROUTE_MAP: Record<string, keyof Pick<
   // reached them. Both are player-scoped, so they receive the identity header.
   rewards: "REWARDS_URL",
   tournaments: "TOURNAMENTS_URL",
-  // Support tickets: player opens/follows own tickets; the agent queue is
-  // admin-risk's to proxy (admin-risk -> support /internal/* with the service token).
-  support: "SUPPORT_URL",
   // The responsible-gaming *player* surface is served under `/v1/player/...`
   // (limits, exclusions, attestation) -- that is the prefix the web client calls,
   // so `player` is the key that has to be mapped. Mapping only a
@@ -335,9 +331,15 @@ export async function buildGateway(opts: GatewayBuildOptions): Promise<FastifyIn
      */
     const action = classify(req.method, path);
     const movesMoney = action === "deposit" || action === "withdraw";
+    const isGameplay = action === "play";
     const scopeKey = movesMoney ? `${verified.userId}:money` : verified.userId;
-    const max = movesMoney ? env.MONEY_RATE_LIMIT_MAX_REQUESTS : env.RATE_LIMIT_MAX_REQUESTS;
-    const decision = await checkRateLimit(redis, scopeKey, req.ip, max, env.RATE_LIMIT_WINDOW_MS, "gateway");
+    const max = movesMoney
+      ? env.MONEY_RATE_LIMIT_MAX_REQUESTS
+      : isGameplay
+        ? env.GAMEPLAY_RATE_LIMIT_MAX_REQUESTS
+        : env.RATE_LIMIT_MAX_REQUESTS;
+    const windowMs = isGameplay ? env.GAMEPLAY_RATE_LIMIT_WINDOW_MS : env.RATE_LIMIT_WINDOW_MS;
+    const decision = await checkRateLimit(redis, scopeKey, req.ip, max, windowMs, "gateway");
     if (!decision.allowed) {
       reply.header("retry-after", String(Math.ceil(decision.retryAfterMs / 1000)));
       return deny(reply, 429, ERROR_CODES.RATE_LIMITED, "rate limit exceeded", decision.retryAfterMs);

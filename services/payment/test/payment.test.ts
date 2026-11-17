@@ -383,6 +383,18 @@ describe("payment service HTTP", () => {
     await app.close();
   });
 
+  it("404s a non-uuid payment id instead of letting Postgres throw a 500", async () => {
+    const app = await build();
+    // Mirror the real repository: any string reaches the uuid column and throws.
+    repo.findById = async () => {
+      throw new Error('invalid input syntax for type uuid: "methods"');
+    };
+    const res = await app.inject({ method: "GET", url: "/v1/payments/methods", headers: user });
+    expect(res.statusCode).toBe(404);
+    expect(res.json().error.code).toBe("NOT_FOUND");
+    await app.close();
+  });
+
   it("never returns the withdrawal destination in a payment payload", async () => {
     const app = await build();
     const created = await app.inject({

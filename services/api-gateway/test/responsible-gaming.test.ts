@@ -175,6 +175,37 @@ describe("fail closed", () => {
     // no decision means no permission
     expect(d.allowed).toBe(false);
   });
+
+  it("refuses a 200 that carries no decision", async () => {
+    /**
+     * Absence of a refusal is not an allow. A JSON 200 without `data.decision`
+     * used to default to `{ allowed: true }`, so an empty body from a proxy or a
+     * changed response shape switched the control off for every caller.
+     */
+    for (const body of [
+      "{}",
+      JSON.stringify({ data: {} }),
+      JSON.stringify({ data: { decision: null } }),
+    ]) {
+      const d = await checkResponsibleGaming({
+        ...fresh(), url: "http://rg",
+        fetchImpl: (async () => new Response(body, { status: 200 })) as never,
+      });
+      expect(d.allowed, body).toBe(false);
+      expect(d.code).toBe("RG_UNAVAILABLE");
+    }
+  });
+
+  it("refuses a decision whose allowed flag is not a real boolean", async () => {
+    // the string "false" is truthy, so a shape check -- not a cast -- decides
+    const d = await checkResponsibleGaming({
+      ...fresh(), url: "http://rg",
+      fetchImpl: (async () =>
+        new Response(JSON.stringify({ data: { decision: { allowed: "false" } } }), { status: 200 })) as never,
+    });
+    expect(d.allowed).toBe(false);
+    expect(d.code).toBe("RG_UNAVAILABLE");
+  });
 });
 
 describe("caching", () => {

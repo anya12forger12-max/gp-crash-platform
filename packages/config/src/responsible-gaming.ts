@@ -144,8 +144,21 @@ export async function checkResponsibleGaming(opts: CheckOptions): Promise<RgDeci
       // fail closed: an erroring control stops the request
       return { allowed: false, code: "RG_UNAVAILABLE", message: "responsible gaming check failed" };
     }
-    const body = (await res.json()) as { data?: { decision?: RgDecision } };
-    decision = body.data?.decision ?? { allowed: true };
+    const body = (await res.json()) as { data?: { decision?: unknown } };
+    const parsed = body.data?.decision;
+    /**
+     * A 200 without a decision is not permission.
+     *
+     * This used to default to `{ allowed: true }`, so any response that parsed as
+     * JSON but carried no decision -- an empty body from a proxy, a changed
+     * response shape, a stub endpoint -- switched the control off for every
+     * caller. Absence of a refusal is not an allow; it is an unknown, and an
+     * unknown must stop the request like any other outage.
+     */
+    if (!isDecision(parsed)) {
+      return { allowed: false, code: "RG_UNAVAILABLE", message: "responsible gaming check failed" };
+    }
+    decision = parsed;
   } catch {
     return { allowed: false, code: "RG_UNAVAILABLE", message: "responsible gaming check failed" };
   }
@@ -157,6 +170,23 @@ export async function checkResponsibleGaming(opts: CheckOptions): Promise<RgDeci
   }
   void now;
   return withMessage(decision);
+}
+
+/**
+ * Runtime shape check for a decision received over the wire.
+ *
+ * The response crosses a service boundary, so TypeScript's `as` proves nothing.
+ * In particular `allowed` must be a real boolean: a string "false" is truthy and
+ * would have been read as an allow by the old code.
+ */
+function isDecision(value: unknown): value is RgDecision {
+  if (typeof value !== "object" || value === null) return false;
+  const d = value as { allowed?: unknown; code?: unknown; until?: unknown; message?: unknown };
+  if (typeof d.allowed !== "boolean") return false;
+  if (d.code !== undefined && typeof d.code !== "string") return false;
+  if (d.until !== undefined && d.until !== null && typeof d.until !== "string") return false;
+  if (d.message !== undefined && typeof d.message !== "string") return false;
+  return true;
 }
 
 const MESSAGES: Record<string, string> = {

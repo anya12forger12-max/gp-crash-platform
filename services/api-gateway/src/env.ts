@@ -39,12 +39,7 @@ export const gatewayEnvSchema = baseEnvSchema.extend({
   OTA_URL: z.string().url().optional(),
   REWARDS_URL: z.string().url().optional(),
   TOURNAMENTS_URL: z.string().url().optional(),
-  /**
-   * Support tickets service. Optional so the gateway can boot for local work;
-   * an unset URL means the /v1/support/* prefix is unserved (404) rather than
-   * crashing the gateway.
-   */
-  SUPPORT_URL: z.string().url().optional(),
+
   RATE_LIMIT_MAX_REQUESTS: z.coerce.number().int().positive().default(120),
   RATE_LIMIT_WINDOW_MS: z.coerce.number().int().positive().default(60_000),
   /**
@@ -64,6 +59,8 @@ export const gatewayEnvSchema = baseEnvSchema.extend({
    * trivially spread across addresses.
    */
   MONEY_RATE_LIMIT_MAX_REQUESTS: z.coerce.number().int().positive().default(10),
+  GAMEPLAY_RATE_LIMIT_MAX_REQUESTS: z.coerce.number().int().positive().default(60),
+  GAMEPLAY_RATE_LIMIT_WINDOW_MS: z.coerce.number().int().positive().default(60_000),
   // OPENCODE_ADMIN_FINANCIAL_SECURITY_PROMPT.md §B.1: admin endpoints are
   // rate limited per client IP, on a budget separate from player traffic.
   ADMIN_RATE_LIMIT_MAX_REQUESTS: z.coerce.number().int().positive().default(120),
