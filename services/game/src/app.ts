@@ -70,8 +70,8 @@ export interface GameBuildOptions {
   publish?: PublishEvent;
 }
 
-function denom(reply: FastifyReply, status: number, code: string, message: string): FastifyReply {
-  return reply.code(status).send({ request_id: "", error: { code, message } });
+function denom(reply: FastifyReply, status: number, code: string, message: string, details?: unknown): FastifyReply {
+  return reply.code(status).send({ request_id: "", error: { code, message, ...(details ? { details } : {}) } });
 }
 
 function pub(reply: FastifyReply, data: object): FastifyReply {

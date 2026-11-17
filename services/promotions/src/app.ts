@@ -14,9 +14,9 @@ function headerString(headers: Record<string, unknown>, name: string): string | 
 function success<T>(data: T, requestId: string) {
   return { request_id: requestId, success: true, data };
 }
-function deny(reply: FastifyReply, status: number, code: string, message: string) {
+function deny(reply: FastifyReply, status: number, code: string, message: string, details?: unknown) {
   const requestId = String(reply.getHeader("x-request-id") ?? "");
-  return reply.code(status).send({ request_id: requestId, error: { code, message } });
+  return reply.code(status).send({ request_id: requestId, error: { code, message, ...(details ? { details } : {}) } });
 }
 
 export interface PromotionsAppDeps {

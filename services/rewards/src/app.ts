@@ -66,8 +66,8 @@ function publicSend<T>(req: FastifyRequest, data: T): { request_id: string; succ
   return { request_id: String(req.id ?? ""), success: true as const, data };
 }
 
-function deny(reply: FastifyReply, status: number, code: string, message: string): FastifyReply {
-  return reply.code(status).send({ request_id: "", error: { code, message } });
+function deny(reply: FastifyReply, status: number, code: string, message: string, details?: unknown): FastifyReply {
+  return reply.code(status).send({ request_id: "", error: { code, message, ...(details ? { details } : {}) } });
 }
 
 /** The authenticated player, taken from the gateway-injected header. */

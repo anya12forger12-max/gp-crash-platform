@@ -93,8 +93,11 @@ export async function buildAuthService(opts: AuthBuildOptions): Promise<FastifyI
     return reply.code(200).send({ status: "ok", service: "auth" });
   });
 
-  const deny = (reply: FastifyReply, status: number, code: string, message: string): FastifyReply =>
-    reply.code(status).send({ request_id: "", error: { code, message } });
+  const deny = (reply: FastifyReply, status: number, code: string, message: string, details?: string): FastifyReply => {
+    const err: { code: string; message: string; details?: string } = { code, message };
+    if (details) err.details = details;
+    return reply.code(status).send({ request_id: "", error: err });
+  };
 
   const publicSend = (req: { headers: Record<string, unknown> }, data: Record<string, unknown>): Record<string, unknown> => ({
     request_id: String(req.headers["x-request-id"] ?? ""),

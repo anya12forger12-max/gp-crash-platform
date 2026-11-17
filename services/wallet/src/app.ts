@@ -79,8 +79,8 @@ async function buildWalletService(opts: WalletBuildOptions): Promise<WalletServi
     data,
   });
 
-  const deny = (reply: FastifyReply, status: number, code: string, message: string): FastifyReply =>
-    reply.code(status).send({ request_id: "", error: { code, message } });
+  const deny = (reply: FastifyReply, status: number, code: string, message: string, details?: unknown): FastifyReply =>
+    reply.code(status).send({ request_id: "", error: { code, message, ...(details ? { details } : {}) } });
 
   app.get("/health", async (_req, reply) => {
     return reply.code(200).send({ status: "ok", service: "wallet" });

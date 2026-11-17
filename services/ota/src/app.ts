@@ -39,9 +39,9 @@ function success<T>(data: T, requestId: string): ApiSuccessResponse<T> {
   return { request_id: requestId, success: true, data };
 }
 
-function deny(reply: FastifyReply, status: number, code: string, message: string): FastifyReply {
+function deny(reply: FastifyReply, status: number, code: string, message: string, details?: unknown): FastifyReply {
   const requestId = String(reply.getHeader("x-request-id") ?? "");
-  const body: ApiErrorResponse = { request_id: requestId, error: { code, message } };
+  const body: ApiErrorResponse = { request_id: requestId, error: { code, message, ...(details ? { details } : {}) } };
   return reply.code(status).send(body);
 }
 
