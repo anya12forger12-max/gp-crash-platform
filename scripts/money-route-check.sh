@@ -37,10 +37,11 @@ MONEY_ROUTES=(
   "/internal/tournaments/:code/settle"
   "/v1/vip/rakeback/claim"
   "/v1/referral/claim"
+  "/v1/promotions/:code/claim"
 )
 
-# The list is now every money-moving route in the platform: ten of them, all driven
-# end to end against real Postgres.
+# The list is now every money-moving route in the platform: eleven of them, all
+# driven end to end against real Postgres.
 #
 # Both claim routes were added the moment a suite actually drove them, and both had
 # defects waiting:

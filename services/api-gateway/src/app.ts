@@ -68,7 +68,7 @@ const ROUTE_MAP: Record<string, keyof Pick<
   | "AUTH_URL" | "WALLET_URL" | "GAME_URL" | "REALTIME_URL"
   | "HISTORY_URL" | "PAYMENT_URL" | "VIP_URL" | "REFERRAL_URL"
   | "OTA_URL" | "ADMIN_RISK_URL" | "REWARDS_URL" | "TOURNAMENTS_URL"
-  | "RESPONSIBLE_GAMING_URL"
+  | "RESPONSIBLE_GAMING_URL" | "PROMOTIONS_URL"
 >> = {
   auth: "AUTH_URL",
   // auth also owns the player profile/settings surface
@@ -89,6 +89,10 @@ const ROUTE_MAP: Record<string, keyof Pick<
   // reached them. Both are player-scoped, so they receive the identity header.
   rewards: "REWARDS_URL",
   tournaments: "TOURNAMENTS_URL",
+  // Promotions owns the player-facing catalogue and claim rail. It is
+  // player-scoped (like rewards), so it stays authenticated and receives the
+  // identity header the service needs to attribute a claim.
+  promotions: "PROMOTIONS_URL",
   // The responsible-gaming *player* surface is served under `/v1/player/...`
   // (limits, exclusions, attestation) -- that is the prefix the web client calls,
   // so `player` is the key that has to be mapped. Mapping only a

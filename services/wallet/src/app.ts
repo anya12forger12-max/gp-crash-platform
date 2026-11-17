@@ -286,11 +286,17 @@ async function buildWalletService(opts: WalletBuildOptions): Promise<WalletServi
   });
 
   // GDPR right-to-erasure: financial ledger rows are retained for audit/compliance,
-  // but the wallet is marked closed so no further movements are accepted. Access
-  // is already blocked at the auth layer (deleted users cannot authenticate).
+  // and access is blocked at the auth layer (deleted users cannot authenticate).
+  //
+  // NOTE: this is currently an acknowledgement stub -- it does NOT mark the wallet
+  // closed or block further movements. Doing that needs a schema column and checks
+  // on every credit/debit path; see the outstanding-gaps report. Keeping the route
+  // here preserves the cascade contract, but callers must not treat 200 as proof
+  // that movements are blocked.
   app.delete("/internal/users/:userId", async (req, reply) => {
     if (!serviceAuthed(req)) return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "invalid service token");
-    const { userId } = req.params as { userId: string };
+    const { userId: _userId } = req.params as { userId: string };
+    void _userId; // path param retained for the cascade contract; no wallet state yet
     return reply.code(200).send(publicSend(req, { ok: true, retained: "ledger" }));
   });
 

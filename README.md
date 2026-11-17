@@ -1,6 +1,6 @@
 # Aviator Platform
 
-Real-money crash game platform: 11 Fastify microservices, a React web client, a
+Real-money crash game platform: 12 Fastify microservices, a React web client, a
 Capacitor Android shell, and a red-team detection harness.
 
 **Status: partial implementation — not deployable.** Several declared services
@@ -29,7 +29,7 @@ production-ready.
 
 ## What is here
 
-### Services (11)
+### Services (12)
 
 | Service | Port | Responsibility |
 |---|---|---|
@@ -44,6 +44,7 @@ production-ready.
 | `ota` | 3009 | Bundle registry gated on the native wrapper version |
 | `realtime` | 3010 | Socket.io gateway, rooms, live bet feed |
 | `admin-risk` | 3011 | Operator dashboard, audit log, risk rules, config |
+| `promotions` | 3022 | Promotion catalogue, claims and wagering progress |
 
 ### Apps
 
@@ -136,7 +137,7 @@ cp .env.example .env   # then fill in real values; never commit it
 # directory name is not always its schema name: `responsible-gaming` owns
 # `responsible_gaming`.
 for svc in auth wallet game history payment ota vip referral admin-risk \
-          responsible-gaming rewards tournaments; do
+          responsible-gaming rewards tournaments promotions; do
   (cd services/$svc && npm run migrate)
 done
 

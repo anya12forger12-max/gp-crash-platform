@@ -23,6 +23,7 @@ Route /v1/* to the correct internal service:
 | /v1/referral | Referral Service |
 | /v1/app | Asset/OTA Service |
 | /v1/support | Support Service |
+| /v1/promotions | Promotions Service |
 | /v1/admin | Admin & Risk Service |
 Validate JWT on authenticated routes; inject X-User-Id and X-Device-Id headers downstream
 Public routes (no JWT): /v1/auth/register, /v1/auth/login, /v1/auth/refresh, /v1/app/version, /v1/payments/webhook/*

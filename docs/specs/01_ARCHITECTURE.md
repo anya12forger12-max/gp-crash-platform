@@ -62,6 +62,7 @@ Services
 | referral | 3008 | Codes, relations, commissions |
 | ota | 3009 | Bundle versions for hot updates |
 | admin-risk | 3010 | Dashboard backend, exposure, approvals, flags, config |
+| promotions | 3022 | Durable promotion catalogue, claims, wagering progress |
 Bet Flow
 App sends bet:place over WebSocket → Realtime Gateway
 Gateway → Game /internal/bets/place

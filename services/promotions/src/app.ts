@@ -7,7 +7,6 @@ import type { PromotionsEnv } from "./env.js";
 import type {
   PromotionsRepository,
   Promotion,
-  Claim,
   NewPromotion,
   PromotionPatch,
   PromotionType,

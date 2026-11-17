@@ -18,7 +18,7 @@ const env = {
 
 const makeApp = (repo: InMemoryPromotionsRepository) => buildPromotionsService({ env, repo });
 
-const promo = () => ({
+const promo = (overrides: Record<string, unknown> = {}) => ({
   id: "p1",
   code: "WELCOME",
   type: "deposit_bonus" as const,
@@ -31,6 +31,7 @@ const promo = () => ({
   startsAt: "2020-01-01T00:00:00Z",
   expiresAt: "2030-01-01T00:00:00Z",
   active: true,
+  ...overrides,
 });
 
 describe("promotions service smoke", () => {

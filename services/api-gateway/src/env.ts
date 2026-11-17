@@ -4,8 +4,9 @@ import { baseEnvSchema } from "@gp/config";
 /**
  * Gateway env = baseEnvSchema (JWT secrets, SERVICE_TOKEN, CORS_ORIGIN,
  * DATABASE_URL, REDIS_URL, LOG_LEVEL, NODE_ENV, base service URLs) plus the
- * four upstream URLs the gateway routes to that the base schema doesn't carry
- * (REALTIME_URL, VIP_URL, REFERRAL_URL, OTA_URL) and the rate-limit knobs.
+ * the upstream URLs the gateway routes to that the base schema doesn't carry
+ * (REALTIME_URL, VIP_URL, REFERRAL_URL, OTA_URL, REWARDS_URL, TOURNAMENTS_URL,
+ * PROMOTIONS_URL) and the rate-limit knobs.
  */
 export const gatewayEnvSchema = baseEnvSchema.extend({
   /**
@@ -39,6 +40,7 @@ export const gatewayEnvSchema = baseEnvSchema.extend({
   OTA_URL: z.string().url().optional(),
   REWARDS_URL: z.string().url().optional(),
   TOURNAMENTS_URL: z.string().url().optional(),
+  PROMOTIONS_URL: z.string().url().optional(),
 
   RATE_LIMIT_MAX_REQUESTS: z.coerce.number().int().positive().default(120),
   RATE_LIMIT_WINDOW_MS: z.coerce.number().int().positive().default(60_000),

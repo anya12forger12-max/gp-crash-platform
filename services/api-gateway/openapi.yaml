@@ -137,6 +137,12 @@ x-gateway-routing:
     status: not built
     auth: none
     rateLimit: per-user
+  - prefix: /v1/promotions
+    upstreamEnv: PROMOTIONS_URL
+    service: "@gp/promotions-service"
+    openapi: services/promotions/openapi.yaml
+    auth: player
+    rateLimit: per-user
 
 # Public paths require no token. `rateLimit: public` means the tight per-IP
 # budget applies; paths marked `none` are deliberately exempt (see DECISIONS.md).

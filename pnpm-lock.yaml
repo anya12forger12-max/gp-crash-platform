@@ -1109,6 +1109,9 @@ importers:
       ioredis:
         specifier: 5.4.1
         version: 5.4.1
+      node-pg-migrate:
+        specifier: 7.9.0
+        version: 7.9.0(@types/pg@8.11.10)(pg@8.13.1)
       pg:
         specifier: 8.13.1
         version: 8.13.1

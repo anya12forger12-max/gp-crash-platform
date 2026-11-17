@@ -37,6 +37,7 @@ const env = gatewayEnvSchema.parse({
   RESPONSIBLE_GAMING_URL: "http://responsible-gaming:3012",
   REWARDS_URL: "http://rewards:3013",
   TOURNAMENTS_URL: "http://tournaments:3014",
+  PROMOTIONS_URL: "http://promotions:3022",
 
   LOG_LEVEL: "silent",
 });
@@ -100,6 +101,8 @@ describe("gateway routes every prefix it maps", () => {
     { prefix: "tournaments", host: "http://tournaments:3014", path: "/v1/tournaments/winter-cup", method: "GET" },
     { prefix: "tournaments", host: "http://tournaments:3014", path: "/v1/tournaments/winter-cup/standings", method: "GET" },
     { prefix: "tournaments", host: "http://tournaments:3014", path: "/v1/tournaments/winter-cup/enter", method: "POST" },
+    { prefix: "promotions", host: "http://promotions:3022", path: "/v1/promotions", method: "GET" },
+    { prefix: "promotions", host: "http://promotions:3022", path: "/v1/promotions/WELCOME/claim", method: "POST" },
     { prefix: "responsible", host: "http://responsible-gaming:3012", path: "/v1/responsible-gaming/limits", method: "GET" },
     // The client calls the player-facing surface, which the service serves under
     // /v1/player/... . Routing only "responsible-gaming" left every one of these
@@ -121,10 +124,13 @@ describe("gateway routes every prefix it maps", () => {
   }
 
   it("gives every player-scoped service the caller's identity", async () => {
-    // rewards and tournaments both take the user from x-user-id, and a client
-    // cannot supply it: without this header a claim would be attributed to
-    // nobody, or worse, to whoever the header happened to name
-    for (const path of ["/v1/rewards/progress", "/v1/rewards/claim", "/v1/tournaments/winter-cup/enter"]) {
+    // rewards, tournaments and promotions all take the user from x-user-id, and
+    // a client cannot supply it: without this header a claim would be attributed
+    // to nobody, or worse, to whoever the header happened to name
+    for (const path of [
+      "/v1/rewards/progress", "/v1/rewards/claim", "/v1/tournaments/winter-cup/enter",
+      "/v1/promotions/WELCOME/claim",
+    ]) {
       const { init } = await call("POST", path);
       const h = headersOf(init);
       expect(h["x-user-id"], path).toBe("user-123");
