@@ -31,6 +31,8 @@ export class FakeAuthRepository implements AuthRepository {
       language: input.language,
       theme: input.theme,
       avatarUrl: null,
+      lastActivityAt: now(),
+      dormantAt: null,
       createdAt: now(),
       updatedAt: now(),
     };
@@ -64,6 +66,16 @@ export class FakeAuthRepository implements AuthRepository {
   async updateStatus(userId: string, status: UserStatus): Promise<void> {
     const u = this.users.find((x) => x.id === userId);
     if (u) { u.status = status; u.updatedAt = now(); }
+  }
+
+  async updateLastActivity(userId: string): Promise<void> {
+    const u = this.users.find((x) => x.id === userId);
+    if (u) { u.lastActivityAt = now(); u.updatedAt = now(); }
+  }
+
+  async listInactiveSince(since: string): Promise<AuthUserRow[]> {
+    const cutoff = new Date(since).getTime();
+    return this.users.filter((u) => u.status === "active" && new Date(u.lastActivityAt).getTime() < cutoff);
   }
 
   async deleteUser(userId: string): Promise<void> {

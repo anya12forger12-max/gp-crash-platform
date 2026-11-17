@@ -1,6 +1,6 @@
 import type { Pool } from "pg";
 
-export type UserStatus = "active" | "suspended" | "deleted";
+export type UserStatus = "active" | "suspended" | "deleted" | "dormant";
 
 export interface AuthUserRow {
   id: string;
@@ -13,6 +13,8 @@ export interface AuthUserRow {
   language: string;
   theme: string;
   avatarUrl: string | null;
+  lastActivityAt: string;
+  dormantAt: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -70,6 +72,8 @@ export interface AuthRepository {
   updateProfile(userId: string, patch: { username?: string; avatarUrl?: string | null }): Promise<AuthUserRow | null>;
   updateSettings(userId: string, patch: { language?: string; theme?: string }): Promise<AuthUserRow | null>;
   updateStatus(userId: string, status: UserStatus): Promise<void>;
+  updateLastActivity(userId: string): Promise<void>;
+  listInactiveSince(since: string): Promise<AuthUserRow[]>;
   deleteUser(userId: string): Promise<void>;
   usernameExists(username: string): Promise<boolean>;
   emailExists(email: string): Promise<boolean>;
@@ -128,7 +132,7 @@ export interface AuthRepository {
   isResetLockedOut(id: string, max: number): Promise<boolean>;
 }
 
-const ROW_USER = "id, username, email, phone, password_hash, status, role, language, theme, avatar_url, created_at, updated_at";
+const ROW_USER = "id, username, email, phone, password_hash, status, role, language, theme, avatar_url, last_activity_at, dormant_at, created_at, updated_at";
 
 function rowToUser(r: Record<string, unknown>): AuthUserRow {
   return {
@@ -142,6 +146,8 @@ function rowToUser(r: Record<string, unknown>): AuthUserRow {
     language: String(r.language),
     theme: String(r.theme),
     avatarUrl: r.avatar_url == null ? null : String(r.avatar_url),
+    lastActivityAt: new Date(r.last_activity_at as string).toISOString(),
+    dormantAt: r.dormant_at == null ? null : new Date(r.dormant_at as string).toISOString(),
     createdAt: new Date(r.created_at as string).toISOString(),
     updatedAt: new Date(r.updated_at as string).toISOString(),
   };
@@ -240,6 +246,15 @@ export class PgAuthRepository implements AuthRepository {
 
   async updateStatus(userId: string, status: UserStatus): Promise<void> {
     await this.pool.query("UPDATE users SET status = $1, updated_at = now() WHERE id = $2", [status, userId]);
+  }
+
+  async updateLastActivity(userId: string): Promise<void> {
+    await this.pool.query("UPDATE users SET last_activity_at = now(), updated_at = now() WHERE id = $1", [userId]);
+  }
+
+  async listInactiveSince(since: string): Promise<AuthUserRow[]> {
+    const res = await this.pool.query(`SELECT ${ROW_USER} FROM users WHERE status = 'active' AND last_activity_at < $1`, [since]);
+    return res.rows.map((r) => rowToUser(r as Record<string, unknown>));
   }
 
   async deleteUser(userId: string): Promise<void> {

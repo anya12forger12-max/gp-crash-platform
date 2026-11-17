@@ -219,10 +219,21 @@ export async function buildAuthService(opts: AuthBuildOptions): Promise<FastifyI
     if (!user || !(await verifyPassword(body.password, user.passwordHash))) {
       return deny(reply, 401, ERROR_CODES.INVALID_CREDENTIALS, "wrong login or password");
     }
+    if (user.status === "deleted") {
+      return deny(reply, 403, ERROR_CODES.ACCOUNT_SUSPENDED, "account is closed");
+    }
+    // dormant accounts are re-activated on a successful login
+    if (user.status === "dormant") {
+      await repo.updateStatus(user.id, "active");
+      await repo.updateLastActivity(user.id);
+      user.status = "active";
+    }
     if (user.status !== "active") {
       return deny(reply, 403, ERROR_CODES.ACCOUNT_SUSPENDED, "account is suspended");
     }
 
+    // track activity
+    await repo.updateLastActivity(user.id);
     const issued = await issueTokens(user, body.deviceId, req.ip, body.appVersion);
 
     await publish("user.login", { userId: user.id, deviceId: body.deviceId, ip: req.ip });
@@ -489,6 +500,21 @@ export async function buildAuthService(opts: AuthBuildOptions): Promise<FastifyI
     await revokeAllUserSessions(id);
     await publish("session.revoked", { userId: id });
     return reply.code(200).send(publicSend(req, { ok: true }));
+  });
+
+  // Dormancy: mark inactive accounts as dormant. Threshold in days.
+  app.post("/internal/dormancy/run", async (req, reply) => {
+    if (!internalAuth(req)) return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "service token required");
+    const body = (req.body ?? {}) as { thresholdDays?: number };
+    const days = typeof body.thresholdDays === "number" && body.thresholdDays > 0 ? body.thresholdDays : 90;
+    const cutoff = new Date(Date.now() - days * 86400000).toISOString();
+    const inactive = await repo.listInactiveSince(cutoff);
+    for (const u of inactive) {
+      await repo.updateStatus(u.id, "dormant");
+      await revokeAllUserSessions(u.id);
+      await publish("session.revoked", { userId: u.id });
+    }
+    return reply.code(200).send(publicSend(req, { markedDormant: inactive.length }));
   });
 
   // GDPR right-to-erasure: internal cascade endpoint. Other services call this
