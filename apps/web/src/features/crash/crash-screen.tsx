@@ -99,7 +99,7 @@ export function CrashScreen() {
    * Now every figure shown to the player comes from the server: the accepted amount,
    * the payout, and the balance that follows each. Nothing here computes money.
    */
-  const [openBet, setOpenBet] = useState<{ betId: string; amount: string } | null>(null);
+  const [openBet, setOpenBet] = useState<{ betId: string; amount: string; roundId: string } | null>(null);
   const [placing, setPlacing] = useState(false);
   const [cancelling, setCancelling] = useState(false);
   const [betError, setBetError] = useState<string | null>(null);
@@ -224,6 +224,21 @@ export function CrashScreen() {
     };
   }, [dispatch]);
 
+  /**
+   * A bet still open when its round crashes has lost.
+   *
+   * The event contract has no per-bet loss frame -- only `round:crash` -- so this
+   * is the sole signal. Without it the stale `openBet` survived the round: the
+   * UI stayed on "Cancel bet" (or "Cash out this bet"), the queued-bet effect's
+   * `!openBet` guard never passed, and a single loss ended betting for the
+   * session until a reload. Reproduced on the Android emulator.
+   */
+  useEffect(() => {
+    if (crash.status === "crashed" && openBet?.roundId === crash.roundId) {
+      setOpenBet(null);
+    }
+  }, [crash.status, crash.roundId, openBet]);
+
   const running = crash.status === "running";
   const waiting = crash.status === "waiting";
   const canBetNow = (running || waiting) && !openBet && !placing && betting.connected;
@@ -247,13 +262,14 @@ export function CrashScreen() {
       setQueued(false);
       void (async () => {
         setPlacing(true);
+        const roundId = crash.roundId;
         const result = await betting.placeBet({
-          roundId: crash.roundId, amount: amount.trim(),
+          roundId, amount: amount.trim(),
           ...(autoCashout && autoAt.trim() ? { autoCashout: autoAt.trim() } : {}),
           idempotencyKey: newIdempotencyKey(),
         });
         setPlacing(false);
-        if (result.ok) setOpenBet({ betId: result.betId, amount: amount.trim() });
+        if (result.ok) setOpenBet({ betId: result.betId, amount: amount.trim(), roundId });
         else setBetError(refusalMessage(result.reason, result.code));
       })();
     }
@@ -288,7 +304,7 @@ export function CrashScreen() {
     });
     setPlacing(false);
     if (result.ok) {
-      setOpenBet({ betId: result.betId, amount: amount.trim() });
+      setOpenBet({ betId: result.betId, amount: amount.trim(), roundId });
       return;
     }
     setOpenBet(null);

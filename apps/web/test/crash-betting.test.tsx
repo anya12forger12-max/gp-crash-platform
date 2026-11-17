@@ -1,13 +1,13 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, fireEvent, waitFor, cleanup } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, cleanup, act } from "@testing-library/react";
 import { Provider } from "react-redux";
 import { MemoryRouter } from "react-router-dom";
 import { configureStore } from "@reduxjs/toolkit";
 
 import { CrashScreen } from "../src/features/crash/crash-screen.js";
 import { RealtimeContext, type RealtimeApi } from "../src/realtime/RealtimeProvider.js";
-import { sessionReducer, roundSnapshot } from "../src/app/store.js";
+import { sessionReducer, roundSnapshot, roundCrashed } from "../src/app/store.js";
 import { feedReducer } from "../src/realtime/feed-slice.js";
 import { chatReducer } from "../src/realtime/chat-slice.js";
 import type { BetResult } from "../src/realtime/RealtimeProvider.js";
@@ -153,6 +153,42 @@ describe("placing a real bet", () => {
     expect(cashout.textContent ?? "").not.toMatch(/₹/);
     fireEvent.click(cashout);
     await waitFor(() => expect(api.cashout).toHaveBeenCalledWith("bet-1"));
+  });
+
+  it("clears a losing bet on the crash so the next round can be bet again", async () => {
+    const store = configureStore({ reducer: { session: sessionReducer, feed: feedReducer, chat: chatReducer } });
+    store.dispatch(roundSnapshot({ roundId: "round-1", status: "waiting", serverSeedHash: "a".repeat(64) }));
+    const value: RealtimeApi = {
+      connected: true,
+      placeBet: api.placeBet as unknown as RealtimeApi["placeBet"],
+      cashout: api.cashout as unknown as RealtimeApi["cashout"],
+      cancel: api.cancel as unknown as RealtimeApi["cancel"],
+    };
+    render(
+      <Provider store={store}>
+        <RealtimeContext.Provider value={value}>
+          <MemoryRouter>
+            <CrashScreen />
+          </MemoryRouter>
+        </RealtimeContext.Provider>
+      </Provider>,
+    );
+    fireEvent.click(screen.getByTestId("place-bet"));
+    await screen.findByTestId("cancel-bet");
+
+    // The server emits no bet:lost frame; round:crash is the only signal that
+    // an uncashed bet is gone. Without handling it the open bet never cleared,
+    // "Cancel bet" stayed on screen and no further bet could be placed.
+    act(() => {
+      store.dispatch(roundCrashed({ roundId: "round-1", crashPoint: 1.48 }));
+    });
+    act(() => {
+      store.dispatch(roundSnapshot({ roundId: "round-2", status: "running" }));
+    });
+
+    const placeAgain = await screen.findByTestId("place-bet");
+    expect(placeAgain.textContent).toMatch(/Bet next round/);
+    expect((placeAgain as HTMLButtonElement).disabled).toBe(false);
   });
 
   it("queues a bet for the next round while the round is running", async () => {
