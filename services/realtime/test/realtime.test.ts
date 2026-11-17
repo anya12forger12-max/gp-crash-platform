@@ -313,10 +313,14 @@ describe("socket behaviour", () => {
   it("places a bet and confirms it to the user", async () => {
     const { socket: s } = await connect(port, makeToken(env.JWT_ACCESS_SECRET, "user-1"));
     const accepted = once<{ betId: string; balance: string }>(s, SERVER_EVENTS.betAccepted);
+    const acceptedNotification = once<{ betId: string; amount: string; at: number }>(s, SERVER_EVENTS.notificationBetAccepted);
     s.emit(CLIENT_EVENTS.betPlace, { roundId: "r1", amount: "10", idempotencyKey: "key-12345678" });
     const out = await accepted;
     expect(out.betId).toBe("bet_1");
     expect(game.calls[0]!.kind).toBe("place");
+    const notification = await acceptedNotification;
+    expect(notification.betId).toBe("bet_1");
+    expect(notification.amount).toBe("10");
     s.disconnect(); await cleanup();
   });
 
@@ -369,16 +373,21 @@ describe("socket behaviour", () => {
   it("cashes out and confirms the payout", async () => {
     const { socket: s } = await connect(port, makeToken(env.JWT_ACCESS_SECRET, "user-1"));
     const done = once<{ payout: string }>(s, SERVER_EVENTS.betCashedOut);
+    const doneNotification = once<{ payout: string; balance: string }>(s, SERVER_EVENTS.notificationBetCashedOut);
     s.emit(CLIENT_EVENTS.betCashout, { betId: "bet_1" });
     expect((await done).payout).toBe("25");
+    const notification = await doneNotification;
+    expect(notification.payout).toBe("25");
     s.disconnect(); await cleanup();
   });
 
   it("fans round.crashed out to the game room", async () => {
     const { socket: s } = await connect(port, makeToken(env.JWT_ACCESS_SECRET, "user-1"));
     const crashed = once<{ crashPoint: string }>(s, SERVER_EVENTS.roundCrash);
+    const crashedNotification = once<{ roundId: string; crashPoint: string }>(s, SERVER_EVENTS.notificationRoundCrashed);
     await bus.streamHandler!({ id: "e1", type: "round.crashed", publishedAt: "", payload: { roundId: "r1", crashPoint: "2.05" } } as never);
     expect((await crashed).crashPoint).toBe("2.05");
+    expect((await crashedNotification).crashPoint).toBe("2.05");
     s.disconnect(); await cleanup();
   });
 
@@ -397,8 +406,11 @@ describe("socket behaviour", () => {
     let leaked = false;
     b.on(SERVER_EVENTS.walletUpdate, () => { leaked = true; });
     const mine = once<{ balance: string }>(a, SERVER_EVENTS.walletUpdate);
+    const mineNotification = once<{ balance: string; direction: string; amount: string; at: number }>(a, SERVER_EVENTS.notificationWalletUpdate);
     await bus.streamHandler!({ id: "e2", type: "wallet.updated", publishedAt: "", payload: { userId: "user-a", balance: "77" } } as never);
     expect((await mine).balance).toBe("77");
+    const notification = await mineNotification;
+    expect(notification.balance).toBe("77");
     await new Promise((r) => setTimeout(r, 120));
     expect(leaked).toBe(false);
     a.disconnect(); b.disconnect(); await cleanup();

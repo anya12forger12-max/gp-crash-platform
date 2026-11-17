@@ -43,6 +43,18 @@ export const SERVER_EVENTS = {
   hello: "connection:ready",
   chatMessage: "chat:message",
   chatSnapshot: "chat:snapshot",
+  // In-app notifications: the player-facing twin of the domain frames above.
+  // The web client subscribes to these (`notification:*`) to surface what
+  // happened to *this* player; the domain frames above carry the same fact to
+  // the screens. Both are emitted, so a client that listens to either sees the
+  // event exactly once per occurrence.
+  notificationBetAccepted: "notification:bet.accepted",
+  notificationBetCashedOut: "notification:bet.cashed_out",
+  notificationBetRejected: "notification:bet.rejected",
+  notificationRoundCrashed: "notification:round.crashed",
+  notificationWalletUpdate: "notification:wallet.update",
+  notificationVipClaimed: "notification:vip.claimed",
+  notificationResponsibleGaming: "notification:responsible-gambling",
 } as const;
 
 export const CLIENT_EVENTS = {
@@ -413,6 +425,12 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
       });
       if (!verdict.allowed) {
         log.warn({ userId: id.userId, code: verdict.code }, "bet refused by a responsible gaming control");
+        io.to(`user:${id.userId}`).emit(SERVER_EVENTS.notificationResponsibleGaming, {
+          id: id.userId,
+          type: String(verdict.code ?? "responsible_gambling"),
+          note: verdict.message ?? "bet refused by a responsible gaming control",
+          at: now(),
+        });
         return reject(id, verdict.message ?? "blocked by a responsible gaming control", verdict.code ?? "BLOCKED", ack);
       }
 
@@ -430,8 +448,21 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
             amount: result.amount,
             balance: result.balance,
           });
+          io.to(`user:${id.userId}`).emit(SERVER_EVENTS.notificationBetAccepted, {
+            id: result.betId,
+            betId: result.betId,
+            amount: result.amount,
+            at: now(),
+          });
           if (typeof ack === "function") ack({ ok: true, betId: result.betId });
         } else {
+          io.to(`user:${id.userId}`).emit(SERVER_EVENTS.notificationBetRejected, {
+            id: String(id.userId),
+            betId: "",
+            reason: result.reason,
+            code: result.code ?? ERROR_CODES.VALIDATION_ERROR,
+            at: now(),
+          });
           reject(id, result.reason, result.code ?? ERROR_CODES.VALIDATION_ERROR, ack);
         }
       } catch (err) {
@@ -472,10 +503,24 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
             payout: result.amount,
             balance: result.balance,
           });
+          io.to(`user:${id.userId}`).emit(SERVER_EVENTS.notificationBetCashedOut, {
+            id: result.betId,
+            betId: result.betId,
+            payout: result.amount,
+            balance: result.balance,
+            at: now(),
+          });
         }
         if (typeof ack === "function") ack({ ok: true });
       } catch (err) {
         log.error({ err, userId: id.userId, kind }, "bet transition failed");
+        io.to(`user:${id.userId}`).emit(SERVER_EVENTS.notificationBetRejected, {
+          id: p.betId ?? String(id.userId),
+          betId: p.betId ?? "",
+          reason: "request failed",
+          code: ERROR_CODES.SERVICE_UNAVAILABLE,
+          at: now(),
+        });
         reject(id, "request failed", ERROR_CODES.SERVICE_UNAVAILABLE, ack);
       }
     }
@@ -515,6 +560,12 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
               roundId: p.roundId,
               crashPoint: p.crashPoint,
             });
+            io.to(GAME_ROOM).emit(SERVER_EVENTS.notificationRoundCrashed, {
+              id: String(p.roundId ?? ""),
+              roundId: p.roundId,
+              crashPoint: p.crashPoint,
+              at: now(),
+            });
             break;
           case "bet.placed": {
             const entry: FeedEntry = {
@@ -552,6 +603,13 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
           }
           case "wallet.updated":
             io.to(`user:${String(p.userId)}`).emit(SERVER_EVENTS.walletUpdate, { balance: p.balance });
+            io.to(`user:${String(p.userId)}`).emit(SERVER_EVENTS.notificationWalletUpdate, {
+              id: String(p.userId),
+              balance: p.balance,
+              direction: typeof p.direction === "string" ? p.direction : "update",
+              amount: typeof p.amount === "string" ? p.amount : "0",
+              at: now(),
+            });
             break;
           case "poker.table":
             // spectator shape only: a room frame reaches every member equally,
