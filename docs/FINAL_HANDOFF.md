@@ -117,6 +117,13 @@ last cosmetic lint warning:
   stub. Implementing actual wallet closure needs a schema column and checks on
   every credit/debit path and is recorded as a gap below.
 
+**Live promotions verification** (local Postgres after applying `001_promotions.cjs`,
+service on 3022): `GET /health` 200 · `GET /v1/promotions` 200 · admin catalogue
+list with valid token 200 / bad token 401 · `POST /internal/promotions` 201 ·
+`POST /v1/promotions/LIVE_TEST/claim` 201 (`wageringTarget` 15.75000000 computed
+in decimal) · repeat claim 409 `IDEMPOTENCY_CONFLICT` · `GET /v1/promotions/claims`
+200. Test rows were deleted afterwards.
+
 **Gate state at push**: lint ✅ · typecheck ✅ · promotions 5/5 + integration 4/4
 + gateway 107/107 ✅ · migrate/dockerfile/money-route/stack/service-url ✅.
 Workspace-wide `pnpm -r test` and `service-scripts-check` /
