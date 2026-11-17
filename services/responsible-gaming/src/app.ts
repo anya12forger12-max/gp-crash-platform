@@ -1,11 +1,12 @@
 import { registerErrorHandler } from "@gp/config";
 import Fastify, { type FastifyRequest } from "fastify";
 import cors from "@fastify/cors";
+import { z } from "zod";
 import { ERROR_CODES, serviceTokenOk, toDecimal, checkMoney } from "@gp/shared-types";
 
 import type { ResponsibleGamingEnv } from "./env.js";
-import { DecisionCache, type ResponsibleGamingRepository } from "./repo.js";
-import { evaluate, toCached, type DecisionInput } from "./decision.js";
+import { ATTESTATION_STATUSES, DecisionCache, type ResponsibleGamingRepository } from "./repo.js";
+import { DECISION_ACTIONS, evaluate, toCached } from "./decision.js";
 
 /**
  * Responsible gaming service.
@@ -32,6 +33,41 @@ const userIdOf = (req: FastifyRequest): string | null => headerString(req.header
 
 const deny = (reply: any, status: number, code: string, message: string, extra?: Record<string, unknown>) =>
   reply.code(status).send({ error: { code, message, ...extra } });
+
+/**
+ * Bodies other services send to the internal routes.
+ *
+ * These used to be casts (`req.body as { ... }`), which validated nothing at
+ * runtime. The two fields that matter most:
+ *
+ *  * `action` -- `evaluate` branches on it. An unrecognised string fell through
+ *    every `=== "deposit"` check and returned `allowed`, so a caller that sent
+ *    "depsoit" got a decision that skipped the deposit limit entirely. The
+ *    gateway classifies routes, but a control that trusts its caller's spelling
+ *    is not a control.
+ *  * `userId` -- an id that is not a uuid is not rejected by this service, it
+ *    is rejected by Postgres after the queries run (a 500), and it is also the
+ *    decision-cache key.
+ */
+const internalCheckBodySchema = z.object({
+  userId: z.string().uuid(),
+  action: z.enum(DECISION_ACTIONS),
+  /** money crosses service boundaries as a string; the evaluator validates it */
+  amount: z.string().max(64).optional(),
+});
+
+const internalAttestationBodySchema = z.object({
+  userId: z.string().uuid(),
+  // age_band is varchar(16) and kyc_reference varchar(128); length belongs here
+  // rather than surfacing as a 500 from the database
+  ageStatus: z.enum(ATTESTATION_STATUSES).optional(),
+  ageBand: z.string().min(1).max(16).optional(),
+  kycStatus: z.enum(ATTESTATION_STATUSES).optional(),
+  kycReference: z.string().min(1).max(128).optional(),
+});
+
+/** First failing field, for a message that names what the caller got wrong. */
+const firstField = (error: z.ZodError): string => error.issues[0]?.path.join(".") || "body";
 
 export async function buildResponsibleGamingService(opts: BuildOptions) {
   const { env, repo } = opts;
@@ -87,17 +123,29 @@ export async function buildResponsibleGamingService(opts: BuildOptions) {
   // ---- the enforcement endpoint the gateway calls on every request ----
   app.post("/v1/internal/check", async (req, reply) => {
     if (!requireService(req, reply)) return reply;
-    const body = (req.body ?? {}) as { userId?: string; action?: DecisionInput["action"]; amount?: string };
-    if (!body.userId || !body.action) {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    // keep the original message when the body is missing both required fields;
+    // a value that is present but malformed names the offending field instead
+    if (body.userId == null || body.action == null || body.userId === "" || body.action === "") {
       return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "userId and action are required");
     }
-    const facts = await gather(body.userId, windowSince());
+    const parsed = internalCheckBodySchema.safeParse(body);
+    if (!parsed.success) {
+      return deny(
+        reply,
+        400,
+        ERROR_CODES.VALIDATION_ERROR,
+        `invalid request body (${firstField(parsed.error)})`,
+      );
+    }
+    const { userId, action, amount } = parsed.data;
+    const facts = await gather(userId, windowSince());
     const decision = evaluate({
-      userId: body.userId,
+      userId,
       ...facts,
       defaults: defaults(),
-      action: body.action,
-      amount: body.amount,
+      action,
+      amount,
       windowSince: windowSince(),
       requireAgeAttestation: env.REQUIRE_AGE_ATTESTATION,
       now: nowIso(),
@@ -236,22 +284,21 @@ export async function buildResponsibleGamingService(opts: BuildOptions) {
    */
   app.post("/v1/internal/attestation", async (req, reply) => {
     if (!requireService(req, reply)) return reply;
-    const body = (req.body ?? {}) as {
-      userId?: string;
-      ageStatus?: AttestationStatusIn;
-      ageBand?: string;
-      kycStatus?: AttestationStatusIn;
-      kycReference?: string;
-    };
-    if (!body.userId) return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "userId is required");
-    const attestation = await repo.setAttestation({
-      userId: body.userId,
-      ageStatus: body.ageStatus,
-      ageBand: body.ageBand,
-      kycStatus: body.kycStatus,
-      kycReference: body.kycReference,
-    });
-    await opts.cache?.invalidate(body.userId);
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    if (typeof body.userId !== "string" || body.userId.length === 0) {
+      return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "userId is required");
+    }
+    const parsed = internalAttestationBodySchema.safeParse(body);
+    if (!parsed.success) {
+      return deny(
+        reply,
+        400,
+        ERROR_CODES.VALIDATION_ERROR,
+        `invalid request body (${firstField(parsed.error)})`,
+      );
+    }
+    const attestation = await repo.setAttestation(parsed.data);
+    await opts.cache?.invalidate(parsed.data.userId);
     return reply.code(200).send({ data: { attestation } });
   });
 
@@ -266,8 +313,6 @@ export async function buildResponsibleGamingService(opts: BuildOptions) {
 
   return { app };
 }
-
-type AttestationStatusIn = "unverified" | "pending" | "verified" | "rejected";
 
 function describe(field: string, problem: string | undefined): string {
   return `${field}: ${problem ?? "invalid"}`;

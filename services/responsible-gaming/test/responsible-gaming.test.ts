@@ -349,6 +349,56 @@ describe("http surface", () => {
     await app.close();
   });
 
+  it("rejects an action it does not understand instead of treating it as play", async () => {
+    /**
+     * The evaluator's branches are keyed on the exact action strings. An
+     * unrecognised one used to fall through every `=== "deposit"` check and
+     * return `allowed`, so a misspelling ("depsoit") skipped the deposit limit
+     * while still passing the age gate. It must be a validation error.
+     */
+    const { app } = await build();
+    for (const action of ["depsoit", "PLAY", "", "admin", 42, null]) {
+      const res = await app.inject({
+        method: "POST", url: "/v1/internal/check", headers: service,
+        payload: { userId: uuid(), action },
+      });
+      expect(res.statusCode, `action=${String(action)}`).toBe(400);
+      expect(res.json().error.code).toBe("VALIDATION_ERROR");
+    }
+    await app.close();
+  });
+
+  it("rejects an internal check for an id that is not a user id", async () => {
+    // a non-uuid reaches Postgres, fails there, and turns a decision into a 500;
+    // it would also become the decision-cache key
+    const { app } = await build();
+    const res = await app.inject({
+      method: "POST", url: "/v1/internal/check", headers: service,
+      payload: { userId: "not-a-uuid", action: "play" },
+    });
+    expect(res.statusCode).toBe(400);
+    expect(res.json().error.code).toBe("VALIDATION_ERROR");
+    await app.close();
+  });
+
+  it("rejects an attestation status or band outside the stored contract", async () => {
+    const { app } = await build();
+    const bad = [
+      { ageStatus: "verified-ish" },
+      { kycStatus: "done" },
+      { ageStatus: "verified", ageBand: "x".repeat(17) },
+      { ageStatus: "verified", kycReference: "x".repeat(129) },
+    ];
+    for (const extra of bad) {
+      const res = await app.inject({
+        method: "POST", url: "/v1/internal/attestation", headers: service,
+        payload: { userId: uuid(), ...extra },
+      });
+      expect(res.statusCode, JSON.stringify(extra)).toBe(400);
+    }
+    await app.close();
+  });
+
   it("the internal check reports SELF_EXCLUDED for an excluded account", async () => {
     const { app } = await build();
     const id = uuid();

@@ -12,7 +12,10 @@ import { toStreamKey } from "@gp/event-bus";
  */
 
 export type ExclusionType = "self_exclusion" | "cooling_off";
-export type AttestationStatus = "unverified" | "pending" | "verified" | "rejected";
+
+/** Runtime list and type from one source, so the write route can validate it. */
+export const ATTESTATION_STATUSES = ["unverified", "pending", "verified", "rejected"] as const;
+export type AttestationStatus = (typeof ATTESTATION_STATUSES)[number];
 
 export interface Exclusion {
   id: string;

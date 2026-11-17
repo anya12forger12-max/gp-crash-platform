@@ -28,6 +28,18 @@ export type ExcludedCode =
   | "LOSS_LIMIT_REACHED"
   | "SESSION_LIMIT_REACHED";
 
+/**
+ * The actions the control understands, as a runtime value as well as a type.
+ *
+ * The route that receives an action from another service needs to validate it
+ * at the boundary; deriving both the type and the schema from this one list is
+ * what stops a value the evaluator does not recognise from being silently
+ * treated as `play` -- which would skip the deposit checks entirely.
+ */
+export const DECISION_ACTIONS = ["play", "deposit", "withdraw", "read"] as const;
+
+export type DecisionAction = (typeof DECISION_ACTIONS)[number];
+
 export interface DecisionInput {
   userId: string;
   exclusion: Exclusion | null;
@@ -41,7 +53,7 @@ export interface DecisionInput {
     maxSingleDeposit: string;
   };
   /** what is being attempted */
-  action: "play" | "deposit" | "withdraw" | "read";
+  action: DecisionAction;
   /** for a deposit, the amount requested */
   amount?: string;
   /** window start for the rolling deposit/loss figures */
