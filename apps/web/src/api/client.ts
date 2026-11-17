@@ -21,12 +21,23 @@ export class ApiError extends Error {
 
 type TokenReader = () => string | null;
 
+interface TokenPair {
+  accessToken: string;
+  refreshToken: string;
+}
+
 let readToken: TokenReader = () => null;
+let readRefreshToken: TokenReader = () => null;
 let onUnauthorized: () => void = () => {};
+let onTokensRefreshed: (tokens: TokenPair) => void = () => {};
 
 /** Wire the client to the store without importing it directly (avoids a cycle). */
 export function bindApi(store: { getState: () => RootState; dispatch: AppDispatch }) {
   readToken = () => store.getState().session.accessToken;
+  readRefreshToken = () => store.getState().session.refreshToken;
+  onTokensRefreshed = (tokens) => {
+    store.dispatch({ type: "session/tokensRefreshed", payload: tokens });
+  };
   onUnauthorized = () => {
     if (store.getState().session.status === "authenticated") {
       store.dispatch({ type: "session/sessionCleared" });
@@ -40,11 +51,37 @@ export interface RequestOptions {
   /** skip the bearer token (login/register) */
   anonymous?: boolean;
   signal?: AbortSignal;
+  /** internal: the 401 retry after a silent refresh must not refresh again */
+  noRefresh?: boolean;
 }
 
 /** Request timeout: 30s is longer than any server-side budget so the client
  * never gives up before the server has answered. */
 const REQUEST_TIMEOUT_MS = 30_000;
+
+/**
+ * A 401 with a stored refresh token is not a logout -- the access token is only
+ * minted for 15 minutes, so an otherwise healthy player would be signed out on
+ * the first request after that. The refresh endpoint rotates the pair, so
+ * concurrent 401s must share one refresh: the loser would present a token that
+ * was already rotated and get logged out by its own recovery attempt.
+ */
+let refreshInFlight: Promise<TokenPair> | null = null;
+
+function rotateTokens(refreshToken: string): Promise<TokenPair> {
+  if (!refreshInFlight) {
+    refreshInFlight = api<{ tokens: TokenPair }>("/v1/auth/refresh", {
+      method: "POST",
+      body: { refreshToken },
+      anonymous: true,
+    })
+      .then((answer) => answer.tokens)
+      .finally(() => {
+        refreshInFlight = null;
+      });
+  }
+  return refreshInFlight;
+}
 
 export async function api<T>(path: string, opts: RequestOptions = {}): Promise<T> {
   const token = opts.anonymous ? null : readToken();
@@ -63,7 +100,7 @@ export async function api<T>(path: string, opts: RequestOptions = {}): Promise<T
 
   clearTimeout(timeoutId);
 
-  let parsed: { data?: T; error?: { code: string; message: string } } = {};
+  let parsed: { success?: boolean; data?: T; error?: { code: string; message: string } } = {};
   const text = await res.text();
   if (text) {
     try {
@@ -78,12 +115,45 @@ export async function api<T>(path: string, opts: RequestOptions = {}): Promise<T
   if (!res.ok) {
     const code = parsed.error?.code ?? "UNKNOWN";
     const message = parsed.error?.message ?? `Request failed (${res.status})`;
-    // 401 -> drop the session; the spec's silent-refresh happens at the caller
-    if (res.status === 401 && !opts.anonymous) onUnauthorized();
+    if (res.status === 401 && !opts.anonymous) {
+      const refresh = readRefreshToken();
+      if (refresh && !opts.noRefresh) {
+        try {
+          const tokens = await rotateTokens(refresh);
+          onTokensRefreshed(tokens);
+          // the store now holds the new pair, so a plain retry presents it
+          return await api<T>(path, { ...opts, noRefresh: true });
+        } catch {
+          // refresh failed (revoked, expired, or the API is down): the session
+          // really is over now, and the original 401 is still thrown below.
+          onUnauthorized();
+        }
+      } else {
+        onUnauthorized();
+      }
+    }
     const retryAfter = res.headers.get("retry-after");
     throw new ApiError(res.status, code, message, retryAfter ? Number(retryAfter) : undefined);
   }
-  return (parsed.data ?? (parsed as unknown)) as T;
+
+  /**
+   * Every `/v1/*` route answers `{ request_id, success: true, data }`. A 2xx
+   * that is not that envelope means the request never reached the API -- the
+   * classic case is a Capacitor/WebView build whose `VITE_API_URL` was unset,
+   * so `fetch("/v1/auth/login")` was answered with the SPA's own index.html
+   * (200, HTML). Returning `{}` as if it were data moved the failure into the
+   * caller ("Cannot read properties of undefined (reading 'email')", seen on
+   * the emulator). Fail here, where the cause is knowable.
+   */
+  if (parsed.success !== true || !("data" in parsed)) {
+    const where = `${BASE || globalThis.location?.origin || "same-origin"}${path}`;
+    throw new ApiError(
+      res.status,
+      "INVALID_RESPONSE",
+      `Unexpected response from ${where} (status ${res.status}, ${res.headers.get("content-type") ?? "no content-type"}). Check the API base URL.`,
+    );
+  }
+  return parsed.data as T;
 }
 
 /* ---------- typed endpoints (02_API.md) ---------- */

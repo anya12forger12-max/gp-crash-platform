@@ -1,5 +1,7 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import { createHmac } from "node:crypto";
+import TypeRedis from "ioredis";
+import RedisMock from "ioredis-mock";
 import { paymentEnvSchema, confirmationRequirements, type PaymentEnv } from "../src/env.js";
 import { buildPaymentService } from "../src/app.js";
 import { FakePaymentRepository } from "./fake-repo.js";
@@ -117,6 +119,8 @@ describe("payment service HTTP", () => {
     buildPaymentService({
       env,
       repo,
+      // keep the suite off the network: the rate limiter must not need a real Redis
+      redis: new RedisMock() as unknown as TypeRedis,
       wallet: wallet
         ? {
             credit: async (input) => {

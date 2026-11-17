@@ -301,6 +301,20 @@ describe("http surface", () => {
     await app.close();
   });
 
+  it("answers the shared { request_id, success, data } envelope on player routes", async () => {
+    const { app } = await build();
+    // The client rejects a 2xx that is not the envelope; a bare `{ data }`
+    // reached the player as "unexpected response" instead of their settings.
+    for (const url of ["/v1/player/limits", "/v1/player/exclusions", "/v1/player/attestation"]) {
+      const res = await app.inject({ method: "GET", url, headers: user });
+      expect(res.statusCode, url).toBe(200);
+      expect(res.json().success, url).toBe(true);
+      expect(typeof res.json().request_id, url).toBe("string");
+      expect(res.json().request_id.length, url).toBeGreaterThan(0);
+    }
+    await app.close();
+  });
+
   it("clamps a player trying to raise a limit above the default", async () => {
     const { app } = await build();
     const res = await app.inject({

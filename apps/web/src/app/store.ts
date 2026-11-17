@@ -169,6 +169,27 @@ const slice = createSlice({
         refreshToken: action.payload.refreshToken ?? null,
       });
     },
+    /**
+     * The splash re-hydrated the stored token pair and only has to fill in the
+     * user from `/v1/auth/me`. It must not re-dispatch sessionEstablished here:
+     * a 401 on that `me()` call can silently refresh the pair inside the api
+     * client, and replaying the old token from the splash's closure would put
+     * the expired one back into the store (and into localStorage).
+     */
+    sessionRestored(state, action: PayloadAction<{ user: User }>) {
+      state.status = "authenticated";
+      state.user = action.payload.user;
+      state.lastError = null;
+    },
+    /**
+     * Silent refresh by the api client. Rotates both tokens and persists them;
+     * the authenticated user and all other session state stay untouched.
+     */
+    tokensRefreshed(state, action: PayloadAction<{ accessToken: string; refreshToken: string | null }>) {
+      state.accessToken = action.payload.accessToken;
+      state.refreshToken = action.payload.refreshToken;
+      persistTokens(action.payload);
+    },
     sessionCleared(state) {
       state.status = "anonymous";
       state.user = null;
@@ -227,6 +248,8 @@ const slice = createSlice({
 export const {
   sessionLoading,
   sessionEstablished,
+  sessionRestored,
+  tokensRefreshed,
   sessionCleared,
   balanceUpdated,
   vipTierUpdated,

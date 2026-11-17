@@ -17,7 +17,9 @@ Uses the OTA endpoint in `02_API.md`. Build `apps/mobile`.
 7. Status bar and navigation bar colors match theme.
 8. WebView settings: hardware acceleration on, mixed content off, cleartext traffic off (HTTPS only; allow http only in debug build for local testing).
 
-Verify: `pnpm --filter web build && npx cap sync android && cd android && ./gradlew assembleDebug` produces a debug `.apk` that installs on an emulator and logs in against local backend (use `10.0.2.2`).
+Verify: `pnpm --filter @gp/mobile apk:debug` builds the web bundle with `VITE_API_URL=http://10.0.2.2:8080` (override with `VITE_API_URL=http://<lan-ip>:8080` for a physical device), syncs the Capacitor project, and assembles a debug `.apk` that installs on an emulator and logs in against local backend.
+
+> A debug build must never ship without `VITE_API_URL`: inside the WebView a relative `/v1/...` request is answered by Capacitor's own asset server with `index.html`, so the API is unreachable and the client reports `INVALID_RESPONSE`. `pnpm --filter @gp/mobile apk:debug` sets the emulator default for you.
 
 # OTA Hot-Code Updates
 

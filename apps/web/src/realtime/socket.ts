@@ -88,6 +88,19 @@ export interface ClientToServer {
 type RealtimeSocket = Socket<ServerToClient, ClientToServer>;
 
 /**
+ * The API origin this bundle was built for, if any.
+ *
+ * A Capacitor build sets `VITE_API_URL` (the emulator uses
+ * `http://10.0.2.2:8080`), and the WebView's own origin is `http://localhost`.
+ * Defaulting the socket to `localhost:8080` therefore dialled the device
+ * itself: the crash screen sat on "Not connected — betting is unavailable",
+ * and chat, the live feed and notifications never connected either. One
+ * build-time value has to configure both REST and the socket.
+ */
+const apiBase = (import.meta.env?.VITE_API_URL as string | undefined) ?? "";
+const defaultRealtimeUrl = apiBase || "http://localhost:8080";
+
+/**
  * Where the realtime gateway lives.
  *
  * Derived from VITE_* at build time so the same bundle works in dev and prod,
@@ -98,7 +111,7 @@ export const realtimeConfig = {
   // deployment: one origin, TLS terminated once, and the socket authenticated by
   // the same code that guards every REST route. Point VITE_REALTIME_URL straight
   // at the realtime service only for local debugging.
-  url: (import.meta.env?.VITE_REALTIME_URL as string | undefined) ?? "http://localhost:8080",
+  url: (import.meta.env?.VITE_REALTIME_URL as string | undefined) ?? defaultRealtimeUrl,
   path: (import.meta.env?.VITE_REALTIME_PATH as string | undefined) ?? "/ws",
 } as const;
 

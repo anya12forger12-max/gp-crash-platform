@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
-import { endpoints } from "../src/api/client.js";
+import { ApiError, endpoints } from "../src/api/client.js";
 
 /**
  * The client half of the API contract, checked against bodies copied from the
@@ -160,5 +160,30 @@ describe("the client reads what the services actually answer", () => {
 
     expect(board.entries).toEqual([]);
     expect(board.period).toBe("daily");
+  });
+});
+
+describe("a 2xx without the API envelope fails at the client, not in a screen", () => {
+  it("rejects the SPA's own index.html with INVALID_RESPONSE", async () => {
+    // What the WebView answers when the APK was built without VITE_API_URL:
+    // `fetch("/v1/auth/login")` hits Capacitor's local asset server, gets the
+    // SPA index with 200, and the old client returned `{}` -- the login screen
+    // then threw "Cannot read properties of undefined (reading 'email')".
+    fetchMock.mockResolvedValueOnce(
+      new Response("<!doctype html><html><body><div id=\"root\"></div></body></html>", {
+        status: 200,
+        headers: { "content-type": "text/html" },
+      }),
+    );
+
+    const login = endpoints.login({
+      login: "emutest02",
+      password: "emutest123",
+      deviceId: "emu-device-1",
+      appVersion: "0.1.0",
+    });
+
+    await expect(login).rejects.toBeInstanceOf(ApiError);
+    await expect(login).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
   });
 });

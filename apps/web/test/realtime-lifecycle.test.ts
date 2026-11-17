@@ -90,6 +90,10 @@ describe("the provider is actually mounted", () => {
     const src = read("realtime/socket.ts");
     expect(src).toContain("VITE_REALTIME_URL");
     expect(src).toContain("localhost:8080");
+    // and the fallback follows VITE_API_URL: an APK built for 10.0.2.2 must
+    // not open its socket to the device's own localhost (it did, and the crash
+    // screen reported "Not connected" on the emulator)
+    expect(src).toContain("VITE_API_URL");
   });
 
   it("only the provider calls connectRealtime", () => {

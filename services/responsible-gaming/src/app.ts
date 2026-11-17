@@ -1,6 +1,7 @@
 import { registerErrorHandler } from "@gp/config";
 import Fastify, { type FastifyRequest } from "fastify";
 import cors from "@fastify/cors";
+import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { ERROR_CODES, serviceTokenOk, toDecimal, checkMoney } from "@gp/shared-types";
 
@@ -33,6 +34,20 @@ const userIdOf = (req: FastifyRequest): string | null => headerString(req.header
 
 const deny = (reply: any, status: number, code: string, message: string, extra?: Record<string, unknown>) =>
   reply.code(status).send({ error: { code, message, ...extra } });
+
+/**
+ * The standard `/v1` success envelope (`{ request_id, success, data }`).
+ *
+ * The player routes below used to answer a bare `{ data }`. Every other
+ * service answers the envelope, and `apps/web/src/api/client.ts` now rejects a
+ * 2xx that is not the envelope -- without this, `/v1/player/limits` would be
+ * reported to the player as an unreachable API instead of their limits.
+ */
+const success = (reply: any, data: Record<string, unknown>) => ({
+  request_id: String(reply.getHeader("x-request-id") ?? ""),
+  success: true as const,
+  data,
+});
 
 /**
  * Bodies other services send to the internal routes.
@@ -75,6 +90,18 @@ export async function buildResponsibleGamingService(opts: BuildOptions) {
   const app = Fastify({ logger: env.LOG_LEVEL !== "silent" });
   registerErrorHandler(app as any);
   await app.register(cors as any, { origin: env.CORS_ORIGIN.split(",") });
+
+  /**
+   * Carry the gateway's request id through to the answer. The success envelope
+   * below reads it from the reply header; without this hook every
+   * `request_id` in a responsible-gaming response was the empty string, so a
+   * player report could not be matched to the gateway log line for the call.
+   */
+  app.addHook("onRequest", async (req, reply) => {
+    const requestId = headerString(req.headers["x-request-id"]) ?? randomUUID();
+    req.headers["x-request-id"] = requestId;
+    reply.header("x-request-id", requestId);
+  });
 
   const nowIso = () => now().toISOString();
 
@@ -150,7 +177,7 @@ export async function buildResponsibleGamingService(opts: BuildOptions) {
       requireAgeAttestation: env.REQUIRE_AGE_ATTESTATION,
       now: nowIso(),
     });
-    return reply.code(200).send({ data: { decision: toCached(decision) } });
+    return reply.code(200).send(success(reply, { decision: toCached(decision) }));
   });
 
   // ---- player-facing: self-exclusion ----
@@ -180,7 +207,7 @@ export async function buildResponsibleGamingService(opts: BuildOptions) {
       // drop the cached decision immediately: the player must be locked out now,
       // not in up to DECISION_TTL_SECONDS
       await opts.cache?.invalidate(userId);
-      return reply.code(201).send({ data: { exclusion: created } });
+      return reply.code(201).send(success(reply, { exclusion: created }));
     }
 
     if (body.type === "cooling_off") {
@@ -200,7 +227,7 @@ export async function buildResponsibleGamingService(opts: BuildOptions) {
         setBy: "player",
       });
       await opts.cache?.invalidate(userId);
-      return reply.code(201).send({ data: { exclusion: created } });
+      return reply.code(201).send(success(reply, { exclusion: created }));
     }
 
     return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "type must be self_exclusion or cooling_off");
@@ -209,7 +236,7 @@ export async function buildResponsibleGamingService(opts: BuildOptions) {
   app.get("/v1/player/exclusions", async (req, reply) => {
     const userId = await requireUser(req, reply);
     if (!userId) return reply;
-    return reply.code(200).send({ data: { items: await repo.listExclusions(userId) } });
+    return reply.code(200).send(success(reply, { items: await repo.listExclusions(userId) }));
   });
 
   // ---- player-facing: limits ----
@@ -248,7 +275,7 @@ export async function buildResponsibleGamingService(opts: BuildOptions) {
       sessionLimitMinutes: body.sessionLimitMinutes,
     });
     await opts.cache?.invalidate(userId);
-    return reply.code(200).send({ data: { limits } });
+    return reply.code(200).send(success(reply, { limits }));
   });
 
   app.get("/v1/player/limits", async (req, reply) => {
@@ -262,14 +289,14 @@ export async function buildResponsibleGamingService(opts: BuildOptions) {
     // headroom is left" are different facts, and only this service knows the
     // second one. It already computes the figure internally for /v1/internal/check.
     const netLoss = await repo.netLossSince(userId, windowSince());
-    return reply.code(200).send({ data: { limits, defaults: defaults(), netLoss } });
+    return reply.code(200).send(success(reply, { limits, defaults: defaults(), netLoss }));
   });
 
   // ---- attestations (the enforcement layer, pending a vendor) ----
   app.get("/v1/player/attestation", async (req, reply) => {
     const userId = await requireUser(req, reply);
     if (!userId) return reply;
-    return reply.code(200).send({ data: { attestation: await repo.getAttestation(userId) } });
+    return reply.code(200).send(success(reply, { attestation: await repo.getAttestation(userId) }));
   });
 
   /**
@@ -299,7 +326,7 @@ export async function buildResponsibleGamingService(opts: BuildOptions) {
     }
     const attestation = await repo.setAttestation(parsed.data);
     await opts.cache?.invalidate(parsed.data.userId);
-    return reply.code(200).send({ data: { attestation } });
+    return reply.code(200).send(success(reply, { attestation }));
   });
 
   // GDPR right-to-erasure: internal cascade endpoint.
@@ -308,7 +335,7 @@ export async function buildResponsibleGamingService(opts: BuildOptions) {
     const { id } = req.params as { id: string };
     await repo.deleteUser(id);
     await opts.cache?.invalidate(id);
-    return reply.code(200).send({ data: { ok: true } });
+    return reply.code(200).send(success(reply, { ok: true }));
   });
 
   return { app };
