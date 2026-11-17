@@ -95,5 +95,39 @@ end-to-end against it.
 
 ---
 
+## 8. Support retirement and promotions wiring (this round)
+
+Two scope decisions closed the remaining 404s found in the API sweep, plus the
+last cosmetic lint warning:
+
+- **Support retired** — the support service and its UI were removed in the parallel
+  lane rather than restored. `/v1/support/tickets` is now an intentional 404; no
+  support service is present in the stack, gateway, or compose. The stale
+  `SUPPORT_URL` still declared by admin-risk is tolerated by the generator's
+  documented `localhost:9999` placeholder convention.
+- **Promotions fully wired** — durable Postgres repository and migration
+  (`promotions` schema, `NUMERIC(20,8)` money, unique `(user_id, promotion_id)`
+  claim constraint), constant-time service-token guard on all `/internal/*`
+  admin routes, decimal-safe wagering math, race-safe claim insert (409 on
+  conflict), Dockerfile, `.env.example`, OpenAPI, gateway prefix and env, compose
+  service, all gate-script lists, and routing/admin tests. Port **3022** (3014
+  tournaments, 3016 chat). Commit `580bf8db`, pushed and in sync with origin.
+- **Cosmetic** — wallet lint warning removed; the `/internal/users/:userId`
+  erasure comment now states plainly that the endpoint is an acknowledgement
+  stub. Implementing actual wallet closure needs a schema column and checks on
+  every credit/debit path and is recorded as a gap below.
+
+**Gate state at push**: lint ✅ · typecheck ✅ · promotions 5/5 + integration 4/4
++ gateway 107/107 ✅ · migrate/dockerfile/money-route/stack/service-url ✅.
+Workspace-wide `pnpm -r test` and `service-scripts-check` /
+`integration-coverage-check` are **red only on the parallel lane's in-flight
+`event-bridge` service** (missing `openapi.yaml`, `dev`/`build` scripts, and an
+integration test) — not on any file in this unit.
+
+**Newly discovered gap**: wallet `/internal/users/:userId` returns 200 without
+closing the wallet or blocking movements (auth and responsible-gaming do erase).
+
+---
+
 **Hand-off owner**: product/legal (items 1–5 above) + release operator (Play Store).
 **Next engineer action**: none blocking; resume only with owner decisions.
