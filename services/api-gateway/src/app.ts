@@ -332,7 +332,21 @@ export async function buildGateway(opts: GatewayBuildOptions): Promise<FastifyIn
     const action = classify(req.method, path);
     const movesMoney = action === "deposit" || action === "withdraw";
     const isGameplay = action === "play";
-    const scopeKey = movesMoney ? `${verified.userId}:money` : verified.userId;
+    /**
+     * One counter per class, not one counter with three limits.
+     *
+     * Money already had its own key. Play did not: it shared the read key, so
+     * the cost of a read was paid out of the gameplay budget. A client polling
+     * `/v1/games/crash/current` once a second is 60 requests a minute by itself,
+     * which exhausted the 60/min gameplay budget before a single bet -- the
+     * first bet after a minute of normal polling was a 429. Reads, play and
+     * money each get a budget that only their own traffic can spend.
+     */
+    const scopeKey = movesMoney
+      ? `${verified.userId}:money`
+      : isGameplay
+        ? `${verified.userId}:play`
+        : verified.userId;
     const max = movesMoney
       ? env.MONEY_RATE_LIMIT_MAX_REQUESTS
       : isGameplay

@@ -397,6 +397,43 @@ describe("api-gateway", () => {
     await app.close();
   });
 
+  it("keeps the gameplay budget separate from reads, so polling cannot lock out betting", async () => {
+    /**
+     * Play and reads used to share one counter, with only the *limit* varying
+     * by class. The counter was still the sum of both, and the crash screen
+     * polls /v1/games/crash/current once a second: 60 reads a minute spent the
+     * entire 60/min gameplay budget before a single bet, so the first bet
+     * after a minute of ordinary polling came back 429.
+     */
+    const proxy = fakeUpstream({ body: JSON.stringify({ success: true }) });
+    const app = await buildGateway({
+      responsibleGaming: async () => ({ allowed: true }),
+      env: { ...env, RATE_LIMIT_MAX_REQUESTS: 100, GAMEPLAY_RATE_LIMIT_MAX_REQUESTS: 2 },
+      redis: new Redis(),
+      proxy,
+    });
+
+    const asPlayer = (url: string, method: "GET" | "POST" = "GET") => ({
+      method,
+      url,
+      headers: { authorization: `Bearer ${playerToken}`, "x-forwarded-for": "198.51.100.10" },
+    });
+
+    // well past the gameplay budget, entirely in reads
+    for (let i = 0; i < 5; i++) {
+      expect((await app.inject(asPlayer("/v1/games/crash/current"))).statusCode).toBe(200);
+    }
+
+    // betting has a budget of its own, and it is real
+    expect((await app.inject(asPlayer("/v1/games/crash/bets", "POST"))).statusCode).toBe(200);
+    expect((await app.inject(asPlayer("/v1/games/crash/bets", "POST"))).statusCode).toBe(200);
+    expect((await app.inject(asPlayer("/v1/games/crash/bets", "POST"))).statusCode).toBe(429);
+
+    // reads are unaffected by the exhausted gameplay budget
+    expect((await app.inject(asPlayer("/v1/games/crash/current"))).statusCode).toBe(200);
+    await app.close();
+  });
+
   it("rate limits admin traffic per IP on its own budget", async () => {
     const proxy = fakeUpstream({});
     const app = await buildGateway({ responsibleGaming: async () => ({ allowed: true }), env: { ...env, ADMIN_RATE_LIMIT_MAX_REQUESTS: 2 },
