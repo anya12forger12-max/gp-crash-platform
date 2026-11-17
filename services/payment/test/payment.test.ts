@@ -297,11 +297,21 @@ describe("payment service HTTP", () => {
     expect(debits).toHaveLength(0);
 
     const id = req.json().data.paymentId;
-    const approved = await app.inject({
-      method: "POST", url: `/internal/payments/${id}/review`, headers: { "x-service-token": env.SERVICE_TOKEN },
+    const headers = { "x-service-token": env.SERVICE_TOKEN };
+    // first approval
+    const first = await app.inject({
+      method: "POST", url: `/internal/payments/${id}/review`, headers,
       payload: { decision: "approved", adminId: "22222222-2222-4222-8222-222222222222" },
     });
-    expect(approved.statusCode).toBe(200);
+    expect(first.statusCode).toBe(200);
+    expect(first.json().data.status).toBe("awaiting_second_approval");
+    expect(debits).toHaveLength(0);
+    // second approval by a different admin
+    const second = await app.inject({
+      method: "POST", url: `/internal/payments/${id}/review`, headers,
+      payload: { decision: "approved", adminId: "33333333-3333-4333-8333-333333333333" },
+    });
+    expect(second.statusCode).toBe(200);
     expect(debits).toHaveLength(1);
     expect(debits[0]?.amount).toBe("5000.00000000");
     await app.close();
@@ -340,15 +350,19 @@ describe("payment service HTTP", () => {
       payload: { method: "crypto", amount: "5000.00000000", destination: { address: "0xabc" } },
     });
     const id = req.json().data.paymentId;
+    const headers = { "x-service-token": env.SERVICE_TOKEN };
+    await app.inject({
+      method: "POST", url: `/internal/payments/${id}/review`, headers,
+      payload: { decision: "approved", adminId: "admin-1" },
+    });
     debits.fail = true;
     const res = await app.inject({
-      method: "POST", url: `/internal/payments/${id}/review`,
-      headers: { "x-service-token": env.SERVICE_TOKEN }, payload: { decision: "approved" },
+      method: "POST", url: `/internal/payments/${id}/review`, headers,
+      payload: { decision: "approved", adminId: "admin-2" },
     });
     expect(res.statusCode).toBe(422);
-    // still awaiting review, so it is not sitting in the queue as approved-and-unpaid
     const row = (await repo.findById(id))!;
-    expect(row.status).toBe("awaiting_approval");
+    expect(row.status).toBe("awaiting_second_approval");
     await app.close();
   });
 
@@ -430,11 +444,16 @@ describe("payment service HTTP", () => {
     const list = await app.inject({ method: "GET", url: "/internal/payments?status=awaiting_approval", headers: service });
     expect(list.json().data.items).toHaveLength(1);
 
-    const reviewed = await app.inject({
+    const first = await app.inject({
       method: "POST", url: `/internal/payments/${id}/review`, headers: service,
       payload: { decision: "approved", adminId: "admin-1" },
     });
-    expect(reviewed.json().data.status).toBe("approved");
+    expect(first.json().data.status).toBe("awaiting_second_approval");
+    const second = await app.inject({
+      method: "POST", url: `/internal/payments/${id}/review`, headers: service,
+      payload: { decision: "approved", adminId: "admin-2" },
+    });
+    expect(second.json().data.status).toBe("approved");
     expect((await repo.findById(id))?.reviewedBy).toBe("admin-1");
     await app.close();
   });

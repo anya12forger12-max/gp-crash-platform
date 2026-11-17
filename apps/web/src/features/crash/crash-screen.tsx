@@ -153,6 +153,19 @@ export function CrashScreen() {
   // poll the current round so the screen is correct even before the socket lands
   useEffect(() => {
     let stop = false;
+    /**
+     * A deep link or reload lands here before the socket has delivered any
+     * balance event, so the header used to read 0₹ while the wallet actually
+     * held funds. Load the authoritative REST balance once on mount; later
+     * updates still arrive from the socket and remain authoritative.
+     */
+    void endpoints.balance()
+      .then((b) => {
+        if (!stop) dispatch(balanceUpdated(b.balance));
+      })
+      .catch(() => {
+        // offline or gateway down: the socket will supply the next balance
+      });
     const pull = async () => {
       try {
         const snap = await endpoints.crashCurrent();

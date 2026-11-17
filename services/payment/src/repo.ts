@@ -16,6 +16,8 @@ export interface PaymentRow {
   confirmations: number;
   destination: Record<string, unknown> | null;
   reviewedBy: string | null;
+  firstApproverId: string | null;
+  secondApproverId: string | null;
   idempotencyKey: string | null;
   createdAt: string;
   updatedAt: string;
@@ -50,6 +52,8 @@ export interface PaymentRepository {
   listByStatus(status: PaymentStatus, limit: number): Promise<PaymentRow[]>;
   setStatus(id: string, status: PaymentStatus, extra?: { txHash?: string; confirmations?: number; providerRef?: string }): Promise<PaymentRow | null>;
   setReviewedBy(id: string, adminId: string): Promise<void>;
+  setFirstApprover(id: string, adminId: string): Promise<void>;
+  setSecondApprover(id: string, adminId: string): Promise<void>;
   /**
    * Reserve the next derivation index and store the address, in one locked step.
    *
@@ -86,6 +90,7 @@ export interface PaymentRepository {
 const COLUMNS = `id, user_id AS "userId", direction, method, currency, amount::text AS amount, status,
                  provider, provider_ref AS "providerRef", crypto_address AS "cryptoAddress",
                  tx_hash AS "txHash", confirmations, destination, reviewed_by AS "reviewedBy",
+                 first_approver_id AS "firstApproverId", second_approver_id AS "secondApproverId",
                  idempotency_key AS "idempotencyKey", created_at AS "createdAt", updated_at AS "updatedAt"`;
 
 export class PgPaymentRepository implements PaymentRepository {
@@ -163,6 +168,14 @@ export class PgPaymentRepository implements PaymentRepository {
 
   async setReviewedBy(id: string, adminId: string): Promise<void> {
     await this.pool.query(`UPDATE payments SET reviewed_by = $2, updated_at = now() WHERE id = $1`, [id, adminId]);
+  }
+
+  async setFirstApprover(id: string, adminId: string): Promise<void> {
+    await this.pool.query(`UPDATE payments SET first_approver_id = $2, updated_at = now() WHERE id = $1`, [id, adminId]);
+  }
+
+  async setSecondApprover(id: string, adminId: string): Promise<void> {
+    await this.pool.query(`UPDATE payments SET second_approver_id = $2, updated_at = now() WHERE id = $1`, [id, adminId]);
   }
 
   async countAddressForUser(userId: string, coin: string, network: string): Promise<number> {

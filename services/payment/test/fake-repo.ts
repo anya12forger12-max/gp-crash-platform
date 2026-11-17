@@ -30,6 +30,8 @@ export class FakePaymentRepository implements PaymentRepository {
       confirmations: 0,
       destination: input.destination ?? null,
       reviewedBy: null,
+      firstApproverId: null,
+      secondApproverId: null,
       idempotencyKey: input.idempotencyKey ?? null,
       createdAt: now,
       updatedAt: now,
@@ -78,6 +80,16 @@ export class FakePaymentRepository implements PaymentRepository {
   async setReviewedBy(id: string, adminId: string): Promise<void> {
     const row = this.payments.find((p) => p.id === id);
     if (row) row.reviewedBy = adminId;
+  }
+
+  async setFirstApprover(id: string, adminId: string): Promise<void> {
+    const row = this.payments.find((p) => p.id === id);
+    if (row) row.firstApproverId = adminId;
+  }
+
+  async setSecondApprover(id: string, adminId: string): Promise<void> {
+    const row = this.payments.find((p) => p.id === id);
+    if (row) row.secondApproverId = adminId;
   }
 
   async allocateAddress(

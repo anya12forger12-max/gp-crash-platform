@@ -335,6 +335,19 @@ export function connectRealtime(opts: RealtimeOptions): RealtimeConnection {
     }));
   });
 
+  /**
+   * Answer the server's heartbeat. The realtime service emits `server:ping`
+   * every HEARTBEAT_MS (25s) and disconnects any socket with no *client*
+   * traffic for STALE_SOCKET_MS (60s). Emitting `app:ping` only on `connect`
+   * left an idle player -- watching a round without betting -- dropped after a
+   * minute: the crash screen fell to "Reconnecting" and betting was refused.
+   * Replying here is a keep-alive, not a game intent, so the server does not
+   * charge it to the per-connection event budget.
+   */
+  socket.on("server:ping", () => {
+    socket.emit("app:ping", {}, () => undefined);
+  });
+
   socket.on("disconnect", () => {
     dispatch({ type: "feed/disconnected" });
   });

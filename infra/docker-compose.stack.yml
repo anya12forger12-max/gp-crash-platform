@@ -69,7 +69,6 @@ services:
       SEED_ADMIN_EMAIL: "seed-seed-admin-email@example.test"
       SEED_ADMIN_PASSWORD: "LLLLLLLLLLLLLLLL"
       SERVICE_TOKEN: "local-internal-service-token-0123456789"
-      SUPPORT_URL: "http://support-url.localhost:9999"
       WALLET_URL: "http://wallet:3002"
     depends_on:
       postgres:

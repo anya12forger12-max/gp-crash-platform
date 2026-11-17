@@ -95,7 +95,7 @@ describe("connect ordering", () => {
     expect(connectIdx).toBeGreaterThan(0);
     // the greeting carries the feed backfill; if it is registered after connect
     // the client silently renders an empty feed on join
-    for (const required of ["connection:ready", "round:start", "round:tick", "round:crash", "feed:all_bets", "feed:live_wins", "wallet:update"]) {
+    for (const required of ["connection:ready", "round:start", "round:tick", "round:crash", "feed:all_bets", "feed:live_wins", "wallet:update", "server:ping"]) {
       const idx = socket.ops.indexOf(`on:${required}`);
       expect(idx, `${required} must be registered before connect`).toBeGreaterThanOrEqual(0);
       expect(idx, `${required} must be registered before connect`).toBeLessThan(connectIdx);
@@ -240,6 +240,25 @@ describe("feed wiring", () => {
     const { socket } = connect(store);
     socket.deliver("disconnect", undefined as never);
     expect(store.getState().feed.status).toBe("disconnected");
+  });
+});
+
+describe("heartbeat keep-alive", () => {
+  it("answers every server:ping with app:ping so an idle socket is not dropped as stale", () => {
+    const store = makeStore();
+    const { socket } = connect(store);
+
+    // The server emits server:ping each HEARTBEAT_MS and disconnects any socket
+    // with no client traffic for STALE_SOCKET_MS. Emitting app:ping only on
+    // connect left the crash screen "Reconnecting" after a minute of watching a
+    // round, and betting was refused until the player reloaded.
+    const pingsBefore = socket.emitted.filter(([event]) => event === "app:ping").length;
+    socket.deliver("server:ping", { at: 1 });
+    socket.deliver("server:ping", { at: 2 });
+    const pingsAfter = socket.emitted.filter(([event]) => event === "app:ping").length;
+
+    expect(pingsAfter).toBe(pingsBefore + 2);
+    expect(socket.emitted.at(-1)?.[0]).toBe("app:ping");
   });
 });
 

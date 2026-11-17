@@ -7,6 +7,7 @@ export type PaymentStatus =
   | "pending"
   | "confirmed"
   | "awaiting_approval"
+  | "awaiting_second_approval"
   | "approved"
   | "rejected"
   | "failed"

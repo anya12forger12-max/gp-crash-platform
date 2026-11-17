@@ -589,38 +589,52 @@ export async function buildPaymentService(deps: PaymentAppDeps): Promise<Fastify
        * *rejected* one flipped to approved: the route never looked at the current state, so
        * a retried request or a second click quietly re-decided a settled withdrawal.
        */
-      if (row.status !== "awaiting_approval") {
+      if (row.status !== "awaiting_approval" && row.status !== "awaiting_second_approval") {
         return deny(reply, 409, ERROR_CODES.IDEMPOTENCY_CONFLICT, `withdrawal is already ${row.status}`);
+      }
+
+      const adminId = req.body?.adminId;
+
+      // Dual-control: rejection only needs one approver
+      if (decision === "rejected") {
+        if (adminId) await repo.setReviewedBy(row.id, adminId);
+        const updated = await repo.setStatus(row.id, "rejected", { providerRef: "rejected" });
+        return reply.code(200).send(success({ status: updated?.status }, reqId(req)));
+      }
+
+      // Dual-control: approval requires two distinct admins
+      if (!row.firstApproverId) {
+        // First approval: record and wait for second
+        if (adminId) {
+          await repo.setFirstApprover(row.id, adminId);
+          await repo.setReviewedBy(row.id, adminId);
+        }
+        await repo.setStatus(row.id, "awaiting_second_approval" as any, { providerRef: "first_approved" });
+        return reply.code(200).send(success({ status: "awaiting_second_approval", requiresSecondApproval: true }, reqId(req)));
+      }
+
+      // Second approval: must be a different admin
+      if (adminId && adminId === row.firstApproverId) {
+        return deny(reply, 409, ERROR_CODES.IDEMPOTENCY_CONFLICT, "second approver must differ from first");
       }
 
       /**
        * Charge it, then record the decision -- in that order.
-       *
-       * The money leaves before the row says it left. The opposite order marks a withdrawal
-       * approved and only then discovers the balance was short, leaving an approved row an
-       * operator would pay out against money that was never taken.
-       *
-       * The debit is keyed on the payment id, so a retried approval replays it rather than
-       * charging twice.
        */
-      if (decision === "approved") {
-        if (!deps.wallet) {
-          return deny(reply, 503, ERROR_CODES.SERVICE_UNAVAILABLE, "wallet not configured");
-        }
-        const taken = await deps.wallet.debit({
-          userId: row.userId,
-          amount: row.amount,
-          type: "withdrawal",
-          idempotencyKey: withdrawalDebitKey(row.id),
-        });
-        if (!taken.ok) {
-          // stays awaiting_approval: nothing was paid out and nothing is recorded as decided
-          return deny(reply, 422, taken.code ?? ERROR_CODES.INSUFFICIENT_FUNDS, taken.message ?? "withdrawal could not be taken");
-        }
+      if (!deps.wallet) {
+        return deny(reply, 503, ERROR_CODES.SERVICE_UNAVAILABLE, "wallet not configured");
       }
-
-      if (req.body?.adminId) await repo.setReviewedBy(row.id, req.body.adminId);
-      const updated = await repo.setStatus(row.id, decision, { providerRef: decision });
+      const taken = await deps.wallet.debit({
+        userId: row.userId,
+        amount: row.amount,
+        type: "withdrawal",
+        idempotencyKey: withdrawalDebitKey(row.id),
+      });
+      if (!taken.ok) {
+        return deny(reply, 422, taken.code ?? ERROR_CODES.INSUFFICIENT_FUNDS, taken.message ?? "withdrawal could not be taken");
+      }
+      if (adminId) await repo.setSecondApprover(row.id, adminId);
+      const updated = await repo.setStatus(row.id, "approved", { providerRef: "approved" });
       return reply.code(200).send(success({ status: updated?.status }, reqId(req)));
     },
   );
