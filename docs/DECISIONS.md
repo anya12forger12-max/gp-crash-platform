@@ -708,3 +708,20 @@ Three go/no-go decisions resolved:
   RFC-strict `.uuid()` refuses, so a legitimate debit was rejected with
   `invalid wallet debit input` and the player got a 500 instead of a bet. The
   schema now accepts the sha256-derived form and the ULID form.
+
+## Realtime — in-app notification fan-out (2026-11-17)
+
+- **Notification frames are twins of the domain frames, emitted by the realtime
+  gateway.** The web client subscribes to `notification:*` and was built for it
+  (slice, bell, panel, drawer), and the decision recorded that the *server* emits
+  those events; the server never did, so the player-facing notification surface
+  was built-but-dead. The gateway now emits each `notification:*` twin at the same
+  moment it emits the domain frame it mirrors: a bet accepted, cashed out, rejected,
+  a round crash, a wallet update, a responsible-gambling refusal.
+- **A refusal that is really a player-protection event** (responsible-gaming block)
+  surfaces as `notification:responsible-gambling` with the control code, in addition
+  to the bet-rejection frame.
+- **Wallet notifications carry `direction`/`amount`** so the player-facing copy can
+  read "balance changed by X". The `wallet.updated` internal event today carries only
+  the balance; the gateway defaults direction to `"update"` and amount to `"0"` until
+  the publishing services enrich the payload.
