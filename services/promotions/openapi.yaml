@@ -1,10 +1,61 @@
 openapi: 3.0.3
 info:
   title: Promotions Service
-  description: Promotion listing, claiming, and eligibility checks.
+  description: |
+    Durable promotion catalogue and per-player claims. A claim credits the
+    player's wallet through the wallet service's internal API; the claim row is
+    the idempotency boundary (unique on user_id + promotion_id).
   version: 0.1.0
 servers:
-  - url: http://localhost:3014
+  - url: http://localhost:3022
+components:
+  schemas:
+    SuccessEnvelope:
+      type: object
+      required: [request_id, success, data]
+      properties:
+        request_id: { type: string }
+        success: { type: boolean, const: true }
+        data: { type: object }
+    ErrorEnvelope:
+      type: object
+      required: [request_id, error]
+      properties:
+        request_id: { type: string }
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: { type: string }
+            message: { type: string }
+    Promotion:
+      type: object
+      required: [id, code, type, title, bonusAmount, maxClaims, claimsCount, startsAt, expiresAt, active]
+      properties:
+        id: { type: string, format: uuid }
+        code: { type: string }
+        type: { type: string, enum: [deposit_bonus, free_bet, cashback] }
+        title: { type: string }
+        description: { type: string }
+        bonusAmount: { type: string, description: "8-decimal NUMERIC string; never a JSON number" }
+        wageringRequirement: { type: number }
+        maxClaims: { type: integer }
+        claimsCount: { type: integer }
+        startsAt: { type: string, format: date-time }
+        expiresAt: { type: string, format: date-time }
+        active: { type: boolean }
+    Claim:
+      type: object
+      required: [id, promotionId, userId, bonusAmount, wageringTarget, status]
+      properties:
+        id: { type: string, format: uuid }
+        promotionId: { type: string, format: uuid }
+        userId: { type: string, format: uuid }
+        claimedAt: { type: string, format: date-time }
+        bonusAmount: { type: string }
+        wageringProgress: { type: string }
+        wageringTarget: { type: string }
+        status: { type: string, enum: [active, completed, expired] }
 paths:
   /health:
     get:
@@ -18,32 +69,65 @@ paths:
               schema:
                 type: object
                 properties:
-                  status:
-                    type: string
-                    example: ok
-                  service:
-                    type: string
-                    example: promotions
+                  status: { type: string, example: ok }
+                  service: { type: string, example: promotions }
   /v1/promotions:
     get:
-      summary: List active promotions
+      summary: List active promotions (optionally annotated with the caller's claim status)
       operationId: listPromotions
+      parameters:
+        - in: header
+          name: x-user-id
+          required: false
+          schema: { type: string, format: uuid }
       responses:
         "200":
           description: Promotions list
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          items:
+                            type: array
+                            items: { $ref: "#/components/schemas/Promotion" }
   /v1/promotions/{code}/claim:
     post:
-      summary: Claim a promotion
+      summary: Claim a promotion (credits the wallet exactly once)
       operationId: claimPromotion
       parameters:
         - in: path
           name: code
           required: true
-          schema:
-            type: string
+          schema: { type: string }
       responses:
-        "200":
-          description: Claim result
+        "201":
+          description: Claim created and wallet credited
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          claim: { $ref: "#/components/schemas/Claim" }
+        "401":
+          description: Missing user context
+          content: { application/json: { schema: { $ref: "#/components/schemas/ErrorEnvelope" } } }
+        "404":
+          description: Promotion not found or inactive
+          content: { application/json: { schema: { $ref: "#/components/schemas/ErrorEnvelope" } } }
+        "409":
+          description: Already claimed (also returned when a concurrent claim wins the unique constraint)
+          content: { application/json: { schema: { $ref: "#/components/schemas/ErrorEnvelope" } } }
   /v1/promotions/claims:
     get:
       summary: List claims for the user
@@ -51,10 +135,116 @@ paths:
       responses:
         "200":
           description: Claims list
-  /v1/internal/check:
-    post:
-      summary: Internal eligibility check
-      operationId: internalCheck
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          items:
+                            type: array
+                            items: { $ref: "#/components/schemas/Claim" }
+  /internal/promotions:
+    get:
+      summary: List the full catalogue (admin, service-token authenticated)
+      operationId: adminListPromotions
+      parameters:
+        - in: header
+          name: x-service-token
+          required: true
+          schema: { type: string }
       responses:
         "200":
-          description: Eligibility result
+          description: Full catalogue
+          content: { application/json: { schema: { $ref: "#/components/schemas/SuccessEnvelope" } } }
+        "401":
+          description: Invalid service token
+          content: { application/json: { schema: { $ref: "#/components/schemas/ErrorEnvelope" } } }
+    post:
+      summary: Create a promotion (admin, service-token authenticated)
+      operationId: adminCreatePromotion
+      parameters:
+        - in: header
+          name: x-service-token
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code, title, type, bonusAmount, maxClaims, startsAt, expiresAt]
+              properties:
+                code: { type: string }
+                title: { type: string }
+                type: { type: string, enum: [deposit_bonus, free_bet, cashback] }
+                description: { type: string }
+                bonusAmount: { type: string }
+                wageringRequirement: { type: number }
+                maxClaims: { type: integer }
+                startsAt: { type: string, format: date-time }
+                expiresAt: { type: string, format: date-time }
+                active: { type: boolean }
+      responses:
+        "201":
+          description: Promotion created
+          content: { application/json: { schema: { $ref: "#/components/schemas/SuccessEnvelope" } } }
+        "400":
+          description: Validation error
+          content: { application/json: { schema: { $ref: "#/components/schemas/ErrorEnvelope" } } }
+        "409":
+          description: Duplicate code
+          content: { application/json: { schema: { $ref: "#/components/schemas/ErrorEnvelope" } } }
+  /internal/promotions/{id}:
+    patch:
+      summary: Update a promotion (admin, service-token authenticated)
+      operationId: adminUpdatePromotion
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+        - in: header
+          name: x-service-token
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                title: { type: string }
+                description: { type: string }
+                active: { type: boolean }
+                maxClaims: { type: integer }
+                expiresAt: { type: string, format: date-time }
+      responses:
+        "200":
+          description: Promotion updated
+          content: { application/json: { schema: { $ref: "#/components/schemas/SuccessEnvelope" } } }
+        "404":
+          description: Promotion not found
+          content: { application/json: { schema: { $ref: "#/components/schemas/ErrorEnvelope" } } }
+  /v1/internal/check:
+    post:
+      summary: Internal service-token check
+      operationId: internalCheck
+      parameters:
+        - in: header
+          name: x-service-token
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Token accepted
+          content: { application/json: { schema: { $ref: "#/components/schemas/SuccessEnvelope" } } }
+        "401":
+          description: Invalid service token
+          content: { application/json: { schema: { $ref: "#/components/schemas/ErrorEnvelope" } } }

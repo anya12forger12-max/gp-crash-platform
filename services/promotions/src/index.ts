@@ -1,15 +1,16 @@
 import { fetchWithTimeout } from "@gp/config";
-import { Redis } from "ioredis";
+import pg from "pg";
 import { loadEnv } from "@gp/config";
 import { EventBus } from "@gp/event-bus";
 import { promotionsEnvSchema } from "./env.js";
-import { InMemoryPromotionsRepository } from "./repo.js";
+import { PgPromotionsRepository } from "./repo.js";
 import { buildPromotionsService } from "./app.js";
 
+/** Entry point. Env is validated before anything binds a port or opens a socket. */
 const env = loadEnv(promotionsEnvSchema);
-const redis = new Redis(env.REDIS_URL, { maxRetriesPerRequest: 3 });
+const pool = new pg.Pool({ connectionString: env.DATABASE_URL, max: 20 });
 const bus = new EventBus(env.REDIS_URL);
-const repo = new InMemoryPromotionsRepository();
+const repo = new PgPromotionsRepository(pool);
 
 const wallet = env.WALLET_URL
   ? {
@@ -50,18 +51,24 @@ const rg = env.RESPONSIBLE_GAMING_URL
 const app = await buildPromotionsService({ env, repo, wallet, rg, publish: (t, p) => bus.publish(t as any, p) });
 
 const stop = async (): Promise<void> => {
-  await app.close();
-  redis.disconnect();
-  await bus.close();
+  app.log.info("shutting down promotions service");
+  try {
+    await app.close();
+    await pool.end();
+    await bus.close();
+  } finally {
+    process.exit(0);
+  }
 };
-process.on("SIGTERM", () => void stop().then(() => process.exit(0)));
-process.on("SIGINT", () => void stop().then(() => process.exit(0)));
+process.on("SIGTERM", () => void stop());
+process.on("SIGINT", () => void stop());
 
 try {
   await app.listen({ port: env.PORT, host: "0.0.0.0" });
 } catch (err) {
   app.log.error({ err }, "promotions service failed to start");
-  redis.disconnect();
+  await pool.end().catch(() => undefined);
+  await bus.close().catch(() => undefined);
   process.exit(1);
 }
 
