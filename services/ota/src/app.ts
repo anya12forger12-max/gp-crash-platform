@@ -3,10 +3,32 @@ import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest }
 import cors, { type FastifyCorsOptions } from "@fastify/cors";
 import { randomUUID } from "node:crypto";
 import { Redis } from "ioredis";
+import { z } from "zod";
 import { ERROR_CODES, type ApiErrorResponse, type ApiSuccessResponse } from "@gp/shared-types";
 import type { OtaEnv } from "./env.js";
 import type { OtaRepository } from "./repo.js";
 import { isSafeFilename, isSha256, resolveVersion, type VersionAnswer } from "./bundle.js";
+
+/**
+ * The admin bodies, parsed rather than cast.
+ *
+ * Two coercions used to hide client mistakes in opposite directions:
+ * `Boolean(body.mandatory)` turned the string "false" into a forced update for
+ * every client, and `req.body?.active ? activate : deactivate` turned a missing
+ * `active` field into a deactivation -- an empty PATCH body silently rolled back
+ * the live bundle. Both are booleans now, and `active` is required.
+ */
+const registerBundleBodySchema = z.object({
+  // app_bundles.version and min_native_version are varchar(32)
+  version: z.string().min(1).max(32),
+  filename: z.string().min(1).max(255),
+  // sha-256 hex when REQUIRE_BUNDLE_CHECKSUM is on; varchar(64) regardless
+  checksum: z.string().min(1).max(64),
+  minNativeVersion: z.string().min(1).max(32),
+  mandatory: z.boolean().optional(),
+});
+
+const setBundleActiveBodySchema = z.object({ active: z.boolean() });
 
 function headerString(headers: Record<string, unknown>, name: string): string | null {
   const value = headers[name];
@@ -97,18 +119,30 @@ export async function buildOtaService(deps: OtaAppDeps): Promise<FastifyInstance
   });
 
   // ---- POST /internal/bundles (admin) ----
-  app.post<{ Body: { version?: string; filename?: string; checksum?: string; minNativeVersion?: string; mandatory?: boolean } }>(
+  app.post<{ Body: unknown }>(
     "/internal/bundles",
     { preHandler: requireServiceToken },
     async (req, reply) => {
-      const body = req.body ?? {};
-      const version = String(body.version ?? "");
-      const filename = String(body.filename ?? "");
-      const checksum = String(body.checksum ?? "");
-      const minNative = String(body.minNativeVersion ?? "");
-      if (!version || !filename || !checksum || !minNative) {
-        return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "version, filename, checksum and minNativeVersion are required");
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      if (
+        body.version == null ||
+        body.filename == null ||
+        body.checksum == null ||
+        body.minNativeVersion == null
+      ) {
+        return deny(
+          reply,
+          400,
+          ERROR_CODES.VALIDATION_ERROR,
+          "version, filename, checksum and minNativeVersion are required",
+        );
       }
+      const parsed = registerBundleBodySchema.safeParse(body);
+      if (!parsed.success) {
+        const field = parsed.error.issues[0]?.path.join(".") || "body";
+        return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, `invalid request body (${field})`);
+      }
+      const { version, filename, checksum, minNativeVersion, mandatory } = parsed.data;
       // the client verifies this digest before swapping, so a bad one is fatal
       if (env.REQUIRE_BUNDLE_CHECKSUM && !isSha256(checksum)) {
         return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "checksum must be a SHA-256 hex digest");
@@ -123,8 +157,8 @@ export async function buildOtaService(deps: OtaAppDeps): Promise<FastifyInstance
         version,
         filename,
         checksum,
-        minNativeVersion: minNative,
-        mandatory: Boolean(body.mandatory),
+        minNativeVersion,
+        mandatory: mandatory ?? false,
         bundleUrl: `${env.CDN_BASE_URL.replace(/\/$/, "")}/${filename}`,
       });
       // registered inactive on purpose: nothing reaches clients until it is
@@ -134,13 +168,24 @@ export async function buildOtaService(deps: OtaAppDeps): Promise<FastifyInstance
   );
 
   // ---- PATCH /internal/bundles/:id (activate / deactivate = rollback) ----
-  app.patch<{ Params: { id: string }; Body: { active?: boolean } }>(
+  app.patch<{ Params: { id: string }; Body: unknown }>(
     "/internal/bundles/:id",
     { preHandler: requireServiceToken },
     async (req, reply) => {
       const id = Number(req.params.id);
       if (!Number.isInteger(id)) return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "id must be an integer");
-      const row = req.body?.active ? await repo.activate(id) : await repo.deactivate(id);
+      const parsed = setBundleActiveBodySchema.safeParse(req.body ?? {});
+      if (!parsed.success) {
+        // `active` is required: treating an absent field as false made an empty
+        // PATCH body a silent rollback of the live bundle
+        return deny(
+          reply,
+          400,
+          ERROR_CODES.VALIDATION_ERROR,
+          "invalid request body (active must be true or false)",
+        );
+      }
+      const row = parsed.data.active ? await repo.activate(id) : await repo.deactivate(id);
       if (!row) return deny(reply, 404, ERROR_CODES.NOT_FOUND, "bundle not found");
       return reply.code(200).send(success(row, reqId(req)));
     },

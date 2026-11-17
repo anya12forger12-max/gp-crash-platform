@@ -152,6 +152,57 @@ describe("ota service HTTP", () => {
     await app.close();
   });
 
+  it("refuses a patch that does not say whether to activate or deactivate", async () => {
+    const app = await build();
+    const created = await app.inject({
+      method: "POST", url: "/internal/bundles", headers: service,
+      payload: { version: "1.2.0", filename: "a.zip", checksum: SHA, minNativeVersion: "1.0.0" },
+    });
+    const id = created.json().data.id;
+    await app.inject({ method: "PATCH", url: `/internal/bundles/${id}`, headers: service, payload: { active: true } });
+
+    // `req.body?.active ? activate : deactivate` meant a missing or truthy-typed
+    // field decided the operation: an empty body rolled back the live bundle,
+    // and the string "false" activated one
+    for (const payload of [{}, { active: "false" }, { active: "true" }, { active: 0 }, { active: null }]) {
+      const res = await app.inject({ method: "PATCH", url: `/internal/bundles/${id}`, headers: service, payload });
+      expect(res.statusCode, JSON.stringify(payload)).toBe(400);
+    }
+    const noBody = await app.inject({ method: "PATCH", url: `/internal/bundles/${id}`, headers: service });
+    expect(noBody.statusCode).toBe(400);
+
+    // the decisive assertion: the live bundle is still live
+    expect((await repo.list()).filter((b) => b.active).map((b) => b.version)).toEqual(["1.2.0"]);
+    await app.close();
+  });
+
+  it("refuses a non-boolean mandatory flag instead of coercing it", async () => {
+    const app = await build();
+    // Boolean("false") is true: the string "false" used to force every client
+    // to update
+    for (const mandatory of ["false", "true", 1, {}]) {
+      const res = await app.inject({
+        method: "POST", url: "/internal/bundles", headers: service,
+        payload: { version: "1.2.0", filename: "a.zip", checksum: SHA, minNativeVersion: "1.0.0", mandatory },
+      });
+      expect(res.statusCode, `mandatory=${JSON.stringify(mandatory)}`).toBe(400);
+    }
+    expect(await repo.list()).toHaveLength(0);
+    await app.close();
+  });
+
+  it("refuses a numeric version instead of stringifying it", async () => {
+    const app = await build();
+    // `String(body.version)` accepted 1.2 as "1.2" and 1.20 as "1.2", which
+    // compares equal to a genuinely different release
+    const res = await app.inject({
+      method: "POST", url: "/internal/bundles", headers: service,
+      payload: { version: 1.2, filename: "a.zip", checksum: SHA, minNativeVersion: "1.0.0" },
+    });
+    expect(res.statusCode).toBe(400);
+    await app.close();
+  });
+
   it("serves the active bundle to a client that needs it", async () => {
     const app = await build();
     const created = await app.inject({
