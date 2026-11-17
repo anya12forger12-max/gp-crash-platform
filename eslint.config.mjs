@@ -31,6 +31,12 @@ export default tseslint.config(
     rules: { "@typescript-eslint/no-require-imports": "off" }
   },
   {
+    // Node scripts that live beside a browser app (Capacitor manifest overlay):
+    // ESM, but the Node globals are not browser globals.
+    files: ["apps/mobile/scripts/**/*.mjs"],
+    languageOptions: { globals: { process: "readonly", console: "readonly" } }
+  },
+  {
     // Aviator bot is a CommonJS Node.js project, not TypeScript.
     files: ["services/aviator-bot/**/*.js"],
     languageOptions: { sourceType: "commonjs", globals: { module: "writable", require: "readonly", process: "readonly", console: "readonly" } },
