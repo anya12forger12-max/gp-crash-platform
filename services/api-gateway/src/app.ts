@@ -382,6 +382,20 @@ export async function buildGateway(opts: GatewayBuildOptions): Promise<FastifyIn
     return reply.code(200).send(success({ status: "ok", redis: redisOk ? "up" : "down" }, undefined));
   });
 
+  // Consolidated OpenAPI spec (REST DoD #4). Serves the gateway's own spec;
+  // upstream specs live in each service's openapi.yaml and are linked here.
+  app.get("/docs", async (_req, reply) => {
+    const { readFile } = await import("node:fs/promises");
+    const { join } = await import("node:path");
+    try {
+      const spec = await readFile(join(process.cwd(), "openapi.yaml"), "utf-8");
+      reply.header("content-type", "application/yaml");
+      return reply.code(200).send(spec);
+    } catch {
+      return reply.code(404).send({ error: { code: "NOT_FOUND", message: "OpenAPI spec not found" } });
+    }
+  });
+
   app.all("/v1/*", async (req, reply) => {
     const path = req.url.split("?")[0] ?? req.url;
     if (path === "/v1/health") return;
