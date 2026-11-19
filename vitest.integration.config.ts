@@ -29,7 +29,7 @@ export default defineConfig({
     alias: {
       "@gp/config": pkg("config", "index.ts"),
       "@gp/event-bus": pkg("event-bus", "index.ts"),
-      "@gp/event-bridge": pkg("event-bridge", "src/index.ts"),
+      "@gp/event-bridge": pkg("event-bridge", "index.ts"),
       "@gp/shared-types": pkg("shared-types", "index.ts"),
     },
   },

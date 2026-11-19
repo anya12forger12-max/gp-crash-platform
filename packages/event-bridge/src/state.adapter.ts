@@ -6,61 +6,6 @@
  * When integrated into the full gaming platform, import from @gp/shared-types.
  */
 
-// Aviator-crash state shape (key fields)
-interface AviatorUserInfo {
-  balance: number;
-  userType: boolean;
-  img: string;
-  userName: string;
-  f: {
-    auto: boolean;
-    betted: boolean;
-    cashouted: boolean;
-    betAmount: number;
-    target: number;
-  };
-  s: {
-    auto: boolean;
-    betted: boolean;
-    cashouted: boolean;
-    betAmount: number;
-    target: number;
-  };
-}
-
-/** Core crash state fields from aviator */
-interface AviatorCrashState {
-  myBets?: any[];
-  width?: number;
-  userInfo: AviatorUserInfo;
-  fautoCashoutState?: boolean;
-  fautoCound?: number;
-  finState?: boolean;
-  fdeState?: boolean;
-  fsingle?: boolean;
-  fincrease?: number;
-  fdecrease?: number;
-  fsingleAmount?: number;
-  fdefaultBetAmount?: number;
-  sautoCashoutState?: boolean;
-  sautoCound?: number;
-  sincrease?: number;
-  sdecrease?: number;
-  ssingleAmount?: number;
-  sinState?: boolean;
-  sdeState?: boolean;
-  ssingle?: boolean;
-  sdefaultBetAmount?: number;
-  myUnityContext?: any;
-  currentProgress?: number;
-  currentNum?: number;
-  unityState?: boolean;
-  unityLoading?: boolean;
-  currentTarget?: number;
-  setCurrentTarget?: (attrs: Partial<number>) => void;
-  update?: (attrs: Partial<any>) => void;
-}
-
 /** Gaming platform ContextDataType - minimal required fields */
 interface ContextDataTypeLocal {
   myBets?: any[];
@@ -150,18 +95,18 @@ export const mapAviatorState = (aviatorState: any): ContextDataTypeLocal => {
     sautoCound: aviatorState.sautoCound ?? 0,
     sincrease: aviatorState.sincrease ?? 0,
     sdecrease: aviatorState.sdecrease ?? 0,
-    ssingleAmount: aviatorState.ssingAmount ?? 0,
+    ssingleAmount: aviatorState.ssingleAmount ?? 0,
     sinState: aviatorState.sinState ?? false,
     sdeState: aviatorState.sdeState ?? false,
-    ssingle: aviatorState.ssing ?? false,
+    ssingle: aviatorState.ssingle ?? false,
     sdefaultBetAmount: aviatorState.sdefaultBetAmount ?? 20,
     myUnityContext: aviatorState.myUnityContext || {},
     currentProgress,
     unityState: false,
     unityLoading: false,
     currentTarget: aviatorState.currentTarget ?? 0,
-    setCurrentTarget: aviatorState.setCurrentTarget || ((attrs: Partial<number>) => {}),
-    update: aviatorState.update || ((attrs: Partial<any>) => {}),
+    setCurrentTarget: aviatorState.setCurrentTarget || ((_attrs: Partial<number>) => {}),
+    update: aviatorState.update || ((_attrs: Partial<any>) => {}),
   } as ContextDataTypeLocal;
 };
 

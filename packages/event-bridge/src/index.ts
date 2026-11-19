@@ -1,6 +1,5 @@
 import { Server } from "socket.io";
-import { Request, Response } from "express";
-import { parseAviatorCert, verifyAviatorToken } from "./auth.bridge";
+import { verifyAviatorToken } from "./auth.bridge.js";
 
 export interface BridgeEventMap {
   bettedUserInfo: (data: any) => void;
@@ -17,7 +16,6 @@ export interface BridgeEventMap {
 
 export interface BridgeOptions {
   pathPrefix?: string;
-  namespace?: string;
 }
 
 export class EventBridge {
@@ -26,7 +24,7 @@ export class EventBridge {
   private authenticatedClients: Map<string, any> = new Map();
 
   constructor(httpServer: any, options: BridgeOptions = {}) {
-    const { pathPrefix = "/bridge", namespace } = options;
+    const { pathPrefix = "/bridge" } = options;
     this.io = new Server(httpServer, {
       cors: { origin: "*", methods: ["GET", "POST"] },
       path: pathPrefix,
@@ -81,8 +79,6 @@ export class EventBridge {
 
   private setupEventHandlers() {
     this.io.on("connection", (socket: any) => {
-      const user = socket.data.user;
-
       // Register all aviator-crash compatible event handlers
       this.io.emit("bridge_connected", {
         clientId: socket.id,

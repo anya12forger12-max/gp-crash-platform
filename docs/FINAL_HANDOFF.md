@@ -127,9 +127,40 @@ in decimal) · repeat claim 409 `IDEMPOTENCY_CONFLICT` · `GET /v1/promotions/cl
 **Gate state at push**: lint ✅ · typecheck ✅ · promotions 5/5 + integration 4/4
 + gateway 107/107 ✅ · migrate/dockerfile/money-route/stack/service-url ✅.
 Workspace-wide `pnpm -r test` and `service-scripts-check` /
-`integration-coverage-check` are **red only on the parallel lane's in-flight
-`event-bridge` service** (missing `openapi.yaml`, `dev`/`build` scripts, and an
-integration test) — not on any file in this unit.
+`integration-coverage-check` were red on the in-flight `event-bridge` service.
+
+### Deployment repair (post-handoff)
+
+The half-merged `event-bridge` tree broke the deployment pipeline outright:
+`pnpm install --frozen-lockfile` failed on a stale lockfile and on workspace
+dependencies that did not exist (`@gaming-platform/*`), and the realtime
+service could not compile because `event-bridge-integration.ts` referenced
+files that were never committed, a private `EventBridge.io` field, and exports
+that do not exist. It also published client-supplied balances/bets onto the
+internal event bus — never deploy that path.
+
+Repair applied: `event-bridge` is now a library package at
+`packages/event-bridge` (its code only exports a Socket.IO bridge helper; it
+has no server, health route, or schema, so it was never a service). Package
+metadata, dependency names and `vitest.integration.config.ts` alias were
+corrected; the broken integration was removed from `services/realtime`; and
+the lockfile was regenerated.
+
+Two latent build failures that would have blocked CI immediately after the
+install fix were also repaired: six services (`chat`, `codenames`,
+`game-engine`, `gin-rummy`, `leaderboard`, `pictionary`) included `test/**/*`
+in `tsconfig.build.json` while declaring `rootDir: ./src`, which made every
+`pnpm -r build` fail with TS6059; and the legacy `apps/aviator-crash` CRA app
+resolved the workspace's `eslint@9` instead of the eslint 8 that
+`react-scripts@5` needs, failing its build with unknown ESLint options. Its
+build scripts also used Windows-only `set`, so the build never set
+`GENERATE_SOURCEMAP=false` on Linux.
+
+Verified with CI's Redis service locally: `pnpm install --frozen-lockfile` ✅,
+`pnpm -r lint`/`typecheck` ✅, `pnpm -r test` ✅, `pnpm -r build` ✅, bridge unit
+tests 3/3 ✅, image smoke (`ota` healthy on port 3009) ✅, and all deployment
+gates (`service-scripts`, `integration-coverage`, `stack`, `service-url`,
+`dockerfile`, `money-route`, `latency-budget`, `migrate`, `predeploy`) ✅.
 
 **Newly discovered gap**: wallet `/internal/users/:userId` returns 200 without
 closing the wallet or blocking movements (auth and responsible-gaming do erase).

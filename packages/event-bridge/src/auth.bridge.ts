@@ -1,5 +1,3 @@
-import { Request, Response } from "express";
-
 // Aviator-crash auth: ?cert=<token> in URL query parameter
 export const parseAviatorCert = (query: any): string | null => {
   try {
@@ -16,7 +14,7 @@ export const verifyAviatorToken = (token: string): any | null => {
 
   // Simple token validation - in production use proper JWT verification
   // with the service token secret
-  if (token.startsWith("cert-") || token.startsWith("cert-")) {
+  if (token.startsWith("cert-")) {
     // Simulated aviator token format
     return {
       userId: token.replace("cert-", ""),

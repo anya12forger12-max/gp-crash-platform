@@ -3,7 +3,6 @@ import Fastify from "fastify";
 import cors from "@fastify/cors";
 import { EventBus } from "@gp/event-bus";
 import { ERROR_CODES, serviceTokenOk } from "@gp/shared-types";
-import { EventBridgeIntegration } from "./event-bridge-integration";
 
 import { realtimeEnvSchema, type RealtimeEnv } from "./env.js";
 import { HttpGameClient } from "./game-client.js";
@@ -46,9 +45,6 @@ export async function buildRealtimeService(opts: BuildRealtimeServiceOptions): P
   const eventBus = opts.eventBus ?? new EventBus(env.REDIS_URL);
   const game = opts.game ?? new HttpGameClient(env);
 
-  // Integrate EventBridge for aviator-crash compatibility
-  const eventBridgeIntegration = new EventBridgeIntegration(app.server);
-
   // Socket.io is attached to Fastify's own HTTP server.
   //
   // Without this, `new Server({ cors })` creates an io instance bound to no
@@ -66,10 +62,6 @@ export async function buildRealtimeService(opts: BuildRealtimeServiceOptions): P
     // believes it configured enforcement it never reached
     checkResponsibleGaming: opts.checkResponsibleGaming,
   });
-
-  // Attach EventBridge to the realtime Socket.io instance
-  // so aviator-crash clients can connect and be handled
-  eventBridgeIntegration.attachToIo(realtime.io);
 
   let adapter: { pub: ReturnType<typeof attachRedisAdapter>["pub"]; sub: ReturnType<typeof attachRedisAdapter>["sub"] } | null =
     null;
