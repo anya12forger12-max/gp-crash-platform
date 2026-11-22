@@ -28,7 +28,7 @@ import type { Duplex } from "node:stream";
  */
 
 export type UpgradeDecision =
-  | { action: "proxy"; userId: string }
+  | { action: "proxy"; userId: string; /** legacy Aviator sockets authenticate later via `enterRoom` */ legacy?: true }
   | { action: "refuse"; status: number; reason: string };
 
 export interface UpgradeRequestLike {
@@ -68,9 +68,16 @@ export function decideUpgrade(
   req: IncomingMessage | UpgradeRequestLike,
   verify: (token: string) => { ok: boolean; userId?: string; deviceId?: string | null; role?: string } | { ok: false },
 ): UpgradeDecision {
-  if (!req.url || !req.url.startsWith("/ws")) {
+  const path = (req.url ?? "").split("?")[0] ?? "";
+  // The canonical app uses /ws with a handshake token. The original Aviator
+  // client uses Socket.IO's default /socket.io path and sends its cert later in
+  // `enterRoom`; that upgrade is allowed through, but the realtime service will
+  // not put the socket in any room until the cert verifies.
+  const legacy = path === "/socket.io" || path.startsWith("/socket.io/");
+  if (!legacy && (!req.url || !req.url.startsWith("/ws"))) {
     return { action: "refuse", status: 404, reason: "not a websocket path" };
   }
+  if (legacy) return { action: "proxy", userId: "", legacy: true };
 
   const token = extractSocketToken(req);
   if (!token) {
@@ -90,6 +97,7 @@ export function buildUpstreamUrl(
   req: UpgradeRequestLike,
   token: string,
   upstreamPath = "/socket.io/",
+  legacy = false,
 ): string {
   const target = new URL(upstreamPath, realtimeUrl);
   // the public path is the gateway's own contract (`/ws`); upstream serves Socket.IO's
@@ -100,10 +108,11 @@ export function buildUpstreamUrl(
     if (key !== "token") target.searchParams.set(key, incoming.searchParams.get(key) ?? "");
   }
   target.protocol = realtimeUrl.startsWith("https") ? "wss:" : "ws:";
-  target.searchParams.set("token", token);
+  if (token) target.searchParams.set("token", token);
+  if (legacy) target.searchParams.set("aviator", "1");
   // keep EIO/transport so socket.io's handshake query survives the hop
   for (const key of ["EIO", "transport"]) {
-    const value = new URL(req.url ?? "", "http://x").searchParams.get(key);
+    const value = incoming.searchParams.get(key);
     if (value !== null) target.searchParams.set(key, value);
   }
   return target.toString();
@@ -230,8 +239,17 @@ export function installUpgradeProxy(
       return;
     }
 
+    if (!env.REALTIME_URL) {
+      socket.write("HTTP/1.1 503 Service Unavailable\r\nconnection: close\r\ncontent-length: 0\r\n\r\n");
+      socket.destroy();
+      return;
+    }
     const token = extractSocketToken(req);
-    const upstreamUrl = token ? buildUpstreamUrl(env.REALTIME_URL!, req, token, env.REALTIME_SOCKET_PATH) : null;
+    const upstreamUrl = decision.legacy
+      ? buildUpstreamUrl(env.REALTIME_URL, req, token ?? "", env.REALTIME_SOCKET_PATH, true)
+      : token
+        ? buildUpstreamUrl(env.REALTIME_URL, req, token, env.REALTIME_SOCKET_PATH)
+        : null;
     if (!upstreamUrl) {
       socket.write("HTTP/1.1 401 Unauthorized\r\nconnection: close\r\ncontent-length: 0\r\n\r\n");
       socket.destroy();

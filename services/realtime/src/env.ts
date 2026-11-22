@@ -16,6 +16,19 @@ export const realtimeEnvSchema = z.object({
   SERVICE_TOKEN: z.string().min(16),
   GAME_URL: z.string().url().default("http://localhost:3003"),
   /**
+   * Auth and Wallet are read-only dependencies of the Aviator compatibility
+   * adapter: it resolves the `cert` token's user name and current balance for
+   * the legacy `myInfo` frame. They are service-token calls, never a second
+   * identity path -- the token is still verified locally first.
+   */
+  AUTH_URL: z.string().url().default("http://localhost:3001"),
+  WALLET_URL: z.string().url().default("http://localhost:3002"),
+  /** Legacy Aviator bet limits, advertised with the `getBetLimits` frame. */
+  AVIATOR_MIN_BET: z.string().default("1"),
+  AVIATOR_MAX_BET: z.string().default("1000"),
+  /** Bounded UI history for the legacy `history` / `my-info` frames. */
+  AVIATOR_HISTORY_MAX: z.coerce.number().int().positive().max(1000).default(100),
+  /**
    * The responsible-gaming service, consulted before a bet is accepted.
    *
    * The gateway holds this for HTTP traffic, but the web client places real bets over a

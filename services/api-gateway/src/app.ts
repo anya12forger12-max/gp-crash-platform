@@ -1,6 +1,6 @@
 import { registerErrorHandler, fetchWithTimeout } from "@gp/config";
 import { randomUUID } from "node:crypto";
-import Fastify, { type FastifyInstance, type FastifyReply } from "fastify";
+import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
 import cors, { type FastifyCorsOptions } from "@fastify/cors";
 import helmet from "@fastify/helmet";
 import jwt from "jsonwebtoken";
@@ -35,6 +35,15 @@ const PUBLIC_PATHS = new Set<string>([
   "/v1/payments/webhook/fiat",
   // Admin login mints the admin JWT from email+password+TOTP (no bearer yet).
   "/v1/admin/auth/login",
+  // The original Aviator frontend has no bearer token: it authenticates the
+  // socket with `enterRoom`, and its history calls carry only a display name.
+  // Both are proxied to the realtime service, which owns the adapter state.
+  "/api/my-info",
+  "/api/get-day-history",
+  "/api/get-month-history",
+  "/api/get-year-history",
+  "/socket.io",
+  "/socket.io/",
 ]);
 
 /**
@@ -121,7 +130,9 @@ function matchOrigin(cfg: CorsConfig) {
 }
 
 function isPublic(path: string): boolean {
-  return PUBLIC_PATHS.has(path);
+  // Socket.IO may append a namespace/engine segment after the mount point;
+  // the auth hook must not turn those polling calls into 401s.
+  return PUBLIC_PATHS.has(path) || path === "/socket.io" || path.startsWith("/socket.io/");
 }
 
 function extractBearer(authorization: string | undefined): string | null {
@@ -213,12 +224,56 @@ async function defaultProxy(
   return { status: res.status, headers: res.headers, body: await res.text() };
 }
 
+type ProxyResult = { status: number; headers: Headers; body: string };
+
+/** Legacy `/api/*` routes are a fixed compatibility surface, never a wildcard proxy. */
+function aviatorApiTarget(path: string, realtimeUrl: string | undefined): { url: string; method: "GET" | "POST" } | null {
+  if (!realtimeUrl) return null;
+  switch (path) {
+    case "/api/my-info":
+      return { url: `${realtimeUrl}/internal/aviator/my-info`, method: "POST" };
+    case "/api/get-day-history":
+      return { url: `${realtimeUrl}/internal/aviator/history/day`, method: "GET" };
+    case "/api/get-month-history":
+      return { url: `${realtimeUrl}/internal/aviator/history/month`, method: "GET" };
+    case "/api/get-year-history":
+      return { url: `${realtimeUrl}/internal/aviator/history/year`, method: "GET" };
+    default:
+      return null;
+  }
+}
+
+/**
+ * Rewrite the original client's `/socket.io/?EIO=...` polling requests to the
+ * realtime service, tagging them as legacy so the socket handshake may wait for
+ * `enterRoom`. Every query parameter (EIO, transport, sid, t) survives: dropping
+ * `sid` would make Socket.IO treat each poll as a new connection.
+ */
+function buildAviatorPollingUrl(realtimeUrl: string, reqUrl: string): string {
+  const target = new URL("/socket.io/", realtimeUrl);
+  const incoming = new URL(reqUrl, "http://x");
+  for (const key of incoming.searchParams.keys()) {
+    if (key === "token") continue;
+    target.searchParams.set(key, incoming.searchParams.get(key) ?? "");
+  }
+  target.searchParams.set("aviator", "1");
+  return target.toString();
+}
+
+/** Socket.IO long polls stay open for seconds; the generic 2s API budget is too tight. */
+async function defaultSocketProxy(url: string, init: RequestInit): Promise<ProxyResult> {
+  const res = await fetchWithTimeout(url, { ...init, timeoutMs: 30_000 });
+  return { status: res.status, headers: res.headers, body: await res.text() };
+}
+
 export interface GatewayBuildOptions {
   env: GatewayEnv;
   /** Injected Redis — ioredis-mock in tests, real ioredis in prod. */
   redis: Redis;
   /** Override for outbound proxying (defaults to global fetch). */
   proxy?: (url: string, init: RequestInit) => Promise<{ status: number; headers: Headers; body: string }>;
+  /** Socket.IO polling needs a longer timeout than the generic 2s API proxy. */
+  socketProxy?: (url: string, init: RequestInit) => Promise<{ status: number; headers: Headers; body: string }>;
   /**
    * Override for responsible-gaming enforcement.
    *
@@ -242,6 +297,7 @@ export async function buildGateway(opts: GatewayBuildOptions): Promise<FastifyIn
   const { env, redis } = opts;
   const corsOrigins = parseOrigins(env.CORS_ORIGIN, env.NODE_ENV === "production");
   const proxy = opts.proxy ?? defaultProxy;
+  const socketProxy = opts.socketProxy ?? defaultSocketProxy;
   const app = Fastify({
     logger: { level: env.LOG_LEVEL },
     genReqId: mintRequestId,
@@ -411,6 +467,91 @@ export async function buildGateway(opts: GatewayBuildOptions): Promise<FastifyIn
       return reply.code(200).send(spec);
     } catch {
       return reply.code(404).send({ error: { code: "NOT_FOUND", message: "OpenAPI spec not found" } });
+    }
+  });
+
+  /**
+   * Original-Aviator compatibility surface.
+   *
+   * These routes are deliberately explicit: the legacy client only calls four
+   * history endpoints and its Socket.IO mount. They are public because that
+   * client has no bearer token, but they are per-IP limited and carry no money
+   * mutation -- the service token is injected here and never reaches the browser.
+   */
+  const aviatorRateLimit = async (req: { ip: string }, reply: FastifyReply): Promise<boolean> => {
+    const decision = await checkRateLimit(
+      redis,
+      `aviator:api:ip:${req.ip}`,
+      req.ip,
+      env.RATE_LIMIT_MAX_REQUESTS,
+      env.RATE_LIMIT_WINDOW_MS,
+      "gateway",
+    );
+    if (!decision.allowed) {
+      reply.header("retry-after", String(Math.ceil(decision.retryAfterMs / 1000)));
+      deny(reply, 429, ERROR_CODES.RATE_LIMITED, "rate limit exceeded", decision.retryAfterMs);
+      return false;
+    }
+    return true;
+  };
+
+  const aviatorSocketHandler = async (req: FastifyRequest, reply: FastifyReply): Promise<unknown> => {
+    if (!(await aviatorRateLimit(req, reply))) return reply;
+    if (!env.REALTIME_URL) {
+      return deny(reply, 503, ERROR_CODES.SERVICE_UNAVAILABLE, "realtime not configured");
+    }
+    const target = buildAviatorPollingUrl(env.REALTIME_URL, req.url as string);
+    const headers: Record<string, string> = {
+      "content-type": typeof req.headers["content-type"] === "string" ? req.headers["content-type"] : "text/plain",
+      "x-request-id": String(req.headers["x-request-id"] ?? ""),
+    };
+    const origin = req.headers.origin;
+    if (typeof origin === "string") headers.origin = origin;
+    const raw = req.body;
+    const body = raw === undefined || raw === null
+      ? undefined
+      : typeof raw === "string"
+        ? raw
+        : Buffer.isBuffer(raw)
+          ? raw.toString()
+          : JSON.stringify(raw);
+    try {
+      const res = await socketProxy(target, { method: req.method, headers, body });
+      reply.code(res.status);
+      const contentType = res.headers.get("content-type");
+      if (contentType) reply.header("content-type", contentType);
+      const cacheControl = res.headers.get("cache-control");
+      if (cacheControl) reply.header("cache-control", cacheControl);
+      return reply.send(res.body);
+    } catch {
+      return deny(reply, 502, ERROR_CODES.SERVICE_UNAVAILABLE, "realtime unreachable");
+    }
+  };
+
+  app.all("/socket.io", aviatorSocketHandler);
+  app.all("/socket.io/*", aviatorSocketHandler);
+
+  app.all("/api/*", async (req, reply) => {
+    if (!(await aviatorRateLimit(req, reply))) return reply;
+    const path = req.url.split("?")[0] ?? req.url;
+    const target = aviatorApiTarget(path, env.REALTIME_URL);
+    if (!target) return deny(reply, 404, ERROR_CODES.NOT_FOUND, "unknown Aviator compatibility route");
+    try {
+      const res = await proxy(target.url, {
+        method: target.method,
+        headers: {
+          "content-type": "application/json",
+          "x-service-token": env.SERVICE_TOKEN,
+          "x-request-id": String(req.headers["x-request-id"] ?? ""),
+        },
+        body: target.method === "POST" ? JSON.stringify(req.body ?? {}) : undefined,
+      });
+      reply.code(res.status);
+      const contentType = res.headers.get("content-type");
+      if (contentType) reply.header("content-type", contentType);
+      return reply.send(res.body);
+    } catch {
+      return deny(reply, 502, ERROR_CODES.SERVICE_UNAVAILABLE, "realtime unreachable");
     }
   });
 

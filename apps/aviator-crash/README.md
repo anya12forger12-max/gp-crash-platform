@@ -2,6 +2,16 @@
 
 **Aviator Crash Game** is an exciting and dynamic multiplayer betting game where players test their luck and timing to win big! With a sleek, responsive interface and real-time gameplay powered by cutting-edge technologies, this game offers an engaging experience for users.
 
+## Platform integration
+
+This app is kept as the contract reference for the original Aviator client. Its
+wire protocol (`enterRoom`, `playBet`, `cashOut`, `gameState`, `finishGame`) is
+served unchanged by the platform's realtime Aviator adapter. Set
+`REACT_APP_API_URL` to the **API gateway** origin (see `.env.example`); the
+gateway proxies `/socket.io/*` and the four legacy `/api/*` history routes to
+the realtime service and injects the service token. No platform source change
+is needed in this app, and no service token is ever shipped to the browser.
+
 ## 📞 Contact
 
 For inquiries, collaborations, or support, feel free to reach out:

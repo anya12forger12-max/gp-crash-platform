@@ -725,3 +725,40 @@ Three go/no-go decisions resolved:
   read "balance changed by X". The `wallet.updated` internal event today carries only
   the balance; the gateway defaults direction to `"update"` and amount to `"0"` until
   the publishing services enrich the payload.
+
+## Aviator protocol adapter (2026-11-22)
+
+- **The original Aviator client is a compatibility target, not a second backend.**
+  `apps/aviator-crash` speaks a different socket dialect (`enterRoom` / `playBet`
+  / `cashOut`, `gameState` / `finishGame` / `myInfo`) and its original server
+  source is not part of this repository. Rather than mirror an unverifiable
+  hash-to-multiplier scheme or replace the audited Game/Wallet services, the
+  realtime gateway now carries a thin frame translator (`src/aviator.ts`). All
+  money movement still goes through the same `GameClient` calls, the same
+  responsible-gaming check and the same ledger as a canonical `bet:place`.
+  The adapter never decides an outcome or computes a payout.
+- **Late authentication is scoped to a marked socket.** The legacy client dials
+  `/socket.io/` with no handshake token and sends its `cert` in `enterRoom`.
+  The gateway injects `?aviator=1` on those upgrades and polling requests; only
+  such sockets are allowed to connect without a token, and they join no room and
+  receive no snapshot until `enterRoom` verifies the JWT **and** passes the same
+  responsible-gaming read check a canonical socket clears at handshake, so a
+  self-excluded account cannot use the legacy dialect to watch the live feed.
+  Canonical `/ws` sockets still require a handshake token. Direct callers of
+  realtime can opt in with `?aviator=1`, but the gateway never marks an arbitrary
+  socket as legacy.
+- **Aviator's `target` is an auto-cashout multiplier, not an authority.** A
+  `playBet` maps it to the Game service's server-enforced `autoCashout` field;
+  `cashOut { endTarget }` ignores `endTarget` and cashes out at the server's live
+  multiplier. Each of the two legacy slots (`f`, `s`) gets its own stake and
+  idempotency key so both can be live in one round.
+- **Socket.IO polling needs sticky sessions.** The adapter keeps a small amount
+  of per-socket and per-round state (open stakes, live feed, bounded history).
+  The deployment assumes one realtime replica for legacy traffic, or a
+  load balancer with session affinity keyed on Socket.IO's `sid`. Without
+  affinity, polling requests for one connection can land on different replicas
+  and the client will miss frames.
+- **Legacy REST history is a fixed, per-IP-limited public surface.** The four
+  `/api/*` paths the original client calls are proxied by the gateway with a
+  server-injected service token; there is no wildcard upstream proxy and no
+  bearer requirement, because the legacy client has no login flow.
