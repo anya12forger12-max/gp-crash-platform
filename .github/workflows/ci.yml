@@ -27,6 +27,15 @@ jobs:
   secrets:
     name: secrets
     runs-on: ubuntu-latest
+    # gitleaks-action calls GET /pulls/{n}/commits to pick the scan range on a
+    # pull_request event, and writes review comments when it finds a leak. With
+    # only the workflow-level `contents: read`, every other scope is `none` and
+    # those calls fail with 403 "Resource not accessible by integration" before
+    # the scan starts. Keep the write scope on this job alone; no other job
+    # needs it.
+    permissions:
+      contents: read
+      pull-requests: write
     steps:
       - uses: actions/checkout@v4
         with:
