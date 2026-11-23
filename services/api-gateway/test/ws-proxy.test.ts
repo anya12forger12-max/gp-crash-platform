@@ -13,6 +13,7 @@ import {
   relay,
   installUpgradeProxy,
   upgradeClientIp,
+  redactSocketUrl,
   type UpgradeRequestLike,
 } from "../src/ws-proxy.js";
 
@@ -30,6 +31,43 @@ const verify = (t: string) => {
 };
 const req = (url: string, headers: UpgradeRequestLike["headers"] = {}): UpgradeRequestLike => ({ url, headers });
 const quiet = { info: () => undefined, warn: () => undefined, error: () => undefined };
+
+describe("websocket token redaction", () => {
+  it("removes the token parameter from a logged upgrade URL", () => {
+    const t = token("redact-me");
+    expect(redactSocketUrl(`/ws?EIO=4&transport=websocket&token=${t}`)).toBe("/ws?EIO=4&transport=websocket");
+    expect(redactSocketUrl("/ws?token=abc&transport=polling")).toBe("/ws?transport=polling");
+  });
+
+  it("does not write a refused handshake's JWT into the logger", async () => {
+    const warns: unknown[] = [];
+    const gw = createServer();
+    installUpgradeProxy(gw, {
+      env: {},
+      verify: () => ({ ok: false as const }),
+      log: {
+        info: () => undefined,
+        warn: (obj) => { warns.push(obj); },
+        error: () => undefined,
+      },
+      rateLimit: async () => ({ allowed: true, retryAfterMs: 0 }),
+    });
+    await new Promise<void>((r) => gw.listen(0, r));
+    const p = (gw.address() as { port: number }).port;
+    const jwt = token("leak-check");
+    await new Promise<void>((resolve) => {
+      const client = new WebSocket(`ws://127.0.0.1:${p}/ws?EIO=4&transport=websocket&token=${jwt}`);
+      const done = () => { client.terminate(); resolve(); };
+      client.once("unexpected-response", done);
+      client.once("open", done);
+      client.once("error", done);
+    });
+    await new Promise<void>((r) => gw.close(() => r()));
+    expect(warns.length).toBeGreaterThan(0);
+    expect(JSON.stringify(warns)).not.toContain(jwt);
+    expect(JSON.stringify(warns)).not.toContain("token=");
+  });
+});
 
 describe("upgrade client IP", () => {
   const upgrade = (peer: string, headers: UpgradeRequestLike["headers"] = {}): UpgradeRequestLike => ({

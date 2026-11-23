@@ -38,6 +38,22 @@ export interface UpgradeRequestLike {
 }
 
 /**
+ * Upgrade URLs carry the access token in the query string. Logs must never
+ * inherit it: a refused handshake writes a line for every unauthenticated or
+ * expired attempt, so an ordinary log read would otherwise expose live tokens.
+ */
+export function redactSocketUrl(url?: string): string {
+  if (!url) return "";
+  try {
+    const parsed = new URL(url, "http://gateway.invalid");
+    parsed.searchParams.delete("token");
+    return `${parsed.pathname}${parsed.search}`;
+  } catch {
+    return url.replace(/([?&]token=)[^&]*/gi, "$1[redacted]");
+  }
+}
+
+/**
  * The IP used to key the upgrade rate limit.
  *
  * Forwarding headers are only consulted when the peer is an explicitly trusted
@@ -266,7 +282,7 @@ export function installUpgradeProxy(
     if (decision.action === "refuse") {
       // refuse BEFORE dialling upstream, so an unauthenticated client never
       // causes a connection to the realtime service at all
-      log.warn({ url: req.url, reason: decision.reason }, "refusing websocket upgrade");
+      log.warn({ url: redactSocketUrl(req.url), reason: decision.reason }, "refusing websocket upgrade");
       const status = decision.status === 401 ? "Unauthorized" : "Not Found";
       socket.write(`HTTP/1.1 ${decision.status} ${status}\r\nconnection: close\r\ncontent-length: 0\r\n\r\n`);
       socket.destroy();
