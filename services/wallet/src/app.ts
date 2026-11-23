@@ -1,4 +1,5 @@
 import { registerErrorHandler } from "@gp/config";
+import { z } from "zod";
 import Fastify, { type FastifyInstance, type FastifyReply } from "fastify";
 import type { Redis } from "ioredis";
 import {
@@ -51,8 +52,11 @@ function toWalletState(row: WalletRow): WalletState {
   return { balance: row.balance, currency: row.currency };
 }
 
+/** Event payloads cross a trust boundary: validate before touching a UUID column. */
+const userRegisteredPayloadSchema = z.object({ userId: z.string().uuid() });
+
 export interface WalletService extends FastifyInstance {
-  handleUserRegistered(payload: { userId: string }): Promise<void>;
+  handleUserRegistered(payload: unknown): Promise<void>;
 }
 
 async function buildWalletService(opts: WalletBuildOptions): Promise<WalletService> {
@@ -308,8 +312,15 @@ async function buildWalletService(opts: WalletBuildOptions): Promise<WalletServi
    * Handler for the `user.registered` stream: create the wallet row so the first
    * balance read / debit never races with wallet creation.
    */
-  const handleUserRegistered = async (payload: { userId: string }): Promise<void> => {
-    await repo.createWallet(payload.userId);
+  const handleUserRegistered = async (payload: unknown): Promise<void> => {
+    const parsed = userRegisteredPayloadSchema.safeParse(payload);
+    if (!parsed.success) {
+      // Throw so EventBus routes the envelope to the DLQ after retries. Never
+      // write a non-UUID user id: Postgres rejects it, and the resulting error
+      // used to escape the fire-and-forget subscriber and kill the process.
+      throw new Error("invalid user.registered payload: userId must be a UUID");
+    }
+    await repo.createWallet(parsed.data.userId);
   };
 
   const svc = app as unknown as WalletService;

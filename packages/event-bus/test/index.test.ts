@@ -53,8 +53,12 @@ describe.skipIf(!redisAvailable)("event-bus (integration: requires redis on loca
   });
 
   it("publishes an envelope to the event stream", async () => {
-    const result = await bus.publish("user.registered", { userId: "u1", username: "alice" });
-    expect(result.streamKey).toBe("events:user.registered");
+    // Isolate the stream: a real type such as `user.registered` is consumed by
+    // running services, so a fake `userId: "u1"` fixture would poison their
+    // stream and (before the wallet hardened its handler) kill the process.
+    const type = `user.registered.test-${process.pid}` as any;
+    const result = await bus.publish(type, { userId: "u1", username: "alice" });
+    expect(result.streamKey).toBe(`events:${type}`);
     expect(result.id).not.toBe("SKIPPED");
   });
 

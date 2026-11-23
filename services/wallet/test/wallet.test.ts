@@ -115,6 +115,23 @@ describe("wallet-service", () => {
     await app.close();
   });
 
+  it("rejects a malformed user.registered payload without touching the repository", async () => {
+    const app = await buildApp();
+    await expect(app.handleUserRegistered({ userId: "u1" })).rejects.toThrow(
+      /invalid user.registered payload: userId must be a UUID/,
+    );
+    expect(repo.wallets).toHaveLength(0);
+    await app.close();
+  });
+
+  it("accepts a valid user.registered payload", async () => {
+    const app = await buildApp();
+    await app.handleUserRegistered({ userId: auth["x-user-id"] });
+    expect(repo.wallets).toHaveLength(1);
+    expect(repo.wallets[0]!.userId).toBe(auth["x-user-id"]);
+    await app.close();
+  });
+
   it("debits then credits with idempotency; balance math is exact", async () => {
     const app = await buildApp();
     await app.handleUserRegistered({ userId: auth["x-user-id"]! });

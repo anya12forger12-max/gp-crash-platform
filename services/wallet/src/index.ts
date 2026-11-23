@@ -42,8 +42,11 @@ const app: WalletService = await buildWalletService({
 
 // Consume user.registered so a brand-new account always has a wallet before the
 // first balance read or wager debit (04_REALTIME_EVENTS.md).
+// Return the handler promise. EventBus awaits it to retry and dead-letter a
+// failure; a `void` here turns a rejected write into an unhandled rejection,
+// which terminates the service on modern Node instead of reaching the DLQ.
 const stopConsuming = await bus.subscribe(
-  (envelope) => void app.handleUserRegistered(envelope.payload as { userId: string }),
+  (envelope) => app.handleUserRegistered(envelope.payload),
   ["user.registered"],
   {
     group: "wallet-consumers",
