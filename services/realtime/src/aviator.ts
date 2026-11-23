@@ -96,7 +96,7 @@ export interface AviatorAdapter {
   onBetPlaced(payload: Record<string, unknown>): void;
   onBetSettled(payload: Record<string, unknown>): void;
   onWalletUpdated(payload: Record<string, unknown>): void;
-  myInfoByName(name: unknown): { status: boolean; data: Array<Omit<LegacyBetRow, "userId">> };
+  myInfoByName(name: unknown, userId?: unknown): { status: boolean; data: Array<Omit<LegacyBetRow, "userId">> };
   topHistory(period: unknown): { data: Array<{ name: string; betAmount: number; cashoutAt: number }> };
 }
 
@@ -611,9 +611,15 @@ export function createAviatorAdapter(opts: AviatorAdapterOptions): AviatorAdapte
       emitUser(userId, AVIATOR_SERVER_EVENTS.myInfo, legacyUser(userId));
     },
 
-    myInfoByName(name) {
-      if (typeof name !== "string" || name.length === 0) return { status: false, data: [] };
-      const userId = usersByName.get(name);
+    myInfoByName(name, authenticatedUserId) {
+      // The gateway supplies the JWT subject. Falling back to the request body's
+      // display name would let anyone who saw a player in the public feed read
+      // that player's complete betting history by name.
+      const userId = typeof authenticatedUserId === "string" && authenticatedUserId.length > 0
+        ? authenticatedUserId
+        : typeof name === "string" && name.length > 0
+          ? usersByName.get(name)
+          : undefined;
       if (!userId) return { status: false, data: [] };
       return { status: true, data: settledHistory.filter((row) => row.userId === userId).map(publicRow) };
     },

@@ -35,10 +35,9 @@ const PUBLIC_PATHS = new Set<string>([
   "/v1/payments/webhook/fiat",
   // Admin login mints the admin JWT from email+password+TOTP (no bearer yet).
   "/v1/admin/auth/login",
-  // The original Aviator frontend has no bearer token: it authenticates the
-  // socket with `enterRoom`, and its history calls carry only a display name.
-  // Both are proxied to the realtime service, which owns the adapter state.
-  "/api/my-info",
+  // Public leaderboard history carries no player-specific data; `/api/my-info`
+  // is deliberately absent because it returns the caller's bet history and is
+  // bound to the bearer token rather than a guessable display name.
   "/api/get-day-history",
   "/api/get-month-history",
   "/api/get-year-history",
@@ -611,6 +610,10 @@ export async function buildGateway(opts: GatewayBuildOptions): Promise<FastifyIn
           "content-type": "application/json",
           "x-service-token": env.SERVICE_TOKEN,
           "x-request-id": String(req.headers["x-request-id"] ?? ""),
+          // The caller's display name is public (it appears in the feed), so it
+          // can never authorise a per-player history read. The gateway's JWT
+          // identity is the only acceptable lookup key for `my-info`.
+          ...(req.gateway && path === "/api/my-info" ? { "x-user-id": req.gateway.userId } : {}),
         },
         body: target.method === "POST" ? JSON.stringify(req.body ?? {}) : undefined,
       });

@@ -290,6 +290,10 @@ describe("Aviator legacy socket transport", () => {
     expect(finishes).toHaveLength(1);
     expect(finishes[0]).toMatchObject({ s: { cashouted: true, cashAmount: 7.5, target: 1.5 } });
     expect(handle.aviator.myInfoByName("someone-else")).toMatchObject({ status: false });
+    // A caller-controlled display name can never select another player's rows;
+    // only the gateway-supplied user id does.
+    expect(handle.aviator.myInfoByName("someone-else", names[0]).data).toHaveLength(0);
+    expect(handle.aviator.myInfoByName("someone-else", "user-auto").data).toHaveLength(1);
 
     // `my-info` is keyed by the display name the legacy client was given.
     const history = handle.aviator.myInfoByName(names[0]);

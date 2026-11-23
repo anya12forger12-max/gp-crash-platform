@@ -496,6 +496,9 @@ export const Provider = ({ children }: any) => {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
+          // The display name in the body is cosmetic; this bearer token is what
+          // binds the history request to this player at the gateway.
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
         },
         body: JSON.stringify({ name: state.userInfo.userName }),
       });

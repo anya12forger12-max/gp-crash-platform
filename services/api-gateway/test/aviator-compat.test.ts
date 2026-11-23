@@ -1,4 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
+import jwt from "jsonwebtoken";
 import Redis from "ioredis-mock";
 import { gatewayEnvSchema } from "../src/env.js";
 import { buildGateway } from "../src/app.js";
@@ -40,13 +41,22 @@ async function appWith(proxy = vi.fn(async () => proxyResult({ ok: true })), soc
 }
 
 describe("legacy Aviator REST compatibility", () => {
-  it("serves /api/my-info without a bearer and injects the service token", async () => {
+  it("binds /api/my-info to the bearer identity, not the display name", async () => {
     const { app, proxy } = await appWith(undefined, undefined);
     try {
-      const res = await app.inject({
+      const anonymous = await app.inject({
         method: "POST",
         url: "/api/my-info",
         payload: { name: "player_1" },
+      });
+      expect(anonymous.statusCode).toBe(401);
+
+      const token = jwt.sign({ sub: "user-42", role: "player" }, env.JWT_ACCESS_SECRET, { algorithm: "HS256" });
+      const res = await app.inject({
+        method: "POST",
+        url: "/api/my-info",
+        headers: { authorization: `Bearer ${token}` },
+        payload: { name: "someone-else" },
       });
       expect(res.statusCode).toBe(200);
       expect(res.json()).toEqual({ ok: true });
@@ -54,7 +64,10 @@ describe("legacy Aviator REST compatibility", () => {
       expect(url).toBe("http://realtime:3004/internal/aviator/my-info");
       expect(init.method).toBe("POST");
       expect((init.headers as Record<string, string>)["x-service-token"]).toBe(env.SERVICE_TOKEN);
-      expect(JSON.parse(String(init.body))).toEqual({ name: "player_1" });
+      // The caller-supplied name is still forwarded for wire compatibility, but
+      // the lookup must use the gateway-verified identity.
+      expect((init.headers as Record<string, string>)["x-user-id"]).toBe("user-42");
+      expect(JSON.parse(String(init.body))).toEqual({ name: "someone-else" });
     } finally {
       await app.close();
     }
