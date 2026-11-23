@@ -68,7 +68,7 @@ export async function buildAdminService(opts: AdminAppBuildOptions): Promise<Fas
   const authApi = new AuthInternalClient(env.AUTH_URL, env.SERVICE_TOKEN);
   const walletApi = env.WALLET_URL ? new WalletInternalClient(env.WALLET_URL, env.SERVICE_TOKEN) : null;
   const gameApi = env.GAME_URL ? new GameInternalClient(env.GAME_URL, env.SERVICE_TOKEN) : null;
-  const paymentApi = env.PAYMENT_URL ? new PaymentInternalClient(env.PAYMENT_URL, env.SERVICE_TOKEN) : null;
+  const paymentApi = env.PAYMENT_URL ? new PaymentInternalClient(env.PAYMENT_URL, env.SERVICE_TOKEN, opts.fetchImpl ?? fetch) : null;
   const otaApi = env.OTA_URL ? new OtaInternalClient(env.OTA_URL, env.SERVICE_TOKEN) : null;
   const supportApi = env.SUPPORT_URL ? new SupportInternalClient(env.SUPPORT_URL, env.SERVICE_TOKEN, opts.fetchImpl ?? fetch) : null;
 
@@ -208,7 +208,7 @@ export async function buildAdminService(opts: AdminAppBuildOptions): Promise<Fas
     const w = await paymentApi.listWithdrawals(status);
     if (!w) return deny(reply, 503, ERROR_CODES.SERVICE_UNAVAILABLE, "payment service unreachable");
     await audit(admin.id, admin.ip, admin.ua, { action: "WITHDRAWAL_LIST", targetResource: "withdrawal" });
-    return pub(reply, { withdrawals: w });
+    return pub(reply, { items: w });
   });
 
   app.post("/v1/admin/withdrawals/:id/approve", { preHandler: requireRole(["finance", "superadmin"]) }, async (req, reply) => {
@@ -580,19 +580,30 @@ export class GameInternalClient {
 }
 
 export class PaymentInternalClient {
-  constructor(private readonly base: string, private readonly token: string) {}
+  constructor(private readonly base: string, private readonly token: string, private readonly fetchImpl: typeof fetch = fetch) {}
 
-  async listWithdrawals(status: string): Promise<unknown> {
-    return internalRequest("GET", this.base, `/internal/withdrawals?status=${encodeURIComponent(status)}`, this.token);
+  /** `pending` is the dashboard's alias for both gates of the dual-control flow. */
+  async listWithdrawals(status: string): Promise<Record<string, unknown>[] | null> {
+    const statuses = status === "pending"
+      ? ["awaiting_approval", "awaiting_second_approval"]
+      : [status];
+    const pages = await Promise.all(statuses.map((s) =>
+      internalRequest<{ items: Record<string, unknown>[] }>("GET", this.base, `/internal/payments?status=${encodeURIComponent(s)}`, this.token, undefined, this.fetchImpl),
+    ));
+    if (pages.some((p) => p === null)) return null;
+    return pages.flatMap((p) => p?.items ?? []);
   }
   async getWithdrawal(id: string): Promise<Record<string, unknown> | null> {
-    return internalRequest<{ withdrawal: Record<string, unknown> }>("GET", this.base, `/internal/withdrawals/${id}`, this.token).then((d) => d?.withdrawal ?? null);
+    return internalRequest<{ payment: Record<string, unknown> }>("GET", this.base, `/internal/payments/${encodeURIComponent(id)}`, this.token, undefined, this.fetchImpl).then((d) => d?.payment ?? null);
+  }
+  private async reviewWithdrawal(id: string, decision: "approved" | "rejected", adminId: string): Promise<boolean> {
+    return (await internalRequest("POST", this.base, `/internal/payments/${encodeURIComponent(id)}/review`, this.token, { decision, adminId }, this.fetchImpl)) !== null;
   }
   async approveWithdrawal(id: string, adminId: string): Promise<boolean> {
-    return (await internalRequest("POST", this.base, `/internal/withdrawals/${id}/approve`, this.token, { adminId })) !== null;
+    return this.reviewWithdrawal(id, "approved", adminId);
   }
   async rejectWithdrawal(id: string, adminId: string): Promise<boolean> {
-    return (await internalRequest("POST", this.base, `/internal/withdrawals/${id}/reject`, this.token, { adminId })) !== null;
+    return this.reviewWithdrawal(id, "rejected", adminId);
   }
 }
 

@@ -566,6 +566,18 @@ export async function buildPaymentService(deps: PaymentAppDeps): Promise<Fastify
     return reply.code(200).send(success({ items: rows.map(publicPayment) }, reqId(req)));
   });
 
+  app.get<{ Params: { id: string } }>("/internal/payments/:id", async (req, reply) => {
+    if (!serviceTokenOk(req.headers, env.SERVICE_TOKEN)) {
+      return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "invalid service token");
+    }
+    if (!UUID_RE.test(req.params.id)) {
+      return deny(reply, 404, ERROR_CODES.NOT_FOUND, "payment not found");
+    }
+    const row = await repo.findById(req.params.id);
+    if (!row) return deny(reply, 404, ERROR_CODES.NOT_FOUND, "payment not found");
+    return reply.code(200).send(success({ payment: publicPayment(row) }, reqId(req)));
+  });
+
   app.post<{ Params: { id: string }; Body: { decision?: string; adminId?: string } }>(
     "/internal/payments/:id/review",
     async (req, reply) => {

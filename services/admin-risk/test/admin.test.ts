@@ -324,6 +324,76 @@ describe("admin-risk-service", () => {
     });
   });
 
+  describe("withdrawal review (proxied to the payment service)", () => {
+    const okResponse = (data: unknown, status = 200): Response =>
+      ({ ok: status >= 200 && status < 300, status, json: async () => ({ success: true, data }) }) as unknown as Response;
+    const paymentUrl = "http://payment:3006";
+    const withdrawalId = "22222222-0000-4000-8000-000000000001";
+
+    const buildWithPayment = (fetchImpl: typeof fetch) =>
+      buildAdminService({
+        env: { ...env, PAYMENT_URL: paymentUrl },
+        repo,
+        redis,
+        fetchImpl,
+        publish: async (type, payload) => {
+          published.push({ type, payload: payload as Record<string, unknown> });
+          return { streamKey: "", id: "" };
+        },
+      });
+
+    it("lists both dual-control queues through /internal/payments", async () => {
+      const urls: string[] = [];
+      const fetchImpl = (async (url: string | URL | Request) => {
+        const path = String(url);
+        urls.push(path);
+        const status = path.includes("awaiting_second_approval") ? "awaiting_second_approval" : "awaiting_approval";
+        return okResponse({ items: [{ id: `w-${status}`, status }] });
+      }) as unknown as typeof fetch;
+      const app = await buildWithPayment(fetchImpl);
+      const seed = await seedAdmin(repo, { role: "finance" });
+      const res = await app.inject({
+        method: "GET",
+        url: "/v1/admin/withdrawals?status=pending",
+        headers: { authorization: `Bearer ${tokenFor(seed.id, "finance")}` },
+      });
+      expect(res.statusCode).toBe(200);
+      expect(res.json().data.items).toHaveLength(2);
+      expect(urls).toEqual([
+        `${paymentUrl}/internal/payments?status=awaiting_approval`,
+        `${paymentUrl}/internal/payments?status=awaiting_second_approval`,
+      ]);
+      await app.close();
+    });
+
+    it("approves through the payment review route rather than a nonexistent withdrawal route", async () => {
+      const calls: Array<{ url: string; body: unknown }> = [];
+      const fetchImpl = (async (url: string | URL | Request, init?: RequestInit) => {
+        const path = String(url);
+        calls.push({ url: path, body: init?.body ? JSON.parse(String(init.body)) : null });
+        if (path.endsWith(`/internal/payments/${withdrawalId}`)) {
+          return okResponse({ payment: { id: withdrawalId, status: "awaiting_approval" } });
+        }
+        return okResponse({ status: "awaiting_second_approval" });
+      }) as unknown as typeof fetch;
+      const app = await buildWithPayment(fetchImpl);
+      const seed = await seedAdmin(repo, { role: "finance" });
+      const res = await app.inject({
+        method: "POST",
+        url: `/v1/admin/withdrawals/${withdrawalId}/approve`,
+        headers: { authorization: `Bearer ${tokenFor(seed.id, "finance")}` },
+      });
+      expect(res.statusCode).toBe(200);
+      expect(calls.map((c) => c.url)).toEqual([
+        `${paymentUrl}/internal/payments/${withdrawalId}`,
+        `${paymentUrl}/internal/payments/${withdrawalId}/review`,
+      ]);
+      expect(calls[1]!.body).toMatchObject({ decision: "approved", adminId: seed.id });
+      expect(published.some((e) => e.type === "withdrawal.reviewed")).toBe(true);
+      await app.close();
+    });
+  });
+
   describe("config", () => {
     it("superadmin lists and updates config, publishing config.updated", async () => {
       const app = await build();
