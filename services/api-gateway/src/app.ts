@@ -725,13 +725,17 @@ export async function buildGateway(opts: GatewayBuildOptions): Promise<FastifyIn
   });
 
   app.all("/v1/*", async (req, reply) => {
-    const path = req.url.split("?")[0] ?? req.url;
-    if (path === "/v1/health") return;
-    const [, , prefix] = path.split("/");
+    // Classification needs the pathname, but the proxy target must keep the
+    // full request target: cursors, periods, status filters and the OTA version
+    // check all live in the query string. Using the stripped path here silently
+    // made every paginated/filtered endpoint behave as if no filter was sent.
+    const pathname = req.url.split("?")[0] ?? req.url;
+    if (pathname === "/v1/health") return;
+    const [, , prefix] = pathname.split("/");
     if (prefix && ROUTE_MAP[prefix] && env[ROUTE_MAP[prefix]]) {
       const upstream = env[ROUTE_MAP[prefix]];
       const isAdminPath = prefix === "admin";
-      const target = new URL(`${upstream}${path}`);
+      const target = new URL(`${upstream}${req.url}`);
       const headers: Record<string, string> = {
         "content-type": req.headers["content-type"] ?? "application/json",
         "x-request-id": String(req.headers["x-request-id"] ?? ""),
@@ -812,7 +816,7 @@ export async function buildGateway(opts: GatewayBuildOptions): Promise<FastifyIn
         return deny(reply, 502, ERROR_CODES.SERVICE_UNAVAILABLE, "upstream unreachable");
       }
     }
-    return deny(reply, 404, ERROR_CODES.NOT_FOUND, "no route for " + path);
+    return deny(reply, 404, ERROR_CODES.NOT_FOUND, "no route for " + pathname);
   });
 
   // ---- /ws upgrade proxy ----

@@ -34,6 +34,29 @@ export type UpgradeDecision =
 export interface UpgradeRequestLike {
   url?: string;
   headers: Record<string, string | string[] | undefined>;
+  socket?: { remoteAddress?: string };
+}
+
+/**
+ * The IP used to key the upgrade rate limit.
+ *
+ * Forwarding headers are only consulted when the peer is an explicitly trusted
+ * proxy. The REST path gets this from Fastify's `trustProxy`; upgrades bypass
+ * Fastify entirely, so trusting `X-Real-IP` unconditionally would let anyone
+ * who can reach the gateway directly rotate it and never be throttled. When the
+ * proxy overwrites X-Forwarded-For with $remote_addr, its rightmost value is the
+ * real client; a client-supplied chain is never taken verbatim.
+ */
+export function upgradeClientIp(req: UpgradeRequestLike, trustedProxies: readonly string[]): string {
+  const peer = req.socket?.remoteAddress ?? "unknown";
+  if (!trustedProxies.includes(peer)) return peer;
+  const realIp = req.headers["x-real-ip"];
+  if (typeof realIp === "string" && realIp.trim().length > 0) return realIp.trim();
+  const forwarded = req.headers["x-forwarded-for"];
+  if (typeof forwarded === "string" && forwarded.trim().length > 0) {
+    return forwarded.split(",").at(-1)?.trim() || peer;
+  }
+  return peer;
 }
 
 /** Strip a query token down to a bare JWT, or find one in the auth payload. */
@@ -185,6 +208,8 @@ export interface UpgradeProxyOptions {
     REALTIME_URL?: string;
     /** upstream mount point; defaults to Socket.IO's when unset */
     REALTIME_SOCKET_PATH?: string;
+    /** comma-separated peers allowed to set forwarding headers */
+    TRUSTED_PROXY_IPS?: string;
   };
   verify: (token: string) => { ok: true; userId: string } | { ok: false };
   log: { info: (o: unknown, m?: string) => void; warn: (o: unknown, m?: string) => void; error: (o: unknown, m?: string) => void };
@@ -212,35 +237,19 @@ export function installUpgradeProxy(
   server.on("upgrade", (req: IncomingMessage, socket: Duplex, head: Buffer) => {
     void (async () => {
       // Rate limit first: an unauthenticated flood should never even reach the
-      // token verification path. The socket's peer address is the reverse proxy
-      // in the documented deployment (nginx is the sole entry point), so using
-      // it alone collapsed every player into one shared budget keyed to nginx's
-      // IP -- a handful of connections from one client could 429 everyone.
-      //
-      // Prefer X-Real-IP: nginx sets it unconditionally to $remote_addr, so a
-      // client cannot spoof it. X-Forwarded-For is only a fallback because nginx
-      // uses $proxy_add_x_forwarded_for (append), which leaves a client-supplied
-      // value at the leftmost position -- taking that verbatim would let an
-      // attacker rotate IPs and bypass the limit entirely. The nginx config is
-      // hardened to overwrite XFF with $remote_addr as well; this header order
-      // is defence in depth for deployments that miss that config.
-      const realIp = req.headers["x-real-ip"];
-      const forwarded = req.headers["x-forwarded-for"];
-      const clientIp =
-        (typeof realIp === "string" && realIp.trim().length > 0 ? realIp.trim() : "") ||
-        (typeof forwarded === "string" && forwarded.includes(",")
-          ? forwarded.split(",").at(-1)?.trim() || ""
-          : typeof forwarded === "string"
-            ? forwarded.trim()
-            : "") ||
-        req.socket.remoteAddress ||
-        "unknown";
-      // A limiter outage must not deny every socket: `checkRateLimit` itself
-      // already fails closed on Redis errors, and this guard is deliberately
-      // fail-open so a Redis blip cannot take down all live connections.
+      // token verification path. Only a configured, trusted proxy may supply
+      // the client IP; otherwise the socket peer is used, so a client that can
+      // reach the gateway directly cannot rotate a header to escape its budget.
+      // Existing sockets are unaffected by a limiter outage -- only new
+      // upgrades wait -- so failing closed here does not drop live play.
+      const trusted = String(env.TRUSTED_PROXY_IPS ?? "")
+        .split(",")
+        .map((ip) => ip.trim())
+        .filter(Boolean);
+      const clientIp = upgradeClientIp(req, trusted);
       const limit = await rateLimit(clientIp).catch(() => ({
-        allowed: true as const,
-        retryAfterMs: 0,
+        allowed: false as const,
+        retryAfterMs: 1000,
       }));
       if (!limit.allowed) {
         log.warn({ ip: req.socket.remoteAddress }, "refusing websocket upgrade: rate limited");

@@ -27,6 +27,14 @@ export const gatewayEnvSchema = baseEnvSchema.extend({
   REALTIME_SOCKET_PATH: z.string().default("/socket.io/"),
   REALTIME_URL: z.string().url().optional(),
   /**
+   * Peers whose X-Real-IP / X-Forwarded-For headers may be trusted for the
+   * WebSocket upgrade limiter. The upgrade path bypasses Fastify, so its
+   * `trustProxy` setting does not apply here; without an explicit allowlist a
+   * directly reachable gateway would let a client rotate those headers and get
+   * a fresh connection budget on every attempt.
+   */
+  TRUSTED_PROXY_IPS: z.string().default("127.0.0.1,::1,::ffff:127.0.0.1"),
+  /**
    * Responsible gaming service. REQUIRED in production.
    *
    * The gateway is the enforcement point for exclusions, age attestation and

@@ -12,6 +12,7 @@ import {
   buildUpstreamUrl,
   relay,
   installUpgradeProxy,
+  upgradeClientIp,
   type UpgradeRequestLike,
 } from "../src/ws-proxy.js";
 
@@ -29,6 +30,24 @@ const verify = (t: string) => {
 };
 const req = (url: string, headers: UpgradeRequestLike["headers"] = {}): UpgradeRequestLike => ({ url, headers });
 const quiet = { info: () => undefined, warn: () => undefined, error: () => undefined };
+
+describe("upgrade client IP", () => {
+  const upgrade = (peer: string, headers: UpgradeRequestLike["headers"] = {}): UpgradeRequestLike => ({
+    url: "/ws", headers, socket: { remoteAddress: peer },
+  });
+
+  it("ignores forwarding headers from an untrusted peer", () => {
+    // a client that can reach the gateway directly can rotate these at will
+    expect(upgradeClientIp(upgrade("203.0.113.7", { "x-real-ip": "198.51.100.9" }), ["127.0.0.1"])).toBe("203.0.113.7");
+    expect(upgradeClientIp(upgrade("203.0.113.7", { "x-forwarded-for": "198.51.100.9, 10.0.0.1" }), ["127.0.0.1"])).toBe("203.0.113.7");
+  });
+
+  it("uses the trusted proxy's rightmost hop, never the client-supplied leftmost", () => {
+    expect(upgradeClientIp(upgrade("127.0.0.1", { "x-forwarded-for": "198.51.100.9, 203.0.113.7" }), ["127.0.0.1"])).toBe("203.0.113.7");
+    expect(upgradeClientIp(upgrade("127.0.0.1", { "x-real-ip": "203.0.113.7" }), ["127.0.0.1"])).toBe("203.0.113.7");
+    expect(upgradeClientIp(upgrade("127.0.0.1"), ["127.0.0.1"])).toBe("127.0.0.1");
+  });
+});
 
 describe("token extraction", () => {
   it("reads a token from the query string", () => {
@@ -436,7 +455,10 @@ describe("upgrade rate limiting", () => {
     const seen: string[] = [];
     const gw = createServer();
     installUpgradeProxy(gw, {
-      env: { REALTIME_URL: `http://127.0.0.1:${(rt.address() as { port: number }).port}` },
+      env: {
+        REALTIME_URL: `http://127.0.0.1:${(rt.address() as { port: number }).port}`,
+        TRUSTED_PROXY_IPS: "127.0.0.1,::1,::ffff:127.0.0.1",
+      },
       verify,
       log: quiet,
       rateLimit: async (ip) => { seen.push(ip); return { allowed: false, retryAfterMs: 30_000 }; },
@@ -463,9 +485,9 @@ describe("upgrade rate limiting", () => {
     await new Promise<void>((r) => gw.close(() => r()));
   }, 20_000);
 
-  it("treats a rate limiter that throws as allow, so a Redis blip cannot deny all sockets", async () => {
-    // availability choice: a transient limiter failure must not take the whole
-    // realtime surface down, and auth is still enforced behind it
+  it("fails closed when the rate limiter throws, so a Redis blip cannot open an unthrottled socket path", async () => {
+    // A limiter outage refuses NEW upgrades; sockets already connected keep
+    // running. That is the safe side to fail on -- the REST path does the same.
     const rt = createServer();
     const srv = new IOServer(rt, { transports: ["websocket"] });
     await new Promise<void>((r) => rt.listen(0, r));
@@ -481,7 +503,6 @@ describe("upgrade rate limiting", () => {
     await new Promise<void>((r) => gw.listen(0, r));
     const p = (gw.address() as { port: number }).port;
 
-    // auth still applies even with the limiter broken
     const refused = await new Promise<{ status?: number }>((resolve) => {
       const c = new WebSocket(`ws://127.0.0.1:${p}/ws?EIO=4&transport=websocket`);
       c.once("unexpected-response", (_rq, res) => { c.terminate(); resolve({ status: res.statusCode }); });
@@ -489,7 +510,7 @@ describe("upgrade rate limiting", () => {
       c.once("error", () => resolve({}));
       setTimeout(() => { c.terminate(); resolve({}); }, 5000);
     });
-    expect(refused.status).toBe(401);
+    expect(refused.status).toBe(429);
 
     await new Promise<void>((r) => srv.close(() => r()));
     await new Promise<void>((r) => rt.close(() => r()));

@@ -146,6 +146,20 @@ describe("api-gateway", () => {
     await app.close();
   });
 
+  it("forwards the full query string to the upstream", async () => {
+    const proxy = fakeUpstream({});
+    const app = await buildGateway({ responsibleGaming: async () => ({ allowed: true }), env, redis: new Redis(), proxy });
+    const res = await app.inject({
+      method: "GET",
+      url: "/v1/history/bets?cursor=abc&limit=25&status=settled",
+      headers: { authorization: `Bearer ${playerToken}` },
+    });
+    expect(res.statusCode).toBe(200);
+    const calls = (proxy as ReturnType<typeof vi.fn>).mock.calls as [string, RequestInit][];
+    expect(calls[0]?.[0]).toContain("/v1/history/bets?cursor=abc&limit=25&status=settled");
+    await app.close();
+  });
+
   it("rejects a player access token on /v1/admin/*", async () => {
     const proxy = fakeUpstream({});
     const app = await buildGateway({ responsibleGaming: async () => ({ allowed: true }), env, redis: new Redis(), proxy });
