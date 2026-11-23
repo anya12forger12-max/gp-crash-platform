@@ -75,6 +75,32 @@ describe("api-gateway", () => {
     await app.close();
   });
 
+  it("rejects an access token once its session has been revoked", async () => {
+    const redis = new Redis();
+    await redis.set("session:sess-live", "user-123");
+    const token = jwt.sign(
+      { sub: "user-123", role: "player", deviceId: "dev-1", sid: "sess-live" },
+      env.JWT_ACCESS_SECRET,
+      { algorithm: "HS256" },
+    );
+    const app = await buildGateway({
+      responsibleGaming: async () => ({ allowed: true }),
+      env,
+      redis,
+      proxy: fakeUpstream({ body: JSON.stringify({ success: true, data: {} }) }),
+    });
+
+    const live = await app.inject({ method: "GET", url: "/v1/auth/me", headers: { authorization: `Bearer ${token}` } });
+    expect(live.statusCode).toBe(200);
+
+    // Auth deletes this key on logout, suspend and password reset.
+    await redis.del("session:sess-live");
+    const revoked = await app.inject({ method: "GET", url: "/v1/auth/me", headers: { authorization: `Bearer ${token}` } });
+    expect(revoked.statusCode).toBe(401);
+    expect(revoked.json().error.code).toBe("UNAUTHORIZED");
+    await app.close();
+  });
+
   it("returns 401 when the bearer token is missing", async () => {
     const app = await buildGateway({ responsibleGaming: async () => ({ allowed: true }), env, redis: new Redis() });
     const res = await app.inject({ method: "GET", url: "/v1/auth/me" });
@@ -555,12 +581,14 @@ describe("api-gateway", () => {
 
   it("forwards the access token's session id as x-session-id", async () => {
     const proxy = fakeUpstream({});
+    const redis = new Redis();
+    await redis.set("session:session-9", "user-123");
     const withSid = jwt.sign(
       { sub: "user-123", role: "player", deviceId: "dev-1", sid: "session-9" },
       env.JWT_ACCESS_SECRET,
       { algorithm: "HS256" },
     );
-    const app = await buildGateway({ responsibleGaming: async () => ({ allowed: true }), env, redis: new Redis(), proxy });
+    const app = await buildGateway({ responsibleGaming: async () => ({ allowed: true }), env, redis, proxy });
     const res = await app.inject({
       method: "POST",
       url: "/v1/auth/logout",

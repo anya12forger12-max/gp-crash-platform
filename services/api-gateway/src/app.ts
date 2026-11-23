@@ -402,6 +402,27 @@ export async function buildGateway(opts: GatewayBuildOptions): Promise<FastifyIn
     if (!verified.ok) return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "invalid or expired token");
 
     /**
+     * A signed token is not a live session. Auth deletes `session:{sid}` when a
+     * user logs out, is suspended or resets a password; without this check the
+     * token kept working until expiry, so revocation took no effect at all.
+     * Older hand-minted tokens have no sid; production tokens always do.
+     */
+    if (env.NODE_ENV === "production" && !verified.sessionId) {
+      return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "token has no session");
+    }
+    if (verified.sessionId) {
+      let sessionUser: string | null;
+      try {
+        sessionUser = await redis.get(`session:${verified.sessionId}`);
+      } catch {
+        return deny(reply, 503, ERROR_CODES.SERVICE_UNAVAILABLE, "session store unavailable");
+      }
+      if (sessionUser !== verified.userId) {
+        return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "session revoked");
+      }
+    }
+
+    /**
      * Money routes get their own, much smaller budget.
      *
      * The general budget is per user and sized for the highest-volume thing a player
