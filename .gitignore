@@ -45,3 +45,7 @@ apps/web/test/**/*.js
 apps/web/test/**/*.js.map
 apps/landing/.venv/
 .vercel
+
+# TLS material must be mounted at deploy time, never committed
+*.pem
+*.key
