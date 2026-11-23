@@ -5,7 +5,7 @@ import { randomUUID } from "node:crypto";
 import type { Redis } from "ioredis";
 import { EventBus } from "@gp/event-bus";
 import type { InternalEventType } from "@gp/shared-types";
-import { ERROR_CODES } from "@gp/shared-types";
+import { ERROR_CODES, serviceTokenOk } from "@gp/shared-types";
 import type { AdminRiskEnv } from "./env.js";
 import type { AdminRiskRepository, RiskFlagRow, RiskFlagStatus } from "./repo.js";
 import { verifyTotp } from "./totp.js";
@@ -490,7 +490,7 @@ export async function buildAdminService(opts: AdminAppBuildOptions): Promise<Fas
 
   // ---------- Threshold check (used by abnormal_win consumer thresholds) ----------
   app.get("/v1/admin/internal/config/:key", async (req, reply) => {
-    if (headerString(req.headers, "x-service-token") !== env.SERVICE_TOKEN) {
+    if (!serviceTokenOk(req.headers, env.SERVICE_TOKEN)) {
       return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "service token required");
     }
     const { key } = req.params as { key: string };
