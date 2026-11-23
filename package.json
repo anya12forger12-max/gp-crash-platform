@@ -30,5 +30,14 @@
     "vitest": "2.1.5",
     "@types/node": "22.9.0",
     "tsx": "4.19.2"
+  },
+  "pnpm": {
+    "overrides": {
+      "tar": ">=7.5.0",
+      "fast-jwt": ">=6.0.0",
+      "shell-quote": ">=1.12.0",
+      "fast-uri": ">=2.4.8",
+      "elliptic": "file:./apps/aviator-crash/security-patches/elliptic-6.6.2.tgz"
+    }
   }
 }
