@@ -584,6 +584,50 @@ describe("auth-service", () => {
     await app.close();
   });
 
+  it("does not reveal whether an account exists at password reset", async () => {
+    const app = await buildApp();
+    await app.inject({ method: "POST", url: "/v1/auth/register", payload: registerBody });
+    const unknown = await app.inject({
+      method: "POST", url: "/v1/auth/password/reset",
+      payload: { login: "nobody", otp: "123456", newPassword: "password123" },
+    });
+    const knownWithoutReset = await app.inject({
+      method: "POST", url: "/v1/auth/password/reset",
+      payload: { login: "alice", otp: "123456", newPassword: "password123" },
+    });
+    expect(unknown.statusCode).toBe(422);
+    expect(unknown.json().error).toEqual(knownWithoutReset.json().error);
+    expect(unknown.json().error.code).toBe("INVALID_OTP");
+    await app.close();
+  });
+
+  it("claims the forgot cooldown for unknown logins and hashes the key", async () => {
+    const app = await buildApp();
+    await app.inject({ method: "POST", url: "/v1/auth/register", payload: registerBody });
+    await app.inject({ method: "POST", url: "/v1/auth/password/forgot", payload: { login: "nobody" } });
+    const hashed = createHash("sha256").update("nobody").digest("hex");
+    expect(await redis.get(`otp:ratelimit:${hashed}`)).toBe("1");
+
+    await app.inject({ method: "POST", url: "/v1/auth/password/forgot", payload: { login: "alice" } });
+    await app.inject({ method: "POST", url: "/v1/auth/password/forgot", payload: { login: "alice" } });
+    expect(repo.resets).toHaveLength(1);
+    expect(otpCodes).toHaveLength(1);
+    await app.close();
+  });
+
+  it("echoes the request id in error envelopes", async () => {
+    const app = await buildApp();
+    const res = await app.inject({
+      method: "POST", url: "/v1/auth/login",
+      headers: { "x-request-id": "trace-me" },
+      payload: { ...loginBody, password: "wrong" },
+    });
+    expect(res.statusCode).toBe(401);
+    expect(res.json().request_id).toBe("trace-me");
+    expect(res.json().error.code).toBe("INVALID_CREDENTIALS");
+    await app.close();
+  });
+
   it("updates profile and settings for an authenticated user", async () => {
     const app = await buildApp();
     await app.inject({ method: "POST", url: "/v1/auth/register", payload: registerBody });

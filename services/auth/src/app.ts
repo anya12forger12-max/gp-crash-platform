@@ -1,6 +1,7 @@
 import { checkRateLimit, registerErrorHandler } from "@gp/config";
 import Fastify, { type FastifyInstance, type FastifyReply } from "fastify";
 import type { Redis } from "ioredis";
+import { createHash } from "node:crypto";
 import {
   changePasswordBodySchema,
   forgotPasswordBodySchema,
@@ -103,10 +104,23 @@ export async function buildAuthService(opts: AuthBuildOptions): Promise<FastifyI
     return reply.code(200).send({ status: "ok", service: "auth" });
   });
 
-  const deny = (reply: FastifyReply, status: number, code: string, message: string, details?: string): FastifyReply => {
-    const err: { code: string; message: string; details?: string } = { code, message };
-    if (details) err.details = details;
-    return reply.code(status).send({ request_id: "", error: err });
+  const deny = (
+    req: { headers: Record<string, unknown>; id?: string | number },
+    reply: FastifyReply,
+    status: number,
+    code: string,
+    message: string,
+    details?: string,
+  ): FastifyReply => {
+    // Match the shared error envelope: a correlation id the operator can find,
+    // and `details` as an array. An empty request id made every 4xx from this
+    // service untraceable, and a string `details` broke clients parsing the
+    // documented shape.
+    const err: { code: string; message: string; details?: string[] } = { code, message };
+    if (details) err.details = [details];
+    const headerId = req.headers["x-request-id"];
+    const requestId = typeof headerId === "string" && headerId ? headerId : String(req.id ?? "");
+    return reply.code(status).send({ request_id: requestId, error: err });
   };
 
   /**
@@ -124,7 +138,7 @@ export async function buildAuthService(opts: AuthBuildOptions): Promise<FastifyI
     );
     if (decision.allowed) return true;
     reply.header("retry-after", String(Math.ceil(decision.retryAfterMs / 1000)));
-    deny(reply, 429, ERROR_CODES.RATE_LIMITED, "too many MFA attempts");
+    deny(req, reply, 429, ERROR_CODES.RATE_LIMITED, "too many MFA attempts");
     return false;
   };
 
@@ -216,18 +230,18 @@ export async function buildAuthService(opts: AuthBuildOptions): Promise<FastifyI
   app.post("/v1/auth/register", async (req, reply) => {
     const parsed = registerBodySchema.safeParse(req.body);
     if (!parsed.success) {
-      return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "invalid register payload");
+      return deny(req, reply, 400, ERROR_CODES.VALIDATION_ERROR, "invalid register payload");
     }
     const body = parsed.data;
 
     if (await repo.usernameExists(body.username)) {
-      return deny(reply, 409, ERROR_CODES.DUPLICATE, "username already taken");
+      return deny(req, reply, 409, ERROR_CODES.DUPLICATE, "username already taken");
     }
     if (body.email && (await repo.emailExists(body.email))) {
-      return deny(reply, 409, ERROR_CODES.DUPLICATE, "email already in use");
+      return deny(req, reply, 409, ERROR_CODES.DUPLICATE, "email already in use");
     }
     if (body.phone && (await repo.phoneExists(body.phone))) {
-      return deny(reply, 409, ERROR_CODES.DUPLICATE, "phone already in use");
+      return deny(req, reply, 409, ERROR_CODES.DUPLICATE, "phone already in use");
     }
 
     const user = await repo.createUser({
@@ -258,15 +272,15 @@ export async function buildAuthService(opts: AuthBuildOptions): Promise<FastifyI
   app.post("/v1/auth/login", async (req, reply) => {
     const parsed = loginBodySchema.safeParse(req.body);
     if (!parsed.success) {
-      return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "invalid login payload");
+      return deny(req, reply, 400, ERROR_CODES.VALIDATION_ERROR, "invalid login payload");
     }
     const body = parsed.data;
     const user = await repo.findByLogin(body.login);
     if (!user || !(await verifyPassword(body.password, user.passwordHash))) {
-      return deny(reply, 401, ERROR_CODES.INVALID_CREDENTIALS, "wrong login or password");
+      return deny(req, reply, 401, ERROR_CODES.INVALID_CREDENTIALS, "wrong login or password");
     }
     if (user.status === "deleted") {
-      return deny(reply, 403, ERROR_CODES.ACCOUNT_SUSPENDED, "account is closed");
+      return deny(req, reply, 403, ERROR_CODES.ACCOUNT_SUSPENDED, "account is closed");
     }
     // dormant accounts are re-activated on a successful login
     if (user.status === "dormant") {
@@ -275,7 +289,7 @@ export async function buildAuthService(opts: AuthBuildOptions): Promise<FastifyI
       user.status = "active";
     }
     if (user.status !== "active") {
-      return deny(reply, 403, ERROR_CODES.ACCOUNT_SUSPENDED, "account is suspended");
+      return deny(req, reply, 403, ERROR_CODES.ACCOUNT_SUSPENDED, "account is suspended");
     }
 
     // MFA is enforced at login: a correct password alone must never issue tokens
@@ -284,7 +298,7 @@ export async function buildAuthService(opts: AuthBuildOptions): Promise<FastifyI
     if (await redis.get(`mfa:enabled:${user.id}`) === "1") {
       const secret = await redis.get(`mfa:secret:${user.id}`);
       if (!body.code || !secret || !verifyTOTP(secret, body.code)) {
-        return deny(reply, 403, ERROR_CODES.MFA_REQUIRED, "valid MFA code required");
+        return deny(req, reply, 403, ERROR_CODES.MFA_REQUIRED, "valid MFA code required");
       }
     }
 
@@ -303,11 +317,11 @@ export async function buildAuthService(opts: AuthBuildOptions): Promise<FastifyI
   app.post("/v1/auth/refresh", async (req, reply) => {
     const parsed = refreshBodySchema.safeParse(req.body);
     if (!parsed.success) {
-      return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "invalid refresh payload");
+      return deny(req, reply, 400, ERROR_CODES.VALIDATION_ERROR, "invalid refresh payload");
     }
     const result = verifyRefreshToken(env.JWT_REFRESH_SECRET, parsed.data.refreshToken);
     if (!result.ok) {
-      return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "invalid refresh token");
+      return deny(req, reply, 401, ERROR_CODES.UNAUTHORIZED, "invalid refresh token");
     }
     const presentedHash = hashRefreshToken(parsed.data.refreshToken);
     const session = await repo.findSessionByRefreshHash(presentedHash);
@@ -328,14 +342,14 @@ export async function buildAuthService(opts: AuthBuildOptions): Promise<FastifyI
           await repo.revokeSession(result.familyId);
           await redis.del(sessionKey(result.familyId));
           await redis.del(`family:${result.familyId}:previous`);
-          return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "refresh token reuse detected; session family revoked");
+          return deny(req, reply, 401, ERROR_CODES.UNAUTHORIZED, "refresh token reuse detected; session family revoked");
         }
       }
-      return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "refresh token revoked or expired");
+      return deny(req, reply, 401, ERROR_CODES.UNAUTHORIZED, "refresh token revoked or expired");
     }
     const user = await repo.findById(session.userId);
     if (!user || user.status !== "active") {
-      return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "session user unavailable");
+      return deny(req, reply, 401, ERROR_CODES.UNAUTHORIZED, "session user unavailable");
     }
 
     const nowMs = Date.now();
@@ -361,7 +375,7 @@ export async function buildAuthService(opts: AuthBuildOptions): Promise<FastifyI
     if (!rotated) {
       // A suspension or logout committed while this request was in flight.
       // No token pair leaves the service and no liveness key is restored.
-      return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "session no longer active");
+      return deny(req, reply, 401, ERROR_CODES.UNAUTHORIZED, "session no longer active");
     }
     // Remember the hash just rotated away so a replay of that exact token is
     // recognised as reuse instead of an ordinary "unknown token" 401.
@@ -372,7 +386,7 @@ export async function buildAuthService(opts: AuthBuildOptions): Promise<FastifyI
     // deleted the key we just wrote. The tombstone it set first is the tiebreak.
     if (await redis.get(revokedKey(session.id))) {
       await redis.del(sessionKey(session.id));
-      return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "session revoked");
+      return deny(req, reply, 401, ERROR_CODES.UNAUTHORIZED, "session revoked");
     }
 
     return reply.code(200).send(
@@ -383,7 +397,7 @@ export async function buildAuthService(opts: AuthBuildOptions): Promise<FastifyI
   // ---------- Authenticated: logout / logout-all / me / sessions ----------
   app.post("/v1/auth/logout", async (req, reply) => {
     const auth = await authedUser(req);
-    if (!auth) return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "missing or invalid x-user-id");
+    if (!auth) return deny(req, reply, 401, ERROR_CODES.UNAUTHORIZED, "missing or invalid x-user-id");
     const sid = headerString(req.headers, "x-session-id");
     if (sid) {
       const session = await repo.findSessionById(sid);
@@ -400,7 +414,7 @@ export async function buildAuthService(opts: AuthBuildOptions): Promise<FastifyI
 
   app.post("/v1/auth/logout-all", async (req, reply) => {
     const auth = await authedUser(req);
-    if (!auth) return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "missing or invalid x-user-id");
+    if (!auth) return deny(req, reply, 401, ERROR_CODES.UNAUTHORIZED, "missing or invalid x-user-id");
     await revokeAllUserSessions(auth.user.id);
     await publish("session.revoked", { userId: auth.user.id });
     return reply.code(200).send(publicSend(req, { ok: true }));
@@ -408,13 +422,13 @@ export async function buildAuthService(opts: AuthBuildOptions): Promise<FastifyI
 
   app.get("/v1/auth/me", async (req, reply) => {
     const auth = await authedUser(req);
-    if (!auth) return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "missing or invalid x-user-id");
+    if (!auth) return deny(req, reply, 401, ERROR_CODES.UNAUTHORIZED, "missing or invalid x-user-id");
     return reply.code(200).send(publicSend(req, { user: toUserPublic(auth.user) }));
   });
 
   app.get("/v1/auth/sessions", async (req, reply) => {
     const auth = await authedUser(req);
-    if (!auth) return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "missing or invalid x-user-id");
+    if (!auth) return deny(req, reply, 401, ERROR_CODES.UNAUTHORIZED, "missing or invalid x-user-id");
     const sessions = await repo.listSessionsByUser(auth.user.id);
     let currentDeviceRowId: string | null = null;
     if (auth.deviceId) {
@@ -436,12 +450,12 @@ export async function buildAuthService(opts: AuthBuildOptions): Promise<FastifyI
   app.post("/v1/auth/password/change", async (req, reply) => {
     const parsed = changePasswordBodySchema.safeParse(req.body);
     if (!parsed.success) {
-      return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "invalid payload");
+      return deny(req, reply, 400, ERROR_CODES.VALIDATION_ERROR, "invalid payload");
     }
     const auth = await authedUser(req);
-    if (!auth) return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "missing or invalid x-user-id");
+    if (!auth) return deny(req, reply, 401, ERROR_CODES.UNAUTHORIZED, "missing or invalid x-user-id");
     if (!(await verifyPassword(parsed.data.currentPassword, auth.user.passwordHash))) {
-      return deny(reply, 401, ERROR_CODES.INVALID_CREDENTIALS, "current password is wrong");
+      return deny(req, reply, 401, ERROR_CODES.INVALID_CREDENTIALS, "current password is wrong");
     }
     await repo.updatePassword(auth.user.id, await hashPassword(parsed.data.newPassword));
     return reply.code(200).send(publicSend(req, { ok: true }));
@@ -451,13 +465,18 @@ export async function buildAuthService(opts: AuthBuildOptions): Promise<FastifyI
   app.post("/v1/auth/password/forgot", async (req, reply) => {
     const parsed = forgotPasswordBodySchema.safeParse(req.body);
     if (!parsed.success) {
-      return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "invalid payload");
+      return deny(req, reply, 400, ERROR_CODES.VALIDATION_ERROR, "invalid payload");
     }
-    const user = await repo.findByLogin(parsed.data.login);
-    const already = await redis.get(`otp:ratelimit:${parsed.data.login}`);
-    if (already) {
+    // Hash the login in the cooldown key: it is an email/phone number and does
+    // not belong in plaintext in Redis. Claim the cooldown for *every* login,
+    // including unknown ones, so probing accounts cannot skip the limit.
+    const loginKey = createHash("sha256").update(parsed.data.login.toLowerCase()).digest("hex");
+    const cooldownKey = `otp:ratelimit:${loginKey}`;
+    if (await redis.get(cooldownKey)) {
       return reply.code(200).send(publicSend(req, { ok: true }));
     }
+    await redis.set(cooldownKey, "1", "PX", 60_000);
+    const user = await repo.findByLogin(parsed.data.login);
     if (user) {
       const otp = generateOtp();
       await repo.createPasswordReset({
@@ -467,7 +486,6 @@ export async function buildAuthService(opts: AuthBuildOptions): Promise<FastifyI
         expiresAt: new Date(Date.now() + RESET_OTP_TTL_MS).toISOString(),
       });
       await otpSend(user.id, otp);
-      await redis.set(`otp:ratelimit:${parsed.data.login}`, "1", "PX", 60_000);
     }
     return reply.code(200).send(publicSend(req, { ok: true }));
   });
@@ -475,16 +493,18 @@ export async function buildAuthService(opts: AuthBuildOptions): Promise<FastifyI
   app.post("/v1/auth/password/reset", async (req, reply) => {
     const parsed = resetPasswordBodySchema.safeParse(req.body);
     if (!parsed.success) {
-      return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "invalid payload");
+      return deny(req, reply, 400, ERROR_CODES.VALIDATION_ERROR, "invalid payload");
     }
     const user = await repo.findByLogin(parsed.data.login);
     if (!user) {
-      return deny(reply, 401, ERROR_CODES.INVALID_CREDENTIALS, "unknown account");
+      // Same status, code and message as "no pending reset": telling the caller
+      // that the account does not exist turns this route into a user enumerator.
+      return deny(req, reply, 422, ERROR_CODES.INVALID_OTP, "OTP expired or not requested");
     }
     const resets = await repo.listOpenResetsByUser(user.id);
     const reset = resets[0];
     if (!reset || reset.used || new Date(reset.expiresAt).getTime() < Date.now()) {
-      return deny(reply, 422, ERROR_CODES.INVALID_OTP, "OTP expired or not requested");
+      return deny(req, reply, 422, ERROR_CODES.INVALID_OTP, "OTP expired or not requested");
     }
     /**
      * Claim an attempt against the budget *before* evaluating the code, atomically.
@@ -501,10 +521,10 @@ export async function buildAuthService(opts: AuthBuildOptions): Promise<FastifyI
      */
     const attempt = await repo.claimResetAttempt(reset.id, RESET_OTP_MAX_ATTEMPTS);
     if (attempt === null) {
-      return deny(reply, 422, ERROR_CODES.INVALID_OTP, "too many attempts");
+      return deny(req, reply, 422, ERROR_CODES.INVALID_OTP, "too many attempts");
     }
     if (!safeEqual(reset.otpHash, hashOtp(parsed.data.otp, env.OTP_HASH_KEY))) {
-      return deny(reply, 422, ERROR_CODES.INVALID_OTP, "wrong OTP");
+      return deny(req, reply, 422, ERROR_CODES.INVALID_OTP, "wrong OTP");
     }
     await repo.markResetUsed(reset.id);
     await repo.updatePassword(user.id, await hashPassword(parsed.data.newPassword));
@@ -521,20 +541,20 @@ export async function buildAuthService(opts: AuthBuildOptions): Promise<FastifyI
   // ---------- User profile ----------
   app.get("/v1/user/profile", async (req, reply) => {
     const auth = await authedUser(req);
-    if (!auth) return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "missing or invalid x-user-id");
+    if (!auth) return deny(req, reply, 401, ERROR_CODES.UNAUTHORIZED, "missing or invalid x-user-id");
     return reply.code(200).send(publicSend(req, { profile: toUserPublic(auth.user) }));
   });
 
   app.patch("/v1/user/profile", async (req, reply) => {
     const auth = await authedUser(req);
-    if (!auth) return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "missing or invalid x-user-id");
+    if (!auth) return deny(req, reply, 401, ERROR_CODES.UNAUTHORIZED, "missing or invalid x-user-id");
     const body = (req.body ?? {}) as { username?: string; avatarUrl?: string | null };
     if (body.username !== undefined) {
       if (typeof body.username !== "string" || !/^[a-zA-Z0-9_]{3,20}$/.test(body.username)) {
-        return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "invalid username");
+        return deny(req, reply, 400, ERROR_CODES.VALIDATION_ERROR, "invalid username");
       }
       if (body.username !== auth.user.username && (await repo.usernameExists(body.username))) {
-        return deny(reply, 409, ERROR_CODES.DUPLICATE, "username already taken");
+        return deny(req, reply, 409, ERROR_CODES.DUPLICATE, "username already taken");
       }
     }
     const updated = await repo.updateProfile(auth.user.id, body);
@@ -543,7 +563,7 @@ export async function buildAuthService(opts: AuthBuildOptions): Promise<FastifyI
 
   app.patch("/v1/user/settings", async (req, reply) => {
     const auth = await authedUser(req);
-    if (!auth) return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "missing or invalid x-user-id");
+    if (!auth) return deny(req, reply, 401, ERROR_CODES.UNAUTHORIZED, "missing or invalid x-user-id");
     const body = (req.body ?? {}) as { language?: string; theme?: string };
     const updated = await repo.updateSettings(auth.user.id, body);
     return reply.code(200).send(publicSend(req, { user: updated ? toUserPublic(updated) : null }));
@@ -555,28 +575,28 @@ export async function buildAuthService(opts: AuthBuildOptions): Promise<FastifyI
   };
 
   app.get("/internal/users/:id", async (req, reply) => {
-    if (!internalAuth(req)) return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "service token required");
+    if (!internalAuth(req)) return deny(req, reply, 401, ERROR_CODES.UNAUTHORIZED, "service token required");
     const { id } = req.params as { id: string };
     const user = await repo.findById(id);
-    if (!user) return deny(reply, 404, ERROR_CODES.NOT_FOUND, "user not found");
+    if (!user) return deny(req, reply, 404, ERROR_CODES.NOT_FOUND, "user not found");
     return reply.code(200).send(publicSend(req, { user: toUserPublic(user) }));
   });
 
   app.get("/internal/users/:id/devices", async (req, reply) => {
-    if (!internalAuth(req)) return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "service token required");
+    if (!internalAuth(req)) return deny(req, reply, 401, ERROR_CODES.UNAUTHORIZED, "service token required");
     const { id } = req.params as { id: string };
     const user = await repo.findById(id);
-    if (!user) return deny(reply, 404, ERROR_CODES.NOT_FOUND, "user not found");
+    if (!user) return deny(req, reply, 404, ERROR_CODES.NOT_FOUND, "user not found");
     const devices = await repo.listDevicesForUser(id);
     return reply.code(200).send(publicSend(req, { devices }));
   });
 
   app.patch("/internal/users/:id/status", async (req, reply) => {
-    if (!internalAuth(req)) return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "service token required");
+    if (!internalAuth(req)) return deny(req, reply, 401, ERROR_CODES.UNAUTHORIZED, "service token required");
     const { id } = req.params as { id: string };
     const body = (req.body ?? {}) as { status?: string };
     if (body.status !== "active" && body.status !== "suspended") {
-      return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "status must be active or suspended");
+      return deny(req, reply, 400, ERROR_CODES.VALIDATION_ERROR, "status must be active or suspended");
     }
     await repo.updateStatus(id, body.status);
     if (body.status === "suspended") {
@@ -587,7 +607,7 @@ export async function buildAuthService(opts: AuthBuildOptions): Promise<FastifyI
   });
 
   app.get("/internal/devices/:deviceId/users", async (req, reply) => {
-    if (!internalAuth(req)) return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "service token required");
+    if (!internalAuth(req)) return deny(req, reply, 401, ERROR_CODES.UNAUTHORIZED, "service token required");
     const { deviceId } = req.params as { deviceId: string };
     const userIds = await repo.findUsersForDevice(deviceId);
     return reply.code(200).send(publicSend(req, { userIds }));
@@ -597,10 +617,10 @@ export async function buildAuthService(opts: AuthBuildOptions): Promise<FastifyI
   // Auth internal): revoke every active session of a user, publish
   // session.revoked, and drop the Redis liveness keys.
   app.post("/internal/users/:id/logout-all", async (req, reply) => {
-    if (!internalAuth(req)) return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "service token required");
+    if (!internalAuth(req)) return deny(req, reply, 401, ERROR_CODES.UNAUTHORIZED, "service token required");
     const { id } = req.params as { id: string };
     const user = await repo.findById(id);
-    if (!user) return deny(reply, 404, ERROR_CODES.NOT_FOUND, "user not found");
+    if (!user) return deny(req, reply, 404, ERROR_CODES.NOT_FOUND, "user not found");
     await revokeAllUserSessions(id);
     await publish("session.revoked", { userId: id });
     return reply.code(200).send(publicSend(req, { ok: true }));
@@ -608,7 +628,7 @@ export async function buildAuthService(opts: AuthBuildOptions): Promise<FastifyI
 
   // Dormancy: mark inactive accounts as dormant. Threshold in days.
   app.post("/internal/dormancy/run", async (req, reply) => {
-    if (!internalAuth(req)) return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "service token required");
+    if (!internalAuth(req)) return deny(req, reply, 401, ERROR_CODES.UNAUTHORIZED, "service token required");
     const body = (req.body ?? {}) as { thresholdDays?: number };
     const days = typeof body.thresholdDays === "number" && body.thresholdDays > 0 ? body.thresholdDays : 90;
     const cutoff = new Date(Date.now() - days * 86400000).toISOString();
@@ -624,10 +644,10 @@ export async function buildAuthService(opts: AuthBuildOptions): Promise<FastifyI
   // GDPR right-to-erasure: internal cascade endpoint. Other services call this
   // to remove a user's identity data; auth owns the canonical user record.
   app.delete("/internal/users/:id", async (req, reply) => {
-    if (!internalAuth(req)) return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "service token required");
+    if (!internalAuth(req)) return deny(req, reply, 401, ERROR_CODES.UNAUTHORIZED, "service token required");
     const { id } = req.params as { id: string };
     const user = await repo.findById(id);
-    if (!user) return deny(reply, 404, ERROR_CODES.NOT_FOUND, "user not found");
+    if (!user) return deny(req, reply, 404, ERROR_CODES.NOT_FOUND, "user not found");
     await revokeAllUserSessions(id);
     await clearMfa(id);
     await repo.deleteUser(id);
@@ -640,7 +660,7 @@ export async function buildAuthService(opts: AuthBuildOptions): Promise<FastifyI
   // (anonymised user_id) for audit/compliance.
   app.delete("/v1/auth/account", async (req, reply) => {
     const authed = await authedUser(req);
-    if (!authed) return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "not authenticated");
+    if (!authed) return deny(req, reply, 401, ERROR_CODES.UNAUTHORIZED, "not authenticated");
     const userId = authed.user.id;
     await revokeAllUserSessions(userId);
     await clearMfa(userId);
@@ -654,18 +674,18 @@ export async function buildAuthService(opts: AuthBuildOptions): Promise<FastifyI
 
   app.get("/v1/auth/mfa/status", async (req, reply) => {
     const auth = await authedUser(req);
-    if (!auth) return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "missing or invalid x-user-id");
+    if (!auth) return deny(req, reply, 401, ERROR_CODES.UNAUTHORIZED, "missing or invalid x-user-id");
     const enabled = await redis.get(`mfa:enabled:${auth.user.id}`);
     return reply.code(200).send(publicSend(req, { mfaEnabled: enabled === "1" }));
   });
 
   app.post("/v1/auth/mfa/enroll", async (req, reply) => {
     const auth = await authedUser(req);
-    if (!auth) return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "missing or invalid x-user-id");
+    if (!auth) return deny(req, reply, 401, ERROR_CODES.UNAUTHORIZED, "missing or invalid x-user-id");
     if (!(await mfaRateLimitOk(req, reply, auth.user.id, "mfa-stepup"))) return reply;
     const existing = await redis.get(`mfa:enabled:${auth.user.id}`);
     if (existing === "1") {
-      return deny(reply, 409, ERROR_CODES.DUPLICATE, "MFA already enabled");
+      return deny(req, reply, 409, ERROR_CODES.DUPLICATE, "MFA already enabled");
     }
     /**
      * Step-up: a stolen session alone must not be able to attach a new TOTP
@@ -675,7 +695,7 @@ export async function buildAuthService(opts: AuthBuildOptions): Promise<FastifyI
      */
     const body = (req.body ?? {}) as { password?: string };
     if (!body.password || !(await verifyPassword(body.password, auth.user.passwordHash))) {
-      return deny(reply, 401, ERROR_CODES.INVALID_CREDENTIALS, "password confirmation required");
+      return deny(req, reply, 401, ERROR_CODES.INVALID_CREDENTIALS, "password confirmation required");
     }
     const secret = generateTOTPSecret();
     await redis.set(`mfa:pending:${auth.user.id}`, secret, "PX", MFA_TTL_MS);
@@ -687,18 +707,18 @@ export async function buildAuthService(opts: AuthBuildOptions): Promise<FastifyI
 
   app.post("/v1/auth/mfa/verify", async (req, reply) => {
     const auth = await authedUser(req);
-    if (!auth) return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "missing or invalid x-user-id");
+    if (!auth) return deny(req, reply, 401, ERROR_CODES.UNAUTHORIZED, "missing or invalid x-user-id");
     if (!(await mfaRateLimitOk(req, reply, auth.user.id, "mfa-verify"))) return reply;
     const body = (req.body ?? {}) as { code?: string };
     if (!body.code || !/^\d{6}$/.test(body.code)) {
-      return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "6-digit code required");
+      return deny(req, reply, 400, ERROR_CODES.VALIDATION_ERROR, "6-digit code required");
     }
     const secret = await redis.get(`mfa:pending:${auth.user.id}`);
     if (!secret) {
-      return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "no pending enrollment; call /v1/auth/mfa/enroll first");
+      return deny(req, reply, 400, ERROR_CODES.VALIDATION_ERROR, "no pending enrollment; call /v1/auth/mfa/enroll first");
     }
     if (!verifyTOTP(secret, body.code)) {
-      return deny(reply, 422, ERROR_CODES.INVALID_OTP, "invalid verification code");
+      return deny(req, reply, 422, ERROR_CODES.INVALID_OTP, "invalid verification code");
     }
     await redis.set(`mfa:enabled:${auth.user.id}`, "1");
     await redis.set(`mfa:secret:${auth.user.id}`, secret);
@@ -708,22 +728,22 @@ export async function buildAuthService(opts: AuthBuildOptions): Promise<FastifyI
 
   app.post("/v1/auth/mfa/disable", async (req, reply) => {
     const auth = await authedUser(req);
-    if (!auth) return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "missing or invalid x-user-id");
+    if (!auth) return deny(req, reply, 401, ERROR_CODES.UNAUTHORIZED, "missing or invalid x-user-id");
     if (!(await mfaRateLimitOk(req, reply, auth.user.id, "mfa-disable"))) return reply;
     const body = (req.body ?? {}) as { code?: string };
     const enabled = await redis.get(`mfa:enabled:${auth.user.id}`);
     if (enabled !== "1") {
-      return deny(reply, 409, ERROR_CODES.DUPLICATE, "MFA not enabled");
+      return deny(req, reply, 409, ERROR_CODES.DUPLICATE, "MFA not enabled");
     }
     // A session that can disable MFA without proving possession of the current
     // TOTP secret (e.g. a hijacked session) would silently remove the second
     // factor, so the code is mandatory here exactly as it is on enrollment.
     if (!body.code || !/^\d{6}$/.test(body.code)) {
-      return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "6-digit code required");
+      return deny(req, reply, 400, ERROR_CODES.VALIDATION_ERROR, "6-digit code required");
     }
     const secret = await redis.get(`mfa:secret:${auth.user.id}`);
     if (!secret || !verifyTOTP(secret, body.code)) {
-      return deny(reply, 403, ERROR_CODES.INVALID_OTP, "invalid verification code");
+      return deny(req, reply, 403, ERROR_CODES.INVALID_OTP, "invalid verification code");
     }
     await redis.del(`mfa:enabled:${auth.user.id}`);
     await redis.del(`mfa:secret:${auth.user.id}`);
