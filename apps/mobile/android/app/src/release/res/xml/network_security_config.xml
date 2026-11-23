@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <!-- Public certificates still work for any external HTTPS host. -->
+            <certificates src="system" />
+            <!-- Private CA that signs the local gateway certificate. -->
+            <!-- Public gateway CA certificate (not a private key); .crt keeps
+                 the repository's secret gate unambiguous. -->
+            <certificates src="@raw/gateway_ca" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

@@ -1,0 +1,78 @@
+name: APK release
+
+# A release tag must produce a signed, reproducible APK. The native project is
+# tracked, the keystore is not: signing material is injected here from secrets
+# and consumed only through the GP_RELEASE_* variables the Gradle build reads.
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: apk-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  apk:
+    name: signed APK
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 20
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+
+      - name: Verify the native project is in the checkout
+        run: |
+          set -euo pipefail
+          for f in gradlew app/build.gradle settings.gradle \
+            app/src/main/AndroidManifest.xml \
+            app/src/main/java/com/gp/crash/MainActivity.java; do
+            test -f "apps/mobile/android/$f"
+          done
+
+      - name: Materialise release keystore
+        env:
+          RELEASE_KEYSTORE_B64: ${{ secrets.RELEASE_KEYSTORE_B64 }}
+        run: |
+          set -euo pipefail
+          test -n "$RELEASE_KEYSTORE_B64" || { echo "::error::RELEASE_KEYSTORE_B64 is not set"; exit 1; }
+          printf '%s' "$RELEASE_KEYSTORE_B64" | base64 --decode > "$RUNNER_TEMP/gp-release.jks"
+          chmod 600 "$RUNNER_TEMP/gp-release.jks"
+
+      - name: Build signed APK
+        env:
+          VITE_API_URL: ${{ secrets.RELEASE_API_URL }}
+          GP_RELEASE_KEYSTORE: ${{ runner.temp }}/gp-release.jks
+          GP_RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          GP_RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          GP_RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+          JAVA_HOME: /usr/lib/jvm/java-17-openjdk-amd64
+        run: pnpm --filter @gp/mobile apk:release
+
+      - name: Verify APK signature
+        env:
+          ANDROID_HOME: ${{ env.ANDROID_HOME }}
+        run: |
+          set -euo pipefail
+          APK=apps/mobile/android/app/build/outputs/apk/release/app-release.apk
+          "$ANDROID_HOME/build-tools/"*/apksigner verify --verbose "$APK"
+          sha256sum "$APK" | tee "$APK.sha256"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: gp-aviator-release
+          path: |
+            apps/mobile/android/app/build/outputs/apk/release/app-release.apk
+            apps/mobile/android/app/build/outputs/apk/release/app-release.apk.sha256
+          if-no-files-found: error
+          retention-days: 90

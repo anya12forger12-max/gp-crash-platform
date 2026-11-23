@@ -8,7 +8,10 @@ coverage/
 !.env.example
 *.tsbuildinfo
 .DS_Store
-apps/mobile/android/
+# The native Android project is part of the release source: an APK that cannot
+# be rebuilt from the repository is not a release artifact, it is a local
+# accident. Build outputs, the Gradle cache, local SDK paths and signing material
+# stay ignored via apps/mobile/android/.gitignore and the rules below.
 apps/mobile/ios/
 *.jks
 *.keystore

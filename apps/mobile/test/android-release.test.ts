@@ -1,0 +1,72 @@
+import { describe, it, expect } from "vitest";
+import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const MOBILE = join(dirname(fileURLToPath(import.meta.url)), "..");
+const ROOT = join(MOBILE, "..", "..");
+const read = (...parts: string[]) => readFileSync(join(ROOT, ...parts), "utf8");
+
+/**
+ * The signed APK is a release artifact. If the native project or its signing
+ * inputs only exist on one developer's disk, the repository cannot reproduce
+ * the artifact and CI cannot own the release. These assertions pin the boundary:
+ * sources are tracked, signing material is not, and release defaults are safe.
+ */
+describe("Android release architecture", () => {
+  it("tracks the native project needed to rebuild the APK", () => {
+    const tracked = execFileSync("git", ["ls-files", "apps/mobile/android"], {
+      cwd: ROOT,
+      encoding: "utf8",
+    });
+    for (const required of [
+      "apps/mobile/android/gradlew",
+      "apps/mobile/android/app/build.gradle",
+      "apps/mobile/android/app/src/main/AndroidManifest.xml",
+      "apps/mobile/android/app/src/main/java/com/gp/crash/MainActivity.java",
+    ]) {
+      expect(tracked).toContain(required);
+    }
+  });
+
+  it("does not ignore the whole native project", () => {
+    const rootIgnore = read(".gitignore").split("\n").filter((line) => line.trim().startsWith("apps/mobile/"));
+    expect(rootIgnore).not.toContain("apps/mobile/android/");
+  });
+
+  it("signs releases from environment variables, never a properties file", () => {
+    const gradle = read("apps/mobile/android/app/build.gradle");
+    expect(gradle).not.toMatch(/keystore\.properties/i);
+    for (const key of [
+      "GP_RELEASE_KEYSTORE",
+      "GP_RELEASE_STORE_PASSWORD",
+      "GP_RELEASE_KEY_ALIAS",
+      "GP_RELEASE_KEY_PASSWORD",
+    ]) {
+      expect(gradle).toContain(key);
+    }
+    expect(gradle).toMatch(/Release builds require/);
+  });
+
+  it("ignores signing material and ships no private key in tracked files", () => {
+    const androidIgnore = read("apps/mobile/android/.gitignore");
+    expect(androidIgnore).toMatch(/^keystore\.properties$/m);
+    expect(androidIgnore).toMatch(/^\*\.jks$/m);
+    expect(androidIgnore).toMatch(/^\*\.keystore$/m);
+    const tracked = execFileSync("git", ["ls-files", "apps/mobile/android"], { cwd: ROOT, encoding: "utf8" });
+    for (const line of tracked.split("\n")) {
+      expect(line).not.toMatch(/\.(jks|keystore|p12|pem|key)$/);
+      expect(line).not.toMatch(/(^|\/)(keystore\.properties|local\.properties)$/);
+    }
+  });
+
+  it("disables backup and cleartext for the release build", () => {
+    const releaseManifest = read("apps/mobile/android/app/src/release/AndroidManifest.xml");
+    expect(releaseManifest).toContain('android:allowBackup="false"');
+    expect(releaseManifest).toContain('android:usesCleartextTraffic="false"');
+    const networkConfig = read("apps/mobile/android/app/src/release/res/xml/network_security_config.xml");
+    expect(networkConfig).toContain("cleartextTrafficPermitted=\"false\"");
+    expect(networkConfig).toContain("@raw/gateway_ca");
+  });
+});

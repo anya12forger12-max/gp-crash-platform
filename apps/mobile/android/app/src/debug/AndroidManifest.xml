@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Debug builds only: allow the local emulator to talk to the http backend.
+         Never present in release builds (they keep HTTPS-only cleartext policy). -->
+    <application android:usesCleartextTraffic="true" />
+</manifest>
