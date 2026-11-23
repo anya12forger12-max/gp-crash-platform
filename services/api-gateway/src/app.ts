@@ -678,6 +678,18 @@ export async function buildGateway(opts: GatewayBuildOptions): Promise<FastifyIn
         "x-request-id": String(req.headers["x-request-id"] ?? ""),
         "authorization": req.headers.authorization ?? "",
       };
+      /**
+       * REST prompt §1 / 02_API.md: balance-changing requests carry the
+       * standard `Idempotency-Key` header. The gateway proxies a strict header
+       * whitelist, so without this line the key never reached a service even
+       * when the client sent it; the service fell back to a body field, which
+       * is not the contract. Each service validates the value (UUIDv4) and
+       * uses it for replay protection.
+       */
+      const idempotencyKey = req.headers["idempotency-key"];
+      if (typeof idempotencyKey === "string" && idempotencyKey.length > 0) {
+        headers["idempotency-key"] = idempotencyKey;
+      }
       // Player identity headers are only meaningful for player-scoped upstreams;
       // admin-risk derives its own identity from the admin JWT and must receive
       // the bearer token untouched so its ip/user-agent binding check still holds.

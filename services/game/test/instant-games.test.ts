@@ -258,6 +258,33 @@ describe("instant games through the service", () => {
     expect(second.json().data.bet.id).toBe(first.json().data.bet.id);
   });
 
+  it("uses the Idempotency-Key header for replay protection", async () => {
+    const { app, wallet } = await build();
+    const key = randomUUID();
+    const headers = { ...asUser(), "idempotency-key": key };
+    // Header only: the body field is legacy and is deliberately absent here.
+    const payload = { userId: USER, amount: "10.00000000" };
+    const first = await app.inject({ method: "POST", url: "/v1/games/instant/slot/bets", headers, payload });
+    const second = await app.inject({ method: "POST", url: "/v1/games/instant/slot/bets", headers, payload });
+    expect(first.statusCode).toBe(200);
+    expect(second.statusCode).toBe(200);
+    expect(second.json().data.replay).toBe(true);
+    expect(second.json().data.bet.id).toBe(first.json().data.bet.id);
+    expect(wallet.ledger.filter((e) => e.type === "bet")).toHaveLength(1);
+
+    // A malformed header is refused before any wallet movement, rather than
+    // silently falling back to the legacy body field.
+    const bad = await app.inject({
+      method: "POST",
+      url: "/v1/games/instant/slot/bets",
+      headers: { ...asUser(), "idempotency-key": "not-a-uuid" },
+      payload,
+    });
+    expect(bad.statusCode).toBe(400);
+    expect(bad.json().error.code).toBe("VALIDATION_ERROR");
+    expect(wallet.ledger.filter((e) => e.type === "bet")).toHaveLength(1);
+  });
+
   it("refuses a timed game on the instant route", async () => {
     const { app } = await build();
     const res = await app.inject({

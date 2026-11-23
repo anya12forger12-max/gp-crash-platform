@@ -195,6 +195,23 @@ describe("api-gateway", () => {
     await app.close();
   });
 
+  it("forwards the Idempotency-Key header to balance-changing upstreams", async () => {
+    const proxy = fakeUpstream({});
+    const app = await buildGateway({ responsibleGaming: async () => ({ allowed: true }), env, redis: new Redis(), proxy });
+    const key = "9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d";
+    const res = await app.inject({
+      method: "POST",
+      url: "/v1/payments/withdraw",
+      headers: { authorization: `Bearer ${playerToken}`, "idempotency-key": key },
+      payload: { amount: "10", destination: {} },
+    });
+    expect(res.statusCode).toBe(200);
+    const calls = (proxy as ReturnType<typeof vi.fn>).mock.calls as [string, RequestInit][];
+    const headers = calls[0]?.[1].headers as Record<string, string>;
+    expect(headers["idempotency-key"]).toBe(key);
+    await app.close();
+  });
+
   it("rejects a player access token on /v1/admin/*", async () => {
     const proxy = fakeUpstream({});
     const app = await buildGateway({ responsibleGaming: async () => ({ allowed: true }), env, redis: new Redis(), proxy });
