@@ -1,10 +1,11 @@
 import { useDispatch, useSelector } from "react-redux";
-import { Button, Card, SectionTitle, Badge } from "@gp/ui";
+import { Button, Card, Input, SectionTitle, Badge } from "@gp/ui";
 import { LogOut, Copy, Check } from "lucide-react";
 import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import type { AppDispatch, RootState } from "../../app/store.js";
 import { sessionCleared } from "../../app/store.js";
+import { getApiBase, saveApiBase } from "../../api/config.js";
 import { ThemeSettings, MultiplierLegend } from "./theme-settings.js";
 
 export function SettingsScreen() {
@@ -13,6 +14,17 @@ export function SettingsScreen() {
   const navigate = useNavigate();
   const [confirmLogout, setConfirmLogout] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [gatewayUrl, setGatewayUrl] = useState(getApiBase());
+  const [gatewayError, setGatewayError] = useState(false);
+
+  const saveGateway = async () => {
+    if (!(await saveApiBase(gatewayUrl))) {
+      setGatewayError(true);
+      return;
+    }
+    // A reload re-runs boot, which applies the saved URL to REST and realtime.
+    window.location.reload();
+  };
 
   return (
     <div className="flex flex-col gap-4 p-3">
@@ -68,6 +80,34 @@ export function SettingsScreen() {
         <SectionTitle>App</SectionTitle>
         <Row label="Version" value={import.meta.env.VITE_APP_VERSION ?? "1.0.0"} />
         <Row label="Theme" value={theme} />
+      </Card>
+
+      <Card className="flex flex-col gap-3 p-3">
+        <SectionTitle>Connection</SectionTitle>
+        <p className="text-[var(--text-sm)] leading-relaxed text-[var(--text-muted)]">
+          Address of the game server. Change it if the server moves to a different device or network — no
+          new APK is needed. Use <code>https://</code> for an installed app.
+        </p>
+        <Input
+          label="Gateway URL"
+          value={gatewayUrl}
+          onChange={(e) => {
+            setGatewayUrl(e.target.value);
+            setGatewayError(false);
+          }}
+          placeholder="https://192.168.1.42:8443"
+          onKeyDown={(e) => {
+            if (e.key === "Enter") void saveGateway();
+          }}
+        />
+        {gatewayError ? (
+          <p role="alert" className="text-[var(--text-sm)] font-semibold text-[var(--danger)]">
+            Enter a full http:// or https:// address.
+          </p>
+        ) : null}
+        <Button variant="primary" className="min-h-11" onClick={() => void saveGateway()}>
+          Save and reconnect
+        </Button>
       </Card>
 
       <Card className="flex flex-col gap-2 p-3">

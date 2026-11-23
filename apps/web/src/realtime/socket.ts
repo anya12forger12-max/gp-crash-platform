@@ -16,6 +16,7 @@
  */
 
 import { io, type Socket } from "socket.io-client";
+import { getApiBase } from "../api/config.js";
 import type { PokerTableSnapshot } from "../api/client.js";
 import type { AppDispatch, RootState } from "../app/store.js";
 import {
@@ -97,21 +98,25 @@ type RealtimeSocket = Socket<ServerToClient, ClientToServer>;
  * and chat, the live feed and notifications never connected either. One
  * build-time value has to configure both REST and the socket.
  */
-const apiBase = (import.meta.env?.VITE_API_URL as string | undefined) ?? "";
-const defaultRealtimeUrl = apiBase || "http://localhost:8080";
-
 /**
  * Where the realtime gateway lives.
  *
- * Derived from VITE_* at build time so the same bundle works in dev and prod,
- * and so the value is inspectable. The default matches the compose port.
+ * The getter matters: the gateway origin can be changed at runtime from
+ * Settings and is shared with the REST client, so the socket must not capture
+ * a build-time string at module load. VITE_REALTIME_URL still allows pointing
+ * the socket straight at the realtime service for local debugging.
  */
 export const realtimeConfig = {
   // defaults to the gateway, which is the single entry point in a real
   // deployment: one origin, TLS terminated once, and the socket authenticated by
-  // the same code that guards every REST route. Point VITE_REALTIME_URL straight
-  // at the realtime service only for local debugging.
-  url: (import.meta.env?.VITE_REALTIME_URL as string | undefined) ?? defaultRealtimeUrl,
+  // the same code that guards every REST route.
+  get url(): string {
+    return (
+      (import.meta.env?.VITE_REALTIME_URL as string | undefined) ||
+      getApiBase() ||
+      "http://localhost:8080"
+    );
+  },
   path: (import.meta.env?.VITE_REALTIME_PATH as string | undefined) ?? "/ws",
 } as const;
 
