@@ -98,6 +98,7 @@ paths:
       operationId: adminApproveWithdrawal
       parameters:
         - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: x-totp, in: header, required: true, description: "Current 6-digit TOTP from the operator's authenticator", schema: { type: string, pattern: '^[0-9]{6}$' } }
       responses:
         "200": { description: Approved; publishes withdrawal.reviewed }
   /v1/admin/withdrawals/{id}/reject:
@@ -106,6 +107,7 @@ paths:
       operationId: adminRejectWithdrawal
       parameters:
         - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: x-totp, in: header, required: true, description: "Current 6-digit TOTP from the operator's authenticator", schema: { type: string, pattern: '^[0-9]{6}$' } }
       responses:
         "200": { description: Rejected; publishes withdrawal.reviewed }
   /v1/admin/risk/flags:
@@ -306,6 +308,7 @@ paths:
       operationId: adminUpdateConfig
       parameters:
         - { name: key, in: path, required: true, schema: { type: string } }
+        - { name: x-totp, in: header, required: true, description: "Current 6-digit TOTP from the operator's authenticator", schema: { type: string, pattern: '^[0-9]{6}$' } }
       requestBody:
         required: true
         content:
@@ -327,6 +330,8 @@ paths:
     post:
       summary: "Register an OTA bundle (roles: superadmin)"
       operationId: adminPublishBundle
+      parameters:
+        - { name: x-totp, in: header, required: true, description: "Current 6-digit TOTP from the operator's authenticator", schema: { type: string, pattern: '^[0-9]{6}$' } }
       requestBody:
         required: true
         content:
@@ -344,6 +349,7 @@ paths:
       operationId: adminSetBundleActive
       parameters:
         - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: x-totp, in: header, required: true, description: "Current 6-digit TOTP from the operator's authenticator", schema: { type: string, pattern: '^[0-9]{6}$' } }
       requestBody:
         required: true
         content:

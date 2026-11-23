@@ -1,5 +1,5 @@
 import { canonicalClientIp, parseTrustedProxies, registerErrorHandler } from "@gp/config";
-import Fastify, { type FastifyInstance, type FastifyReply } from "fastify";
+import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
 import bcrypt from "bcryptjs";
 import { randomUUID } from "node:crypto";
 import type { Redis } from "ioredis";
@@ -134,6 +134,25 @@ export async function buildAdminService(opts: AdminAppBuildOptions): Promise<Fas
     return typeof raw === "string" ? (JSON.parse(raw) as { id: string; role: AdminRole; ip: string; ua: string }) : { id: "unknown", role: "support" as AdminRole, ip: "unknown", ua: "unknown" };
   };
 
+  /**
+   * Step-up authentication for actions that move money or change what software
+   * every client runs. A 15-minute JWT proves the operator logged in once; it
+   * does not prove the person at the keyboard still holds their TOTP device.
+   */
+  const requireStepUp = async (req: FastifyRequest, reply: FastifyReply, adminId: string): Promise<boolean> => {
+    const admin = await repo.findById(adminId);
+    const code = headerString(req.headers, "x-totp") ?? (req.body as { totp?: string } | undefined)?.totp;
+    if (!admin?.totpSecret || typeof code !== "string" || !verifyTotp(admin.totpSecret, code)) {
+      await audit(adminId, clientIp(req, trustedProxies), clientUa(req), {
+        action: "STEP_UP_FAILED", required: false,
+        targetResource: "admin", targetId: adminId,
+      });
+      deny(reply, 401, ERROR_CODES.INVALID_OTP, "a valid TOTP code is required for this action");
+      return false;
+    }
+    return true;
+  };
+
   // ---------- Public: login ----------
   app.post<{ Body: { email?: string; password?: string; totp?: string } }>("/v1/admin/auth/login", async (req, reply) => {
     const { email, password, totp } = req.body ?? {};
@@ -216,6 +235,7 @@ export async function buildAdminService(opts: AdminAppBuildOptions): Promise<Fas
   app.post("/v1/admin/withdrawals/:id/approve", { preHandler: requireRole(["finance", "superadmin"]) }, async (req, reply) => {
     const admin = adminOf(req);
     const { id } = req.params as { id: string };
+    if (!(await requireStepUp(req, reply, admin.id))) return reply;
     if (!paymentApi) return deny(reply, 503, ERROR_CODES.SERVICE_UNAVAILABLE, "payment service not configured");
     const before = await paymentApi.getWithdrawal(id);
     const res = await paymentApi.approveWithdrawal(id, admin.id);
@@ -234,6 +254,7 @@ export async function buildAdminService(opts: AdminAppBuildOptions): Promise<Fas
   app.post("/v1/admin/withdrawals/:id/reject", { preHandler: requireRole(["finance", "superadmin"]) }, async (req, reply) => {
     const admin = adminOf(req);
     const { id } = req.params as { id: string };
+    if (!(await requireStepUp(req, reply, admin.id))) return reply;
     if (!paymentApi) return deny(reply, 503, ERROR_CODES.SERVICE_UNAVAILABLE, "payment service not configured");
     const before = await paymentApi.getWithdrawal(id);
     const res = await paymentApi.rejectWithdrawal(id, admin.id);
@@ -430,6 +451,7 @@ export async function buildAdminService(opts: AdminAppBuildOptions): Promise<Fas
     if (!/^[A-Za-z0-9._-]{1,128}$/.test(key)) return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "invalid config key");
     if (!("value" in (req.body ?? {}))) return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "value is required");
     const value = (req.body as { value?: unknown }).value;
+    if (!(await requireStepUp(req, reply, admin.id))) return reply;
     const before = await repo.getConfig(key);
     await repo.setConfig({ key, value, updatedBy: admin.id });
     await audit(admin.id, admin.ip, admin.ua, {
@@ -458,6 +480,7 @@ export async function buildAdminService(opts: AdminAppBuildOptions): Promise<Fas
     if (!otaApi) return deny(reply, 503, ERROR_CODES.SERVICE_UNAVAILABLE, "ota service not configured");
     const { bundle } = (req.body ?? {}) as { bundle?: unknown };
     if (bundle === undefined) return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "bundle payload is required");
+    if (!(await requireStepUp(req, reply, admin.id))) return reply;
     const ok = await otaApi.publishBundle(bundle);
     if (!ok) return deny(reply, 502, ERROR_CODES.SERVICE_UNAVAILABLE, "ota service failed to register bundle");
     await audit(admin.id, admin.ip, admin.ua, { action: "BUNDLE_PUBLISH", required: true, targetResource: "bundle", afterState: { bundle: typeof bundle === "object" ? bundle : { _raw: true } } });
@@ -469,6 +492,7 @@ export async function buildAdminService(opts: AdminAppBuildOptions): Promise<Fas
     const { id } = req.params as { id: string };
     const { active } = (req.body ?? {}) as { active?: boolean };
     if (typeof active !== "boolean") return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "active must be a boolean");
+    if (!(await requireStepUp(req, reply, admin.id))) return reply;
     if (!otaApi) return deny(reply, 503, ERROR_CODES.SERVICE_UNAVAILABLE, "ota service not configured");
     const ok = await otaApi.setBundleActive(id, active);
     if (!ok) return deny(reply, 502, ERROR_CODES.SERVICE_UNAVAILABLE, "ota service failed to update bundle");

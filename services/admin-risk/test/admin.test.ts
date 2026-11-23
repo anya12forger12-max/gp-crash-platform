@@ -71,6 +71,9 @@ describe("admin-risk-service", () => {
       env.ADMIN_JWT_TTL_MS,
     );
 
+  /** Step-up header for the operator under test. */
+  const stepUp = (seed: { secret: string }) => ({ "x-totp": totp(seed.secret) });
+
   describe("health and auth", () => {
     it("GET /health returns ok", async () => {
       const app = await build();
@@ -366,6 +369,26 @@ describe("admin-risk-service", () => {
       await app.close();
     });
 
+    it("refuses a financial approval without a valid TOTP code", async () => {
+      let calls = 0;
+      const fetchImpl = (async () => { calls += 1; return okResponse({}); }) as unknown as typeof fetch;
+      const app = await buildWithPayment(fetchImpl);
+      const seed = await seedAdmin(repo, { role: "finance" });
+      const res = await app.inject({
+        method: "POST",
+        url: `/v1/admin/withdrawals/${withdrawalId}/approve`,
+        headers: {
+          authorization: `Bearer ${tokenFor(seed.id, "finance")}`,
+          "x-totp": "not-a-code",
+        },
+      });
+      expect(res.statusCode).toBe(401);
+      expect(res.json().error.code).toBe("INVALID_OTP");
+      expect(calls).toBe(0);
+      expect(published.some((e) => e.type === "withdrawal.reviewed")).toBe(false);
+      await app.close();
+    });
+
     it("approves through the payment review route rather than a nonexistent withdrawal route", async () => {
       const calls: Array<{ url: string; body: unknown }> = [];
       const fetchImpl = (async (url: string | URL | Request, init?: RequestInit) => {
@@ -381,7 +404,7 @@ describe("admin-risk-service", () => {
       const res = await app.inject({
         method: "POST",
         url: `/v1/admin/withdrawals/${withdrawalId}/approve`,
-        headers: { authorization: `Bearer ${tokenFor(seed.id, "finance")}` },
+        headers: { authorization: `Bearer ${tokenFor(seed.id, "finance")}`, ...stepUp(seed) },
       });
       expect(res.statusCode).toBe(200);
       expect(calls.map((c) => c.url)).toEqual([
@@ -398,7 +421,7 @@ describe("admin-risk-service", () => {
     it("superadmin lists and updates config, publishing config.updated", async () => {
       const app = await build();
       const seed = await seedAdmin(repo, { role: "superadmin" });
-      const h = { authorization: `Bearer ${tokenFor(seed.id, "superadmin")}` };
+      const h = { authorization: `Bearer ${tokenFor(seed.id, "superadmin")}`, ...stepUp(seed) };
       await repo.setConfig({ key: "house_edge", value: 0.01, updatedBy: seed.id });
 
       const list = await app.inject({ method: "GET", url: "/v1/admin/config", headers: h });
@@ -416,7 +439,7 @@ describe("admin-risk-service", () => {
     it("rejects an invalid config key and non-superadmin", async () => {
       const app = await build();
       const seed = await seedAdmin(repo, { role: "superadmin" });
-      const h = { authorization: `Bearer ${tokenFor(seed.id, "superadmin")}` };
+      const h = { authorization: `Bearer ${tokenFor(seed.id, "superadmin")}`, ...stepUp(seed) };
       const bad = await app.inject({ method: "PATCH", url: "/v1/admin/config/bad key!", headers: h, payload: { value: 1 } });
       expect(bad.statusCode).toBe(400);
       const noValue = await app.inject({ method: "PATCH", url: "/v1/admin/config/min_bet", headers: h, payload: {} });
@@ -494,7 +517,7 @@ describe("admin-risk-service", () => {
     it("writes a verifiable hash-chained log", async () => {
       const app = await build();
       const seed = await seedAdmin(repo, { role: "superadmin" });
-      const h = { authorization: `Bearer ${tokenFor(seed.id, "superadmin")}` };
+      const h = { authorization: `Bearer ${tokenFor(seed.id, "superadmin")}`, ...stepUp(seed) };
       await app.inject({ method: "PATCH", url: "/v1/admin/config/min_bet", headers: h, payload: { value: 2 } });
       await app.inject({ method: "PATCH", url: "/v1/admin/config/max_bet", headers: h, payload: { value: 500 } });
 
@@ -512,7 +535,7 @@ describe("admin-risk-service", () => {
       const seed = await seedAdmin(repo, { role: "superadmin" });
       const client = { ip: "198.51.100.10", userAgent: "vitest" };
       const token = tokenFor(seed.id, "superadmin", client);
-      const h = { authorization: `Bearer ${token}`, "x-forwarded-for": client.ip, "user-agent": client.userAgent };
+      const h = { authorization: `Bearer ${token}`, "x-forwarded-for": client.ip, "user-agent": client.userAgent, ...stepUp(seed) };
 
       const legit = await app.inject({ method: "GET", url: "/v1/admin/config", headers: h, remoteAddress: client.ip });
       expect(legit.statusCode).toBe(200);
@@ -536,6 +559,7 @@ describe("admin-risk-service", () => {
         // the gateway forwards the edge-set chain; the first hop is the operator
         "x-forwarded-for": `${client.ip}, 10.0.0.5`,
         "user-agent": client.userAgent,
+        ...stepUp(seed),
       };
       await app.inject({ method: "PATCH", url: "/v1/admin/config/min_bet", headers: h, payload: { value: 2 } });
 
@@ -551,7 +575,7 @@ describe("admin-risk-service", () => {
     it("fails a state-changing action whose audit record cannot be written", async () => {
       const app = await build();
       const seed = await seedAdmin(repo, { role: "superadmin" });
-      const h = { authorization: `Bearer ${tokenFor(seed.id, "superadmin")}` };
+      const h = { authorization: `Bearer ${tokenFor(seed.id, "superadmin")}`, ...stepUp(seed) };
       // simulate an audit-table outage (e.g. disk/db failure) mid-request
       const realAudit = repo.audit.bind(repo);
       repo.audit = async () => {
@@ -572,7 +596,7 @@ describe("admin-risk-service", () => {
     it("still serves a read action when the audit table is unavailable", async () => {
       const app = await build();
       const seed = await seedAdmin(repo, { role: "superadmin" });
-      const h = { authorization: `Bearer ${tokenFor(seed.id, "superadmin")}` };
+      const h = { authorization: `Bearer ${tokenFor(seed.id, "superadmin")}`, ...stepUp(seed) };
       const realAudit = repo.audit.bind(repo);
       repo.audit = async () => {
         throw new Error("audit table unavailable");
