@@ -16,7 +16,7 @@ import {
   type AviatorAdapter,
 } from "./aviator.js";
 import { verifyHandshakeToken, type SocketIdentity } from "./auth.js";
-import type { RealtimeEnv } from "./env.js";
+import { realtimeCorsOrigins, type RealtimeEnv } from "./env.js";
 import { HttpGameClient, isValidAmount, isValidBetId, type GameClient } from "./game-client.js";
 
 /**
@@ -197,12 +197,13 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
   const feed = new BoundedFeed(env.FEED_MAX);
   const chatHistory: Array<{ username: string; text: string; at: number }> = [];
   const CHAT_MAX = 100;
+  const corsOrigins = realtimeCorsOrigins(env);
 
   const io = opts.createServer
     ? opts.createServer(opts.httpServer)
     : opts.httpServer
-      ? new Server(opts.httpServer, { cors: { origin: env.CORS_ORIGIN, credentials: true } })
-      : new Server({ cors: { origin: env.CORS_ORIGIN, credentials: true } });
+      ? new Server(opts.httpServer, { cors: { origin: corsOrigins, credentials: true } })
+      : new Server({ cors: { origin: corsOrigins, credentials: true } });
 
   /**
    * The legacy Aviator client translates game frames, not platform rules: it
