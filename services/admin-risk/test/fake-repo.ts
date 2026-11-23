@@ -8,7 +8,7 @@ import type {
   RiskFlagStatus,
   RiskFlagType,
 } from "../src/repo.js";
-import { auditHash } from "../src/repo.js";
+import { auditHash, auditPayload } from "../src/repo.js";
 import { randomUUID } from "node:crypto";
 
 const NULL_HASH = "0".repeat(64);
@@ -101,8 +101,7 @@ export class FakeAdminRiskRepository implements AdminRiskRepository {
   async audit(input: InsertAuditInput): Promise<AuditLogRow> {
     const prev = this.auditLog.length > 0 ? this.auditLog[this.auditLog.length - 1]!.currentHash : NULL_HASH;
     const createdAt = new Date().toISOString();
-    const payload = JSON.stringify({ targetResource: input.targetResource, before: input.beforeState ?? null, after: input.afterState ?? null });
-    const currentHash = auditHash(prev, input.adminId, input.action, payload, createdAt);
+    const currentHash = auditHash(prev, input.adminId, input.action, auditPayload(input), createdAt);
     const row: AuditLogRow = {
       id: randomUUID(),
       sequenceNumber: String(this.auditLog.length + 1),

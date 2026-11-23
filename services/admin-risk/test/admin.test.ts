@@ -8,6 +8,7 @@ import { buildAdminService } from "../src/app.js";
 import { FakeAdminRiskRepository } from "./fake-repo.js";
 import { generateTotpSecret, totp } from "../src/totp.js";
 import { mintAdminToken } from "../src/tokens.js";
+import { auditHash, auditPayload } from "../src/repo.js";
 
 const env: AdminRiskEnv = adminRiskEnvSchema.parse({
   NODE_ENV: "test",
@@ -421,6 +422,30 @@ describe("admin-risk-service", () => {
   });
 
   describe("audit hash chain integrity", () => {
+    it("commits the target and operator attribution into the hash", () => {
+      /**
+       * These columns are stored separately from the JSON state, so the hash
+       * must fold them in explicitly: otherwise rewriting who was banned, or
+       * from which address, leaves every link in the chain intact.
+       */
+      const base = {
+        adminId: randomUUID(),
+        action: "USER_BAN",
+        targetResource: "user",
+        targetId: "user-1",
+        ipAddress: "203.0.113.9",
+        userAgent: "operator-laptop",
+      };
+      const timestamp = "2026-11-23T00:00:00.000Z";
+      const hash = (changes: Partial<typeof base>) =>
+        auditHash("0".repeat(64), base.adminId, base.action, auditPayload({ ...base, ...changes }), timestamp);
+
+      expect(hash({})).toBe(hash({}));
+      expect(hash({ targetId: "user-2" })).not.toBe(hash({}));
+      expect(hash({ ipAddress: "203.0.113.10" })).not.toBe(hash({}));
+      expect(hash({ userAgent: "someone-else" })).not.toBe(hash({}));
+    });
+
     it("writes a verifiable hash-chained log", async () => {
       const app = await build();
       const seed = await seedAdmin(repo, { role: "superadmin" });

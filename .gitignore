@@ -3,8 +3,9 @@ dist/
 build/
 coverage/
 *.log
-.env
-.env.local
+# Any env file may hold secrets; only the templates are tracked.
+.env*
+!.env.example
 *.tsbuildinfo
 .DS_Store
 apps/mobile/android/

@@ -2,7 +2,7 @@ import { describe, it, expect, beforeAll, afterAll, beforeEach } from "vitest";
 import { Pool } from "pg";
 import { randomUUID } from "node:crypto";
 
-import { PgAdminRiskRepository, auditHash } from "../../services/admin-risk/src/repo.js";
+import { PgAdminRiskRepository, auditHash, auditPayload } from "../../services/admin-risk/src/repo.js";
 
 /**
  * The admin audit trail, against a real database.
@@ -48,9 +48,11 @@ async function chain() {
     previousHash: string; currentHash: string; createdAt: Date;
   }>(
     `SELECT sequence_number AS "sequenceNumber", admin_id AS "adminId", action,
-            target_resource AS "targetResource", before_state AS "beforeState",
-            after_state AS "afterState", previous_hash AS "previousHash",
-            current_hash AS "currentHash", created_at AS "createdAt"
+            target_resource AS "targetResource", target_id AS "targetId",
+            host(ip_address) AS "ipAddress", user_agent AS "userAgent",
+            before_state AS "beforeState", after_state AS "afterState",
+            previous_hash AS "previousHash", current_hash AS "currentHash",
+            created_at AS "createdAt"
        FROM audit_logs ORDER BY sequence_number ASC`,
   );
   return rows;
@@ -59,17 +61,14 @@ async function chain() {
 /** The hash the entry should carry, recomputed from what is actually stored. */
 const recompute = (e: {
   previousHash: string; adminId: string; action: string;
+  targetResource: string; targetId: string | null; ipAddress: string; userAgent: string;
   beforeState: unknown; afterState: unknown; createdAt: Date;
 }): string =>
   auditHash(
     e.previousHash,
     e.adminId,
     e.action,
-    JSON.stringify({
-      targetResource: e.targetResource,
-      before: e.beforeState ?? null,
-      after: e.afterState ?? null,
-    }),
+    auditPayload(e),
     new Date(e.createdAt).toISOString(),
   );
 

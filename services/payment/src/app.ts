@@ -23,6 +23,7 @@ import {
   withdrawalDebitKey,
   depositAddressMatches,
   isAutoApproved,
+  resolveFiatProvider,
 } from "./payment.js";
 import { scoreWithdrawal, type RiskBand } from "./risk.js";
 
@@ -289,7 +290,10 @@ export async function buildPaymentService(deps: PaymentAppDeps): Promise<Fastify
       if (!isPositiveAmount(amount)) {
         return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "amount must be positive");
       }
-      const provider = String(body.provider ?? "p2p");
+      const provider = resolveFiatProvider(body.provider ?? "p2p");
+      if (!provider) {
+        return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "unsupported fiat provider");
+      }
       const payment = await withIdempotency(body.idempotencyKey ?? null, () =>
         repo.create({
           userId: req.payment!.userId,
