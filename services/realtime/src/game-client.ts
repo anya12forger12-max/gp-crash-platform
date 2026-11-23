@@ -31,6 +31,18 @@ export type BetPlaceResult =
   | { ok: false; status: number; reason: string; code?: string };
 
 export interface GameClient {
+  /**
+   * Optional read used by the Aviator compatibility adapter to learn the live
+   * round id without waiting for the event bus. Canonical clients do not need
+   * it, so fakes and older clients may omit it.
+   */
+  getCurrentRound?(): Promise<{
+    roundId: string;
+    status: string;
+    startsAt?: string;
+    startedAt?: string;
+    crashPoint?: string;
+  } | null>;
   placeBet(input: {
     userId: string;
     roundId: string;
@@ -76,6 +88,34 @@ export class HttpGameClient implements GameClient {
       // a non-JSON error body (proxy 502, etc.) is handled by the status below
     }
     return { status: res.status, body: parsed };
+  }
+
+  async getCurrentRound(): Promise<{
+    roundId: string;
+    status: string;
+    startsAt?: string;
+    startedAt?: string;
+    crashPoint?: string;
+  } | null> {
+    const res = await this.fetchImpl(`${this.env.GAME_URL}/v1/games/crash/current`, {
+      headers: { "x-service-token": this.env.SERVICE_TOKEN },
+      signal: AbortSignal.timeout(this.timeoutMs),
+    });
+    if (!res.ok) return null;
+    try {
+      const body = (await res.json()) as { data?: { state?: { roundId?: string; status?: string; startsAt?: string; startedAt?: string; crashPoint?: string } } };
+      const state = body.data?.state;
+      if (!state?.roundId || !state.status) return null;
+      return {
+        roundId: state.roundId,
+        status: state.status,
+        startsAt: state.startsAt,
+        startedAt: state.startedAt,
+        crashPoint: state.crashPoint,
+      };
+    } catch {
+      return null;
+    }
   }
 
   async placeBet(input: {

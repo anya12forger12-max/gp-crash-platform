@@ -9,6 +9,12 @@ import { ERROR_CODES, type InternalEventType } from "@gp/shared-types";
 import { checkResponsibleGaming } from "@gp/config";
 import type { EventBus, EventEnvelope } from "@gp/event-bus";
 
+import {
+  AVIATOR_CLIENT_EVENTS,
+  AVIATOR_SERVER_EVENTS,
+  createAviatorAdapter,
+  type AviatorAdapter,
+} from "./aviator.js";
 import { verifyHandshakeToken, type SocketIdentity } from "./auth.js";
 import type { RealtimeEnv } from "./env.js";
 import { HttpGameClient, isValidAmount, isValidBetId, type GameClient } from "./game-client.js";
@@ -151,6 +157,8 @@ export interface RealtimeOptions {
   /** injectable for tests; receives the same httpServer */
   createServer?: (httpServer?: HttpServer) => Server;
   now?: () => number;
+  /** Injectable for the Aviator adapter's read-only Auth/Wallet hydration. */
+  fetchImpl?: typeof fetch;
   logger?: { info: (o: unknown, m?: string) => void; warn: (o: unknown, m?: string) => void; error: (o: unknown, m?: string) => void; debug: (o: unknown, m?: string) => void };
 }
 
@@ -159,6 +167,8 @@ export interface RealtimeHandle {
   stopSubscriptions: () => Promise<void>;
   shutdown: () => Promise<void>;
   feed: BoundedFeed;
+  /** Aviator frame translator; the legacy REST compatibility routes read its history. */
+  aviator: AviatorAdapter;
   connectionCount: () => number;
 }
 
@@ -194,9 +204,34 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
       ? new Server(opts.httpServer, { cors: { origin: env.CORS_ORIGIN, credentials: true } })
       : new Server({ cors: { origin: env.CORS_ORIGIN, credentials: true } });
 
+  /**
+   * The legacy Aviator client translates game frames, not platform rules: it
+   * dials a single socket without a handshake token and authenticates later
+   * with `enterRoom { token }`. That socket is marked by the gateway (or by a
+   * direct `?aviator=1` caller) and is kept in a pending state until it sends a
+   * valid token -- it joins no room and receives no snapshot before then.
+   */
+  const aviator = createAviatorAdapter({
+    env,
+    game,
+    io,
+    room: GAME_ROOM,
+    now,
+    logger: log,
+    fetchImpl: opts.fetchImpl,
+    checkResponsibleGaming: opts.checkResponsibleGaming,
+  });
+
   // ---- authentication and player-protection on handshake ----
   io.use((socket, next) => {
     const token = socket.handshake.auth?.token ?? socket.handshake.query?.token;
+    // The marker, not the presence of a token, decides which protocol this
+    // socket speaks. A legacy client that echoes a token in its handshake still
+    // authenticates with `enterRoom`, like the original app does.
+    if (socket.handshake.query?.aviator === "1") {
+      socket.data.aviatorPending = true;
+      return next();
+    }
     const verdict = verifyHandshakeToken(token, env.JWT_ACCESS_SECRET, Math.floor(now() / 1000));
     if (!verdict.ok) {
       // a distinct code per failure so the client knows to refresh vs give up
@@ -255,16 +290,9 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
   });
 
   io.on("connection", (socket) => {
-    const identity = socket.data.identity as SocketIdentity;
-    void socket.join(GAME_ROOM);
-    void socket.join(`user:${identity.userId}`);
-
-    socket.emit(SERVER_EVENTS.hello, {
-      userId: identity.userId,
-      heartbeatMs: env.HEARTBEAT_MS,
-      feed: feed.all(),
-    });
-    socket.emit(SERVER_EVENTS.chatSnapshot, { messages: [...chatHistory] });
+    // A legacy socket has no identity until `enterRoom` supplies a valid cert.
+    const identity = socket.data.identity as SocketIdentity | undefined;
+    const avatar = identity?.userId ?? `pending:${socket.id}`;
 
     // ---- liveness: spec says ping every 25s and disconnect stale sockets ----
     const lastSeen = { at: now() };
@@ -277,7 +305,7 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
 
     const heartbeat = setInterval(() => {
       if (now() - lastSeen.at > env.STALE_SOCKET_MS) {
-        log.warn({ userId: identity.userId, socketId: socket.id }, "disconnecting stale socket");
+        log.warn({ userId: avatar, socketId: socket.id }, "disconnecting stale socket");
         socket.disconnect(true);
         return;
       }
@@ -312,13 +340,74 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
        * the ceiling -- silence is a bad way to say "slow down".
        */
       const reason = "too many requests on this connection";
-      io.to(`user:${identity.userId}`).emit(SERVER_EVENTS.betRejected, {
+      io.to(`user:${avatar}`).emit(SERVER_EVENTS.betRejected, {
         reason,
         code: ERROR_CODES.RATE_LIMITED,
       });
       if (typeof ack === "function") ack({ ok: false, reason, code: ERROR_CODES.RATE_LIMITED });
       return false;
     };
+
+    /**
+     * ---- legacy Aviator transport ----
+     *
+     * These three events are the entire original client contract. Until
+     * `enterRoom` verifies the cert, this socket is in no room and the adapter
+     * refuses bets/cash-outs. Canonical events are not registered for it, so a
+     * legacy client cannot accidentally drive the platform's richer protocol.
+     */
+    if (socket.data.aviatorPending === true) {
+      let legacyIdentity: SocketIdentity | null = null;
+      const legacyBudget = new ConnectionEventBudget(
+        env.SOCKET_MAX_EVENTS_PER_WINDOW,
+        env.SOCKET_EVENTS_WINDOW_MS,
+        now,
+      );
+      const legacyAllowed = (): boolean => {
+        if (legacyBudget.take()) return true;
+        socket.emit(AVIATOR_SERVER_EVENTS.error, { index: "f", message: "too many requests" });
+        return false;
+      };
+
+      socket.on(AVIATOR_CLIENT_EVENTS.enterRoom, (raw: unknown) => {
+        if (!legacyAllowed()) return;
+        void aviator.authenticate(socket, raw).then((verified) => {
+          if (verified) legacyIdentity = verified;
+        });
+      });
+
+      socket.on(AVIATOR_CLIENT_EVENTS.playBet, (raw: unknown) => {
+        if (!legacyAllowed()) return;
+        if (!legacyIdentity) {
+          socket.emit(AVIATOR_SERVER_EVENTS.error, { index: "f", message: "not authenticated" });
+          return;
+        }
+        void aviator.playBet(socket, legacyIdentity, raw);
+      });
+
+      socket.on(AVIATOR_CLIENT_EVENTS.cashOut, (raw: unknown) => {
+        if (!legacyAllowed()) return;
+        if (!legacyIdentity) {
+          socket.emit(AVIATOR_SERVER_EVENTS.error, { index: "f", message: "not authenticated" });
+          return;
+        }
+        void aviator.cashOut(socket, legacyIdentity, raw);
+      });
+
+      return;
+    }
+
+    // ---- canonical socket: authenticated on handshake ----
+    const player = identity as SocketIdentity;
+    void socket.join(GAME_ROOM);
+    void socket.join(`user:${player.userId}`);
+
+    socket.emit(SERVER_EVENTS.hello, {
+      userId: player.userId,
+      heartbeatMs: env.HEARTBEAT_MS,
+      feed: feed.all(),
+    });
+    socket.emit(SERVER_EVENTS.chatSnapshot, { messages: [...chatHistory] });
 
     socket.on(CLIENT_EVENTS.pingCheck, (_payload: unknown, ack?: (r: unknown) => void) => {
       lastSeen.at = now();
@@ -328,15 +417,15 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
     // ---- client intents ----
     socket.on(CLIENT_EVENTS.betPlace, (raw: unknown, ack?: Ack) => {
       if (!withinBudget(ack)) return;
-      void placeBet(identity, raw, ack);
+      void placeBet(player, raw, ack);
     });
     socket.on(CLIENT_EVENTS.betCashout, (raw: unknown, ack?: Ack) => {
       if (!withinBudget(ack)) return;
-      void betTransition(identity, raw, ack, "cashout");
+      void betTransition(player, raw, ack, "cashout");
     });
     socket.on(CLIENT_EVENTS.betCancel, (raw: unknown, ack?: Ack) => {
       if (!withinBudget(ack)) return;
-      void betTransition(identity, raw, ack, "cancel");
+      void betTransition(player, raw, ack, "cancel");
     });
 
     socket.on(CLIENT_EVENTS.chatSend, (raw: unknown) => {
@@ -344,7 +433,7 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
       const p = (raw ?? {}) as { message?: unknown };
       const text = typeof p.message === "string" ? p.message.trim().slice(0, 200) : "";
       if (!text) return;
-      const entry = { username: anonFor(identity.userId), text, at: now() };
+      const entry = { username: anonFor(player.userId), text, at: now() };
       chatHistory.push(entry);
       if (chatHistory.length > CHAT_MAX) chatHistory.splice(0, chatHistory.length - CHAT_MAX);
       io.to(GAME_ROOM).emit(SERVER_EVENTS.chatMessage, entry);
@@ -538,6 +627,7 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
 
   void eventBus.subscribeChannel("round.tick", (message) => {
     io.to(GAME_ROOM).emit(SERVER_EVENTS.roundTick, message);
+    aviator.onTick(message as Record<string, unknown>);
   }).then((stop) => stops.push(stop)).catch((err) => log.error({ err }, "round.tick channel subscribe failed"));
 
   void eventBus
@@ -551,15 +641,18 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
               serverSeedHash: p.serverSeedHash,
               startsAt: p.startsAt,
             });
+            aviator.onRoundWaiting(p);
             break;
           case "round.started":
             io.to(GAME_ROOM).emit(SERVER_EVENTS.roundStart, { roundId: p.roundId, startedAt: p.startedAt });
+            aviator.onRoundStarted(p);
             break;
           case "round.crashed":
             io.to(GAME_ROOM).emit(SERVER_EVENTS.roundCrash, {
               roundId: p.roundId,
               crashPoint: p.crashPoint,
             });
+            aviator.onCrash(p);
             io.to(GAME_ROOM).emit(SERVER_EVENTS.notificationRoundCrashed, {
               id: String(p.roundId ?? ""),
               roundId: p.roundId,
@@ -576,6 +669,7 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
             };
             feed.push(entry);
             io.to(GAME_ROOM).emit(SERVER_EVENTS.feedAllBets, entry);
+            aviator.onBetPlaced(p);
             break;
           }
           case "bet.settled": {
@@ -599,9 +693,11 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
                 multiplier: entry.multiplier,
               });
             }
+            aviator.onBetSettled(p);
             break;
           }
           case "wallet.updated":
+            aviator.onWalletUpdated(p);
             io.to(`user:${String(p.userId)}`).emit(SERVER_EVENTS.walletUpdate, { balance: p.balance });
             io.to(`user:${String(p.userId)}`).emit(SERVER_EVENTS.notificationWalletUpdate, {
               id: String(p.userId),
@@ -654,6 +750,7 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
   return {
     io,
     feed,
+    aviator,
     connectionCount: () => io.engine.clientsCount,
     stopSubscriptions: async () => {
       await Promise.allSettled(stops.map((s) => s()));

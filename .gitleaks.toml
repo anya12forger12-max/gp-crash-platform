@@ -1,8 +1,8 @@
 # Gitleaks configuration for gp-crash-platform.
 #
 # The default ruleset is used unchanged. The only addition is a narrowly scoped
-# global allowlist for two non-secret fixture values in the integration tests,
-# which the generic-api-key rule cannot distinguish from real credentials.
+# global allowlist for non-secret fixture values in tests, which the
+# generic-api-key rule cannot distinguish from real credentials.
 #
 # Each entry matches one specific literal fixture value rather than a file path
 # or directory, so a real secret committed to the same file is still caught.
@@ -15,8 +15,13 @@ title = "gp-crash-platform gitleaks config"
 useDefault = true
 
 [allowlist]
-description = "Non-secret test fixtures in tests/integration/auth-repo.test.ts (JWT signing secret and argon2id hash placeholders)"
+description = "Non-secret test fixtures (JWT secrets, service tokens and argon2id hash placeholders)"
 regexes = [
   '''integration-jwt-secret-0123456789''',
   '''argon2-placeholder''',
+  # Deterministic env fixtures in the Aviator compatibility tests. They are
+  # short, obviously synthetic local-only values repeated in every test env
+  # object; no real credential uses these literals.
+  '''0123456789abcdef''',
+  '''fedcba9876543210''',
 ]

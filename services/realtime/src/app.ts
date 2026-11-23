@@ -109,6 +109,37 @@ export async function buildRealtimeService(opts: BuildRealtimeServiceOptions): P
     return reply.code(200).send({ data: { items: realtime.feed.all() } });
   });
 
+  /**
+   * Aviator REST compatibility, reached only through the gateway's public
+   * `/api/*` routes. The gateway injects the service token and the legacy
+   * client sends only a display name, so this is a read-only view of the
+   * adapter's bounded in-memory history -- never a wallet or bet mutation.
+   */
+  app.post("/internal/aviator/my-info", async (req, reply) => {
+    if (!serviceTokenOk(req.headers, env.SERVICE_TOKEN)) {
+      return reply
+        .code(401)
+        .send({ error: { code: ERROR_CODES.UNAUTHORIZED, message: "invalid service token" } });
+    }
+    const name = (req.body as { name?: unknown } | undefined)?.name;
+    return reply.code(200).send(realtime.aviator.myInfoByName(name));
+  });
+
+  app.get("/internal/aviator/history/:period", async (req, reply) => {
+    if (!serviceTokenOk(req.headers, env.SERVICE_TOKEN)) {
+      return reply
+        .code(401)
+        .send({ error: { code: ERROR_CODES.UNAUTHORIZED, message: "invalid service token" } });
+    }
+    const period = (req.params as { period: string }).period;
+    if (period !== "day" && period !== "month" && period !== "year") {
+      return reply
+        .code(400)
+        .send({ error: { code: ERROR_CODES.VALIDATION_ERROR, message: "invalid history period" } });
+    }
+    return reply.code(200).send(realtime.aviator.topHistory(period));
+  });
+
   const close = async () => {
     await realtime.shutdown();
     if (adapter) {
