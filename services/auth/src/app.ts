@@ -193,6 +193,15 @@ export async function buildAuthService(opts: AuthBuildOptions): Promise<FastifyI
     for (const s of sessions) await redis.del(sessionKey(s.id));
   };
 
+  /** Password reset and account closure must not leave a second factor behind. */
+  const clearMfa = async (userId: string): Promise<void> => {
+    await redis.del(
+      `mfa:enabled:${userId}`,
+      `mfa:secret:${userId}`,
+      `mfa:pending:${userId}`,
+    );
+  };
+
   // ---------- Public: register ----------
   app.post("/v1/auth/register", async (req, reply) => {
     const parsed = registerBodySchema.safeParse(req.body);
@@ -473,6 +482,11 @@ export async function buildAuthService(opts: AuthBuildOptions): Promise<FastifyI
     await repo.markResetUsed(reset.id);
     await repo.updatePassword(user.id, await hashPassword(parsed.data.newPassword));
     await revokeAllUserSessions(user.id);
+    // Recovery proved control of the email/phone factor, not of the TOTP device.
+    // Leaving the old secret enabled would keep a lost/stolen second factor
+    // attached to a freshly recovered account (and let whoever set it keep
+    // gating the owner's logins). Force a fresh enrollment after recovery.
+    await clearMfa(user.id);
     await publish("session.revoked", { userId: user.id });
     return reply.code(200).send(publicSend(req, { ok: true }));
   });
@@ -588,6 +602,7 @@ export async function buildAuthService(opts: AuthBuildOptions): Promise<FastifyI
     const user = await repo.findById(id);
     if (!user) return deny(reply, 404, ERROR_CODES.NOT_FOUND, "user not found");
     await revokeAllUserSessions(id);
+    await clearMfa(id);
     await repo.deleteUser(id);
     await publish("session.revoked", { userId: id });
     return reply.code(200).send(publicSend(req, { ok: true }));
@@ -601,6 +616,7 @@ export async function buildAuthService(opts: AuthBuildOptions): Promise<FastifyI
     if (!authed) return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "not authenticated");
     const userId = authed.user.id;
     await revokeAllUserSessions(userId);
+    await clearMfa(userId);
     await repo.deleteUser(userId);
     await publish("session.revoked", { userId });
     return reply.code(200).send({ success: true, message: "Account closed and data erased" });
@@ -619,9 +635,20 @@ export async function buildAuthService(opts: AuthBuildOptions): Promise<FastifyI
   app.post("/v1/auth/mfa/enroll", async (req, reply) => {
     const auth = await authedUser(req);
     if (!auth) return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "missing or invalid x-user-id");
+    if (!(await mfaRateLimitOk(req, reply, auth.user.id, "mfa-stepup"))) return reply;
     const existing = await redis.get(`mfa:enabled:${auth.user.id}`);
     if (existing === "1") {
       return deny(reply, 409, ERROR_CODES.DUPLICATE, "MFA already enabled");
+    }
+    /**
+     * Step-up: a stolen session alone must not be able to attach a new TOTP
+     * secret (locking the owner out, or binding the attacker's authenticator).
+     * Re-entering the password proves the caller is the account owner before
+     * any secret is generated.
+     */
+    const body = (req.body ?? {}) as { password?: string };
+    if (!body.password || !(await verifyPassword(body.password, auth.user.passwordHash))) {
+      return deny(reply, 401, ERROR_CODES.INVALID_CREDENTIALS, "password confirmation required");
     }
     const secret = generateTOTPSecret();
     await redis.set(`mfa:pending:${auth.user.id}`, secret, "PX", MFA_TTL_MS);

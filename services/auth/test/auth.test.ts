@@ -73,6 +73,7 @@ describe("auth-service", () => {
       method: "POST",
       url: "/v1/auth/mfa/enroll",
       headers: { "x-user-id": userId },
+      payload: { password: registerBody.password },
     });
     expect(enroll.statusCode).toBe(200);
     const secret = enroll.json().data.secret as string;
@@ -285,6 +286,29 @@ describe("auth-service", () => {
     await app.close();
   });
 
+  it("requires password step-up before generating an MFA secret", async () => {
+    const app = await buildApp();
+    await app.inject({ method: "POST", url: "/v1/auth/register", payload: registerBody });
+    const headers = { "x-user-id": repo.users[0]!.id };
+    const missing = await app.inject({
+      method: "POST", url: "/v1/auth/mfa/enroll", headers, payload: {},
+    });
+    expect(missing.statusCode).toBe(401);
+    expect(missing.json().error.code).toBe("INVALID_CREDENTIALS");
+    const wrong = await app.inject({
+      method: "POST", url: "/v1/auth/mfa/enroll", headers, payload: { password: "not-the-password" },
+    });
+    expect(wrong.statusCode).toBe(401);
+    expect(await redis.get(`mfa:pending:${headers["x-user-id"]}`)).toBeNull();
+
+    const ok = await app.inject({
+      method: "POST", url: "/v1/auth/mfa/enroll", headers, payload: { password: registerBody.password },
+    });
+    expect(ok.statusCode).toBe(200);
+    expect(ok.json().data.secret).toBeTruthy();
+    await app.close();
+  });
+
   it("rate limits MFA verification attempts", async () => {
     const app = await buildApp();
     await app.inject({ method: "POST", url: "/v1/auth/register", payload: registerBody });
@@ -292,6 +316,7 @@ describe("auth-service", () => {
       method: "POST",
       url: "/v1/auth/mfa/enroll",
       headers: { "x-user-id": repo.users[0]!.id },
+      payload: { password: registerBody.password },
     });
     const secret = enroll.json().data.secret as string;
 
@@ -452,6 +477,35 @@ describe("auth-service", () => {
       payload: { login: "alice", password: "password123", deviceId: "device-1", appVersion: "1.0.0" },
     });
     expect(newLogin.statusCode).toBe(200);
+    await app.close();
+  });
+
+  it("clears MFA enrollment on a successful password reset", async () => {
+    const app = await buildApp();
+    await app.inject({ method: "POST", url: "/v1/auth/register", payload: registerBody });
+    const userId = repo.users[0]!.id;
+    await enableMfa(app, userId);
+    expect((await app.inject({
+      method: "GET", url: "/v1/auth/mfa/status", headers: { "x-user-id": userId },
+    })).json().data.mfaEnabled).toBe(true);
+
+    await app.inject({ method: "POST", url: "/v1/auth/password/forgot", payload: { login: "alice" } });
+    const reset = await app.inject({
+      method: "POST", url: "/v1/auth/password/reset",
+      payload: { login: "alice", otp: otpCodes[0]!, newPassword: "password123" },
+    });
+    expect(reset.statusCode).toBe(200);
+    expect(await redis.get(`mfa:enabled:${userId}`)).toBeNull();
+    expect(await redis.get(`mfa:secret:${userId}`)).toBeNull();
+    expect((await app.inject({
+      method: "GET", url: "/v1/auth/mfa/status", headers: { "x-user-id": userId },
+    })).json().data.mfaEnabled).toBe(false);
+    // the recovered owner can log in with the new password alone
+    const login = await app.inject({
+      method: "POST", url: "/v1/auth/login",
+      payload: { ...loginBody, password: "password123" },
+    });
+    expect(login.statusCode).toBe(200);
     await app.close();
   });
 
