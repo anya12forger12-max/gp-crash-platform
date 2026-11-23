@@ -118,6 +118,9 @@ importers:
       dotenv:
         specifier: ^16.0.3
         version: 16.6.1
+      elliptic:
+        specifier: file:security-patches/elliptic-6.6.2.tgz
+        version: file:apps/aviator-crash/security-patches/elliptic-6.6.2.tgz
       ethers:
         specifier: ^6.3.0
         version: 6.17.0
@@ -218,6 +221,9 @@ importers:
       url:
         specifier: ^0.11.0
         version: 0.11.4
+      vitest:
+        specifier: 2.1.5
+        version: 2.1.5(@types/node@22.9.0)(jsdom@25.0.1)(sass@1.108.2)(terser@5.51.2)
       webpack:
         specifier: ^5.79.0
         version: 5.112.2(postcss@8.5.32)

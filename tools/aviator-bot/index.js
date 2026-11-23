@@ -15,6 +15,15 @@ const rl = readline.createInterface({
 const askQuestion = (query) => new Promise((resolve) => rl.question(query, resolve));
 
 async function selectStrategy() {
+    // A container has no TTY. BOT_STRATEGY makes startup deterministic without
+    // waiting on stdin, which would close immediately and kill the process.
+    const preset = (process.env.BOT_STRATEGY || '').toUpperCase();
+    if (preset && config.BETTING_STRATEGIES[preset] && preset !== 'CUSTOM') {
+        logger.info(`Strategy selected from BOT_STRATEGY: ${preset}`);
+        return config.BETTING_STRATEGIES[preset];
+    }
+    if (preset === 'CUSTOM') return await customStrategySetup();
+
     console.log('\nAvailable Strategies:');
     console.log('1. Conservative (Lower risk, smaller profits)');
     console.log('2. Moderate (Balanced risk and reward)');
@@ -59,10 +68,14 @@ async function customStrategySetup() {
 }
 
 async function initializeBrowser() {
+    const headless = config.HEADLESS;
     const browser = await puppeteer.launch({
-        headless: false,
-        defaultViewport: null, // Automatically adjust viewport
-        args: ['--start-maximized'] // Start with maximized window
+        headless,
+        defaultViewport: headless ? undefined : null,
+        args: headless
+            // Chromium in a container has no user namespace or /dev/shm budget.
+            ? ['--no-sandbox', '--disable-dev-shm-usage', '--disable-gpu']
+            : ['--start-maximized']
     });
     const page = await browser.newPage();
     page.setDefaultNavigationTimeout(config.NAVIGATION.TIMEOUT);

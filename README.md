@@ -121,24 +121,37 @@ pnpm install
 
 ### Run the whole platform
 
-The stack brings up Postgres, Redis and all 14 services, applying each service's
-own migrations first:
+One stack brings up Postgres, Redis, all 21 core services **and the three
+imported gaming extensions** (Aviator client, bot, Win2x):
 
 ```bash
 bash scripts/compose-generate.sh                       # regenerate if ports moved
 
-# The stack does NOT migrate on startup, so this has to come first. Skipping it
-# does not fail loudly: 12 of 14 services come up fine and only the two that
-# touch an absent relation crash-loop with `relation "..." does not exist`.
+# The core stack does NOT migrate on startup, so this has to come first. Skipping
+# it does not fail loudly: most services come up fine and only the two that touch
+# an absent relation crash-loop with `relation "..." does not exist`.
 DATABASE_URL="postgres://gp:gp_dev_password@localhost:5432/gp" pnpm migrate
 
-docker-compose -f infra/docker-compose.stack.yml up -d # start everything
-docker-compose -f infra/docker-compose.stack.yml ps    # wait for "healthy"
+docker compose -f infra/docker-compose.stack.yml up -d --build
+docker compose -f infra/docker-compose.stack.yml ps    # wait for "healthy"
 ```
 
-Per-service env is derived from each service's **own** env schema, so the file
-cannot drift from what a service requires. Every value in it is a local
+| Component | URL | Notes |
+|---|---|---|
+| API gateway (only API entry point) | `http://localhost:8080` | Auth, wallet, game, realtime |
+| Web client | `http://localhost:5173` | `pnpm --filter web dev` |
+| Aviator client (imported) | `http://localhost:4000` | Static SPA; nginx proxies `/api/*` and `/socket.io/*` to the gateway |
+| Win2x (imported) | `http://localhost:8100` | Laravel + its own MySQL container; schema imported once on first boot |
+| aviator-bot (imported) | — | Headless companion; exits if `BOT_BASE_URL` is unreachable, never restart-loops |
+
+Core-service env is derived from each service's **own** env schema, so the file
+cannot drift from what a service requires. Extension env is overridable with
+`BOT_STRATEGY`, `BOT_BASE_URL`, `WIN2X_APP_KEY`, `WIN2X_DB_*` and
+`WIN2X_ADMINER_ENABLED`. Every default in the generated file is a local
 development value.
+
+`public/adminer.php` in Win2x is denied at the Apache layer by default. Only set
+`WIN2X_ADMINER_ENABLED=true` on a port reachable from a trusted network.
 
 ### Run one service, against local datastores
 

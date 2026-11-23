@@ -1,9 +1,17 @@
+// Container-overridable settings. Locally the bot still prompts for a strategy;
+// in a container stdin is closed, so BOT_STRATEGY selects one non-interactively.
+const envInt = (name, fallback) => {
+    const value = Number(process.env[name]);
+    return Number.isFinite(value) && value > 0 ? value : fallback;
+};
+
 const config = {
     NAVIGATION: {
-        BASE_URL: 'https://spribe.co/welcome',
-        TIMEOUT: 60000,
-        RUN_DURATION: 24 * 60 * 60 * 1000 // 24 hours
+        BASE_URL: process.env.BOT_BASE_URL || 'https://spribe.co/welcome',
+        TIMEOUT: envInt('BOT_NAVIGATION_TIMEOUT_MS', 60000),
+        RUN_DURATION: envInt('BOT_RUN_DURATION_MS', 24 * 60 * 60 * 1000)
     },
+    HEADLESS: /^(1|true|yes)$/i.test(process.env.BOT_HEADLESS || ''),
     GAME: {
         POLLING_INTERVAL: 4000,
         MULTIPLIER_THRESHOLD: 1.50,

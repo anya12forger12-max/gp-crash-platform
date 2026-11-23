@@ -32,6 +32,12 @@ RUN npm ci
 
 COPY . .
 
+# Local runs prompt on stdin; a container has no TTY, so select the strategy
+# from the environment. BOT_BASE_URL defaults to the external Spribe game this
+# bot was written for; override it only when targeting a compatible client.
+ENV BOT_STRATEGY=moderate \
+    BOT_HEADLESS=true
+
 EXPOSE 3000
 
 CMD ["node", "index.js"]

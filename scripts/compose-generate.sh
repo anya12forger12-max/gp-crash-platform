@@ -218,9 +218,107 @@ for svc in sorted(port_of):
     body.append(healthcheck("/v1/health" if svc == "api-gateway" else "/health", port))
     lines += ["\n".join(body), ""]
 
-lines += ["volumes:", "  pgdata:", ""]
+# Imported gaming extensions are built from this tree rather than pulled as
+# images, so `docker compose up --build` keeps them in lockstep with main. They
+# share the `gp` network with the audited services; only their own ports and
+# their own MySQL instance are published/created.
+EXTENSIONS = """
+  # --- Imported gaming extensions -------------------------------------------
+  # Aviator client: static SPA on nginx. Its nginx config proxies the legacy
+  # /api/* and /socket.io/* surfaces to the gateway, so the browser only ever
+  # talks to one origin and never sees a service token.
+  aviator-crash:
+    build:
+      context: ../apps/aviator-crash
+    image: gp/aviator-crash:local
+    restart: unless-stopped
+    networks: [gp]
+    ports: ["4000:80"]
+    depends_on:
+      api-gateway:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1/ >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+
+  # Database-adjacent companion. It drives the external Spribe client and has
+  # no listening API of its own; restart is disabled so an unreachable external
+  # game cannot turn into an endless restart loop during `up`.
+  aviator-bot:
+    build:
+      context: ../tools/aviator-bot
+    image: gp/aviator-bot:local
+    restart: "no"
+    networks: [gp]
+    depends_on:
+      aviator-crash:
+        condition: service_started
+    environment:
+      BOT_STRATEGY: "${BOT_STRATEGY:-moderate}"
+      BOT_HEADLESS: "${BOT_HEADLESS:-true}"
+      BOT_BASE_URL: "${BOT_BASE_URL:-https://spribe.co/welcome}"
+
+  # Dedicated MySQL for Win2x. Kept separate from the platform's Postgres: the
+  # imported Laravel app speaks MySQL and owns a completely separate schema.
+  mysql:
+    image: mysql:8.0
+    restart: unless-stopped
+    networks: [gp]
+    volumes: [win2x-mysql:/var/lib/mysql]
+    environment:
+      MYSQL_ROOT_PASSWORD: "${WIN2X_DB_ROOT_PASSWORD:-win2xroot}"
+      MYSQL_DATABASE: "${WIN2X_DB_NAME:-win2x}"
+      MYSQL_USER: "${WIN2X_DB_USER:-win2x}"
+      MYSQL_PASSWORD: "${WIN2X_DB_PASSWORD:-win2x}"
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -p${WIN2X_DB_ROOT_PASSWORD:-win2xroot}"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  win2x:
+    build:
+      context: ../apps/win2x
+    image: gp/win2x:local
+    restart: unless-stopped
+    networks: [gp]
+    ports: ["8100:80"]
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      APP_ENV: "${APP_ENV:-local}"
+      APP_DEBUG: "${APP_DEBUG:-true}"
+      APP_URL: "${WIN2X_APP_URL:-http://localhost:8100}"
+      APP_KEY: "${WIN2X_APP_KEY:-}"
+      DB_CONNECTION: mysql
+      DB_HOST: mysql
+      DB_PORT: "3306"
+      DB_DATABASE: "${WIN2X_DB_NAME:-win2x}"
+      DB_USERNAME: "${WIN2X_DB_USER:-win2x}"
+      DB_PASSWORD: "${WIN2X_DB_PASSWORD:-win2x}"
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+      # Off by default: adminer.php exposes the full database and .env secrets.
+      WIN2X_ADMINER_ENABLED: "${WIN2X_ADMINER_ENABLED:-false}"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1/ >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+"""
+lines[2] = ("# The whole platform as one stack: 21 core services, Postgres, Redis and "
+            "3 imported extensions.")
+lines += [EXTENSIONS]
+lines += ["volumes:", "  pgdata:", "  win2x-mysql:", ""]
 pathlib.Path("infra/docker-compose.stack.yml").write_text("\n".join(lines))
-print(f"wrote infra/docker-compose.stack.yml with {len(port_of)} services")
+print(f"wrote infra/docker-compose.stack.yml with {len(port_of)} core services + 3 extensions")
 PY
 
 python3 -c "
