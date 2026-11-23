@@ -762,3 +762,11 @@ Three go/no-go decisions resolved:
   `/api/*` paths the original client calls are proxied by the gateway with a
   server-injected service token; there is no wildcard upstream proxy and no
   bearer requirement, because the legacy client has no login flow.
+
+- **Realtime CORS rejects wildcards in every environment.** The realtime
+  service registers both Fastify CORS and Socket.io with `credentials: true`,
+  so `CORS_ORIGIN=*` can never yield a browser-acceptable response. The env
+  schema now rejects `*`, defaults to the SPA origin, and parses the comma-
+  separated value into an explicit allowlist. The referenced
+  `docs/specs/00_shared_contracts.md` does not exist in this tree;
+  `docs/00_MASTER_INSTRUCTIONS.md` plus specs 02/04 were used instead.

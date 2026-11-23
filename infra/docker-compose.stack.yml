@@ -577,7 +577,7 @@ services:
       AVIATOR_MAX_BET: "1000"
       AVIATOR_MIN_BET: "1"
       CDN_BASE_URL: "http://cdn.localhost:9000"
-      CORS_ORIGIN: "*"
+      CORS_ORIGIN: "http://localhost:5173"
       CRYPTO_PROVIDER_BASE_URL: "http://crypto-provider.localhost:4010"
       FIAT_PROVIDER_BASE_URL: "http://fiat-provider.localhost:4011"
       GAME_URL: "http://game:3003"

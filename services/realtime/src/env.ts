@@ -7,6 +7,11 @@ import { z } from "zod";
  * gateway uses, so a socket session and a REST session are equally trusted --
  * there is no weaker second identity path into the platform.
  */
+/** Parse the comma-separated CORS_ORIGIN into the array CORS middleware expects. */
+export function realtimeCorsOrigins(value: string): string[] {
+  return value.split(",").map((origin) => origin.trim()).filter(Boolean);
+}
+
 export const realtimeEnvSchema = z.object({
   NODE_ENV: z.enum(["development", "test", "production", "staging"]).default("development"),
   PORT: z.coerce.number().int().positive().default(3010),
@@ -64,22 +69,20 @@ export const realtimeEnvSchema = z.object({
   FEED_MAX: z.coerce.number().int().positive().max(500).default(200),
   /** spec: reject a bet payload above this without touching the game service */
   MAX_BET_AMOUNT: z.string().default("1000000"),
-  CORS_ORIGIN: z.string().default("*"),
+  /**
+   * Browser origins allowed to use the credentialed HTTP/WebSocket CORS paths.
+   * A wildcard is never valid here: both Fastify and Socket.io are registered
+   * with `credentials: true`, and browsers reject `ACAO: *` with credentials.
+   */
+  CORS_ORIGIN: z.string().default("http://localhost:5173"),
   LOG_LEVEL: z.enum(["fatal", "error", "warn", "info", "debug", "trace", "silent"]).default("info"),
-});
+}).refine(
+  (env) => !realtimeCorsOrigins(env.CORS_ORIGIN).includes("*"),
+  {
+    path: ["CORS_ORIGIN"],
+    message: "CORS_ORIGIN must not contain * because realtime CORS uses credentials",
+  },
+);
 
 export type RealtimeEnv = z.output<typeof realtimeEnvSchema>;
 
-/**
- * Same rule as the gateway: a wildcard origin with credentialed sockets is
- * either rejected by the browser or, for non-browser clients, an open door to
- * every site on the internet. Production must name its SPA origins explicitly.
- */
-export function realtimeCorsOrigins(env: RealtimeEnv): string[] | "*" {
-  const origins = env.CORS_ORIGIN.split(",").map((o) => o.trim()).filter(Boolean);
-  if (env.NODE_ENV === "production" && (origins.length === 0 || origins.includes("*"))) {
-    throw new Error("CORS_ORIGIN must be an explicit origin list in production");
-  }
-  if (origins.length === 0 || origins.includes("*")) return "*";
-  return origins;
-}

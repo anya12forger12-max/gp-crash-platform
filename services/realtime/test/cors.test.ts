@@ -8,9 +8,12 @@ const base = {
 };
 
 describe("realtime CORS origins", () => {
-  it("refuses a wildcard in production", () => {
-    const env = realtimeEnvSchema.parse({ ...base, NODE_ENV: "production" });
-    expect(() => realtimeCorsOrigins(env)).toThrow(/CORS_ORIGIN/);
+  it("refuses a wildcard in every environment, including production", () => {
+    for (const NODE_ENV of ["production", "test"] as const) {
+      expect(() => realtimeEnvSchema.parse({ ...base, NODE_ENV, CORS_ORIGIN: "*" })).toThrow(
+        /CORS_ORIGIN must not contain \*/,
+      );
+    }
   });
 
   it("uses an explicit production origin list", () => {
@@ -19,14 +22,15 @@ describe("realtime CORS origins", () => {
       NODE_ENV: "production",
       CORS_ORIGIN: "https://play.example.com, https://admin.example.com",
     });
-    expect(realtimeCorsOrigins(env)).toEqual([
+    expect(realtimeCorsOrigins(env.CORS_ORIGIN)).toEqual([
       "https://play.example.com",
       "https://admin.example.com",
     ]);
   });
 
-  it("keeps the dev/test wildcard for local clients", () => {
+  it("defaults local clients to the SPA origin, not a wildcard", () => {
     const env = realtimeEnvSchema.parse({ ...base, NODE_ENV: "test" });
-    expect(realtimeCorsOrigins(env)).toBe("*");
+    expect(env.CORS_ORIGIN).toBe("http://localhost:5173");
+    expect(realtimeCorsOrigins(env.CORS_ORIGIN)).toEqual(["http://localhost:5173"]);
   });
 });
