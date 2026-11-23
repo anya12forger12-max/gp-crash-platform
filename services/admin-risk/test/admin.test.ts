@@ -8,7 +8,7 @@ import { buildAdminService } from "../src/app.js";
 import { FakeAdminRiskRepository } from "./fake-repo.js";
 import { generateTotpSecret, totp } from "../src/totp.js";
 import { mintAdminToken } from "../src/tokens.js";
-import { auditHash, auditPayload } from "../src/repo.js";
+import { auditHash, auditHashForEntry, auditPayload } from "../src/repo.js";
 
 const env: AdminRiskEnv = adminRiskEnvSchema.parse({
   NODE_ENV: "test",
@@ -444,6 +444,26 @@ describe("admin-risk-service", () => {
       expect(hash({ targetId: "user-2" })).not.toBe(hash({}));
       expect(hash({ ipAddress: "203.0.113.10" })).not.toBe(hash({}));
       expect(hash({ userAgent: "someone-else" })).not.toBe(hash({}));
+    });
+
+    it("keeps legacy rows verifiable without downgrading new ones", () => {
+      const row = {
+        adminId: randomUUID(),
+        action: "USER_BAN",
+        targetResource: "user",
+        targetId: "user-1",
+        ipAddress: "203.0.113.9",
+        userAgent: "operator-laptop",
+        beforeState: null,
+        afterState: { banned: true },
+        previousHash: "0".repeat(64),
+        createdAt: "2026-11-23T00:00:00.000Z",
+      };
+      const legacyHash = auditHash(row.previousHash, row.adminId, row.action, auditPayload(row, 1), row.createdAt);
+      expect(auditHashForEntry({ ...row, payloadVersion: 1 })).toBe(legacyHash);
+      // the version is stored, so a verifier cannot downgrade a v2 row to the
+      // weaker shape and make attribution tampering look legitimate
+      expect(auditHashForEntry({ ...row, payloadVersion: 2 })).not.toBe(legacyHash);
     });
 
     it("writes a verifiable hash-chained log", async () => {

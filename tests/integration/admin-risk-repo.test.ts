@@ -2,7 +2,7 @@ import { describe, it, expect, beforeAll, afterAll, beforeEach } from "vitest";
 import { Pool } from "pg";
 import { randomUUID } from "node:crypto";
 
-import { PgAdminRiskRepository, auditHash, auditPayload } from "../../services/admin-risk/src/repo.js";
+import { PgAdminRiskRepository, auditHashForEntry } from "../../services/admin-risk/src/repo.js";
 
 /**
  * The admin audit trail, against a real database.
@@ -44,33 +44,23 @@ let repo: PgAdminRiskRepository;
 async function chain() {
   const { rows } = await pool.query<{
     sequenceNumber: string; adminId: string; action: string;
-    targetResource: string; beforeState: unknown; afterState: unknown;
-    previousHash: string; currentHash: string; createdAt: Date;
+    targetResource: string; targetId: string | null; ipAddress: string; userAgent: string;
+    beforeState: unknown; afterState: unknown;
+    previousHash: string; currentHash: string; payloadVersion: number; createdAt: Date;
   }>(
     `SELECT sequence_number AS "sequenceNumber", admin_id AS "adminId", action,
             target_resource AS "targetResource", target_id AS "targetId",
             host(ip_address) AS "ipAddress", user_agent AS "userAgent",
             before_state AS "beforeState", after_state AS "afterState",
             previous_hash AS "previousHash", current_hash AS "currentHash",
-            created_at AS "createdAt"
+            payload_version AS "payloadVersion", created_at AS "createdAt"
        FROM audit_logs ORDER BY sequence_number ASC`,
   );
   return rows;
 }
 
 /** The hash the entry should carry, recomputed from what is actually stored. */
-const recompute = (e: {
-  previousHash: string; adminId: string; action: string;
-  targetResource: string; targetId: string | null; ipAddress: string; userAgent: string;
-  beforeState: unknown; afterState: unknown; createdAt: Date;
-}): string =>
-  auditHash(
-    e.previousHash,
-    e.adminId,
-    e.action,
-    auditPayload(e),
-    new Date(e.createdAt).toISOString(),
-  );
+const recompute = (e: Parameters<typeof auditHashForEntry>[0]) => auditHashForEntry(e);
 
 async function makeAdmin(suffix: string): Promise<string> {
   const id = randomUUID();

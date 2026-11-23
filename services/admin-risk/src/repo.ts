@@ -37,6 +37,8 @@ export interface AuditLogRow {
   afterState: Record<string, unknown> | null;
   previousHash: string;
   currentHash: string;
+  /** Which payload shape this row's hash commits to (1 = legacy, 2 = attributed). */
+  payloadVersion: number;
   createdAt: string;
   /** Operator source address (from X-Forwarded-For) and User-Agent at action time. */
   ipAddress: string;
@@ -105,6 +107,18 @@ export function auditHash(prevHash: string, adminId: string, action: string, pay
   return createHash("sha256").update([prevHash, adminId, action, payload, timestamp].join("\0")).digest("hex");
 }
 
+export type AuditPayloadVersion = 1 | 2;
+
+/** Version written into new rows. Version 1 is the historical payload shape. */
+export const AUDIT_PAYLOAD_VERSION: AuditPayloadVersion = 2;
+
+type AuditPayloadInput = Pick<InsertAuditInput, "targetResource" | "targetId" | "ipAddress" | "userAgent"> & {
+  // verifiers read rows back from JSONB as unknown, so the hash helper must
+  // accept that as well as the typed write input
+  beforeState?: unknown;
+  afterState?: unknown;
+};
+
 /**
  * The exact payload committed to by the chain hash.
  *
@@ -112,12 +126,21 @@ export function auditHash(prevHash: string, adminId: string, action: string, pay
  * so the original three-field payload left the most important attribution
  * questions -- which record was changed, and by whom, from where -- outside
  * the hash. An operator with database write access could rewrite the target
- * of a balance adjustment without breaking a single link. Every stored
- * attribution field is therefore folded into the payload that is hashed.
+ * of a balance adjustment without breaking a single link. Version 2 folds
+ * every stored attribution field into the payload that is hashed.
+ *
+ * Version 1 remains reproducible so rows written before the change still
+ * verify. The version is stored on each row; a verifier must never guess it,
+ * or a v2 row could be downgraded to the weaker shape during verification.
  */
-export function auditPayload(
-  input: Pick<InsertAuditInput, "targetResource" | "targetId" | "ipAddress" | "userAgent" | "beforeState" | "afterState">,
-): string {
+export function auditPayload(input: AuditPayloadInput, version: AuditPayloadVersion = AUDIT_PAYLOAD_VERSION): string {
+  if (version === 1) {
+    return JSON.stringify({
+      targetResource: input.targetResource,
+      before: input.beforeState ?? null,
+      after: input.afterState ?? null,
+    });
+  }
   return JSON.stringify({
     targetResource: input.targetResource,
     targetId: input.targetId ?? null,
@@ -126,6 +149,24 @@ export function auditPayload(
     before: input.beforeState ?? null,
     after: input.afterState ?? null,
   });
+}
+
+/** Recompute a stored row's hash using the payload version it was written with. */
+export function auditHashForEntry(entry: AuditPayloadInput & {
+  previousHash: string;
+  adminId: string;
+  action: string;
+  payloadVersion: number;
+  createdAt: string | Date;
+}): string {
+  const version = entry.payloadVersion === 1 ? 1 : AUDIT_PAYLOAD_VERSION;
+  return auditHash(
+    entry.previousHash,
+    entry.adminId,
+    entry.action,
+    auditPayload(entry, version),
+    new Date(entry.createdAt).toISOString(),
+  );
 }
 
 export class PgAdminRiskRepository implements AdminRiskRepository {
@@ -279,12 +320,13 @@ export class PgAdminRiskRepository implements AdminRiskRepository {
       const currentHash = auditHash(previousHash, input.adminId, input.action, auditPayload(input), createdAt);
       const res = await client.query(
         `INSERT INTO audit_logs
-           (id, admin_id, ip_address, user_agent, action, target_resource, target_id, before_state, after_state, previous_hash, current_hash, created_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+           (id, admin_id, ip_address, user_agent, action, target_resource, target_id, before_state, after_state, previous_hash, current_hash, payload_version, created_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
          RETURNING id, sequence_number AS "sequenceNumber", admin_id AS "adminId", action,
                    target_resource AS "targetResource", target_id AS "targetId",
                    before_state AS "beforeState", after_state AS "afterState",
-                   previous_hash AS "previousHash", current_hash AS "currentHash", created_at AS "createdAt"`,
+                   previous_hash AS "previousHash", current_hash AS "currentHash",
+                   payload_version AS "payloadVersion", created_at AS "createdAt"`,
         [
           randomUUID(),
           input.adminId,
@@ -297,6 +339,7 @@ export class PgAdminRiskRepository implements AdminRiskRepository {
           input.afterState === undefined ? null : JSON.stringify(input.afterState),
           previousHash,
           currentHash,
+          AUDIT_PAYLOAD_VERSION,
           createdAt,
         ],
       );
@@ -317,7 +360,8 @@ export class PgAdminRiskRepository implements AdminRiskRepository {
       `SELECT id, sequence_number AS "sequenceNumber", admin_id AS "adminId", action,
               target_resource AS "targetResource", target_id AS "targetId",
               before_state AS "beforeState", after_state AS "afterState",
-              previous_hash AS "previousHash", current_hash AS "currentHash", created_at AS "createdAt",
+              previous_hash AS "previousHash", current_hash AS "currentHash",
+              payload_version AS "payloadVersion", created_at AS "createdAt",
               host(ip_address) AS "ipAddress", user_agent AS "userAgent"
        FROM audit_logs ORDER BY sequence_number DESC LIMIT $1`,
       [limit],

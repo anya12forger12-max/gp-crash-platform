@@ -8,7 +8,7 @@ import type {
   RiskFlagStatus,
   RiskFlagType,
 } from "../src/repo.js";
-import { auditHash, auditPayload } from "../src/repo.js";
+import { AUDIT_PAYLOAD_VERSION, auditHash, auditPayload } from "../src/repo.js";
 import { randomUUID } from "node:crypto";
 
 const NULL_HASH = "0".repeat(64);
@@ -113,6 +113,7 @@ export class FakeAdminRiskRepository implements AdminRiskRepository {
       afterState: input.afterState ?? null,
       previousHash: prev,
       currentHash,
+      payloadVersion: AUDIT_PAYLOAD_VERSION,
       createdAt,
       ipAddress: input.ipAddress,
       userAgent: input.userAgent,
