@@ -107,8 +107,20 @@ describe("game-service routes", () => {
     expect(res.statusCode).toBe(200);
     const state = res.json().data.state;
     expect(state.status).toBe("running");
-    expect(state.crashPoint).toBe("10000");
+    // The outcome stays secret until round.crashed. It is still in the Redis
+    // hash for settlement -- it must simply never cross this public boundary.
+    expect(state.crashPoint).toBeUndefined();
     expect(state.serverSeedHash).toBe(serverSeedHash(repo.serverSeeds[0]!.seed));
+    await app.close();
+  });
+
+  it("GET /v1/games/crash/current reveals the crash point only after the crash", async () => {
+    const { app } = await buildApp();
+    await seedRunningRound(redis, repo);
+    await redis.hset(ROUND_CURRENT_KEY, { status: "crashed", crashPoint: "3.5" });
+    const res = await app.inject({ method: "GET", url: "/v1/games/crash/current" });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().data.state).toMatchObject({ status: "crashed", crashPoint: "3.5" });
     await app.close();
   });
 
@@ -136,10 +148,12 @@ describe("game-service routes", () => {
     });
     const res = await app.inject({ method: "GET", url: "/v1/games/crash/rounds?limit=10" });
     expect(res.statusCode).toBe(200);
-    const items = res.json().data.items as Array<{ roundNumber: number; crashPoint: string }>;
+    const items = res.json().data.items as Array<{ roundNumber: number; crashPoint: string | null }>;
     expect(items.length).toBe(2);
     expect(items[0]!.roundNumber).toBe(2);
     expect(items[1]!.roundNumber).toBe(1);
+    // both rows are still WAITING, so neither outcome may be published here
+    expect(items.every((i) => i.crashPoint === null)).toBe(true);
     await app.close();
   });
 
@@ -239,11 +253,13 @@ describe("game-service routes", () => {
     expect(before.json().data.serverSeed).toBeNull();
     expect(before.json().data.clientSeed).toBe("roundsalt78");
     expect(before.json().data.nonce).toBe(7);
-    expect(before.json().data.crashPoint).toBe("2.25");
-    // revealed → seed surfaces
+    // the outcome is the secret being committed to -- withhold it until reveal
+    expect(before.json().data.crashPoint).toBeNull();
+    // revealed → seed and outcome surface together, so the round is verifiable
     await repo.revealServerSeed(serverSeed.id);
     const after = await app.inject({ method: "GET", url: `/v1/games/fairness/verify/${round.id}` });
     expect(after.json().data.serverSeed).toBe(seed);
+    expect(after.json().data.crashPoint).toBe("2.25");
     await app.close();
   });
 
@@ -440,6 +456,17 @@ describe("game-service routes", () => {
       payload: { userId: USER_ID, roundId, amount: "10", autoCashout: "0.5", idempotencyKey: "bet-badauto-1" },
     });
     expect(badAuto.statusCode).toBe(422);
+
+    // an auto-cashout whose payout would breach max_payout is refused just
+    // like a manual cashout at that multiplier would be
+    const overCap = await app.inject({
+      method: "POST",
+      url: "/internal/bets/place",
+      headers: svc,
+      payload: { userId: USER_ID, roundId, amount: "10", autoCashout: "200000", idempotencyKey: "bet-overcap-1" },
+    });
+    expect(overCap.statusCode).toBe(422);
+    expect(overCap.json().error.code).toBe("BET_LIMIT");
     await app.close();
   });
 

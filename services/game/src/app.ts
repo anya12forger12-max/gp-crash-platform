@@ -831,7 +831,14 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
       serverSeedHash: current.serverSeedHash,
       startsAt: current.startsAt ?? undefined,
       startedAt: current.startedAt ?? undefined,
-      crashPoint: current.crashPoint,
+      // The crash point is the outcome every bet in this round is decided on.
+      // The websocket protocol only reveals it in `round.crashed`; returning it
+      // here for a WAITING/RUNNING round lets a player bet with foreknowledge
+      // (and set auto-cashout just below a known result). The engine still keeps
+      // the value in Redis for settlement -- only this public response masks it.
+      ...(current.status === "crashed" || current.status === "settled"
+        ? { crashPoint: current.crashPoint }
+        : {}),
     };
     return pub(reply, { state });
   });
@@ -842,7 +849,9 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
     const items = rows.map((r) => ({
       roundId: r.id,
       roundNumber: Number(r.roundNumber),
-      crashPoint: r.crashPoint,
+      // Recent rounds include the one being played right now. Mask its outcome
+      // just like /crash/current does -- this endpoint is equally public.
+      crashPoint: r.status === "crashed" || r.status === "settled" ? r.crashPoint : null,
       status: r.status,
       startedAt: r.startedAt,
       endedAt: r.endedAt,
@@ -1874,7 +1883,10 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
       serverSeed: serverSeed?.revealed ? serverSeed.seed : null,
       clientSeed: round.clientSeed,
       nonce: Number(round.nonce),
-      crashPoint: round.crashPoint,
+      // Verification is only meaningful once the server seed is revealed; until
+      // then neither the seed nor the outcome it determines may be disclosed.
+      // This was the same pre-crash leak as /crash/current, via a second door.
+      crashPoint: serverSeed?.revealed === true ? round.crashPoint : null,
       verifiedAt: new Date().toISOString(),
     };
     return pub(reply, result);
@@ -1906,6 +1918,12 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
     if (body.autoCashout) {
       autoCashout = toMoney(body.autoCashout);
       if (toDecimal(autoCashout).lte(1)) return denom(reply, 422, ERROR_CODES.VALIDATION_ERROR, "autoCashout must be above 1");
+      // max_payout applies to automatic cash-outs as well as manual ones:
+      // without this check a maxBet stake with a ~10000x target could commit
+      // the house to a payout far beyond the configured exposure limit.
+      if (toDecimal(moneyMul(amount, autoCashout)).gt(toDecimal(config.maxPayout))) {
+        return denom(reply, 422, ERROR_CODES.BET_LIMIT, "auto-cashout payout exceeds max payout");
+      }
     }
 
     /**

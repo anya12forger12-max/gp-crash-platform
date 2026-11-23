@@ -239,7 +239,12 @@ export interface FairnessVerifyResult {
   serverSeed: string | null;
   clientSeed: string;
   nonce: number;
-  crashPoint: Money;
+  /**
+   * The outcome, only present once the server seed has been revealed. The
+   * crash point is the secret every bet is decided on, so returning it for a
+   * still-open round lets a player pick stakes with foreknowledge.
+   */
+  crashPoint: Money | null;
   verifiedAt: string;
 }
 

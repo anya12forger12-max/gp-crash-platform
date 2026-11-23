@@ -324,10 +324,22 @@ export class CrashRoundEngine {
     for (const raw of Object.values(bets)) {
       const bet = JSON.parse(raw) as LiveBet;
       if (bet.status !== "placed" || bet.autoCashout === null) continue;
-      const auto = toDecimal(bet.autoCashout);
-      if (mult2.gte(auto)) {
-        const payout = toMoney(toDecimal(bet.amount).times(auto));
-        await this.autoCashOut(roundId, bet, payout, bet.autoCashout);
+      const requested = toDecimal(bet.autoCashout);
+      // The manual cash-out route enforces max_payout, but this path computed
+      // its own payout and credited it unchecked. A bet already in flight (or
+      // one written by an older build) could therefore pay far beyond the
+      // configured exposure limit. Honour the highest target the cap allows
+      // instead; placement now rejects over-limit targets at the boundary too.
+      const cap = toDecimal(this.config.maxPayout).div(toDecimal(bet.amount));
+      const capped = !requested.lt(cap);
+      const target = capped ? cap : requested;
+      if (!target.gt(1)) continue;
+      if (mult2.gte(target)) {
+        // Keep the player's original multiplier string when it is within the
+        // cap, so normal settlements record exactly what was requested.
+        const effective: Money = capped ? toMoney(target) : bet.autoCashout;
+        const payout = toMoney(toDecimal(bet.amount).times(toDecimal(effective)));
+        await this.autoCashOut(roundId, bet, payout, effective);
       }
     }
   }

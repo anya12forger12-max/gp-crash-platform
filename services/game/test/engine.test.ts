@@ -48,14 +48,16 @@ class Harness {
     wallet?: FakeWalletClient;
     bets: TestBet[];
     seed?: { seed: string };
+    config?: Partial<RoundEngineConfig>;
   }): Promise<{ crashPoint: string; seedId: string }> {
     let t = 0;
     const base = Date.now();
     if (opts.seed) await this.repo.createServerSeed(opts.seed.seed);
+    const roundConfig = { ...config, ...opts.config };
     const engine = new CrashRoundEngine({
       repo: this.repo,
       redis: this.redis,
-      config,
+      config: roundConfig,
       wallet: opts.wallet ?? this.wallet,
       publish: async (type, payload) => {
         this.published.push({ type, payload });
@@ -211,6 +213,30 @@ describe("crash engine round lifecycle", () => {
       }
     }
     expect(found).toBe(true);
+  });
+
+  it("never credits an auto-cashout beyond max_payout", async () => {
+    // A 10 stake with a 1000x target would pay 10000, far above a cap of 20.
+    // The engine must honour at most 2x (20 / 10) even for a bet already in
+    // flight when the placement check was not in force.
+    let hit = false;
+    for (let i = 0; i < 60 && !hit; i += 1) {
+      await h.reset();
+      const w = new FakeWalletClient({ [USER_ID]: "1000" });
+      const { crashPoint } = await h.runOnce({
+        wallet: w,
+        config: { maxPayout: "20" },
+        bets: [{ userId: USER_ID, amount: "10", autoCashout: "1000" }],
+      });
+      if (Number(crashPoint) < 2) continue; // round ended before the capped target
+      hit = true;
+      const bet = h.repo.bets[0]!;
+      expect(bet.status).toBe("cashed_out");
+      expect(bet.payout).toBe("20");
+      expect(bet.cashoutMultiplier).toBe("2");
+      expect(w.balances.get(USER_ID)).toBe("1020");
+    }
+    expect(hit).toBe(true);
   });
 
   it("multiplierAtElapsedMs reproduces the accepted formula at key points", () => {
