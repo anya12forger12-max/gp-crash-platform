@@ -2,7 +2,7 @@ import { NavLink, useNavigate } from "react-router-dom";
 import { useDispatch, useSelector } from "react-redux";
 import { useEffect, useState } from "react";
 import { Money, OfflineBanner, Badge } from "@gp/ui";
-import { Home, Plane, Wallet as WalletIcon, History, Menu as MenuIcon, LogOut, User as UserIcon, LifeBuoy, Disc, Spade, Bell } from "lucide-react";
+import { Home, Plane, Wallet as WalletIcon, History, Menu as MenuIcon, LogOut, User as UserIcon, Disc, Spade, Bell } from "lucide-react";
 import type { RootState, AppDispatch } from "../app/store.js";
 import { connectivityChanged, sessionCleared, themeChanged } from "../app/store.js";
 import { NotificationBell } from "./notification-bell.js";

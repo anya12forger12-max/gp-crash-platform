@@ -13,18 +13,6 @@ import {
   getUserStats,
 } from "./db.js";
 
-/**
- * The request's route path.
- *
- * Fastify 4 exposes it as `req.routerPath`; Fastify 5 removed that and
- * answers `req.routeOptions.url`. The service is on one of them depending on
- * which copy it was built from, and a probe that silently stopped matching is
- * how a container ends up "unhealthy" while serving perfectly.
- */
-function requestPath(req: { routerPath?: string; routeOptions?: { url?: string }; url?: string }): string {
-  return String(req.routeOptions?.url ?? req.routerPath ?? req.url ?? "");
-}
-
 const SubmitScoreSchema = z.object({
   game_type: z.string().min(1).max(32),
   score: z.coerce.number().int().min(0),
