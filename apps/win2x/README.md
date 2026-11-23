@@ -30,6 +30,10 @@ on an empty database, and generates an application key when `WIN2X_APP_KEY` is
 unset. You do not need to run migrations or import SQL manually. On subsequent
 starts it detects the existing schema and leaves your data untouched.
 
+No default administrator is seeded. The upstream `data.sql` shipped a known
+bcrypt admin hash; it has been removed. Register the first account through the
+normal auth flow, then promote it by setting `is_admin = 1` on its `users` row.
+
 To pin a stable key across rebuilds, set `WIN2X_APP_KEY=base64:...` in your
 environment.
 
