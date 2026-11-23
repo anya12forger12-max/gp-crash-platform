@@ -59,10 +59,4 @@ if [ -z "${APP_KEY:-}" ]; then
   fi
 fi
 
-# adminer.php is a full database admin UI shipped by upstream. Deny it by
-# default (see docker/apache-adminer.conf); operators can opt in explicitly.
-if [ "${WIN2X_ADMINER_ENABLED:-false}" = "true" ]; then
-  echo "[win2x] WARNING: adminer.php is ENABLED and reachable on this port" >&2
-fi
-
 exec apache2-foreground

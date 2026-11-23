@@ -37,9 +37,5 @@ environment.
 
 - `vendor/` is intentionally not committed here; the image installs it with
   Composer from `composer.lock`.
-- `public/adminer.php` ships with the upstream app. It is denied by default by
-  Apache (`docker/apache-adminer.conf`). Set `WIN2X_ADMINER_ENABLED=true` only
-  on a port restricted to a trusted network — it exposes the full database and
-  the credentials in `.env`.
 - This extension is separate from the audited Game/Wallet services. Do not point
   production payment flows at it.

@@ -29,11 +29,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && a2enmod rewrite \
     && rm -rf /var/lib/apt/lists/*
 
-# adminer.php ships in public/. Deny it by default; opt in with
-# WIN2X_ADMINER_ENABLED=true on a port restricted to a trusted network.
-COPY docker/apache-adminer.conf /etc/apache2/conf-available/win2x-adminer.conf
-RUN a2enconf win2x-adminer
-
 # Serve Laravel's public/ directory as the Apache document root.
 ENV APACHE_DOCUMENT_ROOT=/var/www/html/public
 RUN sed -ri -e 's!/var/www/html!${APACHE_DOCUMENT_ROOT}!g' \
