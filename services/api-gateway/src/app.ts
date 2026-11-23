@@ -1,4 +1,4 @@
-import { registerErrorHandler, fetchWithTimeout } from "@gp/config";
+import { canonicalClientIp, parseTrustedProxies, registerErrorHandler, fetchWithTimeout } from "@gp/config";
 import { randomUUID } from "node:crypto";
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
 import cors, { type FastifyCorsOptions } from "@fastify/cors";
@@ -327,11 +327,11 @@ export async function buildGateway(opts: GatewayBuildOptions): Promise<FastifyIn
   const app = Fastify({
     logger: { level: env.LOG_LEVEL },
     genReqId: mintRequestId,
-    // The deployment spec fronts the gateway with nginx, which sets
-    // X-Forwarded-For (09_DEPLOYMENT.md L103-105). Without this, req.ip is the
-    // proxy's address, so per-IP rate limiting would collapse into a single
-    // shared bucket for every client.
-    trustProxy: true,
+    // The deployment spec fronts the gateway with nginx, which overwrites
+    // X-Forwarded-For with $remote_addr (09_DEPLOYMENT.md L103-105). Trust only
+    // configured proxy peers: `true` let any direct caller choose its own IP
+    // for admin token binding, audit IPs and rate limits.
+    trustProxy: env.TRUSTED_PROXY_IPS,
   });
   registerErrorHandler(app);
 
@@ -400,6 +400,27 @@ export async function buildGateway(opts: GatewayBuildOptions): Promise<FastifyIn
     if (!token) return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "missing bearer token");
     const verified = verifyJwt(token, env.JWT_ACCESS_SECRET);
     if (!verified.ok) return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "invalid or expired token");
+
+    /**
+     * A signed token is not a live session. Auth deletes `session:{sid}` when a
+     * user logs out, is suspended or resets a password; without this check the
+     * token kept working until expiry, so revocation took no effect at all.
+     * Older hand-minted tokens have no sid; production tokens always do.
+     */
+    if (env.NODE_ENV === "production" && !verified.sessionId) {
+      return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "token has no session");
+    }
+    if (verified.sessionId) {
+      let sessionUser: string | null;
+      try {
+        sessionUser = await redis.get(`session:${verified.sessionId}`);
+      } catch {
+        return deny(reply, 503, ERROR_CODES.SERVICE_UNAVAILABLE, "session store unavailable");
+      }
+      if (sessionUser !== verified.userId) {
+        return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "session revoked");
+      }
+    }
 
     /**
      * Money routes get their own, much smaller budget.
@@ -628,18 +649,16 @@ export async function buildGateway(opts: GatewayBuildOptions): Promise<FastifyIn
         // header name per OPENCODE_REST_API_MASTER_PROMPT.md §2 ("X-User-Role")
         headers["x-user-role"] = req.gateway.role;
       }
-      // Downstream services need the real client address: admin-risk binds admin
-      // sessions to it and records it in the hash-chained audit log, and the
-      // player services log it for abuse tracking. Forward the edge-set chain
-      // untouched (leftmost hop = originating client) rather than the gateway's
-      // own socket address, which would make every request look identical.
-      const inboundFwd = req.headers["x-forwarded-for"];
-      if (typeof inboundFwd === "string" && inboundFwd.length > 0) {
-        headers["x-forwarded-for"] = inboundFwd;
-      } else {
-        const peer = req.socket.remoteAddress;
-        if (peer) headers["x-forwarded-for"] = peer;
-      }
+      // Downstream services need one canonical client address: admin-risk binds
+      // admin sessions to it and records it in the hash-chained audit log, and
+      // the player services log it for abuse tracking. Never forward the raw
+      // client-supplied chain; the edge sets it, and we resolve it against the
+      // trusted peers before handing it on.
+      headers["x-forwarded-for"] = canonicalClientIp(
+        req.headers as Record<string, unknown>,
+        req.socket.remoteAddress ?? undefined,
+        parseTrustedProxies(env.TRUSTED_PROXY_IPS),
+      );
       const userAgent = req.headers["user-agent"];
       if (typeof userAgent === "string" && userAgent.length > 0) {
         headers["user-agent"] = userAgent;

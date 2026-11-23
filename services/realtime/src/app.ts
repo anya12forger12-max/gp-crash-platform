@@ -4,7 +4,7 @@ import cors from "@fastify/cors";
 import { EventBus } from "@gp/event-bus";
 import { ERROR_CODES, serviceTokenOk } from "@gp/shared-types";
 
-import { realtimeEnvSchema, type RealtimeEnv } from "./env.js";
+import { realtimeCorsOrigins, realtimeEnvSchema, type RealtimeEnv } from "./env.js";
 import { HttpGameClient } from "./game-client.js";
 import { buildRealtime, attachRedisAdapter, type RealtimeHandle } from "./realtime.js";
 
@@ -40,7 +40,7 @@ export async function buildRealtimeService(opts: BuildRealtimeServiceOptions): P
   const env = opts.env;
   const app = Fastify({ logger: env.LOG_LEVEL !== "silent" });
   registerErrorHandler(app as any);
-  await app.register(cors as any, { origin: env.CORS_ORIGIN, credentials: true });
+  await app.register(cors as any, { origin: realtimeCorsOrigins(env), credentials: true });
 
   const eventBus = opts.eventBus ?? new EventBus(env.REDIS_URL);
   const game = opts.game ?? new HttpGameClient(env);

@@ -115,7 +115,11 @@ export async function buildAuthService(opts: AuthBuildOptions): Promise<FastifyI
     const userId = headerString(req.headers, "x-user-id");
     if (!userId) return null;
     const user = await repo.findById(userId);
-    if (!user || user.status === "deleted") return null;
+    // The gateway establishes identity from the token, but a suspension has to
+    // take effect immediately on every downstream call. Trusting x-user-id
+    // alone left suspended accounts able to keep using any route they already
+    // had a token for (including logout-all's peers in other services).
+    if (!user || user.status !== "active") return null;
     return { user, deviceId: headerString(req.headers, "x-device-id") };
   };
 

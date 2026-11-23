@@ -16,7 +16,7 @@ import {
   type AviatorAdapter,
 } from "./aviator.js";
 import { verifyHandshakeToken, type SocketIdentity } from "./auth.js";
-import type { RealtimeEnv } from "./env.js";
+import { realtimeCorsOrigins, type RealtimeEnv } from "./env.js";
 import { HttpGameClient, isValidAmount, isValidBetId, type GameClient } from "./game-client.js";
 
 /**
@@ -61,6 +61,7 @@ export const SERVER_EVENTS = {
   notificationWalletUpdate: "notification:wallet.update",
   notificationVipClaimed: "notification:vip.claimed",
   notificationResponsibleGaming: "notification:responsible-gambling",
+  sessionRevoked: "session:revoked",
 } as const;
 
 export const CLIENT_EVENTS = {
@@ -197,12 +198,13 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
   const feed = new BoundedFeed(env.FEED_MAX);
   const chatHistory: Array<{ username: string; text: string; at: number }> = [];
   const CHAT_MAX = 100;
+  const corsOrigins = realtimeCorsOrigins(env);
 
   const io = opts.createServer
     ? opts.createServer(opts.httpServer)
     : opts.httpServer
-      ? new Server(opts.httpServer, { cors: { origin: env.CORS_ORIGIN, credentials: true } })
-      : new Server({ cors: { origin: env.CORS_ORIGIN, credentials: true } });
+      ? new Server(opts.httpServer, { cors: { origin: corsOrigins, credentials: true } })
+      : new Server({ cors: { origin: corsOrigins, credentials: true } });
 
   /**
    * The legacy Aviator client translates game frames, not platform rules: it
@@ -727,11 +729,22 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
               view: p.view,
             });
             break;
+          case "session.revoked": {
+            // Auth publishes this on logout-all, suspension and password reset.
+            // A socket is a live authenticated session too: leaving it connected
+            // after revocation let a suspended player keep reading the feed and
+            // betting until the JWT expired.
+            const room = `user:${String(p.userId)}`;
+            const sockets = await io.in(room).fetchSockets();
+            for (const socket of sockets) socket.emit(SERVER_EVENTS.sessionRevoked, {});
+            for (const socket of sockets) socket.disconnect(true);
+            break;
+          }
           default:
             break;
         }
       },
-      ["round.waiting", "round.started", "round.crashed", "bet.placed", "bet.settled", "wallet.updated", "poker.table", "poker.hand"],
+      ["round.waiting", "round.started", "round.crashed", "bet.placed", "bet.settled", "wallet.updated", "poker.table", "poker.hand", "session.revoked"],
       {
         group: "realtime",
         consumer: `realtime-${now()}`,
@@ -739,11 +752,11 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
          * The bus pump reads these streams in sequence on one connection,
          * blocking `blockMs` on each empty one, so fan-out latency is bounded
          * by (position in list) x blockMs -- worst case the whole cycle.
-         * At the bus default of 5000ms that is ~35s for the last stream:
+         * At the bus default of 5000ms that is ~40s for the last stream:
          * measured at 25.2s end-to-end against a real Redis by
          * tests/integration/poker-socket.test.ts, which is a poker frame
          * arriving after the turn it decides. 250ms bounds one full cycle of
-         * all eight streams at ~2s, for 32 idle XREADGROUPs/s against Redis.
+         * all nine streams at ~2.25s, for 36 idle XREADGROUPs/s against Redis.
          * Chat and round.tick ride Pub/Sub channels and never see this path;
          * services with one or two streams keep the default, where a full
          * cycle costs one or two blocks.

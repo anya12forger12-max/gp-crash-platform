@@ -156,6 +156,21 @@ describe("auth-service", () => {
     await app.close();
   });
 
+  it("rejects downstream requests for a suspended user even with a valid identity header", async () => {
+    const app = await buildApp();
+    await app.inject({ method: "POST", url: "/v1/auth/register", payload: registerBody });
+    const userId = repo.users[0]!.id;
+    await repo.updateStatus(userId, "suspended");
+    const res = await app.inject({
+      method: "GET",
+      url: "/v1/auth/me",
+      headers: { "x-user-id": userId },
+    });
+    expect(res.statusCode).toBe(401);
+    expect(res.json().error.code).toBe("UNAUTHORIZED");
+    await app.close();
+  });
+
   it("refreshes a token pair, rotating the stored hash", async () => {
     const app = await buildApp();
     await app.inject({ method: "POST", url: "/v1/auth/register", payload: registerBody });

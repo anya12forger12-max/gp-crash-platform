@@ -17,7 +17,7 @@ export const DEPOSIT_STATUSES: readonly PaymentStatus[] = ["pending", "confirmed
 
 export function isPaymentStatus(value: unknown): value is PaymentStatus {
   return typeof value === "string" && (
-    ["pending", "confirmed", "awaiting_approval", "approved", "rejected", "failed", "completed"] as string[]
+    ["pending", "confirmed", "awaiting_approval", "awaiting_second_approval", "approved", "rejected", "failed", "completed"] as string[]
   ).includes(value);
 }
 
