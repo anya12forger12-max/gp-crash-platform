@@ -64,7 +64,9 @@ let wallet: Awaited<ReturnType<typeof buildWalletService>>;
 let rg: Awaited<ReturnType<typeof buildResponsibleGamingService>>;
 
 const token = (sub = PLAYER, deviceId = "dev-1") =>
-  jwt.sign({ sub, role: "player", deviceId }, JWT_SECRET, { algorithm: "HS256" });
+  jwt.sign({ sub, role: "player", deviceId, type: "access" }, JWT_SECRET, {
+    algorithm: "HS256", issuer: "gp-auth", expiresIn: "15m",
+  });
 
 async function serve(app: { listen: (o: { port: number; host: string }) => Promise<string> }): Promise<string> {
   const address = await app.listen({ port: 0, host: "127.0.0.1" });

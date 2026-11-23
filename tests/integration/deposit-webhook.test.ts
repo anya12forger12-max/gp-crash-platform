@@ -161,12 +161,16 @@ async function postWebhook(raw: string): Promise<{ status: number; body: string 
   return { status: res.status, body: await res.text() };
 }
 
-/** Every notNull column the migration declares, read off the migration rather than guessed. */
+/**
+ * Every notNull column the migration declares, read off the migration rather than guessed.
+ * Crypto webhooks below report ERC20, which is a USDT network; the settlement path now
+ * resolves the currency against that network, so an INR row would be a network mismatch.
+ */
 async function seedPendingPayment(amount: string): Promise<string> {
   const id = randomUUID();
   await paymentPool.query(
     `INSERT INTO payments (id, user_id, direction, method, amount, currency, status, provider, created_at, updated_at)
-     VALUES ($1, $2, 'deposit', 'crypto', $3, 'INR', 'pending', 'testnet', now(), now())`,
+     VALUES ($1, $2, 'deposit', 'crypto', $3, 'USDT', 'pending', 'testnet', now(), now())`,
     [id, PLAYER, amount],
   );
   return id;

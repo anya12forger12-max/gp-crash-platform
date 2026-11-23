@@ -180,17 +180,22 @@ describe("the payment repository, executed by Postgres", () => {
     expect(after?.reviewedBy).toBe(admin);
   });
 
-  it("records a provider webhook once and refuses the replay", async () => {
+  it("keeps an unprocessed webhook replayable, then refuses redelivery once processed", async () => {
     const input = {
       provider: "crypto",
       eventId: "evt-0001",
       payload: { txHash: "0xdef", amount: "100" },
     };
-    // providers retry, and a replayed callback must not credit a wallet twice
+    // A replay before the credit succeeds must re-open the same row rather than be
+    // deduped away -- otherwise a wallet blip loses the deposit forever.
     expect(await repo.recordWebhook(input)).toBe(true);
-    expect(await repo.recordWebhook(input)).toBe(false);
+    expect(await repo.recordWebhook(input)).toBe(true);
     const { rows } = await pool.query<{ n: number }>("SELECT count(*)::int AS n FROM webhook_events");
     expect(rows[0]?.n).toBe(1);
+
+    await repo.markWebhookProcessed(input.eventId);
+    // Once the money has moved, an old callback is a no-op.
+    expect(await repo.recordWebhook(input)).toBe(false);
   });
 
   it("finds a payment by its transaction hash, which is how a deposit is matched", async () => {

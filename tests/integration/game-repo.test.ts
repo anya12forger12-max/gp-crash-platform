@@ -188,7 +188,7 @@ describe("the game repository, executed by Postgres", () => {
     });
     expect(bet.amount).toBe("10.00000000");
 
-    const byKey = await repo.findBetByIdempotencyKey("game-bet-key-0001");
+    const byKey = await repo.findBetByIdempotencyKey("game-bet-key-0001", PLAYER);
     expect(byKey?.id).toBe(betId);
   });
 
