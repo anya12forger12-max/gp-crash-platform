@@ -105,6 +105,7 @@ describe("payment service HTTP", () => {
   let repo: FakePaymentRepository;
   let credits: Array<{ userId: string; amount: string; idempotencyKey: string }>;
   let debits: Array<{ userId: string; amount: string; idempotencyKey: string }> & { fail?: boolean };
+  let published: Array<{ type: string; payload: Record<string, unknown> }>;
   const user = { "x-user-id": "user-1" };
   const service = { "x-service-token": env.SERVICE_TOKEN };
 
@@ -113,6 +114,7 @@ describe("payment service HTTP", () => {
     credits = [];
     debits = [];
     debits.fail = false;
+    published = [];
   });
 
   const build = (wallet: boolean = true) =>
@@ -121,6 +123,10 @@ describe("payment service HTTP", () => {
       repo,
       // keep the suite off the network: the rate limiter must not need a real Redis
       redis: new RedisMock() as unknown as TypeRedis,
+      publish: async (type, payload) => {
+        published.push({ type, payload });
+        return { streamKey: "", id: "" };
+      },
       wallet: wallet
         ? {
             credit: async (input) => {
@@ -203,6 +209,17 @@ describe("payment service HTTP", () => {
     expect(credits[0]!.amount).toBe("25.00000000");
     expect(credits[0]!.idempotencyKey).toBe(`deposit:${paymentId}`);
     expect((await repo.findById(paymentId))?.status).toBe("confirmed");
+    expect(published).toHaveLength(1);
+    expect(published[0]).toMatchObject({
+      type: "payment.confirmed",
+      payload: {
+        paymentId,
+        userId: "user-1",
+        direction: "deposit",
+        currency: "USDT",
+        amount: "25.00000000",
+      },
+    });
 
     // the provider retries the same event id: must not credit again
     const retry = await app.inject({
@@ -212,6 +229,56 @@ describe("payment service HTTP", () => {
     });
     expect(retry.json().data).toMatchObject({ processed: false, reason: "duplicate_event" });
     expect(credits).toHaveLength(1);
+    await app.close();
+  });
+
+  it("publishes payment.confirmed only on a fiat deposit's confirmed transition", async () => {
+    const app = await build();
+    const row = await repo.create({
+      userId: "user-1",
+      direction: "deposit",
+      method: "fiat",
+      currency: "USD",
+      amount: "100.00",
+      status: "pending",
+      provider: "fiat",
+    });
+    const pendingEvent = { eventId: "fiat-pending-1", paymentId: row.id, status: "pending" };
+    const pending = await app.inject({
+      method: "POST", url: "/v1/payments/webhook/fiat",
+      headers: { "x-signature": sign(pendingEvent, FIAT_SECRET) },
+      payload: pendingEvent,
+    });
+    expect(pending.statusCode).toBe(200);
+    expect(published).toHaveLength(0);
+    expect(credits).toHaveLength(0);
+
+    const confirmedEvent = { eventId: "fiat-confirmed-1", paymentId: row.id, status: "confirmed", providerRef: "ref-1" };
+    const confirmed = await app.inject({
+      method: "POST", url: "/v1/payments/webhook/fiat",
+      headers: { "x-signature": sign(confirmedEvent, FIAT_SECRET) },
+      payload: confirmedEvent,
+    });
+    expect(confirmed.statusCode).toBe(200);
+    expect(published).toHaveLength(1);
+    expect(published[0]).toMatchObject({
+      type: "payment.confirmed",
+      payload: {
+        paymentId: row.id,
+        userId: "user-1",
+        direction: "deposit",
+        amount: "100.00",
+        currency: "USD",
+      },
+    });
+
+    const repeatEvent = { eventId: "fiat-confirmed-2", paymentId: row.id, status: "confirmed" };
+    await app.inject({
+      method: "POST", url: "/v1/payments/webhook/fiat",
+      headers: { "x-signature": sign(repeatEvent, FIAT_SECRET) },
+      payload: repeatEvent,
+    });
+    expect(published).toHaveLength(1);
     await app.close();
   });
 

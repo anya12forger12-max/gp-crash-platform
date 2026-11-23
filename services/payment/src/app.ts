@@ -173,6 +173,19 @@ export async function buildPaymentService(deps: PaymentAppDeps): Promise<Fastify
 
   const reqId = (req: FastifyRequest): string => String(req.headers["x-request-id"] ?? "");
 
+  /** One canonical confirmation event, with the fields 03_DATABASE.md requires. */
+  const publishConfirmed = async (row: PaymentRow, creditedAmount: string): Promise<void> => {
+    await deps.publish?.("payment.confirmed", {
+      paymentId: row.id,
+      userId: row.userId,
+      direction: row.direction,
+      // A crypto payment is created with amount 0; the provider's webhook is the
+      // first place the real amount exists, and that is what was credited.
+      amount: creditedAmount,
+      currency: row.currency,
+    });
+  };
+
   const requireUser = async (req: FastifyRequest, reply: FastifyReply): Promise<void> => {
     const userId = headerString(req.headers, "x-user-id");
     if (!userId) {
@@ -445,6 +458,7 @@ export async function buildPaymentService(deps: PaymentAppDeps): Promise<Fastify
 
     const row = body.paymentId ? await repo.findById(body.paymentId) : null;
     if (!row) return reply.code(200).send(success({ processed: false, reason: "unknown_payment" }, reqId(req)));
+    const wasConfirmed = row.status === "confirmed";
 
     /**
      * The funds have to have arrived at the address we issued for *this* payment.
@@ -497,6 +511,7 @@ export async function buildPaymentService(deps: PaymentAppDeps): Promise<Fastify
     // payment that the reconciliation pass can finish, never a wallet credit
     // with no record of it
     await repo.setStatus(row.id, "confirmed", { txHash: body.txHash, confirmations });
+    if (!wasConfirmed) await publishConfirmed(row, amount);
     if (!deps.wallet) {
       return reply.code(200).send(success({ processed: true, credited: false, reason: "wallet_not_configured" }, reqId(req)));
     }
@@ -547,7 +562,7 @@ export async function buildPaymentService(deps: PaymentAppDeps): Promise<Fastify
         idempotencyKey: walletCreditKey(row.id),
       });
     }
-    await deps.publish?.("payment.confirmed", { paymentId: row.id, userId: row.userId, amount: row.amount });
+    if (body.status === "confirmed" && row.status !== "confirmed") await publishConfirmed(row, row.amount);
     return reply.code(200).send(success({ processed: true, status: updated?.status }, reqId(req)));
   });
 
