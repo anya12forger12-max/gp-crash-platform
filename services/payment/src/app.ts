@@ -25,7 +25,7 @@ import {
   isAutoApproved,
   resolveFiatProvider,
 } from "./payment.js";
-import { scoreWithdrawal, type RiskBand } from "./risk.js";
+import { scoreWithdrawal } from "./risk.js";
 
 declare module "fastify" {
   interface FastifyRequest {
