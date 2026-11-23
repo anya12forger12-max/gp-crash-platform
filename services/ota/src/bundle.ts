@@ -57,6 +57,10 @@ export interface VersionAnswer {
   checksum: string;
   mandatory: boolean;
   minNativeVersion?: string;
+  /** True when a newer bundle exists but needs a newer native wrapper. */
+  nativeUpdateRequired: boolean;
+  /** Direct APK URL to send the client to when nativeUpdateRequired is true. */
+  apkUrl: string;
 }
 
 export interface CandidateBundle {
@@ -96,5 +100,27 @@ export function resolveVersion(
     checksum: best.checksum,
     mandatory: best.mandatory,
     minNativeVersion: best.minNativeVersion,
+    nativeUpdateRequired: false,
+    apkUrl: "",
   };
+}
+
+/**
+ * The version-control prompt's native gate: if a published bundle would apply
+ * to this client but needs a newer APK, tell the client to upgrade the shell
+ * instead of silently answering "no update". Without this, a wrapper stuck on
+ * an old native version can never learn that an APK upgrade is available.
+ */
+export function nativeGateBlocker(
+  bundles: CandidateBundle[],
+  client: { current: string; native: string },
+): string | null {
+  const blocking = bundles
+    .filter((b) => b.active)
+    // only bundles that would otherwise be an update for this client
+    .filter((b) => compareVersions(b.version, client.current) > 0)
+    // ...but whose shell requirement the client does not meet
+    .filter((b) => compareVersions(client.native, b.minNativeVersion) < 0)
+    .sort((a, b) => compareVersions(b.version, a.version))[0];
+  return blocking?.minNativeVersion ?? null;
 }

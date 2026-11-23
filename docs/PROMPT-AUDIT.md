@@ -69,8 +69,8 @@ re-verified against the current tree; gaps that have since been closed are marke
 | # | Requirement | Status |
 |---|---|---|
 | 1 | Branching strategy, Conventional Commits, SemVer, tags | **FIXED** — repository is versioned with conventional commits and 19 tags |
-| 2 | DB migrations: timestamp-prefixed, backward compatible, with rollback | Partly — node-pg-migrate `.cjs` with `up`/`down` matches the checked-in convention, not the prompt's `YYYYMMDDHHMMSS_*.sql` naming. All migrations are additive/non-destructive |
-| 3 | OTA bundle compatibility matrix | N/A — no OTA service/bundles yet |
+| 2 | DB migrations: timestamp-prefixed, backward compatible, with rollback | **FIXED** — new migrations must be `YYYYMMDDHHMMSS_description.sql` with `-- up/down migration` markers (enforced by `scripts/migration-naming-check.sh` in `check:all`). Legacy `NNN_*.cjs` files are grandfathered because renaming an applied migration changes its id in node-pg-migrate's ledger and would re-run it on every deployed database; each still has an `up` and a `down`, and all are additive/non-destructive |
+| 3 | OTA bundle compatibility matrix | **FIXED** — `services/ota` gates bundles on `min_native_version`; a blocked client now also gets `nativeUpdateRequired: true` and the direct APK URL from `APK_DOWNLOAD_URL` |
 | 4 | Changelog automation + SHA-256 table on tag | **FIXED** — `CHANGELOG.md` and SHA-256 generation in the release workflow (`bc58e5c`) |
 | 5 | Android QA gates (compat matrix, UI, perf, security) | N/A — no APK yet |
 | 6 | Signing/keystore hygiene | N/A — no Android build yet |

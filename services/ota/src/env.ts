@@ -12,6 +12,13 @@ export const otaEnvSchema = z.object({
   REDIS_URL: z.string().min(1).url(),
   SERVICE_TOKEN: z.string().min(16),
   CDN_BASE_URL: z.string().url(),
+  /**
+   * Direct APK download URL returned when the wrapper is too old to run any
+   * published bundle. Empty disables the signal (e.g. in tests); a real
+   * deployment must set it, otherwise the client has nowhere to send users
+   * whose native shell needs upgrading.
+   */
+  APK_DOWNLOAD_URL: z.union([z.string().url(), z.literal("")]).default(""),
   /** Refuse to register a bundle whose checksum is not 64 hex chars. */
   REQUIRE_BUNDLE_CHECKSUM: z
     .enum(["true", "false"])
