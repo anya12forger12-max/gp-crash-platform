@@ -120,6 +120,11 @@ export class FakeGameRepository implements GameRepository {
   }
 
   async setUserSeedClientSeed(userId: string, serverSeedId: string, clientSeed: string): Promise<UserSeedRow> {
+    const existing = await this.getUserSeed(userId, serverSeedId);
+    if (existing) {
+      existing.clientSeed = clientSeed;
+      return existing;
+    }
     return this.getOrCreateUserSeed(userId, serverSeedId, clientSeed, "0");
   }
 
@@ -356,8 +361,8 @@ export class FakeGameRepository implements GameRepository {
     return this.blackjackHands.find((h) => h.id === id) ?? null;
   }
 
-  async findBlackjackHandByIdempotencyKey(key: string): Promise<BlackjackHandRow | null> {
-    return this.blackjackHands.find((h) => h.idempotencyKey === key) ?? null;
+  async findBlackjackHandByIdempotencyKey(key: string, userId: string): Promise<BlackjackHandRow | null> {
+    return this.blackjackHands.find((h) => h.idempotencyKey === key && h.userId === userId) ?? null;
   }
 
   async updateBlackjackHand(

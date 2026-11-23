@@ -300,7 +300,13 @@ export class CrashRoundEngine {
     for (const [betId, raw] of Object.entries(bets)) {
       const bet = JSON.parse(raw) as LiveBet;
       if (bet.status === "placed") {
-        await this.repo.setBetLost(betId);
+        // Claim the loss before touching live state. The manual cash-out route
+        // commits its DB claim and pays the wallet *before* updating Redis; if
+        // that fan-out fails (its outbox branch exists for exactly this case),
+        // the bet is still `placed` here. An unconditional setBetLost then
+        // flipped the paid row to `lost` and emitted a second, contradictory
+        // bet.settled. The conditional claim simply skips already-settled bets.
+        if (!(await this.repo.claimBetLost(betId))) continue;
         bet.status = "lost";
         await this.redis.hset(ROUND_BETS_KEY(roundId), betId, JSON.stringify(bet));
         await this.publish("bet.settled", {
@@ -344,29 +350,37 @@ export class CrashRoundEngine {
     }
   }
 
-  /** Auto-cashout: wallet credit first, then record. No double credit vs the manual route (per-bet idempotency key). */
+  /** Auto-cashout: claim the settlement, credit the wallet, then fan out. */
   private async autoCashOut(roundId: string, bet: LiveBet, payout: Money, multiplier: Money): Promise<void> {
+    // Claim before crediting, exactly as the manual route does. Previously the
+    // engine credited first and then wrote the DB unconditionally: a concurrent
+    // manual cash-out could win the claim while this credit was deduped by the
+    // shared idempotency key, after which the engine overwrote the recorded
+    // payout and emitted a second bet.settled.
+    const claim = await this.repo.claimBetCashout(bet.betId, multiplier, payout);
+    if (!claim) return;
     const wm = await this.wallet.credit({
       userId: bet.userId,
-      amount: payout,
+      amount: claim.payout,
       type: "payout",
       idempotencyKey: `cashout:${bet.betId}`,
     });
     if (!wm.ok) {
       this.log(`auto-cashout credit failed for bet ${bet.betId}: ${wm.code} ${wm.message ?? ""}`);
+      await this.repo.releaseBetCashout(bet.betId, claim.cashoutMultiplier);
       return;
     }
-    await this.cashOutBet(roundId, bet, payout, multiplier);
+    await this.cashOutBet(roundId, bet, claim.payout, claim.cashoutMultiplier);
   }
 
   /**
-   * Record a settled cashout (DB + live Redis + event). Callers are responsible
-   * for having credited the wallet first — the manual route and the auto-cashout
-   * path both use the same `cashout:{betId}` idempotency key, so a retried credit
-   * is a no-op and a bet can never be paid twice.
+   * Fan out an already-claimed cash-out to live Redis and the event stream.
+   *
+   * The caller owns the authoritative DB claim and the wallet credit. Writing
+   * the bet row again here would let a stale auto-cashout overwrite the payout
+   * actually recorded by the request that won the claim.
    */
   async cashOutBet(roundId: string, bet: LiveBet, payout: Money, multiplier: Money): Promise<void> {
-    await this.repo.setBetCashout(bet.betId, multiplier, payout);
     await this.redis.hset(ROUND_BETS_KEY(roundId), bet.betId, JSON.stringify({ ...bet, status: "cashed_out" }));
     await this.publish("bet.settled", {
       betId: bet.betId,

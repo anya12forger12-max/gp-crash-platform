@@ -267,7 +267,7 @@ export interface GameRepository {
   // blackjack hands
   insertBlackjackHand(input: InsertBlackjackHandInput): Promise<BlackjackHandRow>;
   getBlackjackHand(id: string): Promise<BlackjackHandRow | null>;
-  findBlackjackHandByIdempotencyKey(key: string): Promise<BlackjackHandRow | null>;
+  findBlackjackHandByIdempotencyKey(key: string, userId: string): Promise<BlackjackHandRow | null>;
   /**
    * Conditional update: only the request that still sees `player_turn` at the
    * expected shoe position may change the hand. Two concurrent hits therefore
@@ -416,7 +416,20 @@ export class PgGameRepository implements GameRepository {
   }
 
   async setUserSeedClientSeed(userId: string, serverSeedId: string, clientSeed: string): Promise<UserSeedRow> {
-    return this.getOrCreateUserSeed(userId, serverSeedId, clientSeed, "0");
+    // This used to delegate to getOrCreateUserSeed, whose ON CONFLICT branch
+    // deliberately leaves client_seed alone. Since /fairness/seeds creates the
+    // row on first read, a player's chosen seed was silently discarded in
+    // production while the in-memory fake happened to work. Upsert with an
+    // explicit client_seed update so the published commitment always reflects
+    // the player's choice.
+    return this.one<UserSeedRow>(
+      `INSERT INTO user_seeds (id, user_id, server_seed_id, client_seed, nonce)
+       VALUES ($1, $2, $3, $4, '0')
+       ON CONFLICT (user_id, server_seed_id) DO UPDATE SET client_seed = EXCLUDED.client_seed
+       RETURNING id, user_id AS "userId", server_seed_id AS "serverSeedId", client_seed AS "clientSeed",
+                 nonce, active, created_at AS "createdAt"`,
+      [randomUUID(), userId, serverSeedId, clientSeed],
+    ).then((r) => r as UserSeedRow);
   }
 
   async nextUserSeedNonce(userId: string, serverSeedId: string): Promise<string> {
@@ -658,12 +671,16 @@ export class PgGameRepository implements GameRepository {
     );
   }
 
-  async findBlackjackHandByIdempotencyKey(key: string): Promise<BlackjackHandRow | null> {
+  async findBlackjackHandByIdempotencyKey(key: string, userId: string): Promise<BlackjackHandRow | null> {
+    // Scope the replay to its owner. Idempotency keys are client-supplied, so
+    // looking up by key alone let one player replay another player's hand --
+    // cards, stake, payout and seeds in the response -- simply by reusing the
+    // key. Bet replays already carry the user id; blackjack must too.
     return this.one<BlackjackHandRow>(
       `SELECT ${BLACKJACK_COLUMNS}
        FROM blackjack_hands h JOIN server_seeds s ON s.id = h.server_seed_id
-       WHERE h.idempotency_key = $1`,
-      [key],
+       WHERE h.idempotency_key = $1 AND h.user_id = $2`,
+      [key, userId],
     );
   }
 

@@ -184,6 +184,17 @@ describe("game-service routes", () => {
     });
     expect(res.statusCode).toBe(200);
     expect(res.json().data.clientSeed).toBe("myclientseed42");
+    // /fairness/seeds has already created the row at this point, so a second
+    // change must overwrite it rather than being swallowed by an upsert that
+    // leaves client_seed untouched (the production regression).
+    const changed = await app.inject({
+      method: "POST",
+      url: "/v1/games/fairness/client-seed",
+      headers: auth,
+      payload: { clientSeed: "mynewseed99" },
+    });
+    expect(changed.statusCode).toBe(200);
+    expect(changed.json().data.clientSeed).toBe("mynewseed99");
     const bad = await app.inject({
       method: "POST",
       url: "/v1/games/fairness/client-seed",

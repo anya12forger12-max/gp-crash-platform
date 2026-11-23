@@ -49,6 +49,8 @@ class Harness {
     bets: TestBet[];
     seed?: { seed: string };
     config?: Partial<RoundEngineConfig>;
+    /** Simulate a manual cash-out whose Redis fan-out failed after the DB claim. */
+    settleInDb?: boolean;
   }): Promise<{ crashPoint: string; seedId: string }> {
     let t = 0;
     const base = Date.now();
@@ -83,6 +85,7 @@ class Harness {
                 idempotencyKey: `bet-${betId}`,
               });
               await this.redis.hset(ROUND_BETS_KEY(roundId), betId, JSON.stringify({ betId, userId: b.userId, amount: b.amount, autoCashout: b.autoCashout, status: "placed" }));
+              if (opts.settleInDb) await this.repo.claimBetCashout(betId, "2", "20");
               exposure = String(Number(exposure) + Number(b.amount));
             }
             await this.redis.incrbyfloat(ROUND_EXPOSURE_KEY(roundId), exposure);
@@ -139,7 +142,8 @@ describe("crash engine round lifecycle", () => {
 
     const bet = h.repo.bets[0]!;
     expect(bet.status).toBe("lost");
-    expect(bet.payout).toBe("0");
+    // claimBetLost mirrors NUMERIC(20,8), as the real DB returns it
+    expect(bet.payout).toBe("0.00000000");
     const settled = h.published.filter((e) => e.type === "bet.settled");
     expect(settled.length).toBe(1);
     expect(settled[0]!.payload).toMatchObject({ betId: bet.id, payout: "0", status: "lost", amount: "50" });
@@ -176,7 +180,7 @@ describe("crash engine round lifecycle", () => {
 
     const loser = h.repo.bets.find((b) => b.id !== bet.id)!;
     expect(loser.status).toBe("lost");
-    expect(loser.payout).toBe("0");
+    expect(loser.payout).toBe("0.00000000");
     const settled = h.published.filter((e) => e.type === "bet.settled");
     expect(settled.length).toBe(2);
     const items = settled.map((e) => e.payload);
@@ -195,7 +199,7 @@ describe("crash engine round lifecycle", () => {
     });
     const bet = h.repo.bets[0]!;
     expect(bet.status).toBe("lost");
-    expect(bet.payout).toBe("0");
+    expect(bet.payout).toBe("0.00000000");
     expect(h.repo.rounds[0]!.status).toBe("settled");
   });
 
@@ -208,11 +212,26 @@ describe("crash engine round lifecycle", () => {
       const bet = h.repo.bets[0]!;
       if (bet.status === "lost") {
         found = true;
-        expect(bet.payout).toBe("0");
+        expect(bet.payout).toBe("0.00000000");
         expect(w.balances.get(USER_ID)).toBe("100");
       }
     }
     expect(found).toBe(true);
+  });
+
+  it("does not overwrite a paid win when the crash settles a stale live bet", async () => {
+    // The manual route claims and pays in the DB before it updates Redis. If
+    // that fan-out fails, the bet is still `placed` in the round hash; crash
+    // settlement must leave the paid row alone and emit no second event.
+    await h.runOnce({
+      wallet: new FakeWalletClient({ [USER_ID]: "1000" }),
+      settleInDb: true,
+      bets: [{ userId: USER_ID, amount: "10", autoCashout: null }],
+    });
+    const bet = h.repo.bets[0]!;
+    expect(bet.status).toBe("cashed_out");
+    expect(bet.payout).toBe("20");
+    expect(h.published.filter((e) => e.type === "bet.settled")).toHaveLength(0);
   });
 
   it("never credits an auto-cashout beyond max_payout", async () => {

@@ -221,6 +221,27 @@ export async function findReplayBet(
   return null;
 }
 
+/** The blackjack equivalent of findReplayBet, scoped to the hand's owner. */
+export async function findReplayBlackjackHand(
+  repo: Pick<GameRepository, "findBlackjackHandByIdempotencyKey">,
+  key: string,
+  userId: string,
+  opts: { attempts?: number; delayMs?: number; sleep?: (ms: number) => Promise<void> } = {},
+): Promise<BlackjackHandRow | null> {
+  // Idempotency keys are client-supplied. Without an owner, a replay lookup
+  // could return another player's hand (cards, stake, payout and seeds).
+  if (!userId) return null;
+  const attempts = opts.attempts ?? 60;
+  const delayMs = opts.delayMs ?? 50;
+  const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  for (let i = 0; i < attempts; i++) {
+    const hand = await repo.findBlackjackHandByIdempotencyKey(key, userId);
+    if (hand) return hand;
+    if (i < attempts - 1) await sleep(delayMs);
+  }
+  return null;
+}
+
 /**
  * Credit a payout, retrying a *transient* failure.
  *
@@ -381,23 +402,6 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
       }
       throw err;
     }
-  };
-
-  /**
-   * Wait briefly for a duplicate deal's hand to become visible.
-   *
-   * A duplicate deal loses the wallet race at the debit, which commits before the
-   * winner has written its hand. Polling a bounded moment lets the loser replay
-   * the real hand instead of answering a conflict with no hand id -- the same
-   * reasoning as `findReplayBet`, but for the hand row rather than the bet.
-   */
-  const findReplayBlackjackHand = async (key: string): Promise<BlackjackHandRow | null> => {
-    for (let i = 0; i < 60; i++) {
-      const hand = await repo.findBlackjackHandByIdempotencyKey(key);
-      if (hand) return hand;
-      await new Promise<void>((resolve) => setTimeout(resolve, 50));
-    }
-    return null;
   };
 
   const blackjackView = (hand: BlackjackHandRow) => {
@@ -1141,7 +1145,7 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
 
     // idempotency before the wallet, so a retried deal replays the hand rather
     // than staking the player twice
-    const existing = await repo.findBlackjackHandByIdempotencyKey(body.idempotencyKey);
+    const existing = await repo.findBlackjackHandByIdempotencyKey(body.idempotencyKey, body.userId);
     if (existing) {
       return pub(reply, {
         hand: blackjackView(existing),
@@ -1188,7 +1192,7 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
     const wm = await wallet.debit({ userId: body.userId, amount, type: "bet", idempotencyKey: `bet:${betId}` });
     if (!wm.ok) {
       if (wm.code === "IDEMPOTENCY_CONFLICT") {
-        const twin = await findReplayBlackjackHand(body.idempotencyKey);
+        const twin = await findReplayBlackjackHand(repo, body.idempotencyKey, body.userId);
         if (twin) {
           return pub(reply, {
             hand: blackjackView(twin),
@@ -1218,7 +1222,7 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
       });
     } catch (err) {
       if (isUniqueViolation(err)) {
-        const twin = await findReplayBlackjackHand(body.idempotencyKey);
+        const twin = await findReplayBlackjackHand(repo, body.idempotencyKey, body.userId);
         if (twin) {
           return pub(reply, {
             hand: blackjackView(twin),
@@ -1266,7 +1270,7 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
       });
     } catch (err) {
       if (isUniqueViolation(err)) {
-        const twin = await findReplayBlackjackHand(body.idempotencyKey);
+        const twin = await findReplayBlackjackHand(repo, body.idempotencyKey, body.userId);
         if (twin) {
           return pub(reply, {
             hand: blackjackView(twin),

@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
-import type { BetRow } from "../src/repo.js";
-import { findReplayBet } from "../src/app.js";
+import type { BetRow, BlackjackHandRow } from "../src/repo.js";
+import { findReplayBet, findReplayBlackjackHand } from "../src/app.js";
 
 /**
  * The replay lookup a duplicate request depends on, proven against a repository that
@@ -120,5 +120,57 @@ describe("the replay lookup waits for a slow winner", () => {
       { sleep: async () => undefined },
     );
     expect(found?.id).toBe("b-after-throw");
+  });
+});
+
+describe("blackjack replay lookup is owner-scoped", () => {
+  const hand = (id: string): BlackjackHandRow => ({ id } as BlackjackHandRow);
+
+  it("passes the caller's user id to the repository on every attempt", async () => {
+    const seen: string[] = [];
+    const found = await findReplayBlackjackHand(
+      {
+        async findBlackjackHandByIdempotencyKey(key, userId) {
+          seen.push(userId);
+          return userId === "user-2" ? hand("h-other") : null;
+        },
+      },
+      "shared-key",
+      "user-1",
+      { attempts: 3, sleep: async () => undefined },
+    );
+    expect(found).toBeNull();
+    expect(seen).toEqual(["user-1", "user-1", "user-1"]);
+  });
+
+  it("replays the hand only for the player who owns it", async () => {
+    const found = await findReplayBlackjackHand(
+      {
+        async findBlackjackHandByIdempotencyKey(_key, userId) {
+          return userId === "user-1" ? hand("h-mine") : null;
+        },
+      },
+      "shared-key",
+      "user-1",
+      { sleep: async () => undefined },
+    );
+    expect(found?.id).toBe("h-mine");
+  });
+
+  it("never looks up a hand without an authenticated owner", async () => {
+    let calls = 0;
+    const found = await findReplayBlackjackHand(
+      {
+        async findBlackjackHandByIdempotencyKey() {
+          calls++;
+          return hand("h-any");
+        },
+      },
+      "shared-key",
+      "",
+      { sleep: async () => undefined },
+    );
+    expect(found).toBeNull();
+    expect(calls).toBe(0);
   });
 });
