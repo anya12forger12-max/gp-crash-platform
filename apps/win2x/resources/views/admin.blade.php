@@ -85,7 +85,7 @@
 									<h4 class="kt-menu__section-text">Site management</h4>
 									<i class="kt-menu__section-icon flaticon-more-v2"></i>
 								</li>
-								<li class="kt-menu__item {{ Request::is('admin/users') ? 'kt-menu__item--active' : '' || Request::is('admin/user/*') ? 'kt-menu__item--active' : '' }}" aria-haspopup="true">
+								<li class="kt-menu__item {{ (Request::is('admin/users') || Request::is('admin/user/*')) ? 'kt-menu__item--active' : '' }}" aria-haspopup="true">
 									<a href="/admin/users" class="kt-menu__link">
 										<span class="kt-menu__link-icon">
 											<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="24px" height="24px" viewBox="0 0 24 24" version="1.1" class="kt-svg-icon">

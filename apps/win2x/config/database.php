@@ -115,15 +115,22 @@ return [
 
         'client' => 'predis',
 
-        'default' => [
-            'scheme' => 'unix',
-            'path' => '/var/run/redis/redis.sock'
-            // 'host' => env('REDIS_HOST', '127.0.0.1'),
-            // 'password' => env('REDIS_PASSWORD', null),
-            // 'port' => env('REDIS_PORT', 6379),
-            // 'database' => 0,
-            // 'unix-socket' => '/var/run/redis/redis.sock'
-        ],
+        // Upstream hardcoded a unix socket at /var/run/redis/redis.sock, which
+        // makes REDIS_HOST/REDIS_PORT dead config and breaks the Docker overlay
+        // (and local runs) where Redis is a TCP service. Prefer TCP when a host
+        // is configured; keep the socket as a fallback for the original deploy.
+        'default' => env('REDIS_HOST')
+            ? [
+                'scheme' => 'tcp',
+                'host' => env('REDIS_HOST', '127.0.0.1'),
+                'password' => env('REDIS_PASSWORD') ?: null,
+                'port' => env('REDIS_PORT', 6379),
+                'database' => 0,
+            ]
+            : [
+                'scheme' => 'unix',
+                'path' => env('REDIS_SOCKET', '/var/run/redis/redis.sock'),
+            ],
 
     ],
 
