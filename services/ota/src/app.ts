@@ -4,7 +4,7 @@ import cors, { type FastifyCorsOptions } from "@fastify/cors";
 import { randomUUID } from "node:crypto";
 import { Redis } from "ioredis";
 import { z } from "zod";
-import { ERROR_CODES, type ApiErrorResponse, type ApiSuccessResponse } from "@gp/shared-types";
+import { ERROR_CODES, serviceTokenOk, type ApiErrorResponse, type ApiSuccessResponse } from "@gp/shared-types";
 import type { OtaEnv } from "./env.js";
 import type { OtaRepository } from "./repo.js";
 import { isSafeFilename, isSha256, nativeGateBlocker, resolveVersion, type VersionAnswer } from "./bundle.js";
@@ -76,8 +76,8 @@ export async function buildOtaService(deps: OtaAppDeps): Promise<FastifyInstance
 
   const reqId = (req: FastifyRequest): string => String(req.headers["x-request-id"] ?? "");
   const requireServiceToken = async (req: FastifyRequest, reply: FastifyReply): Promise<void> => {
-    if (headerString(req.headers, "x-service-token") !== env.SERVICE_TOKEN) {
-      void deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "invalid service token");
+    if (!serviceTokenOk(req.headers, env.SERVICE_TOKEN)) {
+      return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "invalid service token");
     }
   };
 
