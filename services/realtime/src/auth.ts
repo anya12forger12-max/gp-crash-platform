@@ -13,6 +13,37 @@ export interface SocketIdentity {
   userId: string;
   username?: string;
   roles: string[];
+  /**
+   * Live-session id from the access token. Auth deletes `session:<sid>` on
+   * logout, password reset and suspension, so its absence means a signed but
+   * revoked token. Pre-`sid` tokens are accepted for rolling compatibility.
+   */
+  sessionId?: string;
+}
+
+/** Redis-shaped seam for checking whether a token's session is still live. */
+export interface SessionStore {
+  get(key: string): Promise<string | null>;
+}
+
+/**
+ * Fail-closed session-liveness check, mirroring the REST gateway.
+ *
+ * A token without `sid` predates revocation support and stays valid for rolling
+ * deployments. A token *with* `sid` must find a matching `session:<sid>` value;
+ * if the store is unreachable or unconfigured, the safe answer is refusal.
+ */
+export async function sessionStillLive(
+  store: SessionStore | undefined,
+  identity: SocketIdentity,
+): Promise<boolean> {
+  if (!identity.sessionId) return true;
+  if (!store) return false;
+  try {
+    return (await store.get(`session:${identity.sessionId}`)) === identity.userId;
+  } catch {
+    return false;
+  }
 }
 
 export type VerifyResult =
@@ -68,6 +99,7 @@ export function verifyHandshakeToken(
         userId,
         username: typeof claims.username === "string" ? claims.username : undefined,
         roles,
+        sessionId: typeof claims.sid === "string" && claims.sid.length > 0 ? claims.sid : undefined,
       },
     };
   } catch (err) {

@@ -15,7 +15,7 @@ import {
   createAviatorAdapter,
   type AviatorAdapter,
 } from "./aviator.js";
-import { verifyHandshakeToken, type SocketIdentity } from "./auth.js";
+import { verifyHandshakeToken, sessionStillLive, type SessionStore, type SocketIdentity } from "./auth.js";
 import type { RealtimeEnv } from "./env.js";
 import { HttpGameClient, isValidAmount, isValidBetId, type GameClient } from "./game-client.js";
 
@@ -150,6 +150,11 @@ export interface RealtimeOptions {
    */
   checkResponsibleGaming?: typeof checkResponsibleGaming;
   /**
+   * Live-session store for access tokens carrying a `sid`. Production injects a
+   * Redis client; tests that mint sid-less tokens need no store.
+   */
+  sessionStore?: SessionStore;
+  /**
    * The http server to mount sockets on. When omitted socket.io creates its own
    * server, which is what a standalone deployment wants.
    */
@@ -235,10 +240,11 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
     logger: log,
     fetchImpl: opts.fetchImpl,
     checkResponsibleGaming: opts.checkResponsibleGaming,
+    sessionStore: opts.sessionStore,
   });
 
   // ---- authentication and player-protection on handshake ----
-  io.use((socket, next) => {
+  io.use(async (socket, next) => {
     const token = socket.handshake.auth?.token ?? socket.handshake.query?.token;
     // The marker, not the presence of a token, decides which protocol this
     // socket speaks. A legacy client that echoes a token in its handshake still
@@ -270,6 +276,12 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
             ? "TOKEN_EXPIRED"
             : ERROR_CODES.UNAUTHORIZED;
       return next(Object.assign(new Error(verdict.reason), { data: { code } }));
+    }
+    // A signed token is not a live session: logout, password reset and
+    // suspension delete `session:<sid>`, and a stolen socket token must die
+    // with it rather than stay connected for the rest of its TTL.
+    if (!(await sessionStillLive(opts.sessionStore, verdict.identity))) {
+      return next(Object.assign(new Error("session revoked"), { data: { code: ERROR_CODES.UNAUTHORIZED } }));
     }
     socket.data.identity = verdict.identity as SocketIdentity;
 

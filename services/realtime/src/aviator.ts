@@ -4,7 +4,7 @@ import type { Socket } from "socket.io";
 import { checkResponsibleGaming, walletServiceToken } from "@gp/config";
 import { ERROR_CODES } from "@gp/shared-types";
 
-import { verifyHandshakeToken, type SocketIdentity } from "./auth.js";
+import { verifyHandshakeToken, sessionStillLive, type SessionStore, type SocketIdentity } from "./auth.js";
 import type { RealtimeEnv } from "./env.js";
 import type { GameClient } from "./game-client.js";
 
@@ -82,6 +82,8 @@ export interface AviatorAdapterOptions {
   logger?: Logger;
   fetchImpl?: typeof fetch;
   checkResponsibleGaming?: typeof checkResponsibleGaming;
+  /** Same session-liveness store the canonical handshake uses. */
+  sessionStore?: SessionStore;
 }
 
 export interface AviatorAdapter {
@@ -393,6 +395,10 @@ export function createAviatorAdapter(opts: AviatorAdapterOptions): AviatorAdapte
     );
     if (!verdict.ok) {
       socket.emit(AVIATOR_SERVER_EVENTS.error, { index: "f", message: "invalid or expired session" });
+      return null;
+    }
+    if (!(await sessionStillLive(opts.sessionStore, verdict.identity))) {
+      socket.emit(AVIATOR_SERVER_EVENTS.error, { index: "f", message: "session revoked" });
       return null;
     }
     const identity = verdict.identity;

@@ -2,11 +2,13 @@ import { registerErrorHandler, checkResponsibleGaming } from "@gp/config";
 import Fastify from "fastify";
 import cors from "@fastify/cors";
 import { EventBus } from "@gp/event-bus";
+import Redis from "ioredis";
 import { ERROR_CODES, serviceTokenOk } from "@gp/shared-types";
 
 import { realtimeEnvSchema, type RealtimeEnv } from "./env.js";
 import { HttpGameClient } from "./game-client.js";
 import { buildRealtime, attachRedisAdapter, type RealtimeHandle } from "./realtime.js";
+import type { SessionStore } from "./auth.js";
 
 /**
  * Realtime service HTTP surface.
@@ -30,6 +32,8 @@ export interface BuildRealtimeServiceOptions {
    * places a bet: without a control -- real or stubbed -- every bet is refused.
    */
   checkResponsibleGaming?: typeof checkResponsibleGaming;
+  /** Session-liveness store; production uses a dedicated Redis connection. */
+  sessionStore?: SessionStore;
 }
 
 export async function buildRealtimeService(opts: BuildRealtimeServiceOptions): Promise<{
@@ -43,6 +47,13 @@ export async function buildRealtimeService(opts: BuildRealtimeServiceOptions): P
   await app.register(cors as any, { origin: env.CORS_ORIGIN, credentials: true });
 
   const eventBus = opts.eventBus ?? new EventBus(env.REDIS_URL);
+  const sessionRedis = opts.sessionStore
+    ? null
+    : new Redis(env.REDIS_URL, { maxRetriesPerRequest: 3, lazyConnect: true });
+  const sessionStore = opts.sessionStore ?? (sessionRedis as NonNullable<typeof opts.sessionStore>);
+  // A transient Redis failure is reported by the fail-closed liveness check, not
+  // by an unhandled 'error' event that takes the process down.
+  sessionRedis?.on("error", () => undefined);
   const game = opts.game ?? new HttpGameClient(env);
 
   // Socket.io is attached to Fastify's own HTTP server.
@@ -61,6 +72,7 @@ export async function buildRealtimeService(opts: BuildRealtimeServiceOptions): P
     // forwarded: without this the injected control is silently dropped and the caller
     // believes it configured enforcement it never reached
     checkResponsibleGaming: opts.checkResponsibleGaming,
+    sessionStore,
   });
 
   let adapter: { pub: ReturnType<typeof attachRedisAdapter>["pub"]; sub: ReturnType<typeof attachRedisAdapter>["sub"] } | null =
@@ -151,6 +163,7 @@ export async function buildRealtimeService(opts: BuildRealtimeServiceOptions): P
       await Promise.allSettled([adapter.pub.quit(), adapter.sub.quit()]);
     }
     await eventBus.close().catch(() => undefined);
+    if (sessionRedis) await sessionRedis.quit().catch(() => undefined);
     await app.close().catch(() => undefined);
   };
 
