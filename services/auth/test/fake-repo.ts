@@ -160,6 +160,16 @@ export class FakeAuthRepository implements AuthRepository {
     if (s) { s.refreshTokenHash = refreshTokenHash; s.expiresAt = expiresAt; }
   }
 
+  async rotateSessionIfActive(id: string, refreshTokenHash: string, expiresAt: string): Promise<boolean> {
+    const s = this.sessions.find((x) => x.id === id);
+    if (!s || s.revoked || new Date(s.expiresAt).getTime() <= Date.now()) return false;
+    const u = this.users.find((x) => x.id === s.userId);
+    if (!u || u.status !== "active") return false;
+    s.refreshTokenHash = refreshTokenHash;
+    s.expiresAt = expiresAt;
+    return true;
+  }
+
   async revokeSession(id: string): Promise<void> {
     const s = this.sessions.find((x) => x.id === id);
     if (s) s.revoked = true;

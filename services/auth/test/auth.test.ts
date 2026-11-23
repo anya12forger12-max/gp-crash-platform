@@ -409,6 +409,66 @@ describe("auth-service", () => {
     await app.close();
   });
 
+  it("refuses to refresh a session after the account is suspended", async () => {
+    const app = await buildApp();
+    await app.inject({ method: "POST", url: "/v1/auth/register", payload: registerBody });
+    const login = await app.inject({ method: "POST", url: "/v1/auth/login", payload: loginBody });
+    const oldRefresh = login.json().data.tokens.refreshToken;
+    const familyId = (jwt.decode(oldRefresh) as { familyId: string }).familyId;
+
+    const suspended = await app.inject({
+      method: "PATCH",
+      url: `/internal/users/${repo.users[0]!.id}/status`,
+      headers: { "x-service-token": env.SERVICE_TOKEN },
+      payload: { status: "suspended" },
+    });
+    expect(suspended.statusCode).toBe(200);
+
+    const res = await app.inject({ method: "POST", url: "/v1/auth/refresh", payload: { refreshToken: oldRefresh } });
+    expect(res.statusCode).toBe(401);
+    expect(res.json().data).toBeUndefined();
+    expect(await redis.get(`session:${familyId}`)).toBeNull();
+    await app.close();
+  });
+
+  it("does not resurrect a liveness key when suspension lands mid-refresh", async () => {
+    const app = await buildApp();
+    await app.inject({ method: "POST", url: "/v1/auth/register", payload: registerBody });
+    const login = await app.inject({ method: "POST", url: "/v1/auth/login", payload: loginBody });
+    const oldRefresh = login.json().data.tokens.refreshToken;
+    const familyId = (jwt.decode(oldRefresh) as { familyId: string }).familyId;
+    const original = repo.rotateSessionIfActive.bind(repo);
+    repo.rotateSessionIfActive = async (id, hash, expiresAt) => {
+      // The admin revocation commits after the DB rotate succeeded but before
+      // this request rewrites the Redis liveness marker.
+      await redis.set(`session:revoked:${familyId}`, "1", "PX", env.REFRESH_TOKEN_TTL_MS);
+      await repo.revokeAllSessions(repo.users[0]!.id);
+      await redis.del(`session:${familyId}`);
+      await repo.rotateSession(id, hash, expiresAt);
+      return true;
+    };
+    const res = await app.inject({ method: "POST", url: "/v1/auth/refresh", payload: { refreshToken: oldRefresh } });
+    expect(res.statusCode).toBe(401);
+    expect(await redis.get(`session:${familyId}`)).toBeNull();
+    repo.rotateSessionIfActive = original;
+    await app.close();
+  });
+
+  it("rejects authenticated actions for a suspended account", async () => {
+    const app = await buildApp();
+    await app.inject({ method: "POST", url: "/v1/auth/register", payload: registerBody });
+    const headers = { "x-user-id": repo.users[0]!.id };
+    await repo.updateStatus(repo.users[0]!.id, "suspended");
+    const res = await app.inject({ method: "GET", url: "/v1/auth/me", headers });
+    expect(res.statusCode).toBe(401);
+    const change = await app.inject({
+      method: "POST", url: "/v1/auth/password/change", headers,
+      payload: { currentPassword: "supersecret1", newPassword: "password123" },
+    });
+    expect(change.statusCode).toBe(401);
+    await app.close();
+  });
+
   it("rejects an unauthenticated call to /v1/auth/me", async () => {
     const app = await buildApp();
     const res = await app.inject({ method: "GET", url: "/v1/auth/me" });

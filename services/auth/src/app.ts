@@ -96,6 +96,8 @@ export async function buildAuthService(opts: AuthBuildOptions): Promise<FastifyI
     app.log.info({ event: "auth_otp_sent", userId }, "auth otp sent");
   });
   const sessionKey = (sid: string): string => `session:${sid}`;
+  /** Written before a revocation so a concurrent refresh cannot resurrect the liveness key. */
+  const revokedKey = (sid: string): string => `session:revoked:${sid}`;
 
   app.get("/health", async (_req, reply) => {
     return reply.code(200).send({ status: "ok", service: "auth" });
@@ -142,7 +144,10 @@ export async function buildAuthService(opts: AuthBuildOptions): Promise<FastifyI
     const userId = headerString(req.headers, "x-user-id");
     if (!userId) return null;
     const user = await repo.findById(userId);
-    if (!user || user.status === "deleted") return null;
+    // The gateway already checks the live-session marker, but a direct caller
+    // of an internal service must not inherit a suspended/dormant identity
+    // just because it can forge the injected header.
+    if (!user || user.status !== "active") return null;
     return { user, deviceId: headerString(req.headers, "x-device-id") };
   };
 
@@ -189,6 +194,11 @@ export async function buildAuthService(opts: AuthBuildOptions): Promise<FastifyI
 
   const revokeAllUserSessions = async (userId: string): Promise<void> => {
     const sessions = await repo.listSessionsByUser(userId);
+    // Tombstones go in first. A refresh racing this revocation re-adds the
+    // liveness key, but then reads the tombstone and removes it again.
+    for (const s of sessions) {
+      await redis.set(revokedKey(s.id), "1", "PX", env.REFRESH_TOKEN_TTL_MS);
+    }
     await repo.revokeAllSessions(userId);
     for (const s of sessions) await redis.del(sessionKey(s.id));
   };
@@ -314,6 +324,7 @@ export async function buildAuthService(opts: AuthBuildOptions): Promise<FastifyI
           previousHash !== family.refreshTokenHash &&
           refreshTokenMatches(parsed.data.refreshToken, previousHash)
         ) {
+          await redis.set(revokedKey(result.familyId), "1", "PX", env.REFRESH_TOKEN_TTL_MS);
           await repo.revokeSession(result.familyId);
           await redis.del(sessionKey(result.familyId));
           await redis.del(`family:${result.familyId}:previous`);
@@ -342,12 +353,27 @@ export async function buildAuthService(opts: AuthBuildOptions): Promise<FastifyI
       env.ACCESS_TOKEN_TTL_MS,
       session.id,
     );
-    await repo.rotateSession(session.id, hashRefreshToken(pair.refreshToken), new Date(nowMs + env.REFRESH_TOKEN_TTL_MS).toISOString());
+    const rotated = await repo.rotateSessionIfActive(
+      session.id,
+      hashRefreshToken(pair.refreshToken),
+      new Date(nowMs + env.REFRESH_TOKEN_TTL_MS).toISOString(),
+    );
+    if (!rotated) {
+      // A suspension or logout committed while this request was in flight.
+      // No token pair leaves the service and no liveness key is restored.
+      return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "session no longer active");
+    }
     // Remember the hash just rotated away so a replay of that exact token is
     // recognised as reuse instead of an ordinary "unknown token" 401.
     await redis.set(`family:${session.id}:previous`, presentedHash, "PX", env.REFRESH_TOKEN_TTL_MS);
     // same session id stays authoritative for revoke-all; refresh its Redis TTL
     await redis.set(sessionKey(session.id), user.id, "PX", env.REDIS_SESSION_TTL_MS);
+    // If a revocation landed after the conditional rotate, it may not have
+    // deleted the key we just wrote. The tombstone it set first is the tiebreak.
+    if (await redis.get(revokedKey(session.id))) {
+      await redis.del(sessionKey(session.id));
+      return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "session revoked");
+    }
 
     return reply.code(200).send(
       publicSend(req, { user: toUserPublic(user), tokens: { accessToken: pair.accessToken, refreshToken: pair.refreshToken }, sessionId: session.id }),
@@ -362,6 +388,7 @@ export async function buildAuthService(opts: AuthBuildOptions): Promise<FastifyI
     if (sid) {
       const session = await repo.findSessionById(sid);
       if (session && session.userId === auth.user.id) {
+        await redis.set(revokedKey(sid), "1", "PX", env.REFRESH_TOKEN_TTL_MS);
         await repo.revokeSession(sid);
         await redis.del(sessionKey(sid));
       }

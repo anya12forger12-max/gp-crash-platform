@@ -102,6 +102,12 @@ export interface AuthRepository {
   findSessionById(id: string): Promise<AuthSessionRow | null>;
   listSessionsByUser(userId: string): Promise<AuthSessionRow[]>;
   rotateSession(id: string, refreshTokenHash: string, expiresAt: string): Promise<void>;
+  /**
+   * Rotate only while the session is still live and its owner is still active.
+   * Returning false means a suspension/revocation landed between the caller's
+   * read and this write, so no new tokens may be handed out.
+   */
+  rotateSessionIfActive(id: string, refreshTokenHash: string, expiresAt: string): Promise<boolean>;
   revokeSession(id: string): Promise<void>;
   revokeAllSessions(userId: string): Promise<void>;
 
@@ -353,6 +359,21 @@ export class PgAuthRepository implements AuthRepository {
 
   async rotateSession(id: string, refreshTokenHash: string, expiresAt: string): Promise<void> {
     await this.pool.query("UPDATE sessions SET refresh_token_hash = $1, expires_at = $2 WHERE id = $3", [refreshTokenHash, expiresAt, id]);
+  }
+
+  async rotateSessionIfActive(id: string, refreshTokenHash: string, expiresAt: string): Promise<boolean> {
+    // One statement joins the user so the liveness and status checks happen
+    // under the same row lock that performs the rotation. A suspension that
+    // lands after this succeeds still revokes the row and clears Redis.
+    const res = await this.pool.query(
+      `UPDATE sessions s SET refresh_token_hash = $1, expires_at = $2
+       FROM users u
+       WHERE s.id = $3 AND s.user_id = u.id AND s.revoked = false
+         AND s.expires_at > now() AND u.status = 'active'
+       RETURNING s.id`,
+      [refreshTokenHash, expiresAt, id],
+    );
+    return (res.rowCount ?? 0) > 0;
   }
 
   async revokeSession(id: string): Promise<void> {
