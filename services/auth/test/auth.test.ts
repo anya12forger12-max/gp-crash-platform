@@ -1,9 +1,11 @@
 import { describe, it, expect, beforeEach } from "vitest";
+import type { FastifyInstance } from "fastify";
 import TypeRedis from "ioredis";
 import RedisMock from "ioredis-mock";
 import jwt from "jsonwebtoken";
 import { createHash } from "node:crypto";
 import { hashRefreshToken, mintAccessToken, refreshTokenMatches } from "../src/tokens.js";
+import { computeTOTP } from "../src/totp.js";
 import { authEnvSchema, type AuthEnv } from "../src/env.js";
 import { buildAuthService } from "../src/app.js";
 import { FakeAuthRepository } from "./fake-repo.js";
@@ -57,6 +59,34 @@ describe("auth-service", () => {
     appVersion: "1.0.0",
   };
 
+  const loginBody = {
+    login: "alice",
+    password: "supersecret1",
+    deviceId: "device-1",
+    appVersion: "1.0.0",
+  };
+
+  /** Enroll TOTP for a user through the public routes and return the secret. */
+  const enableMfa = async (app: FastifyInstance, userId: string): Promise<string> => {
+    const enroll = await app.inject({
+      method: "POST",
+      url: "/v1/auth/mfa/enroll",
+      headers: { "x-user-id": userId },
+    });
+    expect(enroll.statusCode).toBe(200);
+    const secret = enroll.json().data.secret as string;
+    const verify = await app.inject({
+      method: "POST",
+      url: "/v1/auth/mfa/verify",
+      headers: { "x-user-id": userId },
+      payload: { code: computeTOTP(secret) },
+    });
+    expect(verify.statusCode).toBe(200);
+    return secret;
+  };
+
+  const wrongCode = (secret: string): string => (computeTOTP(secret) === "000000" ? "111111" : "000000");
+
   it("registers a user, returns tokens, publishes user.registered", async () => {
     const app = await buildApp();
     const res = await app.inject({ method: "POST", url: "/v1/auth/register", payload: registerBody });
@@ -69,9 +99,12 @@ describe("auth-service", () => {
     expect(published.some((e) => e.type === "user.registered" && e.payload.username === "alice")).toBe(true);
     // session persisted + Redis key set
     expect(repo.sessions.length).toBe(1);
-    const sid = jwt.decode(body.data.tokens.refreshToken) as { sid?: string };
-    expect(sid.sid).toBe(repo.sessions[0]!.id);
-    expect(await redis.get(`session:${sid.sid}`)).toBe(body.data.user.id);
+    const claims = jwt.decode(body.data.tokens.refreshToken) as { sid?: string; familyId?: string };
+    // familyId is the stable sessions row id; sid identifies just this rotation.
+    expect(claims.familyId).toBe(repo.sessions[0]!.id);
+    expect(claims.sid).toBeTruthy();
+    expect(claims.sid).not.toBe(claims.familyId);
+    expect(await redis.get(`session:${claims.familyId}`)).toBe(body.data.user.id);
     await app.close();
   });
 
@@ -156,6 +189,126 @@ describe("auth-service", () => {
     await app.close();
   });
 
+  it("rejects MFA disable without a code and leaves MFA enabled", async () => {
+    const app = await buildApp();
+    await app.inject({ method: "POST", url: "/v1/auth/register", payload: registerBody });
+    const headers = { "x-user-id": repo.users[0]!.id };
+    await enableMfa(app, headers["x-user-id"]);
+
+    const res = await app.inject({ method: "POST", url: "/v1/auth/mfa/disable", headers, payload: {} });
+    expect(res.statusCode).toBe(400);
+    expect(res.json().error.code).toBe("VALIDATION_ERROR");
+    const status = await app.inject({ method: "GET", url: "/v1/auth/mfa/status", headers });
+    expect(status.json().data.mfaEnabled).toBe(true);
+    await app.close();
+  });
+
+  it("rejects MFA disable with a wrong code and leaves MFA enabled", async () => {
+    const app = await buildApp();
+    await app.inject({ method: "POST", url: "/v1/auth/register", payload: registerBody });
+    const headers = { "x-user-id": repo.users[0]!.id };
+    const secret = await enableMfa(app, headers["x-user-id"]);
+
+    const res = await app.inject({
+      method: "POST",
+      url: "/v1/auth/mfa/disable",
+      headers,
+      payload: { code: wrongCode(secret) },
+    });
+    expect(res.statusCode).toBe(403);
+    expect(res.json().error.code).toBe("INVALID_OTP");
+    const status = await app.inject({ method: "GET", url: "/v1/auth/mfa/status", headers });
+    expect(status.json().data.mfaEnabled).toBe(true);
+    await app.close();
+  });
+
+  it("disables MFA with the current code, after which login needs no code", async () => {
+    const app = await buildApp();
+    await app.inject({ method: "POST", url: "/v1/auth/register", payload: registerBody });
+    const headers = { "x-user-id": repo.users[0]!.id };
+    const secret = await enableMfa(app, headers["x-user-id"]);
+
+    const res = await app.inject({
+      method: "POST",
+      url: "/v1/auth/mfa/disable",
+      headers,
+      payload: { code: computeTOTP(secret) },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().data.mfaEnabled).toBe(false);
+    const login = await app.inject({ method: "POST", url: "/v1/auth/login", payload: loginBody });
+    expect(login.statusCode).toBe(200);
+    await app.close();
+  });
+
+  it("rejects login with MFA enabled but no code", async () => {
+    const app = await buildApp();
+    await app.inject({ method: "POST", url: "/v1/auth/register", payload: registerBody });
+    await enableMfa(app, repo.users[0]!.id);
+
+    const res = await app.inject({ method: "POST", url: "/v1/auth/login", payload: loginBody });
+    expect(res.statusCode).toBe(403);
+    expect(res.json().error.code).toBe("MFA_REQUIRED");
+    expect(res.json().data).toBeUndefined();
+    await app.close();
+  });
+
+  it("rejects login with MFA enabled but a wrong code", async () => {
+    const app = await buildApp();
+    await app.inject({ method: "POST", url: "/v1/auth/register", payload: registerBody });
+    const secret = await enableMfa(app, repo.users[0]!.id);
+
+    const res = await app.inject({
+      method: "POST",
+      url: "/v1/auth/login",
+      payload: { ...loginBody, code: wrongCode(secret) },
+    });
+    expect(res.statusCode).toBe(403);
+    expect(res.json().error.code).toBe("MFA_REQUIRED");
+    await app.close();
+  });
+
+  it("logs in with a correct TOTP code when MFA is enabled", async () => {
+    const app = await buildApp();
+    await app.inject({ method: "POST", url: "/v1/auth/register", payload: registerBody });
+    const secret = await enableMfa(app, repo.users[0]!.id);
+
+    const res = await app.inject({
+      method: "POST",
+      url: "/v1/auth/login",
+      payload: { ...loginBody, code: computeTOTP(secret) },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().data.tokens.accessToken).toBeTruthy();
+    expect(res.json().data.tokens.refreshToken).toBeTruthy();
+    await app.close();
+  });
+
+  it("rate limits MFA verification attempts", async () => {
+    const app = await buildApp();
+    await app.inject({ method: "POST", url: "/v1/auth/register", payload: registerBody });
+    const enroll = await app.inject({
+      method: "POST",
+      url: "/v1/auth/mfa/enroll",
+      headers: { "x-user-id": repo.users[0]!.id },
+    });
+    const secret = enroll.json().data.secret as string;
+
+    let limited: Awaited<ReturnType<typeof app.inject>> | undefined;
+    for (let i = 0; i < 6; i++) {
+      limited = await app.inject({
+        method: "POST",
+        url: "/v1/auth/mfa/verify",
+        headers: { "x-user-id": repo.users[0]!.id },
+        payload: { code: wrongCode(secret) },
+      });
+    }
+    expect(limited!.statusCode).toBe(429);
+    expect(limited!.json().error.code).toBe("RATE_LIMITED");
+    expect(limited!.headers["retry-after"]).toBeTruthy();
+    await app.close();
+  });
+
   it("refreshes a token pair, rotating the stored hash", async () => {
     const app = await buildApp();
     await app.inject({ method: "POST", url: "/v1/auth/register", payload: registerBody });
@@ -183,6 +336,50 @@ describe("auth-service", () => {
     // old token no longer usable
     const again = await app.inject({ method: "POST", url: "/v1/auth/refresh", payload: { refreshToken: oldRefresh } });
     expect(again.statusCode).toBe(401);
+    await app.close();
+  });
+
+  it("detects refresh reuse and revokes the whole family, invalidating the new token", async () => {
+    const app = await buildApp();
+    await app.inject({ method: "POST", url: "/v1/auth/register", payload: registerBody });
+    const login = await app.inject({ method: "POST", url: "/v1/auth/login", payload: loginBody });
+    const oldRefresh = login.json().data.tokens.refreshToken;
+    const oldClaims = jwt.decode(oldRefresh) as { sid?: string; familyId?: string };
+    const familyId = oldClaims.familyId!;
+    // register and login each create a session; the login refresh belongs to the latter
+    expect(repo.sessions.some((s) => s.id === familyId)).toBe(true);
+
+    const rotated = await app.inject({
+      method: "POST",
+      url: "/v1/auth/refresh",
+      payload: { refreshToken: oldRefresh },
+    });
+    expect(rotated.statusCode).toBe(200);
+    const newRefresh = rotated.json().data.tokens.refreshToken;
+    const newClaims = jwt.decode(newRefresh) as { sid?: string; familyId?: string };
+    // same family, distinct per-rotation sid
+    expect(newClaims.familyId).toBe(familyId);
+    expect(newClaims.sid).not.toBe(oldClaims.sid);
+    expect(await redis.get(`family:${familyId}:previous`)).toBe(hashRefreshToken(oldRefresh));
+
+    // The stolen (already consumed) token is replayed after the legitimate
+    // rotation: that must kill the family rather than just return 401.
+    const replay = await app.inject({
+      method: "POST",
+      url: "/v1/auth/refresh",
+      payload: { refreshToken: oldRefresh },
+    });
+    expect(replay.statusCode).toBe(401);
+    expect(repo.sessions.find((s) => s.id === familyId)!.revoked).toBe(true);
+    expect(await redis.get(`session:${familyId}`)).toBeNull();
+
+    // the token issued by the previous rotation is now unusable too
+    const useNew = await app.inject({
+      method: "POST",
+      url: "/v1/auth/refresh",
+      payload: { refreshToken: newRefresh },
+    });
+    expect(useNew.statusCode).toBe(401);
     await app.close();
   });
 

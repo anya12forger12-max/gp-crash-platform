@@ -1,14 +1,21 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import jwt from "jsonwebtoken";
 import Fastify from "fastify";
 import { Server as HttpServer } from "node:http";
 import { io as ioClient, type Socket as ClientSocket } from "socket.io-client";
 import type { EventBus, EventEnvelope } from "@gp/event-bus";
+import { LEGACY_VIEW_TOKEN_TYPE } from "@gp/shared-types";
 
 import { realtimeEnvSchema, type RealtimeEnv } from "../src/env.js";
 import { AVIATOR_SERVER_EVENTS } from "../src/aviator.js";
-import { buildRealtime, makeToken, type RealtimeOptions } from "../src/realtime.js";
+import {
+  buildRealtime,
+  makeToken,
+  LEGACY_VIEW_TOKEN_TTL_SECONDS,
+  type RealtimeOptions,
+} from "../src/realtime.js";
 import { buildRealtimeService } from "../src/app.js";
-import type { GameClient, BetPlaceResult } from "../src/game-client.js";
+import type { GameClient, BetPlaceResult, HttpGameClient } from "../src/game-client.js";
 
 const env: RealtimeEnv = realtimeEnvSchema.parse({
   NODE_ENV: "test",
@@ -167,6 +174,37 @@ describe("Aviator legacy socket transport", () => {
     expect(snapshot).not.toHaveBeenCalled();
   });
 
+  it("acks a valid enterRoom with a short-lived, userId-bound view token", async () => {
+    const token = makeToken(env.JWT_ACCESS_SECRET, "user-view-token", 3600);
+    const { socket, handle } = await setup();
+
+    const ack = await new Promise<{ ok: boolean; viewToken?: string }>((resolve) => {
+      socket.emit("enterRoom", { token }, resolve);
+    });
+    expect(ack.ok).toBe(true);
+    expect(typeof ack.viewToken).toBe("string");
+
+    const decoded = jwt.verify(ack.viewToken!, env.JWT_ACCESS_SECRET, {
+      algorithms: ["HS256"],
+      issuer: "gp-auth",
+    }) as jwt.JwtPayload;
+    expect(decoded.sub).toBe("user-view-token");
+    expect(decoded.type).toBe(LEGACY_VIEW_TOKEN_TYPE);
+    expect(decoded.exp! - decoded.iat!).toBe(LEGACY_VIEW_TOKEN_TTL_SECONDS);
+    // the same token is kept on the socket's per-connection state
+    const sockets = [...handle.io.sockets.sockets.values()];
+    expect(sockets.some((s) => s.data.legacyViewToken === ack.viewToken)).toBe(true);
+  });
+
+  it("does not mint a view token for an invalid cert", async () => {
+    const { socket } = await setup();
+    const ack = await new Promise<{ ok: boolean; viewToken?: string }>((resolve) => {
+      socket.emit("enterRoom", { token: "not-a-jwt" }, resolve);
+    });
+    expect(ack.ok).toBe(false);
+    expect(ack.viewToken).toBeUndefined();
+  });
+
   it("refuses a self-excluded account at enterRoom, before it can read the feed", async () => {
     const token = makeToken(env.JWT_ACCESS_SECRET, "user-excluded", 3600);
     const denyRg: RgCheck = async () => ({ allowed: false, code: "SELF_EXCLUDED", message: "account excluded" });
@@ -291,6 +329,11 @@ describe("Aviator legacy socket transport", () => {
     expect(finishes[0]).toMatchObject({ s: { cashouted: true, cashAmount: 7.5, target: 1.5 } });
     expect(handle.aviator.myInfoByName("someone-else")).toMatchObject({ status: false });
 
+    // The gateway path filters by the verified userId, not by a display name.
+    expect(handle.aviator.myInfo("user-auto").data).toHaveLength(1);
+    expect(handle.aviator.myInfo("someone-else").data).toEqual([]);
+    expect(handle.aviator.myInfo("").status).toBe(false);
+
     // `my-info` is keyed by the display name the legacy client was given.
     const history = handle.aviator.myInfoByName(names[0]);
     expect(history.status).toBe(true);
@@ -348,6 +391,61 @@ describe("Aviator REST compatibility (service-to-service)", () => {
       const bad = await svc.app.inject({ method: "GET", url: "/internal/aviator/history/week", headers });
       expect(bad.statusCode).toBe(400);
     } finally {
+      await svc.close();
+    }
+  });
+
+  it("scopes the internal my-info endpoint to the userId the gateway verified", async () => {
+    const bus = new FakeEventBus();
+    const game = new AviatorGame();
+    const svc = await buildRealtimeService({
+      env: { ...env, HEARTBEAT_MS: 60_000, STALE_SOCKET_MS: 120_000 },
+      eventBus: bus.asBus(),
+      game: game as unknown as HttpGameClient,
+      useRedisAdapter: false,
+      checkResponsibleGaming: async () => ({ allowed: true }),
+    });
+    const sockets: ClientSocket[] = [];
+    try {
+      await new Promise<void>((r) => svc.app.server.listen(0, r));
+      const addr = svc.app.server.address();
+      const port = typeof addr === "object" && addr ? addr.port : 0;
+      // the socket subscriptions are registered asynchronously at startup
+      await new Promise((r) => setTimeout(r, 10));
+
+      const socket = await connectLegacy(port);
+      sockets.push(socket);
+      let displayName = "";
+      socket.on(AVIATOR_SERVER_EVENTS.myInfo, (v: { userName: string }) => { displayName = v.userName; });
+      socket.emit("enterRoom", { token: makeToken(env.JWT_ACCESS_SECRET, "user-scoped", 3600) });
+      await once(socket, AVIATOR_SERVER_EVENTS.getBetLimits);
+      socket.emit("playBet", { type: "f", betAmount: 10, target: 2, auto: false });
+      await once(socket, AVIATOR_SERVER_EVENTS.success);
+      await emitEvent(bus, "bet.settled", {
+        betId: "bet_1", userId: "user-scoped", amount: "10", multiplier: "2", payout: "20", status: "won",
+      });
+      await new Promise((r) => setTimeout(r, 30));
+
+      const headers = { "x-service-token": env.SERVICE_TOKEN };
+      const mine = await svc.app.inject({
+        method: "POST", url: "/internal/aviator/my-info", headers, payload: { userId: "user-scoped" },
+      });
+      expect(mine.statusCode).toBe(200);
+      expect(mine.json().data).toHaveLength(1);
+      expect(mine.json().data[0]).not.toHaveProperty("userId");
+
+      const other = await svc.app.inject({
+        method: "POST", url: "/internal/aviator/my-info", headers, payload: { userId: "user-other" },
+      });
+      expect(other.json().data).toEqual([]);
+
+      // the old name lookup still works for clients that have not upgraded
+      const fallback = await svc.app.inject({
+        method: "POST", url: "/internal/aviator/my-info", headers, payload: { name: displayName },
+      });
+      expect(fallback.json().data).toHaveLength(1);
+    } finally {
+      sockets.forEach((s) => s.disconnect());
       await svc.close();
     }
   });

@@ -444,8 +444,8 @@ describe("admin-risk-service", () => {
       const h = {
         // the token is bound to this client, exactly as login would mint it
         authorization: `Bearer ${tokenFor(seed.id, "superadmin", client)}`,
-        // the gateway forwards the edge-set chain; the first hop is the operator
-        "x-forwarded-for": `${client.ip}, 10.0.0.5`,
+        // the gateway forwards the single client address it resolved
+        "x-forwarded-for": client.ip,
         "user-agent": client.userAgent,
       };
       await app.inject({ method: "PATCH", url: "/v1/admin/config/min_bet", headers: h, payload: { value: 2 } });

@@ -1,4 +1,4 @@
-import { registerErrorHandler } from "@gp/config";
+import { registerErrorHandler, walletServiceToken } from "@gp/config";
 import Fastify, { type FastifyInstance, type FastifyReply } from "fastify";
 import bcrypt from "bcryptjs";
 import { randomUUID } from "node:crypto";
@@ -43,8 +43,17 @@ function pub(reply: FastifyReply, data: object): FastifyReply {
 const ROLE_LEVELS: Record<AdminRole, number> = { superadmin: 4, finance: 3, risk: 2, support: 1 };
 
 function clientIp(req: { headers: Record<string, unknown>; socket?: { remoteAddress?: string } }): string {
+  // The leftmost X-Forwarded-For hop is client-controlled. Prefer the header
+  // the edge proxy overwrites, then its rightmost appended hop, and only then
+  // the socket address -- an admin session bound to a spoofable value is not
+  // bound at all.
+  const real = req.headers["x-real-ip"];
+  if (typeof real === "string" && real.trim().length > 0) return real.trim();
   const fwd = req.headers["x-forwarded-for"];
-  if (typeof fwd === "string" && fwd.length > 0) return fwd.split(",")[0]!.trim();
+  if (typeof fwd === "string" && fwd.length > 0) {
+    const hops = fwd.split(",").map((v) => v.trim()).filter(Boolean);
+    if (hops.length > 0) return hops[hops.length - 1]!;
+  }
   return req.socket?.remoteAddress ?? "unknown";
 }
 
@@ -66,7 +75,7 @@ export async function buildAdminService(opts: AdminAppBuildOptions): Promise<Fas
   registerErrorHandler(app);
 
   const authApi = new AuthInternalClient(env.AUTH_URL, env.SERVICE_TOKEN);
-  const walletApi = env.WALLET_URL ? new WalletInternalClient(env.WALLET_URL, env.SERVICE_TOKEN) : null;
+  const walletApi = env.WALLET_URL ? new WalletInternalClient(env.WALLET_URL, walletServiceToken(env)) : null;
   const gameApi = env.GAME_URL ? new GameInternalClient(env.GAME_URL, env.SERVICE_TOKEN) : null;
   const paymentApi = env.PAYMENT_URL ? new PaymentInternalClient(env.PAYMENT_URL, env.SERVICE_TOKEN) : null;
   const otaApi = env.OTA_URL ? new OtaInternalClient(env.OTA_URL, env.SERVICE_TOKEN) : null;

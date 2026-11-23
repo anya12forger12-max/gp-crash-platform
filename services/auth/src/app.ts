@@ -1,4 +1,4 @@
-import { registerErrorHandler } from "@gp/config";
+import { checkRateLimit, registerErrorHandler } from "@gp/config";
 import Fastify, { type FastifyInstance, type FastifyReply } from "fastify";
 import type { Redis } from "ioredis";
 import {
@@ -23,6 +23,7 @@ import { newUuid, hashPassword, verifyPassword, generateOtp, hashOtp } from "./c
 import {
   hashRefreshToken,
   mintRefreshTokenPair,
+  refreshTokenMatches,
   verifyRefreshToken,
 } from "./tokens.js";
 import {
@@ -33,6 +34,13 @@ import {
 
 const RESET_OTP_MAX_ATTEMPTS = 5;
 const RESET_OTP_TTL_MS = 10 * 60 * 1000;
+/**
+ * TOTP is only six digits, so the generic per-service budget (120/min) is far
+ * too generous for the MFA code endpoints. Keep a tight per-user budget here;
+ * verify and disable use separate labels so one does not consume the other's.
+ */
+const MFA_RATE_LIMIT_MAX_REQUESTS = 5;
+const MFA_RATE_LIMIT_WINDOW_MS = 60_000;
 
 export type PublishEvent = (type: InternalEventType, payload: Record<string, unknown>) => Promise<unknown>;
 export type OtpSender = (userId: string, code: string) => Promise<void>;
@@ -97,6 +105,25 @@ export async function buildAuthService(opts: AuthBuildOptions): Promise<FastifyI
     const err: { code: string; message: string; details?: string } = { code, message };
     if (details) err.details = details;
     return reply.code(status).send({ request_id: "", error: err });
+  };
+
+  /**
+   * Per-user budget for code submission endpoints, using the shared Redis
+   * checkRateLimit pattern. Returns false after sending the 429 response.
+   */
+  const mfaRateLimitOk = async (
+    req: { ip: string; headers: Record<string, unknown> },
+    reply: FastifyReply,
+    userId: string,
+    label: string,
+  ): Promise<boolean> => {
+    const decision = await checkRateLimit(
+      redis, userId, req.ip, MFA_RATE_LIMIT_MAX_REQUESTS, MFA_RATE_LIMIT_WINDOW_MS, label,
+    );
+    if (decision.allowed) return true;
+    reply.header("retry-after", String(Math.ceil(decision.retryAfterMs / 1000)));
+    deny(reply, 429, ERROR_CODES.RATE_LIMITED, "too many MFA attempts");
+    return false;
   };
 
   const publicSend = (req: { headers: Record<string, unknown> }, data: Record<string, unknown>): Record<string, unknown> => ({
@@ -232,6 +259,16 @@ export async function buildAuthService(opts: AuthBuildOptions): Promise<FastifyI
       return deny(reply, 403, ERROR_CODES.ACCOUNT_SUSPENDED, "account is suspended");
     }
 
+    // MFA is enforced at login: a correct password alone must never issue tokens
+    // for an MFA-enabled account. Fail closed if the flag exists but the secret
+    // was lost, so a broken Redis state cannot silently bypass MFA.
+    if (await redis.get(`mfa:enabled:${user.id}`) === "1") {
+      const secret = await redis.get(`mfa:secret:${user.id}`);
+      if (!body.code || !secret || !verifyTOTP(secret, body.code)) {
+        return deny(reply, 403, ERROR_CODES.MFA_REQUIRED, "valid MFA code required");
+      }
+    }
+
     // track activity
     await repo.updateLastActivity(user.id);
     const issued = await issueTokens(user, body.deviceId, req.ip, body.appVersion);
@@ -253,8 +290,27 @@ export async function buildAuthService(opts: AuthBuildOptions): Promise<FastifyI
     if (!result.ok) {
       return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "invalid refresh token");
     }
-    const session = await repo.findSessionByRefreshHash(hashRefreshToken(parsed.data.refreshToken));
+    const presentedHash = hashRefreshToken(parsed.data.refreshToken);
+    const session = await repo.findSessionByRefreshHash(presentedHash);
     if (!session || session.revoked || new Date(session.expiresAt).getTime() < Date.now()) {
+      // No hash match can mean the token was already rotated away. When the
+      // family claim still maps to a live session whose current hash is
+      // different, this is a replay of a consumed token: assume theft and kill
+      // the whole family (including the newer token handed to the attacker).
+      if (result.familyId) {
+        const family = await repo.findSessionById(result.familyId);
+        const previousHash = await redis.get(`family:${result.familyId}:previous`);
+        if (
+          family && !family.revoked && previousHash &&
+          previousHash !== family.refreshTokenHash &&
+          refreshTokenMatches(parsed.data.refreshToken, previousHash)
+        ) {
+          await repo.revokeSession(result.familyId);
+          await redis.del(sessionKey(result.familyId));
+          await redis.del(`family:${result.familyId}:previous`);
+          return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "refresh token reuse detected; session family revoked");
+        }
+      }
       return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "refresh token revoked or expired");
     }
     const user = await repo.findById(session.userId);
@@ -278,6 +334,9 @@ export async function buildAuthService(opts: AuthBuildOptions): Promise<FastifyI
       session.id,
     );
     await repo.rotateSession(session.id, hashRefreshToken(pair.refreshToken), new Date(nowMs + env.REFRESH_TOKEN_TTL_MS).toISOString());
+    // Remember the hash just rotated away so a replay of that exact token is
+    // recognised as reuse instead of an ordinary "unknown token" 401.
+    await redis.set(`family:${session.id}:previous`, presentedHash, "PX", env.REFRESH_TOKEN_TTL_MS);
     // same session id stays authoritative for revoke-all; refresh its Redis TTL
     await redis.set(sessionKey(session.id), user.id, "PX", env.REDIS_SESSION_TTL_MS);
 
@@ -575,6 +634,7 @@ export async function buildAuthService(opts: AuthBuildOptions): Promise<FastifyI
   app.post("/v1/auth/mfa/verify", async (req, reply) => {
     const auth = await authedUser(req);
     if (!auth) return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "missing or invalid x-user-id");
+    if (!(await mfaRateLimitOk(req, reply, auth.user.id, "mfa-verify"))) return reply;
     const body = (req.body ?? {}) as { code?: string };
     if (!body.code || !/^\d{6}$/.test(body.code)) {
       return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "6-digit code required");
@@ -595,16 +655,21 @@ export async function buildAuthService(opts: AuthBuildOptions): Promise<FastifyI
   app.post("/v1/auth/mfa/disable", async (req, reply) => {
     const auth = await authedUser(req);
     if (!auth) return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "missing or invalid x-user-id");
+    if (!(await mfaRateLimitOk(req, reply, auth.user.id, "mfa-disable"))) return reply;
     const body = (req.body ?? {}) as { code?: string };
     const enabled = await redis.get(`mfa:enabled:${auth.user.id}`);
     if (enabled !== "1") {
       return deny(reply, 409, ERROR_CODES.DUPLICATE, "MFA not enabled");
     }
-    if (body.code) {
-      const secret = await redis.get(`mfa:secret:${auth.user.id}`);
-      if (!secret || !verifyTOTP(secret, body.code)) {
-        return deny(reply, 422, ERROR_CODES.INVALID_OTP, "invalid verification code");
-      }
+    // A session that can disable MFA without proving possession of the current
+    // TOTP secret (e.g. a hijacked session) would silently remove the second
+    // factor, so the code is mandatory here exactly as it is on enrollment.
+    if (!body.code || !/^\d{6}$/.test(body.code)) {
+      return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "6-digit code required");
+    }
+    const secret = await redis.get(`mfa:secret:${auth.user.id}`);
+    if (!secret || !verifyTOTP(secret, body.code)) {
+      return deny(reply, 403, ERROR_CODES.INVALID_OTP, "invalid verification code");
     }
     await redis.del(`mfa:enabled:${auth.user.id}`);
     await redis.del(`mfa:secret:${auth.user.id}`);

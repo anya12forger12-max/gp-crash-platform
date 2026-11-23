@@ -1,6 +1,6 @@
 import { Redis } from "ioredis";
 import pg from "pg";
-import { assertDependenciesReachable, loadEnv } from "@gp/config";
+import { assertDependenciesReachable, loadEnv, walletServiceToken } from "@gp/config";
 import { EventBus } from "@gp/event-bus";
 import { gameEnvSchema } from "./env.js";
 import { PgGameRepository } from "./repo.js";
@@ -27,7 +27,7 @@ const publish: PublishEvent = (type, payload) => bus.publish(type, payload);
 await assertDependenciesReachable({ redis, pool });
 
 const repo = new PgGameRepository(pool);
-const wallet = new HttpWalletClient(env.WALLET_URL, env.SERVICE_TOKEN);
+const wallet = new HttpWalletClient(env.WALLET_URL, walletServiceToken(env));
 
 const config = await loadEngineConfig(repo);
 

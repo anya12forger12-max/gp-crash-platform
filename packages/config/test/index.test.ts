@@ -28,6 +28,23 @@ describe("loadEnv", () => {
     void _omitted;
     expect(() => loadEnv(baseEnvSchema, rest)).toThrow(/SERVICE_TOKEN/);
   });
+
+  it("allows reused development secrets so the local stack still boots", () => {
+    expect(() => loadEnv(baseEnvSchema, { ...base, JWT_REFRESH_SECRET: base.JWT_ACCESS_SECRET })).not.toThrow();
+  });
+
+  it("refuses reused signing and service secrets in production", () => {
+    expect(() => loadEnv(baseEnvSchema, {
+      ...base,
+      NODE_ENV: "production",
+      JWT_REFRESH_SECRET: base.JWT_ACCESS_SECRET,
+    })).toThrow(/JWT_REFRESH_SECRET must differ from JWT_ACCESS_SECRET/);
+    expect(() => loadEnv(baseEnvSchema, {
+      ...base,
+      NODE_ENV: "production",
+      ADMIN_JWT_SECRET: base.SERVICE_TOKEN,
+    })).toThrow(/ADMIN_JWT_SECRET must differ from SERVICE_TOKEN/);
+  });
 });
 
 describe("responsible-gaming route classification", () => {

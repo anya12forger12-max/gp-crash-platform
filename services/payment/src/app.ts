@@ -1,4 +1,4 @@
-import { registerErrorHandler, checkRateLimit } from "@gp/config";
+import { registerErrorHandler, checkRateLimit, checkResponsibleGaming } from "@gp/config";
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
 import cors, { type FastifyCorsOptions } from "@fastify/cors";
 import { randomUUID } from "node:crypto";
@@ -91,6 +91,11 @@ export interface PaymentAppDeps {
     debit(input: { userId: string; amount: string; type: string; idempotencyKey: string }): Promise<{ ok: boolean; code?: string; message?: string }>;
   } | null;
   publish?: (type: InternalEventType, payload: Record<string, unknown>) => Promise<unknown>;
+  /**
+   * Responsible-gaming re-check at credit time. Injectable for tests; defaults
+   * to the shared checker when RESPONSIBLE_GAMING_URL is configured.
+   */
+  responsibleGaming?: typeof checkResponsibleGaming;
   /** Seed for address derivation; injected so tests are deterministic. */
   addressSeed?: string;
 }
@@ -100,6 +105,29 @@ export async function buildPaymentService(deps: PaymentAppDeps): Promise<Fastify
   const required = confirmationRequirements(env.CRYPTO_CONFIRMATIONS);
   const seed = deps.addressSeed ?? env.SERVICE_TOKEN;
   const redis = deps.redis ?? new Redis(env.REDIS_URL);
+
+  /**
+   * The gateway checks responsible gaming when a deposit is *initiated*, using
+   * the requested amount. The provider may credit a different amount, and an
+   * exclusion may take effect between initiation and confirmation -- so the
+   * control must run again with the verified amount at the point money moves.
+   */
+  const enforceRgAtCredit = async (userId: string, amount: string): Promise<{ allowed: boolean; code?: string; message?: string }> => {
+    // No checker configured in a local/dev deployment: keep the earlier
+    // behaviour rather than refusing every deposit. Production sets the URL.
+    if (!deps.responsibleGaming && !env.RESPONSIBLE_GAMING_URL) return { allowed: true };
+    const check = deps.responsibleGaming ?? checkResponsibleGaming;
+    return check({
+      redis,
+      url: env.RESPONSIBLE_GAMING_URL,
+      serviceToken: env.SERVICE_TOKEN,
+      userId,
+      method: "POST",
+      path: "/v1/payments/deposit/fiat",
+      amount,
+    });
+  };
+
   const app = Fastify({ logger: { level: env.LOG_LEVEL }, genReqId: () => randomUUID() });
 
   app.addHook("preHandler", async (req, reply) => {
@@ -500,6 +528,14 @@ export async function buildPaymentService(deps: PaymentAppDeps): Promise<Fastify
     if (!deps.wallet) {
       return reply.code(200).send(success({ processed: true, credited: false, reason: "wallet_not_configured" }, reqId(req)));
     }
+    const rg = await enforceRgAtCredit(row.userId, amount);
+    if (!rg.allowed) {
+      // Keep the payment confirmed (the money really arrived) but do not credit
+      // it into a wallet whose owner is excluded or over a deposit limit. The
+      // reconciliation pass can release it once the decision changes.
+      req.log.warn({ paymentId: row.id, userId: row.userId, code: rg.code }, "deposit credit blocked by responsible gaming");
+      return reply.code(200).send(success({ processed: true, credited: false, reason: "responsible_gaming" }, reqId(req)));
+    }
     const credited = await deps.wallet.credit({
       userId: row.userId,
       amount,
@@ -538,6 +574,11 @@ export async function buildPaymentService(deps: PaymentAppDeps): Promise<Fastify
     }
     const updated = await repo.setStatus(row.id, body.status, { providerRef: body.providerRef });
     if (body.status === "confirmed" && deps.wallet) {
+      const rg = await enforceRgAtCredit(row.userId, row.amount);
+      if (!rg.allowed) {
+        req.log.warn({ paymentId: row.id, userId: row.userId, code: rg.code }, "fiat deposit credit blocked by responsible gaming");
+        return reply.code(200).send(success({ processed: true, status: updated?.status, credited: false, reason: "responsible_gaming" }, reqId(req)));
+      }
       await deps.wallet.credit({
         userId: row.userId,
         amount: row.amount,

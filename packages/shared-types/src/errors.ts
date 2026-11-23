@@ -15,6 +15,8 @@ export const ERROR_CODES = {
   BET_LIMIT: "BET_LIMIT",
   WITHDRAWAL_LIMIT: "WITHDRAWAL_LIMIT",
   INVALID_OTP: "INVALID_OTP",
+  /** Login was refused because the account has MFA enabled and no valid code was supplied. */
+  MFA_REQUIRED: "MFA_REQUIRED",
   RATE_LIMITED: "RATE_LIMITED",
   SERVICE_UNAVAILABLE: "SERVICE_UNAVAILABLE",
 } as const;

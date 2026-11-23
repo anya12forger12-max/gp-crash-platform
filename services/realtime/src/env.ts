@@ -29,6 +29,16 @@ export const realtimeEnvSchema = z.object({
   /** Bounded UI history for the legacy `history` / `my-info` frames. */
   AVIATOR_HISTORY_MAX: z.coerce.number().int().positive().max(1000).default(100),
   /**
+   * Bound the sockets that have connected as legacy Aviator clients but have not
+   * yet sent `enterRoom`. They hold no rooms, but each one still costs a socket
+   * and a handshake timer, so an unauthenticated client must not be able to
+   * accumulate them without limit. The count is released on `enterRoom` or on
+   * disconnect.
+   */
+  MAX_PENDING_LEGACY_SOCKETS: z.coerce.number().int().positive().default(500),
+  /** Disconnect a pending legacy socket that has not authenticated by then. */
+  LEGACY_HANDSHAKE_TIMEOUT_MS: z.coerce.number().int().positive().default(10_000),
+  /**
    * The responsible-gaming service, consulted before a bet is accepted.
    *
    * The gateway holds this for HTTP traffic, but the web client places real bets over a

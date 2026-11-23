@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from "vitest";
+import { describe, it, expect, beforeEach, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 import TypeRedis from "ioredis";
 import RedisMock from "ioredis-mock";
@@ -183,7 +183,7 @@ describe("game-service routes", () => {
   it("POST fairness/rotate reveals the previous seed and issues a new one (no active round)", async () => {
     const { app } = await buildApp();
     const old = await repo.createServerSeed(seed);
-    const res = await app.inject({ method: "POST", url: "/v1/games/fairness/rotate", headers: auth });
+    const res = await app.inject({ method: "POST", url: "/v1/games/fairness/rotate", headers: svc });
     expect(res.statusCode).toBe(200);
     const data = res.json().data;
     expect(data.revealedSeed).toBe(seed);
@@ -196,9 +196,28 @@ describe("game-service routes", () => {
   it("POST fairness/rotate is rejected while a round is active", async () => {
     const { app } = await buildApp();
     await seedRunningRound(redis, repo);
-    const res = await app.inject({ method: "POST", url: "/v1/games/fairness/rotate", headers: auth });
+    const res = await app.inject({ method: "POST", url: "/v1/games/fairness/rotate", headers: svc });
     expect(res.statusCode).toBe(422);
     expect(res.json().error.code).toBe("BET_WINDOW_CLOSED");
+    await app.close();
+  });
+
+  it("POST fairness/rotate requires a service token, not a player header", async () => {
+    const { app } = await buildApp();
+    const active = await repo.createServerSeed(seed);
+    const asPlayer = await app.inject({ method: "POST", url: "/v1/games/fairness/rotate", headers: auth });
+    expect(asPlayer.statusCode).toBe(401);
+    expect(asPlayer.json().error.code).toBe("UNAUTHORIZED");
+    const anonymous = await app.inject({ method: "POST", url: "/v1/games/fairness/rotate" });
+    expect(anonymous.statusCode).toBe(401);
+    const badToken = await app.inject({
+      method: "POST",
+      url: "/v1/games/fairness/rotate",
+      headers: { "x-service-token": "wrong" },
+    });
+    expect(badToken.statusCode).toBe(401);
+    // no seed was revealed by any rejected attempt
+    expect((await repo.getServerSeed(active.id))?.revealed).toBe(false);
     await app.close();
   });
 
@@ -504,6 +523,87 @@ describe("game-service routes", () => {
     expect(bet?.payout).toBe("100");
     expect(bet!.cashoutMultiplier).toBe("1");
     expect(published.some((e) => e.type === "bet.settled" && e.payload.status === "cashed_out")).toBe(true);
+    await app.close();
+  });
+
+  it("keeps a failed settlement fan-out in the durable outbox and replays it", async () => {
+    /**
+     * The DB claim and the wallet credit have already happened when the live
+     * fan-out throws. The player must still get a successful answer, but the
+     * bet.settled event must survive somewhere an operator can replay it.
+     */
+    const { app, engine } = await buildApp(new FakeWalletClient({ [USER_ID]: "100" }));
+    const serverSeed = await repo.createServerSeed(seed);
+    const roundId = "50505050-0000-4000-8000-000000000001";
+    const startedAt = new Date().toISOString();
+    await redis.hset(ROUND_CURRENT_KEY, {
+      roundId,
+      game: "crash",
+      status: "waiting",
+      roundNumber: "1",
+      serverSeedHash: serverSeed.seedHash,
+      startsAt: startedAt,
+      startedAt: "",
+      crashPoint: "10000",
+      multiplier: "",
+    });
+    const placed = await app.inject({
+      method: "POST",
+      url: "/internal/bets/place",
+      headers: svc,
+      payload: { userId: USER_ID, roundId, amount: "10", idempotencyKey: "bet-outbox-1" },
+    });
+    expect(placed.statusCode).toBe(200);
+    const betId = placed.json().data.bet.id;
+    await redis.hset(ROUND_CURRENT_KEY, {
+      roundId,
+      game: "crash",
+      status: "running",
+      roundNumber: "1",
+      serverSeedHash: serverSeed.seedHash,
+      startsAt: "",
+      startedAt,
+      crashPoint: "10000",
+      multiplier: "1",
+    });
+    const fanOut = vi.spyOn(engine, "cashOutBet").mockRejectedValueOnce(new Error("fan-out down"));
+    const settledBefore = published.filter((e) => e.type === "bet.settled").length;
+
+    const cashout = await app.inject({
+      method: "POST",
+      url: `/internal/bets/${betId}/cashout`,
+      headers: svc,
+      payload: { userId: USER_ID },
+    });
+    expect(cashout.statusCode).toBe(200);
+    expect(fanOut).toHaveBeenCalledOnce();
+    expect((await repo.getBet(betId))?.status).toBe("cashed_out");
+
+    const pending = await redis.lrange("outbox:settlements", 0, -1);
+    expect(pending).toHaveLength(1);
+    const item = JSON.parse(pending[0]!) as Record<string, unknown>;
+    expect(item).toMatchObject({
+      betId,
+      userId: USER_ID,
+      roundId,
+      amount: "10",
+      payout: "10",
+      multiplier: "1",
+      status: "cashed_out",
+      game: "crash",
+    });
+    expect(typeof item.timestamp).toBe("string");
+    // the immediate retry used the existing event bus
+    expect(published.filter((e) => e.type === "bet.settled").length).toBe(settledBefore + 1);
+
+    const denied = await app.inject({ method: "POST", url: "/internal/outbox/replay" });
+    expect(denied.statusCode).toBe(401);
+    const replay = await app.inject({ method: "POST", url: "/internal/outbox/replay", headers: svc });
+    expect(replay.statusCode).toBe(200);
+    expect(replay.json().data).toMatchObject({ replayed: 1, failed: 0, pending: 0 });
+    expect(await redis.lrange("outbox:settlements", 0, -1)).toHaveLength(0);
+    expect(published.filter((e) => e.type === "bet.settled").length).toBe(settledBefore + 2);
+    fanOut.mockRestore();
     await app.close();
   });
 

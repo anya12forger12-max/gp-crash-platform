@@ -5,7 +5,7 @@ import { createAdapter } from "@socket.io/redis-adapter";
 import Redis from "ioredis";
 import jwt from "jsonwebtoken";
 
-import { ERROR_CODES, type InternalEventType } from "@gp/shared-types";
+import { ERROR_CODES, LEGACY_VIEW_TOKEN_TYPE, type InternalEventType } from "@gp/shared-types";
 import { checkResponsibleGaming } from "@gp/config";
 import type { EventBus, EventEnvelope } from "@gp/event-bus";
 
@@ -170,6 +170,8 @@ export interface RealtimeHandle {
   /** Aviator frame translator; the legacy REST compatibility routes read its history. */
   aviator: AviatorAdapter;
   connectionCount: () => number;
+  /** Legacy Aviator sockets still waiting for `enterRoom` (for health checks/tests). */
+  pendingLegacyCount: () => number;
 }
 
 export function anonFor(userId: string): string {
@@ -197,6 +199,19 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
   const feed = new BoundedFeed(env.FEED_MAX);
   const chatHistory: Array<{ username: string; text: string; at: number }> = [];
   const CHAT_MAX = 100;
+
+  /**
+   * Process-wide for this gateway instance: the number of legacy sockets that
+   * have connected but have not completed `enterRoom`. It is incremented at
+   * handshake and released either on successful authentication or on disconnect,
+   * so a client that never sends a cert cannot accumulate sockets indefinitely.
+   */
+  let pendingLegacyCount = 0;
+  const releasePendingLegacy = (socket: Socket): void => {
+    if (socket.data.legacyPendingCounted !== true) return;
+    socket.data.legacyPendingCounted = false;
+    pendingLegacyCount = Math.max(0, pendingLegacyCount - 1);
+  };
 
   const io = opts.createServer
     ? opts.createServer(opts.httpServer)
@@ -229,6 +244,19 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
     // socket speaks. A legacy client that echoes a token in its handshake still
     // authenticates with `enterRoom`, like the original app does.
     if (socket.handshake.query?.aviator === "1") {
+      if (pendingLegacyCount >= env.MAX_PENDING_LEGACY_SOCKETS) {
+        log.warn(
+          { socketId: socket.id, pendingLegacyCount, max: env.MAX_PENDING_LEGACY_SOCKETS },
+          "refusing legacy socket: too many pending handshakes",
+        );
+        return next(
+          Object.assign(new Error("legacy socket limit reached"), {
+            data: { code: ERROR_CODES.RATE_LIMITED },
+          }),
+        );
+      }
+      pendingLegacyCount += 1;
+      socket.data.legacyPendingCounted = true;
       socket.data.aviatorPending = true;
       return next();
     }
@@ -358,6 +386,21 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
      */
     if (socket.data.aviatorPending === true) {
       let legacyIdentity: SocketIdentity | null = null;
+      /**
+       * A legacy socket is invisible to the game until it authenticates, but it
+       * still costs a connection and a place in the pending queue. Refuse to let
+       * a client leave that queue occupied forever just by never sending a cert.
+       */
+      const handshakeTimer = setTimeout(() => {
+        log.warn({ socketId: socket.id }, "legacy socket handshake timed out");
+        socket.disconnect(true);
+      }, env.LEGACY_HANDSHAKE_TIMEOUT_MS);
+      handshakeTimer.unref();
+      socket.on("disconnect", () => {
+        clearTimeout(handshakeTimer);
+        releasePendingLegacy(socket);
+      });
+
       const legacyBudget = new ConnectionEventBudget(
         env.SOCKET_MAX_EVENTS_PER_WINDOW,
         env.SOCKET_EVENTS_WINDOW_MS,
@@ -369,12 +412,39 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
         return false;
       };
 
-      socket.on(AVIATOR_CLIENT_EVENTS.enterRoom, (raw: unknown) => {
-        if (!legacyAllowed()) return;
-        void aviator.authenticate(socket, raw).then((verified) => {
-          if (verified) legacyIdentity = verified;
-        });
-      });
+      socket.on(
+        AVIATOR_CLIENT_EVENTS.enterRoom,
+        (raw: unknown, ack?: (response: { ok: boolean; viewToken?: string; reason?: string }) => void) => {
+          if (!legacyAllowed()) {
+            if (typeof ack === "function") ack({ ok: false, reason: "too many requests" });
+            return;
+          }
+          void aviator.authenticate(socket, raw)
+            .then((verified) => {
+              if (!verified) {
+                if (typeof ack === "function") ack({ ok: false, reason: "invalid or expired session" });
+                return;
+              }
+              legacyIdentity = verified;
+              clearTimeout(handshakeTimer);
+              releasePendingLegacy(socket);
+
+              /**
+               * The legacy history route cannot carry a bearer token. The ack
+               * gives the client a short-lived, userId-bound token it can send as
+               * `x-legacy-token`; the gateway verifies the signature before it
+               * uses the id to query this player's settled bets.
+               */
+              const viewToken = mintLegacyViewToken(env.JWT_ACCESS_SECRET, verified.userId);
+              socket.data.legacyViewToken = viewToken;
+              if (typeof ack === "function") ack({ ok: true, viewToken });
+            })
+            .catch((err) => {
+              log.error({ err, socketId: socket.id }, "legacy enterRoom failed");
+              if (typeof ack === "function") ack({ ok: false, reason: "authentication failed" });
+            });
+        },
+      );
 
       socket.on(AVIATOR_CLIENT_EVENTS.playBet, (raw: unknown) => {
         if (!legacyAllowed()) return;
@@ -759,6 +829,7 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
     feed,
     aviator,
     connectionCount: () => io.engine.clientsCount,
+    pendingLegacyCount: () => pendingLegacyCount,
     stopSubscriptions: async () => {
       await Promise.allSettled(stops.map((s) => s()));
     },
@@ -786,6 +857,26 @@ export function attachRedisAdapter(io: Server, env: RealtimeEnv): { pub: Redis; 
 export { HttpGameClient };
 export function makeToken(secret: string, userId: string, ttlSeconds = 3600): string {
   return jwt.sign({ sub: userId, type: "access" }, secret, {
+    algorithm: "HS256",
+    issuer: "gp-auth",
+    expiresIn: ttlSeconds,
+  });
+}
+
+/** 15 minutes: long enough for a legacy session's history calls, short enough to bound replay. */
+export const LEGACY_VIEW_TOKEN_TTL_SECONDS = 15 * 60;
+
+/**
+ * Scoped history-view credential for the legacy Aviator client. It carries only
+ * the authenticated userId and a distinct `type`, so the gateway can accept it
+ * on `/api/my-info` without treating it as a full player access token.
+ */
+export function mintLegacyViewToken(
+  secret: string,
+  userId: string,
+  ttlSeconds = LEGACY_VIEW_TOKEN_TTL_SECONDS,
+): string {
+  return jwt.sign({ sub: userId, type: LEGACY_VIEW_TOKEN_TYPE }, secret, {
     algorithm: "HS256",
     issuer: "gp-auth",
     expiresIn: ttlSeconds,

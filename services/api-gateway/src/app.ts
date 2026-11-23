@@ -14,6 +14,7 @@ import {
   ADMIN_TOKEN_ISSUER,
   ADMIN_TOKEN_TYPE,
   ERROR_CODES,
+  LEGACY_VIEW_TOKEN_TYPE,
   isAdminRole,
   type AdminRole,
   type ApiErrorResponse,
@@ -42,8 +43,8 @@ const PUBLIC_PATHS = new Set<string>([
   // Admin login mints the admin JWT from email+password+TOTP (no bearer yet).
   "/v1/admin/auth/login",
   // The original Aviator frontend has no bearer token: it authenticates the
-  // socket with `enterRoom`, and its history calls carry only a display name.
-  // Both are proxied to the realtime service, which owns the adapter state.
+  // socket with `enterRoom` and sends the short-lived view token from its ack
+  // as `x-legacy-token` on history calls. The route handler verifies that token.
   "/api/my-info",
   "/api/get-day-history",
   "/api/get-month-history",
@@ -209,6 +210,32 @@ function verifyAdminJwt(token: string, secret: string): VerifiedAdminJwt {
   }
 }
 
+type VerifiedLegacyViewToken = { ok: true; userId: string } | { ok: false };
+
+/**
+ * The legacy Aviator client cannot send a bearer, so realtime mints a scoped
+ * 15-minute token after `enterRoom` verifies the player's session. Checking the
+ * separate `type` here stops an ordinary access token (or a refresh token) from
+ * being replayed on this public route; the `sub` becomes the *only* identity
+ * used for the history query, never a name supplied by the caller.
+ */
+function verifyLegacyViewToken(token: string, secret: string): VerifiedLegacyViewToken {
+  try {
+    const decoded = jwt.verify(token, secret, { algorithms: ["HS256"], issuer: "gp-auth" });
+    if (
+      typeof decoded === "string" ||
+      decoded.type !== LEGACY_VIEW_TOKEN_TYPE ||
+      typeof decoded.sub !== "string" ||
+      decoded.sub.length === 0
+    ) {
+      return { ok: false };
+    }
+    return { ok: true, userId: decoded.sub };
+  } catch {
+    return { ok: false };
+  }
+}
+
 function success<T>(data: T, requestId: string | undefined): ApiSuccessResponse<T> {
   return { request_id: requestId ?? "", success: true, data };
 }
@@ -343,11 +370,12 @@ export async function buildGateway(opts: GatewayBuildOptions): Promise<FastifyIn
   const app = Fastify({
     logger: { level: env.LOG_LEVEL },
     genReqId: mintRequestId,
-    // The deployment spec fronts the gateway with nginx, which sets
-    // X-Forwarded-For (09_DEPLOYMENT.md L103-105). Without this, req.ip is the
-    // proxy's address, so per-IP rate limiting would collapse into a single
-    // shared bucket for every client.
-    trustProxy: true,
+    // The deployment fronts the gateway with exactly one nginx hop, which
+    // overwrites X-Forwarded-For with $remote_addr. Trusting *every* hop
+    // (`true`) let any client append its own X-Forwarded-For value when the
+    // gateway was reachable directly and pick an unthrottled address. A hop
+    // count bounds that to the single documented proxy.
+    trustProxy: (_address, hop) => hop === 0,
   });
   registerErrorHandler(app);
 
@@ -364,7 +392,14 @@ export async function buildGateway(opts: GatewayBuildOptions): Promise<FastifyIn
   await app.register(cors, { origin: matchOrigin(corsOrigins), credentials: true } satisfies FastifyCorsOptions);
 
   app.addHook("onRequest", async (req, reply) => {
-    const requestId = req.headers["x-request-id"] ?? mintRequestId();
+    // A caller-supplied id is reflected, logged and forwarded, so constrain it
+    // to a bounded charset: arbitrary values pollute logs and downstream
+    // correlation. Invalid or absent ids are replaced with a fresh UUID.
+    const inbound = req.headers["x-request-id"];
+    const requestId =
+      typeof inbound === "string" && inbound.length <= 64 && /^[A-Za-z0-9._:-]+$/.test(inbound)
+        ? inbound
+        : mintRequestId();
     req.headers["x-request-id"] = requestId;
     reply.header("x-request-id", requestId);
   });
@@ -584,9 +619,11 @@ export async function buildGateway(opts: GatewayBuildOptions): Promise<FastifyIn
    * Original-Aviator compatibility surface.
    *
    * These routes are deliberately explicit: the legacy client only calls four
-   * history endpoints and its Socket.IO mount. They are public because that
-   * client has no bearer token, but they are per-IP limited and carry no money
-   * mutation -- the service token is injected here and never reaches the browser.
+   * history endpoints and its Socket.IO mount. They stay out of the bearer flow
+   * because that client has no login screen, but they are per-IP limited and
+   * carry no money mutation. `/api/my-info` additionally requires the short-lived
+   * view token minted after `enterRoom`; the service token is injected here and
+   * never reaches the browser.
    */
   const aviatorRateLimit = async (req: { ip: string }, reply: FastifyReply): Promise<boolean> => {
     const decision = await checkRateLimit(
@@ -646,6 +683,25 @@ export async function buildGateway(opts: GatewayBuildOptions): Promise<FastifyIn
     const path = req.url.split("?")[0] ?? req.url;
     const target = aviatorApiTarget(path, env.REALTIME_URL);
     if (!target) return deny(reply, 404, ERROR_CODES.NOT_FOUND, "unknown Aviator compatibility route");
+
+    /**
+     * Scoped legacy history: the display name the original client sends is not
+     * an identity. Only the token minted for an authenticated legacy socket is
+     * trusted, and only its `sub` is sent upstream as `userId`.
+     */
+    let legacyUserId: string | null = null;
+    if (path === "/api/my-info") {
+      const raw = req.headers["x-legacy-token"];
+      if (typeof raw !== "string" || raw.length === 0) {
+        return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "missing legacy view token");
+      }
+      const verified = verifyLegacyViewToken(raw, env.JWT_ACCESS_SECRET);
+      if (!verified.ok) {
+        return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "invalid or expired legacy view token");
+      }
+      legacyUserId = verified.userId;
+    }
+
     try {
       const res = await proxy(target.url, {
         method: target.method,
@@ -654,7 +710,10 @@ export async function buildGateway(opts: GatewayBuildOptions): Promise<FastifyIn
           "x-service-token": env.SERVICE_TOKEN,
           "x-request-id": String(req.headers["x-request-id"] ?? ""),
         },
-        body: target.method === "POST" ? JSON.stringify(req.body ?? {}) : undefined,
+        body:
+          target.method === "POST"
+            ? JSON.stringify(legacyUserId !== null ? { userId: legacyUserId } : req.body ?? {})
+            : undefined,
       });
       reply.code(res.status);
       const contentType = res.headers.get("content-type");
@@ -692,17 +751,11 @@ export async function buildGateway(opts: GatewayBuildOptions): Promise<FastifyIn
         headers["x-user-role"] = req.gateway.role;
       }
       // Downstream services need the real client address: admin-risk binds admin
-      // sessions to it and records it in the hash-chained audit log, and the
-      // player services log it for abuse tracking. Forward the edge-set chain
-      // untouched (leftmost hop = originating client) rather than the gateway's
-      // own socket address, which would make every request look identical.
-      const inboundFwd = req.headers["x-forwarded-for"];
-      if (typeof inboundFwd === "string" && inboundFwd.length > 0) {
-        headers["x-forwarded-for"] = inboundFwd;
-      } else {
-        const peer = req.socket.remoteAddress;
-        if (peer) headers["x-forwarded-for"] = peer;
-      }
+      // sessions to it and records it in the hash-chained audit log. Forward the
+      // address *this gateway resolved* (one trusted hop), never the client's
+      // raw chain: passing it through would let a caller smuggle a chosen IP
+      // into every service that trusts X-Forwarded-For behind us.
+      headers["x-forwarded-for"] = req.ip;
       const userAgent = req.headers["user-agent"];
       if (typeof userAgent === "string" && userAgent.length > 0) {
         headers["user-agent"] = userAgent;

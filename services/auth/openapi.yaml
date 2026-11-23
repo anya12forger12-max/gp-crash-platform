@@ -79,6 +79,7 @@ components:
         password: { type: string }
         deviceId: { type: string, minLength: 8, maxLength: 128 }
         appVersion: { type: string, minLength: 1, maxLength: 32 }
+        code: { type: string, pattern: '^\d{6}$', description: 'TOTP code; required when MFA is enabled for the account' }
     RefreshBody:
       type: object
       required: [refreshToken]
@@ -176,7 +177,7 @@ paths:
               schema: { $ref: '#/components/schemas/AuthResponse' }
         '400': { description: VALIDATION_ERROR }
         '401': { description: INVALID_CREDENTIALS }
-        '403': { description: ACCOUNT_SUSPENDED }
+        '403': { description: ACCOUNT_SUSPENDED | MFA_REQUIRED (valid 6-digit code needed) }
         '429': { description: RATE_LIMITED }
 
   /auth/refresh:
@@ -205,7 +206,7 @@ paths:
                       tokens: { $ref: '#/components/schemas/TokenPair' }
                       sessionId: { type: string, format: uuid }
         '400': { description: VALIDATION_ERROR }
-        '401': { description: UNAUTHORIZED — invalid/revoked/expired refresh token }
+        '401': { description: UNAUTHORIZED — invalid/revoked/expired refresh token or reuse detected (entire token family revoked) }
 
   /auth/logout:
     post:

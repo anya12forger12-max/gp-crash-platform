@@ -55,6 +55,35 @@ export interface GameConfig {
   tickIntervalMs: number;
 }
 
+/** Redis list holding settled-cashout fan-outs that still need republishing. */
+const SETTLEMENT_OUTBOX_KEY = "outbox:settlements";
+
+interface SettlementOutboxItem {
+  betId: string;
+  userId: string;
+  roundId: string;
+  amount: Money;
+  multiplier: Money;
+  payout: Money;
+  status: "cashed_out";
+  game: string;
+  timestamp: string;
+}
+
+/** The event-bus shape from 04_REALTIME_EVENTS.md; the outbox timestamp is local bookkeeping. */
+function settlementEvent(item: SettlementOutboxItem): Record<string, unknown> {
+  return {
+    betId: item.betId,
+    userId: item.userId,
+    roundId: item.roundId,
+    game: item.game,
+    amount: item.amount,
+    multiplier: item.multiplier,
+    payout: item.payout,
+    status: item.status,
+  };
+}
+
 export interface GameBuildOptions {
   env: GameEnv;
   /**
@@ -1774,8 +1803,12 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
   });
 
   app.post("/v1/games/fairness/rotate", async (req, reply) => {
-    const userId = authedUserId(req);
-    if (!userId) return denom(reply, 401, ERROR_CODES.UNAUTHORIZED, "missing or invalid x-user-id");
+    /**
+     * Rotation reveals the previous server seed to everyone, so a player token
+     * must never be enough to trigger it. This is an internal operation: only
+     * a service token (held by internal callers/admin tooling) can rotate.
+     */
+    if (!serviceAuthed(req)) return denom(reply, 401, ERROR_CODES.UNAUTHORIZED, "invalid service token");
     const current = await engine.readCurrentRound();
     if (current && (current.status === "waiting" || current.status === "running")) {
       return denom(reply, 422, ERROR_CODES.BET_WINDOW_CLOSED, "cannot rotate server seed while a round is active");
@@ -2030,11 +2063,76 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
        * hash or publishing the event must not turn this into a 500: realtime read
        * that as a rejected cash-out and told the player their money was lost,
        * while a retry then hit `status !== placed` and could never succeed.
-       * The DB row is authoritative; log the fan-out gap for reconciliation.
+       * The DB row is authoritative; the durable outbox below keeps the fan-out
+       * reconcilable instead of leaving only a log line behind.
        */
       app.log.error({ err, betId: bet.id, userId: bet.userId }, "cash-out settled but live-state fan-out failed");
+      const item: SettlementOutboxItem = {
+        betId: bet.id,
+        userId: bet.userId,
+        roundId: bet.roundId,
+        amount: bet.amount,
+        multiplier: claim.cashoutMultiplier,
+        payout: claim.payout,
+        status: "cashed_out",
+        game: game.code,
+        timestamp: new Date().toISOString(),
+      };
+      try {
+        await redis.lpush(SETTLEMENT_OUTBOX_KEY, JSON.stringify(item));
+      } catch (outboxErr) {
+        // no second chance here: the player is already paid, so a Redis blip
+        // must not turn the response into a rejection they would retry
+        app.log.error({ outboxErr, betId: bet.id }, "settlement outbox append failed");
+      }
+      // Best-effort immediate retry. The outbox entry stays until the replay
+      // route drains it, so a failure here still has a durable record; event
+      // consumers dedupe by betId, making a later replay publish harmless.
+      try {
+        await publish("bet.settled", settlementEvent(item));
+      } catch (publishErr) {
+        app.log.error({ publishErr, betId: bet.id }, "immediate settlement retry publish failed");
+      }
     }
     return pub(reply, { betId: bet.id, multiplier: claim.cashoutMultiplier, payout: claim.payout, balance: wm.balance });
+  });
+
+  app.post("/internal/outbox/replay", async (req, reply) => {
+    if (!serviceAuthed(req)) return denom(reply, 401, ERROR_CODES.UNAUTHORIZED, "invalid service token");
+    const items = await redis.lrange(SETTLEMENT_OUTBOX_KEY, 0, -1);
+    let replayed = 0;
+    let failed = 0;
+    for (const raw of items) {
+      let item: SettlementOutboxItem;
+      try {
+        const parsed: unknown = JSON.parse(raw);
+        if (!parsed || typeof parsed !== "object") throw new Error("outbox item is not an object");
+        const candidate = parsed as Partial<SettlementOutboxItem>;
+        if (
+          ![candidate.betId, candidate.userId, candidate.roundId, candidate.amount, candidate.multiplier, candidate.payout, candidate.game, candidate.status, candidate.timestamp].every(
+            (field) => typeof field === "string",
+          )
+        ) {
+          throw new Error("outbox item is missing fields");
+        }
+        item = candidate as SettlementOutboxItem;
+      } catch (err) {
+        failed++;
+        app.log.error({ err, raw }, "skipping malformed settlement outbox item");
+        continue;
+      }
+      try {
+        // Republish the settled event; consumers are idempotent by betId. The
+        // DB/wallet settlement is already final, so replay must never re-credit.
+        await publish("bet.settled", settlementEvent(item));
+        await redis.lrem(SETTLEMENT_OUTBOX_KEY, 1, raw);
+        replayed++;
+      } catch (err) {
+        failed++;
+        app.log.error({ err, betId: item.betId }, "settlement outbox replay failed; item retained");
+      }
+    }
+    return pub(reply, { replayed, failed, pending: await redis.llen(SETTLEMENT_OUTBOX_KEY) });
   });
 
   app.post("/internal/bets/:id/cancel", async (req, reply) => {

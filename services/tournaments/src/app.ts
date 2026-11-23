@@ -1,4 +1,4 @@
-import { fetchWithTimeout } from "@gp/config";
+import { fetchWithTimeout, walletServiceToken } from "@gp/config";
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
 import cors from "@fastify/cors";
 import { registerErrorHandler, checkRateLimit } from "@gp/config";
@@ -96,7 +96,7 @@ function realWallet(env: TournamentsEnv): TournamentWallet {
     if (!env.WALLET_URL) return { ok: false, code: "SERVICE_UNAVAILABLE", message: "wallet is not configured" };
     const res = await fetchWithTimeout(`${env.WALLET_URL.replace(/\/$/, "")}${path}`, {
       method: "POST",
-      headers: { "content-type": "application/json", "x-service-token": env.SERVICE_TOKEN },
+      headers: { "content-type": "application/json", "x-service-token": walletServiceToken(env) },
       body: JSON.stringify(body),
     });
     const parsed = (await res.json().catch(() => ({}))) as {
@@ -181,7 +181,7 @@ function realPlayerState(env: TournamentsEnv): PlayerStateLookup {
       if (!wallet) return "0";
       try {
         const res = await fetchWithTimeout(`${wallet}/internal/wallet/${encodeURIComponent(userId)}`, {
-          headers: { "x-service-token": env.SERVICE_TOKEN },
+          headers: { "x-service-token": walletServiceToken(env) },
         });
         if (!res.ok) return "0";
         const body = (await res.json().catch(() => ({}))) as { data?: { wallet?: { balance?: string } } };

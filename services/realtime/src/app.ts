@@ -111,9 +111,13 @@ export async function buildRealtimeService(opts: BuildRealtimeServiceOptions): P
 
   /**
    * Aviator REST compatibility, reached only through the gateway's public
-   * `/api/*` routes. The gateway injects the service token and the legacy
-   * client sends only a display name, so this is a read-only view of the
-   * adapter's bounded in-memory history -- never a wallet or bet mutation.
+   * `/api/*` routes. The gateway injects the service token and verifies the
+   * client's legacy view token before forwarding the authenticated userId, so
+   * this is a read-only view of one player's bounded in-memory history -- never
+   * a wallet or bet mutation, and never another player's settled bets.
+   *
+   * `name` is still accepted as a fallback for older callers, but the gateway
+   * no longer sends it: a display name alone was enough to read anyone's history.
    */
   app.post("/internal/aviator/my-info", async (req, reply) => {
     if (!serviceTokenOk(req.headers, env.SERVICE_TOKEN)) {
@@ -121,8 +125,9 @@ export async function buildRealtimeService(opts: BuildRealtimeServiceOptions): P
         .code(401)
         .send({ error: { code: ERROR_CODES.UNAUTHORIZED, message: "invalid service token" } });
     }
-    const name = (req.body as { name?: unknown } | undefined)?.name;
-    return reply.code(200).send(realtime.aviator.myInfoByName(name));
+    const body = (req.body as { userId?: unknown; name?: unknown } | undefined) ?? {};
+    if (body.userId !== undefined) return reply.code(200).send(realtime.aviator.myInfo(body.userId));
+    return reply.code(200).send(realtime.aviator.myInfoByName(body.name));
   });
 
   app.get("/internal/aviator/history/:period", async (req, reply) => {

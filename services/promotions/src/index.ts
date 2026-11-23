@@ -1,4 +1,4 @@
-import { fetchWithTimeout } from "@gp/config";
+import { fetchWithTimeout, walletServiceToken } from "@gp/config";
 import pg from "pg";
 import { loadEnv } from "@gp/config";
 import { EventBus } from "@gp/event-bus";
@@ -18,7 +18,7 @@ const wallet = env.WALLET_URL
         try {
           const res = await fetchWithTimeout(`${env.WALLET_URL}/internal/wallet/credit`, {
             method: "POST",
-            headers: { "content-type": "application/json", "x-service-token": env.SERVICE_TOKEN },
+            headers: { "content-type": "application/json", "x-service-token": walletServiceToken(env) },
             body: JSON.stringify(input),
           });
           return res.ok;
@@ -35,7 +35,7 @@ const rg = env.RESPONSIBLE_GAMING_URL
         try {
           const res = await fetchWithTimeout(`${env.RESPONSIBLE_GAMING_URL}/v1/internal/check`, {
             method: "POST",
-            headers: { "content-type": "application/json", "x-service-token": env.SERVICE_TOKEN },
+            headers: { "content-type": "application/json", "x-service-token": walletServiceToken(env) },
             body: JSON.stringify({ userId, action, amount }),
           });
           if (!res.ok) return { allowed: false, reason: "rg unavailable" };

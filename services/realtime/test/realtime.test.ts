@@ -71,10 +71,10 @@ class StubGame implements GameClient {
   }
 }
 
-function makeHandle(game: GameClient = new StubGame(), bus = new FakeEventBus()) {
+function makeHandle(game: GameClient = new StubGame(), bus = new FakeEventBus(), testEnv: RealtimeEnv = env) {
   const http = Fastify({ logger: false }) as unknown as { server: HttpServer };
   const handle = buildRealtime({
-    env,
+    env: testEnv,
     game,
     eventBus: bus.asBus(),
     logger: silentLogger,
@@ -122,6 +122,31 @@ function once<T = unknown>(socket: ClientSocket, event: string, ms = 3000): Prom
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error(`timeout waiting for ${event}`)), ms);
     socket.once(event, (payload: T) => { clearTimeout(timer); resolve(payload); });
+  });
+}
+
+/** A tokenless legacy socket: it is only allowed through with `?aviator=1`. */
+function connectLegacy(port: number): Promise<ClientSocket> {
+  return new Promise((resolve, reject) => {
+    const socket = ioClient(`http://127.0.0.1:${port}`, {
+      query: { aviator: "1" },
+      transports: ["websocket"],
+      reconnection: false,
+      forceNew: true,
+    });
+    const timer = setTimeout(() => reject(new Error("legacy connect timeout")), 2000);
+    socket.on("connect", () => { clearTimeout(timer); resolve(socket); });
+    socket.on("connect_error", (e) => { clearTimeout(timer); reject(e); });
+  });
+}
+
+/** Keep heartbeat churn out of tests that are about the legacy handshake itself. */
+function legacyEnv(overrides: Record<string, unknown>): RealtimeEnv {
+  return realtimeEnvSchema.parse({
+    ...env,
+    HEARTBEAT_MS: 60_000,
+    STALE_SOCKET_MS: 120_000,
+    ...overrides,
   });
 }
 
@@ -588,5 +613,80 @@ describe("poker table rooms", () => {
   it("subscribes to both poker event types", () => {
     expect(bus.subscribed).toContain("poker.table");
     expect(bus.subscribed).toContain("poker.hand");
+  });
+});
+
+describe("legacy Aviator handshake limits", () => {
+  it("caps pending legacy sockets and frees the slot on disconnect", async () => {
+    const made = makeHandle(new StubGame(), new FakeEventBus(), legacyEnv({ MAX_PENDING_LEGACY_SOCKETS: 1 }));
+    const port = await listen(made.http);
+    try {
+      const first = await connectLegacy(port);
+      expect(made.handle.pendingLegacyCount()).toBe(1);
+
+      // a second unauthenticated socket is refused rather than queued forever
+      await expect(connectLegacy(port)).rejects.toThrow(/limit/i);
+      expect(made.handle.pendingLegacyCount()).toBe(1);
+
+      first.disconnect();
+      await new Promise((r) => setTimeout(r, 30));
+      expect(made.handle.pendingLegacyCount()).toBe(0);
+
+      const next = await connectLegacy(port);
+      expect(next.connected).toBe(true);
+      next.disconnect();
+    } finally {
+      await made.handle.shutdown();
+      await new Promise((r) => made.http.server.close(r));
+    }
+  });
+
+  it("disconnects a pending legacy socket that never sends enterRoom", async () => {
+    const made = makeHandle(
+      new StubGame(),
+      new FakeEventBus(),
+      legacyEnv({ MAX_PENDING_LEGACY_SOCKETS: 1, LEGACY_HANDSHAKE_TIMEOUT_MS: 80 }),
+    );
+    const port = await listen(made.http);
+    try {
+      const socket = await connectLegacy(port);
+      const reason = await once<string>(socket, "disconnect");
+      expect(reason).toBe("io server disconnect");
+      expect(made.handle.pendingLegacyCount()).toBe(0);
+
+      // the timed-out socket no longer occupies the only pending slot
+      const next = await connectLegacy(port);
+      expect(next.connected).toBe(true);
+      next.disconnect();
+    } finally {
+      await made.handle.shutdown();
+      await new Promise((r) => made.http.server.close(r));
+    }
+  });
+
+  it("clears the handshake timeout and pending slot after a valid enterRoom", async () => {
+    const made = makeHandle(
+      new StubGame(),
+      new FakeEventBus(),
+      legacyEnv({ MAX_PENDING_LEGACY_SOCKETS: 1, LEGACY_HANDSHAKE_TIMEOUT_MS: 80 }),
+    );
+    const port = await listen(made.http);
+    try {
+      const socket = await connectLegacy(port);
+      socket.emit("enterRoom", { token: makeToken(env.JWT_ACCESS_SECRET, "legacy-user", 3600) });
+      await once(socket, "getBetLimits");
+      // long past the handshake deadline: an authenticated socket must survive it
+      await new Promise((r) => setTimeout(r, 150));
+      expect(socket.connected).toBe(true);
+      expect(made.handle.pendingLegacyCount()).toBe(0);
+
+      const next = await connectLegacy(port);
+      expect(next.connected).toBe(true);
+      socket.disconnect();
+      next.disconnect();
+    } finally {
+      await made.handle.shutdown();
+      await new Promise((r) => made.http.server.close(r));
+    }
   });
 });

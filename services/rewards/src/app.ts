@@ -1,4 +1,4 @@
-import { fetchWithTimeout } from "@gp/config";
+import { fetchWithTimeout, walletServiceToken } from "@gp/config";
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
 import cors from "@fastify/cors";
 import { registerErrorHandler } from "@gp/config";
@@ -84,7 +84,7 @@ function realWallet(env: RewardsEnv): BonusWallet {
       }
       const res = await fetchWithTimeout(`${env.WALLET_URL.replace(/\/$/, "")}/internal/wallet/credit-bonus`, {
         method: "POST",
-        headers: { "content-type": "application/json", "x-service-token": env.SERVICE_TOKEN },
+        headers: { "content-type": "application/json", "x-service-token": walletServiceToken(env) },
         body: JSON.stringify(input),
       });
       const body = (await res.json().catch(() => ({}))) as {

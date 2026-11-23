@@ -1,4 +1,4 @@
-import { registerErrorHandler } from "@gp/config";
+import { registerErrorHandler, walletServiceToken } from "@gp/config";
 import Fastify, { type FastifyInstance, type FastifyReply } from "fastify";
 import type { Redis } from "ioredis";
 import {
@@ -70,7 +70,9 @@ async function buildWalletService(opts: WalletBuildOptions): Promise<WalletServi
   };
 
   const serviceAuthed = (req: { headers: Record<string, unknown> }): boolean => {
-    return serviceTokenOk(req.headers, env.SERVICE_TOKEN);
+    // Internal money endpoints accept only the wallet-scoped credential. A
+    // generic service token compromise must not by itself move balances.
+    return serviceTokenOk(req.headers, walletServiceToken(env));
   };
 
   const publicSend = (req: { headers: Record<string, unknown> }, data: Record<string, unknown>): Record<string, unknown> => ({

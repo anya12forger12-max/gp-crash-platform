@@ -1,4 +1,4 @@
-import { fetchWithTimeout } from "@gp/config";
+import { fetchWithTimeout, walletServiceToken } from "@gp/config";
 import { Redis } from "ioredis";
 import pg from "pg";
 import { loadEnv } from "@gp/config";
@@ -30,7 +30,7 @@ const wallet = env.WALLET_URL
         try {
           const res = await fetchWithTimeout(`${env.WALLET_URL}/internal/wallet/credit`, {
             method: "POST",
-            headers: { "content-type": "application/json", "x-service-token": env.SERVICE_TOKEN },
+            headers: { "content-type": "application/json", "x-service-token": walletServiceToken(env) },
             body: JSON.stringify(input),
           });
           return res.ok;
@@ -47,7 +47,7 @@ const auth = {
   getUserIdsForDevice: async (deviceId: string): Promise<string[]> => {
     try {
       const res = await fetchWithTimeout(`${AUTH_URL}/internal/devices/${encodeURIComponent(deviceId)}/users`, {
-        headers: { "x-service-token": env.SERVICE_TOKEN },
+        headers: { "x-service-token": walletServiceToken(env) },
       });
       if (!res.ok) return [];
       const body = (await res.json()) as { devices?: Array<{ users?: string[] }> };

@@ -1,5 +1,7 @@
 import { describe, it, expect, vi } from "vitest";
+import jwt from "jsonwebtoken";
 import Redis from "ioredis-mock";
+import { LEGACY_VIEW_TOKEN_TYPE } from "@gp/shared-types";
 import { gatewayEnvSchema } from "../src/env.js";
 import { buildGateway } from "../src/app.js";
 
@@ -21,6 +23,12 @@ const env = gatewayEnvSchema.parse({
   ADMIN_RISK_URL: "http://admin-risk:3010",
 });
 
+const legacyViewToken = jwt.sign(
+  { sub: "user-legacy", type: LEGACY_VIEW_TOKEN_TYPE },
+  env.JWT_ACCESS_SECRET,
+  { algorithm: "HS256", issuer: "gp-auth", expiresIn: 900 },
+);
+
 type ProxyResult = { status: number; headers: Headers; body: string };
 const proxyResult = (body: unknown): ProxyResult => ({
   status: 200,
@@ -40,13 +48,14 @@ async function appWith(proxy = vi.fn(async () => proxyResult({ ok: true })), soc
 }
 
 describe("legacy Aviator REST compatibility", () => {
-  it("serves /api/my-info without a bearer and injects the service token", async () => {
+  it("serves /api/my-info with a legacy view token instead of a bearer and injects the service token", async () => {
     const { app, proxy } = await appWith(undefined, undefined);
     try {
       const res = await app.inject({
         method: "POST",
         url: "/api/my-info",
-        payload: { name: "player_1" },
+        headers: { "x-legacy-token": legacyViewToken },
+        payload: { name: "someone-else" },
       });
       expect(res.statusCode).toBe(200);
       expect(res.json()).toEqual({ ok: true });
@@ -54,7 +63,23 @@ describe("legacy Aviator REST compatibility", () => {
       expect(url).toBe("http://realtime:3004/internal/aviator/my-info");
       expect(init.method).toBe("POST");
       expect((init.headers as Record<string, string>)["x-service-token"]).toBe(env.SERVICE_TOKEN);
-      expect(JSON.parse(String(init.body))).toEqual({ name: "player_1" });
+      expect(JSON.parse(String(init.body))).toEqual({ userId: "user-legacy" });
+    } finally {
+      await app.close();
+    }
+  });
+
+  it("refuses /api/my-info without the legacy view token", async () => {
+    const { app, proxy } = await appWith(undefined, undefined);
+    try {
+      const res = await app.inject({
+        method: "POST",
+        url: "/api/my-info",
+        payload: { name: "player_1" },
+      });
+      expect(res.statusCode).toBe(401);
+      expect(res.json().error.code).toBe("UNAUTHORIZED");
+      expect(proxy).not.toHaveBeenCalled();
     } finally {
       await app.close();
     }

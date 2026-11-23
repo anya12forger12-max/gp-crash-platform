@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import Decimal from "decimal.js";
 import type { Socket } from "socket.io";
-import { checkResponsibleGaming } from "@gp/config";
+import { checkResponsibleGaming, walletServiceToken } from "@gp/config";
 import { ERROR_CODES } from "@gp/shared-types";
 
 import { verifyHandshakeToken, type SocketIdentity } from "./auth.js";
@@ -96,6 +96,9 @@ export interface AviatorAdapter {
   onBetPlaced(payload: Record<string, unknown>): void;
   onBetSettled(payload: Record<string, unknown>): void;
   onWalletUpdated(payload: Record<string, unknown>): void;
+  /** Direct, session-scoped history read: the caller's userId came from a verified token. */
+  myInfo(userId: unknown): { status: boolean; data: Array<Omit<LegacyBetRow, "userId">> };
+  /** Legacy name-based lookup, kept only as a fallback for older callers. */
   myInfoByName(name: unknown): { status: boolean; data: Array<Omit<LegacyBetRow, "userId">> };
   topHistory(period: unknown): { data: Array<{ name: string; betAmount: number; cashoutAt: number }> };
 }
@@ -333,7 +336,7 @@ export function createAviatorAdapter(opts: AviatorAdapterOptions): AviatorAdapte
   async function hydrate(userId: string): Promise<void> {
     if (hydrated.has(userId)) return;
     hydrated.add(userId);
-    const serviceHeaders = { "x-service-token": env.SERVICE_TOKEN };
+    const serviceHeaders = { "x-service-token": walletServiceToken(env) };
     const [user, wallet] = await Promise.allSettled([
       fetchImpl(`${env.AUTH_URL}/internal/users/${encodeURIComponent(userId)}`, {
         headers: serviceHeaders,
@@ -532,6 +535,12 @@ export function createAviatorAdapter(opts: AviatorAdapterOptions): AviatorAdapte
     }
   }
 
+  /** No caller-supplied name can widen this to another player's settled bets. */
+  function myInfoFor(userId: unknown): { status: boolean; data: Array<Omit<LegacyBetRow, "userId">> } {
+    if (typeof userId !== "string" || userId.length === 0) return { status: false, data: [] };
+    return { status: true, data: settledHistory.filter((row) => row.userId === userId).map(publicRow) };
+  }
+
   return {
     isLegacySocket: (socket) => socket.handshake.query?.aviator === "1",
 
@@ -611,11 +620,15 @@ export function createAviatorAdapter(opts: AviatorAdapterOptions): AviatorAdapte
       emitUser(userId, AVIATOR_SERVER_EVENTS.myInfo, legacyUser(userId));
     },
 
+    // The id is already authenticated (the gateway verified the legacy view
+    // token), so no name→id lookup is needed here.
+    myInfo: myInfoFor,
+
     myInfoByName(name) {
       if (typeof name !== "string" || name.length === 0) return { status: false, data: [] };
       const userId = usersByName.get(name);
       if (!userId) return { status: false, data: [] };
-      return { status: true, data: settledHistory.filter((row) => row.userId === userId).map(publicRow) };
+      return myInfoFor(userId);
     },
 
     topHistory(period) {

@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import jwt from "jsonwebtoken";
 import Redis from "ioredis-mock";
+import { LEGACY_VIEW_TOKEN_TYPE } from "@gp/shared-types";
 import { gatewayEnvSchema } from "../src/env.js";
 import { buildGateway, socketUpgradeRateLimit } from "../src/app.js";
 
@@ -37,6 +38,14 @@ const adminToken = (role = "risk", sub = "admin-1") =>
     ADMIN_JWT_SECRET,
     { algorithm: "HS256", subject: sub, issuer: "gp-admin" },
   );
+
+/** The scoped token realtime mints after a legacy socket completes `enterRoom`. */
+const legacyViewToken = (sub = "user-legacy", ttlSeconds = 900) =>
+  jwt.sign({ sub, type: LEGACY_VIEW_TOKEN_TYPE }, env.JWT_ACCESS_SECRET, {
+    algorithm: "HS256",
+    issuer: "gp-auth",
+    expiresIn: ttlSeconds,
+  });
 
 type ProxyFn = (url: string, init: RequestInit) => Promise<{ status: number; headers: Headers; body: string }>;
 
@@ -648,6 +657,53 @@ describe("api-gateway", () => {
     expect(res.statusCode).toBe(200);
     expect(seen[0]).toEqual({ path: "/v1/payments/deposit/fiat", amount: "50000.00000000" });
     await app.close();
+  });
+
+  describe("legacy /api/my-info session binding", () => {
+    const postMyInfo = (headers: Record<string, string> = {}) => ({
+      method: "POST" as const,
+      url: "/api/my-info",
+      headers: { "content-type": "application/json", ...headers },
+      payload: { name: "someone-else", userId: "attacker" },
+    });
+
+    it("requires a verified legacy view token and forwards only its userId", async () => {
+      const proxy = fakeUpstream({ body: JSON.stringify({ status: true, data: [] }) });
+      const app = await buildGateway({ responsibleGaming: async () => ({ allowed: true }), env, redis: new Redis(), proxy });
+      const res = await app.inject(postMyInfo({ "x-legacy-token": legacyViewToken("user-legacy") }));
+      expect(res.statusCode).toBe(200);
+      const calls = (proxy as ReturnType<typeof vi.fn>).mock.calls as [string, RequestInit][];
+      expect(calls[0]?.[0]).toBe("http://realtime:3004/internal/aviator/my-info");
+      expect(JSON.parse(String(calls[0]?.[1].body))).toEqual({ userId: "user-legacy" });
+      // a caller-supplied name/id must never override the verified token
+      expect(String(calls[0]?.[1].body)).not.toContain("attacker");
+      expect(String(calls[0]?.[1].body)).not.toContain("someone-else");
+      await app.close();
+    });
+
+    it("rejects a missing token before calling realtime", async () => {
+      const proxy = fakeUpstream({});
+      const app = await buildGateway({ responsibleGaming: async () => ({ allowed: true }), env, redis: new Redis(), proxy });
+      const res = await app.inject(postMyInfo());
+      expect(res.statusCode).toBe(401);
+      expect(res.json().error.code).toBe("UNAUTHORIZED");
+      expect(proxy).not.toHaveBeenCalled();
+      await app.close();
+    });
+
+    it.each([
+      ["an ordinary access token", () => jwt.sign({ sub: "user-legacy", type: "access" }, env.JWT_ACCESS_SECRET, { algorithm: "HS256", issuer: "gp-auth" })],
+      ["a token with a forged signature", () => jwt.sign({ sub: "user-legacy", type: LEGACY_VIEW_TOKEN_TYPE }, "wrong-secret-value", { algorithm: "HS256", issuer: "gp-auth" })],
+      ["an expired token", () => legacyViewToken("user-legacy", -10)],
+    ])("rejects %s", async (_label, makeToken) => {
+      const proxy = fakeUpstream({});
+      const app = await buildGateway({ responsibleGaming: async () => ({ allowed: true }), env, redis: new Redis(), proxy });
+      const res = await app.inject(postMyInfo({ "x-legacy-token": makeToken() }));
+      expect(res.statusCode).toBe(401);
+      expect(res.json().error.code).toBe("UNAUTHORIZED");
+      expect(proxy).not.toHaveBeenCalled();
+      await app.close();
+    });
   });
 
   it("scopes the WebSocket upgrade budget per client IP", async () => {

@@ -34,6 +34,14 @@ export const paginationQuerySchema = z.object({
 });
 
 // ---------- Auth ----------
+/**
+ * `type` claim on the short-lived token minted when a legacy Aviator socket
+ * completes `enterRoom`. The gateway accepts only this discriminator on
+ * `/api/my-info`, so a player access token cannot be replayed as a scoped
+ * legacy history-view token.
+ */
+export const LEGACY_VIEW_TOKEN_TYPE = "legacy_view";
+
 export const registerBodySchema = z.object({
   username: z.string().min(3).max(20).regex(/^[a-zA-Z0-9_]+$/, "alphanumeric + underscore only"),
   email: z.string().email().optional(),
@@ -50,6 +58,8 @@ export const loginBodySchema = z.object({
   password: z.string().min(1),
   deviceId: z.string().min(8).max(128),
   appVersion: z.string().min(1).max(32),
+  // Required by the auth service only when MFA is enabled for the account.
+  code: z.string().regex(/^\d{6}$/).optional(),
 });
 export type LoginBody = z.infer<typeof loginBodySchema>;
 

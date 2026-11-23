@@ -115,8 +115,9 @@ paths:
   /v1/games/fairness/rotate:
     post:
       summary: Reveal the current server seed and generate a new one. Only when no round is active.
+      description: Internal operation. A player JWT/x-user-id must not rotate the global seed; x-service-token is required.
       security:
-        - GatewayUserHeader: []
+        - ServiceToken: []
       operationId: rotateServerSeed
       responses:
         "200":
@@ -126,7 +127,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiSuccess"
         "401":
-          description: Missing x-user-id
+          description: Missing or invalid x-service-token
         "422":
           description: BET_WINDOW_CLOSED (round active)
   /v1/games/fairness/verify/{roundId}:
@@ -712,6 +713,22 @@ paths:
       responses:
         "200":
           description: Current round + exposure
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiSuccess"
+        "401":
+          description: Bad service token
+  /internal/outbox/replay:
+    post:
+      summary: Republish pending bet.settled items from the durable settlement outbox
+      description: Only internal callers may drain the outbox. Items that fail to publish remain queued.
+      security:
+        - ServiceToken: []
+      operationId: replaySettlementOutbox
+      responses:
+        "200":
+          description: Number of items replayed/failed and still pending
           content:
             application/json:
               schema:
