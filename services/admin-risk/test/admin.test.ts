@@ -48,9 +48,9 @@ describe("admin-risk-service", () => {
     published = [];
   });
 
-  const build = (opts: { fetchImpl?: typeof fetch } = {}) =>
+  const build = (opts: { fetchImpl?: typeof fetch; env?: AdminRiskEnv } = {}) =>
     buildAdminService({
-      env,
+      env: opts.env ?? env,
       repo,
       redis,
       publish: async (type, payload) => {
@@ -221,6 +221,47 @@ describe("admin-risk-service", () => {
         headers: { authorization: `Bearer ${tokenFor(randomUUID(), "superadmin")}` },
       });
       expect(res.statusCode).toBe(401);
+    });
+  });
+
+  describe("withdrawal peer contract", () => {
+    it("calls payment's real review endpoints with the admin's id", async () => {
+      const calls: Array<{ url: string; method: string; body?: unknown }> = [];
+      const okResponse = (data: unknown): Response =>
+        new Response(JSON.stringify({ request_id: "req-1", success: true, data }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
+        const url = String(input);
+        calls.push({ url, method: init?.method ?? "GET", body: init?.body ? JSON.parse(String(init.body)) : undefined });
+        if (url.includes("/internal/payments?")) return okResponse({ items: [] });
+        if (url.endsWith("/approve") || url.endsWith("/reject")) return okResponse({ status: "completed" });
+        return okResponse({ withdrawal: { id: "w-1", status: "awaiting_approval" } });
+      }) as unknown as typeof fetch;
+
+      const app = await build({
+        env: { ...env, PAYMENT_URL: "http://payment:3006" },
+        fetchImpl,
+      });
+      const seed = await seedAdmin(repo, { role: "finance" });
+      const h = { authorization: `Bearer ${tokenFor(seed.id, "finance")}` };
+      const id = randomUUID();
+
+      expect((await app.inject({ method: "GET", url: "/v1/admin/withdrawals", headers: h })).statusCode).toBe(200);
+      expect((await app.inject({ method: "POST", url: `/v1/admin/withdrawals/${id}/approve`, headers: h })).statusCode).toBe(200);
+      expect((await app.inject({ method: "POST", url: `/v1/admin/withdrawals/${id}/reject`, headers: h })).statusCode).toBe(200);
+
+      expect(calls.map((c) => c.url)).toEqual([
+        "http://payment:3006/internal/payments?status=pending",
+        `http://payment:3006/internal/payments/${id}`,
+        `http://payment:3006/internal/payments/${id}/approve`,
+        `http://payment:3006/internal/payments/${id}`,
+        `http://payment:3006/internal/payments/${id}/reject`,
+      ]);
+      expect(calls[2]?.body).toEqual({ adminId: seed.id });
+      expect(calls[4]?.body).toEqual({ adminId: seed.id });
+      await app.close();
     });
   });
 

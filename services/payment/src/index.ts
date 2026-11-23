@@ -83,10 +83,61 @@ const wallet = env.WALLET_URL
     }
   : null;
 
+/**
+ * The provider payout rail. Marking a withdrawal `approved` without calling it
+ * left an obligation on the books that no bank or chain ever saw. The adapter
+ * receives a stable idempotency key, so a retry after a partial failure is a
+ * no-op at the provider instead of a second transfer.
+ */
+const payout = env.PAYOUT_API_URL
+  ? {
+      send: async (input: {
+        paymentId: string;
+        idempotencyKey: string;
+        userId: string;
+        method: "crypto" | "fiat";
+        currency: string;
+        amount: string;
+        destination: Record<string, unknown> | null;
+      }): Promise<{ ok: boolean; providerRef?: string; code?: string; message?: string }> => {
+        try {
+          const res = await fetchWithTimeout(env.PAYOUT_API_URL!, {
+            method: "POST",
+            headers: {
+              "content-type": "application/json",
+              "x-service-token": env.PAYOUT_API_TOKEN ?? walletServiceToken(env),
+            },
+            body: JSON.stringify(input),
+          });
+          const body = (await res.json().catch(() => ({}))) as {
+            data?: { providerRef?: unknown };
+            error?: { code?: string; message?: string };
+          };
+          const providerRef = body.data?.providerRef;
+          if (res.ok) {
+            return { ok: true, ...(typeof providerRef === "string" ? { providerRef } : {}) };
+          }
+          return {
+            ok: false,
+            code: body.error?.code ?? "PAYOUT_ERROR",
+            message: body.error?.message ?? `payout provider returned ${res.status}`,
+          };
+        } catch (err) {
+          return {
+            ok: false,
+            code: "PAYOUT_UNAVAILABLE",
+            message: err instanceof Error ? err.message : "payout provider unreachable",
+          };
+        }
+      },
+    }
+  : null;
+
 const app = await buildPaymentService({
   env,
   repo,
   wallet,
+  payout,
   publish: (type, payload) => bus.publish(type, payload),
 });
 

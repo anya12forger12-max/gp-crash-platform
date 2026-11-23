@@ -205,14 +205,21 @@ paths:
           application/json:
             schema:
               type: object
-              required: [eventId]
+              required: [eventId, paymentId, amount, confirmations, network]
               properties:
                 eventId: { type: string }
                 paymentId: { type: string, format: uuid }
                 amount: { $ref: "#/components/schemas/Money" }
-                confirmations: { type: integer }
+                confirmations: { type: integer, minimum: 0 }
                 network: { type: string }
                 txHash: { type: string }
+                providerRef: { type: string }
+                currency: { type: string }
+                address: { type: string }
+              description: >-
+                `amount` and `confirmations` must come from the provider. A newer
+                event cannot regress a confirmed deposit, and a fresh `eventId`
+                carrying a known `txHash` or `providerRef` is still a duplicate.
       responses:
         "200":
           description: Processing outcome
@@ -241,36 +248,63 @@ paths:
           application/json:
             schema:
               type: object
-              required: [eventId, paymentId, status]
+              required: [eventId, paymentId, status, amount]
               properties:
                 eventId: { type: string }
                 paymentId: { type: string, format: uuid }
                 status: { $ref: "#/components/schemas/PaymentStatus" }
+                amount: { $ref: "#/components/schemas/Money" }
                 providerRef: { type: string }
+                currency: { type: string }
+              description: >-
+                `amount` is the provider-confirmed settlement figure. The client-declared
+                checkout amount is never used to credit a wallet.
       responses:
         "200": { description: Processing outcome }
         "401": { description: Invalid webhook signature }
   /internal/payments:
     get:
-      summary: List payments by status (called by the admin risk service)
+      summary: List withdrawals awaiting review (called by the admin risk service)
       operationId: internalListPayments
       security:
         - ServiceToken: []
       parameters:
         - in: query
           name: status
-          required: true
-          schema: { $ref: "#/components/schemas/PaymentStatus" }
+          required: false
+          schema:
+            type: string
+            enum: [pending, awaiting_approval, awaiting_second_approval]
+            default: pending
+          description: >-
+            `pending` (the admin UI's name for the queue) returns both live review
+            states.
         - in: query
           name: limit
           schema: { type: integer, default: 50 }
       responses:
-        "200": { description: Matching payments }
+        "200": { description: Matching withdrawals }
         "401": { description: Invalid service token }
-  /internal/payments/{id}/review:
+  /internal/payments/{id}:
+    get:
+      summary: Look up one withdrawal for an admin decision
+      operationId: internalGetPayment
+      security:
+        - ServiceToken: []
+      responses:
+        "200": { description: Withdrawal detail }
+        "401": { description: Invalid service token }
+        "404": { description: Withdrawal not found }
+  /internal/payments/{id}/approve:
     post:
-      summary: Approve or reject a held withdrawal
-      operationId: internalReviewPayment
+      summary: Approve a held withdrawal (first or second approver)
+      description: >-
+        Approval needs two distinct `adminId` values. The first call records the
+        approver and returns `awaiting_second_approval`; the second claims the row,
+        debits the wallet, calls the payout provider with a stable idempotency key,
+        and only then marks the withdrawal `completed`. An `approved` row is an
+        in-flight payout: retrying this route resumes it with the same keys.
+      operationId: internalApprovePayment
       security:
         - ServiceToken: []
       requestBody:
@@ -279,14 +313,34 @@ paths:
           application/json:
             schema:
               type: object
-              required: [decision]
+              required: [adminId]
               properties:
-                decision: { type: string, enum: [approved, rejected] }
                 adminId: { type: string, format: uuid }
       responses:
         "200": { description: New status }
-        "400": { description: Bad decision, or the payment is not a withdrawal }
+        "400": { description: Missing adminId, or the payment is not a withdrawal }
         "404": { description: Payment not found }
+        "409": { description: Withdrawal already decided or approver is not distinct }
+  /internal/payments/{id}/reject:
+    post:
+      summary: Reject a held withdrawal
+      operationId: internalRejectPayment
+      security:
+        - ServiceToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [adminId]
+              properties:
+                adminId: { type: string, format: uuid }
+      responses:
+        "200": { description: New status }
+        "400": { description: Missing adminId, or the payment is not a withdrawal }
+        "404": { description: Payment not found }
+        "409": { description: Withdrawal already settled }
 components:
   parameters:
     IdempotencyKey:
@@ -307,7 +361,7 @@ components:
       example: "25.00000000"
     PaymentStatus:
       type: string
-      enum: [pending, confirmed, awaiting_approval, approved, rejected, failed, completed]
+      enum: [pending, confirmed, awaiting_approval, awaiting_second_approval, approved, rejected, failed, completed]
     Payment:
       type: object
       properties:

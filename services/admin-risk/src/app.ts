@@ -77,7 +77,7 @@ export async function buildAdminService(opts: AdminAppBuildOptions): Promise<Fas
   const authApi = new AuthInternalClient(env.AUTH_URL, env.SERVICE_TOKEN);
   const walletApi = env.WALLET_URL ? new WalletInternalClient(env.WALLET_URL, walletServiceToken(env)) : null;
   const gameApi = env.GAME_URL ? new GameInternalClient(env.GAME_URL, env.SERVICE_TOKEN) : null;
-  const paymentApi = env.PAYMENT_URL ? new PaymentInternalClient(env.PAYMENT_URL, env.SERVICE_TOKEN) : null;
+  const paymentApi = env.PAYMENT_URL ? new PaymentInternalClient(env.PAYMENT_URL, env.SERVICE_TOKEN, opts.fetchImpl ?? fetch) : null;
   const otaApi = env.OTA_URL ? new OtaInternalClient(env.OTA_URL, env.SERVICE_TOKEN) : null;
   const supportApi = env.SUPPORT_URL ? new SupportInternalClient(env.SUPPORT_URL, env.SERVICE_TOKEN, opts.fetchImpl ?? fetch) : null;
 
@@ -589,19 +589,34 @@ export class GameInternalClient {
 }
 
 export class PaymentInternalClient {
-  constructor(private readonly base: string, private readonly token: string) {}
+  constructor(
+    private readonly base: string,
+    private readonly token: string,
+    private readonly fetchImpl: typeof fetch = fetch,
+  ) {}
 
   async listWithdrawals(status: string): Promise<unknown> {
-    return internalRequest("GET", this.base, `/internal/withdrawals?status=${encodeURIComponent(status)}`, this.token);
+    // The admin UI still calls the queue "pending"; payment stores the two
+    // live review states and maps `pending` to both of them.
+    const query = status === "pending" ? "pending" : status;
+    return internalRequest("GET", this.base, `/internal/payments?status=${encodeURIComponent(query)}`, this.token, undefined, this.fetchImpl);
   }
   async getWithdrawal(id: string): Promise<Record<string, unknown> | null> {
-    return internalRequest<{ withdrawal: Record<string, unknown> }>("GET", this.base, `/internal/withdrawals/${id}`, this.token).then((d) => d?.withdrawal ?? null);
+    return internalRequest<{ withdrawal: Record<string, unknown> }>(
+      "GET", this.base, `/internal/payments/${encodeURIComponent(id)}`, this.token, undefined, this.fetchImpl,
+    ).then((d) => d?.withdrawal ?? null);
   }
   async approveWithdrawal(id: string, adminId: string): Promise<boolean> {
-    return (await internalRequest("POST", this.base, `/internal/withdrawals/${id}/approve`, this.token, { adminId })) !== null;
+    return (await internalRequest(
+      "POST", this.base, `/internal/payments/${encodeURIComponent(id)}/approve`, this.token,
+      { adminId }, this.fetchImpl,
+    )) !== null;
   }
   async rejectWithdrawal(id: string, adminId: string): Promise<boolean> {
-    return (await internalRequest("POST", this.base, `/internal/withdrawals/${id}/reject`, this.token, { adminId })) !== null;
+    return (await internalRequest(
+      "POST", this.base, `/internal/payments/${encodeURIComponent(id)}/reject`, this.token,
+      { adminId }, this.fetchImpl,
+    )) !== null;
   }
 }
 

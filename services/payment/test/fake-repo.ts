@@ -15,6 +15,7 @@ export class FakePaymentRepository implements PaymentRepository {
   payments: PaymentRow[] = [];
   addresses: Array<{ userId: string; coin: string; network: string; address: string; derivationIndex: number }> = [];
   webhookEvents = new Set<string>();
+  processedWebhooks = new Set<string>();
 
   async create(input: CreatePaymentInput): Promise<PaymentRow> {
     // UNIQUE(idempotency_key)
@@ -67,7 +68,14 @@ export class FakePaymentRepository implements PaymentRepository {
   }
 
   async listByStatus(status: PaymentStatus, limit: number): Promise<PaymentRow[]> {
-    return this.payments.filter((p) => p.status === status).slice(0, limit).map((p) => ({ ...p }));
+    return this.listByStatuses([status], limit);
+  }
+
+  async listByStatuses(statuses: PaymentStatus[], limit: number): Promise<PaymentRow[]> {
+    return this.payments
+      .filter((p) => p.direction === "withdrawal" && statuses.includes(p.status))
+      .slice(0, limit)
+      .map((p) => ({ ...p }));
   }
 
   async setStatus(
@@ -83,6 +91,49 @@ export class FakePaymentRepository implements PaymentRepository {
     if (extra.providerRef) row.providerRef = extra.providerRef;
     row.updatedAt = new Date().toISOString();
     return { ...row };
+  }
+
+  async advanceDeposit(
+    id: string,
+    input: { status: PaymentStatus; amount?: string; txHash?: string; confirmations?: number; providerRef?: string },
+  ): Promise<PaymentRow | null> {
+    const row = this.payments.find((p) => p.id === id);
+    if (!row || row.direction !== "deposit") return null;
+    if (["confirmed", "completed", "failed", "rejected"].includes(row.status)) return null;
+    if (input.confirmations !== undefined && row.confirmations > input.confirmations) return null;
+    row.status = input.status;
+    if (input.amount) row.amount = input.amount;
+    if (input.txHash) row.txHash = input.txHash;
+    if (input.confirmations !== undefined) row.confirmations = Math.max(row.confirmations, input.confirmations);
+    if (input.providerRef) row.providerRef = input.providerRef;
+    row.updatedAt = new Date().toISOString();
+    return { ...row };
+  }
+
+  async claimWithdrawalReview(
+    id: string,
+    expected: PaymentStatus,
+    next: PaymentStatus,
+    adminId: string,
+    approver: "first" | "second",
+  ): Promise<PaymentRow | null> {
+    const row = this.payments.find((p) => p.id === id);
+    if (!row || row.direction !== "withdrawal" || row.status !== expected) return null;
+    row.status = next;
+    if (approver === "first") row.firstApproverId = adminId;
+    else row.secondApproverId = adminId;
+    row.reviewedBy ??= adminId;
+    row.updatedAt = new Date().toISOString();
+    return { ...row };
+  }
+
+  async releaseWithdrawalClaim(id: string, status: PaymentStatus, approver: "first" | "second"): Promise<void> {
+    const row = this.payments.find((p) => p.id === id);
+    if (!row) return;
+    row.status = status;
+    if (approver === "first") row.firstApproverId = null;
+    else row.secondApproverId = null;
+    row.updatedAt = new Date().toISOString();
   }
 
   async setReviewedBy(id: string, adminId: string): Promise<void> {
@@ -127,9 +178,13 @@ export class FakePaymentRepository implements PaymentRepository {
   }
 
   async recordWebhook(input: { provider: string; eventId: string; payload: Record<string, unknown> }): Promise<boolean> {
-    if (this.webhookEvents.has(input.eventId)) return false; // UNIQUE(event_id)
+    if (this.processedWebhooks.has(input.eventId)) return false;
     this.webhookEvents.add(input.eventId);
     return true;
+  }
+
+  async markWebhookProcessed(eventId: string): Promise<void> {
+    this.processedWebhooks.add(eventId);
   }
 
   async findByTxHash(txHash: string): Promise<PaymentRow | null> {
@@ -137,16 +192,22 @@ export class FakePaymentRepository implements PaymentRepository {
     return found ? { ...found } : null;
   }
 
-  async getWithdrawalRiskStats(userId: string): Promise<WithdrawalRiskStats> {
+  async findByProviderRef(providerRef: string): Promise<PaymentRow | null> {
+    const found = this.payments.find((p) => p.providerRef === providerRef);
+    return found ? { ...found } : null;
+  }
+
+  async getWithdrawalRiskStats(userId: string, currency: string): Promise<WithdrawalRiskStats> {
     // Mirror PgPaymentRepository's windows/statuses so tests catch the same signals.
     const now = Date.now();
     const within = (row: PaymentRow, hours: number) =>
       now - Date.parse(row.createdAt) <= hours * 60 * 60 * 1000;
-    const recentWithdrawals = this.payments.filter(
+    const scoped = (rows: PaymentRow[]) => rows.filter((p) => p.currency === currency);
+    const recentWithdrawals = scoped(this.payments).filter(
       (p) => p.userId === userId && p.direction === "withdrawal"
         && RISK_WITHDRAWAL_STATUSES.includes(p.status) && within(p, 24),
     );
-    const recentDeposits = this.payments.filter(
+    const recentDeposits = scoped(this.payments).filter(
       (p) => p.userId === userId && p.direction === "deposit"
         && RISK_DEPOSIT_STATUSES.includes(p.status) && within(p, 24 * 30),
     );

@@ -17,7 +17,7 @@ export const DEPOSIT_STATUSES: readonly PaymentStatus[] = ["pending", "confirmed
 
 export function isPaymentStatus(value: unknown): value is PaymentStatus {
   return typeof value === "string" && (
-    ["pending", "confirmed", "awaiting_approval", "approved", "rejected", "failed", "completed"] as string[]
+    ["pending", "confirmed", "awaiting_approval", "awaiting_second_approval", "approved", "rejected", "failed", "completed"] as string[]
   ).includes(value);
 }
 
@@ -124,6 +124,27 @@ export function resolveFiatProvider(value: unknown): FiatProvider | null {
     : null;
 }
 
+/** Fiat currencies the checkout and settlement adapters understand. */
+export const FIAT_CURRENCIES = ["INR", "USD", "EUR"] as const;
+export const CRYPTO_CURRENCIES = Object.keys(SUPPORTED_COINS);
+
+/**
+ * Currency is part of a payment's identity for risk and settlement. An arbitrary
+ * client string would split the same balance into unrelated buckets (or let a
+ * "USD" fiat request be scored against INR history), so both rails use an allowlist.
+ */
+export function resolveCurrency(value: unknown, method: "crypto" | "fiat"): string | null {
+  if (typeof value !== "string") return null;
+  const upper = value.trim().toUpperCase();
+  const allowed = method === "fiat" ? FIAT_CURRENCIES : CRYPTO_CURRENCIES;
+  return (allowed as readonly string[]).includes(upper) ? upper : null;
+}
+
+/** Terminal deposit states: no later provider event may move money again. */
+export function isFinalDepositStatus(status: PaymentStatus): boolean {
+  return status === "confirmed" || status === "completed" || status === "failed" || status === "rejected";
+}
+
 /**
  * Canonical network spelling. The provider config and the network names we
  * advertise use different words for the same chain ("TRX" vs "TRC20"), so both
@@ -159,6 +180,20 @@ export function walletCreditKey(paymentId: string): string {
  */
 export function withdrawalDebitKey(paymentId: string): string {
   return `withdrawal:${paymentId}`;
+}
+
+/**
+ * Provider payouts are called with this key as well as the payment id. A retry
+ * after a partial failure must be a no-op at the provider, not a second bank
+ * transfer against the same already-debited withdrawal.
+ */
+export function withdrawalPayoutKey(paymentId: string): string {
+  return `payout:${paymentId}`;
+}
+
+/** Wallet credit that returns the money when a provider payout fails. */
+export function withdrawalReversalKey(paymentId: string): string {
+  return `withdrawal-reversal:${paymentId}`;
 }
 
 /**

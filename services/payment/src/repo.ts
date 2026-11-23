@@ -67,7 +67,34 @@ export interface PaymentRepository {
   findByIdempotencyKey(key: string): Promise<PaymentRow | null>;
   listByUser(userId: string, limit: number, offset: number): Promise<PaymentRow[]>;
   listByStatus(status: PaymentStatus, limit: number): Promise<PaymentRow[]>;
+  listByStatuses(statuses: PaymentStatus[], limit: number): Promise<PaymentRow[]>;
   setStatus(id: string, status: PaymentStatus, extra?: { txHash?: string; confirmations?: number; providerRef?: string }): Promise<PaymentRow | null>;
+  /**
+   * Advance a deposit using only provider-confirmed values.
+   *
+   * The `WHERE` clause is the guard: a stale low-confirmation event cannot
+   * regress a confirmed deposit, and a second event cannot move it backwards.
+   * `confirmations` is monotone via GREATEST, and the amount/provider reference
+   * are overwritten with the provider's figures only while the deposit is open.
+   */
+  advanceDeposit(
+    id: string,
+    input: { status: PaymentStatus; amount?: string; txHash?: string; confirmations?: number; providerRef?: string },
+  ): Promise<PaymentRow | null>;
+  /**
+   * Atomically claim a withdrawal for a review stage. Returns null when another
+   * request already moved it on, which is how two concurrent approvers are kept
+   * from both passing the dual-control gate.
+   */
+  claimWithdrawalReview(
+    id: string,
+    expected: PaymentStatus,
+    next: PaymentStatus,
+    adminId: string,
+    approver: "first" | "second",
+  ): Promise<PaymentRow | null>;
+  /** Undo a review claim when the money movement never started. */
+  releaseWithdrawalClaim(id: string, status: PaymentStatus, approver: "first" | "second"): Promise<void>;
   setReviewedBy(id: string, adminId: string): Promise<void>;
   setFirstApprover(id: string, adminId: string): Promise<void>;
   setSecondApprover(id: string, adminId: string): Promise<void>;
@@ -99,11 +126,23 @@ export interface PaymentRepository {
   ): Promise<{ index: number; address: string }>;
   countAddressForUser(userId: string, coin: string, network: string): Promise<number>;
   addAddress(input: { userId: string; coin: string; network: string; address: string; derivationIndex: number }): Promise<void>;
-  /** Returns false when the event id was already seen (provider retry). */
+  /**
+   * Record (or re-open) a provider event.
+   *
+   * Returns false only when the event was already *processed*. An event that
+   * was recorded but whose credit failed stays retryable, so a provider
+   * redelivery gets another chance instead of being skipped forever.
+   */
   recordWebhook(input: RecordWebhookInput): Promise<boolean>;
+  /** Mark an event done only once the money movement it describes succeeded. */
+  markWebhookProcessed(eventId: string): Promise<void>;
   findByTxHash(txHash: string): Promise<PaymentRow | null>;
-  /** Velocity/turnover inputs for risk scoring, read from the payments table. */
-  getWithdrawalRiskStats(userId: string): Promise<WithdrawalRiskStats>;
+  findByProviderRef(providerRef: string): Promise<PaymentRow | null>;
+  /**
+   * Velocity/turnover inputs for risk scoring, read from the payments table.
+   * Scoped to one currency: an INR deposit is not turnover cover for a USDT withdrawal.
+   */
+  getWithdrawalRiskStats(userId: string, currency: string): Promise<WithdrawalRiskStats>;
 }
 
 const COLUMNS = `id, user_id AS "userId", direction, method, currency, amount::text AS amount, status,
@@ -159,9 +198,16 @@ export class PgPaymentRepository implements PaymentRepository {
   }
 
   async listByStatus(status: PaymentStatus, limit: number): Promise<PaymentRow[]> {
+    return this.listByStatuses([status], limit);
+  }
+
+  async listByStatuses(statuses: PaymentStatus[], limit: number): Promise<PaymentRow[]> {
+    if (statuses.length === 0) return [];
     const res = await this.pool.query<PaymentRow>(
-      `SELECT ${COLUMNS} FROM payments WHERE status = $1 ORDER BY created_at ASC LIMIT $2`,
-      [status, limit],
+      `SELECT ${COLUMNS} FROM payments
+        WHERE direction = 'withdrawal' AND status = ANY($1::text[])
+        ORDER BY created_at ASC LIMIT $2`,
+      [statuses, limit],
     );
     return res.rows;
   }
@@ -183,6 +229,60 @@ export class PgPaymentRepository implements PaymentRepository {
       [id, status, extra.txHash ?? null, extra.confirmations ?? null, extra.providerRef ?? null],
     );
     return res.rows[0] ?? null;
+  }
+
+  async advanceDeposit(
+    id: string,
+    input: { status: PaymentStatus; amount?: string; txHash?: string; confirmations?: number; providerRef?: string },
+  ): Promise<PaymentRow | null> {
+    // GREATEST keeps the recorded depth monotone even if two provider events
+    // arrive out of order. The WHERE clause refuses to touch a terminal deposit
+    // or an event that is older than what we already recorded.
+    const res = await this.pool.query<PaymentRow>(
+      `UPDATE payments
+          SET status = $2,
+              amount = COALESCE($3::numeric, amount),
+              tx_hash = COALESCE($4, tx_hash),
+              confirmations = GREATEST(confirmations, COALESCE($5::int, confirmations)),
+              provider_ref = COALESCE($6, provider_ref),
+              updated_at = now()
+        WHERE id = $1
+          AND direction = 'deposit'
+          AND status <> ALL(ARRAY['confirmed', 'completed', 'failed', 'rejected']::text[])
+          AND ($5::int IS NULL OR confirmations <= $5::int)
+        RETURNING ${COLUMNS}`,
+      [id, input.status, input.amount ?? null, input.txHash ?? null, input.confirmations ?? null, input.providerRef ?? null],
+    );
+    return res.rows[0] ?? null;
+  }
+
+  async claimWithdrawalReview(
+    id: string,
+    expected: PaymentStatus,
+    next: PaymentStatus,
+    adminId: string,
+    approver: "first" | "second",
+  ): Promise<PaymentRow | null> {
+    const approverColumn = approver === "first" ? "first_approver_id" : "second_approver_id";
+    const res = await this.pool.query<PaymentRow>(
+      `UPDATE payments
+          SET status = $3,
+              ${approverColumn} = $4,
+              reviewed_by = COALESCE(reviewed_by, $4),
+              updated_at = now()
+        WHERE id = $1 AND direction = 'withdrawal' AND status = $2
+        RETURNING ${COLUMNS}`,
+      [id, expected, next, adminId],
+    );
+    return res.rows[0] ?? null;
+  }
+
+  async releaseWithdrawalClaim(id: string, status: PaymentStatus, approver: "first" | "second"): Promise<void> {
+    const approverColumn = approver === "first" ? "first_approver_id" : "second_approver_id";
+    await this.pool.query(
+      `UPDATE payments SET status = $2, ${approverColumn} = NULL, updated_at = now() WHERE id = $1`,
+      [id, status],
+    );
   }
 
   async setReviewedBy(id: string, adminId: string): Promise<void> {
@@ -251,14 +351,21 @@ export class PgPaymentRepository implements PaymentRepository {
   }
 
   async recordWebhook(input: RecordWebhookInput): Promise<boolean> {
-    // UNIQUE(event_id): a provider retry returns false and is skipped
+    // An event is consumed only after its credit succeeds. A crash or wallet
+    // blip leaves processed=false, so the provider's redelivery re-opens the
+    // same row rather than being deduped into oblivion.
     const res = await this.pool.query(
       `INSERT INTO webhook_events (provider, event_id, payload) VALUES ($1, $2, $3)
-       ON CONFLICT (event_id) DO NOTHING
+       ON CONFLICT (event_id) DO UPDATE SET payload = EXCLUDED.payload
+       WHERE webhook_events.processed = false
        RETURNING id`,
       [input.provider, input.eventId, JSON.stringify(input.payload)],
     );
     return res.rowCount === 1;
+  }
+
+  async markWebhookProcessed(eventId: string): Promise<void> {
+    await this.pool.query(`UPDATE webhook_events SET processed = true WHERE event_id = $1`, [eventId]);
   }
 
   async findByTxHash(txHash: string): Promise<PaymentRow | null> {
@@ -266,26 +373,33 @@ export class PgPaymentRepository implements PaymentRepository {
     return res.rows[0] ?? null;
   }
 
-  async getWithdrawalRiskStats(userId: string): Promise<WithdrawalRiskStats> {
+  async findByProviderRef(providerRef: string): Promise<PaymentRow | null> {
+    const res = await this.pool.query<PaymentRow>(`SELECT ${COLUMNS} FROM payments WHERE provider_ref = $1`, [providerRef]);
+    return res.rows[0] ?? null;
+  }
+
+  async getWithdrawalRiskStats(userId: string, currency: string): Promise<WithdrawalRiskStats> {
     // One scoped aggregate: FILTER keeps the 24h withdrawal window and the 30d
     // deposit window independent, so an old deposit still counts as turnover
     // basis for a fresh withdrawal. Failed/rejected withdrawals never count.
+    // Currency is part of the scope: an INR deposit is not turnover cover for a
+    // USDT withdrawal.
     const res = await this.pool.query<WithdrawalRiskStats>(
       `SELECT
          (COUNT(*) FILTER (
-            WHERE direction = 'withdrawal' AND status = ANY($2::text[])
+            WHERE direction = 'withdrawal' AND currency = $2 AND status = ANY($3::text[])
               AND created_at >= now() - interval '24 hours'
          ))::int AS "withdrawalsLast24h",
          (COALESCE(SUM(amount) FILTER (
-            WHERE direction = 'withdrawal' AND status = ANY($2::text[])
+            WHERE direction = 'withdrawal' AND currency = $2 AND status = ANY($3::text[])
               AND created_at >= now() - interval '24 hours'
          ), 0))::text AS "withdrawnLast24h",
          (COALESCE(SUM(amount) FILTER (
-            WHERE direction = 'deposit' AND status = ANY($3::text[])
+            WHERE direction = 'deposit' AND currency = $2 AND status = ANY($4::text[])
               AND created_at >= now() - interval '30 days'
          ), 0))::text AS "depositedLast30d"
        FROM payments WHERE user_id = $1`,
-      [userId, [...RISK_WITHDRAWAL_STATUSES], [...RISK_DEPOSIT_STATUSES]],
+      [userId, currency, [...RISK_WITHDRAWAL_STATUSES], [...RISK_DEPOSIT_STATUSES]],
     );
     const row = res.rows[0]!;
     return {

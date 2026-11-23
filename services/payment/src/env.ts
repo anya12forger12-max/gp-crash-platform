@@ -24,6 +24,10 @@ export const paymentEnvSchema = z.object({
   CRYPTO_WEBHOOK_SECRET: z.string().min(16).optional(),
   FIAT_WEBHOOK_SECRET: z.string().min(16).optional(),
   WALLET_URL: z.string().url().optional(),
+  /** Provider payout adapter. Without it withdrawals fail closed instead of being marked approved and never paid. */
+  PAYOUT_API_URL: z.string().url().optional(),
+  /** Token for the payout adapter; falls back to SERVICE_TOKEN when omitted. */
+  PAYOUT_API_TOKEN: z.string().min(16).optional(),
   /** RG must be re-checked when the provider credits a deposit, not only at initiation. */
   RESPONSIBLE_GAMING_URL: z.string().url().optional(),
   CORS_ORIGIN: z.string().default("http://localhost:5173"),
