@@ -79,3 +79,17 @@ export const realtimeEnvSchema = z.object({
 });
 
 export type RealtimeEnv = z.output<typeof realtimeEnvSchema>;
+
+/**
+ * Same rule as the gateway: a wildcard origin with credentialed sockets is
+ * either rejected by the browser or, for non-browser clients, an open door to
+ * every site on the internet. Production must name its SPA origins explicitly.
+ */
+export function realtimeCorsOrigins(env: RealtimeEnv): string[] | "*" {
+  const origins = env.CORS_ORIGIN.split(",").map((o) => o.trim()).filter(Boolean);
+  if (env.NODE_ENV === "production" && (origins.length === 0 || origins.includes("*"))) {
+    throw new Error("CORS_ORIGIN must be an explicit origin list in production");
+  }
+  if (origins.length === 0 || origins.includes("*")) return "*";
+  return origins;
+}
