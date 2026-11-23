@@ -63,7 +63,7 @@ for mapping in "${MAPPINGS[@]}"; do
   count="$(printf '%s\n' "$local_commits" | grep -c . || true)"
   echo "   replaying $count local commit(s)"
 
-  worktree="$(mktemp -d /tmp/opencode/gp-sync-worktree.XXXXXX)"
+  worktree="$(mktemp -d "${TMPDIR:-/tmp}/gp-sync-worktree.XXXXXX")"
   git worktree add -q --detach "$worktree" "$source_sha"
 
   ok=1
