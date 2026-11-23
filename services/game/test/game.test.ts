@@ -100,15 +100,25 @@ describe("game-service routes", () => {
     await app.close();
   });
 
-  it("GET /v1/games/crash/current returns the live round when one exists", async () => {
+  it("GET /v1/games/crash/current hides the crash point until the round ends", async () => {
     const { app } = await buildApp();
     await seedRunningRound(redis, repo);
     const res = await app.inject({ method: "GET", url: "/v1/games/crash/current" });
     expect(res.statusCode).toBe(200);
     const state = res.json().data.state;
     expect(state.status).toBe("running");
-    expect(state.crashPoint).toBe("10000");
+    expect(state.crashPoint).toBeUndefined();
     expect(state.serverSeedHash).toBe(serverSeedHash(repo.serverSeeds[0]!.seed));
+    await app.close();
+  });
+
+  it("GET /v1/games/crash/current reveals the crash point once the round crashed", async () => {
+    const { app } = await buildApp();
+    await seedRunningRound(redis, repo);
+    await redis.hset(ROUND_CURRENT_KEY, { status: "crashed" });
+    const res = await app.inject({ method: "GET", url: "/v1/games/crash/current" });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().data.state.crashPoint).toBe("10000");
     await app.close();
   });
 

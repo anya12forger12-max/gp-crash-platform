@@ -763,7 +763,11 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
       serverSeedHash: current.serverSeedHash,
       startsAt: current.startsAt ?? undefined,
       startedAt: current.startedAt ?? undefined,
-      crashPoint: current.crashPoint,
+      // The crash point is predetermined at round creation. Exposing it before
+      // the round ends lets a player bet only on sure wins and empty the house.
+      ...((current.status === "crashed" || current.status === "settled") && {
+        crashPoint: current.crashPoint,
+      }),
     };
     return pub(reply, { state });
   });
