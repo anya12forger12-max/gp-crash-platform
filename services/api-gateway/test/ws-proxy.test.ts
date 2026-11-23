@@ -429,6 +429,39 @@ describe("upgrade rate limiting", () => {
     await new Promise<void>((r) => gw.close(() => r()));
   }, 20_000);
 
+  it("uses the client IP from X-Forwarded-For for the upgrade budget", async () => {
+    const rt = createServer();
+    const srv = new IOServer(rt, { transports: ["websocket"] });
+    await new Promise<void>((r) => rt.listen(0, r));
+    const seen: string[] = [];
+    const gw = createServer();
+    installUpgradeProxy(gw, {
+      env: { REALTIME_URL: `http://127.0.0.1:${(rt.address() as { port: number }).port}` },
+      verify,
+      log: quiet,
+      rateLimit: async (ip) => { seen.push(ip); return { allowed: false, retryAfterMs: 30_000 }; },
+    });
+    await new Promise<void>((r) => gw.listen(0, r));
+    const p = (gw.address() as { port: number }).port;
+    const attempt = (forwarded: string) =>
+      new Promise<void>((resolve) => {
+        const c = new WebSocket(`ws://127.0.0.1:${p}/ws?EIO=4&transport=websocket&token=${token("u")}`, {
+          headers: { "x-forwarded-for": forwarded },
+        });
+        c.once("unexpected-response", () => { c.terminate(); resolve(); });
+        c.once("open", () => { c.close(); resolve(); });
+        c.once("error", () => resolve());
+        setTimeout(() => { c.terminate(); resolve(); }, 5000);
+      });
+    await attempt("198.51.100.7, 10.0.0.1");
+    await attempt("203.0.113.9");
+    expect(seen).toEqual(["198.51.100.7", "203.0.113.9"]);
+
+    await new Promise<void>((r) => srv.close(() => r()));
+    await new Promise<void>((r) => rt.close(() => r()));
+    await new Promise<void>((r) => gw.close(() => r()));
+  }, 20_000);
+
   it("treats a rate limiter that throws as allow, so a Redis blip cannot deny all sockets", async () => {
     // availability choice: a transient limiter failure must not take the whole
     // realtime surface down, and auth is still enforced behind it

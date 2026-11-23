@@ -2003,7 +2003,19 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
       return denom(reply, 500, wm.code ?? "WALLET_ERROR", wm.message ?? "wallet credit failed");
     }
 
-    await engine.cashOutBet(current.roundId, { betId: bet.id, userId: bet.userId, amount: bet.amount, autoCashout: bet.autoCashout, status: "placed" }, claim.payout, claim.cashoutMultiplier);
+    try {
+      await engine.cashOutBet(current.roundId, { betId: bet.id, userId: bet.userId, amount: bet.amount, autoCashout: bet.autoCashout, status: "placed" }, claim.payout, claim.cashoutMultiplier);
+    } catch (err) {
+      /**
+       * The settlement is already committed in the DB (claimBetCashout) and the
+       * player has been paid (wallet.credit). A failure updating the live Redis
+       * hash or publishing the event must not turn this into a 500: realtime read
+       * that as a rejected cash-out and told the player their money was lost,
+       * while a retry then hit `status !== placed` and could never succeed.
+       * The DB row is authoritative; log the fan-out gap for reconciliation.
+       */
+      app.log.error({ err, betId: bet.id, userId: bet.userId }, "cash-out settled but live-state fan-out failed");
+    }
     return pub(reply, { betId: bet.id, multiplier: claim.cashoutMultiplier, payout: claim.payout, balance: wm.balance });
   });
 

@@ -211,9 +211,22 @@ export function installUpgradeProxy(
 
   server.on("upgrade", (req: IncomingMessage, socket: Duplex, head: Buffer) => {
     void (async () => {
-      // rate limit first: an unauthenticated flood should never even reach the
-      // token verification path
-      const limit = await rateLimit(req.socket.remoteAddress ?? "unknown").catch(() => ({
+      // Rate limit first: an unauthenticated flood should never even reach the
+      // token verification path. The socket's peer address is the reverse proxy
+      // in the documented deployment (nginx sets X-Forwarded-For, and Fastify's
+      // REST path already honours it via trustProxy). Using the peer alone here
+      // collapsed every player into one shared budget keyed to nginx's IP, so a
+      // handful of connections from one client could 429 everyone. Take the
+      // leftmost forwarded hop, which is the originating client.
+      const forwarded = req.headers["x-forwarded-for"];
+      const clientIp =
+        (typeof forwarded === "string" ? forwarded.split(",")[0]?.trim() : "") ||
+        req.socket.remoteAddress ||
+        "unknown";
+      // A limiter outage must not deny every socket: `checkRateLimit` itself
+      // already fails closed on Redis errors, and this guard is deliberately
+      // fail-open so a Redis blip cannot take down all live connections.
+      const limit = await rateLimit(clientIp).catch(() => ({
         allowed: true as const,
         retryAfterMs: 0,
       }));

@@ -28,6 +28,7 @@ export function mintAccessToken(
   role: string,
   deviceId: string | null,
   ttlMs: number,
+  sessionId?: string,
 ): string {
   // No `notBefore`. jsonwebtoken treats a numeric notBefore as a DELTA IN
   // SECONDS from iat, and passing Date.now() (milliseconds) here once produced
@@ -37,7 +38,7 @@ export function mintAccessToken(
   // stayed green, because it only ever decoded. iat already states when the
   // token starts being valid.
   return jwt.sign(
-    { type: ACCESS_TOKEN_TYPE, role, deviceId },
+    { type: ACCESS_TOKEN_TYPE, role, deviceId, ...(sessionId ? { [SESSION_ID_CLAIM]: sessionId } : {}) },
     secret,
     { algorithm: "HS256", subject: userId, issuer: "gp-auth", expiresIn: Math.floor(ttlMs / 1000) },
   );
@@ -67,12 +68,19 @@ export function mintRefreshTokenPair(
   sessionIdOverride?: string,
 ): { refreshToken: string; sessionId: string; accessToken: string; accessTokenExpiresInMs: number } {
   const sessionId = sessionIdOverride ?? newUuid();
+  // A fresh jti on every mint guarantees rotation actually changes the token.
+  // Without it, re-minting within the same second with the same session id and
+  // device produced a byte-identical token, so the "rotated" hash in the DB was
+  // unchanged and a stolen refresh token stayed valid indefinitely.
   const refreshToken = jwt.sign(
-    { type: REFRESH_TOKEN_TYPE, [SESSION_ID_CLAIM]: sessionId, role, deviceId },
+    { type: REFRESH_TOKEN_TYPE, [SESSION_ID_CLAIM]: sessionId, role, deviceId, jti: newUuid() },
     refreshSecret,
     { algorithm: "HS256", subject: userId, issuer: "gp-auth", expiresIn: Math.floor(ttlMs / 1000) },
   );
-  const accessToken = mintAccessToken(accessSecret, userId, role, deviceId, accessTtlMs);
+  // The access token carries the same session id as the refresh token so the
+  // gateway can forward it as X-Session-Id. Without it, `/v1/auth/logout` saw no
+  // session and revoked *every* device of the player instead of the current one.
+  const accessToken = mintAccessToken(accessSecret, userId, role, deviceId, accessTtlMs, sessionId);
   return { refreshToken, sessionId, accessToken, accessTokenExpiresInMs: accessTtlMs };
 }
 

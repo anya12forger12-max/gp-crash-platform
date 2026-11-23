@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import jwt from "jsonwebtoken";
 import Redis from "ioredis-mock";
 import { gatewayEnvSchema } from "../src/env.js";
-import { buildGateway } from "../src/app.js";
+import { buildGateway, socketUpgradeRateLimit } from "../src/app.js";
 
 const ADMIN_JWT_SECRET = "fedcba9876543210";
 
@@ -530,5 +530,73 @@ describe("api-gateway", () => {
     expect(res.statusCode).toBe(422);
     expect(res.json().error.code).toBe("VALIDATION_ERROR");
     await app.close();
+  });
+
+  it("forwards the access token's session id as x-session-id", async () => {
+    const proxy = fakeUpstream({});
+    const withSid = jwt.sign(
+      { sub: "user-123", role: "player", deviceId: "dev-1", sid: "session-9" },
+      env.JWT_ACCESS_SECRET,
+      { algorithm: "HS256" },
+    );
+    const app = await buildGateway({ responsibleGaming: async () => ({ allowed: true }), env, redis: new Redis(), proxy });
+    const res = await app.inject({
+      method: "POST",
+      url: "/v1/auth/logout",
+      headers: { authorization: `Bearer ${withSid}` },
+      payload: {},
+    });
+    expect(res.statusCode).toBe(200);
+    const calls = (proxy as ReturnType<typeof vi.fn>).mock.calls as [string, RequestInit][];
+    const headers = calls[0]?.[1].headers as Record<string, string>;
+    expect(headers["x-session-id"]).toBe("session-9");
+    await app.close();
+  });
+
+  it("serves anonymous /health and /ready probes", async () => {
+    const app = await buildGateway({ responsibleGaming: async () => ({ allowed: true }), env, redis: new Redis() });
+    expect((await app.inject({ method: "GET", url: "/health" })).statusCode).toBe(200);
+    expect((await app.inject({ method: "GET", url: "/ready" })).statusCode).toBe(200);
+    await app.close();
+  });
+
+  it("passes non-JSON upstream bodies through unchanged", async () => {
+    const proxy = fakeUpstream({ status: 503, headers: { "content-type": "text/plain" }, body: "maintenance" });
+    const app = await buildGateway({ responsibleGaming: async () => ({ allowed: true }), env, redis: new Redis(), proxy });
+    const res = await app.inject({ method: "GET", url: "/v1/auth/me", headers: { authorization: `Bearer ${playerToken}` } });
+    expect(res.statusCode).toBe(503);
+    expect(res.body).toBe("maintenance");
+    expect(res.headers["content-type"]).toContain("text/plain");
+    await app.close();
+  });
+
+  it("passes the deposit amount to the responsible-gaming check", async () => {
+    const seen: Array<{ path?: string; amount?: string }> = [];
+    const proxy = fakeUpstream({ body: JSON.stringify({ success: true, data: {} }) });
+    const app = await buildGateway({
+      responsibleGaming: async (opts) => { seen.push({ path: opts.path, amount: opts.amount }); return { allowed: true }; },
+      env,
+      redis: new Redis(),
+      proxy,
+    });
+    const res = await app.inject({
+      method: "POST",
+      url: "/v1/payments/deposit/fiat",
+      headers: { authorization: `Bearer ${playerToken}` },
+      payload: { amount: "50000.00000000", currency: "USD", provider: "p2p" },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(seen[0]).toEqual({ path: "/v1/payments/deposit/fiat", amount: "50000.00000000" });
+    await app.close();
+  });
+
+  it("scopes the WebSocket upgrade budget per client IP", async () => {
+    const redis = new Redis();
+    const limit = socketUpgradeRateLimit(redis, { ...env, RATE_LIMIT_MAX_REQUESTS: 2 });
+    expect((await limit("198.51.100.1")).allowed).toBe(true);
+    expect((await limit("198.51.100.1")).allowed).toBe(true);
+    expect((await limit("198.51.100.1")).allowed).toBe(false);
+    // a different client must not inherit the first client's exhausted budget
+    expect((await limit("198.51.100.2")).allowed).toBe(true);
   });
 });

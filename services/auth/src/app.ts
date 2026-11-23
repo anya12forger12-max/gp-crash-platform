@@ -267,7 +267,11 @@ export async function buildAuthService(opts: AuthBuildOptions): Promise<FastifyI
       env.JWT_ACCESS_SECRET,
       env.JWT_REFRESH_SECRET,
       user.id,
-      null,
+      // Keep the device across rotation. Minting with null here meant every
+      // refresh erased the device id, so the new access token carried no device,
+      // `/v1/auth/sessions` stopped marking the current one, and device-based
+      // risk clustering lost the attribution.
+      result.deviceId,
       user.role,
       env.REFRESH_TOKEN_TTL_MS,
       env.ACCESS_TOKEN_TTL_MS,

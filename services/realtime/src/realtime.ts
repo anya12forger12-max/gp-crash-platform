@@ -575,7 +575,14 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
           kind === "cashout"
             ? await game.cashoutBet({ betId: p.betId, userId: id.userId })
             : await game.cancelBet({ betId: p.betId, userId: id.userId });
-        if (result.ok && kind === "cashout" && !result.replay) {
+        // A refused cash-out/cancel is a failure, not a quiet no-op. Without this
+        // branch the socket still acked `{ ok: true }` after the game refused a late
+        // cash-out (round already crashed), so the player was told the payout worked
+        // while their stake was lost. `placeBet` already reports refusals this way.
+        if (!result.ok) {
+          return reject(id, result.reason, result.code ?? ERROR_CODES.VALIDATION_ERROR, ack);
+        }
+        if (kind === "cashout" && !result.replay) {
           /**
            * Only announce a settlement that happened *now*.
            *
