@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { baseEnvSchema } from "@gp/config";
+import { baseEnvSchema, DEFAULT_TRUSTED_PROXIES } from "@gp/config";
 
 /**
  * Gateway env = baseEnvSchema (JWT secrets, SERVICE_TOKEN, CORS_ORIGIN,
@@ -41,6 +41,15 @@ export const gatewayEnvSchema = baseEnvSchema.extend({
   REWARDS_URL: z.string().url().optional(),
   TOURNAMENTS_URL: z.string().url().optional(),
   PROMOTIONS_URL: z.string().url().optional(),
+
+  /**
+   * Which peers may set X-Forwarded-* headers. nginx is the edge in the
+   * documented deployment and overwrites XFF with `$remote_addr`; direct
+   * clients must never be allowed to choose their own IP for admin token
+   * binding or rate limits. `private` covers the compose network; override with
+   * explicit IPs/CIDRs when the edge is elsewhere.
+   */
+  TRUSTED_PROXY_IPS: z.string().default(DEFAULT_TRUSTED_PROXIES),
 
   RATE_LIMIT_MAX_REQUESTS: z.coerce.number().int().positive().default(120),
   RATE_LIMIT_WINDOW_MS: z.coerce.number().int().positive().default(60_000),

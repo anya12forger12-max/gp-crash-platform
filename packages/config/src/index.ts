@@ -51,6 +51,7 @@ export function loadEnv<T extends z.ZodTypeAny>(schema: T, source: Record<string
   return parsed.data;
 }
 export * from "./http.js";
+export * from "./client-ip.js";
 
 export { assertDependenciesReachable } from "./dependencies.js";
 export * from "./responsible-gaming.js";

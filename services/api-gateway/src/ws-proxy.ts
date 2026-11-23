@@ -1,6 +1,7 @@
 import { WebSocket, WebSocketServer } from "ws";
 import type { IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
+import { canonicalClientIp, parseTrustedProxies } from "@gp/config";
 
 /**
  * WebSocket upgrade proxy for the gateway.
@@ -185,6 +186,8 @@ export interface UpgradeProxyOptions {
     REALTIME_URL?: string;
     /** upstream mount point; defaults to Socket.IO's when unset */
     REALTIME_SOCKET_PATH?: string;
+    /** peers allowed to set X-Forwarded-* on the upgrade request */
+    TRUSTED_PROXY_IPS?: string;
   };
   verify: (token: string) => { ok: true; userId: string } | { ok: false };
   log: { info: (o: unknown, m?: string) => void; warn: (o: unknown, m?: string) => void; error: (o: unknown, m?: string) => void };
@@ -213,16 +216,15 @@ export function installUpgradeProxy(
     void (async () => {
       // Rate limit first: an unauthenticated flood should never even reach the
       // token verification path. The socket's peer address is the reverse proxy
-      // in the documented deployment (nginx sets X-Forwarded-For, and Fastify's
-      // REST path already honours it via trustProxy). Using the peer alone here
-      // collapsed every player into one shared budget keyed to nginx's IP, so a
-      // handful of connections from one client could 429 everyone. Take the
-      // leftmost forwarded hop, which is the originating client.
-      const forwarded = req.headers["x-forwarded-for"];
-      const clientIp =
-        (typeof forwarded === "string" ? forwarded.split(",")[0]?.trim() : "") ||
-        req.socket.remoteAddress ||
-        "unknown";
+      // in the documented deployment. Using the peer alone collapses every
+      // player into one shared budget keyed to nginx's IP; taking the raw
+      // leftmost XFF instead lets any direct caller pick a fresh budget. Only
+      // trust the chain when the peer is a configured proxy.
+      const clientIp = canonicalClientIp(
+        req.headers as Record<string, unknown>,
+        req.socket.remoteAddress ?? undefined,
+        parseTrustedProxies(env.TRUSTED_PROXY_IPS),
+      );
       // A limiter outage must not deny every socket: `checkRateLimit` itself
       // already fails closed on Redis errors, and this guard is deliberately
       // fail-open so a Redis blip cannot take down all live connections.

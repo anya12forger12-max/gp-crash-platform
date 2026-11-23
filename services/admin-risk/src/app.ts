@@ -1,4 +1,4 @@
-import { registerErrorHandler } from "@gp/config";
+import { canonicalClientIp, parseTrustedProxies, registerErrorHandler } from "@gp/config";
 import Fastify, { type FastifyInstance, type FastifyReply } from "fastify";
 import bcrypt from "bcryptjs";
 import { randomUUID } from "node:crypto";
@@ -42,10 +42,11 @@ function pub(reply: FastifyReply, data: object): FastifyReply {
 
 const ROLE_LEVELS: Record<AdminRole, number> = { superadmin: 4, finance: 3, risk: 2, support: 1 };
 
-function clientIp(req: { headers: Record<string, unknown>; socket?: { remoteAddress?: string } }): string {
-  const fwd = req.headers["x-forwarded-for"];
-  if (typeof fwd === "string" && fwd.length > 0) return fwd.split(",")[0]!.trim();
-  return req.socket?.remoteAddress ?? "unknown";
+function clientIp(
+  req: { headers: Record<string, unknown>; socket?: { remoteAddress?: string } },
+  trustedProxies: string[],
+): string {
+  return canonicalClientIp(req.headers, req.socket?.remoteAddress, trustedProxies);
 }
 
 function clientUa(req: { headers: Record<string, unknown> }): string {
@@ -61,6 +62,7 @@ function headerString(headers: Record<string, unknown>, name: string): string | 
 export async function buildAdminService(opts: AdminAppBuildOptions): Promise<FastifyInstance> {
   const { env, repo, redis } = opts;
   void redis;
+  const trustedProxies = parseTrustedProxies(env.TRUSTED_PROXY_IPS);
   const publish = opts.publish ?? ((type: InternalEventType, payload: Record<string, unknown>) => new EventBus(env.REDIS_URL).publish(type, payload));
   const app = Fastify({ logger: { level: env.LOG_LEVEL } });
   registerErrorHandler(app);
@@ -111,7 +113,7 @@ export async function buildAdminService(opts: AdminAppBuildOptions): Promise<Fas
   const requireRole = (roles: AdminRole[] | "all") => async (req: { headers: Record<string, unknown> }, reply: FastifyReply) => {
     const token = bearerToken(req);
     if (!token) return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "missing bearer token");
-    const result = verifyAdminToken(env.ADMIN_JWT_SECRET, token, clientIp(req), clientUa(req));
+    const result = verifyAdminToken(env.ADMIN_JWT_SECRET, token, clientIp(req, trustedProxies), clientUa(req));
     if (!result.ok) return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, result.reason);
     const caretaker = await repo.findById(result.adminId);
     if (!caretaker || !caretaker.active) return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "admin account inactive");
@@ -121,7 +123,7 @@ export async function buildAdminService(opts: AdminAppBuildOptions): Promise<Fas
     (req.headers as Record<string, unknown>)["x-admin"] = JSON.stringify({
       id: caretaker.id,
       role: caretaker.role,
-      ip: clientIp(req),
+      ip: clientIp(req, trustedProxies),
       ua: clientUa(req),
     });
     return undefined;
@@ -147,7 +149,7 @@ export async function buildAdminService(opts: AdminAppBuildOptions): Promise<Fas
     if (!caretaker.totpSecret || !verifyTotp(caretaker.totpSecret, totp)) {
       return deny(reply, 401, ERROR_CODES.INVALID_OTP, "invalid TOTP code");
     }
-    const ip = clientIp(req);
+    const ip = clientIp(req, trustedProxies);
     const ua = clientUa(req);
     const token = mintAdminToken(env.ADMIN_JWT_SECRET, { adminId: caretaker.id, role: caretaker.role, ip, userAgent: ua }, env.ADMIN_JWT_TTL_MS);
     // Deliberately not `required`: an audit-table outage must not lock every

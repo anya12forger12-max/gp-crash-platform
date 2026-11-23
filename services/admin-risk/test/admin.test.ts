@@ -507,6 +507,25 @@ describe("admin-risk-service", () => {
       }
     });
 
+    it("ignores forwarded headers supplied directly by an untrusted peer", async () => {
+      const app = await build();
+      const seed = await seedAdmin(repo, { role: "superadmin" });
+      const client = { ip: "198.51.100.10", userAgent: "vitest" };
+      const token = tokenFor(seed.id, "superadmin", client);
+      const h = { authorization: `Bearer ${token}`, "x-forwarded-for": client.ip, "user-agent": client.userAgent };
+
+      const legit = await app.inject({ method: "GET", url: "/v1/admin/config", headers: h, remoteAddress: client.ip });
+      expect(legit.statusCode).toBe(200);
+
+      // Same header, different socket peer: a direct caller must not be able to
+      // replay an IP-bound admin token by claiming the operator's address.
+      const replay = await app.inject({
+        method: "GET", url: "/v1/admin/config", headers: h, remoteAddress: "198.51.100.11",
+      });
+      expect(replay.statusCode).toBe(401);
+      await app.close();
+    });
+
     it("records the operator's forwarded ip and user-agent on every audited action", async () => {
       const app = await build();
       const seed = await seedAdmin(repo, { role: "superadmin" });

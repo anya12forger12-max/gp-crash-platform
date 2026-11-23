@@ -155,6 +155,27 @@ describe("api-gateway", () => {
     await app.close();
   });
 
+  it("ignores client-supplied forwarding headers from an untrusted peer", async () => {
+    const proxy = fakeUpstream({ body: JSON.stringify({ success: true, data: {} }) });
+    const app = await buildGateway({ responsibleGaming: async () => ({ allowed: true }), env, redis: new Redis(), proxy });
+    const res = await app.inject({
+      method: "GET",
+      url: "/v1/auth/me",
+      headers: {
+        authorization: `Bearer ${playerToken}`,
+        "x-forwarded-for": "203.0.113.99",
+        "x-real-ip": "203.0.113.99",
+      },
+      // A direct caller, not the nginx edge. Its forwarding headers must not
+      // become its identity for audit logs, admin binding or rate limits.
+      remoteAddress: "198.51.100.10",
+    });
+    expect(res.statusCode).toBe(200);
+    const calls = (proxy as ReturnType<typeof vi.fn>).mock.calls as [string, RequestInit][];
+    expect((calls[0]?.[1]?.headers as Record<string, string>)["x-forwarded-for"]).toBe("198.51.100.10");
+    await app.close();
+  });
+
   it("rejects an admin token signed with the wrong secret", async () => {
     const proxy = fakeUpstream({});
     const app = await buildGateway({ responsibleGaming: async () => ({ allowed: true }), env, redis: new Redis(), proxy });
