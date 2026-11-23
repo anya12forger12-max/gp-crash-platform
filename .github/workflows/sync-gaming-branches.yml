@@ -1,0 +1,32 @@
+name: Sync gaming branches
+
+on:
+  schedule:
+    - cron: '0 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          # A PAT is required when the gaming branches are protected; falls
+          # back to the workflow token when they are not.
+          token: ${{ secrets.SYNC_TOKEN || github.token }}
+          fetch-depth: 0
+
+      - name: Configure git
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: Mirror sources and replay branch-local commits
+        env:
+          GP_REMOTE: origin
+          PUSH: '1'
+        run: bash scripts/sync-gaming-branches.sh
