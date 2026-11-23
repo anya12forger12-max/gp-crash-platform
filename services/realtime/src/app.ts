@@ -125,7 +125,8 @@ export async function buildRealtimeService(opts: BuildRealtimeServiceOptions): P
         .send({ error: { code: ERROR_CODES.UNAUTHORIZED, message: "invalid service token" } });
     }
     const name = (req.body as { name?: unknown } | undefined)?.name;
-    return reply.code(200).send(realtime.aviator.myInfoByName(name));
+    const userId = req.headers["x-user-id"];
+    return reply.code(200).send(realtime.aviator.myInfoByName(name, userId));
   });
 
   app.get("/internal/aviator/history/:period", async (req, reply) => {
