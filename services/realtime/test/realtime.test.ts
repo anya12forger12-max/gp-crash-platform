@@ -51,6 +51,7 @@ class FakeEventBus {
 class StubGame implements GameClient {
   calls: Array<{ kind: string; input: unknown }> = [];
   next: BetPlaceResult = { ok: true, betId: "bet_1", amount: "10", balance: "90" };
+  cashoutNext: BetPlaceResult | null = null;
   throwOn: string | null = null;
 
   async placeBet(input: unknown): Promise<BetPlaceResult> {
@@ -61,6 +62,7 @@ class StubGame implements GameClient {
   async cashoutBet(input: unknown): Promise<BetPlaceResult> {
     this.calls.push({ kind: "cashout", input });
     if (this.throwOn === "cashout") throw new Error("game down");
+    if (this.cashoutNext) return this.cashoutNext;
     return { ok: true, betId: (input as { betId: string }).betId, amount: "25", balance: "115" };
   }
   async cancelBet(input: unknown): Promise<BetPlaceResult> {
@@ -378,6 +380,22 @@ describe("socket behaviour", () => {
     expect((await done).payout).toBe("25");
     const notification = await doneNotification;
     expect(notification.payout).toBe("25");
+    s.disconnect(); await cleanup();
+  });
+
+  it("rejects a refused cash-out instead of acking it as paid", async () => {
+    game.cashoutNext = { ok: false, status: 422, reason: "round already crashed" };
+    const { socket: s } = await connect(port, makeToken(env.JWT_ACCESS_SECRET, "user-1"));
+    const rejected = once<{ reason: string; code?: string }>(s, SERVER_EVENTS.betRejected);
+    let paid = false;
+    s.on(SERVER_EVENTS.betCashedOut, () => { paid = true; });
+    s.emit(CLIENT_EVENTS.betCashout, { betId: "bet_1" }, (ack: { ok: boolean; reason?: string }) => {
+      expect(ack.ok).toBe(false);
+      expect(ack.reason).toMatch(/already crashed/i);
+    });
+    expect((await rejected).reason).toMatch(/already crashed/i);
+    // no payout frame may be emitted for a refusal
+    expect(paid).toBe(false);
     s.disconnect(); await cleanup();
   });
 

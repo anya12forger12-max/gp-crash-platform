@@ -38,6 +38,14 @@ export interface CheckOptions {
   userId: string;
   method: string;
   path: string;
+  /**
+   * Amount being moved, as a money string, for deposit-classified requests.
+   *
+   * The RG service evaluates `maxSingleDeposit` and the projected total against
+   * this. Without it a single 50,000 deposit is indistinguishable from a read
+   * and both checks silently pass, so the limit is not a control.
+   */
+  amount?: string;
   /** override for tests */
   fetchImpl?: typeof fetch;
   now?: () => number;
@@ -117,7 +125,11 @@ export async function checkResponsibleGaming(opts: CheckOptions): Promise<RgDeci
     return { allowed: false, code: "RG_UNAVAILABLE", message: "responsible gaming enforcement is not configured" };
   }
 
-  const key = `rg:gw:${userId}`;
+  const action = classify(method, path);
+  // The decision depends on the action and (for deposits) the amount. A single
+  // `rg:gw:{userId}` key made a deposit-limit denial block an unrelated read for
+  // 15s, and made an allow for one amount stand in for every later amount.
+  const key = `rg:gw:${userId}:${action}${action === "deposit" ? `:${opts.amount ?? "none"}` : ""}`;
   try {
     const cached = await redis?.get(key);
     if (cached) {
@@ -130,14 +142,13 @@ export async function checkResponsibleGaming(opts: CheckOptions): Promise<RgDeci
     // the authoritative call
   }
 
-  const action = classify(method, path);
   const fetchImpl = opts.fetchImpl ?? fetch;
   let decision: RgDecision;
   try {
     const res = await fetchImpl(`${url}/v1/internal/check`, {
       method: "POST",
       headers: { "content-type": "application/json", "x-service-token": serviceToken },
-      body: JSON.stringify({ userId, action }),
+      body: JSON.stringify({ userId, action, ...(opts.amount !== undefined ? { amount: opts.amount } : {}) }),
       signal: AbortSignal.timeout(3000),
     });
     if (!res.ok) {
@@ -163,10 +174,17 @@ export async function checkResponsibleGaming(opts: CheckOptions): Promise<RgDeci
     return { allowed: false, code: "RG_UNAVAILABLE", message: "responsible gaming check failed" };
   }
 
-  try {
-    await redis?.set(key, JSON.stringify(decision), "EX", TTL_SECONDS);
-  } catch {
-    // caching is an optimisation; never fail a request because of it
+  // A cached allow on a money route is dangerous: the RG service computes the
+  // projected deposit/loss from fresh DB state, and replaying an old allow lets
+  // several deposits through a limit that the service would have refused. Only
+  // reads get cached allows; money routes re-check every time. Denials are safe
+  // to cache briefly under their action/amount-scoped key.
+  if (!decision.allowed || action === "read") {
+    try {
+      await redis?.set(key, JSON.stringify(decision), "EX", TTL_SECONDS);
+    } catch {
+      // caching is an optimisation; never fail a request because of it
+    }
   }
   void now;
   return withMessage(decision);

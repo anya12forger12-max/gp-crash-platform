@@ -142,7 +142,7 @@ function extractBearer(authorization: string | undefined): string | null {
 }
 
 type VerifiedJwt =
-  | { ok: true; userId: string; deviceId: string | null; role: string }
+  | { ok: true; userId: string; deviceId: string | null; role: string; sessionId: string | null }
   | { ok: false };
 
 function verifyJwt(token: string, secret: string): VerifiedJwt {
@@ -154,7 +154,10 @@ function verifyJwt(token: string, secret: string): VerifiedJwt {
     const userId = decoded.sub;
     const role = typeof decoded.role === "string" ? decoded.role : "player";
     const deviceId = typeof decoded.deviceId === "string" ? decoded.deviceId : null;
-    return { ok: true, userId, deviceId, role };
+    // Access tokens minted by auth carry `sid`; older tokens (and hand-minted
+    // test tokens) do not, so keep it optional rather than rejecting them.
+    const sessionId = typeof decoded.sid === "string" ? decoded.sid : null;
+    return { ok: true, userId, deviceId, role, sessionId };
   } catch {
     return { ok: false };
   }
@@ -290,7 +293,30 @@ export interface GatewayContext {
   userId: string;
   deviceId: string | null;
   role: string;
+  sessionId: string | null;
   requestId: string;
+}
+
+/**
+ * Per-IP budget for raw WebSocket upgrades.
+ *
+ * `checkRateLimit` only falls back to its `ip` argument when `keyUser` is null;
+ * passing a constant there collapses every client into one global bucket, so
+ * one noisy (or hostile) client can exhaust the allowance for everyone. The IP
+ * has to be part of the key, exactly as it is for admin and Aviator REST calls.
+ */
+export function socketUpgradeRateLimit(redis: Redis, env: GatewayEnv) {
+  return async (ip: string) => {
+    const d = await checkRateLimit(
+      redis,
+      `ws:ip:${ip}`,
+      ip,
+      env.RATE_LIMIT_MAX_REQUESTS,
+      env.RATE_LIMIT_WINDOW_MS,
+      "gateway",
+    );
+    return { allowed: d.allowed, retryAfterMs: d.retryAfterMs };
+  };
 }
 
 export async function buildGateway(opts: GatewayBuildOptions): Promise<FastifyInstance> {
@@ -329,7 +355,8 @@ export async function buildGateway(opts: GatewayBuildOptions): Promise<FastifyIn
 
   app.addHook("preHandler", async (req, reply) => {
     const path = req.url.split("?")[0] ?? req.url;
-    if (path === "/v1/health") return;
+    // Probe endpoints must stay anonymous or a liveness probe gets a 401.
+    if (path === "/v1/health" || path === "/health" || path === "/ready") return;
     if (isPublic(path)) {
       // Public paths need no JWT, but credential-bearing ones are still rate
       // limited per IP so password/TOTP guessing is not free (admin prompt §B.1).
@@ -363,6 +390,7 @@ export async function buildGateway(opts: GatewayBuildOptions): Promise<FastifyIn
         userId: admin.adminId,
         deviceId: null,
         role: admin.role,
+        sessionId: null,
         requestId: String(req.headers["x-request-id"]),
       };
       return;
@@ -423,6 +451,7 @@ export async function buildGateway(opts: GatewayBuildOptions): Promise<FastifyIn
       userId: verified.userId,
       deviceId: verified.deviceId,
       role: verified.role,
+      sessionId: verified.sessionId,
       requestId: String(req.headers["x-request-id"]),
     };
 
@@ -436,6 +465,17 @@ export async function buildGateway(opts: GatewayBuildOptions): Promise<FastifyIn
     // real-money request is refused. The alternative -- serve anyway -- means a
     // dependency outage silently disables every player-protection control, which
     // is the failure mode that matters most here.
+    // A deposit check without the amount can only compare prior deposits; the
+    // RG service's `maxSingleDeposit` and projected-total rules need the value
+    // being moved. Money crosses service boundaries as a string, so normalise a
+    // numeric JSON field here (the RG schema validates it again).
+    const rgBody = req.body as { amount?: unknown } | undefined;
+    const rgAmount =
+      (action === "deposit" || action === "withdraw") &&
+      rgBody &&
+      (typeof rgBody.amount === "string" || typeof rgBody.amount === "number")
+        ? String(rgBody.amount)
+        : undefined;
     const rg = await (opts.responsibleGaming ?? checkResponsibleGaming)({
       redis,
       url: env.RESPONSIBLE_GAMING_URL,
@@ -443,6 +483,7 @@ export async function buildGateway(opts: GatewayBuildOptions): Promise<FastifyIn
       userId: verified.userId,
       method: req.method,
       path,
+      amount: rgAmount,
     });
     if (!rg.allowed) {
       reply.header("x-rg-until", rg.until);
@@ -450,11 +491,17 @@ export async function buildGateway(opts: GatewayBuildOptions): Promise<FastifyIn
     }
   });
 
-  app.get("/v1/health", async (_req, reply) => {
+  const healthHandler = async (_req: FastifyRequest, reply: FastifyReply) => {
     let redisOk = true;
     try { await redis.ping(); } catch { redisOk = false; }
     return reply.code(200).send(success({ status: "ok", redis: redisOk ? "up" : "down" }, undefined));
-  });
+  };
+  // 02_API.md requires /health (liveness) and /ready on every service; the
+  // deployment probes /health. Only /v1/health existed, so a correctly
+  // configured liveness probe got a 404 and restarted a healthy gateway.
+  app.get("/health", healthHandler);
+  app.get("/ready", healthHandler);
+  app.get("/v1/health", healthHandler);
 
   // Consolidated OpenAPI spec (REST DoD #4). Serves the gateway's own spec;
   // upstream specs live in each service's openapi.yaml and are linked here.
@@ -574,6 +621,10 @@ export async function buildGateway(opts: GatewayBuildOptions): Promise<FastifyIn
       if (req.gateway && !isAdminPath) {
         headers["x-user-id"] = req.gateway.userId;
         headers["x-device-id"] = req.gateway.deviceId ?? "";
+        // Auth's `/v1/auth/logout` revokes only this session when the id is
+        // present; without it it fell back to revoking every session of the
+        // player, so signing out one device signed out all of them.
+        if (req.gateway.sessionId) headers["x-session-id"] = req.gateway.sessionId;
         // header name per OPENCODE_REST_API_MASTER_PROMPT.md §2 ("X-User-Role")
         headers["x-user-role"] = req.gateway.role;
       }
@@ -600,9 +651,29 @@ export async function buildGateway(opts: GatewayBuildOptions): Promise<FastifyIn
           headers,
           body: ["GET", "HEAD"].includes(req.method) ? undefined : body,
         });
+        // Forward the upstream body verbatim. Parsing and re-serialising it made
+        // any non-JSON reply (an nginx error page, a plain-text 404) throw here
+        // and turn the real upstream status into a misleading gateway 502.
         const text = await res.body;
-        const respBody = text ? JSON.parse(text) : undefined;
-        return reply.code(res.status).headers(Object.fromEntries(res.headers)).send(respBody);
+        // Only end-to-end headers belong on the downstream response. Copying the
+        // whole set also copies hop-by-hop framing (connection, transfer-encoding)
+        // and a stale content-length from a body fetch has already decoded, which
+        // produces invalid framing for strict clients.
+        const safeHeaders: Record<string, string> = {};
+        for (const name of [
+          "content-type",
+          "cache-control",
+          "content-language",
+          "etag",
+          "last-modified",
+          "location",
+          "retry-after",
+          "set-cookie",
+        ]) {
+          const value = res.headers.get(name);
+          if (value !== null) safeHeaders[name] = value;
+        }
+        return reply.code(res.status).headers(safeHeaders).send(text);
       } catch {
         return deny(reply, 502, ERROR_CODES.SERVICE_UNAVAILABLE, "upstream unreachable");
       }
@@ -622,10 +693,7 @@ export async function buildGateway(opts: GatewayBuildOptions): Promise<FastifyIn
       log: app.log,
       // upgrades bypass the preHandler rate limiter entirely, so the socket path
       // needs its own budget
-      rateLimit: async (ip: string) => {
-        const d = await checkRateLimit(redis, "ws:ip", ip, env.RATE_LIMIT_MAX_REQUESTS, env.RATE_LIMIT_WINDOW_MS, "gateway");
-        return { allowed: d.allowed, retryAfterMs: d.retryAfterMs };
-      },
+      rateLimit: socketUpgradeRateLimit(redis, env),
     });
   } else {
     app.log.warn("REALTIME_URL unset; /ws will not be proxied");
