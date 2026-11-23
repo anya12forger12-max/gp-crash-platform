@@ -70,9 +70,13 @@ export interface PromotionsAppDeps {
   repo: PromotionsRepository;
   /** optional: responsible-gaming check */
   rg?: { check(userId: string, action: string, amount?: string): Promise<{ allowed: boolean; reason?: string }> } | null;
-  /** optional: wallet credit */
-  wallet?: { credit(input: { userId: string; amount: string; type: string; referenceType: string; referenceId: string; idempotencyKey: string }): Promise<boolean> } | null;
-  publish?: (type: string, payload: Record<string, unknown>) => Promise<unknown>;
+  /**
+   * Optional wallet bonus leg. Promotions must never use the generic credit
+   * route: that lands in USER_MAIN and makes a reward withdrawable. The wallet's
+   * dedicated bonus route books USER_BONUS and is idempotent on rewardId, so a
+   * retried claim cannot pay twice.
+   */
+  wallet?: { creditBonus(input: { userId: string; amount: string; rewardId: string; reason: string }): Promise<boolean> } | null;
 }
 
 export async function buildPromotionsService(deps: PromotionsAppDeps): Promise<FastifyInstance> {
@@ -138,12 +142,14 @@ export async function buildPromotionsService(deps: PromotionsAppDeps): Promise<F
     if (promo.startsAt > now || promo.expiresAt < now) {
       return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "promotion not currently available");
     }
-    if (promo.claimsCount >= promo.maxClaims) {
-      return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "promotion fully claimed");
-    }
     const existing = await repo.findClaimByUserAndPromo(userId, promo.id);
-    if (existing) {
+    if (existing && existing.status !== "pending") {
       return deny(reply, 409, ERROR_CODES.IDEMPOTENCY_CONFLICT, "already claimed");
+    }
+    // A pending claim already consumed one slot; retrying its wallet leg must not
+    // be rejected by the cap it itself filled.
+    if (!existing && promo.claimsCount >= promo.maxClaims) {
+      return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "promotion fully claimed");
     }
     // eligibility: check self-exclusion via responsible-gaming
     if (deps.rg) {
@@ -154,34 +160,41 @@ export async function buildPromotionsService(deps: PromotionsAppDeps): Promise<F
     }
     // decimal.js, not a JS float: a float here would round a bonus differently
     // from the DB NUMERIC and the ledger would drift on every claim.
-    const claim = await repo.createClaim({
-      promotionId: promo.id,
-      userId,
-      claimedAt: now,
-      bonusAmount: toMoney(promo.bonusAmount),
-      wageringProgress: "0",
-      wageringTarget: moneyMul(promo.bonusAmount, promo.wageringRequirement),
-      status: "active",
-    });
-    // The unique (user, promotion) constraint settles concurrent double taps.
-    // A null here means another request won; never credit a wallet for it.
+    let claim = existing;
     if (!claim) {
-      return deny(reply, 409, ERROR_CODES.IDEMPOTENCY_CONFLICT, "already claimed");
+      claim = await repo.createClaim({
+        promotionId: promo.id,
+        userId,
+        claimedAt: now,
+        bonusAmount: toMoney(promo.bonusAmount),
+        wageringProgress: "0",
+        wageringTarget: moneyMul(promo.bonusAmount, promo.wageringRequirement),
+        // The row comes first so the wallet can use its id as the idempotency
+        // reference. Until the bonus leg succeeds it is not a payable reward.
+        status: "pending",
+      });
+      // The unique (user, promotion) constraint settles concurrent double taps.
+      // A null here means another request won; never credit a wallet for it.
+      if (!claim) {
+        return deny(reply, 409, ERROR_CODES.IDEMPOTENCY_CONFLICT, "already claimed");
+      }
     }
     if (deps.wallet) {
-      await deps.wallet.credit({
+      const credited = await deps.wallet.creditBonus({
         userId,
         amount: claim.bonusAmount,
-        type: "bonus",
-        referenceType: "admin",
-        referenceId: claim.id,
-        idempotencyKey: `promo-claim-${claim.id}`,
+        rewardId: claim.id,
+        reason: promo.title,
       });
+      // Keep the claim pending on failure. A replay uses the same rewardId, so
+      // the wallet's journal reference makes the eventual successful retry safe
+      // even if the first credit actually landed and its response was lost.
+      if (!credited) {
+        return deny(reply, 503, ERROR_CODES.SERVICE_UNAVAILABLE, "bonus credit unavailable");
+      }
     }
-    if (deps.publish) {
-      await deps.publish("config.updated" as any, { userId, promotionId: promo.id, amount: claim.bonusAmount });
-    }
-    return reply.code(201).send(success({ claim }, reqId(req)));
+    await repo.setClaimStatus(claim.id, "active");
+    return reply.code(201).send(success({ claim: { ...claim, status: "active" } }, reqId(req)));
   });
 
   // List my claims

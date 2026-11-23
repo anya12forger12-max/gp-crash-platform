@@ -27,7 +27,8 @@ export interface Claim {
   bonusAmount: string;
   wageringProgress: string;
   wageringTarget: string;
-  status: "active" | "completed" | "expired";
+  /** pending = claim exists but the wallet bonus leg has not succeeded yet */
+  status: "pending" | "active" | "completed" | "expired";
 }
 
 export type NewPromotion = {
@@ -56,6 +57,7 @@ export interface PromotionsRepository {
   findClaimByUserAndPromo(userId: string, promotionId: string): Promise<Claim | null>;
   listClaimsByUser(userId: string): Promise<Claim[]>;
   updateClaimProgress(claimId: string, progress: string): Promise<void>;
+  setClaimStatus(claimId: string, status: Claim["status"]): Promise<void>;
   completeClaim(claimId: string): Promise<void>;
   // admin catalogue management
   listAll(): Promise<Promotion[]>;
@@ -103,6 +105,11 @@ export class InMemoryPromotionsRepository implements PromotionsRepository {
   async updateClaimProgress(claimId: string, progress: string): Promise<void> {
     const c = this.claims.find((x) => x.id === claimId);
     if (c) c.wageringProgress = progress;
+  }
+
+  async setClaimStatus(claimId: string, status: Claim["status"]): Promise<void> {
+    const c = this.claims.find((x) => x.id === claimId);
+    if (c) c.status = status;
   }
 
   async completeClaim(claimId: string): Promise<void> {
@@ -287,6 +294,13 @@ export class PgPromotionsRepository implements PromotionsRepository {
     await this.pool.query(
       `UPDATE promotions.promotion_claims SET wagering_progress = $2 WHERE id = $1`,
       [claimId, progress],
+    );
+  }
+
+  async setClaimStatus(claimId: string, status: Claim["status"]): Promise<void> {
+    await this.pool.query(
+      `UPDATE promotions.promotion_claims SET status = $2 WHERE id = $1`,
+      [claimId, status],
     );
   }
 

@@ -147,4 +147,41 @@ describe("promotions service smoke", () => {
     expect(badPatch.statusCode).toBe(400);
     await app.close();
   });
+
+  it("credits a claim through the bonus ledger and keeps the claim pending until it succeeds", async () => {
+    const repo = new InMemoryPromotionsRepository();
+    repo.seed([promo()]);
+    const calls: Array<{ rewardId: string; amount: string }> = [];
+    let succeed = false;
+    const app = await buildPromotionsService({
+      env,
+      repo,
+      wallet: {
+        creditBonus: async (input) => {
+          calls.push({ rewardId: input.rewardId, amount: input.amount });
+          return succeed;
+        },
+      },
+    });
+    const claimPath = "/v1/promotions/WELCOME/claim";
+    const user = { "x-user-id": "bonus-player" };
+
+    const failed = await app.inject({ method: "POST", url: claimPath, headers: user });
+    expect(failed.statusCode).toBe(503);
+    const pending = repo.claims[0]!;
+    expect(pending.status).toBe("pending");
+
+    succeed = true;
+    const retried = await app.inject({ method: "POST", url: claimPath, headers: user });
+    expect(retried.statusCode).toBe(201);
+    expect(retried.json().data.claim.status).toBe("active");
+    // The wallet journal reference is stable across the retry, so a lost success
+    // response cannot turn the retry into a second bonus payment.
+    expect(calls).toHaveLength(2);
+    expect(calls[1]!.rewardId).toBe(pending.id);
+    expect(calls[0]!.rewardId).toBe(pending.id);
+    expect(pending.status).toBe("active");
+    await app.close();
+  });
+
 });
