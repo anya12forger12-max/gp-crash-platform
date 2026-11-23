@@ -127,8 +127,11 @@ beforeAll(async () => {
           return false;
         }
       },
-      // withdrawals are not exercised here; a throwing stub keeps the dep honest
-      // against the production type without masking a call this suite never makes
+      // withdrawals are not exercised here; throwing stubs keep the dep honest
+      // against the production type without masking calls this suite never makes
+      getBalance: async () => {
+        throw new Error("withdrawals are not exercised by this suite");
+      },
       debit: async () => {
         throw new Error("withdrawals are not exercised by this suite");
       },

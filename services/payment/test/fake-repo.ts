@@ -1,5 +1,13 @@
 import { randomUUID } from "node:crypto";
-import type { CreatePaymentInput, PaymentRepository, PaymentRow } from "../src/repo.js";
+import Decimal from "decimal.js";
+import {
+  RISK_DEPOSIT_STATUSES,
+  RISK_WITHDRAWAL_STATUSES,
+  type CreatePaymentInput,
+  type PaymentRepository,
+  type PaymentRow,
+  type WithdrawalRiskStats,
+} from "../src/repo.js";
 import type { PaymentStatus } from "../src/payment.js";
 
 /** In-memory PaymentRepository mirroring the SQL constraints. */
@@ -127,5 +135,26 @@ export class FakePaymentRepository implements PaymentRepository {
   async findByTxHash(txHash: string): Promise<PaymentRow | null> {
     const found = this.payments.find((p) => p.txHash === txHash);
     return found ? { ...found } : null;
+  }
+
+  async getWithdrawalRiskStats(userId: string): Promise<WithdrawalRiskStats> {
+    // Mirror PgPaymentRepository's windows/statuses so tests catch the same signals.
+    const now = Date.now();
+    const within = (row: PaymentRow, hours: number) =>
+      now - Date.parse(row.createdAt) <= hours * 60 * 60 * 1000;
+    const recentWithdrawals = this.payments.filter(
+      (p) => p.userId === userId && p.direction === "withdrawal"
+        && RISK_WITHDRAWAL_STATUSES.includes(p.status) && within(p, 24),
+    );
+    const recentDeposits = this.payments.filter(
+      (p) => p.userId === userId && p.direction === "deposit"
+        && RISK_DEPOSIT_STATUSES.includes(p.status) && within(p, 24 * 30),
+    );
+    const sum = (rows: PaymentRow[]) => rows.reduce((acc, p) => acc.plus(p.amount), new Decimal(0)).toFixed(8);
+    return {
+      withdrawalsLast24h: recentWithdrawals.length,
+      withdrawnLast24h: sum(recentWithdrawals),
+      depositedLast30d: sum(recentDeposits),
+    };
   }
 }

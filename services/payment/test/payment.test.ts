@@ -1,9 +1,10 @@
 import { describe, it, expect, beforeEach } from "vitest";
-import { createHmac } from "node:crypto";
+import { createHmac, randomUUID } from "node:crypto";
 import TypeRedis from "ioredis";
 import RedisMock from "ioredis-mock";
 import { paymentEnvSchema, confirmationRequirements, type PaymentEnv } from "../src/env.js";
 import { buildPaymentService } from "../src/app.js";
+import type { PaymentRow } from "../src/repo.js";
 import { FakePaymentRepository } from "./fake-repo.js";
 import {
   deriveDepositAddress,
@@ -115,6 +116,8 @@ describe("payment service HTTP", () => {
   let repo: FakePaymentRepository;
   let credits: Array<{ userId: string; amount: string; idempotencyKey: string }>;
   let debits: Array<{ userId: string; amount: string; idempotencyKey: string }> & { fail?: boolean };
+  let walletBalance: string;
+  let balanceLookupFails: boolean;
   const user = { "x-user-id": "user-1" };
   const service = { "x-service-token": env.SERVICE_TOKEN };
 
@@ -123,6 +126,8 @@ describe("payment service HTTP", () => {
     credits = [];
     debits = [];
     debits.fail = false;
+    walletBalance = "10000.00000000";
+    balanceLookupFails = false;
   });
 
   const build = (wallet: boolean = true) =>
@@ -137,6 +142,11 @@ describe("payment service HTTP", () => {
                 credits.push({ userId: input.userId, amount: input.amount, idempotencyKey: input.idempotencyKey });
                 return true;
               },
+            // risk scoring needs the real balance; a failed read must fail the withdrawal
+            getBalance: async (_userId: string) => {
+                if (balanceLookupFails) throw new Error("wallet unavailable");
+                return walletBalance;
+              },
             // withdrawals have to be able to take the money: without this the service had no
             // way to charge one, so an approved withdrawal left the balance untouched
             debit: async (input) => {
@@ -150,6 +160,29 @@ describe("payment service HTTP", () => {
 
   const sign = (body: unknown, secret: string) =>
     createHmac("sha256", secret).update(JSON.stringify(body)).digest("hex");
+
+  /** Seed history with an explicit timestamp so the 24h/30d windows are testable. */
+  const seedPayment = (row: Pick<PaymentRow, "direction" | "amount" | "status" | "createdAt">) => {
+    const now = new Date().toISOString();
+    repo.payments.push({
+      id: randomUUID(),
+      userId: user["x-user-id"],
+      method: "crypto",
+      currency: "USDT",
+      provider: "crypto",
+      providerRef: null,
+      cryptoAddress: null,
+      txHash: null,
+      confirmations: 0,
+      destination: null,
+      reviewedBy: null,
+      firstApproverId: null,
+      secondApproverId: null,
+      idempotencyKey: null,
+      updatedAt: now,
+      ...row,
+    });
+  };
 
   it("issues a unique deposit address per request", async () => {
     const app = await build();
@@ -497,6 +530,157 @@ describe("payment service HTTP", () => {
       payload: { decision: "approved" },
     });
     expect(res.statusCode).toBe(400);
+    await app.close();
+  });
+
+  it("holds an otherwise auto-approved withdrawal because of real velocity and turnover", async () => {
+    const app = await build();
+    const recent = new Date(Date.now() - 60 * 60 * 1000).toISOString();
+    const threeDaysAgo = new Date(Date.now() - 3 * 24 * 60 * 60 * 1000).toISOString();
+    // 3 withdrawals in 24h totalling 900 against a 1000 deposit: velocity 30 + turnover 18
+    for (const amount of ["300", "300", "300"]) {
+      seedPayment({ direction: "withdrawal", amount, status: "approved", createdAt: recent });
+    }
+    // Outside the window, and a rejected request, must not inflate the score
+    seedPayment({ direction: "withdrawal", amount: "5000", status: "approved", createdAt: threeDaysAgo });
+    seedPayment({ direction: "withdrawal", amount: "5000", status: "rejected", createdAt: recent });
+    seedPayment({ direction: "deposit", amount: "1000", status: "confirmed", createdAt: threeDaysAgo });
+
+    const res = await app.inject({
+      method: "POST", url: "/v1/payments/withdraw", headers: user,
+      // far below the 1000 review threshold: only the real risk signals can hold it
+      payload: { method: "crypto", amount: "100", destination: { address: "TXYZ" } },
+    });
+    expect(res.statusCode).toBe(201);
+    expect(res.json().data).toMatchObject({ status: "awaiting_approval", requiresApproval: true });
+    expect(debits).toHaveLength(0); // held withdrawals are charged only on review
+    await app.close();
+  });
+
+  it("freezes a withdrawal when velocity, turnover and balance ratio all breach", async () => {
+    const app = await build();
+    const recent = new Date(Date.now() - 60 * 60 * 1000).toISOString();
+    // 1000 withdrawn in 24h against 800 deposited: velocity 30 + turnover 25
+    for (let i = 0; i < 5; i++) {
+      seedPayment({ direction: "withdrawal", amount: "200", status: "approved", createdAt: recent });
+    }
+    seedPayment({ direction: "deposit", amount: "800", status: "confirmed", createdAt: recent });
+    walletBalance = "10000.00000000";
+
+    const res = await app.inject({
+      method: "POST", url: "/v1/payments/withdraw", headers: user,
+      // 100% of balance adds the final 20 points -> score 75, band freeze
+      payload: { method: "crypto", amount: "10000", destination: { address: "TXYZ" } },
+    });
+    expect(res.statusCode).toBe(201);
+    expect(res.json().data.status).toBe("rejected");
+    expect(debits).toHaveLength(0); // a frozen account is never charged
+    await app.close();
+  });
+
+  it("replays a withdrawal by Idempotency-Key header and ignores the legacy body key", async () => {
+    const app = await build();
+    const key = randomUUID();
+    const headers = { ...user, "Idempotency-Key": key };
+    const first = await app.inject({
+      method: "POST", url: "/v1/payments/withdraw", headers,
+      payload: { method: "crypto", amount: "50", destination: { address: "TXYZ" }, idempotencyKey: "body-1" },
+    });
+    const replay = await app.inject({
+      method: "POST", url: "/v1/payments/withdraw", headers,
+      payload: { method: "crypto", amount: "50", destination: { address: "TXYZ" }, idempotencyKey: "body-2" },
+    });
+    expect(first.statusCode).toBe(201);
+    expect(replay.json().data.paymentId).toBe(first.json().data.paymentId);
+    expect(repo.payments.filter((p) => p.direction === "withdrawal")).toHaveLength(1);
+    expect(debits).toHaveLength(1); // a replay must not charge the wallet twice
+    expect(repo.payments[0]!.idempotencyKey).toBe(key);
+    expect(debits[0]!.idempotencyKey).toBe(`withdrawal:requested:${key}`);
+
+    // with no header, the body key still works (backwards compatibility)
+    const legacy = await app.inject({
+      method: "POST", url: "/v1/payments/withdraw", headers: user,
+      payload: { method: "crypto", amount: "50", destination: { address: "TXYZ" }, idempotencyKey: "body-1" },
+    });
+    expect(legacy.json().data.paymentId).not.toBe(first.json().data.paymentId);
+    expect(repo.payments.filter((p) => p.direction === "withdrawal")).toHaveLength(2);
+    await app.close();
+  });
+
+  it("replays a fiat deposit by Idempotency-Key header", async () => {
+    const app = await build();
+    const key = randomUUID();
+    const headers = { ...user, "Idempotency-Key": key };
+    const payload = { amount: "100", currency: "INR", provider: "upi", idempotencyKey: "legacy-deposit" };
+    const first = await app.inject({ method: "POST", url: "/v1/payments/deposit/fiat", headers, payload });
+    const replay = await app.inject({ method: "POST", url: "/v1/payments/deposit/fiat", headers, payload });
+    expect(first.statusCode).toBe(201);
+    expect(replay.json().data.paymentId).toBe(first.json().data.paymentId);
+    expect(repo.payments.filter((p) => p.direction === "deposit")).toHaveLength(1);
+    expect(repo.payments[0]!.idempotencyKey).toBe(key);
+    await app.close();
+  });
+
+  it("rejects a malformed Idempotency-Key header with 400 VALIDATION_ERROR", async () => {
+    const app = await build();
+    const res = await app.inject({
+      method: "POST", url: "/v1/payments/withdraw",
+      headers: { ...user, "Idempotency-Key": "not-a-uuid" },
+      payload: { method: "crypto", amount: "50", destination: { address: "TXYZ" } },
+    });
+    expect(res.statusCode).toBe(400);
+    expect(res.json().error.code).toBe("VALIDATION_ERROR");
+    // an empty header is invalid too; it must not fall back to the body field
+    const empty = await app.inject({
+      method: "POST", url: "/v1/payments/withdraw",
+      headers: { ...user, "Idempotency-Key": "" },
+      payload: { method: "crypto", amount: "50", destination: { address: "TXYZ" }, idempotencyKey: "body-1" },
+    });
+    expect(empty.statusCode).toBe(400);
+    expect(repo.payments).toHaveLength(0);
+    expect(debits).toHaveLength(0);
+    await app.close();
+  });
+
+  it("refuses a withdrawal with 503 when a risk lookup fails", async () => {
+    const app = await build();
+    repo.getWithdrawalRiskStats = async () => {
+      throw new Error("payments database unavailable");
+    };
+    const res = await app.inject({
+      method: "POST", url: "/v1/payments/withdraw", headers: user,
+      payload: { method: "crypto", amount: "50", destination: { address: "TXYZ" } },
+    });
+    expect(res.statusCode).toBe(503);
+    expect(res.json().error.code).toBe("SERVICE_UNAVAILABLE");
+    // fail closed: no debit, no payment row an operator could pay out against
+    expect(debits).toHaveLength(0);
+    expect(repo.payments).toHaveLength(0);
+    await app.close();
+  });
+
+  it("refuses a withdrawal with 503 when the wallet balance cannot be read", async () => {
+    const app = await build();
+    balanceLookupFails = true;
+    const res = await app.inject({
+      method: "POST", url: "/v1/payments/withdraw", headers: user,
+      payload: { method: "crypto", amount: "50", destination: { address: "TXYZ" } },
+    });
+    expect(res.statusCode).toBe(503);
+    expect(res.json().error.code).toBe("SERVICE_UNAVAILABLE");
+    expect(debits).toHaveLength(0);
+    expect(repo.payments).toHaveLength(0);
+    await app.close();
+  });
+
+  it("refuses a withdrawal with 503 when no wallet is configured", async () => {
+    const app = await build(false);
+    const res = await app.inject({
+      method: "POST", url: "/v1/payments/withdraw", headers: user,
+      payload: { method: "crypto", amount: "50", destination: { address: "TXYZ" } },
+    });
+    expect(res.statusCode).toBe(503);
+    expect(res.json().error.code).toBe("SERVICE_UNAVAILABLE");
     await app.close();
   });
 });

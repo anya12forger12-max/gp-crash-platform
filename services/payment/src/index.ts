@@ -37,6 +37,22 @@ const wallet = env.WALLET_URL
         }
       },
       /**
+       * USER_MAIN balance for withdrawal risk scoring. Throws on any failure: the
+       * caller must refuse the withdrawal rather than score against a placeholder.
+       */
+      getBalance: async (userId: string): Promise<string> => {
+        const res = await fetchWithTimeout(
+          `${env.WALLET_URL}/internal/wallet/balances/${encodeURIComponent(userId)}`,
+          { headers: { "x-service-token": walletServiceToken(env) } },
+        );
+        if (!res.ok) throw new Error(`wallet balance lookup failed: ${res.status}`);
+        const body = (await res.json()) as { data?: { balance?: unknown } };
+        if (typeof body.data?.balance !== "string") {
+          throw new Error("wallet balance response missing balance");
+        }
+        return body.data.balance;
+      },
+      /**
        * Debits, which withdrawals depend on.
        *
        * The wallet's reason travels back rather than being flattened to a boolean: a

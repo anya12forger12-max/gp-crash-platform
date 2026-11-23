@@ -4,10 +4,10 @@ import cors, { type FastifyCorsOptions } from "@fastify/cors";
 import { randomUUID } from "node:crypto";
 import { Redis } from "ioredis";
 import { Readable } from "node:stream";
-import { ERROR_CODES, type ApiErrorResponse, type ApiSuccessResponse, type InternalEventType, serviceTokenOk, toDecimal } from "@gp/shared-types";
+import { ERROR_CODES, idSchema, type ApiErrorResponse, type ApiSuccessResponse, type InternalEventType, serviceTokenOk, toDecimal } from "@gp/shared-types";
 import type { PaymentEnv } from "./env.js";
 import { confirmationRequirements } from "./env.js";
-import type { PaymentRepository, PaymentRow } from "./repo.js";
+import type { PaymentRepository, PaymentRow, WithdrawalRiskStats } from "./repo.js";
 import {
   canonicalNetwork,
   deriveDepositAddress,
@@ -39,6 +39,26 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 function headerString(headers: Record<string, unknown>, name: string): string | null {
   const value = headers[name];
   return typeof value === "string" && value.length > 0 ? value : null;
+}
+
+/**
+ * The spec-mandated `Idempotency-Key` header (UUIDv4 from the gateway) wins over the
+ * legacy body field. A present but malformed header is a validation error, never a
+ * silent fall back to the body key: that would let a buggy client replay a payment
+ * under two different identities.
+ */
+function resolveIdempotencyKey(
+  req: FastifyRequest,
+  bodyKey: string | undefined,
+): { key: string | null; invalidHeader: boolean } {
+  const raw = req.headers["idempotency-key"];
+  if (raw === undefined) return { key: bodyKey ?? null, invalidHeader: false };
+  // An empty, duplicated or malformed header is invalid: silently falling back to
+  // the body would let two different keys claim the same payment.
+  const header = typeof raw === "string" ? raw.trim() : "";
+  return idSchema.safeParse(header).success
+    ? { key: header, invalidHeader: false }
+    : { key: null, invalidHeader: true };
 }
 
 function success<T>(data: T, requestId: string): ApiSuccessResponse<T> {
@@ -81,6 +101,14 @@ export interface PaymentAppDeps {
   /** Wallet internal client. Required before any deposit can credit. */
   wallet?: {
     credit(input: { userId: string; amount: string; type: string; referenceType: string; referenceId: string; idempotencyKey: string }): Promise<boolean>;
+    /**
+     * Withdrawable (USER_MAIN) balance, as canonical decimal text.
+     *
+     * Risk scoring needs the real balance to price the amount/balance signal. The wallet
+     * is the only owner of balances; a missing or failing read must fail the withdrawal
+     * closed rather than score against a placeholder "10000" and auto-approve it.
+     */
+    getBalance(userId: string): Promise<string>;
     /**
      * Debit, needed by withdrawals.
      *
@@ -237,6 +265,10 @@ export async function buildPaymentService(deps: PaymentAppDeps): Promise<Fastify
     { preHandler: requireUser },
     async (req, reply) => {
       const body = req.body ?? {};
+      const { key: idempotencyKey, invalidHeader } = resolveIdempotencyKey(req, body.idempotencyKey);
+      if (invalidHeader) {
+        return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "Idempotency-Key header must be a UUID");
+      }
       const resolved = resolveNetwork(String(body.coin ?? ""), String(body.network ?? ""));
       if (!resolved) {
         return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "unsupported coin or network");
@@ -249,7 +281,7 @@ export async function buildPaymentService(deps: PaymentAppDeps): Promise<Fastify
         (index) => deriveDepositAddress(req.payment!.userId, resolved.coin, resolved.network, index, seed),
       );
 
-      const payment = await withIdempotency(body.idempotencyKey ?? null, () =>
+      const payment = await withIdempotency(idempotencyKey, () =>
         repo.create({
           userId: req.payment!.userId,
           direction: "deposit",
@@ -261,7 +293,7 @@ export async function buildPaymentService(deps: PaymentAppDeps): Promise<Fastify
           cryptoAddress: address,
           // must be persisted, otherwise the replay lookup finds nothing and a
           // retry mints a second payment (and a second address)
-          idempotencyKey: body.idempotencyKey ?? null,
+          idempotencyKey,
         }),
       );
       return reply.code(201).send(
@@ -286,6 +318,10 @@ export async function buildPaymentService(deps: PaymentAppDeps): Promise<Fastify
     { preHandler: requireUser },
     async (req, reply) => {
       const body = req.body ?? {};
+      const { key: idempotencyKey, invalidHeader } = resolveIdempotencyKey(req, body.idempotencyKey);
+      if (invalidHeader) {
+        return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "Idempotency-Key header must be a UUID");
+      }
       const amount = normaliseAmount(String(body.amount ?? "0"));
       if (!isPositiveAmount(amount)) {
         return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "amount must be positive");
@@ -294,7 +330,7 @@ export async function buildPaymentService(deps: PaymentAppDeps): Promise<Fastify
       if (!provider) {
         return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "unsupported fiat provider");
       }
-      const payment = await withIdempotency(body.idempotencyKey ?? null, () =>
+      const payment = await withIdempotency(idempotencyKey, () =>
         repo.create({
           userId: req.payment!.userId,
           direction: "deposit",
@@ -303,7 +339,7 @@ export async function buildPaymentService(deps: PaymentAppDeps): Promise<Fastify
           amount,
           status: "pending",
           provider,
-          idempotencyKey: body.idempotencyKey ?? null,
+          idempotencyKey,
         }),
       );
       return reply.code(201).send(
@@ -325,6 +361,10 @@ export async function buildPaymentService(deps: PaymentAppDeps): Promise<Fastify
     { preHandler: requireUser },
     async (req, reply) => {
       const body = req.body ?? {};
+      const { key: idempotencyKey, invalidHeader } = resolveIdempotencyKey(req, body.idempotencyKey);
+      if (invalidHeader) {
+        return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "Idempotency-Key header must be a UUID");
+      }
       const amount = normaliseAmount(String(body.amount ?? "0"));
       if (!isPositiveAmount(amount)) {
         return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "amount must be positive");
@@ -336,16 +376,60 @@ export async function buildPaymentService(deps: PaymentAppDeps): Promise<Fastify
       // amount above the threshold waits for the risk engine / admin review
       const baseStatus = withdrawalStatus(amount, env.WITHDRAW_REVIEW_THRESHOLD);
 
-      // Risk scoring (Financial §D): velocity, turnover, device cluster, etc.
-      // Advanced signals require wallet/history lookups; here we use the
-      // available context (amount, threshold) and defer the rest to the
-      // responsible-gaming service when wired.
+      /**
+       * Answer a replay before doing any risk work or moving money. The first request
+       * already scored, charged and recorded this withdrawal; re-running any of that on a
+       * retry is how a client double-click turns into two debits against one payment id.
+       */
+      try {
+        const existing = idempotencyKey ? await repo.findByIdempotencyKey(idempotencyKey) : null;
+        if (existing) {
+          return reply.code(201).send(
+            success(
+              {
+                paymentId: existing.id,
+                status: existing.status,
+                requiresApproval: existing.status === "awaiting_approval",
+              },
+              reqId(req),
+            ),
+          );
+        }
+      } catch (err) {
+        req.log.error({ err }, "withdrawal idempotency lookup failed");
+        return deny(reply, 503, ERROR_CODES.SERVICE_UNAVAILABLE, "idempotency lookup unavailable");
+      }
+
+      /**
+       * Real risk context, fail-closed: a missing wallet balance or a failed payments
+       * query must never degrade to zeros (which would score 0 and auto-approve).
+       */
+      const wallet = deps.wallet;
+      if (!wallet) {
+        req.log.error("wallet not configured for withdrawal risk lookup");
+        return deny(reply, 503, ERROR_CODES.SERVICE_UNAVAILABLE, "risk context unavailable");
+      }
+      let balance: string;
+      let stats: WithdrawalRiskStats;
+      try {
+        [balance, stats] = await Promise.all([
+          wallet.getBalance(req.payment!.userId),
+          repo.getWithdrawalRiskStats(req.payment!.userId),
+        ]);
+      } catch (err) {
+        req.log.error({ err }, "withdrawal risk lookup failed");
+        return deny(reply, 503, ERROR_CODES.SERVICE_UNAVAILABLE, "risk context unavailable");
+      }
+
+      // Risk scoring (Financial §D) with the context payment already owns.
       const risk = scoreWithdrawal({
         amount,
-        balance: "10000", // placeholder; real balance from wallet in production
-        withdrawalsLast24h: 0,
-        withdrawnLast24h: "0",
-        depositedLast30d: "0",
+        balance,
+        withdrawalsLast24h: stats.withdrawalsLast24h,
+        withdrawnLast24h: stats.withdrawnLast24h,
+        depositedLast30d: stats.depositedLast30d,
+        // Neutral: device/fingerprint clusters, win streaks and account age live in
+        // auth/admin-risk, not in payment. No new cross-service call is made here.
         deviceAccountCount: 1,
         accountDeviceCount: 1,
         winStreak: 0,
@@ -369,18 +453,15 @@ export async function buildPaymentService(deps: PaymentAppDeps): Promise<Fastify
        *
        * Charged *before* the row is written so a later failure leaves no approved withdrawal
        * the operator might pay out against a balance that was never touched. The key is
-       * provisional here and replaced with the payment's own key below; the request-level
+       * provisional here and replaced with the payment's own key below; the resolved request
        * idempotency key wraps the pair, so a retry cannot charge twice either way.
        */
       if (isAutoApproved(status)) {
-        if (!deps.wallet) {
-          return deny(reply, 503, ERROR_CODES.SERVICE_UNAVAILABLE, "wallet not configured");
-        }
-        const taken = await deps.wallet.debit({
+        const taken = await wallet.debit({
           userId: req.payment!.userId,
           amount,
           type: "withdrawal",
-          idempotencyKey: withdrawalDebitKey(`requested:${String(body.idempotencyKey ?? randomUUID())}`),
+          idempotencyKey: withdrawalDebitKey(`requested:${idempotencyKey ?? randomUUID()}`),
         });
         if (!taken.ok) {
           // the money stays with the player and no withdrawal is recorded, so this cannot
@@ -388,7 +469,7 @@ export async function buildPaymentService(deps: PaymentAppDeps): Promise<Fastify
           return deny(reply, 422, taken.code ?? ERROR_CODES.INSUFFICIENT_FUNDS, taken.message ?? "withdrawal could not be taken");
         }
       }
-      const payment = await withIdempotency(body.idempotencyKey ?? null, () =>
+      const payment = await withIdempotency(idempotencyKey, () =>
         repo.create({
           userId: req.payment!.userId,
           direction: "withdrawal",
@@ -398,7 +479,7 @@ export async function buildPaymentService(deps: PaymentAppDeps): Promise<Fastify
           status,
           provider: method,
           destination: body.destination ?? null,
-          idempotencyKey: body.idempotencyKey ?? null,
+          idempotencyKey,
         }),
       );
       return reply.code(201).send(

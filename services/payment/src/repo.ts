@@ -44,6 +44,23 @@ export interface RecordWebhookInput {
   payload: Record<string, unknown>;
 }
 
+/**
+ * Statuses that represent money actually requested or moved on a withdrawal.
+ * Rejected and failed requests must not lower a player's velocity score.
+ */
+export const RISK_WITHDRAWAL_STATUSES: readonly PaymentStatus[] = [
+  "approved", "awaiting_approval", "awaiting_second_approval", "completed",
+];
+/** Only confirmed money counts as a deposit for the turnover ratio. */
+export const RISK_DEPOSIT_STATUSES: readonly PaymentStatus[] = ["confirmed", "completed"];
+
+/** Aggregates used by `scoreWithdrawal`; money is always canonical decimal text. */
+export interface WithdrawalRiskStats {
+  withdrawalsLast24h: number;
+  withdrawnLast24h: string;
+  depositedLast30d: string;
+}
+
 export interface PaymentRepository {
   create(input: CreatePaymentInput): Promise<PaymentRow>;
   findById(id: string): Promise<PaymentRow | null>;
@@ -85,6 +102,8 @@ export interface PaymentRepository {
   /** Returns false when the event id was already seen (provider retry). */
   recordWebhook(input: RecordWebhookInput): Promise<boolean>;
   findByTxHash(txHash: string): Promise<PaymentRow | null>;
+  /** Velocity/turnover inputs for risk scoring, read from the payments table. */
+  getWithdrawalRiskStats(userId: string): Promise<WithdrawalRiskStats>;
 }
 
 const COLUMNS = `id, user_id AS "userId", direction, method, currency, amount::text AS amount, status,
@@ -245,5 +264,34 @@ export class PgPaymentRepository implements PaymentRepository {
   async findByTxHash(txHash: string): Promise<PaymentRow | null> {
     const res = await this.pool.query<PaymentRow>(`SELECT ${COLUMNS} FROM payments WHERE tx_hash = $1`, [txHash]);
     return res.rows[0] ?? null;
+  }
+
+  async getWithdrawalRiskStats(userId: string): Promise<WithdrawalRiskStats> {
+    // One scoped aggregate: FILTER keeps the 24h withdrawal window and the 30d
+    // deposit window independent, so an old deposit still counts as turnover
+    // basis for a fresh withdrawal. Failed/rejected withdrawals never count.
+    const res = await this.pool.query<WithdrawalRiskStats>(
+      `SELECT
+         (COUNT(*) FILTER (
+            WHERE direction = 'withdrawal' AND status = ANY($2::text[])
+              AND created_at >= now() - interval '24 hours'
+         ))::int AS "withdrawalsLast24h",
+         (COALESCE(SUM(amount) FILTER (
+            WHERE direction = 'withdrawal' AND status = ANY($2::text[])
+              AND created_at >= now() - interval '24 hours'
+         ), 0))::text AS "withdrawnLast24h",
+         (COALESCE(SUM(amount) FILTER (
+            WHERE direction = 'deposit' AND status = ANY($3::text[])
+              AND created_at >= now() - interval '30 days'
+         ), 0))::text AS "depositedLast30d"
+       FROM payments WHERE user_id = $1`,
+      [userId, [...RISK_WITHDRAWAL_STATUSES], [...RISK_DEPOSIT_STATUSES]],
+    );
+    const row = res.rows[0]!;
+    return {
+      withdrawalsLast24h: Number(row.withdrawalsLast24h),
+      withdrawnLast24h: row.withdrawnLast24h,
+      depositedLast30d: row.depositedLast30d,
+    };
   }
 }

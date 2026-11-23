@@ -293,10 +293,12 @@ components:
       in: header
       name: Idempotency-Key
       required: false
-      schema: { type: string, maxLength: 120 }
+      schema: { type: string, format: uuid }
       description: >-
-        Replaying the same key returns the original payment instead of creating a
-        second one (OPENCODE_REST_API_MASTER_PROMPT.md section 1).
+        UUIDv4 from the gateway; takes precedence over the legacy body
+        `idempotencyKey` field. A present but malformed header is a 400
+        VALIDATION_ERROR. Replaying the same key returns the original payment
+        instead of creating a second one (OPENCODE_REST_API_MASTER_PROMPT.md §1).
   schemas:
     Money:
       type: string
