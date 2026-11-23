@@ -775,3 +775,18 @@ Three go/no-go decisions resolved:
   `password_resets.otp_hash` (a 10-minute window), so roll it deliberately — an
   operator cannot recompute a valid digest from a leaked source constant any
   more.
+- **Recovery drops MFA rather than trying to migrate it.** A password reset proves
+  control of the email/phone factor, not possession of the TOTP device. Keeping
+  the old secret would leave whoever enrolled it able to gate the recovered
+  account, so the enabled/secret/pending keys are deleted and the owner
+  re-enrolls. The same cleanup runs on account closure.
+- **Refresh rotation is conditional and revocations are tombstoned.** A refresh
+  that finds a live session can still race a suspension, so the rotate is one
+  SQL statement that also checks `revoked = false` and `status = 'active'`.
+  Because the gateway treats the Redis `session:<sid>` marker as the revocation
+  authority, revocation writes `session:revoked:<sid>` *before* deleting that
+  marker; a racing refresh rewrites the marker and then removes it again on
+  seeing the tombstone. Both keys expire with the refresh TTL.
+- **Unknown accounts and missing OTPs get the same reset answer.** Both return
+  422 `INVALID_OTP` with "OTP expired or not requested". A distinct 401
+  "unknown account" would turn the recovery route into an account enumerator.
