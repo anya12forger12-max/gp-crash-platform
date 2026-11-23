@@ -15,3 +15,8 @@ yarn-error.log
 # TLS material must be mounted at deploy time, never committed
 *.pem
 *.key
+
+# Local deployment env files and database consoles must never be tracked
+env
+adminer*.php
+phpmyadmin/

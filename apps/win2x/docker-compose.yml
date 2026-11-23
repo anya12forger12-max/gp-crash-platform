@@ -44,9 +44,6 @@ services:
       DB_PASSWORD: ${WIN2X_DB_PASSWORD:-win2x}
       REDIS_HOST: ${REDIS_HOST:-redis}
       REDIS_PORT: ${REDIS_PORT:-6379}
-      # Off by default. adminer.php exposes DB credentials; only enable on a
-      # port reachable from a trusted network.
-      WIN2X_ADMINER_ENABLED: ${WIN2X_ADMINER_ENABLED:-false}
 
 volumes:
   win2x-mysql:
