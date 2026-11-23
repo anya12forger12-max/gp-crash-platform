@@ -25,20 +25,21 @@ The app is served on `http://localhost:8100` by default (`WIN2X_PORT` overrides
 the host port). Database credentials default to `win2x`/`win2x`; override them
 with `WIN2X_DB_*` variables.
 
-Generate an application key before first use:
+The entrypoint waits for MySQL, imports the bundled `data.sql` schema **once**
+on an empty database, and generates an application key when `WIN2X_APP_KEY` is
+unset. You do not need to run migrations or import SQL manually. On subsequent
+starts it detects the existing schema and leaves your data untouched.
 
-```bash
-docker compose exec app php artisan key:generate
-```
-
-Import the bundled `data.sql` only if you need the original seed data.
+To pin a stable key across rebuilds, set `WIN2X_APP_KEY=base64:...` in your
+environment.
 
 ## Notes
 
 - `vendor/` is intentionally not committed here; the image installs it with
   Composer from `composer.lock`.
-- `public/adminer.php` ships with the upstream app. It is a database admin
-  endpoint: keep this extension off the public internet or protect that path at
-  your reverse proxy.
+- `public/adminer.php` ships with the upstream app. It is denied by default by
+  Apache (`docker/apache-adminer.conf`). Set `WIN2X_ADMINER_ENABLED=true` only
+  on a port restricted to a trusted network — it exposes the full database and
+  the credentials in `.env`.
 - This extension is separate from the audited Game/Wallet services. Do not point
   production payment flows at it.
