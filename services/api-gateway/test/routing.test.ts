@@ -43,9 +43,9 @@ const env = gatewayEnvSchema.parse({
 });
 
 const playerToken = jwt.sign(
-  { sub: "user-123", role: "player", deviceId: "dev-1" },
+  { sub: "user-123", role: "player", deviceId: "dev-1", type: "access" },
   env.JWT_ACCESS_SECRET,
-  { algorithm: "HS256" },
+  { algorithm: "HS256", issuer: "gp-auth" },
 );
 
 type ProxyFn = (url: string, init: RequestInit) => Promise<{ status: number; headers: Headers; body: string }>;

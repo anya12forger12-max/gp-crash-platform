@@ -213,14 +213,26 @@ export function installUpgradeProxy(
     void (async () => {
       // Rate limit first: an unauthenticated flood should never even reach the
       // token verification path. The socket's peer address is the reverse proxy
-      // in the documented deployment (nginx sets X-Forwarded-For, and Fastify's
-      // REST path already honours it via trustProxy). Using the peer alone here
-      // collapsed every player into one shared budget keyed to nginx's IP, so a
-      // handful of connections from one client could 429 everyone. Take the
-      // leftmost forwarded hop, which is the originating client.
+      // in the documented deployment (nginx is the sole entry point), so using
+      // it alone collapsed every player into one shared budget keyed to nginx's
+      // IP -- a handful of connections from one client could 429 everyone.
+      //
+      // Prefer X-Real-IP: nginx sets it unconditionally to $remote_addr, so a
+      // client cannot spoof it. X-Forwarded-For is only a fallback because nginx
+      // uses $proxy_add_x_forwarded_for (append), which leaves a client-supplied
+      // value at the leftmost position -- taking that verbatim would let an
+      // attacker rotate IPs and bypass the limit entirely. The nginx config is
+      // hardened to overwrite XFF with $remote_addr as well; this header order
+      // is defence in depth for deployments that miss that config.
+      const realIp = req.headers["x-real-ip"];
       const forwarded = req.headers["x-forwarded-for"];
       const clientIp =
-        (typeof forwarded === "string" ? forwarded.split(",")[0]?.trim() : "") ||
+        (typeof realIp === "string" && realIp.trim().length > 0 ? realIp.trim() : "") ||
+        (typeof forwarded === "string" && forwarded.includes(",")
+          ? forwarded.split(",").at(-1)?.trim() || ""
+          : typeof forwarded === "string"
+            ? forwarded.trim()
+            : "") ||
         req.socket.remoteAddress ||
         "unknown";
       // A limiter outage must not deny every socket: `checkRateLimit` itself

@@ -23,6 +23,8 @@ import {
 declare module "fastify" {
   interface FastifyRequest {
     gateway?: GatewayContext;
+    /** Exact bytes of a webhook body, preserved for provider HMAC verification. */
+    rawBody?: string;
   }
 }
 
@@ -30,6 +32,10 @@ const PUBLIC_PATHS = new Set<string>([
   "/v1/auth/register",
   "/v1/auth/login",
   "/v1/auth/refresh",
+  // Password recovery is public in the auth service; without these a locked-out
+  // user cannot reach the routes that would let them back in.
+  "/v1/auth/password/forgot",
+  "/v1/auth/password/reset",
   "/v1/app/version",
   "/v1/payments/webhook/crypto",
   "/v1/payments/webhook/fiat",
@@ -147,21 +153,31 @@ type VerifiedJwt =
 
 function verifyJwt(token: string, secret: string): VerifiedJwt {
   try {
-    const decoded = jwt.verify(token, secret, { algorithms: ["HS256"] });
+    const decoded = jwt.verify(token, secret, {
+      algorithms: ["HS256"],
+      // A refresh token or any foreign token signed with the same secret must
+      // not be accepted as an access token. Auth mints both types with one
+      // configured secret pair, so checking the discriminator is the only thing
+      // standing between a leaked refresh token and full API access.
+      issuer: "gp-auth",
+    });
     if (typeof decoded === "string" || typeof decoded.sub !== "string") {
       return { ok: false };
     }
+    // The access/refresh discriminator is the second half of that boundary.
+    if (decoded.type !== "access") return { ok: false };
     const userId = decoded.sub;
     const role = typeof decoded.role === "string" ? decoded.role : "player";
     const deviceId = typeof decoded.deviceId === "string" ? decoded.deviceId : null;
-    // Access tokens minted by auth carry `sid`; older tokens (and hand-minted
-    // test tokens) do not, so keep it optional rather than rejecting them.
     const sessionId = typeof decoded.sid === "string" ? decoded.sid : null;
     return { ok: true, userId, deviceId, role, sessionId };
   } catch {
     return { ok: false };
   }
 }
+
+/** Redis key auth uses to mark a session live; deletion means revoked. */
+const sessionKey = (sid: string): string => `session:${sid}`;
 
 type VerifiedAdminJwt =
   | { ok: true; adminId: string; role: AdminRole }
@@ -353,6 +369,19 @@ export async function buildGateway(opts: GatewayBuildOptions): Promise<FastifyIn
     reply.header("x-request-id", requestId);
   });
 
+  // Capture the exact JSON bytes for webhook routes. A content-type parser
+  // receives the raw body string before parsing, so the payment service's HMAC
+  // verifier can use the provider's original bytes rather than our re-serialised
+  // JSON (which changes whitespace, key order and Unicode escaping).
+  app.addContentTypeParser("application/json", { parseAs: "string" }, (req, body, done) => {
+    if (req.url?.startsWith("/v1/payments/webhook/")) req.rawBody = body as string;
+    try {
+      done(null, JSON.parse(body as string));
+    } catch (err) {
+      done(err as Error, undefined);
+    }
+  });
+
   app.addHook("preHandler", async (req, reply) => {
     const path = req.url.split("?")[0] ?? req.url;
     // Probe endpoints must stay anonymous or a liveness probe gets a 401.
@@ -400,6 +429,28 @@ export async function buildGateway(opts: GatewayBuildOptions): Promise<FastifyIn
     if (!token) return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "missing bearer token");
     const verified = verifyJwt(token, env.JWT_ACCESS_SECRET);
     if (!verified.ok) return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "invalid or expired token");
+
+    /**
+     * A signed token is not enough: logout, password reset and admin suspension
+     * delete `session:<sid>` in auth, but the old gateway accepted the bearer for
+     * the rest of its TTL -- there was no way to kill a stolen token. Check the
+     * live-session marker auth maintains. Tokens predating the `sid` claim are
+     * still accepted for rolling-deploy compatibility; every token minted by the
+     * current auth service carries one and is therefore revocable.
+     */
+    if (verified.sessionId) {
+      let live: string | null;
+      try {
+        live = await redis.get(sessionKey(verified.sessionId));
+      } catch {
+        // Redis is the authority on revocation; if it cannot be read the safe
+        // answer is to refuse rather than let a logged-out token through.
+        return deny(reply, 503, ERROR_CODES.SERVICE_UNAVAILABLE, "session store unavailable");
+      }
+      if (live !== verified.userId) {
+        return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "session revoked");
+      }
+    }
 
     /**
      * Money routes get their own, much smaller budget.
@@ -496,11 +547,23 @@ export async function buildGateway(opts: GatewayBuildOptions): Promise<FastifyIn
     try { await redis.ping(); } catch { redisOk = false; }
     return reply.code(200).send(success({ status: "ok", redis: redisOk ? "up" : "down" }, undefined));
   };
+  // Liveness stays shallow: a process stuck on a slow dependency should still
+  // be restarted if it cannot respond at all. Readiness must be strict -- the
+  // rate limiter and RG check both fail closed when Redis is down, so every
+  // authenticated request would 429/403 and the instance must leave rotation.
+  const readyHandler = async (_req: FastifyRequest, reply: FastifyReply) => {
+    try {
+      await redis.ping();
+    } catch {
+      return reply.code(503).send({ error: { code: "SERVICE_UNAVAILABLE", message: "redis unavailable" } });
+    }
+    return reply.code(200).send(success({ status: "ready", redis: "up" }, undefined));
+  };
   // 02_API.md requires /health (liveness) and /ready on every service; the
   // deployment probes /health. Only /v1/health existed, so a correctly
   // configured liveness probe got a 404 and restarted a healthy gateway.
   app.get("/health", healthHandler);
-  app.get("/ready", healthHandler);
+  app.get("/ready", readyHandler);
   app.get("/v1/health", healthHandler);
 
   // Consolidated OpenAPI spec (REST DoD #4). Serves the gateway's own spec;
@@ -644,7 +707,13 @@ export async function buildGateway(opts: GatewayBuildOptions): Promise<FastifyIn
       if (typeof userAgent === "string" && userAgent.length > 0) {
         headers["user-agent"] = userAgent;
       }
-      const body = req.body === undefined ? undefined : JSON.stringify(req.body);
+      // Webhook bodies are forwarded byte-for-byte so the provider signature
+      // survives the hop; every other route can use the parsed JSON.
+      const body = req.rawBody !== undefined
+        ? req.rawBody
+        : req.body === undefined
+          ? undefined
+          : JSON.stringify(req.body);
       try {
         const res = await proxy(target.toString(), {
           method: req.method,

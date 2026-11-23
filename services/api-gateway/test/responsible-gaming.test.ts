@@ -17,7 +17,7 @@ import jwt from "jsonwebtoken";
 
 const SECRET = "gateway-access-secret-0123456789";
 const token = (sub: string) =>
-  jwt.sign({ sub, role: "player" }, SECRET, { algorithm: "HS256", expiresIn: 3600 });
+  jwt.sign({ sub, role: "player", type: "access" }, SECRET, { algorithm: "HS256", issuer: "gp-auth", expiresIn: 3600 });
 
 let seq = 0;
 /** a fresh redis and a fresh account per test: the decision cache is keyed by userId */

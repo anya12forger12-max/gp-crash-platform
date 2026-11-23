@@ -213,7 +213,7 @@ export interface GameRepository {
   // bets
   insertBet(input: InsertBetInput): Promise<BetRow>;
   getBet(id: string): Promise<BetRow | null>;
-  findBetByIdempotencyKey(key: string): Promise<BetRow | null>;
+  findBetByIdempotencyKey(key: string, userId: string): Promise<BetRow | null>;
   listRoundBets(roundId: string): Promise<BetRow[]>;
   setBetCashout(betId: string, multiplier: Money, payout: Money): Promise<void>;
   /**
@@ -535,14 +535,16 @@ export class PgGameRepository implements GameRepository {
     );
   }
 
-  async findBetByIdempotencyKey(key: string): Promise<BetRow | null> {
+  async findBetByIdempotencyKey(key: string, userId: string): Promise<BetRow | null> {
+    // Scoped by owner: a client-supplied key is not a secret, and returning a
+    // bet that belongs to another player leaks their stake, seeds and outcome.
     return this.one<BetRow>(
       `SELECT id, user_id AS "userId", round_id AS "roundId", game_id AS "gameId", amount AS "amount",
               auto_cashout AS "autoCashout", cashout_multiplier AS "cashoutMultiplier", payout,
               status, client_seed AS "clientSeed", nonce, idempotency_key AS "idempotencyKey",
               settled_at AS "settledAt", created_at AS "createdAt"
-       FROM bets WHERE idempotency_key = $1`,
-      [key],
+       FROM bets WHERE idempotency_key = $1 AND user_id = $2`,
+      [key, userId],
     );
   }
 

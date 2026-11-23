@@ -429,7 +429,7 @@ describe("upgrade rate limiting", () => {
     await new Promise<void>((r) => gw.close(() => r()));
   }, 20_000);
 
-  it("uses the client IP from X-Forwarded-For for the upgrade budget", async () => {
+  it("derives a non-spoofable client IP for the upgrade budget", async () => {
     const rt = createServer();
     const srv = new IOServer(rt, { transports: ["websocket"] });
     await new Promise<void>((r) => rt.listen(0, r));
@@ -443,18 +443,19 @@ describe("upgrade rate limiting", () => {
     });
     await new Promise<void>((r) => gw.listen(0, r));
     const p = (gw.address() as { port: number }).port;
-    const attempt = (forwarded: string) =>
+    const attempt = (headers: Record<string, string>) =>
       new Promise<void>((resolve) => {
-        const c = new WebSocket(`ws://127.0.0.1:${p}/ws?EIO=4&transport=websocket&token=${token("u")}`, {
-          headers: { "x-forwarded-for": forwarded },
-        });
+        const c = new WebSocket(`ws://127.0.0.1:${p}/ws?EIO=4&transport=websocket&token=${token("u")}`, { headers });
         c.once("unexpected-response", () => { c.terminate(); resolve(); });
         c.once("open", () => { c.close(); resolve(); });
         c.once("error", () => resolve());
         setTimeout(() => { c.terminate(); resolve(); }, 5000);
       });
-    await attempt("198.51.100.7, 10.0.0.1");
-    await attempt("203.0.113.9");
+    // X-Real-IP (set by nginx to $remote_addr) wins over a spoofable XFF.
+    await attempt({ "x-real-ip": "198.51.100.7", "x-forwarded-for": "1.2.3.4" });
+    // Without X-Real-IP, the rightmost XFF hop is the one nginx appended, not
+    // the client-controlled leftmost value.
+    await attempt({ "x-forwarded-for": "1.2.3.4, 203.0.113.9" });
     expect(seen).toEqual(["198.51.100.7", "203.0.113.9"]);
 
     await new Promise<void>((r) => srv.close(() => r()));

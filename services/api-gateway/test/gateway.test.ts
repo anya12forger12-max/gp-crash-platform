@@ -25,9 +25,9 @@ const env = gatewayEnvSchema.parse({
 });
 
 const playerToken = jwt.sign(
-  { sub: "user-123", role: "player", deviceId: "dev-1" },
+  { sub: "user-123", role: "player", deviceId: "dev-1", type: "access" },
   env.JWT_ACCESS_SECRET,
-  { algorithm: "HS256" },
+  { algorithm: "HS256", issuer: "gp-auth" },
 );
 
 /** An admin token as minted by the admin-risk service (ADMIN_JWT_SECRET + type/role/issuer). */
@@ -535,11 +535,13 @@ describe("api-gateway", () => {
   it("forwards the access token's session id as x-session-id", async () => {
     const proxy = fakeUpstream({});
     const withSid = jwt.sign(
-      { sub: "user-123", role: "player", deviceId: "dev-1", sid: "session-9" },
+      { sub: "user-123", role: "player", deviceId: "dev-1", sid: "session-9", type: "access" },
       env.JWT_ACCESS_SECRET,
-      { algorithm: "HS256" },
+      { algorithm: "HS256", issuer: "gp-auth" },
     );
-    const app = await buildGateway({ responsibleGaming: async () => ({ allowed: true }), env, redis: new Redis(), proxy });
+    const redis = new Redis();
+    await redis.set("session:session-9", "user-123");
+    const app = await buildGateway({ responsibleGaming: async () => ({ allowed: true }), env, redis, proxy });
     const res = await app.inject({
       method: "POST",
       url: "/v1/auth/logout",
@@ -550,6 +552,64 @@ describe("api-gateway", () => {
     const calls = (proxy as ReturnType<typeof vi.fn>).mock.calls as [string, RequestInit][];
     const headers = calls[0]?.[1].headers as Record<string, string>;
     expect(headers["x-session-id"]).toBe("session-9");
+    await app.close();
+  });
+
+  it("forwards webhook bodies verbatim so provider HMAC survives", async () => {
+    const proxy = fakeUpstream({});
+    const app = await buildGateway({ responsibleGaming: async () => ({ allowed: true }), env, redis: new Redis(), proxy });
+    // Deliberately non-canonical JSON: whitespace and a different key order
+    // than JSON.stringify would produce. The signature is over these bytes.
+    const raw = '{ "amount" : "10.00000000",\n  "txid": "abc" }';
+    const res = await app.inject({
+      method: "POST",
+      url: "/v1/payments/webhook/crypto",
+      headers: { "content-type": "application/json" },
+      payload: raw,
+    });
+    expect(res.statusCode).toBe(200);
+    const calls = (proxy as ReturnType<typeof vi.fn>).mock.calls as [string, RequestInit][];
+    expect(calls[0]?.[1].body).toBe(raw);
+    await app.close();
+  });
+
+  it("rejects a token whose session was revoked", async () => {
+    const proxy = fakeUpstream({});
+    const sid = "session-revoked";
+    const token = jwt.sign(
+      { sub: "user-123", role: "player", deviceId: "dev-1", sid, type: "access" },
+      env.JWT_ACCESS_SECRET,
+      { algorithm: "HS256", issuer: "gp-auth" },
+    );
+    const redis = new Redis();
+    await redis.set(`session:${sid}`, "user-123");
+    const app = await buildGateway({ responsibleGaming: async () => ({ allowed: true }), env, redis, proxy });
+    const allowed = await app.inject({
+      method: "GET", url: "/v1/auth/me", headers: { authorization: `Bearer ${token}` },
+    });
+    expect(allowed.statusCode).toBe(200);
+    // Logout deletes this key in auth; the very next request must fail.
+    await redis.del(`session:${sid}`);
+    const denied = await app.inject({
+      method: "GET", url: "/v1/auth/me", headers: { authorization: `Bearer ${token}` },
+    });
+    expect(denied.statusCode).toBe(401);
+    expect(denied.json().error.message).toMatch(/revoked/i);
+    expect(proxy).toHaveBeenCalledTimes(1);
+    await app.close();
+  });
+
+  it("rejects a refresh token presented as an access token", async () => {
+    const refreshAsAccess = jwt.sign(
+      { sub: "user-123", type: "refresh", sid: "s1", role: "player", deviceId: "dev-1" },
+      env.JWT_ACCESS_SECRET,
+      { algorithm: "HS256", issuer: "gp-auth" },
+    );
+    const app = await buildGateway({ responsibleGaming: async () => ({ allowed: true }), env, redis: new Redis() });
+    const res = await app.inject({
+      method: "GET", url: "/v1/auth/me", headers: { authorization: `Bearer ${refreshAsAccess}` },
+    });
+    expect(res.statusCode).toBe(401);
     await app.close();
   });
 

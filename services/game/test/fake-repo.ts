@@ -225,8 +225,8 @@ export class FakeGameRepository implements GameRepository {
     return this.bets.find((b) => b.id === id) ?? null;
   }
 
-  async findBetByIdempotencyKey(key: string): Promise<BetRow | null> {
-    return this.bets.find((b) => b.idempotencyKey === key) ?? null;
+  async findBetByIdempotencyKey(key: string, userId: string): Promise<BetRow | null> {
+    return this.bets.find((b) => b.idempotencyKey === key && b.userId === userId) ?? null;
   }
 
   async listRoundBets(roundId: string): Promise<BetRow[]> {

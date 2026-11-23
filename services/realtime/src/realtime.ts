@@ -785,6 +785,10 @@ export function attachRedisAdapter(io: Server, env: RealtimeEnv): { pub: Redis; 
 
 export { HttpGameClient };
 export function makeToken(secret: string, userId: string, ttlSeconds = 3600): string {
-  return jwt.sign({ sub: userId }, secret, { algorithm: "HS256", expiresIn: ttlSeconds });
+  return jwt.sign({ sub: userId, type: "access" }, secret, {
+    algorithm: "HS256",
+    issuer: "gp-auth",
+    expiresIn: ttlSeconds,
+  });
 }
 export type { Socket };

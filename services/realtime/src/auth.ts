@@ -38,10 +38,15 @@ export function verifyHandshakeToken(
       algorithms: ["HS256"],
       // explicit clock tolerance so a slightly-skewed node is not locked out
       clockTolerance: 5,
+      // A refresh token signed with the same secret must not open a socket.
+      // Auth mints access and refresh pairs from one configured secret pair,
+      // so the type/issuer claims are the only discriminator available here.
+      issuer: "gp-auth",
     });
     if (typeof decoded === "string") return { ok: false, reason: "invalid" };
 
     const claims = decoded as jwt.JwtPayload;
+    if (claims.type !== "access") return { ok: false, reason: "invalid" };
     // an expired token is its own outcome so the client knows to refresh and
     // re-handshake rather than retrying with a dead token forever
     if (typeof claims.exp === "number" && claims.exp <= nowSeconds) {
