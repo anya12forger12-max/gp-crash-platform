@@ -10,11 +10,9 @@ export const authEnvSchema = baseEnvSchema.extend({
   REFRESH_TOKEN_TTL_MS: z.coerce.number().int().positive().default(30 * 24 * 60 * 60 * 1000),
   REDIS_SESSION_TTL_MS: z.coerce.number().int().positive().default(30 * 24 * 60 * 60 * 1000),
   TRUSTED_PROXY_IPS: z.string().default(DEFAULT_TRUSTED_PROXIES),
-  /** HMAC key for password-reset OTP hashes; production must set this. */
-  OTP_HMAC_SECRET: z.string().min(16).optional(),
-}).refine((env) => env.NODE_ENV !== "production" || Boolean(env.OTP_HMAC_SECRET), {
-  path: ["OTP_HMAC_SECRET"],
-  message: "OTP_HMAC_SECRET is required in production",
+  /** HMAC key for password-reset OTP digests. Missing/short keys fail startup. */
+  OTP_HMAC_SECRET: z.string().min(16),
+
 });
 
 export type AuthEnv = z.output<typeof authEnvSchema>;

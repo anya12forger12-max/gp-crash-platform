@@ -416,6 +416,7 @@ export async function buildAuthService(opts: AuthBuildOptions): Promise<FastifyI
         id: newUuid(),
         userId: user.id,
         otpHash: hashOtp(otp, env.OTP_HMAC_SECRET),
+
         expiresAt: new Date(Date.now() + RESET_OTP_TTL_MS).toISOString(),
       });
       await otpSend(user.id, otp);
@@ -460,6 +461,7 @@ export async function buildAuthService(opts: AuthBuildOptions): Promise<FastifyI
       return deny(reply, 422, ERROR_CODES.INVALID_OTP, "too many attempts");
     }
     if (!safeEqual(reset.otpHash, hashOtp(parsed.data.otp, env.OTP_HMAC_SECRET))) {
+
       return deny(reply, 422, ERROR_CODES.INVALID_OTP, "wrong OTP");
     }
     await repo.markResetUsed(reset.id);

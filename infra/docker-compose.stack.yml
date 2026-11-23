@@ -148,6 +148,7 @@ services:
       JWT_REFRESH_SECRET: "local-refresh-secret-0123456789abcdef"
       NODE_ENV: "production"
       OTP_HMAC_SECRET: "LLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLL"
+
       PAYMENT_URL: "http://payment:3006"
       RATELIMIT_MAX_REQUESTS: "120"
       RATELIMIT_WINDOW_MS: "1"

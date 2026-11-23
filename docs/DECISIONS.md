@@ -778,3 +778,10 @@ Three go/no-go decisions resolved:
   separated value into an explicit allowlist. The referenced
   `docs/specs/00_shared_contracts.md` does not exist in this tree;
   `docs/00_MASTER_INSTRUCTIONS.md` plus specs 02/04 were used instead.
+
+- **The reset-OTP HMAC key is configuration, not source.** `OTP_HMAC_SECRET` is
+  required for Auth to start. Rotating it invalidates every outstanding
+  `password_resets.otp_hash` (a 10-minute window), so roll it deliberately — an
+  operator cannot recompute a valid digest from a leaked source constant any
+  more.
+

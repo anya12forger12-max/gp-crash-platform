@@ -14,15 +14,14 @@ export async function verifyPassword(password: string, hash: string): Promise<bo
 
 /**
  * Deterministic HMAC of a 6-digit OTP so raw codes are never stored
- * (03_DATABASE.md password_resets.otp_hash). The key comes from configuration:
- * a built-in constant would turn a database leak into an offline brute force
- * of every outstanding reset code.
+ * (03_DATABASE.md password_resets.otp_hash). The key is a server-side secret
+ * supplied by the environment: a literal in source is readable by anyone with
+ * the repository, which makes the "hash" reversible by brute force over the
+ * million possible codes.
  */
-export function hashOtp(code: string, key = process.env.OTP_HMAC_SECRET): string {
-  if (!key && process.env.NODE_ENV === "production") {
-    throw new Error("OTP_HMAC_SECRET is required in production");
-  }
-  return createHmac("sha256", key ?? "gp:otp").update(code).digest("hex");
+export function hashOtp(code: string, key: string): string {
+  return createHmac("sha256", key).update(code).digest("hex");
+
 }
 
 export function generateOtp(): string {
