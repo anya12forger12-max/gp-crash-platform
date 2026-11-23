@@ -33,6 +33,10 @@ export default defineConfig({
               identifierNamesGenerator: "hexadecimal",
               log: false,
               renameGlobals: false,
+              // Keep module specifiers intact: the post transform runs before
+              // Vite import analysis, so encoding a lazy import path turns it into
+              // a runtime fetch of a non-existent /lobby/*.js URL in the APK.
+              reservedStrings: ["../lobby/home-screen.js"],
               rotateStringArray: true,
               selfDefending: false,
               splitStrings: false,
