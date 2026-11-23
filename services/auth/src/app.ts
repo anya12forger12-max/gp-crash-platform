@@ -427,7 +427,7 @@ export async function buildAuthService(opts: AuthBuildOptions): Promise<FastifyI
       await repo.createPasswordReset({
         id: newUuid(),
         userId: user.id,
-        otpHash: hashOtp(otp),
+        otpHash: hashOtp(otp, env.OTP_HASH_KEY),
         expiresAt: new Date(Date.now() + RESET_OTP_TTL_MS).toISOString(),
       });
       await otpSend(user.id, otp);
@@ -467,7 +467,7 @@ export async function buildAuthService(opts: AuthBuildOptions): Promise<FastifyI
     if (attempt === null) {
       return deny(reply, 422, ERROR_CODES.INVALID_OTP, "too many attempts");
     }
-    if (!safeEqual(reset.otpHash, hashOtp(parsed.data.otp))) {
+    if (!safeEqual(reset.otpHash, hashOtp(parsed.data.otp, env.OTP_HASH_KEY))) {
       return deny(reply, 422, ERROR_CODES.INVALID_OTP, "wrong OTP");
     }
     await repo.markResetUsed(reset.id);

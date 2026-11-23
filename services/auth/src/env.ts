@@ -9,6 +9,8 @@ export const authEnvSchema = baseEnvSchema.extend({
   ACCESS_TOKEN_TTL_MS: z.coerce.number().int().positive().default(15 * 60 * 1000),
   REFRESH_TOKEN_TTL_MS: z.coerce.number().int().positive().default(30 * 24 * 60 * 60 * 1000),
   REDIS_SESSION_TTL_MS: z.coerce.number().int().positive().default(30 * 24 * 60 * 60 * 1000),
+  /** HMAC key for password-reset OTP digests. A missing/short key fails startup. */
+  OTP_HASH_KEY: z.string().min(16),
 });
 
 export type AuthEnv = z.output<typeof authEnvSchema>;

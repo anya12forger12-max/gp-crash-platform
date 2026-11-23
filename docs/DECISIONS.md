@@ -770,3 +770,8 @@ Three go/no-go decisions resolved:
   `/api/*` paths the original client calls are proxied by the gateway with a
   server-injected service token; there is no wildcard upstream proxy and no
   bearer requirement, because the legacy client has no login flow.
+- **The reset-OTP HMAC key is configuration, not source.** `OTP_HASH_KEY` is
+  required for Auth to start. Rotating it invalidates every outstanding
+  `password_resets.otp_hash` (a 10-minute window), so roll it deliberately — an
+  operator cannot recompute a valid digest from a leaked source constant any
+  more.

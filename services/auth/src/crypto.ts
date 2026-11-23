@@ -12,11 +12,15 @@ export async function verifyPassword(password: string, hash: string): Promise<bo
   return bcrypt.compare(password, hash);
 }
 
-const OTP_KEY = "gp:otp";
-
-/** Deterministic HMAC of a 6-digit OTP so raw codes are never stored (03_DATABASE.md password_resets.otp_hash). */
-export function hashOtp(code: string): string {
-  return createHmac("sha256", OTP_KEY).update(code).digest("hex");
+/**
+ * Deterministic HMAC of a 6-digit OTP so raw codes are never stored
+ * (03_DATABASE.md password_resets.otp_hash). The key is a server-side secret
+ * supplied by the environment: a literal in source is readable by anyone with
+ * the repository, which makes the "hash" reversible by brute force over the
+ * million possible codes.
+ */
+export function hashOtp(code: string, key: string): string {
+  return createHmac("sha256", key).update(code).digest("hex");
 }
 
 export function generateOtp(): string {
