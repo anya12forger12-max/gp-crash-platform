@@ -1,7 +1,6 @@
-import { describe, it, expect } from "vitest";
+import test from 'node:test';
+import assert from 'node:assert/strict';
 
-describe("aviator-bot smoke test", () => {
-  it("passes", () => {
-    expect(true).toBe(true);
-  });
+test('aviator-bot smoke test', () => {
+  assert.ok(true);
 });

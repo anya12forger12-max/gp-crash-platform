@@ -51,9 +51,26 @@ production-ready.
 - `apps/web` — React 18 + Vite + PixiJS crash client, Redux, Tailwind
 - `apps/mobile` — Capacitor 6 Android shell (min SDK 26, cleartext disabled)
 - `apps/landing` — Python/Flask APK download page with resumable transfers
+- `apps/aviator-crash` — original Aviator client, kept as a protocol compatibility target
+- `apps/win2x` — optional Laravel extension, Dockerized with its own MySQL database
+
+### Imported extensions
+
+Three standalone repositories are mirrored into branches and consumed here as
+extensions rather than as independent products:
+
+| Upstream repo | Platform location | Branch |
+|---|---|---|
+| `aviator-crash` | `apps/aviator-crash` | `gaming/aviator-crash` |
+| `Aviator-Automated-Betika-Bot` | `tools/aviator-bot` | `gaming/betika-bot` |
+| `Win2x` | `apps/win2x` | `gaming/win2x` |
+
+The `sync-gaming-branches` workflow refreshes those branches daily and replays
+platform-specific fixes. See each directory's README for how to run it.
 
 ### Tooling
 
+- `tools/aviator-bot` — Puppeteer client for the legacy Aviator site (own npm project)
 - `tools/detection` — red-team harness: synthetic traffic, evasion simulation,
   detector bake-off, real-time alerting, offline HTML reporting
 - `scripts/migrate-check.sh` — applies every migration to a throwaway Postgres

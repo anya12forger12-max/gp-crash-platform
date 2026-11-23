@@ -1,5 +1,9 @@
 packages:
   - "apps/*"
+  # Win2x is a PHP application with its own npm asset toolchain. Keeping it
+  # outside the workspace prevents its legacy devDependencies from being
+  # hoisted into the platform's Node dependency graph.
+  - "!apps/win2x"
   - "services/*"
   - "packages/*"
 
@@ -8,3 +12,5 @@ overrides:
   fast-jwt: ">=6.0.0"
   shell-quote: ">=1.12.0"
   fast-uri: ">=2.4.8"
+  # patched build from the aviator-crash extension (GHSA on elliptic < 6.6.2)
+  elliptic: "file:apps/aviator-crash/security-patches/elliptic-6.6.2.tgz"
