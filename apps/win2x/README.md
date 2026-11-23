@@ -9,13 +9,15 @@ own MySQL database.
 The source of truth for upstream changes is the `gaming/win2x` branch of this
 repository, which is refreshed automatically from the standalone Win2x repo.
 Platform-specific files added here (`Dockerfile`, `docker-compose.yml`,
-`.dockerignore`, this README) are not overwritten by that sync.
+`.dockerignore`, `.env.example`, this README) are not overwritten by that sync.
+`.env.example` is the upstream `env` template with all embedded secrets and host
+addresses stripped out.
 
 ## Run it
 
 ```bash
 cd apps/win2x
-cp .env.example .env            # then set APP_KEY and DB credentials
+cp .env.example .env            # optional, for local artisan usage
 docker compose up --build
 ```
 
