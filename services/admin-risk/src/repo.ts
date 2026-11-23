@@ -100,9 +100,46 @@ const NULL_HASH = "0".repeat(64);
  */
 const AUDIT_CHAIN_LOCK = 8_002_600_001;
 
-/** Hash-chained log entry: SHA256(prevHash || adminId || action || payload || timestamp). */
-export function auditHash(prevHash: string, adminId: string, action: string, payload: string, timestamp: string): string {
-  return createHash("sha256").update([prevHash, adminId, action, payload, timestamp].join("\0")).digest("hex");
+/** Every stored column an auditor relies on, in the order the hash commits to it. */
+export interface AuditHashFields {
+  id: string;
+  previousHash: string;
+  adminId: string;
+  ipAddress: string;
+  userAgent: string;
+  action: string;
+  targetResource: string;
+  targetId: string | null;
+  beforeState: Record<string, unknown> | null;
+  afterState: Record<string, unknown> | null;
+  createdAt: string;
+}
+
+/**
+ * Hash-chained log entry: SHA256 of the canonical JSON of the whole row plus
+ * its parent. Hashing only action/payload left targetId, ipAddress and userAgent
+ * mutable without breaking the chain -- exactly the attribution an investigation
+ * needs. JSON array encoding also removes the delimiter ambiguity of a joined
+ * string (a value containing NUL used to be able to masquerade as two fields).
+ */
+export function auditHash(fields: AuditHashFields): string {
+  return createHash("sha256")
+    .update(
+      JSON.stringify([
+        fields.previousHash,
+        fields.id,
+        fields.adminId,
+        fields.ipAddress,
+        fields.userAgent,
+        fields.action,
+        fields.targetResource,
+        fields.targetId,
+        fields.beforeState,
+        fields.afterState,
+        fields.createdAt,
+      ]),
+    )
+    .digest("hex");
 }
 
 export class PgAdminRiskRepository implements AdminRiskRepository {
@@ -253,8 +290,23 @@ export class PgAdminRiskRepository implements AdminRiskRepository {
       );
       const previousHash = prev.rows[0]?.current_hash ?? NULL_HASH;
       const createdAt = new Date().toISOString();
-      const payload = JSON.stringify({ targetResource: input.targetResource, before: input.beforeState ?? null, after: input.afterState ?? null });
-      const currentHash = auditHash(previousHash, input.adminId, input.action, payload, createdAt);
+      const id = randomUUID();
+      const beforeState = input.beforeState ?? null;
+      const afterState = input.afterState ?? null;
+      const targetId = input.targetId ?? null;
+      const currentHash = auditHash({
+        id,
+        previousHash,
+        adminId: input.adminId,
+        ipAddress: input.ipAddress,
+        userAgent: input.userAgent,
+        action: input.action,
+        targetResource: input.targetResource,
+        targetId,
+        beforeState,
+        afterState,
+        createdAt,
+      });
       const res = await client.query(
         `INSERT INTO audit_logs
            (id, admin_id, ip_address, user_agent, action, target_resource, target_id, before_state, after_state, previous_hash, current_hash, created_at)
@@ -262,17 +314,18 @@ export class PgAdminRiskRepository implements AdminRiskRepository {
          RETURNING id, sequence_number AS "sequenceNumber", admin_id AS "adminId", action,
                    target_resource AS "targetResource", target_id AS "targetId",
                    before_state AS "beforeState", after_state AS "afterState",
-                   previous_hash AS "previousHash", current_hash AS "currentHash", created_at AS "createdAt"`,
+                   previous_hash AS "previousHash", current_hash AS "currentHash", created_at AS "createdAt",
+                   host(ip_address) AS "ipAddress", user_agent AS "userAgent"`,
         [
-          randomUUID(),
+          id,
           input.adminId,
           input.ipAddress,
           input.userAgent,
           input.action,
           input.targetResource,
-          input.targetId ?? null,
-          input.beforeState === undefined ? null : JSON.stringify(input.beforeState),
-          input.afterState === undefined ? null : JSON.stringify(input.afterState),
+          targetId,
+          beforeState === null ? null : JSON.stringify(beforeState),
+          afterState === null ? null : JSON.stringify(afterState),
           previousHash,
           currentHash,
           createdAt,

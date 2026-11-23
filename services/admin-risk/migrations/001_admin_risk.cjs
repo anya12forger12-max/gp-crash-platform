@@ -64,7 +64,7 @@ exports.up = (pgm) => {
       current_hash: { type: "varchar(64)", notNull: true },
       created_at: { type: "timestamptz", notNull: true, default: pgm.func("now()") },
     },
-    { comment: "Immutable, append-only, hash-chained admin audit trail. LogHash_n = SHA256(LogHash_{n-1} || AdminID || Action || PayloadJSON || Timestamp)" },
+    { comment: "Immutable, append-only, hash-chained admin audit trail. See 002_audit_append_only.cjs and AuditHashFields in repo.ts for the committed row encoding." },
   );
   pgm.createIndex({ schema: "admin", name: "audit_logs" }, ["created_at"]);
 };

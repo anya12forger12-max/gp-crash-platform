@@ -43,35 +43,25 @@ let repo: PgAdminRiskRepository;
 /** Read the chain back the way an auditor or an SIEM would. */
 async function chain() {
   const { rows } = await pool.query<{
-    sequenceNumber: string; adminId: string; action: string;
-    targetResource: string; beforeState: unknown; afterState: unknown;
+    id: string; sequenceNumber: string; adminId: string; action: string;
+    ipAddress: string; userAgent: string;
+    targetResource: string; targetId: string | null;
+    beforeState: Record<string, unknown> | null; afterState: Record<string, unknown> | null;
     previousHash: string; currentHash: string; createdAt: Date;
   }>(
-    `SELECT sequence_number AS "sequenceNumber", admin_id AS "adminId", action,
-            target_resource AS "targetResource", before_state AS "beforeState",
-            after_state AS "afterState", previous_hash AS "previousHash",
-            current_hash AS "currentHash", created_at AS "createdAt"
+    `SELECT id, sequence_number AS "sequenceNumber", admin_id AS "adminId", action,
+            host(ip_address) AS "ipAddress", user_agent AS "userAgent",
+            target_resource AS "targetResource", target_id AS "targetId",
+            before_state AS "beforeState", after_state AS "afterState",
+            previous_hash AS "previousHash", current_hash AS "currentHash", created_at AS "createdAt"
        FROM audit_logs ORDER BY sequence_number ASC`,
   );
   return rows;
 }
 
 /** The hash the entry should carry, recomputed from what is actually stored. */
-const recompute = (e: {
-  previousHash: string; adminId: string; action: string;
-  beforeState: unknown; afterState: unknown; createdAt: Date;
-}): string =>
-  auditHash(
-    e.previousHash,
-    e.adminId,
-    e.action,
-    JSON.stringify({
-      targetResource: e.targetResource,
-      before: e.beforeState ?? null,
-      after: e.afterState ?? null,
-    }),
-    new Date(e.createdAt).toISOString(),
-  );
+const recompute = (e: Omit<Parameters<typeof auditHash>[0], "createdAt"> & { createdAt: Date }): string =>
+  auditHash({ ...e, createdAt: new Date(e.createdAt).toISOString() });
 
 async function makeAdmin(suffix: string): Promise<string> {
   const id = randomUUID();
@@ -93,7 +83,18 @@ afterAll(async () => {
 });
 
 beforeEach(async () => {
-  await pool.query("TRUNCATE audit_logs");
+  // Fixture cleanup is the one legitimate bulk delete. Production code never
+  // sets this; the migration's triggers otherwise reject TRUNCATE outright.
+  // Keep SET and TRUNCATE on the same connection: a pool may hand each query a
+  // different backend, where the session flag would not be visible.
+  const client = await pool.connect();
+  try {
+    await client.query("SET gp.audit_maintenance = on");
+    await client.query("TRUNCATE audit_logs");
+    await client.query("RESET gp.audit_maintenance");
+  } finally {
+    client.release();
+  }
   await pool.query("DELETE FROM admins");
   await pool.query("DELETE FROM platform_config");
 });
@@ -168,16 +169,38 @@ describe("the admin audit chain, read back the way an auditor would", () => {
     expect(recompute(entry!)).toBe(entry!.currentHash);
   });
 
+  it("refuses updates and deletes at the database boundary", async () => {
+    const admin = await makeAdmin("immutable");
+    await repo.audit({ adminId: admin, action: "user.freeze", targetResource: "user/1", ipAddress: "10.0.0.1", userAgent: "t" });
+
+    await expect(
+      pool.query("UPDATE audit_logs SET after_state = '{}'::jsonb"),
+    ).rejects.toThrow(/append-only/);
+    await expect(pool.query("DELETE FROM audit_logs")).rejects.toThrow(/append-only/);
+    await expect(pool.query("TRUNCATE audit_logs")).rejects.toThrow(/append-only/);
+    expect(await chain()).toHaveLength(1);
+  });
+
   it("shows an edited entry as broken rather than silently valid", async () => {
     /**
-     * The property the chain exists for. If an insider rewrites an entry's
-     * payload in place, the stored hash no longer matches, which is detectable.
+     * Even with the maintenance escape hatch used to bypass the append-only
+     * trigger, a rewritten payload leaves a hash that no longer verifies.
      */
     const admin = await makeAdmin("tamper");
     await repo.audit({ adminId: admin, action: "user.freeze", targetResource: "user/1", ipAddress: "10.0.0.1", userAgent: "t" });
     await repo.audit({ adminId: admin, action: "user.unfreeze", targetResource: "user/1", ipAddress: "10.0.0.1", userAgent: "t" });
 
-    await pool.query("UPDATE audit_logs SET after_state = '{\"frozen\":false}'::jsonb WHERE action = 'user.freeze'");
+    const client = await pool.connect();
+    try {
+      await client.query("SET gp.audit_maintenance = on");
+      const edited = await client.query(
+        "UPDATE audit_logs SET after_state = '{\"frozen\":false}'::jsonb WHERE action = 'user.freeze' RETURNING id",
+      );
+      expect(edited.rowCount).toBe(1);
+      await client.query("RESET gp.audit_maintenance");
+    } finally {
+      client.release();
+    }
 
     const entries = await chain();
     const tampered = entries.find((e) => e.action === "user.freeze")!;
