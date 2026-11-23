@@ -101,17 +101,32 @@ export class FakeAdminRiskRepository implements AdminRiskRepository {
   async audit(input: InsertAuditInput): Promise<AuditLogRow> {
     const prev = this.auditLog.length > 0 ? this.auditLog[this.auditLog.length - 1]!.currentHash : NULL_HASH;
     const createdAt = new Date().toISOString();
-    const payload = JSON.stringify({ targetResource: input.targetResource, before: input.beforeState ?? null, after: input.afterState ?? null });
-    const currentHash = auditHash(prev, input.adminId, input.action, payload, createdAt);
+    const id = randomUUID();
+    const beforeState = input.beforeState ?? null;
+    const afterState = input.afterState ?? null;
+    const targetId = input.targetId ?? null;
+    const currentHash = auditHash({
+      id,
+      previousHash: prev,
+      adminId: input.adminId,
+      ipAddress: input.ipAddress,
+      userAgent: input.userAgent,
+      action: input.action,
+      targetResource: input.targetResource,
+      targetId,
+      beforeState,
+      afterState,
+      createdAt,
+    });
     const row: AuditLogRow = {
-      id: randomUUID(),
+      id,
       sequenceNumber: String(this.auditLog.length + 1),
       adminId: input.adminId,
       action: input.action,
       targetResource: input.targetResource,
-      targetId: input.targetId ?? null,
-      beforeState: input.beforeState ?? null,
-      afterState: input.afterState ?? null,
+      targetId,
+      beforeState,
+      afterState,
       previousHash: prev,
       currentHash,
       createdAt,
