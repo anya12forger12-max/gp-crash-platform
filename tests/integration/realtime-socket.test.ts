@@ -541,15 +541,21 @@ describe("a real Socket.io client against the realtime service", () => {
       ts: Date.now(),
     });
 
+    // Other test files publish their own crash ticks on the same Redis. Wait
+    // for *this* round's frame instead of assuming the first tick is ours.
     const tick = await new Promise<{ roundId?: string; multiplier?: string }>((resolve, reject) => {
       const timer = setTimeout(
         () => reject(new Error(`round:tick never arrived; saw ${JSON.stringify(seen.map((e) => e.event))}`)),
         8000,
       );
       const check = () => {
-        const hit = seen.find((e) => e.event === SERVER_EVENTS.roundTick);
+        const hit = seen.find(
+          (e) => e.event === SERVER_EVENTS.roundTick
+            && (e.payload as { roundId?: string }).roundId === roundId,
+        );
         if (hit) {
           clearTimeout(timer);
+          clearInterval(poll);
           resolve(hit.payload as { roundId?: string; multiplier?: string });
         }
       };

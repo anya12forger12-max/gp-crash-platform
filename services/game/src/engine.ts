@@ -43,6 +43,12 @@ export interface EngineDeps {
   publish: PublishEvent;
   /** Optional pub/sub channel publish; round.tick requires it to reach realtime. */
   publishChannel?: PublishChannel;
+  /**
+   * Redis key holding the live round. Production keeps the shared key from the
+   * spec; integration fixtures may inject a unique key so serial test files
+   * cannot overwrite one another's WAITING/RUNNING state.
+   */
+  roundCurrentKey?: string;
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
   log?: (msg: string) => void;
@@ -82,6 +88,7 @@ export class CrashRoundEngine {
   private readonly wallet: WalletClient;
   private readonly publish: PublishEvent;
   private readonly publishChannel: PublishChannel | null;
+  private readonly roundCurrentKey: string;
   private readonly now: () => number;
   private readonly sleep: (ms: number) => Promise<void>;
   private readonly log: (msg: string) => void;
@@ -100,6 +107,7 @@ export class CrashRoundEngine {
     this.wallet = deps.wallet;
     this.publish = deps.publish;
     this.publishChannel = deps.publishChannel ?? null;
+    this.roundCurrentKey = deps.roundCurrentKey ?? ROUND_CURRENT_KEY;
     this.now = deps.now ?? (() => Date.now());
     this.sleep = deps.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
     this.log = deps.log ?? ((msg) => console.log(`[game] ${msg}`));
@@ -235,7 +243,7 @@ export class CrashRoundEngine {
     };
     this.current = waiting;
 
-    await this.redis.hset(ROUND_CURRENT_KEY, this.liveRoundToHash(waiting));
+    await this.redis.hset(this.roundCurrentKey, this.liveRoundToHash(waiting));
     await this.publish("round.waiting", {
       roundId,
       game: game.code,
@@ -252,7 +260,7 @@ export class CrashRoundEngine {
     await this.repo.setRoundStatus(roundId, "running", { startedAt });
     const running: LiveRound = { ...waiting, status: "running", startedAt, multiplier: "1" };
     this.current = running;
-    await this.redis.hset(ROUND_CURRENT_KEY, this.liveRoundToHash(running));
+    await this.redis.hset(this.roundCurrentKey, this.liveRoundToHash(running));
     await this.publish("round.started", { roundId, startedAt });
 
     const crashDecimal = toDecimal(crashPoint);
@@ -276,7 +284,7 @@ export class CrashRoundEngine {
       }
       const ticked: LiveRound = { ...round, multiplier };
       this.current = ticked;
-      await this.redis.hset(ROUND_CURRENT_KEY, this.liveRoundToHash(ticked));
+      await this.redis.hset(this.roundCurrentKey, this.liveRoundToHash(ticked));
       await this.sleep(this.config.tickIntervalMs);
     }
 
@@ -285,7 +293,7 @@ export class CrashRoundEngine {
     await this.repo.setRoundStatus(roundId, "settled");
     const settled: LiveRound = { ...round, status: "crashed", multiplier: crashPoint };
     this.current = settled;
-    await this.redis.hset(ROUND_CURRENT_KEY, this.liveRoundToHash(settled));
+    await this.redis.hset(this.roundCurrentKey, this.liveRoundToHash(settled));
 
     await this.publish("round.crashed", { roundId, crashPoint });
     await this.settleBets(roundId, crashPoint);
@@ -321,7 +329,7 @@ export class CrashRoundEngine {
         });
       }
     }
-    await this.redis.hdel(ROUND_CURRENT_KEY, "multiplier");
+    await this.redis.hdel(this.roundCurrentKey, "multiplier");
   }
 
   private async processAutoCashouts(roundId: string, multiplier: Money): Promise<void> {
@@ -426,7 +434,7 @@ export class CrashRoundEngine {
   }
 
   async readCurrentRound(): Promise<LiveRound | null> {
-    const hash = await this.redis.hgetall(ROUND_CURRENT_KEY);
+    const hash = await this.redis.hgetall(this.roundCurrentKey);
     return CrashRoundEngine.liveRoundFromHash(hash);
   }
 

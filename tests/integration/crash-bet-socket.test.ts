@@ -104,8 +104,14 @@ async function credit(amount: string): Promise<void> {
   expect(res.status, "credit failed").toBeLessThan(300);
 }
 
-/** The Redis hash the crash round engine keeps its live round in. */
-const ROUND_KEY = "round:current:crash";
+/**
+ * The Redis hash the crash round engine keeps its live round in.
+ *
+ * Production uses the shared spec key. This fixture injects a unique key into
+ * the engine so another integration file cannot leave the shared hash in
+ * RUNNING and make a WAITING-only cancel fail for reasons unrelated to money.
+ */
+const ROUND_KEY = `round:current:crash:it:${randomUUID()}`;
 
 /** A JWT minted exactly as auth would mint it, with the secret realtime verifies. */
 const accessToken = (sub = USER) =>
@@ -202,6 +208,7 @@ beforeAll(async () => {
     config: { minBet: "1.00000000", maxBet: "1000.00000000", houseEdge: "0.01000000" } as never,
     wallet: new HttpWalletClient(walletUrl, SERVICE_TOKEN) as never,
     publish: async () => undefined,
+    roundCurrentKey: ROUND_KEY,
   });
 
   const game = await buildGameService({

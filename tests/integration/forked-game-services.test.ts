@@ -84,10 +84,13 @@ describe("chat service", () => {
   it("refuses an unauthenticated write and keeps the message in its own schema", async () => {
     const userId = randomUUID();
     const token = await playerToken(app, userId);
+    // A fixed room name made this assertion depend on whatever earlier runs
+    // left in the local schema; every run gets its own room instead.
+    const roomName = `integration-${randomUUID()}`;
 
     const unauth = await app.inject({
       method: "POST",
-      url: "/v1/chat/rooms/lobby/messages",
+      url: `/v1/chat/rooms/${roomName}/messages`,
       payload: { content: "hello" },
     });
     expect(unauth.statusCode).toBe(401);
@@ -96,22 +99,22 @@ describe("chat service", () => {
       method: "POST",
       url: "/v1/chat/rooms",
       headers: { authorization: `Bearer ${token}` },
-      payload: { name: "lobby" },
+      payload: { name: roomName },
     });
     expect(room.statusCode).toBe(201);
 
     const sent = await app.inject({
       method: "POST",
-      url: "/v1/chat/rooms/lobby/messages",
+      url: `/v1/chat/rooms/${roomName}/messages`,
       headers: { authorization: `Bearer ${token}` },
       // the room is named in the body as well as in the path
-      payload: { room: "lobby", content: "hello from the integration suite" },
+      payload: { room: roomName, content: "hello from the integration suite" },
     });
     expect(sent.statusCode).toBe(201);
 
     const listed = await app.inject({
       method: "GET",
-      url: "/v1/chat/rooms/lobby/messages",
+      url: `/v1/chat/rooms/${roomName}/messages`,
       headers: { authorization: `Bearer ${token}` },
     });
     expect(listed.statusCode).toBe(200);

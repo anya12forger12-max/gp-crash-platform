@@ -1,5 +1,5 @@
 import type { Server as HttpServer } from "node:http";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { Server, type Socket } from "socket.io";
 import { createAdapter } from "@socket.io/redis-adapter";
 import Redis from "ioredis";
@@ -753,6 +753,13 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
   // ---- internal event fan-out ----
   // round.tick rides the Redis *channel* (high frequency, not durable) exactly
   // as the spec directs; the rest are stream events.
+  //
+  // Production replicas share one consumer group so each internal event is
+  // handled once. Test runs start several independent gateways against the same
+  // Redis; if they shared the production group they would steal one another's
+  // events and a socket could wait forever for a frame another instance had
+  // already ACKed. A per-instance group in test mode keeps those runs isolated.
+  const eventGroup = env.NODE_ENV === "test" ? `realtime-test-${randomUUID()}` : "realtime";
   const stops: Array<() => Promise<void>> = [];
 
   void eventBus.subscribeChannel("round.tick", (message) => {
@@ -856,7 +863,7 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
       },
       ["round.waiting", "round.started", "round.crashed", "bet.placed", "bet.settled", "wallet.updated", "poker.table", "poker.hand"],
       {
-        group: "realtime",
+        group: eventGroup,
         consumer: `realtime-${now()}`,
         /**
          * The bus pump reads these streams in sequence on one connection,

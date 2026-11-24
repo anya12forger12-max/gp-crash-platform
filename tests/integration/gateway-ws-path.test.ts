@@ -55,7 +55,7 @@ if (!DATABASE_URL || !REDIS_URL) {
 const base = (DATABASE_URL as string).split("?")[0];
 const GAME_DATABASE_URL = `${base}?options=-csearch_path%3Dgame`;
 const USER = "77777777-7777-4777-8777-777777777777";
-const ROUND_KEY = "round:current:crash";
+const ROUND_KEY = `round:current:crash:it:${randomUUID()}`;
 
 const accessToken = (sub = USER) =>
   jwt.sign({ type: "access", role: "player", deviceId: "gw-it" }, JWT_SECRET, {
@@ -218,6 +218,7 @@ beforeAll(async () => {
     config: { minBet: "1.00000000", maxBet: "1000.00000000", houseEdge: "0.01000000" } as never,
     wallet: new HttpWalletClient(walletUrl, SERVICE_TOKEN) as never,
     publish: async () => undefined,
+    roundCurrentKey: ROUND_KEY,
   });
   const game = await buildGameService({
     env: {
