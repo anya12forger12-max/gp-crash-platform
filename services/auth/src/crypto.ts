@@ -12,11 +12,17 @@ export async function verifyPassword(password: string, hash: string): Promise<bo
   return bcrypt.compare(password, hash);
 }
 
-const OTP_KEY = "gp:otp";
-
-/** Deterministic HMAC of a 6-digit OTP so raw codes are never stored (03_DATABASE.md password_resets.otp_hash). */
-export function hashOtp(code: string): string {
-  return createHmac("sha256", OTP_KEY).update(code).digest("hex");
+/**
+ * Deterministic HMAC of a 6-digit OTP so raw codes are never stored
+ * (03_DATABASE.md password_resets.otp_hash). The key comes from configuration:
+ * a built-in constant would turn a database leak into an offline brute force
+ * of every outstanding reset code.
+ */
+export function hashOtp(code: string, key = process.env.OTP_HMAC_SECRET): string {
+  if (!key && process.env.NODE_ENV === "production") {
+    throw new Error("OTP_HMAC_SECRET is required in production");
+  }
+  return createHmac("sha256", key ?? "gp:otp").update(code).digest("hex");
 }
 
 export function generateOtp(): string {

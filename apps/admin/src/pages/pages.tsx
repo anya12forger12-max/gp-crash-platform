@@ -164,7 +164,13 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
     <Button
       variant="ghost"
       fullWidth
-      onClick={() => {
+      onClick={async () => {
+        try {
+          await adminApi("/v1/admin/auth/logout", { method: "POST" });
+        } catch {
+          // clear local state even if the gateway is unreachable; the 15-minute
+          // token expiry is the backstop
+        }
         setAdminToken(null);
         dispatch(logout());
         navigate("/login");

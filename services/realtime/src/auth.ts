@@ -13,11 +13,29 @@ export interface SocketIdentity {
   userId: string;
   username?: string;
   roles: string[];
+  /** access-token session id, used to reject sockets opened after revocation */
+  sessionId?: string;
 }
 
 export type VerifyResult =
   | { ok: true; identity: SocketIdentity }
   | { ok: false; reason: "missing" | "expired" | "invalid" };
+
+/** A gateway-to-realtime hop carries the JWT in an internal header, not the URL. */
+export function tokenFromSubprotocol(header: unknown): string | null {
+  if (typeof header !== "string") return null;
+  for (const part of header.split(",")) {
+    const value = part.trim();
+    const match = /^(?:bearer|jwt)\.(.+)$/i.exec(value);
+    if (match) return match[1] ?? null;
+  }
+  return null;
+}
+
+/** Prefer the gateway's internal header; the URL stays token-free on that hop. */
+export function tokenFromGatewayHeader(headers: Record<string, unknown>): string | null {
+  return extractToken(headers["x-gateway-token"]);
+}
 
 function extractToken(raw: unknown): string | null {
   if (typeof raw !== "string" || raw.length === 0) return null;
@@ -48,6 +66,13 @@ export function verifyHandshakeToken(
       return { ok: false, reason: "expired" };
     }
 
+    // Signature alone is not enough: a refresh token signed with a different
+    // secret is already isolated, but a token minted for another issuer/type
+    // with the access secret must not become a socket credential either.
+    if (claims.iss !== "gp-auth" || claims.type !== "access") {
+      return { ok: false, reason: "invalid" };
+    }
+
     const userId = claims.sub;
     if (typeof userId !== "string" || userId.length === 0) {
       return { ok: false, reason: "invalid" };
@@ -63,6 +88,7 @@ export function verifyHandshakeToken(
         userId,
         username: typeof claims.username === "string" ? claims.username : undefined,
         roles,
+        sessionId: typeof claims.sid === "string" ? claims.sid : undefined,
       },
     };
   } catch (err) {

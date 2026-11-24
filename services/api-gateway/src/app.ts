@@ -144,10 +144,16 @@ type VerifiedJwt =
   | { ok: true; userId: string; deviceId: string | null; role: string; sessionId: string | null }
   | { ok: false };
 
-function verifyJwt(token: string, secret: string): VerifiedJwt {
+function verifyJwt(token: string, secret: string, strictClaims = false): VerifiedJwt {
   try {
     const decoded = jwt.verify(token, secret, { algorithms: ["HS256"] });
     if (typeof decoded === "string" || typeof decoded.sub !== "string") {
+      return { ok: false };
+    }
+    // Production tokens always carry these; a token signed with the access
+    // secret but minted for another issuer or token type must not be accepted
+    // as a player credential. Loose mode exists only for hand-minted test JWTs.
+    if (strictClaims && (decoded.iss !== "gp-auth" || decoded.type !== "access")) {
       return { ok: false };
     }
     const userId = decoded.sub;
@@ -397,7 +403,7 @@ export async function buildGateway(opts: GatewayBuildOptions): Promise<FastifyIn
 
     const token = extractBearer(req.headers.authorization);
     if (!token) return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "missing bearer token");
-    const verified = verifyJwt(token, env.JWT_ACCESS_SECRET);
+    const verified = verifyJwt(token, env.JWT_ACCESS_SECRET, env.NODE_ENV === "production");
     if (!verified.ok) return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "invalid or expired token");
 
     /**
@@ -711,7 +717,18 @@ export async function buildGateway(opts: GatewayBuildOptions): Promise<FastifyIn
   if (env.REALTIME_URL) {
     installUpgradeProxy(app.server, {
       env,
-      verify: (token: string) => verifyJwt(token, env.JWT_ACCESS_SECRET),
+      verify: (token: string) => verifyJwt(token, env.JWT_ACCESS_SECRET, env.NODE_ENV === "production"),
+      // A signed JWT is not a live socket session. REST already checks the sid
+      // against `session:{sid}`; the upgrade path must do the same or a revoked
+      // player can keep reconnecting with the same unexpired access token.
+      sessionAlive: async (userId: string, sessionId: string | null) => {
+        if (!sessionId) return env.NODE_ENV !== "production";
+        try {
+          return (await redis.get(`session:${sessionId}`)) === userId;
+        } catch {
+          return false;
+        }
+      },
       log: app.log,
       // upgrades bypass the preHandler rate limiter entirely, so the socket path
       // needs its own budget

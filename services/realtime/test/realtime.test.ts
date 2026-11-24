@@ -71,7 +71,11 @@ class StubGame implements GameClient {
   }
 }
 
-function makeHandle(game: GameClient = new StubGame(), bus = new FakeEventBus()) {
+function makeHandle(
+  game: GameClient = new StubGame(),
+  bus = new FakeEventBus(),
+  sessionAlive?: (userId: string, sessionId: string | null) => Promise<boolean>,
+) {
   const http = Fastify({ logger: false }) as unknown as { server: HttpServer };
   const handle = buildRealtime({
     env,
@@ -82,6 +86,7 @@ function makeHandle(game: GameClient = new StubGame(), bus = new FakeEventBus())
     // the bet path is fail-closed, so this suite must say its player may play.
     // Silence is not "unrestricted", it is "no control", which refuses every bet.
     checkResponsibleGaming: async () => ({ allowed: true }),
+    sessionAlive,
   });
   return { handle, bus, game: game as StubGame, http };
 }
@@ -126,6 +131,17 @@ function once<T = unknown>(socket: ClientSocket, event: string, ms = 3000): Prom
 }
 
 describe("handshake auth", () => {
+  it("refuses a socket whose session is no longer live", async () => {
+    const { handle, http } = makeHandle(new StubGame(), new FakeEventBus(), async () => false);
+    const port = await listen(http);
+    try {
+      await expect(connect(port, makeToken(env.JWT_ACCESS_SECRET, "user-revoked"))).rejects.toThrow();
+    } finally {
+      await handle.shutdown();
+      await new Promise<void>((r) => http.server.close(() => r()));
+    }
+  });
+
   it("accepts a valid token and binds the identity", () => {
     const token = makeToken(env.JWT_ACCESS_SECRET, "user-1");
     const verdict = verifyHandshakeToken(token, env.JWT_ACCESS_SECRET);

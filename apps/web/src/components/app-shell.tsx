@@ -27,6 +27,7 @@ import {
 } from "lucide-react";
 import type { RootState, AppDispatch } from "../app/store.js";
 import { connectivityChanged, sessionCleared, themeChanged } from "../app/store.js";
+import { serverLogout } from "../api/client.js";
 import { NotificationBell } from "./notification-bell.js";
 import { NotificationPanel } from "./notification-panel.js";
 import { setStatusBarStyle } from "../lib/native-bridge.js";
@@ -262,7 +263,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
             <button
               type="button"
-              onClick={() => {
+              onClick={async () => {
+                await serverLogout();
                 dispatch(sessionCleared());
                 setDrawerOpen(false);
                 navigate("/login");
