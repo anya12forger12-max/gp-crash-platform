@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { baseEnvSchema, classify, loadEnv } from "../src/index";
+import { baseEnvSchema, classify, loadEnv, rgDecisionCacheKey, rgGatewayCacheKey, rgGatewayCachePattern } from "../src/index";
 
 const base = {
   SERVICE_TOKEN: "x".repeat(16),
@@ -63,5 +63,21 @@ describe("responsible-gaming route classification", () => {
     expect(classify("POST", "/v1/games/instant/slot/bets")).toBe("play");
     expect(classify("POST", "/v1/payments/deposits")).toBe("deposit");
     expect(classify("POST", "/v1/payments/withdrawals")).toBe("withdraw");
+    expect(classify("POST", "/v1/referral/claim")).toBe("play");
+    expect(classify("POST", "/v1/vip/rakeback/claim")).toBe("play");
+    expect(classify("POST", "/v1/promotions/summer/claim")).toBe("play");
+  });
+});
+
+describe("responsible-gaming cache keys", () => {
+  /** The invalidation side and the gateway read side must agree byte for byte. */
+  it("builds the action/amount-scoped gateway key shared with the RG service", () => {
+    const user = "11111111-1111-4111-8111-111111111111";
+    expect(rgGatewayCacheKey(user, "read")).toBe(`rg:gw:${user}:read`);
+    expect(rgGatewayCacheKey(user, "play")).toBe(`rg:gw:${user}:play`);
+    expect(rgGatewayCacheKey(user, "deposit", "50.00000000")).toBe(`rg:gw:${user}:deposit:50.00000000`);
+    expect(rgGatewayCacheKey(user, "deposit")).toBe(`rg:gw:${user}:deposit:none`);
+    expect(rgDecisionCacheKey(user)).toBe(`rg:decision:${user}`);
+    expect(rgGatewayCachePattern(user)).toBe(`rg:gw:${user}:*`);
   });
 });

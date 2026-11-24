@@ -16,7 +16,9 @@ const redis = new Redis(env.REDIS_URL, { maxRetriesPerRequest: 3 });
 
 const { app } = await buildResponsibleGamingService({
   env,
-  repo: new PgResponsibleGamingRepository(pool),
+  // The service token keys the erasure tokens; it is stable across deploys, so
+  // suppressions written before an erasure can still be matched afterwards.
+  repo: new PgResponsibleGamingRepository(pool, env.SERVICE_TOKEN),
   cache: new DecisionCache(redis, env.DECISION_TTL_SECONDS),
 });
 

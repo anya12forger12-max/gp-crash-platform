@@ -53,6 +53,32 @@ export interface CheckOptions {
 
 const TTL_SECONDS = 15;
 
+/**
+ * Cache namespaces for responsible-gaming decisions.
+ *
+ * Both the service that invalidates and the callers that populate these keys
+ * must use the same builders. Two copies of `rg:gw:${userId}:${action}` drifted
+ * apart: the service deleted `rg:decision:${userId}` (a key nobody reads) while
+ * the gateway kept serving a stale allow/denial for up to 15 seconds after a
+ * self-exclusion or a limit change.
+ */
+export const RG_DECISION_PREFIX = "rg:decision:";
+export const RG_GATEWAY_PREFIX = "rg:gw:";
+export type RgAction = "read" | "play" | "deposit" | "withdraw";
+
+export function rgDecisionCacheKey(userId: string): string {
+  return `${RG_DECISION_PREFIX}${userId}`;
+}
+
+export function rgGatewayCacheKey(userId: string, action: RgAction, amount?: string): string {
+  return `${RG_GATEWAY_PREFIX}${userId}:${action}${action === "deposit" ? `:${amount ?? "none"}` : ""}`;
+}
+
+/** Match every action/amount-scoped gateway decision for one user. */
+export function rgGatewayCachePattern(userId: string): string {
+  return `${RG_GATEWAY_PREFIX}${userId}:*`;
+}
+
 /** Paths a player may reach while excluded, so a refusal can be explained. */
 const ALLOWED_WHEN_EXCLUDED = new Set([
   // These are the paths the responsible-gaming service actually serves. The
@@ -73,7 +99,7 @@ const ALLOWED_WHEN_EXCLUDED = new Set([
  * once it is classified -- so the conservative default is to NOT let it move
  * money, which is why anything touching a payment path maps to deposit/play.
  */
-export function classify(method: string, path: string): "read" | "play" | "deposit" | "withdraw" {
+export function classify(method: string, path: string): RgAction {
   if (ALLOWED_WHEN_EXCLUDED.has(path)) return "read";
   if (path.startsWith("/v1/payments/") && path.includes("withdraw")) return "withdraw";
   if (path.startsWith("/v1/payments/") && (method === "POST" || method === "PATCH")) return "deposit";
@@ -112,6 +138,14 @@ export function classify(method: string, path: string): "read" | "play" | "depos
   // an excluded-but-not-hard-excluded player could farm one.
   if (/^\/v1\/rewards\/claim$/.test(path)) return "play";
 
+  // These claims credit the withdrawable main/bonus wallet. They used to fall
+  // through to "read", which skipped the age-attestation and loss-limit checks
+  // in the RG service even though money moved. Non-GET is deliberate: a new
+  // claim route under these prefixes must not quietly inherit an exemption.
+  if (path.startsWith("/v1/referral/") || path.startsWith("/v1/vip/") || path.startsWith("/v1/promotions/")) {
+    return method === "GET" || method === "HEAD" ? "read" : "play";
+  }
+
   return "read";
 }
 
@@ -129,7 +163,9 @@ export async function checkResponsibleGaming(opts: CheckOptions): Promise<RgDeci
   // The decision depends on the action and (for deposits) the amount. A single
   // `rg:gw:{userId}` key made a deposit-limit denial block an unrelated read for
   // 15s, and made an allow for one amount stand in for every later amount.
-  const key = `rg:gw:${userId}:${action}${action === "deposit" ? `:${opts.amount ?? "none"}` : ""}`;
+  // The builder lives in @gp/config so the RG service invalidates exactly the
+  // keys this call site writes.
+  const key = rgGatewayCacheKey(userId, action, opts.amount);
   try {
     const cached = await redis?.get(key);
     if (cached) {

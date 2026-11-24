@@ -1,5 +1,7 @@
+import { createHmac } from "node:crypto";
 import type { Pool } from "pg";
 import { toStreamKey } from "@gp/event-bus";
+import { rgDecisionCacheKey, rgGatewayCachePattern } from "@gp/config";
 
 /**
  * Exclusions, limits and attestations.
@@ -28,6 +30,8 @@ export interface Exclusion {
   /** who set it: the player, or an operator action (always recorded) */
   setBy: string;
   createdAt: string;
+  /** only present on an erased suppression: a non-reversible token, not an id */
+  erasedUserKey?: string | null;
 }
 
 export interface Limits {
@@ -81,6 +85,16 @@ export interface ResponsibleGamingRepository {
 
 const EXCLUSION_COLUMNS = `id, user_id AS "userId", exclusion_type AS type, reason, starts_at AS "startsAt",
                            ends_at AS "endsAt", set_by AS "setBy", created_at AS "createdAt"`;
+
+/**
+ * Erasure token for an account that must stay excluded after its identifiers
+ * are deleted. Keyed by the service secret, so a bare user id cannot be turned
+ * into the token by anyone who reads the suppression table.
+ */
+export function tokeniseUserKey(secret: string, userId: string): string {
+  return `rg-erased:${createHmac("sha256", secret).update(userId).digest("hex")}`;
+}
+
 const LIMITS_COLUMNS = `user_id AS "userId", deposit_limit::text AS "depositLimit",
                         loss_limit::text AS "lossLimit", session_limit_minutes AS "sessionLimitMinutes",
                         updated_at AS "updatedAt"`;
@@ -89,17 +103,20 @@ const ATTESTATION_COLUMNS = `user_id AS "userId", age_status AS "ageStatus", age
                              updated_at AS "updatedAt"`;
 
 export class PgResponsibleGamingRepository implements ResponsibleGamingRepository {
-  constructor(private readonly pool: Pool) {}
+  constructor(
+    private readonly pool: Pool,
+    private readonly erasureSecret: string = process.env.SERVICE_TOKEN ?? "local-rg-erasure-secret",
+  ) {}
 
   async activeExclusion(userId: string, at: string): Promise<Exclusion | null> {
     const res = await this.pool.query<Exclusion>(
       `SELECT ${EXCLUSION_COLUMNS} FROM exclusions
-       WHERE user_id = $1
+       WHERE (user_id = $1 OR erased_user_key = $3)
          AND starts_at <= $2
          AND (ends_at IS NULL OR ends_at > $2)
        ORDER BY created_at DESC
        LIMIT 1`,
-      [userId, at],
+      [userId, at, tokeniseUserKey(this.erasureSecret, userId)],
     );
     return res.rows[0] ?? null;
   }
@@ -123,8 +140,10 @@ export class PgResponsibleGamingRepository implements ResponsibleGamingRepositor
 
   async listExclusions(userId: string): Promise<Exclusion[]> {
     const res = await this.pool.query<Exclusion>(
-      `SELECT ${EXCLUSION_COLUMNS} FROM exclusions WHERE user_id = $1 ORDER BY created_at DESC`,
-      [userId],
+      `SELECT ${EXCLUSION_COLUMNS} FROM exclusions
+        WHERE user_id = $1 OR erased_user_key = $2
+        ORDER BY created_at DESC`,
+      [userId, tokeniseUserKey(this.erasureSecret, userId)],
     );
     return res.rows;
   }
@@ -247,9 +266,11 @@ export class PgResponsibleGamingRepository implements ResponsibleGamingRepositor
   }
 
   async netLossSince(userId: string, since: string): Promise<string> {
-    // losses are negative: debits for bet/withdrawal minus credits for payout.
-    // The sign convention matters, so it is computed in SQL rather than by
-    // summing magnitudes in application code.
+    // Money is signed: bet/withdrawal are negative, payout/refund are positive.
+    // A player who staked 100, won 200 and got a 100 refund has NOT lost 400 --
+    // summing only |negative| amounts inflated the loss and locked legitimate
+    // winners out of play. Sum the signed amounts and invert once in SQL so
+    // credits reduce the loss.
     const res = await this.pool.query<{ total: string | null }>(
       /**
        * Schema-qualified on purpose.
@@ -275,7 +296,7 @@ export class PgResponsibleGamingRepository implements ResponsibleGamingRepositor
        * that filters on `user_id` fails with "column user_id does not exist" --
        * the same 500, from a second independent cause.
        */
-      `SELECT COALESCE(SUM(CASE WHEN t.amount < 0 THEN -t.amount ELSE 0 END), 0)::text AS total
+      `SELECT COALESCE(SUM(-t.amount), 0)::text AS total
          FROM wallet.wallet_transactions t
          JOIN wallet.wallets w ON w.id = t.wallet_id
         WHERE w.user_id = $1
@@ -287,35 +308,72 @@ export class PgResponsibleGamingRepository implements ResponsibleGamingRepositor
   }
 
   async deleteUser(userId: string): Promise<void> {
-    // GDPR right-to-erasure: remove exclusions, limits, attestation.
+    // A permanent self-exclusion is irreversible: erasing the account must not
+    // give the player their gambling access back. Keep only the control state,
+    // keyed by a token derived from the (now deleted) user id, and erase every
+    // free-text field plus the identifier itself.
+    await this.pool.query(
+      `UPDATE responsible_gaming.exclusions
+          SET user_id = NULL,
+              erased_user_key = $2,
+              reason = NULL,
+              set_by = 'erased'
+        WHERE user_id = $1
+          AND exclusion_type = 'self_exclusion'
+          AND ends_at IS NULL`,
+      [userId, tokeniseUserKey(this.erasureSecret, userId)],
+    );
+    // Cooling-offs are temporary and carry no control state after erasure.
     await this.pool.query("DELETE FROM responsible_gaming.exclusions WHERE user_id = $1", [userId]);
+    // Limits and attestations are deleted outright: neither is an irreversible
+    // control, and the KYC reference may itself be personal data.
     await this.pool.query("DELETE FROM responsible_gaming.limits WHERE user_id = $1", [userId]);
     await this.pool.query("DELETE FROM responsible_gaming.attestations WHERE user_id = $1", [userId]);
   }
 }
 
+export interface DecisionCacheRedis {
+  get(key: string): Promise<string | null>;
+  set(key: string, value: string, mode: "EX", seconds: number): Promise<unknown>;
+  del(...keys: string[]): Promise<unknown>;
+  /** ioredis uses SCAN so a large keyspace is never blocked by KEYS. */
+  scanStream?(options: { match: string; count?: number }): NodeJS.ReadableStream;
+  /** fallback for small clients / test doubles */
+  keys?(pattern: string): Promise<string[]>;
+}
+
+async function scanCacheKeys(redis: DecisionCacheRedis, pattern: string): Promise<string[]> {
+  if (!redis.scanStream) return redis.keys ? redis.keys(pattern) : [];
+  const keys: string[] = [];
+  const stream = redis.scanStream({ match: pattern, count: 100 });
+  await new Promise<void>((resolve, reject) => {
+    stream.on("data", (batch: string[]) => keys.push(...batch));
+    stream.on("end", () => resolve());
+    stream.on("error", (err: unknown) => reject(err));
+  });
+  return keys;
+}
+
 /**
- * Redis-backed decision cache for the gateway.
+ * Redis-backed decision cache.
  *
  * Caching is what makes enforcement affordable: a check on every request cannot
  * afford a database round trip, but a 15-second cache means a newly-excluded
  * player is stopped within 15 seconds rather than never. Cached negative and
  * positive decisions alike, because the expensive case is a hot account.
+ *
+ * The service's own key is kept for compatibility, but the KEYS THE GATEWAY
+ * ACTUALLY READS are `rg:gw:{userId}:{action}[:{amount}]`. Invalidating only the
+ * former let a just-excluded player keep acting on a cached allow.
  */
 export class DecisionCache {
-  private readonly key = (userId: string) => `rg:decision:${userId}`;
-
   constructor(
-    private readonly redis: {
-      get(key: string): Promise<string | null>;
-      set(key: string, value: string, mode: "EX", seconds: number): Promise<unknown>;
-      del(key: string): Promise<unknown>;
-    },
+    private readonly redis: DecisionCacheRedis,
     private readonly ttlSeconds: number,
   ) {}
 
   async get(userId: string): Promise<Record<string, unknown> | null> {
-    const raw = await this.redis.get(this.key(userId));
+    const raw = await this.redis.get(rgDecisionCacheKey(userId));
     if (!raw) return null;
     try {
       return JSON.parse(raw) as Record<string, unknown>;
@@ -325,11 +383,14 @@ export class DecisionCache {
   }
 
   async set(userId: string, decision: Record<string, unknown>): Promise<void> {
-    await this.redis.set(this.key(userId), JSON.stringify(decision), "EX", this.ttlSeconds);
+    await this.redis.set(rgDecisionCacheKey(userId), JSON.stringify(decision), "EX", this.ttlSeconds);
   }
 
   async invalidate(userId: string): Promise<void> {
-    await this.redis.del(this.key(userId));
+    const keys = [...new Set([...(await scanCacheKeys(this.redis, rgGatewayCachePattern(userId))), rgDecisionCacheKey(userId)])];
+    for (let i = 0; i < keys.length; i += 100) {
+      await this.redis.del(...keys.slice(i, i + 100));
+    }
   }
 }
 

@@ -241,7 +241,11 @@ describe("caching", () => {
 });
 
 describe("end to end through the gateway", () => {
-  const build = async (rg: unknown) => {
+  const build = async (
+    rg: unknown,
+    proxy: (url: string, init: RequestInit) => Promise<{ status: number; headers: Headers; body: string }> =
+      async () => ({ status: 200, headers: new Headers(), body: "{}" }),
+  ) => {
     const env = gatewayEnvSchema.parse({
       NODE_ENV: "test",
       JWT_ACCESS_SECRET: SECRET,
@@ -267,7 +271,7 @@ describe("end to end through the gateway", () => {
     return buildGateway({
       env,
       redis: new Redis() as never,
-      proxy: async () => ({ status: 200, headers: new Headers(), body: "{}" }),
+      proxy,
       responsibleGaming: rg as never,
     });
   };
@@ -301,6 +305,44 @@ describe("end to end through the gateway", () => {
     // the decisive assertion: the upstream was never called
     expect(gameReached).toBe(false);
     await app2.close();
+  });
+
+  it("blocks wallet-crediting claims before they reach their services", async () => {
+    let upstreamReached = 0;
+    const sentActions: string[] = [];
+    const app = await build(
+      ((opts: Parameters<typeof checkResponsibleGaming>[0]) =>
+        checkResponsibleGaming({
+          ...opts,
+          fetchImpl: (async (_url: string, init: RequestInit) => {
+            const body = JSON.parse(String(init.body)) as { action: string };
+            sentActions.push(body.action);
+            return new Response(
+              JSON.stringify({ data: { decision: { allowed: false, code: "AGE_UNVERIFIED" } } }),
+              { status: 200, headers: { "content-type": "application/json" } },
+            );
+          }) as never,
+        })) as never,
+      (async () => {
+        upstreamReached += 1;
+        return { status: 200, headers: new Headers(), body: "{}" };
+      }),
+    );
+
+    // Different users: denials are cached per user, which would otherwise make
+    // the second request pass on the first route's cached refusal.
+    const claims = [
+      { url: "/v1/referral/claim", headers: { authorization: `Bearer ${token("referral-claim-user")}` } },
+      { url: "/v1/vip/rakeback/claim", headers: { authorization: `Bearer ${token("vip-claim-user")}` } },
+    ];
+    for (const { url, headers } of claims) {
+      const res = await app.inject({ method: "POST", url, headers });
+      expect(res.statusCode).toBe(403);
+      expect(res.json().error.code).toBe("AGE_UNVERIFIED");
+    }
+    expect(sentActions).toEqual(["play", "play"]);
+    expect(upstreamReached).toBe(0);
+    await app.close();
   });
 
   it("lets a permitted request through", async () => {

@@ -1,5 +1,8 @@
 import { randomUUID } from "node:crypto";
-import type { Attestation, Exclusion, Limits, ResponsibleGamingRepository } from "../src/repo.js";
+import { tokeniseUserKey, type Attestation, type Exclusion, type Limits, type ResponsibleGamingRepository } from "../src/repo.js";
+
+/** Fixed secret so erased suppressions are matchable within a test process. */
+const FAKE_ERASURE_SECRET = "fake-rg-erasure-secret";
 
 export type { Attestation, Exclusion, Limits };
 export type RakebackLike = { userId: string };
@@ -18,10 +21,14 @@ export class FakeResponsibleGamingRepository implements ResponsibleGamingReposit
   /** the one thing this fake must enforce for real */
   endableCalls: string[] = [];
 
+  private owns(row: Exclusion, userId: string): boolean {
+    return row.userId === userId || row.erasedUserKey === tokeniseUserKey(FAKE_ERASURE_SECRET, userId);
+  }
+
   async activeExclusion(userId: string, at: string): Promise<Exclusion | null> {
     return (
       this.exclusions.find(
-        (e) => e.userId === userId && e.startsAt <= at && (e.endsAt === null || e.endsAt > at),
+        (e) => this.owns(e, userId) && e.startsAt <= at && (e.endsAt === null || e.endsAt > at),
       ) ?? null
     );
   }
@@ -49,7 +56,7 @@ export class FakeResponsibleGamingRepository implements ResponsibleGamingReposit
   }
 
   async listExclusions(userId: string): Promise<Exclusion[]> {
-    return this.exclusions.filter((e) => e.userId === userId);
+    return this.exclusions.filter((e) => this.owns(e, userId));
   }
 
   async endExclusion(id: string): Promise<boolean> {
@@ -107,6 +114,17 @@ export class FakeResponsibleGamingRepository implements ResponsibleGamingReposit
   }
 
   async deleteUser(userId: string): Promise<void> {
+    // mirror the SQL: permanent self-exclusions survive as token-only rows
+    const token = tokeniseUserKey(FAKE_ERASURE_SECRET, userId);
+    for (const row of this.exclusions) {
+      if (row.userId !== userId) continue;
+      if (row.type === "self_exclusion" && row.endsAt === null) {
+        row.userId = token;
+        row.erasedUserKey = token;
+        row.reason = null;
+        row.setBy = "erased";
+      }
+    }
     this.exclusions = this.exclusions.filter((e) => e.userId !== userId);
     this.limitsRows.delete(userId);
     this.attestations.delete(userId);
