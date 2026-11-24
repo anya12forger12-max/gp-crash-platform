@@ -8,6 +8,10 @@
 # a sideloaded APK.
 #
 # Usage: RELEASE_APK=<path> RELEASE_BUNDLE=<path> bash scripts/release-notes.sh <tag> [out.md]
+# With CHANGELOG_PATH set, the same entry is also merged into that file just
+# under `## [Unreleased]`. The merge is idempotent: a re-run for the same tag
+# leaves the changelog untouched, which matters when a release workflow is
+# retried after a partial failure.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -56,6 +60,9 @@ emit() {
   fi
 }
 
+ENTRY="$(mktemp)"
+trap 'rm -f "$ENTRY"' EXIT
+
 {
   echo "## ${TAG}"
   echo ""
@@ -81,4 +88,32 @@ emit() {
     fi
     echo ""
   fi
-} > "${OUT:-/dev/stdout}"
+} > "$ENTRY"
+
+if [ -n "${CHANGELOG_PATH:-}" ]; then
+  python3 - "$CHANGELOG_PATH" "$ENTRY" "$TAG" <<'PY'
+import pathlib
+import sys
+
+changelog = pathlib.Path(sys.argv[1])
+entry = pathlib.Path(sys.argv[2])
+tag = sys.argv[3]
+text = changelog.read_text(encoding="utf-8")
+if f"## {tag}" in text:
+    sys.exit(0)  # retried workflow: the section is already there
+block = entry.read_text(encoding="utf-8").rstrip() + "\n\n"
+marker = "## [Unreleased]"
+if marker in text:
+    at = text.index(marker) + len(marker)
+    text = text[:at] + "\n\n" + block + text[at:].lstrip("\n")
+else:
+    text = block + text
+changelog.write_text(text, encoding="utf-8")
+PY
+fi
+
+if [ -n "$OUT" ]; then
+  cp "$ENTRY" "$OUT"
+else
+  cat "$ENTRY"
+fi

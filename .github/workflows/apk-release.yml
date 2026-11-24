@@ -25,6 +25,7 @@ jobs:
     # Only this job writes the release; every other workflow job keeps read.
     permissions:
       contents: write
+      pull-requests: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -100,3 +101,39 @@ jobs:
           prerelease: false
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Check out main for the changelog
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: main
+          path: main-checkout
+          fetch-depth: 0
+
+      - name: Record the release in the root CHANGELOG.md
+        # OPENCODE_VERSION_CONTROL_PROMPT.md §6: every tag updates the root
+        # changelog. main is protected, so the generated section is proposed as
+        # a PR rather than pushed directly. Best-effort: a branch-protection or
+        # token problem must never fail an otherwise valid signed release.
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          test -s CHANGELOG_ENTRY.md
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          cd main-checkout
+          CHANGELOG_PATH="$PWD/CHANGELOG.md" bash ../scripts/release-notes.sh "$GITHUB_REF_NAME" /dev/null
+          if git diff --quiet -- CHANGELOG.md; then
+            echo "CHANGELOG.md already contains $GITHUB_REF_NAME"
+            exit 0
+          fi
+          branch="changelog/$GITHUB_REF_NAME"
+          git checkout -B "$branch"
+          git add CHANGELOG.md
+          git commit -m "docs(changelog): $GITHUB_REF_NAME"
+          git push --force origin "$branch"
+          gh pr create --base main --head "$branch" \
+            --title "docs(changelog): $GITHUB_REF_NAME" \
+            --body "Generated from conventional commits and the release checksums by \`$GITHUB_WORKFLOW\`." || \
+            echo "::warning::CHANGELOG.md was pushed to $branch; open the pull request manually"

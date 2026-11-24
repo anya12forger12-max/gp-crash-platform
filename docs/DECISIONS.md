@@ -127,7 +127,26 @@ Unresolved ambiguities and intentional deviations from the specs, recorded per A
   `apk-v*` (APK + checksum), `ota-publish.yml` owns `web-v*` (zip + checksum).
   The old `release.yml` created a GitHub Release on `v*` from a flat commit list,
   racing the APK workflow for the same tag and omitting the checksums the
-  version-control prompt requires; it is removed rather than left to fail.
+  version-control prompt requires; it is removed rather than left to fail. The
+  version-control prompt's single "APK tag publishes a matching OTA bundle"
+  flow is split here because 09_DEPLOYMENT.md §9 has separate `android.yml` and
+  `ota.yml`: a native shell and a hot-code bundle have different version numbers
+  and different QA gates, so bundling them into one tag would couple two
+  independent rollouts.
+- **The root CHANGELOG.md is updated by pull request, not by a bot push to
+  main.** `scripts/release-notes.sh` merges the same structured entry into
+  `CHANGELOG.md` when given `CHANGELOG_PATH`; the merge is idempotent so a
+  retried workflow cannot duplicate a tag. Both release workflows push a
+  `changelog/<tag>` branch and open a PR, and the step is `continue-on-error`:
+  `main` is protected and a documentation PR must never fail a signed release.
+- **The OTA check is the REST version endpoint, not a Capgo wrapper.**
+  06_FRONTEND.md lists `ota.check/notifyReady` against
+  `@capgo/capacitor-updater`, but that plugin is not a dependency here — the
+  repo ships its own `services/ota` registry and the client verifies the
+  bundle's SHA-256 itself. `endpoints.appVersion(current, native)` *is* the
+  native gate check; wrapping an uninstalled plugin would add a dead dependency
+  and a second, weaker update path. Applying a bundle still means a reload, and
+  rollback is deactivating the bundle in admin (09_DEPLOYMENT.md §10).
 
 ## Referral, Payment & History Services
 - **`commission_percent` is a percentage, not a fraction**: `commissionFor()` computes `stake × percent / 100`. Multiplying by the raw stored percent paid **100× the intended commission** (100 staked at 5% returned 500). Caught by a second assertion in the ladder test; the guard `not.toBe("500.00000000")` now pins it. `new Decimal("abc")` *throws* rather than yielding NaN, so a typo in `REFERRAL_TIER_PERCENTS` is caught and treated as `0.00` instead of crashing the service at boot.

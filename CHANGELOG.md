@@ -22,8 +22,18 @@ versioning rules in `docs/OPENCODE_VERSION_CONTROL_PROMPT.md`.
   acceleration, `app://r/<code>` referral deep links.
 - **Python landing page** — APK download with resumable range requests, SHA-256
   computed from the served file, sideload guide and referral bridge.
+- **OTA release pipeline** — `pnpm ota:publish` builds the SPA, zips it, hashes
+  it and registers it *inactive* with `services/ota`; `web-v*` and `apk-v*`
+  tags publish checksummed GitHub Releases and propose a structured update to
+  the root changelog.
 
 ### 🔒 Security
+- The splash's update gate now surfaces the OTA service's native-update answer:
+  an HTTPS-only APK download link (never `javascript:` or plain HTTP) and a
+  re-check action after installation, instead of a "Reload" that could never
+  satisfy a native-version requirement.
+- CI runs the release-specific secret scan and the migration-naming gate on
+  every push, alongside the existing gitleaks and lint/typecheck/test gates.
 - Admin sessions bound to client IP + User-Agent; 15-minute expiry.
 - Gateway separates public (10/min per IP), authenticated and admin rate-limit
   budgets; `X-Forwarded-For` and `User-Agent` forwarded so downstream attribution
