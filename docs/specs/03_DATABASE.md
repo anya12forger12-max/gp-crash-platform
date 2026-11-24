@@ -1,5 +1,5 @@
 Database
-Part of the OpenCode build docs. Read 00_MASTER_INSTRUCTIONS.md first. PostgreSQL schema per service and all Redis keys.
+Part of the OpenCode build docs. Read [`00_shared_contracts.md`](00_shared_contracts.md) and [`../00_MASTER_INSTRUCTIONS.md`](../00_MASTER_INSTRUCTIONS.md) first. PostgreSQL schema per service and all Redis keys.
 Rules
 Each service owns its tables in its own Postgres schema (e.g. auth.users, wallet.wallets). No cross-service writes or joins.
 Cross-service references are plain UUID columns (no foreign keys across schemas).
@@ -324,7 +324,7 @@ platform_config: min_bet, max_bet, max_payout, house_edge (0.01), betting_window
 One superadmin from env SEED_ADMIN_EMAIL / SEED_ADMIN_PASSWORD
 FILE: 04_REALTIME_EVENTS.md
 Real-Time & Events
-Part of the OpenCode build docs. Read 00_MASTER_INSTRUCTIONS.md first. The WebSocket protocol between app and server, and the internal event bus between services.
+Part of the OpenCode build docs. Read [`00_shared_contracts.md`](00_shared_contracts.md) and [`../00_MASTER_INSTRUCTIONS.md`](../00_MASTER_INSTRUCTIONS.md) first. The WebSocket protocol between app and server, and the internal event bus between services.
 Part 1 — WebSocket (App ↔ Realtime Gateway)
 Connection
 - `wss://<host>/ws?token=<JWT>` — validate JWT on handshake, bind socket to `userId`
@@ -426,7 +426,7 @@ Handlers are idempotent (dedupe by event id / business id)
 Failed events retried 5 times, then moved to dlq:{event}
 FILE: 05_SERVICE_LOGIC.md
 Service Business Logic
-Part of the OpenCode build docs. Read 00_MASTER_INSTRUCTIONS.md first. How each service behaves internally.
+Part of the OpenCode build docs. Read [`00_shared_contracts.md`](00_shared_contracts.md) and [`../00_MASTER_INSTRUCTIONS.md`](../00_MASTER_INSTRUCTIONS.md) first. How each service behaves internally.
 API Gateway
 Functions
 Route /v1/* to the correct internal service:

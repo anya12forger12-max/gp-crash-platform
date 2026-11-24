@@ -1,5 +1,5 @@
 Frontend — Build Prompt
-Part of the OpenCode build docs. Read 00_MASTER_INSTRUCTIONS.md first. This file is the complete prompt for all frontend work: the player app (runs inside the APK WebView), the crash game UI, the admin dashboard, and the APK download page.
+Part of the OpenCode build docs. Read [`00_shared_contracts.md`](00_shared_contracts.md) and [`../00_MASTER_INSTRUCTIONS.md`](../00_MASTER_INSTRUCTIONS.md) first. This file is the complete prompt for all frontend work: the player app (runs inside the APK WebView), the crash game UI, the admin dashboard, and the APK download page.
 You are a senior frontend engineer. Build a fast, polished, mobile-first UI that feels like a native app. Use endpoints from 02_API.md and events from 04_REALTIME_EVENTS.md. Do not add screens or features beyond this file.
 Part 1 — Shared Frontend Setup
 Tech
@@ -305,7 +305,7 @@ Crash game meets the performance targets on a real mid-range device
 All frontend tests pass
 FILE: 07_ANDROID_APK.md
 Android APK
-Part of the OpenCode build docs. Read 00_MASTER_INSTRUCTIONS.md first. Native wrapper, OTA hot updates, and signed release build.
+Part of the OpenCode build docs. Read [`00_shared_contracts.md`](00_shared_contracts.md) and [`../00_MASTER_INSTRUCTIONS.md`](../00_MASTER_INSTRUCTIONS.md) first. Native wrapper, OTA hot updates, and signed release build.
 Native Wrapper (apps/mobile)
 Uses the OTA endpoint in 02_API.md. Build apps/mobile.
 Init Capacitor 6 with Android platform; appId and appName from env (APP_ID, APP_NAME).

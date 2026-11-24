@@ -10,6 +10,7 @@ Copy this folder into the repo as `docs/`. Copy `01_ARCHITECTURE.md` rules secti
 | File | Contents |
 |---|---|
 | 00_MASTER_INSTRUCTIONS.md | This file: how to work, build order |
+| specs/00_shared_contracts.md | Cross-cutting contracts all components must agree on; read before any spec |
 | 01_ARCHITECTURE.md | Stack, monorepo layout, services, ports, diagram, bet flow |
 | 02_API.md | Conventions, gateway routing, every REST endpoint |
 | 03_DATABASE.md | Every PostgreSQL table and Redis key |
@@ -22,6 +23,7 @@ Copy this folder into the repo as `docs/`. Copy `01_ARCHITECTURE.md` rules secti
 
 ## How to Work
 - Implement only what these docs specify. No extra features.
+- Before any task, read `docs/specs/00_shared_contracts.md` and the spec for the part you are building, as required by `AGENTS.md`.
 - Execute the phases below in order. Before each phase, read the docs listed for it.
 - End every phase with `pnpm -r lint && pnpm -r typecheck && pnpm -r test` passing, then commit `phase N: <name>`.
 - Record ambiguity decisions in `docs/DECISIONS.md`.

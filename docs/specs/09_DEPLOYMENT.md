@@ -1,5 +1,5 @@
 Deployment
-Part of the OpenCode build docs. Read 00_MASTER_INSTRUCTIONS.md first. Everything needed to run the platform locally, on staging, and in production, plus CI/CD, security, monitoring, backups, and APK distribution.
+Part of the OpenCode build docs. Read [`00_shared_contracts.md`](00_shared_contracts.md) and [`../00_MASTER_INSTRUCTIONS.md`](../00_MASTER_INSTRUCTIONS.md) first. Everything needed to run the platform locally, on staging, and in production, plus CI/CD, security, monitoring, backups, and APK distribution.
 1. Environments
 | Env | Purpose | Where | Data |
 |---|---|---|---|

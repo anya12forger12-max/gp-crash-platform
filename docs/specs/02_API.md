@@ -1,5 +1,5 @@
 API Reference
-Part of the OpenCode build docs. Read 00_MASTER_INSTRUCTIONS.md first. Every REST endpoint in the platform.
+Part of the OpenCode build docs. Read [`00_shared_contracts.md`](00_shared_contracts.md) and [`../00_MASTER_INSTRUCTIONS.md`](../00_MASTER_INSTRUCTIONS.md) first. Every REST endpoint in the platform.
 Conventions
 REST base path: /v1
 Money columns: NUMERIC(20,8); never floats in code (use decimal library)

@@ -1,6 +1,6 @@
 # Service Business Logic
 
-Part of the OpenCode build docs. Read `00_MASTER_INSTRUCTIONS.md` first. How each service behaves internally.
+Part of the OpenCode build docs. Read [`00_shared_contracts.md`](00_shared_contracts.md) and [`../00_MASTER_INSTRUCTIONS.md`](../00_MASTER_INSTRUCTIONS.md) first. How each service behaves internally.
 
 
 # API Gateway

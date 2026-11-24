@@ -1,6 +1,6 @@
 # Test Report — Aviator / Hybrid Gaming Platform
 
-Part of the OpenCode build docs. Read 00_MASTER_INSTRUCTIONS.md and 08_TESTING.md first.
+Part of the OpenCode build docs. Read [`specs/00_shared_contracts.md`](specs/00_shared_contracts.md), [`00_MASTER_INSTRUCTIONS.md`](00_MASTER_INSTRUCTIONS.md) and [`specs/08_TESTING.md`](specs/08_TESTING.md) first.
 
 Generated after the final verification pass of the sports-betting build-out
 (frontend player screens, admin dashboard, lobby chat, APK MIME fix, pre-deploy gates).

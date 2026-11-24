@@ -1,5 +1,5 @@
 Testing
-Part of the OpenCode build docs. Read 00_MASTER_INSTRUCTIONS.md first. Unit, integration, end-to-end and load tests.
+Part of the OpenCode build docs. Read [`00_shared_contracts.md`](00_shared_contracts.md) and [`../00_MASTER_INSTRUCTIONS.md`](../00_MASTER_INSTRUCTIONS.md) first. Unit, integration, end-to-end and load tests.
 Per-Service Tests
 API Gateway: Gateway code, route config, rate-limit middleware, JWT middleware, Dockerfile.
 Auth Service: Service code, migrations, OpenAPI, tests for register/login/refresh/revoke.

@@ -1,5 +1,5 @@
 Architecture
-Part of the OpenCode build docs. Read 00_MASTER_INSTRUCTIONS.md first. System overview, services, and how a bet flows.
+Part of the OpenCode build docs. Read [`00_shared_contracts.md`](00_shared_contracts.md) and [`../00_MASTER_INSTRUCTIONS.md`](../00_MASTER_INSTRUCTIONS.md) first. System overview, services, and how a bet flows.
 Stack
 Runtime: Node.js (TypeScript) — Go or Python acceptable if consistent across services
 Database: PostgreSQL (each service owns its own tables; no cross-service table writes)

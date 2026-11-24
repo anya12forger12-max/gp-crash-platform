@@ -1,6 +1,6 @@
 # Android APK (Standalone Direct Distribution & OTA Updates)
 
-Part of the OpenCode build docs. Read `00_MASTER_INSTRUCTIONS.md` first. Native Capacitor wrapper, self-hosted OTA hot updates, and signed release APK compilation.
+Part of the OpenCode build docs. Read [`00_shared_contracts.md`](00_shared_contracts.md) and [`../00_MASTER_INSTRUCTIONS.md`](../00_MASTER_INSTRUCTIONS.md) first. Native Capacitor wrapper, self-hosted OTA hot updates, and signed release APK compilation.
 
 > **Note:** Play Store publishing is out of scope. Build and signing target direct `.apk` sideloading, web portal downloads, and self-hosted OTA asset updates.
 

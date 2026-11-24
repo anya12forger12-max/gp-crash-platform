@@ -1,6 +1,6 @@
 # Real-Time & Events
 
-Part of the OpenCode build docs. Read `00_MASTER_INSTRUCTIONS.md` first. The WebSocket protocol between app and server, and the internal event bus between services.
+Part of the OpenCode build docs. Read [`00_shared_contracts.md`](00_shared_contracts.md) and [`../00_MASTER_INSTRUCTIONS.md`](../00_MASTER_INSTRUCTIONS.md) first. The WebSocket protocol between app and server, and the internal event bus between services.
 
 # Part 1 — WebSocket (App ↔ Realtime Gateway)
 
