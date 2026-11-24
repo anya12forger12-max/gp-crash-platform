@@ -3,22 +3,10 @@ import { useNavigate, useLocation } from "react-router-dom";
 import { useSelector, useDispatch } from "react-redux";
 import { Button, Card, SectionTitle, Stat, Skeleton, ErrorState, EmptyState, ConfirmDialog, Input, Badge } from "@gp/ui";
 import { LogOut } from "lucide-react";
-import { adminApi, can, setAdminToken } from "../api.js";
+import { ADMIN_PAGES, adminApi, can, setAdminToken } from "../api.js";
 import type { AdminRootState } from "../admin-store.js";
 import { logout } from "../admin-store.js";
 import type { AdminRole } from "../admin-store.js";
-
-const PAGES: Array<{ path: string; label: string; roles: AdminRole[] }> = [
-  { path: "/", label: "Overview", roles: ["superadmin", "finance", "risk", "support"] },
-  { path: "/exposure", label: "Live Exposure", roles: ["risk", "superadmin"] },
-  { path: "/withdrawals", label: "Withdrawals", roles: ["finance", "superadmin"] },
-  { path: "/risk", label: "Risk Flags", roles: ["risk", "superadmin"] },
-  { path: "/users", label: "Users", roles: ["support", "risk", "finance", "superadmin"] },
-  { path: "/support", label: "Support", roles: ["support", "risk", "superadmin"] },
-  { path: "/config", label: "Config", roles: ["superadmin"] },
-  { path: "/bundles", label: "OTA Bundles", roles: ["superadmin"] },
-  { path: "/audit", label: "Audit Log", roles: ["superadmin"] },
-];
 
 const ENV = import.meta.env.VITE_ENV ?? "STAGING";
 
@@ -36,7 +24,7 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
         </p>
         <Badge tone={ENV === "PRODUCTION" ? "danger" : "warning"} className="mb-3">{ENV}</Badge>
         <nav className="flex flex-col gap-1">
-          {PAGES.filter((p) => can(p.roles, role)).map((p) => (
+          {ADMIN_PAGES.filter((p) => can(p.roles, role)).map((p) => (
             <button
               key={p.path}
               type="button"
