@@ -144,16 +144,6 @@ export class FakePaymentRepository implements PaymentRepository {
     return { ...row };
   }
 
-  /** Undo a second-approver claim when the debit never started. */
-  async releaseWithdrawalClaim(id: string, status: PaymentStatus): Promise<void> {
-    const row = this.payments.find((p) => p.id === id && p.status === status && p.reviewedBy !== null);
-    if (row) {
-      row.status = "pending";
-      row.reviewedBy = null;
-      row.updatedAt = new Date().toISOString();
-    }
-  }
-
   async setFirstApprover(id: string, adminId: string): Promise<void> {
     const row = this.payments.find((p) => p.id === id);
     if (row) row.firstApproverId = adminId;
