@@ -15,7 +15,7 @@ import {
   createAviatorAdapter,
   type AviatorAdapter,
 } from "./aviator.js";
-import { verifyHandshakeToken, type SocketIdentity } from "./auth.js";
+import { tokenFromGatewayHeader, verifyHandshakeToken, type SocketIdentity } from "./auth.js";
 import { realtimeCorsOrigins, type RealtimeEnv } from "./env.js";
 import { HttpGameClient, isValidAmount, isValidBetId, type GameClient } from "./game-client.js";
 
@@ -157,6 +157,12 @@ export interface RealtimeOptions {
   httpServer?: HttpServer;
   /** injectable for tests; receives the same httpServer */
   createServer?: (httpServer?: HttpServer) => Server;
+  /**
+   * Session-liveness check against the auth service's `session:{sid}` keys.
+   * The gateway performs the same check, but realtime must not be a weaker
+   * second door if it is ever reachable directly.
+   */
+  sessionAlive?: (userId: string, sessionId: string | null) => Promise<boolean>;
   now?: () => number;
   /** Injectable for the Aviator adapter's read-only Auth/Wallet hydration. */
   fetchImpl?: typeof fetch;
@@ -198,6 +204,14 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
   const feed = new BoundedFeed(env.FEED_MAX);
   const chatHistory: Array<{ username: string; text: string; at: number }> = [];
   const CHAT_MAX = 100;
+  /**
+   * Socket handshakes that arrive *after* a revocation are refused as well as
+   * sockets that were already connected. The gateway checks Redis liveness on
+   * the upgrade, but realtime must not be a weaker second door if it is ever
+   * reached directly. These sets are bounded by the number of revocations seen
+   * in this process; each entry is small and expires with the process.
+   */
+  const revokedSessions = new Set<string>();
   const cors = { origin: realtimeCorsOrigins(env.CORS_ORIGIN), credentials: true };
   const io = opts.createServer
     ? opts.createServer(opts.httpServer)
@@ -225,7 +239,10 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
 
   // ---- authentication and player-protection on handshake ----
   io.use((socket, next) => {
-    const token = socket.handshake.auth?.token ?? socket.handshake.query?.token;
+    const token =
+      socket.handshake.auth?.token ??
+      socket.handshake.query?.token ??
+      tokenFromGatewayHeader(socket.handshake.headers as Record<string, unknown>);
     // The marker, not the presence of a token, decides which protocol this
     // socket speaks. A legacy client that echoes a token in its handshake still
     // authenticates with `enterRoom`, like the original app does.
@@ -243,6 +260,9 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
             ? "TOKEN_EXPIRED"
             : ERROR_CODES.UNAUTHORIZED;
       return next(Object.assign(new Error(verdict.reason), { data: { code } }));
+    }
+    if (verdict.identity.sessionId && revokedSessions.has(verdict.identity.sessionId)) {
+      return next(Object.assign(new Error("session revoked"), { data: { code: ERROR_CODES.UNAUTHORIZED } }));
     }
     socket.data.identity = verdict.identity as SocketIdentity;
 
@@ -270,6 +290,14 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
     const checkRg = opts.checkResponsibleGaming ?? checkResponsibleGaming;
     void (async () => {
       const identity = socket.data.identity as SocketIdentity;
+      if (opts.sessionAlive) {
+        const alive = await opts.sessionAlive(identity.userId, identity.sessionId ?? null).catch(() => false);
+        if (!alive) {
+          log.warn({ userId: identity.userId }, "refusing socket: session no longer live");
+          next(Object.assign(new Error("session revoked"), { data: { code: ERROR_CODES.UNAUTHORIZED } }));
+          return;
+        }
+      }
       const rgVerdict = await checkRg({
         url: env.RESPONSIBLE_GAMING_URL,
         serviceToken: env.SERVICE_TOKEN,
@@ -733,7 +761,11 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
             // A socket is a live authenticated session too: leaving it connected
             // after revocation let a suspended player keep reading the feed and
             // betting until the JWT expired.
-            const room = `user:${String(p.userId)}`;
+            const userId = String(p.userId);
+            // Only the exact revoked sid is poisoned. A permanent user-level
+            // block would also refuse a legitimate new login after an unban.
+            if (typeof p.sid === "string") revokedSessions.add(p.sid);
+            const room = `user:${userId}`;
             const sockets = await io.in(room).fetchSockets();
             for (const socket of sockets) socket.emit(SERVER_EVENTS.sessionRevoked, {});
             for (const socket of sockets) socket.disconnect(true);
@@ -797,6 +829,13 @@ export function attachRedisAdapter(io: Server, env: RealtimeEnv): { pub: Redis; 
 
 export { HttpGameClient };
 export function makeToken(secret: string, userId: string, ttlSeconds = 3600): string {
-  return jwt.sign({ sub: userId }, secret, { algorithm: "HS256", expiresIn: ttlSeconds });
+  // Match the claims auth actually mints; the handshake rejects a token with a
+  // different issuer or type even when the signature is valid.
+  return jwt.sign({ type: "access", role: "player" }, secret, {
+    algorithm: "HS256",
+    subject: userId,
+    issuer: "gp-auth",
+    expiresIn: ttlSeconds,
+  });
 }
 export type { Socket };

@@ -29,8 +29,21 @@ import { canonicalClientIp, parseTrustedProxies } from "@gp/config";
  */
 
 export type UpgradeDecision =
-  | { action: "proxy"; userId: string; /** legacy Aviator sockets authenticate later via `enterRoom` */ legacy?: true }
+  | {
+      action: "proxy";
+      userId: string;
+      /** the sid carried by the verified access token, when present */
+      sessionId?: string | null;
+      /** legacy Aviator sockets authenticate later via `enterRoom` */
+      legacy?: true;
+    }
   | { action: "refuse"; status: number; reason: string };
+
+/** Never let a bearer token reach a log sink through the upgrade URL. */
+export function redactSocketUrl(url: string | undefined): string {
+  if (!url) return "";
+  return url.replace(/([?&](?:token|cert)=)[^&#]*/gi, "$1[redacted]");
+}
 
 export interface UpgradeRequestLike {
   url?: string;
@@ -67,7 +80,7 @@ export function extractSocketToken(req: UpgradeRequestLike): string | null {
  */
 export function decideUpgrade(
   req: IncomingMessage | UpgradeRequestLike,
-  verify: (token: string) => { ok: boolean; userId?: string; deviceId?: string | null; role?: string } | { ok: false },
+  verify: (token: string) => { ok: boolean; userId?: string; sessionId?: string | null; deviceId?: string | null; role?: string } | { ok: false },
 ): UpgradeDecision {
   const path = (req.url ?? "").split("?")[0] ?? "";
   // The canonical app uses /ws with a handshake token. The original Aviator
@@ -89,7 +102,11 @@ export function decideUpgrade(
   if (!verdict.ok) {
     return { action: "refuse", status: 401, reason: "invalid token" };
   }
-  return { action: "proxy", userId: verdict.userId! };
+  return {
+    action: "proxy",
+    userId: verdict.userId!,
+    sessionId: typeof verdict.sessionId === "string" ? verdict.sessionId : null,
+  };
 }
 
 /** Rewrite an upstream URL to carry the token the way the client sent it. */
@@ -99,6 +116,7 @@ export function buildUpstreamUrl(
   token: string,
   upstreamPath = "/socket.io/",
   legacy = false,
+  includeTokenInQuery = true,
 ): string {
   const target = new URL(upstreamPath, realtimeUrl);
   // the public path is the gateway's own contract (`/ws`); upstream serves Socket.IO's
@@ -109,7 +127,11 @@ export function buildUpstreamUrl(
     if (key !== "token") target.searchParams.set(key, incoming.searchParams.get(key) ?? "");
   }
   target.protocol = realtimeUrl.startsWith("https") ? "wss:" : "ws:";
-  if (token) target.searchParams.set("token", token);
+  // The upstream hop carries the token in Sec-WebSocket-Protocol instead of the
+  // URL, so an upstream access log cannot leak a live bearer token. The public
+  // gateway-facing URL still contains it (socket.io browsers cannot set a
+  // subprotocol), which is why logs on this side redact it explicitly.
+  if (token && includeTokenInQuery) target.searchParams.set("token", token);
   if (legacy) target.searchParams.set("aviator", "1");
   // keep EIO/transport so socket.io's handshake query survives the hop
   for (const key of ["EIO", "transport"]) {
@@ -189,7 +211,13 @@ export interface UpgradeProxyOptions {
     /** peers allowed to set X-Forwarded-* on the upgrade request */
     TRUSTED_PROXY_IPS?: string;
   };
-  verify: (token: string) => { ok: true; userId: string } | { ok: false };
+  verify: (token: string) => { ok: true; userId: string; sessionId?: string | null } | { ok: false };
+  /**
+   * Session-liveness check for the upgrade path. REST already rejects tokens
+   * whose `session:{sid}` key is gone; without this hook a revoked player could
+   * keep opening fresh sockets with the same still-unexpired JWT.
+   */
+  sessionAlive?: (userId: string, sessionId: string | null) => Promise<boolean>;
   log: { info: (o: unknown, m?: string) => void; warn: (o: unknown, m?: string) => void; error: (o: unknown, m?: string) => void };
   /**
    * Rate limit for the upgrade path.
@@ -225,12 +253,13 @@ export function installUpgradeProxy(
         req.socket.remoteAddress ?? undefined,
         parseTrustedProxies(env.TRUSTED_PROXY_IPS),
       );
-      // A limiter outage must not deny every socket: `checkRateLimit` itself
-      // already fails closed on Redis errors, and this guard is deliberately
-      // fail-open so a Redis blip cannot take down all live connections.
+      // Fail closed. An outage of the limiter is exactly when an attacker can
+      // open unlimited upstream sockets, each costing a room membership and a
+      // heartbeat timer. Denying upgrades briefly is recoverable; exhausting
+      // realtime is not.
       const limit = await rateLimit(clientIp).catch(() => ({
-        allowed: true as const,
-        retryAfterMs: 0,
+        allowed: false as const,
+        retryAfterMs: 1000,
       }));
       if (!limit.allowed) {
         log.warn({ ip: req.socket.remoteAddress }, "refusing websocket upgrade: rate limited");
@@ -244,10 +273,19 @@ export function installUpgradeProxy(
       }
 
       const decision = decideUpgrade(req, verify);
+      if (decision.action === "proxy" && !decision.legacy && options.sessionAlive) {
+        const alive = await options.sessionAlive(decision.userId, decision.sessionId ?? null).catch(() => false);
+        if (!alive) {
+          log.warn({ userId: decision.userId, reason: "session revoked" }, "refusing websocket upgrade");
+          socket.write("HTTP/1.1 401 Unauthorized\r\nconnection: close\r\ncontent-length: 0\r\n\r\n");
+          socket.destroy();
+          return;
+        }
+      }
     if (decision.action === "refuse") {
       // refuse BEFORE dialling upstream, so an unauthenticated client never
       // causes a connection to the realtime service at all
-      log.warn({ url: req.url, reason: decision.reason }, "refusing websocket upgrade");
+      log.warn({ url: redactSocketUrl(req.url), reason: decision.reason }, "refusing websocket upgrade");
       const status = decision.status === 401 ? "Unauthorized" : "Not Found";
       socket.write(`HTTP/1.1 ${decision.status} ${status}\r\nconnection: close\r\ncontent-length: 0\r\n\r\n`);
       socket.destroy();
@@ -261,9 +299,9 @@ export function installUpgradeProxy(
     }
     const token = extractSocketToken(req);
     const upstreamUrl = decision.legacy
-      ? buildUpstreamUrl(env.REALTIME_URL, req, token ?? "", env.REALTIME_SOCKET_PATH, true)
+      ? buildUpstreamUrl(env.REALTIME_URL, req, token ?? "", env.REALTIME_SOCKET_PATH, true, false)
       : token
-        ? buildUpstreamUrl(env.REALTIME_URL, req, token, env.REALTIME_SOCKET_PATH)
+        ? buildUpstreamUrl(env.REALTIME_URL, req, token, env.REALTIME_SOCKET_PATH, false, false)
         : null;
     if (!upstreamUrl) {
       socket.write("HTTP/1.1 401 Unauthorized\r\nconnection: close\r\ncontent-length: 0\r\n\r\n");
@@ -297,7 +335,14 @@ export function installUpgradeProxy(
     wss.handleUpgrade(req, socket as never, head as never, (client) => {
       let upstreamSock: WebSocket;
       try {
-        upstreamSock = new WebSocket(upstreamUrl!, { handshakeTimeout: 10_000 });
+        upstreamSock = new WebSocket(upstreamUrl!, {
+          handshakeTimeout: 10_000,
+          // Never put a live JWT in the upstream URL: proxy/access logs record
+          // query strings. Realtime reads this internal header on handshake.
+          // A custom header (not a subprotocol) avoids negotiation: Socket.IO
+          // would not echo a subprotocol back, and ws would then reject the 101.
+          ...(token ? { headers: { "x-gateway-token": token } } : {}),
+        });
       } catch (err) {
         log.error({ err }, "websocket upgrade could not be initiated");
         teardown();

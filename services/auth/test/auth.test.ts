@@ -6,6 +6,7 @@ import { createHash } from "node:crypto";
 import { hashRefreshToken, mintAccessToken, refreshTokenMatches } from "../src/tokens.js";
 import { authEnvSchema, type AuthEnv } from "../src/env.js";
 import { buildAuthService } from "../src/app.js";
+import { computeTOTP } from "../src/totp.js";
 import { FakeAuthRepository } from "./fake-repo.js";
 
 const env: AuthEnv = authEnvSchema.parse({
@@ -198,6 +199,83 @@ describe("auth-service", () => {
     // old token no longer usable
     const again = await app.inject({ method: "POST", url: "/v1/auth/refresh", payload: { refreshToken: oldRefresh } });
     expect(again.statusCode).toBe(401);
+    await app.close();
+  });
+
+  it("revokes the whole session family when a rotated refresh token is replayed", async () => {
+    const app = await buildApp();
+    await app.inject({ method: "POST", url: "/v1/auth/register", payload: registerBody });
+    const login = await app.inject({
+      method: "POST",
+      url: "/v1/auth/login",
+      payload: { login: "alice", password: "supersecret1", deviceId: "device-1", appVersion: "1.0.0" },
+    });
+    const oldRefresh = login.json().data.tokens.refreshToken;
+    const rotated = await app.inject({ method: "POST", url: "/v1/auth/refresh", payload: { refreshToken: oldRefresh } });
+    expect(rotated.statusCode).toBe(200);
+
+    const replay = await app.inject({ method: "POST", url: "/v1/auth/refresh", payload: { refreshToken: oldRefresh } });
+    expect(replay.statusCode).toBe(401);
+    expect(replay.json().error.message).toContain("reuse detected");
+    expect(repo.sessions.every((s) => s.revoked)).toBe(true);
+    expect(published.some((e) => e.type === "session.revoked")).toBe(true);
+    await app.close();
+  });
+
+  it("publishes a scoped session.revoked when this device logs out", async () => {
+    const app = await buildApp();
+    const register = await app.inject({ method: "POST", url: "/v1/auth/register", payload: registerBody });
+    const userId = register.json().data.user.id as string;
+    const sid = repo.sessions[0]!.id;
+    const res = await app.inject({
+      method: "POST",
+      url: "/v1/auth/logout",
+      headers: { "x-user-id": userId, "x-session-id": sid },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(repo.sessions[0]!.revoked).toBe(true);
+    expect(published.find((e) => e.type === "session.revoked")?.payload).toMatchObject({ userId, sid });
+    await app.close();
+  });
+
+  it("revokes sessions and notifies realtime when the password changes", async () => {
+    const app = await buildApp();
+    const register = await app.inject({ method: "POST", url: "/v1/auth/register", payload: registerBody });
+    const userId = register.json().data.user.id as string;
+    const res = await app.inject({
+      method: "POST",
+      url: "/v1/auth/password/change",
+      headers: { "x-user-id": userId },
+      payload: { currentPassword: "supersecret1", newPassword: "anotherSecret1" },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(repo.sessions.every((s) => s.revoked)).toBe(true);
+    expect(published.some((e) => e.type === "session.revoked")).toBe(true);
+    await app.close();
+  });
+
+  it("requires a current TOTP code and password to disable MFA", async () => {
+    const app = await buildApp();
+    const register = await app.inject({ method: "POST", url: "/v1/auth/register", payload: registerBody });
+    const userId = register.json().data.user.id as string;
+    const headers = { "x-user-id": userId };
+    const enroll = await app.inject({ method: "POST", url: "/v1/auth/mfa/enroll", headers });
+    const secret = enroll.json().data.secret as string;
+    expect((await app.inject({
+      method: "POST", url: "/v1/auth/mfa/verify", headers, payload: { code: computeTOTP(secret) },
+    })).statusCode).toBe(200);
+
+    expect((await app.inject({ method: "POST", url: "/v1/auth/mfa/disable", headers, payload: { code: computeTOTP(secret) } })).statusCode).toBe(400);
+    expect((await app.inject({
+      method: "POST", url: "/v1/auth/mfa/disable", headers,
+      payload: { code: computeTOTP(secret), password: "wrong" },
+    })).statusCode).toBe(401);
+    const disabled = await app.inject({
+      method: "POST", url: "/v1/auth/mfa/disable", headers,
+      payload: { code: computeTOTP(secret), password: "supersecret1" },
+    });
+    expect(disabled.statusCode).toBe(200);
+    expect((await app.inject({ method: "GET", url: "/v1/auth/mfa/status", headers })).json().data.mfaEnabled).toBe(false);
     await app.close();
   });
 

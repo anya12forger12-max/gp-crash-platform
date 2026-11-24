@@ -3,6 +3,7 @@ import Fastify from "fastify";
 import cors from "@fastify/cors";
 import { EventBus } from "@gp/event-bus";
 import { ERROR_CODES, serviceTokenOk } from "@gp/shared-types";
+import Redis from "ioredis";
 
 import { realtimeCorsOrigins, realtimeEnvSchema, type RealtimeEnv } from "./env.js";
 import { HttpGameClient } from "./game-client.js";
@@ -56,6 +57,13 @@ export async function buildRealtimeService(opts: BuildRealtimeServiceOptions): P
   // production serves no websockets at all. `app.server` is created by Fastify
   // before listen() and is the same socket clients connect to, so mounting here
   // makes the one in the tests and the one in production identical.
+  // Only production-like deployments (those with the Redis adapter) get the
+  // liveness client. Single-process tests inject no Redis and rely on the
+  // gateway's own check, so they stay self-contained.
+  const sessionRedis = opts.useRedisAdapter === false
+    ? null
+    : new Redis(env.REDIS_URL, { maxRetriesPerRequest: 3 });
+
   const realtime = buildRealtime({
     env,
     eventBus,
@@ -64,6 +72,16 @@ export async function buildRealtimeService(opts: BuildRealtimeServiceOptions): P
     // forwarded: without this the injected control is silently dropped and the caller
     // believes it configured enforcement it never reached
     checkResponsibleGaming: opts.checkResponsibleGaming,
+    sessionAlive: sessionRedis
+      ? async (userId: string, sessionId: string | null) => {
+          if (!sessionId) return false;
+          try {
+            return (await sessionRedis.get(`session:${sessionId}`)) === userId;
+          } catch {
+            return false;
+          }
+        }
+      : undefined,
   });
 
   let adapter: { pub: ReturnType<typeof attachRedisAdapter>["pub"]; sub: ReturnType<typeof attachRedisAdapter>["sub"] } | null =
@@ -149,6 +167,7 @@ export async function buildRealtimeService(opts: BuildRealtimeServiceOptions): P
     if (adapter) {
       await Promise.allSettled([adapter.pub.quit(), adapter.sub.quit()]);
     }
+    if (sessionRedis) await sessionRedis.quit().catch(() => undefined);
     await eventBus.close().catch(() => undefined);
     await app.close().catch(() => undefined);
   };

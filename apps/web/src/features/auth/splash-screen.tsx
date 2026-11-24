@@ -3,7 +3,7 @@ import { useDispatch, useSelector } from "react-redux";
 import { Button, Card, ProgressBar } from "@gp/ui";
 import { Plane, ShieldCheck, Zap, RefreshCw } from "lucide-react";
 import type { AppDispatch, RootState } from "../../app/store.js";
-import { sessionCleared, sessionRestored, errorRaised } from "../../app/store.js";
+import { sessionCleared, sessionRestored, errorRaised, hydrateStoredTokens, tokensHydrated } from "../../app/store.js";
 import { endpoints, isVerifiableUpdate, type AppVersionAnswer } from "../../api/client.js";
 
 /**
@@ -67,7 +67,11 @@ export function SplashScreen() {
           setBlocked(version);
           return;
         }
-        if (accessToken) {
+        // Native Preferences reads are async; hydrate before asking `/me` so a
+        // signed-in APK user is not bounced to login on every cold start.
+        const stored = await hydrateStoredTokens();
+        if (stored) dispatch(tokensHydrated(stored));
+        if (stored?.accessToken ?? accessToken) {
           const me = await endpoints.me();
           if (cancelled) return;
           // `/v1/auth/me` answers `{ user }`; passing the envelope itself as

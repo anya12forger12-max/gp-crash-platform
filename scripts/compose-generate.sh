@@ -57,6 +57,10 @@ COMMON = {
     "JWT_ACCESS_SECRET": "local-access-secret-0123456789abcdef",
     "JWT_REFRESH_SECRET": "local-refresh-secret-0123456789abcdef",
     "ADMIN_JWT_SECRET": "local-admin-secret-0123456789abcdefghi",
+    # Derived schemas declare this as a plain string, so the generic 32-L
+    # placeholder would be parsed as a CIDR and reject every proxy hop. Use
+    # the same private ranges @gp/config trusts in code.
+    "TRUSTED_PROXY_IPS": "127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,fc00::/7,fe80::/10",
     "CDN_BASE_URL": "http://cdn.localhost:9000",
     "CRYPTO_PROVIDER_BASE_URL": "http://crypto-provider.localhost:4010",
     "FIAT_PROVIDER_BASE_URL": "http://fiat-provider.localhost:4011",

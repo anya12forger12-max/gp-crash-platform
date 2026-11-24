@@ -76,7 +76,9 @@ function toSessionInfo(row: AuthSessionRow): AuthSessionInfo {
 export async function buildAuthService(opts: AuthBuildOptions): Promise<FastifyInstance> {
   const { env, repo, redis, sendOtp } = opts;
   const publish: PublishEvent = opts.publish ?? (async (type, payload) => new EventBus(env.REDIS_URL).publish(type, payload));
-  const app = Fastify({ logger: { level: env.LOG_LEVEL } });
+  // Use the same trusted-proxy policy as the gateway so device/login records
+  // carry the player's canonical IP, never the gateway's internal address.
+  const app = Fastify({ logger: { level: env.LOG_LEVEL }, trustProxy: env.TRUSTED_PROXY_IPS });
   registerErrorHandler(app as any);
 
   /**
@@ -88,6 +90,17 @@ export async function buildAuthService(opts: AuthBuildOptions): Promise<FastifyI
     app.log.info({ event: "auth_otp_sent", userId }, "auth otp sent");
   });
   const sessionKey = (sid: string): string => `session:${sid}`;
+  const mfaAttemptKey = (userId: string): string => `mfa:attempts:${userId}`;
+  const MFA_MAX_ATTEMPTS = 5;
+  const MFA_LOCK_MS = 15 * 60 * 1000;
+  const mfaAttemptExceeded = async (userId: string): Promise<boolean> => {
+    const count = await redis.incr(mfaAttemptKey(userId));
+    if (count === 1) await redis.pexpire(mfaAttemptKey(userId), MFA_LOCK_MS);
+    return count > MFA_MAX_ATTEMPTS;
+  };
+  const clearMfaAttempts = async (userId: string): Promise<void> => {
+    await redis.del(mfaAttemptKey(userId));
+  };
 
   app.get("/health", async (_req, reply) => {
     return reply.code(200).send({ status: "ok", service: "auth" });
@@ -178,14 +191,14 @@ export async function buildAuthService(opts: AuthBuildOptions): Promise<FastifyI
     }
     const body = parsed.data;
 
-    if (await repo.usernameExists(body.username)) {
-      return deny(reply, 409, ERROR_CODES.DUPLICATE, "username already taken");
-    }
-    if (body.email && (await repo.emailExists(body.email))) {
-      return deny(reply, 409, ERROR_CODES.DUPLICATE, "email already in use");
-    }
-    if (body.phone && (await repo.phoneExists(body.phone))) {
-      return deny(reply, 409, ERROR_CODES.DUPLICATE, "phone already in use");
+    // One response for every collision: distinct messages let an attacker
+    // enumerate which usernames, emails and phones already have accounts.
+    if (
+      (await repo.usernameExists(body.username)) ||
+      (body.email && (await repo.emailExists(body.email))) ||
+      (body.phone && (await repo.phoneExists(body.phone)))
+    ) {
+      return deny(reply, 409, ERROR_CODES.DUPLICATE, "an account with those details already exists");
     }
 
     const user = await repo.createUser({
@@ -257,8 +270,11 @@ export async function buildAuthService(opts: AuthBuildOptions): Promise<FastifyI
     if (!result.ok) {
       return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "invalid refresh token");
     }
-    const session = await repo.findSessionByRefreshHash(hashRefreshToken(parsed.data.refreshToken));
-    if (!session || session.revoked || new Date(session.expiresAt).getTime() < Date.now()) {
+    // Look the session up by the signed `sid`, not by the hash: after rotation
+    // the old token's hash no longer matches, and a hash-only lookup would
+    // return "invalid token" without revoking the stolen session family.
+    const session = await repo.findSessionById(result.sessionId);
+    if (!session || session.userId !== result.userId || session.revoked || new Date(session.expiresAt).getTime() < Date.now()) {
       return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "refresh token revoked or expired");
     }
     const user = await repo.findById(session.userId);
@@ -267,6 +283,13 @@ export async function buildAuthService(opts: AuthBuildOptions): Promise<FastifyI
     }
 
     const nowMs = Date.now();
+    const presentedHash = hashRefreshToken(parsed.data.refreshToken);
+    if (!safeEqual(session.refreshTokenHash, presentedHash)) {
+      await revokeAllUserSessions(user.id);
+      await redis.del(sessionKey(session.id));
+      await publish("session.revoked", { userId: user.id });
+      return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "refresh token reuse detected");
+    }
     const pair = mintRefreshTokenPair(
       env.JWT_ACCESS_SECRET,
       env.JWT_REFRESH_SECRET,
@@ -281,7 +304,20 @@ export async function buildAuthService(opts: AuthBuildOptions): Promise<FastifyI
       env.ACCESS_TOKEN_TTL_MS,
       session.id,
     );
-    await repo.rotateSession(session.id, hashRefreshToken(pair.refreshToken), new Date(nowMs + env.REFRESH_TOKEN_TTL_MS).toISOString());
+    const rotated = await repo.rotateSession(
+      session.id,
+      presentedHash,
+      hashRefreshToken(pair.refreshToken),
+      new Date(nowMs + env.REFRESH_TOKEN_TTL_MS).toISOString(),
+    );
+    if (!rotated) {
+      // Concurrent use of one refresh token, or a replay after rotation: kill
+      // the whole family rather than letting the thief mint fresh pairs.
+      await revokeAllUserSessions(user.id);
+      await redis.del(sessionKey(session.id));
+      await publish("session.revoked", { userId: user.id });
+      return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "refresh token reuse detected");
+    }
     // same session id stays authoritative for revoke-all; refresh its Redis TTL
     await redis.set(sessionKey(session.id), user.id, "PX", env.REDIS_SESSION_TTL_MS);
 
@@ -300,6 +336,9 @@ export async function buildAuthService(opts: AuthBuildOptions): Promise<FastifyI
       if (session && session.userId === auth.user.id) {
         await repo.revokeSession(sid);
         await redis.del(sessionKey(sid));
+        // The socket bound to this session is a live credential too. Without
+        // the event it kept receiving private events until the JWT expired.
+        await publish("session.revoked", { userId: auth.user.id, sid });
       }
     } else {
       await revokeAllUserSessions(auth.user.id);
@@ -353,6 +392,10 @@ export async function buildAuthService(opts: AuthBuildOptions): Promise<FastifyI
       return deny(reply, 401, ERROR_CODES.INVALID_CREDENTIALS, "current password is wrong");
     }
     await repo.updatePassword(auth.user.id, await hashPassword(parsed.data.newPassword));
+    // A password change after a suspected compromise must evict every existing
+    // refresh token and socket, not just leave them valid until expiry.
+    await revokeAllUserSessions(auth.user.id);
+    await publish("session.revoked", { userId: auth.user.id });
     return reply.code(200).send(publicSend(req, { ok: true }));
   });
 
@@ -372,7 +415,7 @@ export async function buildAuthService(opts: AuthBuildOptions): Promise<FastifyI
       await repo.createPasswordReset({
         id: newUuid(),
         userId: user.id,
-        otpHash: hashOtp(otp),
+        otpHash: hashOtp(otp, env.OTP_HMAC_SECRET),
         expiresAt: new Date(Date.now() + RESET_OTP_TTL_MS).toISOString(),
       });
       await otpSend(user.id, otp);
@@ -388,12 +431,16 @@ export async function buildAuthService(opts: AuthBuildOptions): Promise<FastifyI
     }
     const user = await repo.findByLogin(parsed.data.login);
     if (!user) {
-      return deny(reply, 401, ERROR_CODES.INVALID_CREDENTIALS, "unknown account");
+      // Same answer as a wrong OTP: the endpoint must not disclose whether an
+      // account exists for the submitted login.
+      return deny(reply, 422, ERROR_CODES.INVALID_OTP, "wrong OTP");
     }
     const resets = await repo.listOpenResetsByUser(user.id);
     const reset = resets[0];
     if (!reset || reset.used || new Date(reset.expiresAt).getTime() < Date.now()) {
-      return deny(reply, 422, ERROR_CODES.INVALID_OTP, "OTP expired or not requested");
+      // Same response as a wrong code; whether a reset was ever requested is
+      // itself account state and must not be disclosed here.
+      return deny(reply, 422, ERROR_CODES.INVALID_OTP, "wrong OTP");
     }
     /**
      * Claim an attempt against the budget *before* evaluating the code, atomically.
@@ -412,7 +459,7 @@ export async function buildAuthService(opts: AuthBuildOptions): Promise<FastifyI
     if (attempt === null) {
       return deny(reply, 422, ERROR_CODES.INVALID_OTP, "too many attempts");
     }
-    if (!safeEqual(reset.otpHash, hashOtp(parsed.data.otp))) {
+    if (!safeEqual(reset.otpHash, hashOtp(parsed.data.otp, env.OTP_HMAC_SECRET))) {
       return deny(reply, 422, ERROR_CODES.INVALID_OTP, "wrong OTP");
     }
     await repo.markResetUsed(reset.id);
@@ -587,9 +634,13 @@ export async function buildAuthService(opts: AuthBuildOptions): Promise<FastifyI
     if (!secret) {
       return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "no pending enrollment; call /v1/auth/mfa/enroll first");
     }
+    if (await mfaAttemptExceeded(auth.user.id)) {
+      return deny(reply, 429, ERROR_CODES.RATE_LIMITED, "too many verification attempts");
+    }
     if (!verifyTOTP(secret, body.code)) {
       return deny(reply, 422, ERROR_CODES.INVALID_OTP, "invalid verification code");
     }
+    await clearMfaAttempts(auth.user.id);
     await redis.set(`mfa:enabled:${auth.user.id}`, "1");
     await redis.set(`mfa:secret:${auth.user.id}`, secret);
     await redis.del(`mfa:pending:${auth.user.id}`);
@@ -599,17 +650,25 @@ export async function buildAuthService(opts: AuthBuildOptions): Promise<FastifyI
   app.post("/v1/auth/mfa/disable", async (req, reply) => {
     const auth = await authedUser(req);
     if (!auth) return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "missing or invalid x-user-id");
-    const body = (req.body ?? {}) as { code?: string };
+    const body = (req.body ?? {}) as { code?: string; password?: string };
     const enabled = await redis.get(`mfa:enabled:${auth.user.id}`);
     if (enabled !== "1") {
       return deny(reply, 409, ERROR_CODES.DUPLICATE, "MFA not enabled");
     }
-    if (body.code) {
-      const secret = await redis.get(`mfa:secret:${auth.user.id}`);
-      if (!secret || !verifyTOTP(secret, body.code)) {
-        return deny(reply, 422, ERROR_CODES.INVALID_OTP, "invalid verification code");
-      }
+    if (!body.code || !/^\d{6}$/.test(body.code) || typeof body.password !== "string") {
+      return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "current code and password required");
     }
+    if (await mfaAttemptExceeded(auth.user.id)) {
+      return deny(reply, 429, ERROR_CODES.RATE_LIMITED, "too many verification attempts");
+    }
+    const secret = await redis.get(`mfa:secret:${auth.user.id}`);
+    if (!secret || !verifyTOTP(secret, body.code)) {
+      return deny(reply, 422, ERROR_CODES.INVALID_OTP, "invalid verification code");
+    }
+    if (!(await verifyPassword(body.password, auth.user.passwordHash))) {
+      return deny(reply, 401, ERROR_CODES.INVALID_CREDENTIALS, "password is wrong");
+    }
+    await clearMfaAttempts(auth.user.id);
     await redis.del(`mfa:enabled:${auth.user.id}`);
     await redis.del(`mfa:secret:${auth.user.id}`);
     return reply.code(200).send(publicSend(req, { mfaEnabled: false }));

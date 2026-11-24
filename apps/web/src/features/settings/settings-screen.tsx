@@ -5,6 +5,7 @@ import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import type { AppDispatch, RootState } from "../../app/store.js";
 import { sessionCleared } from "../../app/store.js";
+import { serverLogout } from "../../api/client.js";
 import { ThemeSettings, MultiplierLegend } from "./theme-settings.js";
 
 export function SettingsScreen() {
@@ -99,7 +100,8 @@ export function SettingsScreen() {
             <Button
               variant="danger"
               className="flex-1"
-              onClick={() => {
+              onClick={async () => {
+                await serverLogout();
                 dispatch(sessionCleared());
                 navigate("/login");
               }}

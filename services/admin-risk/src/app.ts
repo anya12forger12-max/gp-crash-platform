@@ -8,7 +8,7 @@ import type { InternalEventType } from "@gp/shared-types";
 import { ERROR_CODES, serviceTokenOk } from "@gp/shared-types";
 import type { AdminRiskEnv } from "./env.js";
 import type { AdminRiskRepository, RiskFlagRow, RiskFlagStatus } from "./repo.js";
-import { verifyTotp } from "./totp.js";
+import { totp, verifyTotp } from "./totp.js";
 import { mintAdminToken, verifyAdminToken, type AdminRole } from "./tokens.js";
 
 export interface AdminAppBuildOptions {
@@ -61,7 +61,6 @@ function headerString(headers: Record<string, unknown>, name: string): string | 
 
 export async function buildAdminService(opts: AdminAppBuildOptions): Promise<FastifyInstance> {
   const { env, repo, redis } = opts;
-  void redis;
   const trustedProxies = parseTrustedProxies(env.TRUSTED_PROXY_IPS);
   const publish = opts.publish ?? ((type: InternalEventType, payload: Record<string, unknown>) => new EventBus(env.REDIS_URL).publish(type, payload));
   const app = Fastify({ logger: { level: env.LOG_LEVEL } });
@@ -115,6 +114,12 @@ export async function buildAdminService(opts: AdminAppBuildOptions): Promise<Fas
     if (!token) return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "missing bearer token");
     const result = verifyAdminToken(env.ADMIN_JWT_SECRET, token, clientIp(req, trustedProxies), clientUa(req));
     if (!result.ok) return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, result.reason);
+    // Tokens minted by this service carry a jti and a Redis session key. A
+    // logout deletes that key, so a copied token cannot outlive the session.
+    if (result.jti) {
+      const live = await redis.get(`admin:session:${result.jti}`).catch(() => null);
+      if (live !== result.adminId) return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "admin session is no longer active");
+    }
     const caretaker = await repo.findById(result.adminId);
     if (!caretaker || !caretaker.active) return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "admin account inactive");
     if (roles !== "all" && !roles.includes(caretaker.role)) {
@@ -125,13 +130,16 @@ export async function buildAdminService(opts: AdminAppBuildOptions): Promise<Fas
       role: caretaker.role,
       ip: clientIp(req, trustedProxies),
       ua: clientUa(req),
+      jti: result.jti ?? null,
     });
     return undefined;
   };
 
-  const adminOf = (req: { headers: Record<string, unknown> }): { id: string; role: AdminRole; ip: string; ua: string } => {
+  const adminOf = (req: { headers: Record<string, unknown> }): { id: string; role: AdminRole; ip: string; ua: string; jti?: string | null } => {
     const raw = req.headers["x-admin"];
-    return typeof raw === "string" ? (JSON.parse(raw) as { id: string; role: AdminRole; ip: string; ua: string }) : { id: "unknown", role: "support" as AdminRole, ip: "unknown", ua: "unknown" };
+    return typeof raw === "string"
+      ? (JSON.parse(raw) as { id: string; role: AdminRole; ip: string; ua: string; jti?: string | null })
+      : { id: "unknown", role: "support" as AdminRole, ip: "unknown", ua: "unknown" };
   };
 
   /**
@@ -140,16 +148,39 @@ export async function buildAdminService(opts: AdminAppBuildOptions): Promise<Fas
    * does not prove the person at the keyboard still holds their TOTP device.
    */
   const requireStepUp = async (req: FastifyRequest, reply: FastifyReply, adminId: string): Promise<boolean> => {
-    const admin = await repo.findById(adminId);
-    const code = headerString(req.headers, "x-totp") ?? (req.body as { totp?: string } | undefined)?.totp;
-    if (!admin?.totpSecret || typeof code !== "string" || !verifyTotp(admin.totpSecret, code)) {
+    const fail = async (status: number, message: string): Promise<boolean> => {
       await audit(adminId, clientIp(req, trustedProxies), clientUa(req), {
         action: "STEP_UP_FAILED", required: false,
         targetResource: "admin", targetId: adminId,
       });
-      deny(reply, 401, ERROR_CODES.INVALID_OTP, "a valid TOTP code is required for this action");
+      deny(reply, status, status === 429 ? ERROR_CODES.RATE_LIMITED : ERROR_CODES.INVALID_OTP, message);
       return false;
+    };
+
+    const failKey = `admin:totp:fail:${adminId}`;
+    const failures = await redis.incr(failKey);
+    if (failures === 1) await redis.pexpire(failKey, 15 * 60 * 1000);
+    if (failures > 5) return fail(429, "too many failed step-up codes");
+
+    const admin = await repo.findById(adminId);
+    const code = headerString(req.headers, "x-totp") ?? (req.body as { totp?: string } | undefined)?.totp;
+    const nowMs = Date.now();
+    // A code valid in the ±1 step window can be replayed for up to 90 seconds.
+    // Record the exact step that matched and reject that step (or an older one)
+    // on every later critical action: step-up must be one-time, not a reusable
+    // bearer credential.
+    const offset = admin?.totpSecret && typeof code === "string"
+      ? [-1, 0, 1].find((o) => totp(admin.totpSecret!, nowMs, o) === code)
+      : undefined;
+    if (offset === undefined || !admin?.totpSecret || !verifyTotp(admin.totpSecret, code!, { nowMs })) {
+      return fail(401, "a valid TOTP code is required for this action");
     }
+    const step = Math.floor(nowMs / 30_000) + offset;
+    const usedKey = `admin:totp:used:${adminId}`;
+    const last = await redis.get(usedKey);
+    if (last !== null && Number(last) >= step) return fail(401, "this TOTP code was already used");
+    await redis.set(usedKey, String(step), "PX", 90_000);
+    await redis.del(failKey);
     return true;
   };
 
@@ -170,7 +201,9 @@ export async function buildAdminService(opts: AdminAppBuildOptions): Promise<Fas
     }
     const ip = clientIp(req, trustedProxies);
     const ua = clientUa(req);
-    const token = mintAdminToken(env.ADMIN_JWT_SECRET, { adminId: caretaker.id, role: caretaker.role, ip, userAgent: ua }, env.ADMIN_JWT_TTL_MS);
+    const jti = randomUUID();
+    const token = mintAdminToken(env.ADMIN_JWT_SECRET, { adminId: caretaker.id, role: caretaker.role, ip, userAgent: ua, jti }, env.ADMIN_JWT_TTL_MS);
+    await redis.set(`admin:session:${jti}`, caretaker.id, "PX", env.ADMIN_JWT_TTL_MS);
     // Deliberately not `required`: an audit-table outage must not lock every
     // operator out of the console. An unrecorded login cannot cause an
     // unrecorded money movement, because every state-changing route below is
@@ -183,6 +216,17 @@ export async function buildAdminService(opts: AdminAppBuildOptions): Promise<Fas
       expiresInMs: env.ADMIN_JWT_TTL_MS,
       admin: { id: caretaker.id, email: caretaker.email, role: caretaker.role },
     });
+  });
+
+  // ---------- Public: logout (revoke this admin session) ----------
+  app.post("/v1/admin/auth/logout", { preHandler: requireRole("all") }, async (req, reply) => {
+    const admin = adminOf(req);
+    if (admin.jti) await redis.del(`admin:session:${admin.jti}`);
+    await audit(admin.id, admin.ip, admin.ua, {
+      action: "ADMIN_LOGOUT", required: false,
+      targetResource: "admin", targetId: admin.id,
+    });
+    return pub(reply, { ok: true });
   });
 
   // ---------- Dashboard ----------

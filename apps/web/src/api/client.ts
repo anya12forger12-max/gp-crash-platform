@@ -45,6 +45,19 @@ export function bindApi(store: { getState: () => RootState; dispatch: AppDispatc
   };
 }
 
+/**
+ * Revoke the server-side session before discarding local tokens. A logout that
+ * only clears localStorage leaves a stolen refresh token valid for 30 days.
+ * Always clear locally even when the call fails (offline, gateway down).
+ */
+export async function serverLogout(): Promise<void> {
+  try {
+    await api<{ ok: boolean }>("/v1/auth/logout", { method: "POST" });
+  } catch {
+    // local logout still has to happen; the token's own expiry is the backstop
+  }
+}
+
 export interface RequestOptions {
   method?: "GET" | "POST" | "PATCH" | "PUT" | "DELETE";
   body?: unknown;
