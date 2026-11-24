@@ -33,6 +33,7 @@ const wallet = new HttpWalletClient(env.WALLET_URL, walletServiceToken(env));
 // published while the process was down is not silently replaced by yesterday's
 // local mirror.
 const mirrored = await reconcileEngineConfigFromAdmin(repo);
+if (mirrored > 0) console.log(`[game] mirrored ${mirrored} config keys from admin.platform_config`);
 const config = await loadEngineConfig(repo);
 
 const engine = new CrashRoundEngine({
