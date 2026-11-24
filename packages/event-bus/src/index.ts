@@ -21,6 +21,27 @@ export interface EventEnvelope<T = unknown> {
   publishedAt: string;
 }
 
+/**
+ * Structural check applied to every envelope read back off a stream.
+ *
+ * `JSON.parse` only proves the payload was valid JSON; a truncated write, an
+ * operator pasting into Redis, or a bug in a publisher can put an object with
+ * no `payload` or a string `payload` on a stream that real services consume.
+ * Handlers assume the documented shape and index into `event.payload`, so
+ * delivering an unvalidated envelope turns corrupt data into an exception in
+ * the middle of a settlement path. Fail closed by dead-lettering it instead.
+ */
+export function isEventEnvelope(value: unknown): value is EventEnvelope {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+  const v = value as Record<string, unknown>;
+  return (
+    typeof v.id === "string" && v.id.length > 0 &&
+    typeof v.type === "string" && v.type.length > 0 &&
+    typeof v.publishedAt === "string" && !Number.isNaN(Date.parse(v.publishedAt)) &&
+    typeof v.payload === "object" && v.payload !== null && !Array.isArray(v.payload)
+  );
+}
+
 export interface PublishResult {
   streamKey: string;
   id: string;
@@ -175,9 +196,16 @@ export class EventBus {
     this.sub.on("message", (ch, raw) => {
       if (ch !== channel) return;
       try {
-        handler(JSON.parse(raw) as Record<string, unknown>);
+        const message: unknown = JSON.parse(raw);
+        // Channel messages are not envelopes, but they are still expected to be
+        // JSON objects. Forwarding `null`, an array or a scalar makes handlers
+        // such as round.tick broadcast garbage to every connected player.
+        if (typeof message === "object" && message !== null && !Array.isArray(message)) {
+          handler(message as Record<string, unknown>);
+        }
       } catch {
-        handler({ raw });
+        // A truncated frame is not a message. Dropping it is safer than
+        // inventing a `{ raw }` payload that looks like a valid one.
       }
     });
     return async () => {
@@ -224,13 +252,23 @@ export class EventBus {
             await this.consumer.xack(streamKey, group, streamId);
             continue;
           }
-          let envelope: EventEnvelope;
+          let parsed: unknown;
           try {
-            envelope = JSON.parse(raw) as EventEnvelope;
+            parsed = JSON.parse(raw);
           } catch {
+            await this.publishToDlq(type, { raw, streamId }, "invalid JSON envelope");
             await this.consumer.xack(streamKey, group, streamId);
             continue;
           }
+          if (!isEventEnvelope(parsed)) {
+            // The stream entry belongs to `type` even when its payload is
+            // corrupt, so it can still be quarantined under a recoverable key.
+            onError?.(new Error(`invalid event envelope on ${streamKey}:${streamId}`));
+            await this.publishToDlq(type, { raw, streamId }, "invalid event envelope");
+            await this.consumer.xack(streamKey, group, streamId);
+            continue;
+          }
+          const envelope = parsed;
           // Retry the handler up to `maxRetries` times before dead-lettering.
           // Previously every failure was DLQ'd on the first attempt, which
           // silently ignored the documented `maxRetries` option.
@@ -249,15 +287,7 @@ export class EventBus {
               attempt += 1;
               onError?.(err);
               if (attempt > maxRetries) {
-                await this.consumer.xadd(
-                  toDlqKey(type),
-                  "MAXLEN",
-                  "~",
-                  String(STREAM_MAXLEN),
-                  "*",
-                  "envelope",
-                  JSON.stringify({ ...envelope, error: String(err) }),
-                );
+                await this.publishToDlq(type, envelope, err);
                 await this.consumer.xack(streamKey, group, streamId);
                 break;
               }
@@ -286,7 +316,7 @@ export class EventBus {
     };
   }
 
-  async publishToDlq(type: string, envelope: EventEnvelope, cause: unknown): Promise<void> {
+  async publishToDlq(type: string, envelope: object, cause: unknown): Promise<void> {
     await this.producer.xadd(
       toDlqKey(type),
       "MAXLEN",

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { EventBus } from "@gp/event-bus";
+import { EventBus, isEventEnvelope } from "@gp/event-bus";
 import { Redis } from "ioredis";
 
 const REDIS_URL = process.env.REDIS_URL ?? "redis://localhost:6379";
@@ -38,6 +38,33 @@ if (!redisAvailable) {
       `           Start one with: docker run -d -p 6379:6379 redis:7-alpine redis-server --appendonly no`,
   );
 }
+
+describe("event envelope validation", () => {
+  const valid = {
+    id: "01J0000000000000000000000",
+    type: "bet.placed",
+    publishedAt: "2026-01-01T00:00:00.000Z",
+    payload: { betId: "b1", amount: "1.00000000" },
+  };
+
+  it("accepts a well-formed envelope", () => {
+    expect(isEventEnvelope(valid)).toBe(true);
+  });
+
+  it.each([
+    ["null", null],
+    ["an array", []],
+    ["a scalar", 42],
+    ["a missing payload", { id: "i", type: "bet.placed", publishedAt: valid.publishedAt }],
+    ["a string payload", { ...valid, payload: "not-an-object" }],
+    ["an array payload", { ...valid, payload: [] }],
+    ["a missing id", { ...valid, id: undefined }],
+    ["a bad timestamp", { ...valid, publishedAt: "not-a-date" }],
+    ["a missing type", { ...valid, type: undefined }],
+  ])("rejects %s", (_label, value) => {
+    expect(isEventEnvelope(value)).toBe(false);
+  });
+});
 
 describe.skipIf(!redisAvailable)("event-bus (integration: requires redis on localhost)", () => {
   let bus: EventBus;
@@ -112,5 +139,45 @@ describe.skipIf(!redisAvailable)("event-bus (integration: requires redis on loca
     const dlq = await client.xrange(`dlq:${type}`, "-", "+");
     await client.quit();
     expect(dlq.length).toBeGreaterThan(0);
+  });
+
+  it("quarantines a malformed envelope instead of handing it to a service", async () => {
+    const type = `bet.placed.${Date.now()}` as any;
+    const handler = vi.fn();
+    const stop = await bus.subscribe(handler, [type], {
+      group: `${GROUP}-malformed`,
+      consumer: `${CONSUMER}-malformed`,
+    });
+    await new Promise((r) => setTimeout(r, 100));
+
+    const client = new (await import("ioredis")).default(REDIS_URL);
+    // A publisher bug (or an operator editing the stream) can put an envelope
+    // with no payload on a live settlement stream.
+    await client.xadd(`events:${type}`, "*", "envelope", JSON.stringify({ id: "x", type }));
+    await new Promise((r) => setTimeout(r, 300));
+
+    expect(handler).not.toHaveBeenCalled();
+    const dlq = await client.xrange(`dlq:${type}`, "-", "+");
+    expect(dlq.length).toBe(1);
+    await client.quit();
+    await stop();
+  });
+
+  it("drops a non-object channel message instead of broadcasting it", async () => {
+    const channel = `round.tick.test-${process.pid}`;
+    const handler = vi.fn();
+    const unsub = await bus.subscribeChannel(channel, handler);
+    await new Promise((r) => setTimeout(r, 50));
+
+    const client = new (await import("ioredis")).default(REDIS_URL);
+    await client.publish(channel, "null");
+    await client.publish(channel, "[1,2,3]");
+    await client.publish(channel, JSON.stringify({ roundId: "r1", multiplier: "1.50" }));
+    await new Promise((r) => setTimeout(r, 200));
+
+    expect(handler).toHaveBeenCalledTimes(1);
+    expect(handler).toHaveBeenCalledWith({ roundId: "r1", multiplier: "1.50" });
+    await client.quit();
+    await unsub();
   });
 });

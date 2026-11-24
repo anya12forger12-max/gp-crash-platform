@@ -78,6 +78,11 @@ and prose disagree, change the prose in the same commit as the code.
 - Events are notifications, not commands. The receiving service re-reads
   authoritative state before acting; a duplicated or reordered delivery must
   not double-credit a wallet or settle a bet twice.
+- Consumers validate the envelope structure (`id`, `type`, `publishedAt`, object
+  `payload`) before dispatch. Malformed entries are dead-lettered under their
+  stream's type, never handed to a handler; non-object channel messages are
+  dropped. A corrupt event must not become an exception inside a settlement
+  path or a garbage broadcast to every socket.
 - Audit entries hash the canonical JSON of the entire stored row plus the
   previous hash. `admin.audit_logs` rejects UPDATE/DELETE/TRUNCATE in the
   database; maintenance access is an explicit session flag for fixtures and
