@@ -62,7 +62,7 @@ export interface ReferralRepository {
 
 const randomBytes = (n: number): Uint8Array => {
   const b = new Uint8Array(n);
-  for (let i = 0; i < n; i++) b[i] = Math.floor(Math.random() * 256);
+  for (let i = 0; i < n; i++) b[i] = crypto.randomInt(0, 256);
   return b;
 };
 
