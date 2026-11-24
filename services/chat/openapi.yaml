@@ -32,6 +32,7 @@ paths:
   /v1/chat/rooms/{roomId}/messages:
     post:
       summary: Post a chat message
+      description: The room in the URL is authoritative. A `room` in the body is accepted only when it matches the URL; a mismatch is a 400.
       operationId: postChatMessage
       parameters:
         - name: roomId
