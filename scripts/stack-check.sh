@@ -47,6 +47,15 @@ for d in sorted(pathlib.Path("services").iterdir()):
         owned[name] = m.group(1)
     if "healthcheck" not in services[name]:
         problems.append(f"{name}: no healthcheck, so readiness is unobservable")
+    # Only the gateway may be published on the host. Every other service is
+    # internal: publishing its port bypasses the gateway's auth, rate limits and
+    # trusted-proxy checks, which is how an internal debit route became public.
+    if "ports" in services[name] and name != "api-gateway":
+        problems.append(f"{name}: publishes a host port; only api-gateway may be public")
+
+pg_ports = (doc.get("services", {}).get("postgres", {}) or {}).get("ports") or []
+if any(not str(p).startswith("127.0.0.1:") for p in pg_ports):
+    problems.append("postgres must bind to loopback only; a public database is not a dev convenience")
 
 for name, schema in sorted(owned.items()):
     url = (services[name].get("environment") or {}).get("DATABASE_URL", "")

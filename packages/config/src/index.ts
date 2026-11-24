@@ -51,6 +51,43 @@ export function walletServiceToken(env: { WALLET_SERVICE_TOKEN?: string; SERVICE
 }
 
 /**
+ * Strip the IPv4-mapped prefix Node reports for loopback peers so a configured
+ * `127.0.0.1` matches the socket's `::ffff:127.0.0.1` (and vice versa).
+ */
+export function normalizeIp(value: string): string {
+  const trimmed = value.trim();
+  return trimmed.startsWith("::ffff:") ? trimmed.slice(7) : trimmed;
+}
+
+/** Parse a comma-separated allowlist of proxy peers into a comparable set. */
+export function parseTrustedProxies(value: string | undefined): Set<string> {
+  return new Set((value ?? "").split(",").map(normalizeIp).filter((ip) => ip.length > 0));
+}
+
+/**
+ * Resolve the client address from a request, consulting forwarding headers ONLY
+ * when the immediate peer is an explicitly trusted proxy.
+ *
+ * The rightmost X-Forwarded-For hop is chosen because that is the value an
+ * edge proxy appends; the leftmost is client-controlled. X-Real-IP is preferred
+ * because a correctly configured edge overwrites it with $remote_addr.
+ */
+export function clientIpFromRequest(
+  req: { headers: Record<string, unknown>; socket?: { remoteAddress?: string } },
+  trusted: ReadonlySet<string>,
+): string {
+  const peer = normalizeIp(req.socket?.remoteAddress ?? "unknown");
+  if (!trusted.has(peer)) return peer;
+  const real = req.headers["x-real-ip"];
+  if (typeof real === "string" && real.trim().length > 0) return real.trim();
+  const forwarded = req.headers["x-forwarded-for"];
+  if (typeof forwarded === "string" && forwarded.trim().length > 0) {
+    return forwarded.split(",").map((v) => v.trim()).filter(Boolean).at(-1) ?? peer;
+  }
+  return peer;
+}
+
+/**
  * Secrets that must never share a value in a deployed environment.
  *
  * Reusing one value collapses the trust boundaries between components: a minted

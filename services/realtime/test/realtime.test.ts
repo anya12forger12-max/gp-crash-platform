@@ -90,6 +90,9 @@ function makeHandle(game: GameClient = new StubGame(), bus = new FakeEventBus(),
     // the bet path is fail-closed, so this suite must say its player may play.
     // Silence is not "unrestricted", it is "no control", which refuses every bet.
     checkResponsibleGaming: async () => ({ allowed: true }),
+    // A revocable token needs a live marker. makeToken uses the userId as sid,
+    // mirroring the `session:<sid>` key auth maintains in Redis.
+    sessionStore: { get: async (key: string) => (key.startsWith("session:") ? key.slice("session:".length) : null) },
   });
   return { handle, bus, game: game as StubGame, http };
 }

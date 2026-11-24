@@ -15,10 +15,10 @@ export interface SocketIdentity {
   roles: string[];
   /**
    * Live-session id from the access token. Auth deletes `session:<sid>` on
-   * logout, password reset and suspension, so its absence means a signed but
-   * revoked token. Pre-`sid` tokens are accepted for rolling compatibility.
+   * logout, password reset and suspension, so its absence means the token is
+   * not revocable and cannot be accepted on a socket.
    */
-  sessionId?: string;
+  sessionId: string;
 }
 
 /** Redis-shaped seam for checking whether a token's session is still live. */
@@ -29,15 +29,15 @@ export interface SessionStore {
 /**
  * Fail-closed session-liveness check, mirroring the REST gateway.
  *
- * A token without `sid` predates revocation support and stays valid for rolling
- * deployments. A token *with* `sid` must find a matching `session:<sid>` value;
- * if the store is unreachable or unconfigured, the safe answer is refusal.
+ * Verification already refuses sid-less tokens; here the liveness key must
+ * match too. If the store is unreachable or unconfigured, the safe answer is
+ * refusal -- a socket stays connected for hours, so an unchecked token would
+ * survive logout for far longer than an HTTP request would.
  */
 export async function sessionStillLive(
   store: SessionStore | undefined,
   identity: SocketIdentity,
 ): Promise<boolean> {
-  if (!identity.sessionId) return true;
   if (!store) return false;
   try {
     return (await store.get(`session:${identity.sessionId}`)) === identity.userId;
@@ -89,17 +89,22 @@ export function verifyHandshakeToken(
       return { ok: false, reason: "invalid" };
     }
 
-    const roles = Array.isArray(claims.roles)
-      ? claims.roles.filter((r): r is string => typeof r === "string")
-      : [];
+    // Tokens carry a singular `role` claim (see auth's mintAccessToken). Reading
+    // a plural `roles` array meant every real token produced an empty role list
+    // here, so any socket-side role check silently saw a player with no role.
+    const role = typeof claims.role === "string" ? claims.role : null;
+    const sid = claims.sid;
+    if (!role || typeof sid !== "string" || sid.length === 0) {
+      return { ok: false, reason: "invalid" };
+    }
 
     return {
       ok: true,
       identity: {
         userId,
         username: typeof claims.username === "string" ? claims.username : undefined,
-        roles,
-        sessionId: typeof claims.sid === "string" && claims.sid.length > 0 ? claims.sid : undefined,
+        roles: [role],
+        sessionId: sid,
       },
     };
   } catch (err) {

@@ -1,4 +1,4 @@
-import { registerErrorHandler, walletServiceToken } from "@gp/config";
+import { registerErrorHandler, walletServiceToken, clientIpFromRequest, parseTrustedProxies } from "@gp/config";
 import Fastify, { type FastifyInstance, type FastifyReply } from "fastify";
 import bcrypt from "bcryptjs";
 import { randomUUID } from "node:crypto";
@@ -43,19 +43,15 @@ function pub(reply: FastifyReply, data: object): FastifyReply {
 const ROLE_LEVELS: Record<AdminRole, number> = { superadmin: 4, finance: 3, risk: 2, support: 1 };
 const DLQ_TYPE_RE = /^[A-Za-z0-9._:-]{1,128}$/;
 
-function clientIp(req: { headers: Record<string, unknown>; socket?: { remoteAddress?: string } }): string {
-  // The leftmost X-Forwarded-For hop is client-controlled. Prefer the header
-  // the edge proxy overwrites, then its rightmost appended hop, and only then
-  // the socket address -- an admin session bound to a spoofable value is not
-  // bound at all.
-  const real = req.headers["x-real-ip"];
-  if (typeof real === "string" && real.trim().length > 0) return real.trim();
-  const fwd = req.headers["x-forwarded-for"];
-  if (typeof fwd === "string" && fwd.length > 0) {
-    const hops = fwd.split(",").map((v) => v.trim()).filter(Boolean);
-    if (hops.length > 0) return hops[hops.length - 1]!;
-  }
-  return req.socket?.remoteAddress ?? "unknown";
+function clientIp(
+  req: { headers: Record<string, unknown>; socket?: { remoteAddress?: string } },
+  trusted: ReadonlySet<string>,
+): string {
+  // Forwarding headers are consulted only from an allowlisted proxy peer. An
+  // admin token is bound to this address and the audit trail hashes it, so a
+  // caller who could set X-Real-IP could otherwise mint a token bound to an
+  // address they do not own and evade the binding on every later request.
+  return clientIpFromRequest(req, trusted);
 }
 
 function clientUa(req: { headers: Record<string, unknown> }): string {
@@ -71,6 +67,7 @@ function headerString(headers: Record<string, unknown>, name: string): string | 
 export async function buildAdminService(opts: AdminAppBuildOptions): Promise<FastifyInstance> {
   const { env, repo, redis } = opts;
   void redis;
+  const trustedProxies = parseTrustedProxies(env.TRUSTED_PROXY_IPS);
   const bus = opts.bus;
   const publish = opts.publish ?? ((type: InternalEventType, payload: Record<string, unknown>) => new EventBus(env.REDIS_URL).publish(type, payload));
   const app = Fastify({ logger: { level: env.LOG_LEVEL } });
@@ -119,10 +116,13 @@ export async function buildAdminService(opts: AdminAppBuildOptions): Promise<Fas
     return t.length > 0 ? t : null;
   };
 
-  const requireRole = (roles: AdminRole[] | "all") => async (req: { headers: Record<string, unknown> }, reply: FastifyReply) => {
+  const requireRole = (roles: AdminRole[] | "all") => async (
+    req: { headers: Record<string, unknown>; socket?: { remoteAddress?: string } },
+    reply: FastifyReply,
+  ) => {
     const token = bearerToken(req);
     if (!token) return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "missing bearer token");
-    const result = verifyAdminToken(env.ADMIN_JWT_SECRET, token, clientIp(req), clientUa(req));
+    const result = verifyAdminToken(env.ADMIN_JWT_SECRET, token, clientIp(req, trustedProxies), clientUa(req));
     if (!result.ok) return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, result.reason);
     const caretaker = await repo.findById(result.adminId);
     if (!caretaker || !caretaker.active) return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "admin account inactive");
@@ -132,7 +132,7 @@ export async function buildAdminService(opts: AdminAppBuildOptions): Promise<Fas
     (req.headers as Record<string, unknown>)["x-admin"] = JSON.stringify({
       id: caretaker.id,
       role: caretaker.role,
-      ip: clientIp(req),
+      ip: clientIp(req, trustedProxies),
       ua: clientUa(req),
     });
     return undefined;
@@ -158,7 +158,7 @@ export async function buildAdminService(opts: AdminAppBuildOptions): Promise<Fas
     if (!caretaker.totpSecret || !verifyTotp(caretaker.totpSecret, totp)) {
       return deny(reply, 401, ERROR_CODES.INVALID_OTP, "invalid TOTP code");
     }
-    const ip = clientIp(req);
+    const ip = clientIp(req, trustedProxies);
     const ua = clientUa(req);
     const token = mintAdminToken(env.ADMIN_JWT_SECRET, { adminId: caretaker.id, role: caretaker.role, ip, userAgent: ua }, env.ADMIN_JWT_TTL_MS);
     // Deliberately not `required`: an audit-table outage must not lock every

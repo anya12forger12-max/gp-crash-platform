@@ -45,7 +45,7 @@ class StubGame implements GameClient {
 /** Mint an access token carrying the live-session claim the auth service adds. */
 function sidToken(userId: string, sessionId: string): string {
   return jwt.sign(
-    { sub: userId, type: "access", sid: sessionId, roles: [] },
+    { sub: userId, type: "access", sid: sessionId, role: "player" },
     env.JWT_ACCESS_SECRET,
     { algorithm: "HS256", issuer: "gp-auth", expiresIn: 3600 },
   );

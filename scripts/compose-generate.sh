@@ -183,7 +183,8 @@ lines = [
 "      POSTGRES_USER: gp",
 "      POSTGRES_PASSWORD: gp_dev_password",
 "      POSTGRES_DB: gp",
-"    ports: [\"5432:5432\"]",
+"    # Loopback only: the database is an internal dependency, never a public API.",
+"    ports: [\"127.0.0.1:5432:5432\"]",
 "    networks: [gp]",
 "    volumes: [pgdata:/var/lib/postgresql/data]",
 "    healthcheck:",
@@ -236,7 +237,13 @@ for svc in sorted(port_of):
     env.update(COMMON)
     env = {k: v for k, v in env.items() if v is not None}
     body = [f"  {svc}:", f"    image: gp/{svc}:local", "    restart: unless-stopped",
-            "    networks: [gp]", f"    ports: [\"{port}:{port}\"]", "    environment:"]
+            "    networks: [gp]"]
+    if svc == "api-gateway":
+        # Only the gateway is a public surface. Publishing every service port
+        # exposed wallet debit/credit, admin and the internal bet routes directly
+        # to the host, bypassing the gateway's auth, rate limits and proxy checks.
+        body += [f"    ports: [\"{port}:{port}\"]"]
+    body.append("    environment:")
     for k in sorted(env):
         body.append(f"      {k}: \"{env[k]}\"")
     deps = ["      redis:", "        condition: service_healthy"]

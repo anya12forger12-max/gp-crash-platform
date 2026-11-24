@@ -43,7 +43,15 @@ describe("lobby chat", () => {
     const fakeHttp = Fastify({ logger: false }) as unknown as { server: HttpServer };
     http = fakeHttp;
     const game = { placeBet: async () => ({ ok: true }), cashoutBet: async () => ({ ok: true }), cancelBet: async () => ({ ok: true }) } as never;
-    handle = buildRealtime({ env, game, eventBus: new FakeBus() as never, logger: { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} }, httpServer: fakeHttp.server, checkResponsibleGaming: async () => ({ allowed: true }) });
+    handle = buildRealtime({
+      env,
+      game,
+      eventBus: new FakeBus() as never,
+      logger: { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} },
+      httpServer: fakeHttp.server,
+      checkResponsibleGaming: async () => ({ allowed: true }),
+      sessionStore: { get: async (key: string) => (key.startsWith("session:") ? key.slice("session:".length) : null) },
+    });
     await new Promise<void>((r) => fakeHttp.server.listen(0, r));
     const addr = fakeHttp.server.address();
     const port = typeof addr === "object" && addr ? addr.port : 0;

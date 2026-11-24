@@ -20,6 +20,12 @@ export const adminRiskEnvSchema = z.object({
   SERVICE_TOKEN: z.string().min(16),
   ADMIN_JWT_SECRET: z.string().min(16),
   ADMIN_JWT_TTL_MS: z.coerce.number().int().positive().default(15 * 60 * 1000),
+  /**
+   * Peers allowed to supply X-Real-IP / X-Forwarded-For. Admin tokens bind to
+   * the client address and every action is hashed into the audit trail with it;
+   * trusting those headers from any caller made both controls spoofable.
+   */
+  TRUSTED_PROXY_IPS: z.string().default("127.0.0.1,::1,::ffff:127.0.0.1"),
   SEED_ADMIN_EMAIL: z.string().email().optional(),
   SEED_ADMIN_PASSWORD: z.string().min(8).optional(),
   AUTH_URL: z.string().url().optional(),

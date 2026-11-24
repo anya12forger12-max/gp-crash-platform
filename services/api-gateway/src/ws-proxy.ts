@@ -1,6 +1,7 @@
 import { WebSocket, WebSocketServer } from "ws";
 import type { IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
+import { clientIpFromRequest, parseTrustedProxies } from "@gp/config";
 
 /**
  * WebSocket upgrade proxy for the gateway.
@@ -64,15 +65,13 @@ export function redactSocketUrl(url?: string): string {
  * real client; a client-supplied chain is never taken verbatim.
  */
 export function upgradeClientIp(req: UpgradeRequestLike, trustedProxies: readonly string[]): string {
-  const peer = req.socket?.remoteAddress ?? "unknown";
-  if (!trustedProxies.includes(peer)) return peer;
-  const realIp = req.headers["x-real-ip"];
-  if (typeof realIp === "string" && realIp.trim().length > 0) return realIp.trim();
-  const forwarded = req.headers["x-forwarded-for"];
-  if (typeof forwarded === "string" && forwarded.trim().length > 0) {
-    return forwarded.split(",").at(-1)?.trim() || peer;
-  }
-  return peer;
+  return clientIpFromRequest(
+    {
+      headers: req.headers as Record<string, unknown>,
+      socket: req.socket,
+    },
+    parseTrustedProxies(trustedProxies.join(",")),
+  );
 }
 
 /** Strip a query token down to a bare JWT, or find one in the auth payload. */
@@ -258,11 +257,11 @@ export function installUpgradeProxy(
       // reach the gateway directly cannot rotate a header to escape its budget.
       // Existing sockets are unaffected by a limiter outage -- only new
       // upgrades wait -- so failing closed here does not drop live play.
-      const trusted = String(env.TRUSTED_PROXY_IPS ?? "")
-        .split(",")
-        .map((ip) => ip.trim())
-        .filter(Boolean);
-      const clientIp = upgradeClientIp(req, trusted);
+      const trusted = parseTrustedProxies(env.TRUSTED_PROXY_IPS);
+      const clientIp = clientIpFromRequest(
+        { headers: req.headers as Record<string, unknown>, socket: req.socket },
+        trusted,
+      );
       const limit = await rateLimit(clientIp).catch(() => ({
         allowed: false as const,
         retryAfterMs: 1000,

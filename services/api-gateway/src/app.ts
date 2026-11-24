@@ -1,4 +1,4 @@
-import { registerErrorHandler, fetchWithTimeout } from "@gp/config";
+import { registerErrorHandler, fetchWithTimeout, normalizeIp, parseTrustedProxies } from "@gp/config";
 import { randomUUID } from "node:crypto";
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
 import cors, { type FastifyCorsOptions } from "@fastify/cors";
@@ -149,7 +149,7 @@ function extractBearer(authorization: string | undefined): string | null {
 }
 
 type VerifiedJwt =
-  | { ok: true; userId: string; deviceId: string | null; role: string; sessionId: string | null }
+  | { ok: true; userId: string; deviceId: string | null; role: string; sessionId: string }
   | { ok: false };
 
 function verifyJwt(token: string, secret: string): VerifiedJwt {
@@ -170,7 +170,10 @@ function verifyJwt(token: string, secret: string): VerifiedJwt {
     const userId = decoded.sub;
     const role = typeof decoded.role === "string" ? decoded.role : "player";
     const deviceId = typeof decoded.deviceId === "string" ? decoded.deviceId : null;
-    const sessionId = typeof decoded.sid === "string" ? decoded.sid : null;
+    // Every access token minted by auth carries sid. A token without it cannot
+    // be revoked, so it is refused rather than accepted as immortal.
+    const sessionId = decoded.sid;
+    if (typeof sessionId !== "string" || sessionId.length === 0) return { ok: false };
     return { ok: true, userId, deviceId, role, sessionId };
   } catch {
     return { ok: false };
@@ -367,15 +370,15 @@ export async function buildGateway(opts: GatewayBuildOptions): Promise<FastifyIn
   const corsOrigins = parseOrigins(env.CORS_ORIGIN, env.NODE_ENV === "production");
   const proxy = opts.proxy ?? defaultProxy;
   const socketProxy = opts.socketProxy ?? defaultSocketProxy;
+  const trustedProxies = parseTrustedProxies(env.TRUSTED_PROXY_IPS);
   const app = Fastify({
     logger: { level: env.LOG_LEVEL },
     genReqId: mintRequestId,
-    // The deployment fronts the gateway with exactly one nginx hop, which
-    // overwrites X-Forwarded-For with $remote_addr. Trusting *every* hop
-    // (`true`) let any client append its own X-Forwarded-For value when the
-    // gateway was reachable directly and pick an unthrottled address. A hop
-    // count bounds that to the single documented proxy.
-    trustProxy: (_address, hop) => hop === 0,
+    // A single hop from an explicit allowlist, never "any client". The gateway
+    // is fronted by one nginx peer which overwrites X-Forwarded-For; trusting
+    // every peer at hop 0 let a directly reachable caller append that header
+    // and choose an unthrottled address for admin and public rate limits.
+    trustProxy: (address, hop) => hop === 0 && trustedProxies.has(normalizeIp(address)),
   });
   registerErrorHandler(app);
 
@@ -467,24 +470,20 @@ export async function buildGateway(opts: GatewayBuildOptions): Promise<FastifyIn
 
     /**
      * A signed token is not enough: logout, password reset and admin suspension
-     * delete `session:<sid>` in auth, but the old gateway accepted the bearer for
-     * the rest of its TTL -- there was no way to kill a stolen token. Check the
-     * live-session marker auth maintains. Tokens predating the `sid` claim are
-     * still accepted for rolling-deploy compatibility; every token minted by the
-     * current auth service carries one and is therefore revocable.
+     * delete `session:<sid>` in auth. The live-session check is unconditional;
+     * verifyJwt already refused sid-less tokens, so there is no immortal token
+     * left to fall through it.
      */
-    if (verified.sessionId) {
-      let live: string | null;
-      try {
-        live = await redis.get(sessionKey(verified.sessionId));
-      } catch {
-        // Redis is the authority on revocation; if it cannot be read the safe
-        // answer is to refuse rather than let a logged-out token through.
-        return deny(reply, 503, ERROR_CODES.SERVICE_UNAVAILABLE, "session store unavailable");
-      }
-      if (live !== verified.userId) {
-        return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "session revoked");
-      }
+    let live: string | null;
+    try {
+      live = await redis.get(sessionKey(verified.sessionId));
+    } catch {
+      // Redis is the authority on revocation; if it cannot be read the safe
+      // answer is to refuse rather than let a logged-out token through.
+      return deny(reply, 503, ERROR_CODES.SERVICE_UNAVAILABLE, "session store unavailable");
+    }
+    if (live !== verified.userId) {
+      return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "session revoked");
     }
 
     /**

@@ -16,18 +16,28 @@ import jwt from "jsonwebtoken";
  */
 
 const SECRET = "gateway-access-secret-0123456789";
+const sidFor = (sub: string) => `session-${sub}`;
 const token = (sub: string) =>
-  jwt.sign({ sub, role: "player", type: "access" }, SECRET, { algorithm: "HS256", issuer: "gp-auth", expiresIn: 3600 });
+  jwt.sign({ sub, role: "player", sid: sidFor(sub), type: "access" }, SECRET, {
+    algorithm: "HS256",
+    issuer: "gp-auth",
+    expiresIn: 3600,
+  });
 
 let seq = 0;
 /** a fresh redis and a fresh account per test: the decision cache is keyed by userId */
-const fresh = () => ({
-  redis: new Redis() as never,
-  serviceToken: "0123456789abcdef0123456789",
-  userId: `test-user-${++seq}`,
-  method: "GET",
-  path: "/v1/wallet/balance",
-});
+const fresh = () => {
+  const redis = new Redis();
+  const userId = `test-user-${++seq}`;
+  void redis.set(`session:${sidFor(userId)}`, userId);
+  return {
+    redis: redis as never,
+    serviceToken: "0123456789abcdef0123456789",
+    userId,
+    method: "GET",
+    path: "/v1/wallet/balance",
+  };
+};
 
 const base = fresh();
 
@@ -268,9 +278,13 @@ describe("end to end through the gateway", () => {
       CORS_ORIGIN: "http://localhost:5173",
       LOG_LEVEL: "silent",
     });
+    const redis = new Redis();
+    for (const user of ["player-1", "referral-claim-user", "vip-claim-user"]) {
+      void redis.set(`session:${sidFor(user)}`, user);
+    }
     return buildGateway({
       env,
-      redis: new Redis() as never,
+      redis: redis as never,
       proxy,
       responsibleGaming: rg as never,
     });
@@ -294,8 +308,10 @@ describe("end to end through the gateway", () => {
       REFERRAL_URL: "http://referral", OTA_URL: "http://ota", ADMIN_RISK_URL: "http://admin-risk",
       CORS_ORIGIN: "http://localhost:5173", LOG_LEVEL: "silent",
     });
+    const redis2 = new Redis();
+    void redis2.set(`session:${sidFor("player-1")}`, "player-1");
     const app2 = await buildGateway({
-      env, redis: new Redis() as never,
+      env, redis: redis2 as never,
       proxy: async () => { gameReached = true; return { status: 200, headers: new Headers(), body: "{}" }; },
       responsibleGaming: (async () => ({ allowed: false, code: "SELF_EXCLUDED" })) as never,
     });

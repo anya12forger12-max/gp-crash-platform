@@ -42,11 +42,18 @@ const env = gatewayEnvSchema.parse({
   LOG_LEVEL: "silent",
 });
 
+const TEST_SID = "session-user-123";
 const playerToken = jwt.sign(
-  { sub: "user-123", role: "player", deviceId: "dev-1", type: "access" },
+  { sub: "user-123", role: "player", deviceId: "dev-1", sid: TEST_SID, type: "access" },
   env.JWT_ACCESS_SECRET,
   { algorithm: "HS256", issuer: "gp-auth" },
 );
+
+function liveRedis(): Redis {
+  const redis = new Redis();
+  void redis.set(`session:${TEST_SID}`, "user-123");
+  return redis;
+}
 
 type ProxyFn = (url: string, init: RequestInit) => Promise<{ status: number; headers: Headers; body: string }>;
 
@@ -67,7 +74,7 @@ async function call(
   const app = await buildGateway({
     responsibleGaming: opts.rg ?? (async () => ({ allowed: true })),
     env,
-    redis: new Redis(),
+    redis: liveRedis(),
     proxy,
   });
   const res = await app.inject({
@@ -85,7 +92,7 @@ const headersOf = (init?: RequestInit): Record<string, string> =>
 
 describe("gateway routes every prefix it maps", () => {
   beforeEach(async () => {
-    await new Redis().flushall();
+    await liveRedis().flushall();
   });
 
   /**
@@ -200,7 +207,7 @@ describe("gateway routes every prefix it maps", () => {
     const app = await buildGateway({
       responsibleGaming: async () => ({ allowed: true }),
       env: bare,
-      redis: new Redis(),
+      redis: liveRedis(),
       proxy,
     });
     const res = await app.inject({

@@ -13,6 +13,8 @@ export interface AccessTokenClaims {
   sub: string;
   role: string;
   deviceId: string | null;
+  /** Required: without it no consumer can revoke this token on logout. */
+  sid: string;
   type: typeof ACCESS_TOKEN_TYPE;
   iat: number;
   exp: number;
@@ -30,7 +32,9 @@ export function mintAccessToken(
   role: string,
   deviceId: string | null,
   ttlMs: number,
-  sessionId?: string,
+  // A caller that has no session id yet still gets a revocable token: an
+  // access token without sid was immutable for its whole TTL at every consumer.
+  sessionId: string = newUuid(),
 ): string {
   // No `notBefore`. jsonwebtoken treats a numeric notBefore as a DELTA IN
   // SECONDS from iat, and passing Date.now() (milliseconds) here once produced
@@ -40,7 +44,7 @@ export function mintAccessToken(
   // stayed green, because it only ever decoded. iat already states when the
   // token starts being valid.
   return jwt.sign(
-    { type: ACCESS_TOKEN_TYPE, role, deviceId, ...(sessionId ? { [SESSION_ID_CLAIM]: sessionId } : {}) },
+    { type: ACCESS_TOKEN_TYPE, role, deviceId, [SESSION_ID_CLAIM]: sessionId },
     secret,
     { algorithm: "HS256", subject: userId, issuer: "gp-auth", expiresIn: Math.floor(ttlMs / 1000) },
   );

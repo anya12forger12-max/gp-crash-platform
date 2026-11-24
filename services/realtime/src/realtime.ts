@@ -152,8 +152,9 @@ export interface RealtimeOptions {
    */
   checkResponsibleGaming?: typeof checkResponsibleGaming;
   /**
-   * Live-session store for access tokens carrying a `sid`. Production injects a
-   * Redis client; tests that mint sid-less tokens need no store.
+   * Live-session store for access tokens. Production injects a Redis client;
+   * without one every handshake is refused, because a token cannot be revoked
+   * on a socket that outlives its HTTP equivalent.
    */
   sessionStore?: SessionStore;
   /**
@@ -922,7 +923,7 @@ export function attachRedisAdapter(io: Server, env: RealtimeEnv): { pub: Redis; 
 
 export { HttpGameClient };
 export function makeToken(secret: string, userId: string, ttlSeconds = 3600): string {
-  return jwt.sign({ sub: userId, type: "access" }, secret, {
+  return jwt.sign({ sub: userId, type: "access", role: "player", sid: userId }, secret, {
     algorithm: "HS256",
     issuer: "gp-auth",
     expiresIn: ttlSeconds,

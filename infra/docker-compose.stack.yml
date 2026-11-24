@@ -21,7 +21,8 @@ services:
       POSTGRES_USER: gp
       POSTGRES_PASSWORD: gp_dev_password
       POSTGRES_DB: gp
-    ports: ["5432:5432"]
+    # Loopback only: the database is an internal dependency, never a public API.
+    ports: ["127.0.0.1:5432:5432"]
     networks: [gp]
     volumes: [pgdata:/var/lib/postgresql/data]
     healthcheck:
@@ -47,7 +48,6 @@ services:
     image: gp/admin-risk:local
     restart: unless-stopped
     networks: [gp]
-    ports: ["3011:3011"]
     environment:
       ADMIN_JWT_SECRET: "local-admin-secret-0123456789abcdefghi"
       ADMIN_JWT_TTL_MS: "900000"
@@ -134,7 +134,6 @@ services:
     image: gp/auth:local
     restart: unless-stopped
     networks: [gp]
-    ports: ["3001:3001"]
     environment:
       ADMIN_JWT_SECRET: "local-admin-secret-0123456789abcdefghi"
       ADMIN_RISK_URL: "http://admin-risk:3011"
@@ -172,7 +171,6 @@ services:
     image: gp/chat:local
     restart: unless-stopped
     networks: [gp]
-    ports: ["3016:3016"]
     environment:
       ADMIN_JWT_SECRET: "local-admin-secret-0123456789abcdefghi"
       ADMIN_RISK_URL: "http://admin-risk:3011"
@@ -208,7 +206,6 @@ services:
     image: gp/codenames:local
     restart: unless-stopped
     networks: [gp]
-    ports: ["3017:3017"]
     environment:
       ADMIN_JWT_SECRET: "local-admin-secret-0123456789abcdefghi"
       ADMIN_RISK_URL: "http://admin-risk:3011"
@@ -244,7 +241,6 @@ services:
     image: gp/game:local
     restart: unless-stopped
     networks: [gp]
-    ports: ["3003:3003"]
     environment:
       ADMIN_JWT_SECRET: "local-admin-secret-0123456789abcdefghi"
       ADMIN_RISK_URL: "http://admin-risk:3011"
@@ -281,7 +277,6 @@ services:
     image: gp/game-engine:local
     restart: unless-stopped
     networks: [gp]
-    ports: ["3018:3018"]
     environment:
       ADMIN_JWT_SECRET: "local-admin-secret-0123456789abcdefghi"
       ADMIN_RISK_URL: "http://admin-risk:3011"
@@ -317,7 +312,6 @@ services:
     image: gp/gin-rummy:local
     restart: unless-stopped
     networks: [gp]
-    ports: ["3019:3019"]
     environment:
       ADMIN_JWT_SECRET: "local-admin-secret-0123456789abcdefghi"
       ADMIN_RISK_URL: "http://admin-risk:3011"
@@ -353,7 +347,6 @@ services:
     image: gp/history:local
     restart: unless-stopped
     networks: [gp]
-    ports: ["3005:3005"]
     environment:
       ADMIN_JWT_SECRET: "local-admin-secret-0123456789abcdefghi"
       ADMIN_RISK_URL: "http://admin-risk:3011"
@@ -388,7 +381,6 @@ services:
     image: gp/leaderboard:local
     restart: unless-stopped
     networks: [gp]
-    ports: ["3020:3020"]
     environment:
       ADMIN_JWT_SECRET: "local-admin-secret-0123456789abcdefghi"
       ADMIN_RISK_URL: "http://admin-risk:3011"
@@ -423,7 +415,6 @@ services:
     image: gp/ota:local
     restart: unless-stopped
     networks: [gp]
-    ports: ["3009:3009"]
     environment:
       ADMIN_JWT_SECRET: "local-admin-secret-0123456789abcdefghi"
       ADMIN_RISK_URL: "http://admin-risk:3011"
@@ -461,7 +452,6 @@ services:
     image: gp/payment:local
     restart: unless-stopped
     networks: [gp]
-    ports: ["3006:3006"]
     environment:
       ADMIN_JWT_SECRET: "local-admin-secret-0123456789abcdefghi"
       ADMIN_RISK_URL: "http://admin-risk:3011"
@@ -505,7 +495,6 @@ services:
     image: gp/pictionary:local
     restart: unless-stopped
     networks: [gp]
-    ports: ["3021:3021"]
     environment:
       ADMIN_JWT_SECRET: "local-admin-secret-0123456789abcdefghi"
       ADMIN_RISK_URL: "http://admin-risk:3011"
@@ -541,7 +530,6 @@ services:
     image: gp/promotions:local
     restart: unless-stopped
     networks: [gp]
-    ports: ["3022:3022"]
     environment:
       ADMIN_JWT_SECRET: "local-admin-secret-0123456789abcdefghi"
       ADMIN_RISK_URL: "http://admin-risk:3011"
@@ -577,7 +565,6 @@ services:
     image: gp/realtime:local
     restart: unless-stopped
     networks: [gp]
-    ports: ["3010:3010"]
     environment:
       ADMIN_JWT_SECRET: "local-admin-secret-0123456789abcdefghi"
       ADMIN_RISK_URL: "http://admin-risk:3011"
@@ -617,7 +604,6 @@ services:
     image: gp/referral:local
     restart: unless-stopped
     networks: [gp]
-    ports: ["3008:3008"]
     environment:
       ADMIN_JWT_SECRET: "local-admin-secret-0123456789abcdefghi"
       ADMIN_RISK_URL: "http://admin-risk:3011"
@@ -654,7 +640,6 @@ services:
     image: gp/responsible-gaming:local
     restart: unless-stopped
     networks: [gp]
-    ports: ["3012:3012"]
     environment:
       ADMIN_JWT_SECRET: "local-admin-secret-0123456789abcdefghi"
       ADMIN_RISK_URL: "http://admin-risk:3011"
@@ -696,7 +681,6 @@ services:
     image: gp/rewards:local
     restart: unless-stopped
     networks: [gp]
-    ports: ["3013:3013"]
     environment:
       ADMIN_JWT_SECRET: "local-admin-secret-0123456789abcdefghi"
       ADMIN_RISK_URL: "http://admin-risk:3011"
@@ -735,7 +719,6 @@ services:
     image: gp/tournaments:local
     restart: unless-stopped
     networks: [gp]
-    ports: ["3014:3014"]
     environment:
       ADMIN_JWT_SECRET: "local-admin-secret-0123456789abcdefghi"
       ADMIN_RISK_URL: "http://admin-risk:3011"
@@ -777,7 +760,6 @@ services:
     image: gp/vip:local
     restart: unless-stopped
     networks: [gp]
-    ports: ["3007:3007"]
     environment:
       ADMIN_JWT_SECRET: "local-admin-secret-0123456789abcdefghi"
       ADMIN_RISK_URL: "http://admin-risk:3011"
@@ -814,7 +796,6 @@ services:
     image: gp/wallet:local
     restart: unless-stopped
     networks: [gp]
-    ports: ["3002:3002"]
     environment:
       ADMIN_JWT_SECRET: "local-admin-secret-0123456789abcdefghi"
       ADMIN_RISK_URL: "http://admin-risk:3011"

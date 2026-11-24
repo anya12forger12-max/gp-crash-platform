@@ -107,6 +107,7 @@ function makeHandle(game = new AviatorGame(), bus = new FakeEventBus(), checkRg:
     httpServer: http.server,
     fetchImpl: noFetch,
     checkResponsibleGaming: checkRg,
+    sessionStore: { get: async (key: string) => (key.startsWith("session:") ? key.slice("session:".length) : null) },
   });
   return { handle, bus, game, http };
 }
@@ -493,6 +494,7 @@ describe("Aviator REST compatibility (service-to-service)", () => {
       eventBus: new FakeEventBus().asBus(),
       useRedisAdapter: false,
       checkResponsibleGaming: async () => ({ allowed: true }),
+      sessionStore: { get: async (key: string) => (key.startsWith("session:") ? key.slice("session:".length) : null) },
     });
     try {
       const unauth = await svc.app.inject({ method: "POST", url: "/internal/aviator/my-info", payload: { name: "x" } });
@@ -523,6 +525,7 @@ describe("Aviator REST compatibility (service-to-service)", () => {
       game: game as unknown as HttpGameClient,
       useRedisAdapter: false,
       checkResponsibleGaming: async () => ({ allowed: true }),
+      sessionStore: { get: async (key: string) => (key.startsWith("session:") ? key.slice("session:".length) : null) },
     });
     const sockets: ClientSocket[] = [];
     try {

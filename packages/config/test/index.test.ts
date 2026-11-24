@@ -1,5 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { baseEnvSchema, classify, loadEnv, rgDecisionCacheKey, rgGatewayCacheKey, rgGatewayCachePattern } from "../src/index";
+import {
+  baseEnvSchema,
+  classify,
+  clientIpFromRequest,
+  loadEnv,
+  normalizeIp,
+  parseTrustedProxies,
+  rgDecisionCacheKey,
+  rgGatewayCacheKey,
+  rgGatewayCachePattern,
+} from "../src/index";
 
 const base = {
   SERVICE_TOKEN: "x".repeat(16),
@@ -66,6 +76,36 @@ describe("responsible-gaming route classification", () => {
     expect(classify("POST", "/v1/referral/claim")).toBe("play");
     expect(classify("POST", "/v1/vip/rakeback/claim")).toBe("play");
     expect(classify("POST", "/v1/promotions/summer/claim")).toBe("play");
+  });
+});
+
+describe("trusted proxy address resolution", () => {
+  const trusted = parseTrustedProxies("127.0.0.1, ::1");
+
+  it("matches the IPv4-mapped loopback form Node reports", () => {
+    expect(normalizeIp("::ffff:127.0.0.1")).toBe("127.0.0.1");
+    expect(trusted.has("::ffff:127.0.0.1")).toBe(true);
+  });
+
+  it("ignores forwarding headers from a client peer", () => {
+    expect(
+      clientIpFromRequest(
+        { headers: { "x-real-ip": "198.51.100.9", "x-forwarded-for": "198.51.100.9" }, socket: { remoteAddress: "203.0.113.7" } },
+        trusted,
+      ),
+    ).toBe("203.0.113.7");
+  });
+
+  it("uses the proxy's overwritten real-ip, then its rightmost forwarded hop", () => {
+    expect(
+      clientIpFromRequest({ headers: { "x-real-ip": "203.0.113.7" }, socket: { remoteAddress: "127.0.0.1" } }, trusted),
+    ).toBe("203.0.113.7");
+    expect(
+      clientIpFromRequest(
+        { headers: { "x-forwarded-for": "198.51.100.9, 203.0.113.7" }, socket: { remoteAddress: "::1" } },
+        trusted,
+      ),
+    ).toBe("203.0.113.7");
   });
 });
 
