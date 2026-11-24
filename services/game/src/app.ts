@@ -19,7 +19,7 @@ import {
 import { createHash, randomUUID } from "node:crypto";
 import { EventBus } from "@gp/event-bus";
 import type { GameEnv } from "./env.js";
-import type { GameRepository, BetRow, RoundRow, ServerSeedRow, BlackjackHandRow, PokerTableRow } from "./repo.js";
+import type { GameRepository, BetRow, RoundRow, ServerSeedRow, BlackjackHandRow, PokerTableRow, InstantPayoutRow } from "./repo.js";
 import type { CrashRoundEngine, PublishEvent } from "./engine.js";
 import { pad8, stakePayout, type GameRegistry } from "./engines/index.js";
 import type { WalletClient, WalletMoveResult } from "./wallet.js";
@@ -897,6 +897,55 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
   //
   // A timed game has a round that opens, accepts bets, and then ticks. An
   // instant game has none of that: the outcome is a function of the bet, so
+  /**
+   * Pay a decided instant-game win from the durable outbox.
+   *
+   * The wallet key is the one decided when the bet was placed, so a retry can
+   * never pay twice. The bet claim (conditional on `placed`) is what publishes
+   * the event, so a crash after the credit cannot produce two settlements.
+   */
+  const settleInstantPayout = async (payout: InstantPayoutRow, log: FastifyInstance["log"]): Promise<boolean> => {
+    const bet = await repo.getBet(payout.betId);
+    if (!bet) {
+      log.error({ betId: payout.betId }, "instant payout has no bet row");
+      return false;
+    }
+    const paid = await creditWithRetry(wallet, {
+      userId: payout.userId,
+      amount: payout.amount,
+      type: "payout",
+      idempotencyKey: payout.idempotencyKey,
+    });
+    if (!paid.ok) {
+      log.error({ betId: payout.betId, code: paid.code }, "instant payout retry failed; debt stays in the outbox");
+      return false;
+    }
+    const claimed = await repo.claimBetCashout(payout.betId, payout.multiplier, payout.amount);
+    if (!claimed) {
+      const current = await repo.getBet(payout.betId);
+      if (current?.status !== "cashed_out") {
+        // money moved but the row cannot be finalised: keep the outbox entry so
+        // an operator is not told the debt is gone
+        log.error({ betId: payout.betId, status: current?.status }, "paid instant win cannot be recorded as cash-out");
+        return false;
+      }
+    } else {
+      await publish("bet.settled", {
+        betId: bet.id,
+        userId: bet.userId,
+        roundId: bet.roundId,
+        game: payout.game,
+        amount: bet.amount,
+        multiplier: payout.multiplier,
+        payout: payout.amount,
+        won: true,
+        status: "cashed_out",
+      });
+    }
+    await repo.deleteInstantPayout(payout.betId);
+    return true;
+  };
+
   // there is no round window to check, no cash-out, and no ticker. The route is
   // shaped around that difference rather than pretending a slot is a crash round
   // with a very short timer -- which is the mistake a shared "place a bet"
@@ -943,6 +992,18 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
     // replays the stored outcome rather than betting the stake twice
     const existing = await repo.findBetByIdempotencyKey(idem.key, body.userId);
     if (existing) {
+      // A replay is also the repair surface for a win whose credit failed on
+      // the first attempt. The outbox row is durable, so a client retry (or an
+      // operator drain) can finish the payment without betting a second stake.
+      const pending = await repo.getInstantPayout(existing.id);
+      if (pending && (await settleInstantPayout(pending, req.log))) {
+        return pub(reply, {
+          bet: (await repo.getBet(existing.id)) ?? existing,
+          replay: true,
+          balance: null,
+          payoutDelivered: true,
+        });
+      }
       return pub(reply, { bet: existing, replay: true, balance: null });
     }
 
@@ -976,22 +1037,10 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
     const clientSeed = clientSeedFor(userSeed);
     const nonce = await repo.nextUserSeedNonce(body.userId, seed.id);
 
-    const betId = randomUUID();
-    // Derive the wallet key from the client's key, not the random bet id, so
-    // two concurrent requests with the same idempotency key cannot debit twice.
-    const walletKey = `bet:${deterministicUuid(idem.key)}`;
-    const wm = await wallet.debit({
-      userId: body.userId,
-      amount,
-      type: "bet",
-      idempotencyKey: walletKey,
-    });
-    if (!wm.ok) {
-      const status =
-        wm.code === "INSUFFICIENT_FUNDS" ? 422 : wm.code === "IDEMPOTENCY_CONFLICT" ? 409 : 500;
-      return denom(reply, status, (wm.code ?? ERROR_CODES.SERVICE_UNAVAILABLE) as string, wm.message ?? "wallet debit failed");
-    }
-
+    // Resolve the outcome BEFORE the wallet is touched. Each of these can fail
+    // (a mis-declared engine, a corrupt nonce, a throwing resolver), and after
+    // a debit every one of them left the stake in escrow with no bet row and no
+    // decided result -- a 500 only support could unwind.
     // The outcome is derived from the same commitment the fairness endpoints
     // already expose, so a second game inherits provable fairness rather than
     // needing its own proof surface.
@@ -1019,6 +1068,22 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
       houseEdge: config.houseEdge,
     }, wager);
     const payout = outcome.status === "lost" ? "0.00000000" : stakePayout(amount, outcome.multiplier);
+
+    const betId = randomUUID();
+    // Derive the wallet key from the client's key, not the random bet id, so
+    // two concurrent requests with the same idempotency key cannot debit twice.
+    const walletKey = `bet:${deterministicUuid(idem.key)}`;
+    const wm = await wallet.debit({
+      userId: body.userId,
+      amount,
+      type: "bet",
+      idempotencyKey: walletKey,
+    });
+    if (!wm.ok) {
+      const status =
+        wm.code === "INSUFFICIENT_FUNDS" ? 422 : wm.code === "IDEMPOTENCY_CONFLICT" ? 409 : 500;
+      return denom(reply, status, (wm.code ?? ERROR_CODES.SERVICE_UNAVAILABLE) as string, wm.message ?? "wallet debit failed");
+    }
 
     let bet: BetRow;
     try {
@@ -1049,6 +1114,19 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
         const twin = await findReplayBet(repo, idem.key, body.userId);
         if (twin) return pub(reply, { bet: twin, replay: true, balance: null });
       }
+      // A real insert failure means there is no bet to replay: the stake would
+      // sit in escrow forever. Return it with a key derived from the same
+      // client idempotency key, so a retry cannot refund a second time.
+      const refund = await wallet.credit({
+        userId: body.userId,
+        amount,
+        type: "bet_refund",
+        idempotencyKey: `bet-rollback:${deterministicUuid(idem.key)}`,
+      });
+      req.log.error(
+        { err, userId: body.userId, game: code, refunded: refund.ok },
+        "instant bet insert failed; stake returned",
+      );
       throw err;
     }
 
@@ -1064,13 +1142,24 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
       if (!paid.ok) {
         /**
          * Still unpaid after the retry window. The stake was taken and the outcome
-         * is decided, but no money reached the player. The bet is deliberately left
-         * as `placed` -- not promoted to `cashed_out` -- because leaderboard sums
-         * and the API response both read that status, and neither should count a
-         * payout that never moved. The failure is logged for reconciliation;
-         * closing it properly needs a durable retry queue, not another loop here.
+         * is decided, but no money reached the player. The bet stays `placed` so
+         * neither the leaderboard nor the API claims a payout that never moved.
+         *
+         * The decided amount and its stable wallet key are written to a durable
+         * outbox: the wager itself is not stored on the bet, so there is no way
+         * to re-derive this win later. A client replay of the same idempotency
+         * key, or an operator draining the outbox, finishes the payment without
+         * taking a second stake or paying twice.
          */
-        req.log.error({ betId, userId: body.userId, code: paid.code }, "instant payout failed after retries");
+        await repo.addInstantPayout({
+          betId,
+          userId: body.userId,
+          game: code,
+          amount: payout,
+          multiplier: outcome.multiplier,
+          idempotencyKey: `instant-payout:${betId}`,
+        });
+        req.log.error({ betId, userId: body.userId, code: paid.code }, "instant payout failed after retries; queued for replay");
       } else {
         paidBalance = paid.balance ?? null;
         payoutDelivered = true;
@@ -1080,28 +1169,30 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
       await repo.setBetLost(betId);
     }
 
-    await publish("bet.settled", {
-      betId,
-      userId: body.userId,
-      // the round this bet was recorded against. History drops a settlement
-      // whose roundId is absent (`if (!p.roundId ...) return`), so without
-      // this the spin never reached the ledger even though it was paid.
-      roundId: latestRoundId,
-      game: code,
-      amount,
-      // History also requires a valid `status` and records the payout verbatim.
-      // Publishing the engine's optimistic payout would book a win in history
-      // that the wallet never paid, so an undelivered win is reported `placed`
-      // with zero and a loss is `lost`.
-      payout: payoutDelivered ? payout : "0.00000000",
-      won: outcome.status === "won",
-      multiplier: outcome.multiplier,
-      status: outcome.status === "won" ? (payoutDelivered ? "cashed_out" : "placed") : "lost",
-    });
+    if (outcome.status !== "won" || payoutDelivered) {
+      await publish("bet.settled", {
+        betId,
+        userId: body.userId,
+        // the round this bet was recorded against. History drops a settlement
+        // whose roundId is absent (`if (!p.roundId ...) return`), so without
+        // this the spin never reached the ledger even though it was paid.
+        roundId: latestRoundId,
+        game: code,
+        amount,
+        // A win that has not been paid publishes nothing. History keys on betId
+        // with ON CONFLICT DO NOTHING: a `placed` placeholder would permanently
+        // block the real win from being recorded once the outbox pays it.
+        payout,
+        won: outcome.status === "won",
+        multiplier: outcome.multiplier,
+        status: outcome.status === "won" ? "cashed_out" : "lost",
+      });
+    }
     // The single bet.settled publish above is what rewards and tournaments both
     // advance off, so a slot spin counts towards milestones and tournament
     // standings exactly as a crash bet does. Publishing it once is the point:
-    // a second event would double a player's bet counters.
+    // a second event would double a player's bet counters. An unpaid win is
+    // deliberately silent until the durable outbox finishes the credit.
 
     // The API response is constructed from what actually happened, not from what
     // the engine hoped would happen. A win whose payout never reached the wallet
@@ -2225,6 +2316,18 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
       }
     }
     return pub(reply, { replayed, failed, pending: await redis.llen(SETTLEMENT_OUTBOX_KEY) });
+  });
+
+  app.post("/internal/payouts/replay", async (req, reply) => {
+    if (!serviceAuthed(req)) return denom(reply, 401, ERROR_CODES.UNAUTHORIZED, "invalid service token");
+    const items = await repo.listInstantPayouts(200);
+    let replayed = 0;
+    let failed = 0;
+    for (const item of items) {
+      if (await settleInstantPayout(item, req.log)) replayed++;
+      else failed++;
+    }
+    return pub(reply, { replayed, failed, pending: (await repo.listInstantPayouts(200)).length });
   });
 
   app.post("/internal/bets/:id/cancel", async (req, reply) => {

@@ -45,6 +45,17 @@ export interface RoundRow {
   createdAt: string;
 }
 
+/** A decided instant-game win whose wallet credit has not landed yet. */
+export interface InstantPayoutRow {
+  betId: string;
+  userId: string;
+  game: string;
+  amount: Money;
+  multiplier: Money;
+  idempotencyKey: string;
+  createdAt: string;
+}
+
 export interface BetRow {
   id: string;
   userId: string;
@@ -269,6 +280,12 @@ export interface GameRepository {
   claimBetCancel(betId: string): Promise<boolean>;
   /** Undo a claim whose refund then failed, so the bet stays cancellable. */
   releaseBetCancel(betId: string): Promise<void>;
+
+  // durable instant payouts
+  addInstantPayout(input: Omit<InstantPayoutRow, "createdAt">): Promise<void>;
+  getInstantPayout(betId: string): Promise<InstantPayoutRow | null>;
+  listInstantPayouts(limit: number): Promise<InstantPayoutRow[]>;
+  deleteInstantPayout(betId: string): Promise<void>;
 
   // blackjack hands
   insertBlackjackHand(input: InsertBlackjackHandInput): Promise<BlackjackHandRow>;
@@ -654,6 +671,39 @@ export class PgGameRepository implements GameRepository {
 
   async setBetCancelled(betId: string): Promise<void> {
     await this.pool.query(`UPDATE bets SET status = 'cancelled', payout = 0, settled_at = now() WHERE id = $1`, [betId]);
+  }
+
+  async addInstantPayout(input: Omit<InstantPayoutRow, "createdAt">): Promise<void> {
+    // ON CONFLICT DO NOTHING: a concurrent replay and the original request may
+    // both notice the same failed credit; the row describes one debt, not two.
+    await this.pool.query(
+      `INSERT INTO instant_payouts (bet_id, user_id, game, amount, multiplier, idempotency_key)
+       VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (bet_id) DO NOTHING`,
+      [input.betId, input.userId, input.game, input.amount, input.multiplier, input.idempotencyKey],
+    );
+  }
+
+  async getInstantPayout(betId: string): Promise<InstantPayoutRow | null> {
+    return this.one<InstantPayoutRow>(
+      `SELECT bet_id AS "betId", user_id AS "userId", game, amount, multiplier,
+              idempotency_key AS "idempotencyKey", created_at AS "createdAt"
+       FROM instant_payouts WHERE bet_id = $1`,
+      [betId],
+    );
+  }
+
+  async listInstantPayouts(limit: number): Promise<InstantPayoutRow[]> {
+    const res = await this.pool.query<InstantPayoutRow>(
+      `SELECT bet_id AS "betId", user_id AS "userId", game, amount, multiplier,
+              idempotency_key AS "idempotencyKey", created_at AS "createdAt"
+       FROM instant_payouts ORDER BY created_at LIMIT $1`,
+      [limit],
+    );
+    return res.rows;
+  }
+
+  async deleteInstantPayout(betId: string): Promise<void> {
+    await this.pool.query(`DELETE FROM instant_payouts WHERE bet_id = $1`, [betId]);
   }
 
   async insertBlackjackHand(input: InsertBlackjackHandInput): Promise<BlackjackHandRow> {

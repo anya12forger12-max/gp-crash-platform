@@ -14,6 +14,7 @@ import type {
   PokerTableRow,
   InsertPokerTableInput,
   ClaimPokerTableInput,
+  InstantPayoutRow,
 } from "../src/repo.js";
 import type { Money } from "@gp/shared-types";
 import { serverSeedHash, toDecimal, toMoney } from "@gp/shared-types";
@@ -323,6 +324,25 @@ export class FakeGameRepository implements GameRepository {
       bet.payout = toMoney(0);
       bet.settledAt = now();
     }
+  }
+
+  instantPayouts: InstantPayoutRow[] = [];
+
+  async addInstantPayout(input: Omit<InstantPayoutRow, "createdAt">): Promise<void> {
+    if (this.instantPayouts.some((p) => p.betId === input.betId)) return;
+    this.instantPayouts.push({ ...input, createdAt: now() });
+  }
+
+  async getInstantPayout(betId: string): Promise<InstantPayoutRow | null> {
+    return this.instantPayouts.find((p) => p.betId === betId) ?? null;
+  }
+
+  async listInstantPayouts(limit: number): Promise<InstantPayoutRow[]> {
+    return this.instantPayouts.slice(0, limit);
+  }
+
+  async deleteInstantPayout(betId: string): Promise<void> {
+    this.instantPayouts = this.instantPayouts.filter((p) => p.betId !== betId);
   }
 
   blackjackHands: BlackjackHandRow[] = [];
