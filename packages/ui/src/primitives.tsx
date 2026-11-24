@@ -9,7 +9,14 @@ export function Card({
 }: HTMLAttributes<HTMLDivElement> & { children?: ReactNode }) {
   return (
     <div
-      className={`rounded-[var(--radius-card)] border border-[var(--border)] bg-[var(--surface)] ${className}`}
+      className={[
+        "rounded-[var(--radius-card)] border bg-[var(--surface)]",
+        className,
+      ].join(" ")}
+      style={{
+        borderColor: "color-mix(in srgb, var(--cp-cyan) 20%, transparent)",
+        boxShadow: "0 0 12px color-mix(in srgb, var(--cp-cyan) 10%, transparent)",
+      }}
       {...rest}
     >
       {children}

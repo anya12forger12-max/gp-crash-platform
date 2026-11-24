@@ -13,6 +13,22 @@ import "./styles.css";
 const el = document.getElementById("root");
 if (!el) throw new Error("#root missing from index.html");
 
+// The ambient layer is added once at boot so every screen gets neon depth.
+function AmbientLayer() {
+  return (
+    <>
+      <div className="cp-ambient-layer">
+        <div className="cp-grid" aria-hidden="true" />
+        <div className="cp-streak" style={{ top: -20, left: 0, width: '45%', height: '30vh', backgroundSize: '45vw 1px', animation: 'cp-streak-scroll 32s linear infinite' }} aria-hidden="true" />
+        <div className="cp-streak" style={{ top: 40, right: 0, width: '45%', height: '28vh', animation: 'cp-streak-scroll 38s linear infinite 2s' }} aria-hidden="true" />
+        <div className="cp-orb cp-orb-1" aria-hidden="true" />
+        <div className="cp-orb cp-orb-2" aria-hidden="true" />
+        <div className="cp-orb cp-orb-3" aria-hidden="true" />
+      </div>
+    </>
+  );
+}
+
 void (async () => {
   // A gateway URL saved in Settings must be applied before the first request
   // or socket connection, otherwise the build-time default wins for that boot.
@@ -27,6 +43,7 @@ void (async () => {
 
   createRoot(el).render(
     <StrictMode>
+      <AmbientLayer />
       <AppProviders>
         <AppRouter />
       </AppProviders>

@@ -96,7 +96,11 @@ export function SlotScreen() {
   return (
     <section className="mx-auto w-full max-w-2xl p-4" aria-labelledby="slot-heading">
       <div className="flex items-baseline justify-between">
-        <h1 id="slot-heading" className="text-xl font-bold text-[var(--text-2xl)]">
+        <h1
+          id="slot-heading"
+          className="cp-glitch text-xl font-bold text-[var(--cp-text)]"
+          style={{ textShadow: "0 0 8px rgba(0, 245, 255, 0.4)" }}
+        >
           Reel Slots
         </h1>
         <Link to="/fairness" className="text-[var(--text-sm)] font-semibold text-[var(--primary)]">
@@ -116,7 +120,7 @@ export function SlotScreen() {
         </p>
       ) : null}
 
-      <Card className="mt-4 p-3">
+      <Card className="cp-card mt-4 p-3">
         <SectionTitle>Reels</SectionTitle>
         <div className="mt-4 flex items-center justify-center gap-2">
           {[0, 1, 2].map((reel) => (
@@ -127,18 +131,21 @@ export function SlotScreen() {
             >
               {drawn ? (
                 <div
-                  className="flex h-16 w-16 items-center justify-center rounded-[var(--radius-card)] border border-[var(--border)] text-3xl font-bold"
+                  className="cp-pulse flex h-16 w-16 items-center justify-center rounded-[var(--radius-card)] border text-3xl font-bold"
                   style={{
                     background:
                       drawn[reel] === 7
                         ? "var(--surface-2)"
-                        : "color-mix(in_srgb, var(--primary) 10%, var(--surface-2))",
+                        : "color-mix(in srgb, var(--primary) 15%, var(--surface-2))",
+                    borderColor:
+                      drawn[reel] === 7 ? "var(--cp-purple)" : "color-mix(in srgb, var(--cp-cyan) 35%, transparent)",
+                    boxShadow: "0 0 10px color-mix(in srgb, var(--cp-cyan) 30%, transparent)",
                   }}
                 >
                   {drawn?.[reel] != null ? SYMBOLS[drawn[reel]!] : "❓"}
                 </div>
               ) : (
-                <div className="flex h-16 w-16 items-center justify-center rounded-[var(--radius-card)] border border-[var(--border)] text-3xl font-bold bg-[var(--surface-2)]">
+                <div className="flex h-16 w-16 items-center justify-center rounded-[var(--radius-card)] border text-3xl font-bold bg-[var(--surface-2)]">
                   ❓
                 </div>
               )}
@@ -156,7 +163,7 @@ export function SlotScreen() {
           Stake {amount} {currency}
         </p>
         <Button
-          className="mt-2 w-full"
+          className="cp-btn mt-2 w-full"
           onClick={() => void spin()}
           loading={busy}
           disabled={!amountValid || !online}

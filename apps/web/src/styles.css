@@ -47,6 +47,162 @@
   }
 }
 
+/*
+ * Cyberpunk ambient layer — applies only when the app runs with
+ * data-theme="cyberpunk". A city grid + drifting neon particle streaks sit
+ * behind everything (fixed overlay, z-index below the content), so screens
+ * get depth and atmosphere for free.
+ */
+.cp-ambient-layer {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+}
+
+.cp-grid {
+  background-image:
+    repeating-linear-gradient(
+      90deg,
+      color-mix(in srgb, var(--cp-cyan) 8%, transparent) 0px,
+      transparent 8px,
+      transparent 40px,
+      color-mix(in srgb, var(--cp-cyan) 5%, transparent) 42px
+    ),
+    repeating-linear-gradient(
+      0deg,
+      color-mix(in srgb, var(--cp-purple) 5%, transparent) 0px,
+      transparent 4px,
+      transparent 28px,
+      color-mix(in srgb, var(--cp-purple) 4%, transparent) 30px
+    ),
+    radial-gradient(circle 1.5px at 7px 3px, color-mix(in srgb, var(--cp-cyan) 55%, transparent) 40%, transparent 50%),
+    radial-gradient(circle 1.5px at 18px 25px, color-mix(in srgb, var(--cp-pink) 50%, transparent) 40%, transparent 50%),
+    radial-gradient(circle 1px at 50% 12% , color-mix(in srgb, var(--cp-cyan) 35%, transparent) 40%, transparent 50%),
+    radial-gradient(circle 1.2px at 70% 35% , color-mix(in srgb, var(--cp-purple) 45%, transparent) 40%, transparent 50%),
+    radial-gradient(circle 1px at 20% 70% , color-mix(in srgb, var(--cp-blue) 40%, transparent) 40%, transparent 50%),
+    radial-gradient(circle 1px at 90% 62% , color-mix(in srgb, var(--cp-green) 40%, transparent) 40%, transparent 50%),
+    radial-gradient(circle 1px at 10% 85% , color-mix(in srgb, var(--cp-cyan) 35%, transparent) 40%, transparent 50%),
+    radial-gradient(circle 1.2px at 78% 18% , color-mix(in srgb, var(--cp-pink) 50%, transparent) 40%, transparent 50%);
+  background-size:
+    40px 40px,
+    30px 30px,
+    100vw 100vw,
+    100vw 100vw,
+    100vw 100vw,
+    100vw 100vw,
+    100vw 100vw,
+    100vw 100vw,
+    100vw 100vw,
+    100vw 100vw;
+  background-repeat: repeat;
+  opacity: 0.35;
+  animation: cp-grid-drift 24s linear infinite;
+}
+
+.cp-streak {
+  position: absolute;
+  background: linear-gradient(90deg, transparent 0%, color-mix(in srgb, var(--cp-cyan) 100%, transparent) 40%, color-mix(in srgb, var(--cp-cyan) 60%, transparent) 60%, transparent 100%);
+  filter: blur(2px);
+  opacity: 0.45;
+  animation: cp-streak-scroll 22s linear infinite;
+}
+
+.cp-streak:nth-child(2) {
+  background: linear-gradient(90deg, transparent 0%, color-mix(in srgb, var(--cp-purple) 100%, transparent) 40%, color-mix(in srgb, var(--cp-purple) 60%, transparent) 60%, transparent 100%);
+  animation-duration: 30s;
+}
+
+@keyframes cp-streak-scroll {
+  0% { transform: translateX(-10%); }
+  100% { transform: translateX(100%); }
+}
+
+@keyframes cp-grid-drift {
+  from { background-position: 0% 0%, 0% 0%; }
+  to   { background-position: 100% 100%, 50% 0%; }
+}
+
+.cp-orb {
+  position: absolute;
+  border-radius: 50%;
+  pointer-events: none;
+  opacity: 0.6;
+  animation: cp-orb-drift 8s ease-in-out infinite alternate, cp-orb-scale 4s ease-in-out infinite alternate;
+}
+
+@keyframes cp-orb-drift {
+  from { transform: translateY(0) translateX(0); }
+  to   { transform: translateY(-18vh) translateX(6vw); }
+}
+
+@keyframes cp-orb-scale {
+  from { transform: scale(1); }
+  to   { transform: scale(1.08); }
+}
+
+.cp-orb-1 { background: color-mix(in srgb, var(--cp-cyan) 25%, transparent); width: 20vw; height: 32vh; left: -10vw; top: 15vh; animation: cp-orb-drift 8s ease-in-out infinite alternate; }
+.cp-orb-2 { background: color-mix(in srgb, var(--cp-purple) 20%, transparent); width: 26vw; height: 34vh; right: -8vw; bottom: 14vh; animation: cp-orb-drift 8s ease-in-out infinite alternate; }
+.cp-orb-3 { background: color-mix(in srgb, var(--cp-pink) 15%, transparent); width: 18vw; height: 26vh; left: 45vw; bottom: 6vh; animation: cp-orb-drift 8s ease-in-out infinite alternate; }
+
+/* neon sign-flicker — base pulse + slow pulse variation */
+.cp-pulse {
+  animation: cp-pulse-a 3s ease-in-out infinite alternate;
+}
+
+@keyframes cp-pulse-a {
+  from { box-shadow: 0 0 6px rgba(0, 245, 255, 0.3), 0 0 14px rgba(0, 245, 255, 0.1); }
+  to   { box-shadow: 0 0 8px rgba(0, 245, 255, 0.7), 0 0 22px rgba(0, 245, 255, 0.35); }
+}
+
+/* ── Neon component chrome ─────────────────────────────────────── */
+
+/* Buttons: glow + hover shimmer */
+.cp-btn {
+  box-shadow: 0 0 8px color-mix(in srgb, var(--cp-purple) 30%, transparent);
+}
+.cp-btn:hover {
+  box-shadow: 0 0 14px color-mix(in srgb, var(--cp-cyan) 45%, transparent),
+              0 0 26px color-mix(in srgb, var(--cp-purple) 25%, transparent);
+}
+
+/* Glowing cards with neon-edged border */
+.cp-card {
+  border-color: color-mix(in srgb, var(--cp-cyan) 22%, transparent);
+  box-shadow: 0 0 12px color-mix(in srgb, var(--cp-cyan) 8%, transparent);
+}
+
+/* Neon divider line with a tail */
+.cp-divider {
+  height: 1px;
+  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--cp-cyan) 75%, transparent), color-mix(in srgb, var(--cp-purple) 30%, transparent));
+}
+
+/* Glitchy heading text */
+.cp-glitch {
+  position: relative;
+  display: inline-block;
+  color: var(--cp-text);
+  text-shadow: 0 0 8px rgba(0, 245, 255, 0.35);
+}
+.cp-glitch:hover {
+  animation: cp-glitch-frame 1.2s steps(2, jump-both) infinite alternate;
+}
+@keyframes cp-glitch-frame {
+  0%  { transform: translateX(0); opacity: 1; }
+  50% { transform: translateX(-2px); opacity: 0.8; }
+  100%{ transform: translateX(1px); opacity: 1; }
+}
+
+/* Static flicker on menu items */
+.cp-flicker {
+  animation: cp-flicker 4s ease-in-out infinite;
+}
+@keyframes cp-flicker {
+  0%, 97%, 100% { opacity: 1; }
+  98%, 99% { opacity: 0.4; }
+}
+
 @layer components {
   .safe-top {
     padding-top: env(safe-area-inset-top, 0px);

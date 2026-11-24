@@ -17,7 +17,7 @@
       // dark flash (and vice versa) on launch.
       (function () {
         try {
-          var saved = localStorage.getItem("gp.theme") || "dark";
+          var saved = localStorage.getItem("gp.theme") || "cyberpunk";
           var resolved =
             saved === "system"
               ? (window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark")

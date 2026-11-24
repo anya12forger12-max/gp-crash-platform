@@ -314,3 +314,49 @@
   --curve-glow: color-mix(in srgb, var(--primary) 55%, transparent);
   --grid-line: color-mix(in srgb, var(--text) 8%, transparent);
 }
+
+/*
+ * Cyberpunk 2077 theme — deep midnight navy, electric neon. Primary is the
+ * electric cyan/purple gradient; success/danger keep the mult-hue semantics
+ * for gameplay readouts. The new --cp-* tokens drive the neon chrome.
+ */
+[data-theme="cyberpunk"] {
+  color-scheme: dark;
+
+  --bg: #050510;
+  --surface: #0a1025;
+  --surface-2: #0f1a38;
+  --border: rgba(0, 245, 255, 0.25);
+  --text: #eafbff;
+  --text-muted: #6a8fd8;
+
+  --primary: #A020F0;
+  --success: #39FF14;
+  --warning: #FF00A8;
+  --danger: #FF00A8;
+  --info: #0066FF;
+
+  --mult-low: #39FF14;
+  --mult-mid: #A020F0;
+  --mult-high: #FF00A8;
+
+  /* neon chrome */
+  --cp-cyan: #00F5FF;
+  --cp-purple: #A020F0;
+  --cp-pink: #FF00A8;
+  --cp-blue: #0066FF;
+  --cp-green: #39FF14;
+  --cp-text: #EAFBFF;
+  --cp-muted: #6D8FD8;
+
+  /* neon glows — cyberpunk component chrome */
+  --cp-glow-cyan: 0 0 6px rgba(0, 245, 255, 0.55), 0 0 16px rgba(0, 245, 255, 0.25);
+  --cp-glow-purple: 0 0 6px rgba(160, 32, 240, 0.55), 0 0 16px rgba(160, 32, 240, 0.25);
+  --cp-glow-pink: 0 0 6px rgba(255, 0, 168, 0.55), 0 0 16px rgba(255, 0, 168, 0.25);
+  --cp-glow-blue: 0 0 6px rgba(0, 102, 255, 0.5), 0 0 14px rgba(0, 102, 255, 0.2);
+
+  --curve-glow: color-mix(in srgb, var(--primary) 55%, transparent);
+  --grid-line: color-mix(in srgb, var(--cp-cyan) 10%, transparent);
+
+  --shadow-panel: 0 0 12px rgba(0, 102, 255, 0.1);
+}

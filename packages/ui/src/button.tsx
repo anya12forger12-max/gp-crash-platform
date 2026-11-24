@@ -4,10 +4,18 @@ export type ButtonVariant = "primary" | "success" | "warning" | "ghost" | "dange
 export type ButtonSize = "sm" | "md" | "lg";
 
 const VARIANTS: Record<ButtonVariant, string> = {
-  primary: "bg-[var(--primary)] text-white hover:brightness-110 active:brightness-95",
-  success: "bg-[var(--success)] text-[#04220f] hover:brightness-110 active:brightness-95",
-  warning: "bg-[var(--warning)] text-[#2a1a00] hover:brightness-110 active:brightness-95",
-  danger: "bg-[var(--danger)] text-white hover:brightness-110 active:brightness-95",
+  primary:
+    "bg-[var(--primary)] text-white hover:brightness-110 active:brightness-95 " +
+    "ring-1 ring-inset ring-white/10",
+  success:
+    "bg-[var(--success)] text-[#04220f] hover:brightness-110 active:brightness-95 " +
+    "shadow-[0_0_16px_color-mix(in_srgb,var(--success)_50%,transparent)]",
+  warning:
+    "bg-[var(--warning)] text-[#2a1a00] hover:brightness-110 active:brightness-95 " +
+    "shadow-[0_0_16px_color-mix(in_srgb,var(--warning)_50%,transparent)]",
+  danger:
+    "bg-[var(--danger)] text-white hover:brightness-110 active:brightness-95 " +
+    "shadow-[0_0_16px_color-mix(in_srgb,var(--danger)_45%,transparent)]",
   ghost:
     "bg-transparent text-[var(--text)] border border-[var(--border)] hover:bg-[var(--surface-2)]",
 };
