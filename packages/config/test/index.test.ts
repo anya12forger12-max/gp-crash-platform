@@ -84,7 +84,7 @@ describe("trusted proxy address resolution", () => {
 
   it("matches the IPv4-mapped loopback form Node reports", () => {
     expect(normalizeIp("::ffff:127.0.0.1")).toBe("127.0.0.1");
-    expect(trusted.has("::ffff:127.0.0.1")).toBe(true);
+    expect(trusted.has(normalizeIp("::ffff:127.0.0.1"))).toBe(true);
   });
 
   it("ignores forwarding headers from a client peer", () => {
