@@ -63,13 +63,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   return (
     <div className="flex h-full flex-col bg-[var(--bg)]">
-      <header className="safe-top sticky top-0 z-30 border-b border-[var(--border)] bg-[var(--surface)]">
+      <header className="gp-topbar safe-top sticky top-0 z-30 border-b border-[var(--border)] bg-[var(--surface)]">
         <div className="flex h-[var(--topbar-h)] items-center gap-2 px-3">
           <button
             type="button"
             aria-label="Open menu"
             onClick={() => setDrawerOpen(true)}
-            className="flex h-11 w-11 items-center justify-center rounded-[var(--radius-input)] text-[var(--text)]"
+            className="gp-lift flex h-11 w-11 items-center justify-center rounded-[var(--radius-input)] text-[var(--text)]"
           >
             <MenuIcon size={22} />
           </button>
@@ -81,7 +81,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           >
             <span
               aria-hidden
-              className="grid h-9 w-9 place-items-center rounded-xl text-lg"
+              className="gp-logo gp-logo-halo grid h-9 w-9 place-items-center rounded-xl text-lg"
               style={{ background: "linear-gradient(135deg, var(--primary), var(--mult-high))" }}
             >
               ✈️
@@ -94,7 +94,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <button
             type="button"
             onClick={() => navigate("/wallet")}
-            className="flex h-11 items-center gap-2 rounded-[var(--radius-chip)] border border-[var(--border)] bg-[var(--surface-2)] px-3"
+            className="gp-lift flex h-11 items-center gap-2 rounded-[var(--radius-chip)] border border-[var(--border)] bg-[var(--surface-2)] px-3"
           >
             <Money value={balance} currency={currency} size="sm" sign="none" />
           </button>
@@ -102,7 +102,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <button
             type="button"
             onClick={() => navigate("/wallet/deposit/crypto")}
-            className="h-11 rounded-[var(--radius-chip)] px-4 text-[var(--text-sm)] font-bold text-white"
+            className="gp-lift gp-glow-success h-11 rounded-[var(--radius-chip)] px-4 text-[var(--text-sm)] font-bold text-white"
             style={{ background: "var(--success)" }}
           >
             Deposit
@@ -125,7 +125,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               to={to}
               end={to === "/"}
               className={({ isActive }) =>
-                `flex min-h-[var(--tap-min)] flex-col items-center justify-center gap-0.5 text-[var(--text-xs)] font-semibold ${
+                `gp-nav-indicator flex min-h-[var(--tap-min)] flex-col items-center justify-center gap-0.5 text-[var(--text-xs)] font-semibold ${
                   isActive ? "text-[var(--primary)]" : "text-[var(--text-muted)]"
                 }`
               }
@@ -151,16 +151,16 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             type="button"
             aria-label="Close menu"
             onClick={() => setDrawerOpen(false)}
-            className="absolute inset-0 bg-black/60"
+            className="gp-backdrop absolute inset-0 bg-black/60"
           />
           <aside
-            className="absolute inset-y-0 left-0 flex w-[82%] max-w-xs flex-col border-r border-[var(--border)] bg-[var(--surface)]"
-            style={{ animation: "sheet-in var(--dur-sheet) var(--ease)" }}
+            className="gp-panel absolute inset-y-0 left-0 flex w-[82%] max-w-xs flex-col border-r border-[var(--border)] bg-[var(--surface)]"
+            style={{ animation: "drawer-in var(--dur-sheet) var(--ease)" }}
           >
             <div className="safe-top flex items-center gap-3 border-b border-[var(--border)] p-4">
               <div
                 aria-hidden
-                className="grid h-12 w-12 place-items-center rounded-full text-xl"
+                className="gp-logo gp-logo-halo grid h-12 w-12 place-items-center rounded-full text-xl"
                 style={{ background: "linear-gradient(135deg, var(--primary), var(--mult-mid))" }}
               >
                 🤑
@@ -177,7 +177,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   key={to}
                   to={to}
                   onClick={() => setDrawerOpen(false)}
-                  className="flex min-h-[var(--tap-min)] items-center gap-3 rounded-[var(--radius-input)] px-3 text-[var(--text-base)] font-semibold text-[var(--text)] hover:bg-[var(--surface-2)]"
+                  className="gp-lift flex min-h-[var(--tap-min)] items-center gap-3 rounded-[var(--radius-input)] px-3 text-[var(--text-base)] font-semibold text-[var(--text)] hover:bg-[var(--surface-2)]"
                 >
                   <Icon size={18} className="text-[var(--text-muted)]" />
                   {label}

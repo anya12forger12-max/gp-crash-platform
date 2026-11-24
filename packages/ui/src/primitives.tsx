@@ -81,7 +81,8 @@ export function Chip({
       aria-pressed={active}
       className={[
         "min-h-11 shrink-0 rounded-[var(--radius-chip)] border px-3 text-[var(--text-sm)] font-semibold",
-        "transition-colors duration-[var(--dur-press)]",
+        "transition-[color,background-color,border-color,transform,filter] duration-[var(--dur-press)] ease-[var(--ease)]",
+        "hover:brightness-110 active:scale-[0.97]",
         active
           ? "border-transparent bg-[var(--primary)] text-white"
           : "border-[var(--border)] bg-[var(--surface-2)] text-[var(--text-muted)]",

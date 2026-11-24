@@ -320,9 +320,9 @@ export function CrashScreen() {
   }
 
   return (
-    <div className="flex min-h-full flex-col gap-3 p-3">
+    <div className="gp-enter flex min-h-full flex-col gap-3 p-3">
       {/* recent rounds */}
-      <div className="no-scrollbar -mx-3 flex gap-2 overflow-x-auto px-3">
+      <div className="gp-stagger no-scrollbar -mx-3 flex gap-2 overflow-x-auto px-3">
         {recent.length === 0 ? (
           <span className="py-1 text-[var(--text-xs)] text-[var(--text-muted)]">
             Round history appears here after the first crash
@@ -337,7 +337,7 @@ export function CrashScreen() {
       </div>
 
       {/* canvas */}
-      <div className="relative overflow-hidden rounded-[var(--radius-card)] border border-[var(--border)] bg-[var(--surface)]"
+      <div className="gp-stage relative overflow-hidden rounded-[var(--radius-card)] border border-[var(--border)] bg-[var(--surface)]"
         style={{ height: "42vh", minHeight: 220 }}>
         <canvas ref={canvasRef} className="block h-full w-full" />
         <div className="pointer-events-none absolute left-3 top-3 flex items-center gap-2">
@@ -353,12 +353,12 @@ export function CrashScreen() {
       </div>
 
       {betError ? (
-        <p role="alert" data-testid="bet-error" className="rounded-lg bg-[var(--danger)]/10 p-2 text-sm text-[var(--danger)]">
+        <p role="alert" data-testid="bet-error" className="gp-notice rounded-lg bg-[var(--danger)]/10 p-2 text-sm text-[var(--danger)]">
           {betError}
         </p>
       ) : null}
       {settled ? (
-        <p role="status" data-testid="settled" className="rounded-lg bg-[var(--success)]/10 p-2 text-sm text-[var(--success)]">
+        <p role="status" data-testid="settled" className="gp-notice rounded-lg bg-[var(--success)]/10 p-2 text-sm text-[var(--success)]">
           Cashed out. The server returned {settled.payout}.
         </p>
       ) : null}
@@ -369,7 +369,7 @@ export function CrashScreen() {
       ) : null}
 
       {/* bet panel */}
-      <Card className="flex flex-col gap-3 p-3">
+      <Card className="gp-panel flex flex-col gap-3 p-3">
         <div className="flex gap-2">
           {[2, 5, 10].map((mult) => (
             <Chip
@@ -418,7 +418,7 @@ export function CrashScreen() {
               Cancel bet
             </Button>
           ) : (
-            <Button variant="success" size="lg" fullWidth loading={cancelling} onClick={() => void cashOut()} data-testid="cash-out">
+            <Button variant="success" size="lg" fullWidth loading={cancelling} onClick={() => void cashOut()} data-testid="cash-out" className="gp-glow-success">
               💰 Cash out {running ? `@ ${crash.multiplier.toFixed(2)}×` : "this bet"}
             </Button>
           )
@@ -458,7 +458,7 @@ export function CrashScreen() {
       </Card>
 
       {/* tabs */}
-      <Card className="flex flex-col">
+      <Card className="gp-panel flex flex-col">
         <div className="flex gap-2 border-b border-[var(--border)] p-2">
           {([["all", "🎰 All"], ["wins", "✨ Wins"], ["mine", "🎯 Mine"], ["chat", "💬 Chat"]] as const).map(([t, label]) => (
             <Chip key={t} active={tab === t} onClick={() => setTab(t)} className="flex-1">
@@ -491,7 +491,7 @@ export function CrashScreen() {
             {rows.map((row) => (
               <li
                 key={row.key}
-                className="flex items-center justify-between gap-3 px-3 py-2 text-sm"
+                className="gp-fade flex items-center justify-between gap-3 px-3 py-2 text-sm"
               >
                 <span className="truncate text-[var(--text-secondary)]">
                   {tab === "mine" ? "Your bet" : row.username}

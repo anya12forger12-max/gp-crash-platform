@@ -56,6 +56,188 @@
   /* plane/curve accents used by the crash canvas */
   --curve-glow: color-mix(in srgb, var(--primary) 55%, transparent);
   --grid-line: color-mix(in srgb, var(--text) 8%, transparent);
+
+  /* Visual polish. These are effects layered on top of the palette above; none
+     of the spec tokens are replaced, so every theme keeps its documented values. */
+  --shadow-panel: 0 12px 32px color-mix(in srgb, #000 26%, transparent);
+  --hairline: color-mix(in srgb, var(--text) 12%, transparent);
+  --sheen: linear-gradient(105deg, transparent 35%, color-mix(in srgb, var(--text) 12%, transparent) 50%, transparent 65%);
+  --halo: radial-gradient(circle at 50% 50%, color-mix(in srgb, var(--primary) 24%, transparent), transparent 70%);
+}
+
+/*
+ * Shared motion. `sheet-in` is used by Sheet, Dialog and the notification panel,
+ * but was only ever referenced -- without a keyframe definition those entrances
+ * silently did nothing. Keeping the keyframes here makes every consumer of the
+ * shared UI package animate the same way. Decorative loops are slower than the
+ * 150ms/250ms interaction durations in the spec because they are ambient, not
+ * feedback for a press.
+ */
+@keyframes sheet-in {
+  from { opacity: 0; transform: translateY(14px) scale(0.985); }
+  to   { opacity: 1; transform: none; }
+}
+@keyframes drawer-in {
+  from { transform: translateX(-100%); }
+  to   { transform: none; }
+}
+@keyframes fade-in {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
+@keyframes rise-in {
+  from { opacity: 0; transform: translateY(8px); }
+  to   { opacity: 1; transform: none; }
+}
+@keyframes notice-in {
+  from { opacity: 0; transform: translateY(-6px); }
+  to   { opacity: 1; transform: none; }
+}
+@keyframes sheen-sweep {
+  from { transform: translateX(-130%); }
+  to   { transform: translateX(130%); }
+}
+@keyframes float-y {
+  0%, 100% { transform: translateY(0); }
+  50%      { transform: translateY(-5px); }
+}
+@keyframes halo-breathe {
+  0%, 100% { opacity: 0.45; transform: scale(0.94); }
+  50%      { opacity: 0.85; transform: scale(1.06); }
+}
+@keyframes bar-shimmer {
+  from { transform: translateX(-110%); }
+  to   { transform: translateX(220%); }
+}
+
+/* Reusable polish. Animate transform/opacity only: the APK WebView runs on a
+   mid-range device, so nothing here animates layout or triggers repaints of the
+   whole screen. Every rule is opt-in via a class on an existing element. */
+.gp-panel { box-shadow: var(--shadow-panel); }
+
+.gp-lift {
+  transition: transform var(--dur-press) var(--ease),
+              box-shadow var(--dur-press) var(--ease),
+              border-color var(--dur-press) var(--ease);
+}
+@media (hover: hover) {
+  .gp-lift:hover {
+    transform: translateY(-2px);
+    border-color: color-mix(in srgb, var(--primary) 42%, var(--border));
+    box-shadow: var(--shadow-panel);
+  }
+}
+.gp-lift:active { transform: translateY(0) scale(0.99); }
+
+.gp-enter { animation: rise-in var(--dur-sheet) var(--ease) both; }
+.gp-fade { animation: fade-in var(--dur-sheet) var(--ease) both; }
+.gp-notice { animation: notice-in var(--dur-sheet) var(--ease) both; }
+.gp-backdrop { animation: fade-in var(--dur-press) var(--ease) both; }
+
+/* A short stagger reads as one motion, not a queue of independent animations. */
+.gp-stagger > * { animation: rise-in var(--dur-sheet) var(--ease) both; }
+.gp-stagger > *:nth-child(n+2) { animation-delay: 30ms; }
+.gp-stagger > *:nth-child(n+4) { animation-delay: 60ms; }
+.gp-stagger > *:nth-child(n+7) { animation-delay: 90ms; }
+
+.gp-aurora { position: relative; isolation: isolate; }
+.gp-aurora::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  pointer-events: none;
+  top: -60%;
+  right: -15%;
+  width: 65%;
+  height: 180%;
+  background: radial-gradient(circle at 40% 45%, color-mix(in srgb, var(--mult-mid) 34%, transparent), transparent 72%);
+  animation: halo-breathe 8s ease-in-out infinite;
+}
+.gp-sheen { position: relative; overflow: hidden; }
+.gp-sheen::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: var(--sheen);
+  transform: translateX(-130%);
+  animation: sheen-sweep 5s ease-in-out infinite;
+}
+
+.gp-logo { animation: float-y 3.8s ease-in-out infinite; }
+.gp-logo-halo { position: relative; isolation: isolate; }
+.gp-logo-halo::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: -24%;
+  border-radius: 50%;
+  background: var(--halo);
+  animation: halo-breathe 4.5s ease-in-out infinite;
+  pointer-events: none;
+}
+
+.gp-bar-shimmer { position: relative; overflow: hidden; }
+.gp-bar-shimmer::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 40%;
+  background: linear-gradient(90deg, transparent, color-mix(in srgb, #fff 45%, transparent), transparent);
+  animation: bar-shimmer 2.2s ease-in-out infinite;
+}
+
+.gp-stage {
+  box-shadow: inset 0 0 0 1px var(--hairline), 0 16px 40px color-mix(in srgb, #000 22%, transparent);
+}
+.gp-topbar::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 1px;
+  pointer-events: none;
+  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--primary) 55%, transparent), transparent);
+}
+.gp-glow-primary {
+  box-shadow: 0 6px 20px color-mix(in srgb, var(--primary) 30%, transparent),
+              inset 0 1px 0 color-mix(in srgb, #fff 20%, transparent);
+}
+.gp-glow-success {
+  box-shadow: 0 6px 20px color-mix(in srgb, var(--success) 26%, transparent),
+              inset 0 1px 0 color-mix(in srgb, #fff 20%, transparent);
+}
+
+/* NavLink sets aria-current="page" for the active route, so the indicator needs
+   no extra state or DOM in the shell. */
+.gp-nav-indicator { position: relative; }
+.gp-nav-indicator::after {
+  content: "";
+  position: absolute;
+  bottom: 4px;
+  left: 50%;
+  width: 20px;
+  height: 3px;
+  margin-left: -10px;
+  border-radius: var(--radius-chip);
+  background: var(--primary);
+  box-shadow: 0 0 10px var(--curve-glow);
+  transform: scaleX(0);
+  transition: transform var(--dur-press) var(--ease);
+}
+.gp-nav-indicator[aria-current="page"]::after { transform: scaleX(1); }
+.gp-nav-indicator[aria-current="page"] svg { filter: drop-shadow(0 0 6px var(--curve-glow)); }
+
+/* Shared primitives are used by the web app and the admin console, so the
+   reduced-motion opt-out belongs here next to the effects themselves. */
+@media (prefers-reduced-motion: reduce) {
+  .gp-lift:hover,
+  .gp-lift:active,
+  .gp-nav-indicator[aria-current="page"] svg {
+    transform: none !important;
+    filter: none !important;
+  }
 }
 
 [data-theme="light"] {

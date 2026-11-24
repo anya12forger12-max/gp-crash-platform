@@ -65,11 +65,11 @@ export function LoginScreen() {
   };
 
   return (
-    <div className="flex min-h-full flex-col justify-center gap-4 p-5">
+    <div className="gp-enter flex min-h-full flex-col justify-center gap-4 p-5">
       <div className="flex flex-col items-center gap-2 py-6">
         <div
           aria-hidden
-          className="grid h-16 w-16 place-items-center rounded-2xl text-3xl"
+          className="gp-logo gp-logo-halo grid h-16 w-16 place-items-center rounded-2xl text-3xl"
           style={{ background: "linear-gradient(135deg, var(--primary), var(--mult-high))" }}
         >
           ✈️
@@ -80,7 +80,7 @@ export function LoginScreen() {
         <p className="text-[var(--text-sm)] text-[var(--text-muted)]">Play smart. Cash out before it flies.</p>
       </div>
 
-      <Card className="flex flex-col gap-3 p-4">
+      <Card className="gp-panel flex flex-col gap-3 p-4">
         <Input
           label="Email, phone or username"
           value={login}
@@ -112,7 +112,7 @@ export function LoginScreen() {
           </p>
         ) : null}
 
-        <Button size="lg" fullWidth loading={busy} disabled={!login || !password} onClick={() => void submit()}>
+        <Button size="lg" fullWidth loading={busy} disabled={!login || !password} onClick={() => void submit()} className="gp-glow-primary">
           Sign in
         </Button>
 
@@ -198,9 +198,9 @@ export function RegisterScreen() {
   };
 
   return (
-    <div className="flex min-h-full flex-col justify-center gap-4 p-5">
+    <div className="gp-enter flex min-h-full flex-col justify-center gap-4 p-5">
       <h1 className="py-4 text-center text-[var(--text-2xl)] font-extrabold">Create your account</h1>
-      <Card className="flex flex-col gap-3 p-4">
+      <Card className="gp-panel flex flex-col gap-3 p-4">
         <Input label="Username" value={username} onChange={(e) => setUsername(e.target.value.replace(/\s/g, ""))} hint="3–20 characters" />
         <Input label="Email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} />
         <Input label="Password" type="password" value={password} onChange={(e) => setPassword(e.target.value)} />
@@ -210,7 +210,7 @@ export function RegisterScreen() {
               {[0, 1, 2, 3].map((i) => (
                 <div
                   key={i}
-                  className="h-1.5 flex-1 rounded-full"
+                  className="h-1.5 flex-1 rounded-full transition-[background-color] duration-[var(--dur-press)] ease-[var(--ease)]"
                   style={{ background: i < strength ? strengthColor : "var(--surface-2)" }}
                 />
               ))}
@@ -228,7 +228,7 @@ export function RegisterScreen() {
           </p>
         ) : null}
 
-        <Button size="lg" fullWidth loading={busy} disabled={!username || !password} onClick={() => void submit()}>
+        <Button size="lg" fullWidth loading={busy} disabled={!username || !password} onClick={() => void submit()} className="gp-glow-primary">
           Sign up
         </Button>
         <p className="text-center text-[var(--text-sm)] text-[var(--text-muted)]">

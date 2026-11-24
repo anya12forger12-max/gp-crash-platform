@@ -25,7 +25,7 @@ export function IconButton({
       type="button"
       aria-label={label}
       onClick={onClick}
-      className="flex min-h-11 min-w-11 items-center justify-center rounded-[var(--radius-input)] border border-[var(--border)] bg-[var(--surface-2)] text-[var(--text)]"
+      className="flex min-h-11 min-w-11 items-center justify-center rounded-[var(--radius-input)] border border-[var(--border)] bg-[var(--surface-2)] text-[var(--text)] transition-[transform,background-color] duration-[var(--dur-press)] ease-[var(--ease)] hover:bg-[var(--surface)] active:scale-[0.95]"
     >
       {children}
     </button>
@@ -104,6 +104,7 @@ export function Tabs({
           onClick={() => onChange(t.id)}
           className={[
             "min-h-11 flex-1 rounded-[var(--radius-chip)] border px-3 text-[var(--text-sm)] font-semibold",
+            "transition-[color,background-color,border-color,transform] duration-[var(--dur-press)] ease-[var(--ease)] active:scale-[0.97]",
             active === t.id
               ? "border-transparent bg-[var(--primary)] text-white"
               : "border-[var(--border)] bg-[var(--surface-2)] text-[var(--text-muted)]",
@@ -132,11 +133,11 @@ export function Switch({
       aria-checked={value}
       aria-label={label}
       onClick={() => onChange(!value)}
-      className="relative h-7 w-12 shrink-0 rounded-full transition-colors"
-      style={{ background: value ? "var(--success)" : "var(--surface-2)" }}
+      className="relative h-7 w-12 shrink-0 rounded-full transition-[background-color,box-shadow] duration-[var(--dur-press)] ease-[var(--ease)]"
+      style={{ background: value ? "var(--success)" : "var(--surface-2)", boxShadow: value ? "0 0 12px color-mix(in srgb, var(--success) 35%, transparent)" : undefined }}
     >
       <span
-        className="absolute top-1 h-5 w-5 rounded-full bg-white transition-all"
+        className="absolute top-1 h-5 w-5 rounded-full bg-white transition-[left,transform] duration-[var(--dur-press)] ease-[var(--ease)]"
         style={{ left: value ? 24 : 4 }}
       />
     </button>

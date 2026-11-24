@@ -155,7 +155,7 @@ export function Stat({
   icon?: string;
 }) {
   return (
-    <div className="rounded-[var(--radius-card)] border border-[var(--border)] bg-[var(--surface)] p-3">
+    <div className="gp-lift gp-panel rounded-[var(--radius-card)] border border-[var(--border)] bg-[var(--surface)] p-3">
       <div className="flex items-center gap-1.5 text-[var(--text-xs)] font-semibold uppercase tracking-wide text-[var(--text-muted)]">
         {icon ? <span aria-hidden>{icon}</span> : null}
         {label}

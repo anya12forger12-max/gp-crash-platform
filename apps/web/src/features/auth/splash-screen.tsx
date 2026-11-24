@@ -168,10 +168,10 @@ export function SplashScreen() {
   }
 
   return (
-    <div className="flex min-h-full flex-col items-center justify-center gap-6 p-6">
+    <div className="gp-enter flex min-h-full flex-col items-center justify-center gap-6 p-6">
       <div
         aria-hidden
-        className="grid h-20 w-20 place-items-center rounded-3xl text-4xl"
+        className="gp-logo gp-logo-halo grid h-20 w-20 place-items-center rounded-3xl text-4xl"
         style={{ background: "linear-gradient(135deg, var(--primary), var(--mult-high))" }}
       >
         ✈️
@@ -185,10 +185,10 @@ export function SplashScreen() {
         </p>
       </div>
 
-      <Card className="w-full max-w-xs p-3">
+      <Card className="gp-panel w-full max-w-xs p-3">
         <div className="h-2 overflow-hidden rounded-full bg-[var(--surface-2)]">
           <div
-            className="h-full transition-[width] duration-200"
+            className="gp-bar-shimmer h-full transition-[width] duration-200"
             style={{ width: `${Math.round(progress * 100)}%`, background: "linear-gradient(90deg, var(--primary), var(--mult-high))" }}
           />
         </div>
