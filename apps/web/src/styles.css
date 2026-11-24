@@ -9,6 +9,26 @@
     /* stop iOS/Android from flashing white before the theme paints */
     background: var(--bg);
     color: var(--text);
+
+    /* --- Las Vegas casino layer (premium landing design) ------------------
+       Deep midnight-lounge backdrop plus neon gold / bright red / electric
+       purple stage lighting. Additive to the documented gaming palette above:
+       gameplay tokens and multiplier hues are untouched, so crash behaviour
+       reads exactly as before in every theme. */
+    --casino-velvet: #0a0616;
+    --casino-ink: #f8efdd;
+    --casino-ink-soft: #d8c8a2;
+    --casino-gold: #f5c453;
+    --casino-gold-bright: #ffe08a;
+    --casino-gold-deep: #9a6b0a;
+    --casino-red: #ff3b4e;
+    --casino-red-deep: #c81e2e;
+    --casino-purple: #a855f7;
+    --casino-neon-glow: 0 0 26px color-mix(in srgb, var(--casino-gold) 42%, transparent);
+  }
+
+  html {
+    scroll-behavior: smooth;
   }
 
   html,
@@ -214,3 +234,92 @@
     scrollbar-width: none;
   }
 }
+
+/* ---------- Las Vegas casino stage: deep midnight lounge + neon gold ----------
+   Landing-only stage effects layered on the documented gaming tokens above.
+   The existing prefers-reduced-motion opt-out in @layer base still wins. */
+
+@keyframes casino-flicker {
+  0%, 100% { opacity: 1; }
+  42% { opacity: 0.45; }
+  43% { opacity: 1; }
+  71% { opacity: 1; }
+  72% { opacity: 0.6; }
+  73% { opacity: 1; }
+}
+@keyframes casino-marquee {
+  from { transform: translateX(0); }
+  to { transform: translateX(-50%); }
+}
+@keyframes casino-gold-sweep {
+  from { background-position: 0% center; }
+  to { background-position: 200% center; }
+}
+@keyframes casino-drift {
+  from { transform: translate3d(-1.5%, -1%, 0) scale(1); }
+  to { transform: translate3d(1.5%, 2%, 0) scale(1.08); }
+}
+@keyframes casino-float-soft {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-14px); }
+}
+
+/* Gold-gradient headline text with a slow shine sweep. */
+.casino-gold-text {
+  background-image: linear-gradient(92deg, #8a5a06 0%, #ffe08a 20%, var(--casino-gold) 42%, var(--casino-gold-deep) 60%, #ffe08a 80%, #8a5a06 100%);
+  background-size: 200% auto;
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  color: transparent;
+  animation: casino-gold-sweep 7s linear infinite;
+}
+
+/* Glassmorphism panel for the jackpot readout and promo rails. */
+.casino-glass {
+  background: linear-gradient(160deg, rgba(24, 29, 42, 0.72), rgba(11, 8, 20, 0.78));
+  border: 1px solid color-mix(in srgb, var(--casino-gold) 32%, transparent);
+  -webkit-backdrop-filter: blur(14px) saturate(140%);
+  backdrop-filter: blur(14px) saturate(140%);
+}
+
+/* Neon cabinet glow behind the wordmark / CTAs. */
+.casino-neon { animation: casino-flicker 6s linear infinite; }
+
+/* Slow aurora drift behind the hero. */
+.casino-aurora {
+  position: absolute;
+  inset: -25%;
+  background:
+    radial-gradient(circle at 30% 40%, color-mix(in srgb, var(--casino-purple) 30%, transparent), transparent 60%),
+    radial-gradient(circle at 70% 60%, color-mix(in srgb, var(--casino-red) 22%, transparent), transparent 60%),
+    radial-gradient(circle at 50% 90%, color-mix(in srgb, var(--casino-gold) 14%, transparent), transparent 60%);
+  filter: blur(30px);
+  animation: casino-drift 26s ease-in-out infinite alternate;
+  pointer-events: none;
+}
+
+/* Ambient floating light particles. */
+.casino-particle {
+  position: absolute;
+  border-radius: 9999px;
+  background: radial-gradient(circle, var(--casino-gold-bright) 0%, transparent 70%);
+  opacity: 0.35;
+  filter: blur(2px);
+  animation: casino-float-soft 9s ease-in-out infinite;
+}
+
+/* Infinite live-win marquee track. */
+.casino-marquee { animation: casino-marquee 70s linear infinite; }
+
+/* Gold neon glow for the primary stage CTA. */
+.gp-glow-gold {
+  box-shadow: 0 10px 34px color-mix(in srgb, var(--casino-gold) 40%, transparent),
+              inset 0 1px 0 color-mix(in srgb, #ffffff 60%, transparent);
+}
+
+/* The demo toast slides in over the glass stage. */
+.casino-toast {
+  animation: notice-in var(--dur-sheet) var(--ease) both;
+}
+
