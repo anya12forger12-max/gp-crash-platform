@@ -7,8 +7,6 @@
     "cap:sync": "cap sync android",
     "cap:sync:dev": "CAP_DEV=1 cap sync android",
     "cap:open": "cap open android",
-    "cap:sync": "cap sync android",
-    "cap:sync:dev": "CAP_DEV=1 cap sync android",
     "apk:debug": "VITE_API_URL=${VITE_API_URL:-http://10.0.2.2:8080} pnpm --filter @gp/web build && CAP_DEV=1 cap sync android && node scripts/dev-android-manifest.mjs && cd android && ./gradlew assembleDebug",
     "apk:release": "node scripts/require-release-api-url.mjs && pnpm --filter @gp/web build && cap sync android && cd android && ./gradlew assembleRelease",
     "lint": "eslint .",
@@ -20,8 +18,15 @@
     "@capacitor/app": "6.0.2",
     "@capacitor/clipboard": "6.0.2",
     "@capacitor/core": "6.2.3",
+    "@capacitor/browser": "6",
     "@capacitor/device": "6.0.2",
-    "@capacitor/network": "6.0.3"
+    "@capacitor/haptics": "6",
+    "@capacitor/keyboard": "6",
+    "@capacitor/network": "6.0.3",
+    "@capacitor/preferences": "6",
+    "@capacitor/share": "6",
+    "@capacitor/status-bar": "6",
+    "@capacitor/toast": "6"
   },
   "devDependencies": {
     "@capacitor/cli": "6.2.3",

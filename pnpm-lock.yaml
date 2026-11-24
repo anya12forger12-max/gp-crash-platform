@@ -261,6 +261,9 @@ importers:
       '@capacitor/app':
         specifier: 6.0.2
         version: 6.0.2(@capacitor/core@6.2.3)
+      '@capacitor/browser':
+        specifier: '6'
+        version: 6.0.6(@capacitor/core@6.2.3)
       '@capacitor/clipboard':
         specifier: 6.0.2
         version: 6.0.2(@capacitor/core@6.2.3)
@@ -270,9 +273,27 @@ importers:
       '@capacitor/device':
         specifier: 6.0.2
         version: 6.0.2(@capacitor/core@6.2.3)
+      '@capacitor/haptics':
+        specifier: '6'
+        version: 6.0.3(@capacitor/core@6.2.3)
+      '@capacitor/keyboard':
+        specifier: '6'
+        version: 6.0.4(@capacitor/core@6.2.3)
       '@capacitor/network':
         specifier: 6.0.3
         version: 6.0.3(@capacitor/core@6.2.3)
+      '@capacitor/preferences':
+        specifier: '6'
+        version: 6.0.4(@capacitor/core@6.2.3)
+      '@capacitor/share':
+        specifier: '6'
+        version: 6.0.4(@capacitor/core@6.2.3)
+      '@capacitor/status-bar':
+        specifier: '6'
+        version: 6.0.3(@capacitor/core@6.2.3)
+      '@capacitor/toast':
+        specifier: '6'
+        version: 6.0.4(@capacitor/core@6.2.3)
     devDependencies:
       '@capacitor/cli':
         specifier: 6.2.3
@@ -11039,6 +11060,10 @@ snapshots:
     dependencies:
       '@capacitor/core': 6.2.0
 
+  '@capacitor/browser@6.0.6(@capacitor/core@6.2.3)':
+    dependencies:
+      '@capacitor/core': 6.2.3
+
   '@capacitor/cli@6.2.3':
     dependencies:
       '@ionic/cli-framework-output': 2.2.8
@@ -11089,9 +11114,17 @@ snapshots:
     dependencies:
       '@capacitor/core': 6.2.0
 
+  '@capacitor/haptics@6.0.3(@capacitor/core@6.2.3)':
+    dependencies:
+      '@capacitor/core': 6.2.3
+
   '@capacitor/keyboard@6.0.4(@capacitor/core@6.2.0)':
     dependencies:
       '@capacitor/core': 6.2.0
+
+  '@capacitor/keyboard@6.0.4(@capacitor/core@6.2.3)':
+    dependencies:
+      '@capacitor/core': 6.2.3
 
   '@capacitor/network@6.0.3(@capacitor/core@6.2.0)':
     dependencies:
@@ -11105,17 +11138,33 @@ snapshots:
     dependencies:
       '@capacitor/core': 6.2.0
 
+  '@capacitor/preferences@6.0.4(@capacitor/core@6.2.3)':
+    dependencies:
+      '@capacitor/core': 6.2.3
+
   '@capacitor/share@6.0.4(@capacitor/core@6.2.0)':
     dependencies:
       '@capacitor/core': 6.2.0
+
+  '@capacitor/share@6.0.4(@capacitor/core@6.2.3)':
+    dependencies:
+      '@capacitor/core': 6.2.3
 
   '@capacitor/status-bar@6.0.3(@capacitor/core@6.2.0)':
     dependencies:
       '@capacitor/core': 6.2.0
 
+  '@capacitor/status-bar@6.0.3(@capacitor/core@6.2.3)':
+    dependencies:
+      '@capacitor/core': 6.2.3
+
   '@capacitor/toast@6.0.4(@capacitor/core@6.2.0)':
     dependencies:
       '@capacitor/core': 6.2.0
+
+  '@capacitor/toast@6.0.4(@capacitor/core@6.2.3)':
+    dependencies:
+      '@capacitor/core': 6.2.3
 
   '@csstools/color-helpers@5.1.0': {}
 
@@ -12937,14 +12986,6 @@ snapshots:
       '@vitest/utils': 2.1.9
       chai: 5.3.3
       tinyrainbow: 1.2.0
-
-  '@vitest/mocker@2.1.5(vite@5.4.8(@types/node@20.16.10)(sass@1.108.2)(terser@5.51.2))':
-    dependencies:
-      '@vitest/spy': 2.1.5
-      estree-walker: 3.0.3
-      magic-string: 0.30.21
-    optionalDependencies:
-      vite: 5.4.8(@types/node@20.16.10)(sass@1.108.2)(terser@5.51.2)
 
   '@vitest/mocker@2.1.5(vite@5.4.8(@types/node@22.9.0)(sass@1.108.2)(terser@5.51.2))':
     dependencies:
@@ -19672,7 +19713,7 @@ snapshots:
   vitest@2.1.5(@types/node@20.16.10)(jsdom@25.0.1)(sass@1.108.2)(terser@5.51.2):
     dependencies:
       '@vitest/expect': 2.1.5
-      '@vitest/mocker': 2.1.5(vite@5.4.8(@types/node@20.16.10)(sass@1.108.2)(terser@5.51.2))
+      '@vitest/mocker': 2.1.5(vite@5.4.8(@types/node@22.9.0)(sass@1.108.2)(terser@5.51.2))
       '@vitest/pretty-format': 2.1.9
       '@vitest/runner': 2.1.5
       '@vitest/snapshot': 2.1.5

@@ -1,6 +1,6 @@
 import type { AppDispatch } from "../app/store.js";
 import { sessionCleared } from "../app/store.js";
-import { endpoints } from "../api/client.js";
+import { serverLogout } from "../api/client.js";
 
 /**
  * Logout must revoke the session on the server, not just forget the token on
@@ -12,9 +12,7 @@ import { endpoints } from "../api/client.js";
  */
 export async function logoutSession(dispatch: AppDispatch): Promise<void> {
   try {
-    await endpoints.logout();
-  } catch {
-    // Best effort on the wire, authoritative on the device.
+    await serverLogout();
   } finally {
     dispatch(sessionCleared());
   }

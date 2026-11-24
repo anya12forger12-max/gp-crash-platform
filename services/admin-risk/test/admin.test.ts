@@ -151,6 +151,26 @@ describe("admin-risk-service", () => {
       expect(me.statusCode).toBe(200);
     });
 
+    it("logout revokes the server-side admin session immediately", async () => {
+      const app = await build();
+      const seed = await seedAdmin(repo);
+      const headers = { "x-forwarded-for": "10.0.0.5", "user-agent": "vitest" };
+      const login = await app.inject({
+        method: "POST",
+        url: "/v1/admin/auth/login",
+        payload: { email: seed.email, password: seed.password, totp: totp(seed.secret) },
+        headers,
+      });
+      const auth = { authorization: `Bearer ${login.json().data.token}`, ...headers };
+
+      expect((await app.inject({ method: "GET", url: "/v1/admin/config", headers: auth })).statusCode).toBe(200);
+      const out = await app.inject({ method: "POST", url: "/v1/admin/auth/logout", headers: auth });
+      expect(out.statusCode).toBe(200);
+      expect((await app.inject({ method: "GET", url: "/v1/admin/config", headers: auth })).statusCode).toBe(401);
+      expect(repo.auditLog.some((e) => e.action === "ADMIN_LOGOUT")).toBe(true);
+      await app.close();
+    });
+
     it("login token is bound to client ip+ua — replay from another ip fails", async () => {
       const app = await build();
       const seed = await seedAdmin(repo);
@@ -434,6 +454,24 @@ describe("admin-risk-service", () => {
       expect(repo.config.get("house_edge")).toBe(0.02);
       expect(repo.auditLog.some((e) => e.action === "CONFIG_CHANGE")).toBe(true);
       expect(published.some((e) => e.type === "config.updated" && e.payload.key === "house_edge" && e.payload.value === 0.02)).toBe(true);
+    });
+
+    it("does not allow one TOTP code to authorise two critical actions", async () => {
+      const app = await build();
+      const seed = await seedAdmin(repo, { role: "superadmin" });
+      const headers = { authorization: `Bearer ${tokenFor(seed.id, "superadmin")}`, ...stepUp(seed) };
+      await repo.setConfig({ key: "house_edge", value: 0.01, updatedBy: seed.id });
+
+      const first = await app.inject({
+        method: "PATCH", url: "/v1/admin/config/house_edge", headers, payload: { value: 0.02 },
+      });
+      expect(first.statusCode).toBe(200);
+      const replay = await app.inject({
+        method: "PATCH", url: "/v1/admin/config/house_edge", headers, payload: { value: 0.03 },
+      });
+      expect(replay.statusCode).toBe(401);
+      expect(repo.config.get("house_edge")).toBe(0.02);
+      await app.close();
     });
 
     it("rejects an invalid config key and non-superadmin", async () => {

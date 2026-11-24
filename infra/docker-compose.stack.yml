@@ -70,6 +70,7 @@ services:
       SEED_ADMIN_PASSWORD: "LLLLLLLLLLLLLLLL"
       SERVICE_TOKEN: "local-internal-service-token-0123456789"
       SUPPORT_URL: "http://support-url.localhost:9999"
+      TRUSTED_PROXY_IPS: "127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,fc00::/7,fe80::/10"
       WALLET_URL: "http://wallet:3002"
     depends_on:
       postgres:
@@ -114,6 +115,7 @@ services:
       REWARDS_URL: "http://rewards:3013"
       SERVICE_TOKEN: "local-internal-service-token-0123456789"
       TOURNAMENTS_URL: "http://tournaments:3014"
+      TRUSTED_PROXY_IPS: "127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,fc00::/7,fe80::/10"
       VIP_URL: "http://vip:3007"
       WALLET_URL: "http://wallet:3002"
     depends_on:
@@ -145,11 +147,13 @@ services:
       JWT_ACCESS_SECRET: "local-access-secret-0123456789abcdef"
       JWT_REFRESH_SECRET: "local-refresh-secret-0123456789abcdef"
       NODE_ENV: "production"
+      OTP_HMAC_SECRET: "LLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLL"
       PAYMENT_URL: "http://payment:3006"
       RATELIMIT_MAX_REQUESTS: "120"
       RATELIMIT_WINDOW_MS: "1"
       REDIS_URL: "redis://redis:6379"
       SERVICE_TOKEN: "local-internal-service-token-0123456789"
+      TRUSTED_PROXY_IPS: "127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,fc00::/7,fe80::/10"
       WALLET_URL: "http://wallet:3002"
     depends_on:
       postgres:
@@ -186,6 +190,7 @@ services:
       REALTIME_URL: "http://realtime:3010"
       REDIS_URL: "redis://redis:6379"
       SERVICE_TOKEN: "local-internal-service-token-0123456789"
+      TRUSTED_PROXY_IPS: "127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,fc00::/7,fe80::/10"
       WALLET_URL: "http://wallet:3002"
     depends_on:
       postgres:
@@ -222,6 +227,7 @@ services:
       REALTIME_URL: "http://realtime:3010"
       REDIS_URL: "redis://redis:6379"
       SERVICE_TOKEN: "local-internal-service-token-0123456789"
+      TRUSTED_PROXY_IPS: "127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,fc00::/7,fe80::/10"
       WALLET_URL: "http://wallet:3002"
     depends_on:
       postgres:
@@ -259,6 +265,7 @@ services:
       RATELIMIT_WINDOW_MS: "1"
       REDIS_URL: "redis://redis:6379"
       SERVICE_TOKEN: "local-internal-service-token-0123456789"
+      TRUSTED_PROXY_IPS: "127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,fc00::/7,fe80::/10"
       WALLET_URL: "http://wallet:3002"
     depends_on:
       postgres:
@@ -295,6 +302,7 @@ services:
       REALTIME_URL: "http://realtime:3010"
       REDIS_URL: "redis://redis:6379"
       SERVICE_TOKEN: "local-internal-service-token-0123456789"
+      TRUSTED_PROXY_IPS: "127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,fc00::/7,fe80::/10"
       WALLET_URL: "http://wallet:3002"
     depends_on:
       postgres:
@@ -331,6 +339,7 @@ services:
       REALTIME_URL: "http://realtime:3010"
       REDIS_URL: "redis://redis:6379"
       SERVICE_TOKEN: "local-internal-service-token-0123456789"
+      TRUSTED_PROXY_IPS: "127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,fc00::/7,fe80::/10"
       WALLET_URL: "http://wallet:3002"
     depends_on:
       postgres:
@@ -366,6 +375,7 @@ services:
       PAYMENT_URL: "http://payment:3006"
       REDIS_URL: "redis://redis:6379"
       SERVICE_TOKEN: "local-internal-service-token-0123456789"
+      TRUSTED_PROXY_IPS: "127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,fc00::/7,fe80::/10"
       WALLET_URL: "http://wallet:3002"
     depends_on:
       postgres:
@@ -401,6 +411,7 @@ services:
       PAYMENT_URL: "http://payment:3006"
       REDIS_URL: "redis://redis:6379"
       SERVICE_TOKEN: "local-internal-service-token-0123456789"
+      TRUSTED_PROXY_IPS: "127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,fc00::/7,fe80::/10"
       WALLET_URL: "http://wallet:3002"
     depends_on:
       postgres:
@@ -438,6 +449,7 @@ services:
       RATELIMIT_WINDOW_MS: "1"
       REDIS_URL: "redis://redis:6379"
       SERVICE_TOKEN: "local-internal-service-token-0123456789"
+      TRUSTED_PROXY_IPS: "127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,fc00::/7,fe80::/10"
       WALLET_URL: "http://wallet:3002"
     depends_on:
       postgres:
@@ -478,6 +490,7 @@ services:
       RATELIMIT_WINDOW_MS: "1"
       REDIS_URL: "redis://redis:6379"
       SERVICE_TOKEN: "local-internal-service-token-0123456789"
+      TRUSTED_PROXY_IPS: "127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,fc00::/7,fe80::/10"
       WALLET_URL: "http://wallet:3002"
       WITHDRAW_REVIEW_THRESHOLD: "1000"
     depends_on:
@@ -515,6 +528,7 @@ services:
       REALTIME_URL: "http://realtime:3010"
       REDIS_URL: "redis://redis:6379"
       SERVICE_TOKEN: "local-internal-service-token-0123456789"
+      TRUSTED_PROXY_IPS: "127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,fc00::/7,fe80::/10"
       WALLET_URL: "http://wallet:3002"
     depends_on:
       postgres:
@@ -551,6 +565,7 @@ services:
       REDIS_URL: "redis://redis:6379"
       RESPONSIBLE_GAMING_URL: "http://responsible-gaming:3012"
       SERVICE_TOKEN: "local-internal-service-token-0123456789"
+      TRUSTED_PROXY_IPS: "127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,fc00::/7,fe80::/10"
       WALLET_URL: "http://wallet:3002"
     depends_on:
       postgres:
@@ -590,6 +605,7 @@ services:
       REDIS_URL: "redis://redis:6379"
       RESPONSIBLE_GAMING_URL: "http://responsible-gaming:3012"
       SERVICE_TOKEN: "local-internal-service-token-0123456789"
+      TRUSTED_PROXY_IPS: "127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,fc00::/7,fe80::/10"
       WALLET_URL: "http://wallet:3002"
     depends_on:
       redis:
@@ -625,6 +641,7 @@ services:
       REFERRAL_MAX_TIERS: "3"
       REFERRAL_TIER_PERCENTS: "5.00,2.00,0.50"
       SERVICE_TOKEN: "local-internal-service-token-0123456789"
+      TRUSTED_PROXY_IPS: "127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,fc00::/7,fe80::/10"
       WALLET_URL: "http://wallet:3002"
     depends_on:
       postgres:
@@ -667,6 +684,7 @@ services:
       PAYMENT_URL: "http://payment:3006"
       REDIS_URL: "redis://redis:6379"
       SERVICE_TOKEN: "local-internal-service-token-0123456789"
+      TRUSTED_PROXY_IPS: "127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,fc00::/7,fe80::/10"
       WALLET_URL: "http://wallet:3002"
     depends_on:
       postgres:
@@ -706,6 +724,7 @@ services:
       REDIS_URL: "redis://redis:6379"
       RESPONSIBLE_GAMING_URL: "http://responsible-gaming:3012"
       SERVICE_TOKEN: "local-internal-service-token-0123456789"
+      TRUSTED_PROXY_IPS: "127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,fc00::/7,fe80::/10"
       WALLET_URL: "http://wallet:3002"
     depends_on:
       postgres:
@@ -748,6 +767,7 @@ services:
       RESPONSIBLE_GAMING_URL: "http://responsible-gaming:3012"
       SERVICE_TOKEN: "local-internal-service-token-0123456789"
       SETTLE_ATTEMPTS: "3"
+      TRUSTED_PROXY_IPS: "127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,fc00::/7,fe80::/10"
       WALLET_URL: "http://wallet:3002"
     depends_on:
       postgres:
@@ -785,6 +805,7 @@ services:
       RATELIMIT_WINDOW_MS: "1"
       REDIS_URL: "redis://redis:6379"
       SERVICE_TOKEN: "local-internal-service-token-0123456789"
+      TRUSTED_PROXY_IPS: "127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,fc00::/7,fe80::/10"
       WALLET_URL: "http://wallet:3002"
     depends_on:
       postgres:
@@ -822,6 +843,7 @@ services:
       RATELIMIT_WINDOW_MS: "1"
       REDIS_URL: "redis://redis:6379"
       SERVICE_TOKEN: "local-internal-service-token-0123456789"
+      TRUSTED_PROXY_IPS: "127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,fc00::/7,fe80::/10"
       WALLET_URL: "http://wallet:3002"
     depends_on:
       postgres:
@@ -917,6 +939,8 @@ services:
       DB_PASSWORD: "${WIN2X_DB_PASSWORD:-win2x}"
       REDIS_HOST: redis
       REDIS_PORT: "6379"
+      # Off by default: adminer.php exposes the full database and .env secrets.
+      WIN2X_ADMINER_ENABLED: "${WIN2X_ADMINER_ENABLED:-false}"
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://127.0.0.1/ >/dev/null || exit 1"]
       interval: 10s

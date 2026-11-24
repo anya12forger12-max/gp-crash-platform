@@ -42,6 +42,7 @@ export interface ServerToClient {
   "chat:message": (p: { username: string; text: string; at: number; vipTier?: string }) => void;
   "chat:snapshot": (p: { messages: Array<{ username: string; text: string; at: number; vipTier?: string }> }) => void;
   "server:ping": (p: { at: number }) => void;
+  "session:revoked": (p: { reason?: string }) => void;
   "notification:bet.accepted": (p: {
     id: string; betId: string; amount: string; at: number;
   }) => void;
@@ -346,6 +347,14 @@ export function connectRealtime(opts: RealtimeOptions): RealtimeConnection {
    */
   socket.on("server:ping", () => {
     socket.emit("app:ping", {}, () => undefined);
+  });
+
+  // The spec requires a revoked session to log the client out. Disconnecting
+  // alone is not enough: the lifecycle would immediately reconnect with the
+  // same token. Clear the store so decideRealtime closes the socket for good.
+  socket.on("session:revoked", () => {
+    dispatch({ type: "session/sessionCleared" });
+    socket.disconnect();
   });
 
   socket.on("disconnect", () => {

@@ -1,4 +1,5 @@
 import { configureStore, createSlice, type PayloadAction } from "@reduxjs/toolkit";
+import { isNative, storageGet, storageRemove, storageSet } from "../lib/native-bridge.js";
 import { feedReducer } from "../realtime/feed-slice.js";
 import { chatReducer } from "../realtime/chat-slice.js";
 import notificationSlice, {
@@ -65,10 +66,12 @@ const THEME_KEY = "gp.theme";
  * app again -- dropped the session and bounced a signed-in player to /login,
  * so the splash's stored-token branch could never be taken on the web.
  *
- * `localStorage` is the web form of that storage (06_FRONTEND.md:227 maps the
- * Capacitor Preferences plugin to localStorage). Only the pair is written; the
- * user object is re-fetched through `/v1/auth/me`, so nothing but tokens --
- * the thing the server can re-validate -- outlives the page.
+ * On native the pair goes to Capacitor Preferences (Keychain/Keystore-backed)
+ * through the bridge; `localStorage` is only the browser fallback. Reading
+ * native storage is asynchronous, so the splash calls `hydrateStoredTokens()`
+ * before its `/v1/auth/me` check. Only the pair is written; the user object is
+ * re-fetched through `/v1/auth/me`, so nothing but tokens -- the thing the
+ * server can re-validate -- outlives the page.
  */
 const TOKENS_KEY = "gp.auth";
 
@@ -78,8 +81,10 @@ interface StoredTokens {
 }
 
 function readStoredTokens(): StoredTokens | null {
-  // guard: this module is also imported by node-env tests
-  if (typeof localStorage === "undefined") return null;
+  // In an APK, never seed the store from the old WebView localStorage copy: it
+  // survives upgrades and would keep a token in a location the native storage
+  // migration is meant to remove.
+  if (isNative() || typeof localStorage === "undefined") return null;
   try {
     const raw = localStorage.getItem(TOKENS_KEY);
     if (!raw) return null;
@@ -95,20 +100,35 @@ function readStoredTokens(): StoredTokens | null {
 }
 
 function persistTokens(tokens: StoredTokens): void {
-  if (typeof localStorage === "undefined") return;
-  try {
-    localStorage.setItem(TOKENS_KEY, JSON.stringify(tokens));
-  } catch {
-    // private-mode / quota: the in-memory value still works for this session
+  // Fire-and-forget: the in-memory value is already authoritative, and storage
+  // is only there for the next launch. On native this writes to Preferences.
+  void storageSet(TOKENS_KEY, JSON.stringify(tokens));
+  if (isNative() && typeof localStorage !== "undefined") {
+    try { localStorage.removeItem(TOKENS_KEY); } catch { /* no-op */ }
   }
 }
 
 function clearStoredTokens(): void {
-  if (typeof localStorage === "undefined") return;
+  void storageRemove(TOKENS_KEY);
+}
+
+/** Async rehydration for native storage; the browser path is a no-op duplicate read. */
+export async function hydrateStoredTokens(): Promise<StoredTokens | null> {
+  const raw = await storageGet(TOKENS_KEY);
+  if (!raw) return null;
   try {
-    localStorage.removeItem(TOKENS_KEY);
+    const parsed = JSON.parse(raw) as Partial<StoredTokens>;
+    if (typeof parsed.accessToken !== "string" || parsed.accessToken.length === 0) return null;
+    const tokens: StoredTokens = {
+      accessToken: parsed.accessToken,
+      refreshToken: typeof parsed.refreshToken === "string" ? parsed.refreshToken : null,
+    };
+    if (isNative() && typeof localStorage !== "undefined") {
+      try { localStorage.removeItem(TOKENS_KEY); } catch { /* no-op */ }
+    }
+    return tokens;
   } catch {
-    // nothing to recover from: the session is being dropped anyway
+    return null;
   }
 }
 
@@ -181,6 +201,11 @@ const slice = createSlice({
       state.user = action.payload.user;
       state.lastError = null;
     },
+    /** Async native-storage hydration from the splash; no user is known yet. */
+    tokensHydrated(state, action: PayloadAction<StoredTokens>) {
+      state.accessToken = action.payload.accessToken;
+      state.refreshToken = action.payload.refreshToken;
+    },
     /**
      * Silent refresh by the api client. Rotates both tokens and persists them;
      * the authenticated user and all other session state stay untouched.
@@ -249,6 +274,7 @@ export const {
   sessionLoading,
   sessionEstablished,
   sessionRestored,
+  tokensHydrated,
   tokensRefreshed,
   sessionCleared,
   balanceUpdated,

@@ -602,6 +602,30 @@ describe("api-gateway", () => {
     await app.close();
   });
 
+  it("does not invent a JSON content type for a bodyless POST", async () => {
+    const proxy = fakeUpstream({});
+    const redis = new Redis();
+    await redis.set("session:session-9", "user-123");
+    const withSid = jwt.sign(
+      { sub: "user-123", role: "player", deviceId: "dev-1", sid: "session-9" },
+      env.JWT_ACCESS_SECRET,
+      { algorithm: "HS256" },
+    );
+    const app = await buildGateway({ responsibleGaming: async () => ({ allowed: true }), env, redis, proxy });
+    const res = await app.inject({
+      method: "POST",
+      url: "/v1/auth/logout",
+      headers: { authorization: `Bearer ${withSid}` },
+    });
+    expect(res.statusCode).toBe(200);
+    const calls = (proxy as ReturnType<typeof vi.fn>).mock.calls as [string, RequestInit][];
+    const headers = calls[0]?.[1].headers as Record<string, string>;
+    // Fastify answers 400 to an empty body labelled application/json.
+    expect(headers["content-type"]).toBeUndefined();
+    expect(calls[0]?.[1].body).toBeUndefined();
+    await app.close();
+  });
+
   it("serves anonymous /health and /ready probes", async () => {
     const app = await buildGateway({ responsibleGaming: async () => ({ allowed: true }), env, redis: new Redis() });
     expect((await app.inject({ method: "GET", url: "/health" })).statusCode).toBe(200);

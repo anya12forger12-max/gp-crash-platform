@@ -10,6 +10,7 @@ import {
   decideUpgrade,
   extractSocketToken,
   buildUpstreamUrl,
+  redactSocketUrl,
   relay,
   installUpgradeProxy,
   type UpgradeRequestLike,
@@ -54,6 +55,14 @@ describe("token extraction", () => {
   });
 });
 
+describe("token redaction", () => {
+  it("removes bearer tokens from URLs before they reach a log", () => {
+    const t = token("u1");
+    expect(redactSocketUrl(`/ws?EIO=4&transport=websocket&token=${t}&x=1`)).toBe("/ws?EIO=4&transport=websocket&token=[redacted]&x=1");
+    expect(redactSocketUrl("/socket.io/?token=abc&cert=xyz")).toBe("/socket.io/?token=[redacted]&cert=[redacted]");
+  });
+});
+
 describe("upgrade decision", () => {
   it("refuses a non-websocket path", () => {
     expect(decideUpgrade(req("/api/wallet/balance"), verify)).toMatchObject({ action: "refuse", status: 404 });
@@ -79,7 +88,7 @@ describe("upgrade decision", () => {
   });
 
   it("proxies a valid token and reports the identity", () => {
-    expect(decideUpgrade(req(`/ws?token=${token("u1")}`), verify)).toEqual({ action: "proxy", userId: "u1" });
+    expect(decideUpgrade(req(`/ws?token=${token("u1")}`), verify)).toEqual({ action: "proxy", userId: "u1", sessionId: null });
   });
 
   it("lets a tokenless legacy Aviator Socket.IO upgrade through, marked for late auth", () => {
@@ -114,6 +123,13 @@ describe("upstream url construction", () => {
      * `/ws` remains the gateway's *public* path; translating it is this gateway's job.
      */
     expect(url.pathname).toBe("/socket.io/");
+  });
+
+  it("can omit the token from the upstream URL so upstream logs stay clean", () => {
+    const t = token("u1");
+    const url = new URL(buildUpstreamUrl("http://realtime:3010", req(`/ws?token=${t}`), t, "/socket.io/", false, false));
+    expect(url.searchParams.get("token")).toBeNull();
+    expect(url.searchParams.get("EIO")).toBeNull();
   });
 
   it("carries any extra handshake params the client sent", () => {
@@ -264,7 +280,10 @@ describe("end-to-end through the gateway", () => {
      */
     ioServer = new IOServer(realtimeHttp, { transports: ["websocket"] });
     ioServer.use((sock, next) => {
-      const t = sock.handshake.query.token ?? (sock.handshake.auth as { token?: string } | undefined)?.token;
+      const gatewayToken = sock.handshake.headers["x-gateway-token"];
+      const t = (typeof gatewayToken === "string" ? gatewayToken : undefined)
+        ?? sock.handshake.query.token
+        ?? (sock.handshake.auth as { token?: string } | undefined)?.token;
       if (typeof t !== "string" || !t) return next(Object.assign(new Error("no token"), { data: { code: 401 } }));
       try {
         const d = jwt.verify(t, SECRET, { algorithms: ["HS256"] });
@@ -462,9 +481,40 @@ describe("upgrade rate limiting", () => {
     await new Promise<void>((r) => gw.close(() => r()));
   }, 20_000);
 
-  it("treats a rate limiter that throws as allow, so a Redis blip cannot deny all sockets", async () => {
-    // availability choice: a transient limiter failure must not take the whole
-    // realtime surface down, and auth is still enforced behind it
+  it("refuses an upgrade when the session is no longer live", async () => {
+    const rt = createServer();
+    const srv = new IOServer(rt, { transports: ["websocket"] });
+    await new Promise<void>((r) => rt.listen(0, r));
+    const rtPort = (rt.address() as { port: number }).port;
+
+    const gw = createServer();
+    installUpgradeProxy(gw, {
+      env: { REALTIME_URL: `http://127.0.0.1:${rtPort}` },
+      verify,
+      log: quiet,
+      rateLimit: async () => ({ allowed: true, retryAfterMs: 0 }),
+      sessionAlive: async () => false,
+    });
+    await new Promise<void>((r) => gw.listen(0, r));
+    const p = (gw.address() as { port: number }).port;
+
+    const result = await new Promise<{ status?: number }>((resolve) => {
+      const c = new WebSocket(`ws://127.0.0.1:${p}/ws?token=${token("revoked-user")}`);
+      c.once("unexpected-response", (_rq, res) => { c.terminate(); resolve({ status: res.statusCode }); });
+      c.once("open", () => { c.close(); resolve({ status: 101 }); });
+      c.once("error", () => resolve({}));
+      setTimeout(() => { c.terminate(); resolve({}); }, 5000);
+    });
+    expect(result.status).toBe(401);
+
+    await new Promise<void>((r) => srv.close(() => r()));
+    await new Promise<void>((r) => rt.close(() => r()));
+    await new Promise<void>((r) => gw.close(() => r()));
+  }, 20_000);
+
+  it("fails closed when the rate limiter throws, so an outage cannot open unlimited sockets", async () => {
+    // An unavailable limiter is exactly when an attacker can create unbounded
+    // upstream connections. Refusing upgrades temporarily is recoverable.
     const rt = createServer();
     const srv = new IOServer(rt, { transports: ["websocket"] });
     await new Promise<void>((r) => rt.listen(0, r));
@@ -488,7 +538,7 @@ describe("upgrade rate limiting", () => {
       c.once("error", () => resolve({}));
       setTimeout(() => { c.terminate(); resolve({}); }, 5000);
     });
-    expect(refused.status).toBe(401);
+    expect(refused.status).toBe(429);
 
     await new Promise<void>((r) => srv.close(() => r()));
     await new Promise<void>((r) => rt.close(() => r()));

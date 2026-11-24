@@ -7,6 +7,22 @@ const gateway = process.env.VITE_API_URL ?? "http://localhost:8080";
 
 // Every dynamic import specifier in apps/web/src. See reservedStrings below.
 const LAZY_MODULE_SPECIFIERS = [
+  // Native bridge dynamic plugins. The obfuscator runs before Vite import
+  // analysis; encoding one of these bare specifiers leaves a runtime
+  // `import("@capacitor/preferences")` in the bundle, which Capacitor's
+  // WebView cannot resolve. Reserving them keeps the specifier literal so Vite
+  // can rewrite and bundle the plugin.
+  "@capacitor/app",
+  "@capacitor/browser",
+  "@capacitor/clipboard",
+  "@capacitor/device",
+  "@capacitor/haptics",
+  "@capacitor/keyboard",
+  "@capacitor/network",
+  "@capacitor/preferences",
+  "@capacitor/share",
+  "@capacitor/status-bar",
+  "@capacitor/toast",
   "../lobby/home-screen.js",
   "../features/blackjack/blackjack-screen.js",
   "../features/fairness/fairness-screen.js",

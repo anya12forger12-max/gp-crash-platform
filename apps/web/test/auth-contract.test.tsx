@@ -153,7 +153,11 @@ describe("logout against the auth contract", () => {
     await logoutSession(store.dispatch);
 
     expect(String(fetchMock.mock.calls[0]?.[0])).toContain("/v1/auth/logout");
-    expect((fetchMock.mock.calls[0]?.[1] as RequestInit).method).toBe("POST");
+    const init = fetchMock.mock.calls[0]?.[1] as RequestInit;
+    expect(init.method).toBe("POST");
+    // Fastify answers 400 to an empty body labelled application/json, so a
+    // bodyless logout must not send that header.
+    expect((init.headers as Record<string, string>)["content-type"]).toBeUndefined();
     expect(store.getState().session.status).toBe("anonymous");
   });
 

@@ -101,7 +101,8 @@ export interface AuthRepository {
   findSessionByRefreshHash(refreshTokenHash: string): Promise<AuthSessionRow | null>;
   findSessionById(id: string): Promise<AuthSessionRow | null>;
   listSessionsByUser(userId: string): Promise<AuthSessionRow[]>;
-  rotateSession(id: string, refreshTokenHash: string, expiresAt: string): Promise<void>;
+  /** Compare-and-swap rotation; false means the token was already rotated (reuse). */
+  rotateSession(id: string, expectedHash: string, refreshTokenHash: string, expiresAt: string): Promise<boolean>;
   revokeSession(id: string): Promise<void>;
   revokeAllSessions(userId: string): Promise<void>;
 
@@ -351,8 +352,14 @@ export class PgAuthRepository implements AuthRepository {
     return (res.rows as Record<string, unknown>[]).map(rowToSession);
   }
 
-  async rotateSession(id: string, refreshTokenHash: string, expiresAt: string): Promise<void> {
-    await this.pool.query("UPDATE sessions SET refresh_token_hash = $1, expires_at = $2 WHERE id = $3", [refreshTokenHash, expiresAt, id]);
+  async rotateSession(id: string, expectedHash: string, refreshTokenHash: string, expiresAt: string): Promise<boolean> {
+    // One atomic statement. A read-then-write rotation let two requests holding
+    // the same stolen token both succeed and mint different valid pairs.
+    const res = await this.pool.query(
+      "UPDATE sessions SET refresh_token_hash = $1, expires_at = $2 WHERE id = $3 AND refresh_token_hash = $4 AND revoked = false",
+      [refreshTokenHash, expiresAt, id, expectedHash],
+    );
+    return res.rowCount === 1;
   }
 
   async revokeSession(id: string): Promise<void> {

@@ -45,6 +45,19 @@ export function bindApi(store: { getState: () => RootState; dispatch: AppDispatc
   };
 }
 
+/**
+ * Revoke the server-side session before discarding local tokens. A logout that
+ * only clears localStorage leaves a stolen refresh token valid for 30 days.
+ * Always clear locally even when the call fails (offline, gateway down).
+ */
+export async function serverLogout(): Promise<void> {
+  try {
+    await api<{ ok: boolean }>("/v1/auth/logout", { method: "POST" });
+  } catch {
+    // local logout still has to happen; the token's own expiry is the backstop
+  }
+}
+
 export interface RequestOptions {
   method?: "GET" | "POST" | "PATCH" | "PUT" | "DELETE";
   body?: unknown;
@@ -88,13 +101,17 @@ export async function api<T>(path: string, opts: RequestOptions = {}): Promise<T
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
 
+  const hasBody = opts.body !== undefined;
   const res = await fetch(`${BASE}${path}`, {
     method: opts.method ?? "GET",
     headers: {
-      "content-type": "application/json",
+      // Fastify rejects `content-type: application/json` with an empty body
+      // (FST_ERR_CTP_EMPTY_JSON_BODY). Bodyless POSTs such as /v1/auth/logout
+      // must not claim a JSON body; sending one made every logout answer 400.
+      ...(hasBody ? { "content-type": "application/json" } : {}),
       ...(token ? { authorization: `Bearer ${token}` } : {}),
     },
-    body: opts.body === undefined ? undefined : JSON.stringify(opts.body),
+    body: hasBody ? JSON.stringify(opts.body) : undefined,
     signal: opts.signal ?? controller.signal,
   });
 
@@ -509,8 +526,6 @@ export const endpoints = {
   }) => api<AuthSessionPayload>("/v1/auth/register", { method: "POST", body, anonymous: true }),
   // the service answers `{ user }` (app.ts:287), not a bare user object
   me: () => api<{ user: { id: string; username: string; email?: string | null; role: string } }>("/v1/auth/me"),
-  /** Revoke the current server session before dropping the local token. */
-  logout: () => api<Record<string, never>>("/v1/auth/logout", { method: "POST" }),
   forgotPassword: (login: string) =>
     api<{ ok: boolean }>("/v1/auth/password/forgot", { method: "POST", body: { login }, anonymous: true }),
   resetPassword: (body: { login: string; otp: string; newPassword: string }) =>
