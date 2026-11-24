@@ -54,7 +54,19 @@ export type InternalEvent =
     }
   | { type: "poker.table"; payload: { tableId: string; view: PokerTableSnapshot } }
   | { type: "poker.hand"; payload: { tableId: string; userId: string; view: PokerTableSnapshot } }
-  | { type: "wallet.updated"; payload: { userId: string; balance: Money } }
+  | {
+      type: "wallet.updated";
+      payload: {
+        userId: string;
+        balance: Money;
+        /** Signed from the player's perspective; omit for a non-movement refresh. */
+        direction?: "credit" | "debit" | "update";
+        amount?: Money;
+        reason?: string;
+        /** Bonus-ledger balance for bonus credits; main balance remains `balance`. */
+        bonus?: Money;
+      };
+    }
   | { type: "payment.confirmed"; payload: { paymentId: string; userId: string; direction: string; amount: Money; currency: string } }
   | { type: "withdrawal.reviewed"; payload: { paymentId: string; decision: "approved" | "rejected"; adminId: string } }
   | { type: "config.updated"; payload: { key: string; value: unknown } };

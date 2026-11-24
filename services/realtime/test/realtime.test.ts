@@ -451,17 +451,29 @@ describe("socket behaviour", () => {
     s.disconnect(); await cleanup();
   });
 
-  it("routes wallet.updated only to the owning user", async () => {
+  it("routes wallet.updated only to the owning user and forwards its movement context", async () => {
     const a = (await connect(port, makeToken(env.JWT_ACCESS_SECRET, "user-a"))).socket;
     const b = (await connect(port, makeToken(env.JWT_ACCESS_SECRET, "user-b"))).socket;
     let leaked = false;
     b.on(SERVER_EVENTS.walletUpdate, () => { leaked = true; });
     const mine = once<{ balance: string }>(a, SERVER_EVENTS.walletUpdate);
-    const mineNotification = once<{ balance: string; direction: string; amount: string; at: number }>(a, SERVER_EVENTS.notificationWalletUpdate);
-    await bus.streamHandler!({ id: "e2", type: "wallet.updated", publishedAt: "", payload: { userId: "user-a", balance: "77" } } as never);
+    const mineNotification = once<{
+      balance: string; direction: string; amount: string; reason?: string; bonus?: string; at: number;
+    }>(a, SERVER_EVENTS.notificationWalletUpdate);
+    await bus.streamHandler!({
+      id: "e2",
+      type: "wallet.updated",
+      publishedAt: "",
+      payload: {
+        userId: "user-a", balance: "77", direction: "credit", amount: "12.5",
+        reason: "deposit", bonus: "3",
+      },
+    } as never);
     expect((await mine).balance).toBe("77");
     const notification = await mineNotification;
-    expect(notification.balance).toBe("77");
+    expect(notification).toMatchObject({
+      balance: "77", direction: "credit", amount: "12.5", reason: "deposit", bonus: "3",
+    });
     await new Promise((r) => setTimeout(r, 120));
     expect(leaked).toBe(false);
     a.disconnect(); b.disconnect(); await cleanup();

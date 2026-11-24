@@ -217,7 +217,7 @@ describe("wallet-service", () => {
     await app.close();
   });
 
-  it("publishes wallet.updated after each movement", async () => {
+  it("publishes enriched wallet.updated events after credit and debit", async () => {
     const app = await buildApp();
     await repo.createWallet(auth["x-user-id"]!);
     await app.inject({
@@ -233,7 +233,67 @@ describe("wallet-service", () => {
         idempotencyKey: "dep-2-0001",
       },
     });
-    expect(published.some((e) => e.type === "wallet.updated" && e.payload.balance === "10")).toBe(true);
+    await app.inject({
+      method: "POST",
+      url: "/internal/wallet/debit",
+      headers: svc,
+      payload: {
+        userId: auth["x-user-id"],
+        amount: "2.50",
+        type: "bet",
+        referenceType: "bet",
+        referenceId: "55555555-5555-4555-8555-000000000007",
+        idempotencyKey: "bet-2-0001",
+      },
+    });
+    expect(published.filter((e) => e.type === "wallet.updated")).toEqual([
+      expect.objectContaining({
+        payload: expect.objectContaining({
+          userId: auth["x-user-id"], balance: "10", direction: "credit", amount: "10.00", reason: "deposit",
+        }),
+      }),
+      expect.objectContaining({
+        payload: expect.objectContaining({
+          userId: auth["x-user-id"], balance: "7.5", direction: "debit", amount: "2.50", reason: "bet",
+        }),
+      }),
+    ]);
+    await app.close();
+  });
+
+  it("publishes a bonus credit with both balances and no change to main", async () => {
+    const balances = { USER_MAIN: "10.00000000", USER_BONUS: "5.00000000", ESCROW_LOCK: "0.00000000" };
+    const bonusPublished: Array<{ type: string; payload: Record<string, unknown> }> = [];
+    const app = await buildWalletService({
+      env,
+      repo,
+      redis,
+      ledger: {
+        postMovement: () => { throw new Error("not used"); },
+        postJournal: async () => ({ entryId: "entry-1", created: true, balances }),
+        balancesForUser: async () => balances,
+      } as never,
+      publish: async (type, payload) => {
+        bonusPublished.push({ type, payload });
+        return { streamKey: "events:" + type, id: "1" };
+      },
+    });
+    const res = await app.inject({
+      method: "POST",
+      url: "/internal/wallet/credit-bonus",
+      headers: svc,
+      payload: { userId: auth["x-user-id"], amount: "5.00", rewardId: "reward-1", reason: "welcome bonus" },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(bonusPublished).toEqual([
+      expect.objectContaining({
+        type: "wallet.updated",
+        payload: expect.objectContaining({
+          userId: auth["x-user-id"], balance: "10.00000000", bonus: "5.00000000",
+          direction: "credit", amount: "5.00", reason: "welcome bonus",
+        }),
+      }),
+    ]);
     await app.close();
   });
 

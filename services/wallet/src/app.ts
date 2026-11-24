@@ -197,7 +197,9 @@ async function buildWalletService(opts: WalletBuildOptions): Promise<WalletServi
       return deny(reply, status, result.code ?? ERROR_CODES.INTERNAL_ERROR, result.message ?? "movement failed");
     }
     const current = await repo.findWalletByUser(body.userId);
-    if (current) await publishWalletUpdate(current);
+    if (current) {
+      await publishWalletUpdate(current, { direction: "debit", amount: body.amount, reason: result.entry.type });
+    }
     return reply.code(200).send(publicSend(req, { ok: true, balance: result.balance, entry: toLedgerEntry(result.entry) }));
   });
 
@@ -223,7 +225,9 @@ async function buildWalletService(opts: WalletBuildOptions): Promise<WalletServi
       return deny(reply, status, result.code ?? ERROR_CODES.INTERNAL_ERROR, result.message ?? "movement failed");
     }
     const current = await repo.findWalletByUser(body.userId);
-    if (current) await publishWalletUpdate(current);
+    if (current) {
+      await publishWalletUpdate(current, { direction: "credit", amount: body.amount, reason: result.entry.type });
+    }
     return reply.code(200).send(publicSend(req, { ok: true, balance: result.balance, entry: toLedgerEntry(result.entry) }));
   });
 
@@ -263,6 +267,17 @@ async function buildWalletService(opts: WalletBuildOptions): Promise<WalletServi
         ],
       });
       const balances = await opts.ledger.balancesForUser(body.userId);
+      // A bonus moves the bonus ledger, not the withdrawable main balance. The
+      // event carries both so a client can show "main unchanged, bonus +X"
+      // instead of replaying the stale main balance as if nothing happened.
+      await publish("wallet.updated", {
+        userId: body.userId,
+        balance: balances.USER_MAIN,
+        bonus: balances.USER_BONUS,
+        direction: "credit",
+        amount: body.amount,
+        reason: body.reason ?? "promotional reward",
+      });
       return publicSend(req, {
         created: result.created,
         credited: body.amount,
@@ -350,8 +365,15 @@ async function buildWalletService(opts: WalletBuildOptions): Promise<WalletServi
     return reply.code(200).send(publicSend(req, { ok: true, retained: "ledger" }));
   });
 
-  async function publishWalletUpdate(wallet: WalletRow): Promise<void> {
-    await publish("wallet.updated", { userId: wallet.userId, balance: wallet.balance });
+  async function publishWalletUpdate(
+    wallet: WalletRow,
+    movement?: { direction: "credit" | "debit"; amount: string; reason: string },
+  ): Promise<void> {
+    await publish("wallet.updated", {
+      userId: wallet.userId,
+      balance: wallet.balance,
+      ...(movement ? { direction: movement.direction, amount: movement.amount, reason: movement.reason } : {}),
+    });
   }
 
   /**

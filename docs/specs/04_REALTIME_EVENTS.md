@@ -46,10 +46,16 @@ Part of the OpenCode build docs. Read [`00_shared_contracts.md`](00_shared_contr
 | `round.crashed` | Game | `{ roundId, crashPoint }` |
 | `bet.placed` | Game | `{ betId, userId, roundId, game, amount }` |
 | `bet.settled` | Game | `{ betId, userId, roundId, game, amount, multiplier, payout, status }` |
-| `wallet.updated` | Wallet | `{ userId, balance }` |
+| `wallet.updated` | Wallet | `{ userId, balance, direction?, amount?, reason?, bonus? }` |
 | `payment.confirmed` | Payment | `{ paymentId, userId, direction, amount, currency }` |
 | `withdrawal.reviewed` | Admin | `{ paymentId, decision, adminId }` |
 | `config.updated` | Admin | `{ key, value }` |
+
+`wallet.updated.balance` is the withdrawable main balance and is always present.
+`direction` (`credit` / `debit` / `update`), `amount`, `reason` and `bonus` are
+optional. Only Wallet Service publishes it: a bonus credit reports the unchanged
+main balance plus the new `bonus` balance, and other services must not publish
+this event for tier or profile changes.
 
 ## Producers & Consumers by Service
 

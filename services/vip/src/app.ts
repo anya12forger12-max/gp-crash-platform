@@ -4,7 +4,7 @@ import cors, { type FastifyCorsOptions } from "@fastify/cors";
 import { randomUUID } from "node:crypto";
 import { Redis } from "ioredis";
 import Decimal from "decimal.js";
-import { ERROR_CODES, type ApiErrorResponse, type ApiSuccessResponse, type InternalEventType, serviceTokenOk } from "@gp/shared-types";
+import { ERROR_CODES, type ApiErrorResponse, type ApiSuccessResponse, serviceTokenOk } from "@gp/shared-types";
 import type { VipEnv } from "./env.js";
 import type { VipRepository } from "./repo.js";
 import type { ProgressRow } from "./vip.js";
@@ -27,7 +27,6 @@ export interface VipAppDeps {
   env: VipEnv;
   repo: VipRepository;
   wallet?: { credit(input: { userId: string; amount: string; type: string; referenceType: string; referenceId: string; idempotencyKey: string }): Promise<boolean> } | null;
-  publish?: (type: InternalEventType, payload: Record<string, unknown>) => Promise<unknown>;
 }
 
 export async function buildVipService(deps: VipAppDeps): Promise<FastifyInstance> {
@@ -259,7 +258,9 @@ export async function buildVipService(deps: VipAppDeps): Promise<FastifyInstance
       // re-tier as soon as the floor is crossed, so status is never stale
       const tiers = await repo.listTiers();
       const tier = currentTier(tiers, progress.totalWagered);
-      await deps.publish?.("wallet.updated", { userId, reason: "vip_tier_changed", tierLevel: tier.level, tierName: tier.name });
+      // VIP has its own read model; a tier change is not a wallet movement.
+      // Publishing `wallet.updated` from here used to send an event with no
+      // balance, which made clients render a blank wallet notification.
       return reply.code(200).send(success({ totalWagered: progress.totalWagered, tierLevel: tier.level }, reqId(req)));
     },
   );

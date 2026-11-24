@@ -839,8 +839,13 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
             io.to(`user:${String(p.userId)}`).emit(SERVER_EVENTS.notificationWalletUpdate, {
               id: String(p.userId),
               balance: p.balance,
-              direction: typeof p.direction === "string" ? p.direction : "update",
+              direction:
+                p.direction === "credit" || p.direction === "debit" || p.direction === "update"
+                  ? p.direction
+                  : "update",
               amount: typeof p.amount === "string" ? p.amount : "0",
+              ...(typeof p.reason === "string" ? { reason: p.reason } : {}),
+              ...(typeof p.bonus === "string" ? { bonus: p.bonus } : {}),
               at: now(),
             });
             break;

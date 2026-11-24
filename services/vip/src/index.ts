@@ -34,7 +34,7 @@ const wallet = env.WALLET_URL
     }
   : null;
 
-const app = await buildVipService({ env, repo, wallet, publish: (t, p) => bus.publish(t, p) });
+const app = await buildVipService({ env, repo, wallet });
 
 /**
  * Tier + rakeback follow settled bets: total wagered drives the tier, and rakeback
