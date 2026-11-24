@@ -1,6 +1,6 @@
 import type { Pool } from "pg";
 import type { Money } from "@gp/shared-types";
-import { toMoney, toDecimal } from "@gp/shared-types";
+import { toMoney } from "@gp/shared-types";
 
 export interface WalletRow {
   id: string;
@@ -32,21 +32,6 @@ export interface WalletTxRow {
   idempotencyKey: string;
   createdAt: string;
 }
-
-export interface WalletMovementInput {
-  userId: string;
-  amount: Money; // positive magnitude (unsigned)
-  type: WalletTxRow["type"];
-  referenceType: string | null;
-  referenceId: string | null;
-  idempotencyKey: string;
-}
-
-export type WalletMovementResult =
-  | { ok: true; entry: WalletTxRow; wallet: WalletRow }
-  | { ok: false; code: "INSUFFICIENT_FUNDS"; message: string }
-  | { ok: false; code: "NO_WALLET"; message: string }
-  | { ok: false; code: "IDEMPOTENCY_CONFLICT"; message: string };
 
 /**
  * Opaque keyset cursor. `createdAt` is optional only for a legacy id-only
@@ -104,16 +89,9 @@ export function parseTransactionCursor(raw: string): TransactionCursor {
   return { createdAt: new Date(createdAt).toISOString(), id };
 }
 
-export interface WalletRepoResult {
-  wallet: WalletRow | null;
-  entry: WalletTxRow | null;
-}
-
 export interface WalletRepository {
   createWallet(userId: string): Promise<WalletRow>;
   findWalletByUser(userId: string): Promise<WalletRow | null>;
-  /** Atomically apply a debit or credit. `signed` is negative for debit, positive for credit. */
-  applyMovement(input: WalletMovementInput, signed: Money): Promise<WalletMovementResult>;
   /**
    * Read back the transaction row for an idempotency key.
    *
@@ -195,77 +173,6 @@ export class PgWalletRepository implements WalletRepository {
   async getTransactionByIdempotencyKey(key: string): Promise<WalletTxRow | null> {
     const res = await this.pool.query(`SELECT ${sel} FROM wallet_transactions WHERE idempotency_key = $1`, [key]);
     return res.rows[0] ? rowToTx(res.rows[0] as Record<string, unknown>) : null;
-  }
-
-  async applyMovement(input: WalletMovementInput, signed: Money): Promise<WalletMovementResult> {
-    const client = await this.pool.connect();
-    try {
-      await client.query("BEGIN");
-      const existing = await client.query(`SELECT ${sel} FROM wallet_transactions WHERE idempotency_key = $1`, [
-        input.idempotencyKey,
-      ]);
-      if (existing.rows[0]) {
-        const stored = rowToTx(existing.rows[0] as Record<string, unknown>);
-        // The key is globally unique; a replay for a different user must be a caller bug,
-        // not a silent wrong-wallet entry.
-        const target = await client.query("SELECT id FROM wallets WHERE user_id = $1", [input.userId]);
-        if (!target.rows[0]) {
-          await client.query("ROLLBACK");
-          return { ok: false, code: "NO_WALLET", message: "wallet not found" };
-        }
-        if (stored.walletId !== String(target.rows[0].id)) {
-          await client.query("ROLLBACK");
-          return { ok: false, code: "IDEMPOTENCY_CONFLICT", message: "idempotency key already used for a different user" };
-        }
-        await client.query("COMMIT");
-        const wallet = await this.findWalletByUser(input.userId);
-        if (!wallet) throw new Error("wallet vanished after idempotent probe");
-        return { ok: true, entry: stored, wallet };
-      }
-
-      const wres = await client.query(
-        `SELECT id, user_id, balance, currency, version, created_at, updated_at FROM wallets WHERE user_id = $1 FOR UPDATE`,
-        [input.userId],
-      );
-      const wrow = wres.rows[0] as Record<string, unknown> | undefined;
-      if (!wrow) {
-        await client.query("ROLLBACK");
-        return { ok: false, code: "NO_WALLET", message: "wallet not found" };
-      }
-
-      const balance = toDecimal(String(wrow.balance ?? "0"));
-      const delta = toDecimal(signed);
-      const next = balance.plus(delta);
-      if (next.lt(0)) {
-        await client.query("ROLLBACK");
-        return { ok: false, code: "INSUFFICIENT_FUNDS", message: "balance too low" };
-      }
-
-      const updated = await client.query(
-        `UPDATE wallets SET balance = $1, version = version + 1, updated_at = now()
-         WHERE id = $2 RETURNING id, user_id, balance, currency, version, created_at, updated_at`,
-        [next.toString(), wrow.id],
-      );
-
-      const tx = await client.query(
-        `INSERT INTO wallet_transactions (id, wallet_id, type, amount, balance_after, reference_type, reference_id, idempotency_key, created_at)
-         VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, $6, $7, now())
-         RETURNING ${sel}`,
-        [wrow.id, input.type, signed, next.toString(), input.referenceType, input.referenceId, input.idempotencyKey],
-      );
-
-      await client.query("COMMIT");
-      return {
-        ok: true,
-        entry: rowToTx(tx.rows[0] as Record<string, unknown>),
-        wallet: rowToWallet(updated.rows[0] as Record<string, unknown>),
-      };
-    } catch (err) {
-      await client.query("ROLLBACK");
-      throw err;
-    } finally {
-      client.release();
-    }
   }
 
   async listTransactions(
