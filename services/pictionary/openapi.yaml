@@ -16,7 +16,8 @@ paths:
                 type: object
   /v1/pictionary/rounds/{roundId}:
     get:
-      summary: Get a pictionary round
+      summary: Get a pictionary round (word hidden from guessers)
+      description: The `word` field is only present for the drawer recorded on the round by the server (or an admin).
       operationId: getPictionaryRound
       parameters:
         - name: roundId
@@ -35,6 +36,7 @@ paths:
   /v1/pictionary/rounds/{roundId}/guess:
     post:
       summary: Submit a pictionary guess
+      description: The drawer identified by the verified session cannot guess. The response never includes the secret word.
       operationId: submitPictionaryGuess
       parameters:
         - name: roundId

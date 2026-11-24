@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import Fastify, { type FastifyInstance } from "fastify";
+import Fastify, { type FastifyInstance, type FastifyRequest } from "fastify";
 import cors from "@fastify/cors";
 import jwt from "@fastify/jwt";
 
@@ -14,6 +14,7 @@ import {
   submitGuess,
   getGuessesForRound,
   getRandomWord,
+  type PictionaryRound,
 } from "./db.js";
 
 /**
@@ -40,7 +41,42 @@ const SubmitGuessSchema = z.object({
 type JWTPayload = {
   userId: string;
   username: string;
+  role?: string;
 };
+
+const ADMIN_ROLES = new Set(["superadmin", "finance", "risk", "support", "admin"]);
+
+export function isAdminViewer(role: string | undefined): boolean {
+  return typeof role === "string" && ADMIN_ROLES.has(role);
+}
+
+/** The drawer is the verified token subject recorded at round creation. */
+export function isRoundDrawer(round: PictionaryRound, userId: string): boolean {
+  return round.drawer_id === userId;
+}
+
+/** The secret word belongs to the drawer and to admins, never to a guesser. */
+export function pictionaryRoundView(
+  round: PictionaryRound,
+  userId: string,
+  admin = false,
+): Record<string, unknown> {
+  const common = {
+    id: round.id,
+    session_id: round.session_id,
+    drawer_id: round.drawer_id,
+    status: round.status,
+    started_at: round.started_at,
+    ended_at: round.ended_at,
+    winner_id: round.winner_id,
+  };
+  return isRoundDrawer(round, userId) || admin ? { ...common, word: round.word } : common;
+}
+
+/** A drawer already knows the word and must not be able to guess it, even as an admin. */
+export function canSubmitPictionaryGuess(round: PictionaryRound, userId: string): boolean {
+  return !isRoundDrawer(round, userId);
+}
 
 export async function buildPictionaryService(env: PictionaryEnv): Promise<FastifyInstance> {
   const app = Fastify({ logger: { level: env.LOG_LEVEL } });
@@ -68,6 +104,12 @@ export async function buildPictionaryService(env: PictionaryEnv): Promise<Fastif
     }
   });
 
+  const verifiedUser = async (req: FastifyRequest): Promise<JWTPayload> => {
+    const token = req.headers.authorization?.replace("Bearer ", "");
+    if (!token) throw new Error("missing bearer token");
+    return app.jwt.verify<JWTPayload>(token);
+  };
+
   // ---------- create round ----------
   app.post("/v1/pictionary/rounds", async (req, reply) => {
     const parsed = CreateRoundSchema.safeParse(req.body);
@@ -75,35 +117,40 @@ export async function buildPictionaryService(env: PictionaryEnv): Promise<Fastif
       return reply.code(400).send({ error: "VALIDATION_ERROR", message: parsed.error.flatten() });
     }
 
-    const authHeader = req.headers.authorization;
-    if (!authHeader) {
-      return reply.code(401).send({ error: "UNAUTHORIZED", message: "missing bearer token" });
-    }
-    const token = authHeader.replace("Bearer ", "");
-    const decoded = await app.jwt.verify<JWTPayload>(token);
-
+    const decoded = await verifiedUser(req);
     const pool = getPool(env.DATABASE_URL);
     const word = await getRandomWord(pool);
     const round = await createRound(pool, {
       id: randomUUID(),
       session_id: parsed.data.session_id,
       word: word.word,
+      // The drawer is taken from the verified session, never from the body.
       drawer_id: decoded.userId,
     });
 
-    return reply.code(201).send({ round, word: word.word });
+    // The creator is the drawer, so the word is disclosed only to them. The
+    // top-level field is kept for the existing client contract; only this
+    // creation response ever carries it.
+    return reply.code(201).send({
+      round: pictionaryRoundView(round, decoded.userId, isAdminViewer(decoded.role)),
+      word: round.word,
+    });
   });
 
   // ---------- get round ----------
   app.get("/v1/pictionary/rounds/:id", async (req, reply) => {
     const { id } = req.params as { id: string };
+    const decoded = await verifiedUser(req);
     const pool = getPool(env.DATABASE_URL);
     const round = await getRound(pool, id);
     if (!round) {
       return reply.code(404).send({ error: "ROUND_NOT_FOUND", message: "round not found" });
     }
     const guesses = await getGuessesForRound(pool, id);
-    return reply.send({ round, guesses });
+    return reply.send({
+      round: pictionaryRoundView(round, decoded.userId, isAdminViewer(decoded.role)),
+      guesses,
+    });
   });
 
   // ---------- submit guess ----------
@@ -113,18 +160,18 @@ export async function buildPictionaryService(env: PictionaryEnv): Promise<Fastif
       return reply.code(400).send({ error: "VALIDATION_ERROR", message: parsed.error.flatten() });
     }
     const { id: roundId } = req.params as { id: string };
-
-    const authHeader = req.headers.authorization;
-    if (!authHeader) {
-      return reply.code(401).send({ error: "UNAUTHORIZED", message: "missing bearer token" });
+    if (roundId !== parsed.data.round_id) {
+      return reply.code(400).send({ error: "VALIDATION_ERROR", message: "round_id does not match the URL" });
     }
-    const token = authHeader.replace("Bearer ", "");
-    const decoded = await app.jwt.verify<JWTPayload>(token);
 
+    const decoded = await verifiedUser(req);
     const pool = getPool(env.DATABASE_URL);
     const round = await getRound(pool, roundId);
     if (!round) {
       return reply.code(404).send({ error: "ROUND_NOT_FOUND", message: "round not found" });
+    }
+    if (!canSubmitPictionaryGuess(round, decoded.userId)) {
+      return reply.code(403).send({ error: "FORBIDDEN", message: "the drawer cannot guess" });
     }
     if (round.status !== "drawing") {
       return reply.code(409).send({ error: "ROUND_NOT_DRAWING", message: "round is not in drawing state" });
@@ -144,7 +191,8 @@ export async function buildPictionaryService(env: PictionaryEnv): Promise<Fastif
       await endRound(pool, roundId, decoded.userId);
     }
 
-    return reply.send({ guess, correct, word: round.word });
+    // Never echo the secret word back to a guesser, not even on a correct guess.
+    return reply.send({ guess, correct });
   });
 
   // ---- health and readiness ----
