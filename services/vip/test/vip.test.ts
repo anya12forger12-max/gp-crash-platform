@@ -401,6 +401,34 @@ describe("tier ladder is seeded from config", () => {
     await app.close();
   });
 
+  /**
+   * A settled bet can accrue after GET /status reads progress but before tier
+   * sync takes the row lock. The old code wrote the 900 snapshot back, so the
+   * concurrent 500 vanished and the player lost both wagering and tier progress.
+   */
+  it("keeps wagering that accrues between the status read and the tier lock", async () => {
+    const tiers = defaultTiers();
+    const app = await build();
+    await repo.ensureProgress("user-1", tiers[0]!.id);
+    await repo.addWagered("user-1", "900");
+
+    const lockedSync = repo.applyTierChange.bind(repo);
+    repo.applyTierChange = async (input) => {
+      await repo.addWagered("user-1", "500");
+      return lockedSync(input);
+    };
+
+    const res = await app.inject({ method: "GET", url: "/v1/vip/status", headers: user });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().data.totalWagered).toBe("1400.00000000");
+    expect(res.json().data.tier.name).toBe(tiers[1]!.name);
+    expect((await repo.getProgress("user-1"))!.totalWagered).toBe("1400.00000000");
+    const history = await repo.listTierHistory("user-1");
+    expect(history).toHaveLength(1);
+    expect(history[0]!.totalWagered).toBe("1400.00000000");
+    await app.close();
+  });
+
   it("records a tier change once, not on every read", async () => {
     const app = await build();
     await repo.ensureProgress("user-1", defaultTiers()[0]!.id);

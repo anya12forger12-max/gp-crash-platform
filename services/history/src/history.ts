@@ -54,14 +54,32 @@ export function periodWindow(period: LeaderboardPeriod, now: Date): { from: Date
 
 export interface LeaderboardEntry {
   rank: number;
-  userId: string;
+  /** Public boards never carry a raw user id: it is an account identifier. */
   username: string;
   totalPayout: string;
   bestMultiplier: string;
+  /** server-computed from the caller's x-user-id, never supplied by the client */
+  isSelf?: boolean;
   /** category-specific figures, present on the categorised board */
   totalWagered?: string;
   bets?: number;
   bestStreak?: number;
+}
+
+interface RankOptions {
+  limit?: number;
+  mask?: boolean;
+  /** caller's user id, supplied by the gateway; used only to compute isSelf */
+  viewerUserId?: string;
+}
+
+function withSelf(
+  row: { userId: string },
+  viewerUserId: string | undefined,
+): { isSelf?: boolean } {
+  // No viewer (anonymous request) means no isSelf field at all, rather than a
+  // misleading `false` for every row.
+  return viewerUserId ? { isSelf: row.userId === viewerUserId } : {};
 }
 
 /**
@@ -71,7 +89,7 @@ export interface LeaderboardEntry {
  */
 export function rankWinners(
   rows: Array<{ userId: string; username: string | null; totalPayout: string; bestMultiplier: string | null }>,
-  options: { limit?: number; mask?: boolean } = {},
+  options: RankOptions = {},
 ): LeaderboardEntry[] {
   const toNum = (v: string | null | undefined): number => {
     if (v === null || v === undefined || v === "") return 0;
@@ -97,7 +115,7 @@ export function rankWinners(
   const mask = options.mask ?? true;
   return sorted.map((r, i) => ({
     rank: i + 1,
-    userId: r.userId,
+    ...withSelf(r, options.viewerUserId),
     username: mask ? maskUsername(r.username) : (r.username ?? "***"),
     totalPayout: r.totalPayout,
     bestMultiplier: r.bestMultiplier ?? "0.00",
@@ -123,12 +141,12 @@ export function maskOrdered(
     bets?: number;
     bestStreak?: number;
   }>,
-  options: { mask?: boolean } = {},
+  options: RankOptions = {},
 ): LeaderboardEntry[] {
   const mask = options.mask ?? true;
   return rows.map((r, i) => ({
     rank: i + 1,
-    userId: r.userId,
+    ...withSelf(r, options.viewerUserId),
     username: mask ? maskUsername(r.username) : (r.username ?? "***"),
     totalPayout: r.totalPayout,
     bestMultiplier: r.bestMultiplier ?? "0.00",

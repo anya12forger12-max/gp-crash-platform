@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { Pool } from "pg";
 import Decimal from "decimal.js";
 import type { BetStatus } from "./history.js";
@@ -81,6 +82,23 @@ export interface HistoryRepository {
     bestMultiplier: string | null;
   }>;
   recentForUser(userId: string, limit: number): Promise<BetHistoryRow[]>;
+  /** Anonymise retained rows for GDPR erasure; returns the number of bet rows changed. */
+  anonymiseUser(userId: string): Promise<number>;
+}
+
+/**
+ * Non-reversible replacement id for a GDPR-erased account. A SHA-256 digest of
+ * the id under a fixed domain separator fits the uuid column, so no schema
+ * change is needed and the original id cannot be recovered from the row. The
+ * digest is deterministic so repeated erasures/redeliveries stay consistent.
+ */
+export function anonymisedUserId(userId: string): string {
+  const digest = createHash("sha256").update("gp-history-erasure:").update(userId).digest();
+  const bytes = Buffer.from(digest.subarray(0, 16));
+  bytes[6] = (bytes[6]! & 0x0f) | 0x50; // version 5
+  bytes[8] = (bytes[8]! & 0x3f) | 0x80; // RFC 4122 variant
+  const hex = bytes.toString("hex");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
 const COLUMNS = `bet_id AS "betId", user_id AS "userId", username, round_id AS "roundId", game,
@@ -336,5 +354,34 @@ export class PgHistoryRepository implements HistoryRepository {
       [userId, limit],
     );
     return res.rows;
+  }
+
+  /**
+   * GDPR right-to-erasure: the ledger is retained for audit/compliance, but it
+   * must no longer identify the person. Both the bet rows and their daily
+   * rollups are rewritten in one transaction so a partial erasure cannot leave
+   * a back door to the original id.
+   */
+  async anonymiseUser(userId: string): Promise<number> {
+    const token = anonymisedUserId(userId);
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      const updated = await client.query(
+        "UPDATE bet_history SET user_id = $2, username = NULL WHERE user_id = $1",
+        [userId, token],
+      );
+      await client.query(
+        "UPDATE leaderboard_daily SET user_id = $2, username = NULL WHERE user_id = $1",
+        [userId, token],
+      );
+      await client.query("COMMIT");
+      return updated.rowCount ?? 0;
+    } catch (err) {
+      await client.query("ROLLBACK");
+      throw err;
+    } finally {
+      client.release();
+    }
   }
 }

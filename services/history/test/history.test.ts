@@ -62,10 +62,12 @@ describe("history rules", () => {
       ],
       { mask: true },
     );
-    expect(entries.map((e) => e.userId)).toEqual(["u2", "u3", "u1"]);
+    // public entries carry no account identifier, only the masked handle
+    expect(entries.map((e) => e.username)).toEqual(["b*b", "c***l", "a***e"]);
     expect(entries[0]!.rank).toBe(1);
+    expect(entries.every((e) => !("userId" in e))).toBe(true);
     // a zero-payout row never ranks
-    expect(entries.find((e) => e.userId === "u4")).toBeUndefined();
+    expect(entries).toHaveLength(3);
     // usernames are masked
     expect(entries[0]!.username).toBe("b*b");
     // re-ranking the same input gives the same order (no flicker between refreshes)
@@ -74,6 +76,21 @@ describe("history rules", () => {
       { userId: "u2", username: "bob", totalPayout: "50", bestMultiplier: "3.00" },
       { userId: "u3", username: "carol", totalPayout: "10", bestMultiplier: "9.00" },
     ], { mask: true })).toEqual(entries);
+  });
+
+  it("exposes isSelf computed from the viewer but never a raw userId", () => {
+    const rows = [
+      { userId: "u1", username: "alice", totalPayout: "10", bestMultiplier: "2.00" },
+      { userId: "u2", username: "bob", totalPayout: "50", bestMultiplier: "3.00" },
+    ];
+    const entries = rankWinners(rows, { mask: true, viewerUserId: "u1" });
+    expect(entries).toHaveLength(2);
+    expect(entries.every((e) => !("userId" in e))).toBe(true);
+    expect(entries[0]).toMatchObject({ username: "b*b", isSelf: false });
+    expect(entries[1]).toMatchObject({ username: "a***e", isSelf: true });
+    // anonymous callers get no isSelf field at all
+    const anonymous = rankWinners(rows, { mask: true });
+    expect(anonymous.every((e) => !("isSelf" in e))).toBe(true);
   });
 
   it("summarises wagered / payout / net as 8dp strings", () => {
@@ -160,7 +177,10 @@ describe("history service HTTP", () => {
     expect(res.statusCode).toBe(200);
     const body = res.json().data;
     expect(body.entries).toHaveLength(1);
-    expect(body.entries[0]).toMatchObject({ rank: 1, userId: "user-2", totalPayout: "99.00000000" });
+    expect(body.entries[0]).toMatchObject({ rank: 1, totalPayout: "99.00000000" });
+    // neither the username nor the account id is public
+    expect(body.entries[0]).not.toHaveProperty("userId");
+    expect(JSON.stringify(body)).not.toContain("user-2");
     // username is masked in the public response
     expect(body.entries[0].username).toBe("w****r"); // 6 chars -> 4 asterisks
     expect(JSON.stringify(body)).not.toContain("winner");
@@ -176,6 +196,48 @@ describe("history service HTTP", () => {
     // ...but it is in the weekly window
     const weekly = await app.inject({ method: "GET", url: "/v1/leaderboard?period=weekly" });
     expect(weekly.json().data.entries).toHaveLength(1);
+    await app.close();
+  });
+
+  it("computes isSelf on the public board from the gateway's user header", async () => {
+    const app = await build();
+    const at = iso(today);
+    await repo.seed({ userId: "self-user", username: "selfname", amount: "10", payout: "50", status: "cashed_out", multiplier: "5.00", settledAt: at });
+    await repo.seed({ userId: "other-user", username: "othername", amount: "10", payout: "10", status: "cashed_out", multiplier: "1.00", settledAt: at });
+    const res = await app.inject({ method: "GET", url: "/v1/leaderboard?period=daily", headers: { "x-user-id": "self-user" } });
+    expect(res.statusCode).toBe(200);
+    const entries = res.json().data.entries;
+    expect(entries).toHaveLength(2);
+    expect(entries[0]).toMatchObject({ isSelf: true, username: "s*****e" });
+    expect(entries[1]).toMatchObject({ isSelf: false });
+    expect(JSON.stringify(entries)).not.toContain("self-user");
+    expect(JSON.stringify(entries)).not.toContain("other-user");
+    await app.close();
+  });
+
+  it("anonymises bet history on the erasure cascade instead of acknowledging a no-op", async () => {
+    const app = await build();
+    const originalId = "22222222-2222-4222-8222-222222222222";
+    await repo.seed({ userId: originalId, username: "RealPlayerName", amount: "10", payout: "20", status: "cashed_out", settledAt: iso(today) });
+
+    expect((await app.inject({ method: "DELETE", url: `/internal/users/${originalId}` })).statusCode).toBe(401);
+    const res = await app.inject({
+      method: "DELETE",
+      url: `/internal/users/${originalId}`,
+      headers: service,
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().data).toMatchObject({ ok: true, rows: 1 });
+
+    expect(repo.bets).toHaveLength(1);
+    expect(repo.bets[0]!.username).toBeNull();
+    expect(repo.bets[0]!.userId).not.toBe(originalId);
+    // the token is a fixed-shape uuid, not a formatting of the original id
+    expect(repo.bets[0]!.userId).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+    expect(await repo.recentForUser(originalId, 10)).toEqual([]);
+    const raw = JSON.stringify(repo.bets);
+    expect(raw).not.toContain(originalId);
+    expect(raw).not.toContain("RealPlayerName");
     await app.close();
   });
 

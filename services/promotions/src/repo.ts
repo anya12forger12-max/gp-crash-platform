@@ -52,7 +52,10 @@ export interface PromotionsRepository {
   listActive(now: string): Promise<Promotion[]>;
   findByCode(code: string): Promise<Promotion | null>;
   findById(id: string): Promise<Promotion | null>;
-  /** null means the unique (user, promotion) constraint won a concurrent race */
+  /**
+   * null means no slot was reserved: a duplicate (user, promotion) row, a
+   * missing promotion, or a concurrent claim reached max_claims first.
+   */
   createClaim(claim: Omit<Claim, "id">): Promise<Claim | null>;
   findClaimByUserAndPromo(userId: string, promotionId: string): Promise<Claim | null>;
   listClaimsByUser(userId: string): Promise<Claim[]>;
@@ -87,10 +90,13 @@ export class InMemoryPromotionsRepository implements PromotionsRepository {
 
   async createClaim(claim: Omit<Claim, "id">): Promise<Claim | null> {
     if (this.claims.some((c) => c.userId === claim.userId && c.promotionId === claim.promotionId)) return null;
+    const p = this.promotions.find((x) => x.id === claim.promotionId);
+    // Mirror the Postgres guard: the cap is checked and the slot consumed in
+    // the same step as the row insert, not left to the route's stale snapshot.
+    if (!p || p.claimsCount >= p.maxClaims) return null;
     const c: Claim = { id: randomUUID(), ...claim };
     this.claims.push(c);
-    const p = this.promotions.find((x) => x.id === claim.promotionId);
-    if (p) p.claimsCount += 1;
+    p.claimsCount += 1;
     return c;
   }
 
@@ -239,12 +245,34 @@ export class PgPromotionsRepository implements PromotionsRepository {
   }
 
   async createClaim(claim: Omit<Claim, "id">): Promise<Claim | null> {
-    // The counter update and the insert share a transaction: a claim that is
-    // rolled back must not leave max-claims accounting inflated.
+    // The route's "claimsCount < maxClaims" read is advisory: it happens before
+    // this method takes a lock, so two claimants can both pass it. Serialise on
+    // the promotion row and consume the slot with a conditional UPDATE before
+    // inserting the claim. A claim that rolls back (e.g. a duplicate user/promo
+    // row) releases its reserved slot with the transaction.
     const client = await this.pool.connect();
     try {
       await client.query("BEGIN");
-      const { rows } = await client.query<ClaimRow>(
+      const promo = await client.query<PromotionRow>(
+        `SELECT id, max_claims, claims_count FROM promotions.promotions WHERE id = $1 FOR UPDATE`,
+        [claim.promotionId],
+      );
+      if (!promo.rows[0]) {
+        await client.query("ROLLBACK");
+        return null;
+      }
+      const reserved = await client.query<PromotionRow>(
+        `UPDATE promotions.promotions
+            SET claims_count = claims_count + 1, updated_at = now()
+          WHERE id = $1 AND claims_count < max_claims
+          RETURNING *`,
+        [claim.promotionId],
+      );
+      if (!reserved.rows[0]) {
+        await client.query("ROLLBACK");
+        return null; // the cap was reached while we waited for the lock
+      }
+      const inserted = await client.query<ClaimRow>(
         `INSERT INTO promotions.promotion_claims
            (promotion_id, user_id, claimed_at, bonus_amount, wagering_progress, wagering_target, status)
          VALUES ($1, $2, $3, $4, $5, $6, $7)
@@ -255,15 +283,11 @@ export class PgPromotionsRepository implements PromotionsRepository {
           claim.wageringProgress, claim.wageringTarget, claim.status,
         ],
       );
-      const row = rows[0];
+      const row = inserted.rows[0];
       if (!row) {
         await client.query("ROLLBACK");
         return null;
       }
-      await client.query(
-        `UPDATE promotions.promotions SET claims_count = claims_count + 1, updated_at = now() WHERE id = $1`,
-        [claim.promotionId],
-      );
       await client.query("COMMIT");
       return toClaim(row);
     } catch (err) {

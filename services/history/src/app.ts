@@ -80,6 +80,10 @@ export async function buildHistoryService(deps: HistoryAppDeps): Promise<Fastify
 
   const reqId = (req: FastifyRequest): string => String(req.headers["x-request-id"] ?? "");
 
+  /** The gateway injects this for authenticated callers; public calls have none. */
+  const viewerUserId = (req: FastifyRequest): string | undefined =>
+    headerString(req.headers, "x-user-id") ?? undefined;
+
   const requireUser = async (req: FastifyRequest, reply: FastifyReply): Promise<void> => {
     const userId = headerString(req.headers, "x-user-id");
     if (!userId) {
@@ -160,7 +164,7 @@ export async function buildHistoryService(deps: HistoryAppDeps): Promise<Fastify
         { category, period, from: from.toISOString(), to: to.toISOString(),
           // maskOrdered, not rankWinners: the query already ordered and filtered
           // for the requested category, and rankWinners would re-sort by payout
-          entries: maskOrdered(rows, { mask: env.LEADERBOARD_MASK }) },
+          entries: maskOrdered(rows, { mask: env.LEADERBOARD_MASK, viewerUserId: viewerUserId(req) }) },
         reqId(req),
       ),
     );
@@ -185,7 +189,8 @@ export async function buildHistoryService(deps: HistoryAppDeps): Promise<Fastify
     const { from, to } = periodWindow(period, new Date());
     const rows = await repo.leaderboard(from, to, 50);
     return reply.code(200).send(
-      success({ period, from: from.toISOString(), to: to.toISOString(), entries: rankWinners(rows, { limit: 50, mask: env.LEADERBOARD_MASK }) }, reqId(req)),
+      success({ period, from: from.toISOString(), to: to.toISOString(),
+        entries: rankWinners(rows, { limit: 50, mask: env.LEADERBOARD_MASK, viewerUserId: viewerUserId(req) }) }, reqId(req)),
     );
   });
 
@@ -200,13 +205,15 @@ export async function buildHistoryService(deps: HistoryAppDeps): Promise<Fastify
     return reply.code(200).send(success({ items: rows.map(publicBet) }, reqId(req)));
   });
 
-  // GDPR right-to-erasure: bet history is retained for audit/compliance (anonymised),
-  // but the internal endpoint acknowledges the cascade request.
+  // GDPR right-to-erasure: bet history is retained for audit/compliance, but
+  // user_id and username are replaced with a non-reversible token. The old
+  // response claimed success without doing anything.
   app.delete<{ Params: { id: string } }>("/internal/users/:id", async (req, reply) => {
     if (!serviceTokenOk(req.headers, env.SERVICE_TOKEN)) {
       return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "invalid service token");
     }
-    return reply.code(200).send(success({ ok: true, retained: "bet_history" }, reqId(req)));
+    const anonymised = await repo.anonymiseUser(req.params.id);
+    return reply.code(200).send(success({ ok: true, anonymised: "bet_history", rows: anonymised }, reqId(req)));
   });
 
   return app;

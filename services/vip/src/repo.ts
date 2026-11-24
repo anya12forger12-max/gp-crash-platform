@@ -1,5 +1,5 @@
 import type { Pool } from "pg";
-import type { ProgressRow, TierRow } from "./vip.js";
+import { currentTier, type ProgressRow, type TierRow } from "./vip.js";
 
 export interface RakebackClaim {
   id: string;
@@ -30,11 +30,15 @@ export interface VipRepository {
   subtractRakebackAccrued(userId: string, amount: string): Promise<ProgressRow>;
   addLoyaltyCoins(userId: string, amount: string): Promise<ProgressRow>;
   /**
-   * Persist a tier change and append a vip_tier_history row, atomically.
-   * Returns null when the stored tier already matches, so an upgrade is recorded
-   * once rather than on every wager.
+   * Evaluate the target tier from the *locked* progress row and append a
+   * vip_tier_history row if it differs. Returns null when the stored tier
+   * already matches, so an upgrade is recorded once rather than on every wager.
+   *
+   * total_wagered is never written here: accrual is its only writer. A caller's
+   * snapshot can be stale by the time the row lock is acquired, and writing it
+   * back would erase wagering that landed in between.
    */
-  applyTierChange(input: { userId: string; toTierId: number; totalWagered: string }): Promise<TierChange | null>;
+  applyTierChange(input: { userId: string; tiers: TierRow[] }): Promise<TierChange | null>;
   /** Newest-first tier history for an account. */
   listTierHistory(userId: string, limit?: number): Promise<TierChange[]>;
   /** How many claims this user has made; see the implementation for why the key needs it. */
@@ -313,33 +317,34 @@ export class PgVipRepository implements VipRepository {
     }
   }
 
-  async applyTierChange(input: {
-    userId: string;
-    toTierId: number;
-    totalWagered: string;
-  }): Promise<TierChange | null> {
+  async applyTierChange(input: { userId: string; tiers: TierRow[] }): Promise<TierChange | null> {
     const client = await this.pool.connect();
     try {
       await client.query("BEGIN");
-      // lock the row so two concurrent wagers cannot both record the upgrade
-      const current = await client.query<{ tierId: number }>(
-        "SELECT tier_id AS \"tierId\" FROM vip_progress WHERE user_id = $1 FOR UPDATE",
+      // Lock the row first, then choose the tier from the value actually under
+      // the lock. Computing from a pre-lock snapshot let concurrent accrual be
+      // overwritten by the stale total_wagered the caller passed in.
+      const current = await client.query<ProgressRow>(
+        `SELECT ${PROGRESS_COLUMNS} FROM vip_progress WHERE user_id = $1 FOR UPDATE`,
         [input.userId],
       );
-      const fromTierId = current.rows[0]?.tierId ?? null;
-      if (fromTierId === input.toTierId) {
+      const progress = PgVipRepository.expect(current.rows, input.userId, "applyTierChange");
+      const target = currentTier(input.tiers, progress.totalWagered);
+      if (target.id === progress.tierId) {
         await client.query("COMMIT");
         return null;
       }
+      // Only the tier pointer belongs to this method. addWagered / applyBetEvent
+      // own total_wagered and are the sole writers of that column.
       await client.query(
-        "UPDATE vip_progress SET tier_id = $2, total_wagered = $3, updated_at = now() WHERE user_id = $1",
-        [input.userId, input.toTierId, input.totalWagered],
+        "UPDATE vip_progress SET tier_id = $2, updated_at = now() WHERE user_id = $1",
+        [input.userId, target.id],
       );
       const history = await client.query<TierChange>(
         `INSERT INTO vip_tier_history (user_id, from_tier_id, to_tier_id, total_wagered)
          VALUES ($1, $2, $3, $4::numeric)
          RETURNING ${HISTORY_COLUMNS}`,
-        [input.userId, fromTierId, input.toTierId, input.totalWagered],
+        [input.userId, progress.tierId, target.id, progress.totalWagered],
       );
       await client.query("COMMIT");
       return history.rows[0]!;

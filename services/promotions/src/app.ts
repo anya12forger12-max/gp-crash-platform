@@ -173,9 +173,14 @@ export async function buildPromotionsService(deps: PromotionsAppDeps): Promise<F
         // reference. Until the bonus leg succeeds it is not a payable reward.
         status: "pending",
       });
-      // The unique (user, promotion) constraint settles concurrent double taps.
-      // A null here means another request won; never credit a wallet for it.
+      // null covers both a concurrent duplicate claim and a concurrent claim
+      // that filled the last slot. The repository arbitrates both under a row
+      // lock; never credit a wallet for a slot we did not reserve.
       if (!claim) {
+        const current = await repo.findById(promo.id);
+        if (current && current.claimsCount >= current.maxClaims) {
+          return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "promotion fully claimed");
+        }
         return deny(reply, 409, ERROR_CODES.IDEMPOTENCY_CONFLICT, "already claimed");
       }
     }

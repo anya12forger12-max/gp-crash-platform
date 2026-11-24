@@ -148,6 +148,27 @@ describe("promotions service smoke", () => {
     await app.close();
   });
 
+  it("never accepts more claims than maxClaims under a concurrent burst", async () => {
+    const repo = new InMemoryPromotionsRepository();
+    repo.seed([promo({ maxClaims: 1 })]);
+    const app = await makeApp(repo);
+    const results = await Promise.all(
+      ["cap-user-1", "cap-user-2", "cap-user-3"].map((userId) =>
+        app.inject({
+          method: "POST",
+          url: "/v1/promotions/WELCOME/claim",
+          headers: { "x-user-id": userId },
+        }),
+      ),
+    );
+    const codes = results.map((r) => r.statusCode).sort();
+    expect(codes.filter((c) => c === 201)).toHaveLength(1);
+    expect(codes.filter((c) => c === 400)).toHaveLength(2);
+    expect(repo.claims).toHaveLength(1);
+    expect(repo.promotions[0]!.claimsCount).toBe(1);
+    await app.close();
+  });
+
   it("credits a claim through the bonus ledger and keeps the claim pending until it succeeds", async () => {
     const repo = new InMemoryPromotionsRepository();
     repo.seed([promo()]);

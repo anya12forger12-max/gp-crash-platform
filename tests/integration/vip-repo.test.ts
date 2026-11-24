@@ -129,16 +129,37 @@ describe("vip loyalty, executed by Postgres", () => {
     const base = await repo.ensureProgress(userId, tiers[0]!.id);
     expect(base.tierId).toBe(tiers[0]!.id);
 
-    const upgraded = await repo.applyTierChange({ userId, toTierId: tiers[1]!.id, totalWagered: tiers[1]!.minWager });
+    // accrual is the only writer of total_wagered; tier sync reads what it left
+    await repo.addWagered(userId, tiers[1]!.minWager);
+    const upgraded = await repo.applyTierChange({ userId, tiers });
     expect(upgraded?.fromTierId).toBe(tiers[0]!.id);
     expect(upgraded?.toTierId).toBe(tiers[1]!.id);
 
     // replaying the same transition must not duplicate history
-    const again = await repo.applyTierChange({ userId, toTierId: tiers[1]!.id, totalWagered: tiers[1]!.minWager });
+    const again = await repo.applyTierChange({ userId, tiers });
     expect(again).toBeNull();
 
     const { rows } = await pool.query<{ n: string }>("SELECT count(*)::text AS n FROM vip_tier_history WHERE user_id = $1", [userId]);
     expect(rows[0]!.n).toBe("1");
+  });
+
+  it("takes the tier from the locked row and never rewrites total_wagered", async () => {
+    /**
+     * The caller used to compute the target from a progress row read before the
+     * lock, then pass that row's total_wagered back. Wagers that accrued in
+     * between were erased -- a player could lose tier progress and money
+     * reporting with no error. The repository now owns both decisions.
+     */
+    const userId = randomUUID();
+    const tiers = await repo.listTiers();
+    await repo.ensureProgress(userId, tiers[0]!.id);
+    await repo.addWagered(userId, tiers[1]!.minWager);
+    const before = (await repo.getProgress(userId))!;
+
+    const change = await repo.applyTierChange({ userId, tiers });
+    expect(change?.toTierId).toBe(tiers[1]!.id);
+    expect(change?.totalWagered).toBe(before.totalWagered);
+    expect((await repo.getProgress(userId))!.totalWagered).toBe(before.totalWagered);
   });
 
   it("names the operation that actually failed", async () => {

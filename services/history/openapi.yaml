@@ -258,8 +258,10 @@ components:
       type: object
       properties:
         rank: { type: integer, minimum: 1 }
-        userId: { type: string, format: uuid }
         username: { type: string, description: Masked unless LEADERBOARD_MASK is disabled. }
+        isSelf:
+          type: boolean
+          description: Present only for authenticated viewers; computed server-side from the caller's identity.
         totalPayout: { $ref: "#/components/schemas/Money" }
         bestMultiplier: { type: string, example: "9.90" }
         totalWagered: { $ref: "#/components/schemas/Money" }

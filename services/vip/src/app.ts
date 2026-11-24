@@ -98,15 +98,17 @@ export async function buildVipService(deps: VipAppDeps): Promise<FastifyInstance
    */
   const syncTier = async (userId: string, progress: ProgressRow) => {
     const tiers = await ladder();
-    const target = currentTier(tiers, progress.totalWagered);
-    if (target.id === progress.tierId) return progress;
     try {
-      await repo.applyTierChange({ userId, toTierId: target.id, totalWagered: progress.totalWagered });
+      // The repository chooses the target from the locked row, so accrual that
+      // landed after this snapshot was read is both counted and preserved.
+      const change = await repo.applyTierChange({ userId, tiers });
+      if (!change) return (await repo.getProgress(userId)) ?? progress;
+      return { ...progress, tierId: change.toTierId, totalWagered: change.totalWagered };
     } catch (err) {
       // a history write must not break the read that triggered it
       app.log.error({ err, userId }, "vip tier sync failed");
+      return progress;
     }
-    return { ...progress, tierId: target.id };
   };
 
   app.get("/health", async () => ({ status: "ok", service: "vip" }));

@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { RakebackClaim, TierChange, VipRepository } from "../src/repo.js";
 import type { ProgressRow, TierRow } from "../src/vip.js";
+import { currentTier } from "../src/vip.js";
 import { defaultTiers } from "../src/tiers.js";
 
 /** The configured ladder, not a hand-written copy, so tests match production. */
@@ -122,26 +123,22 @@ export class FakeVipRepository implements VipRepository {
     claim.status = "credited";
   }
 
-  async applyTierChange(input: {
-    userId: string;
-    toTierId: number;
-    totalWagered: string;
-  }): Promise<TierChange | null> {
+  async applyTierChange(input: { userId: string; tiers: TierRow[] }): Promise<TierChange | null> {
     const current = this.progress.get(input.userId);
-    if (current && current.tierId === input.toTierId) return null;
+    if (!current) return null;
+    // Same contract as PgVipRepository: choose from the row's current total,
+    // not from a caller's possibly stale snapshot, and leave that total alone.
+    const target = currentTier(input.tiers, current.totalWagered);
+    if (target.id === current.tierId) return null;
     const change: TierChange = {
       userId: input.userId,
-      fromTierId: current?.tierId ?? null,
-      toTierId: input.toTierId,
-      totalWagered: input.totalWagered,
+      fromTierId: current.tierId,
+      toTierId: target.id,
+      totalWagered: current.totalWagered,
       changedAt: new Date(0).toISOString(),
     };
     this.history.push(change);
-    const updated = current
-      ? { ...current, tierId: input.toTierId, totalWagered: input.totalWagered }
-      : { userId: input.userId, tierId: input.toTierId, totalWagered: input.totalWagered,
-          rakebackAccrued: "0", loyaltyCoins: "0" };
-    this.progress.set(input.userId, updated);
+    this.progress.set(input.userId, { ...current, tierId: target.id });
     return change;
   }
 

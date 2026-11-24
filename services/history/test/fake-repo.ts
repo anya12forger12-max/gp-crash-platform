@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import Decimal from "decimal.js";
-import type { BetFilter, BetHistoryRow, HistoryRepository, RecordBetInput } from "../src/repo.js";
+import { anonymisedUserId, type BetFilter, type BetHistoryRow, type HistoryRepository, type RecordBetInput } from "../src/repo.js";
 import type { BetStatus } from "../src/history.js";
 
 /** In-memory HistoryRepository mirroring the SQL constraints. */
@@ -86,6 +86,18 @@ export class FakeHistoryRepository implements HistoryRepository {
       .sort((a, b) => b.placedAt.localeCompare(a.placedAt))
       .slice(0, limit)
       .map((r) => ({ ...r }));
+  }
+
+  async anonymiseUser(userId: string): Promise<number> {
+    const token = anonymisedUserId(userId);
+    let changed = 0;
+    for (const bet of this.bets) {
+      if (bet.userId !== userId) continue;
+      bet.userId = token;
+      bet.username = null;
+      changed += 1;
+    }
+    return changed;
   }
 
   /** test helper: insert with an explicit status/settlement time */
