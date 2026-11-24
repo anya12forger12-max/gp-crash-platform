@@ -281,6 +281,12 @@ export interface GameRepository {
   ): Promise<BlackjackHandRow | null>;
   /** Record whether an owed payout/refund actually reached the wallet. */
   setBlackjackPayoutDelivered(id: string, delivered: boolean): Promise<void>;
+  /**
+   * Atomically flip an unpaid hand to delivered. The winner of this claim is the
+   * only caller allowed to publish the final settlement, so a retry that races
+   * the original settlement cannot emit two `bet.settled` events.
+   */
+  claimBlackjackPayoutDelivered(id: string): Promise<boolean>;
 
   // poker table (one shared row for the whole platform)
   getPokerTable(id: string): Promise<PokerTableRow | null>;
@@ -726,6 +732,15 @@ export class PgGameRepository implements GameRepository {
       `UPDATE blackjack_hands SET payout_delivered = $2, updated_at = now() WHERE id = $1`,
       [id, delivered],
     );
+  }
+
+  async claimBlackjackPayoutDelivered(id: string): Promise<boolean> {
+    const res = await this.pool.query(
+      `UPDATE blackjack_hands SET payout_delivered = true, updated_at = now()
+       WHERE id = $1 AND payout_delivered = false`,
+      [id],
+    );
+    return res.rowCount === 1;
   }
 
   async getPokerTable(id: string): Promise<PokerTableRow | null> {

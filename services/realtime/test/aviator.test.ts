@@ -7,10 +7,15 @@ import type { EventBus, EventEnvelope } from "@gp/event-bus";
 import { LEGACY_VIEW_TOKEN_TYPE } from "@gp/shared-types";
 
 import { realtimeEnvSchema, type RealtimeEnv } from "../src/env.js";
-import { AVIATOR_SERVER_EVENTS } from "../src/aviator.js";
+import {
+  AVIATOR_SERVER_EVENTS,
+  createAviatorAdapter,
+  type LegacyStateFanout,
+} from "../src/aviator.js";
 import {
   buildRealtime,
   makeToken,
+  GAME_ROOM,
   LEGACY_VIEW_TOKEN_TTL_SECONDS,
   type RealtimeOptions,
 } from "../src/realtime.js";
@@ -39,14 +44,21 @@ const silentLogger = {
 
 class FakeEventBus {
   streamHandler: ((e: EventEnvelope) => Promise<void> | void) | null = null;
-  channelHandler: ((m: Record<string, unknown>) => void) | null = null;
+  channelHandlers = new Map<string, (m: Record<string, unknown>) => void>();
+  /** The round.tick handler used by the existing lifecycle test. */
+  get channelHandler(): ((m: Record<string, unknown>) => void) | null {
+    return this.channelHandlers.get("round.tick") ?? null;
+  }
   async subscribe(handler: (e: EventEnvelope) => Promise<void> | void) {
     this.streamHandler = handler;
     return async () => undefined;
   }
-  async subscribeChannel(_channel: string, handler: (m: Record<string, unknown>) => void) {
-    this.channelHandler = handler;
-    return async () => undefined;
+  async subscribeChannel(channel: string, handler: (m: Record<string, unknown>) => void) {
+    this.channelHandlers.set(channel, handler);
+    return async () => { this.channelHandlers.delete(channel); };
+  }
+  async publishChannel(channel: string, message: Record<string, unknown>) {
+    this.channelHandlers.get(channel)?.(message);
   }
   async ping() { return true; }
   async close() { /* noop */ }
@@ -281,6 +293,34 @@ describe("Aviator legacy socket transport", () => {
     expect(game.calls.filter((c) => c.kind === "place")).toHaveLength(1);
   });
 
+  it("claims a slot synchronously so two concurrent frames cannot debit twice", async () => {
+    const token = makeToken(env.JWT_ACCESS_SECRET, "user-race", 3600);
+    // A slow Game call forces the second frame to arrive while the first is
+    // awaiting: this is the exact window the old openBets-only guard missed.
+    class SlowGame extends AviatorGame {
+      override async placeBet(input: { userId: string; roundId: string; amount: string; autoCashout?: string; idempotencyKey: string }) {
+        await new Promise((r) => setTimeout(r, 20));
+        return super.placeBet(input);
+      }
+    }
+    const game = new SlowGame();
+    const { socket } = await setup(game);
+    socket.emit("enterRoom", { token });
+    await new Promise((r) => setTimeout(r, 30));
+
+    const errors: Array<{ index: string; message: string }> = [];
+    socket.on(AVIATOR_SERVER_EVENTS.error, (v) => errors.push(v));
+    const accepted = once(socket, AVIATOR_SERVER_EVENTS.success);
+    socket.emit("playBet", { type: "f", betAmount: 10, target: 2, auto: false });
+    socket.emit("playBet", { type: "f", betAmount: 10, target: 2, auto: false });
+    await accepted;
+    await new Promise((r) => setTimeout(r, 30));
+
+    expect(game.calls.filter((c) => c.kind === "place")).toHaveLength(1);
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toMatchObject({ index: "f", message: "bet already placed" });
+  });
+
   it("emits finishGame once for a manual cashout and refuses a duplicate", async () => {
     const token = makeToken(env.JWT_ACCESS_SECRET, "user-cash", 3600);
     const { game, socket } = await setup();
@@ -342,6 +382,85 @@ describe("Aviator legacy socket transport", () => {
     expect(history.data[0]).not.toHaveProperty("userId");
     expect(handle.aviator.topHistory("day").data).toHaveLength(1);
     expect(handle.aviator.topHistory("week").data).toEqual([]);
+  });
+
+  it("emits finishGame for a settlement whose local bet is missing", async () => {
+    const token = makeToken(env.JWT_ACCESS_SECRET, "user-missing-bet", 3600);
+    const { socket, bus, handle } = await setup();
+    socket.emit("enterRoom", { token });
+    await new Promise((r) => setTimeout(r, 30));
+
+    const finishes: Array<Record<string, unknown>> = [];
+    socket.on(AVIATOR_SERVER_EVENTS.finishGame, (v) => finishes.push(v));
+    // The stream event may be consumed by a node that never handled playBet.
+    await emitEvent(bus, "bet.settled", {
+      betId: "bet-miss", userId: "user-missing-bet", amount: "10", multiplier: "2.5", payout: "25", status: "won",
+    });
+    await new Promise((r) => setTimeout(r, 30));
+
+    expect(finishes).toHaveLength(1);
+    expect(finishes[0]).toMatchObject({ f: { betted: false, cashouted: true, cashAmount: 25 } });
+    expect(handle.aviator.myInfo("user-missing-bet").data).toHaveLength(1);
+  });
+
+  it("replicates settlement state to a second instance without duplicating the frame", () => {
+    type Handler = Parameters<LegacyStateFanout["subscribe"]>[0];
+    const handlers: Handler[] = [];
+    const received: Array<{ instance: number; kind: string }> = [];
+    let nextInstance = 0;
+    const fanout: LegacyStateFanout = {
+      publish: (event) => handlers.slice().forEach((h) => h(event)),
+      subscribe: (handler) => {
+        const instance = nextInstance++;
+        const wrapped: Handler = (event) => {
+          received.push({ instance, kind: event.kind });
+          handler(event);
+        };
+        handlers.push(wrapped);
+        return () => {
+          const at = handlers.indexOf(wrapped);
+          if (at >= 0) handlers.splice(at, 1);
+        };
+      },
+    };
+    const makeAdapter = () => {
+      const frames: Array<{ room: string; event: string; payload: unknown }> = [];
+      const adapter = createAviatorAdapter({
+        env,
+        game: new AviatorGame(),
+        room: GAME_ROOM,
+        io: {
+          to: (target: string) => ({
+            emit: (event: string, payload?: unknown) => { frames.push({ room: target, event, payload }); },
+          }),
+        },
+        stateFanout: fanout,
+      });
+      return { adapter, frames };
+    };
+    const a = makeAdapter();
+    const b = makeAdapter();
+    try {
+      a.adapter.onBetPlaced({ userId: "user-two", betId: "bet-two", amount: "10", multiplier: "2" });
+      // The peer receives the state event, but does not re-emit the frame: the
+      // consuming instance's io.emit already reaches every socket via the
+      // Socket.IO Redis adapter.
+      expect(received).toContainEqual({ instance: 1, kind: "bet.placed" });
+      expect(b.frames).toHaveLength(0);
+
+      // Only instance A read the settlement stream. B had no local open bet.
+      a.adapter.onBetSettled({
+        betId: "bet-two", userId: "user-two", amount: "10", multiplier: "2", payout: "20", status: "won",
+      });
+      expect(received).toContainEqual({ instance: 1, kind: "bet.settled" });
+      expect(a.frames.filter((f) => f.event === AVIATOR_SERVER_EVENTS.finishGame)).toHaveLength(1);
+      expect(b.frames.filter((f) => f.event === AVIATOR_SERVER_EVENTS.finishGame)).toHaveLength(0);
+      // B still converged its local view, so its REST/my-info reads agree.
+      expect(b.adapter.myInfo("user-two").data).toHaveLength(1);
+    } finally {
+      a.adapter.close();
+      b.adapter.close();
+    }
   });
 
   it("translates round lifecycle frames and publishes the last hand as previousHand", async () => {

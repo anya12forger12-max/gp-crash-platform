@@ -394,6 +394,14 @@ export class FakeGameRepository implements GameRepository {
     }
   }
 
+  async claimBlackjackPayoutDelivered(id: string): Promise<boolean> {
+    const hand = this.blackjackHands.find((h) => h.id === id);
+    if (!hand || hand.payoutDelivered) return false;
+    hand.payoutDelivered = true;
+    hand.updatedAt = now();
+    return true;
+  }
+
   pokerTables: PokerTableRow[] = [];
 
   /** Deep-copy the state so a caller cannot mutate the stored row in place. */

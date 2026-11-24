@@ -14,6 +14,8 @@ import {
   AVIATOR_SERVER_EVENTS,
   createAviatorAdapter,
   type AviatorAdapter,
+  type LegacyStateEvent,
+  type LegacyStateFanout,
 } from "./aviator.js";
 import { verifyHandshakeToken, sessionStillLive, type SessionStore, type SocketIdentity } from "./auth.js";
 import type { RealtimeEnv } from "./env.js";
@@ -164,6 +166,8 @@ export interface RealtimeOptions {
   now?: () => number;
   /** Injectable for the Aviator adapter's read-only Auth/Wallet hydration. */
   fetchImpl?: typeof fetch;
+  /** Injectable cross-instance state replication (tests can use an in-memory bus). */
+  stateFanout?: LegacyStateFanout;
   logger?: { info: (o: unknown, m?: string) => void; warn: (o: unknown, m?: string) => void; error: (o: unknown, m?: string) => void; debug: (o: unknown, m?: string) => void };
 }
 
@@ -195,6 +199,42 @@ export function anonFor(userId: string): string {
    * copy-pasted shape as the two genuine money defects, so it is fixed with them.
    */
   return `player_${createHash("sha256").update(userId).digest("hex").slice(0, 16)}`;
+}
+
+const LEGACY_STATE_CHANNEL = "aviator:state";
+
+/**
+ * EventBus channels are Pub/Sub, so every realtime instance receives the same
+ * state event while the durable stream's consumer group still delivers each
+ * settlement to exactly one instance. That one instance emits the socket frame
+ * (the Redis adapter copies it to every node); peers only update local state.
+ */
+function channelStateFanout(
+  eventBus: EventBus,
+  log: { error: (o: unknown, m?: string) => void },
+): LegacyStateFanout {
+  return {
+    publish(event: LegacyStateEvent): void {
+      void eventBus
+        .publishChannel(LEGACY_STATE_CHANNEL, event as unknown as Record<string, unknown>)
+        .catch((err: unknown) => log.error({ err }, "aviator state fan-out publish failed"));
+    },
+    subscribe(handler: (event: LegacyStateEvent) => void): () => void {
+      let stopped = false;
+      let stop: (() => Promise<void>) | undefined;
+      void eventBus
+        .subscribeChannel(LEGACY_STATE_CHANNEL, (message) => handler(message as unknown as LegacyStateEvent))
+        .then((s) => {
+          if (stopped) void s();
+          else stop = s;
+        })
+        .catch((err: unknown) => log.error({ err }, "aviator state fan-out subscribe failed"));
+      return () => {
+        stopped = true;
+        void stop?.();
+      };
+    },
+  };
 }
 
 export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
@@ -241,6 +281,7 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
     fetchImpl: opts.fetchImpl,
     checkResponsibleGaming: opts.checkResponsibleGaming,
     sessionStore: opts.sessionStore,
+    stateFanout: opts.stateFanout ?? channelStateFanout(eventBus, log),
   });
 
   // ---- authentication and player-protection on handshake ----
@@ -846,6 +887,7 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
       await Promise.allSettled(stops.map((s) => s()));
     },
     shutdown: async () => {
+      aviator.close();
       await Promise.allSettled(stops.map((s) => s()));
       await new Promise<void>((resolve) => io.close(() => resolve()));
     },

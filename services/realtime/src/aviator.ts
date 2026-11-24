@@ -73,6 +73,25 @@ type Logger = {
   debug: (o: unknown, m?: string) => void;
 };
 
+/**
+ * Stream events are consumed once per consumer group, but sockets are fanned
+ * out by the Redis adapter to every realtime instance. Replayed state therefore
+ * has to reach the *other* instances too, or only the node that happened to
+ * read the event clears its local `openBets`/history. Socket frames are emitted
+ * once by the consuming node and travel through the adapter; peers only apply
+ * the state change (`broadcast: false`).
+ */
+export type LegacyStateEvent = {
+  kind: "round.waiting" | "round.started" | "round.crashed" | "bet.placed" | "bet.settled" | "wallet.updated";
+  instanceId: string;
+  payload: Record<string, unknown>;
+};
+
+export interface LegacyStateFanout {
+  publish(event: LegacyStateEvent): void;
+  subscribe(handler: (event: LegacyStateEvent) => void): () => void;
+}
+
 export interface AviatorAdapterOptions {
   env: RealtimeEnv;
   game: GameClient;
@@ -84,6 +103,8 @@ export interface AviatorAdapterOptions {
   checkResponsibleGaming?: typeof checkResponsibleGaming;
   /** Same session-liveness store the canonical handshake uses. */
   sessionStore?: SessionStore;
+  /** Cross-instance replication of the adapter's local view. */
+  stateFanout?: LegacyStateFanout;
 }
 
 export interface AviatorAdapter {
@@ -98,6 +119,8 @@ export interface AviatorAdapter {
   onBetPlaced(payload: Record<string, unknown>): void;
   onBetSettled(payload: Record<string, unknown>): void;
   onWalletUpdated(payload: Record<string, unknown>): void;
+  /** Stop listening for peer state; called with the socket server. */
+  close(): void;
   /** Direct, session-scoped history read: the caller's userId came from a verified token. */
   myInfo(userId: unknown): { status: boolean; data: Array<Omit<LegacyBetRow, "userId">> };
   /** Legacy name-based lookup, kept only as a fallback for older callers. */
@@ -162,6 +185,16 @@ export function createAviatorAdapter(opts: AviatorAdapterOptions): AviatorAdapte
   const maxBet = new Decimal(env.AVIATOR_MAX_BET);
 
   const openBets = new Map<string, Partial<Record<Slot, OpenBet>>>();
+  /**
+   * Slots claimed by an in-flight `playBet`, before its first await.
+   *
+   * `openBets` is only written after Game accepts the stake, so two frames for
+   * the same user/slot could both see an empty slot and both debit the wallet.
+   * The claim is local and synchronous: JavaScript runs one frame's prefix to
+   * completion before the next starts, so only the first caller can enter.
+   * The deterministic idempotency key below covers the cross-instance race.
+   */
+  const pendingSlots = new Set<string>();
   const usernames = new Map<string, string>();
   const usersByName = new Map<string, string>();
   const balances = new Map<string, string>();
@@ -185,6 +218,12 @@ export function createAviatorAdapter(opts: AviatorAdapterOptions): AviatorAdapte
   const userRoom = (userId: string) => `user:${userId}`;
   const emitUser = (userId: string, event: string, payload: unknown) => io.to(userRoom(userId)).emit(event, payload);
   const emitRoom = (event: string, payload: unknown) => io.to(room).emit(event, payload);
+
+  const instanceId = randomUUID();
+  let stopFanout: (() => void) | undefined;
+  const broadcast = (kind: LegacyStateEvent["kind"], payload: Record<string, unknown>): void => {
+    opts.stateFanout?.publish({ kind, payload, instanceId });
+  };
 
   function registerName(userId: string, name: string): void {
     if (!name) return;
@@ -445,42 +484,46 @@ export function createAviatorAdapter(opts: AviatorAdapterOptions): AviatorAdapte
       return;
     }
     const slots = openBets.get(identity.userId) ?? {};
-    if (slots[slot]) {
+    const pendingKey = `${identity.userId}:${slot}`;
+    // Claim synchronously, before any await. The `openBets` check alone races:
+    // both frames read it empty, then both await RG/round/placeBet and both debit.
+    if (pendingSlots.has(pendingKey) || slots[slot]) {
       socket.emit(AVIATOR_SERVER_EVENTS.error, { index: slot, message: "bet already placed" });
       return;
     }
-
-    const verdict = await checkRg({
-      url: env.RESPONSIBLE_GAMING_URL,
-      serviceToken: env.SERVICE_TOKEN,
-      userId: identity.userId,
-      method: "POST",
-      path: "/v1/games/instant/bets",
-    });
-    if (!verdict.allowed) {
-      socket.emit(AVIATOR_SERVER_EVENTS.error, {
-        index: slot,
-        message: verdict.message ?? "blocked by a responsible gaming control",
-      });
-      return;
-    }
-
-    const roundId = await currentRoundId();
-    if (!roundId) {
-      socket.emit(AVIATOR_SERVER_EVENTS.error, { index: slot, message: "no active round" });
-      return;
-    }
-
+    pendingSlots.add(pendingKey);
     try {
+      const verdict = await checkRg({
+        url: env.RESPONSIBLE_GAMING_URL,
+        serviceToken: env.SERVICE_TOKEN,
+        userId: identity.userId,
+        method: "POST",
+        path: "/v1/games/instant/bets",
+      });
+      if (!verdict.allowed) {
+        socket.emit(AVIATOR_SERVER_EVENTS.error, {
+          index: slot,
+          message: verdict.message ?? "blocked by a responsible gaming control",
+        });
+        return;
+      }
+
+      const roundId = await currentRoundId();
+      if (!roundId) {
+        socket.emit(AVIATOR_SERVER_EVENTS.error, { index: slot, message: "no active round" });
+        return;
+      }
+
       const result = await game.placeBet({
         userId: identity.userId,
         roundId,
         amount,
         // The legacy target IS an auto-cashout multiplier. Game enforces it.
         autoCashout: target.toFixed(8),
-        // One key per stake: the dual-bet model needs two distinct stakes in a
-        // single round, and the Game service dedupes on this key.
-        idempotencyKey: `aviator:${randomUUID()}`,
+        // Deterministic per player/round/slot: a second realtime instance has no
+        // shared local claim, but Game dedupes on this key and refuses a second
+        // debit. A fresh random key per frame was the original double-spend.
+        idempotencyKey: `aviator:${createHash("sha256").update(`${identity.userId}:${roundId}:${slot}`).digest("hex").slice(0, 32)}`,
       });
       if (!result.ok) {
         socket.emit(AVIATOR_SERVER_EVENTS.error, { index: slot, message: result.reason });
@@ -500,6 +543,9 @@ export function createAviatorAdapter(opts: AviatorAdapterOptions): AviatorAdapte
     } catch (err) {
       log.error({ err, userId: identity.userId }, "aviator playBet failed");
       socket.emit(AVIATOR_SERVER_EVENTS.error, { index: slot, message: "could not place bet" });
+    } finally {
+      // A failed attempt must not leave the user locked out of the slot.
+      pendingSlots.delete(pendingKey);
     }
   }
 
@@ -547,6 +593,112 @@ export function createAviatorAdapter(opts: AviatorAdapterOptions): AviatorAdapte
     return { status: true, data: settledHistory.filter((row) => row.userId === userId).map(publicRow) };
   }
 
+  // State application is separate from emitting: the node that reads a stream
+  // event emits once (the Redis adapter carries frames to every instance), and
+  // peer instances only converge their local view.
+  function applyRoundWaiting(payload: Record<string, unknown>, emit: boolean): void {
+    // `previousHand` is the hand that just ended: stakes settled during the
+    // previous round, not the (already deleted) open-bet map.
+    previousHand = roundSettled;
+    roundSettled = [];
+    openBets.clear();
+    current.roundId = String(payload.roundId ?? current.roundId);
+    current.GameState = "BET";
+    current.time = payload.startsAt ? new Date(String(payload.startsAt)).getTime() : now();
+    current.currentNum = 1;
+    current.startedAt = 0;
+    if (!emit) return;
+    emitRoom(AVIATOR_SERVER_EVENTS.gameState, gameState());
+    emitRoom(AVIATOR_SERVER_EVENTS.previousHand, previousHand.map(toBettedUser));
+    emitRoom(AVIATOR_SERVER_EVENTS.bettedUserInfo, []);
+  }
+
+  function applyRoundStarted(payload: Record<string, unknown>, emit: boolean): void {
+    current.roundId = String(payload.roundId ?? current.roundId);
+    current.GameState = "PLAYING";
+    current.startedAt = payload.startedAt ? new Date(String(payload.startedAt)).getTime() : now();
+    current.currentNum = 1;
+    if (emit) emitRoom(AVIATOR_SERVER_EVENTS.gameState, gameState());
+  }
+
+  function applyCrash(payload: Record<string, unknown>, emit: boolean): void {
+    const point = Number(payload.crashPoint);
+    current.GameState = "GAMEEND";
+    current.currentNum = Number.isFinite(point) ? point : current.currentNum;
+    if (Number.isFinite(point)) {
+      crashHistory.push(point);
+      while (crashHistory.length > env.AVIATOR_HISTORY_MAX) crashHistory.shift();
+    }
+    if (!emit) return;
+    emitRoom(AVIATOR_SERVER_EVENTS.gameState, gameState());
+    emitRoom(AVIATOR_SERVER_EVENTS.history, [...crashHistory]);
+  }
+
+  function applyBetPlaced(payload: Record<string, unknown>, emit: boolean): void {
+    const userId = String(payload.userId ?? "");
+    const betId = String(payload.betId ?? "");
+    if (userId && betId) {
+      const slots = openBets.get(userId) ?? {};
+      if (!SLOTS.some((slot) => slots[slot]?.betId === betId)) {
+        const free = SLOTS.find((slot) => !slots[slot]) ?? "f";
+        slots[free] = {
+          betId,
+          amount: String(payload.amount ?? "0"),
+          target: String(payload.multiplier ?? "2"),
+        };
+        openBets.set(userId, slots);
+      }
+    }
+    if (emit) emitRoom(AVIATOR_SERVER_EVENTS.bettedUserInfo, liveBets());
+  }
+
+  function applyBetSettled(payload: Record<string, unknown>, emit: boolean): void {
+    const userId = String(payload.userId ?? "");
+    const betId = String(payload.betId ?? "");
+    const slots = openBets.get(userId);
+    const slot = slots && (slots.f?.betId === betId ? "f" : slots.s?.betId === betId ? "s" : null);
+    const payout = Number(payload.payout ?? 0);
+    const multiplierValue = Number(payload.multiplier ?? 0);
+    const multiplier = Number.isFinite(multiplierValue) ? multiplierValue : current.currentNum;
+    // A stream event can be consumed by a node that never saw this socket's
+    // `playBet`. It still has to close the bet locally and tell its player the
+    // round finished; the frames are derived from the event, not the missing
+    // local map entry.
+    const bet: OpenBet = (slot && slots?.[slot]) ?? {
+      betId,
+      amount: String(payload.amount ?? "0"),
+      target: String(multiplier || 2),
+    };
+    recordSettlement(userId, bet, payout, multiplier);
+    if (slots && slot) delete slots[slot];
+    if (!emit) return;
+    if (remember(finishGameSent, betId)) {
+      emitUser(userId, AVIATOR_SERVER_EVENTS.finishGame, settledUser(userId, slot ?? "f", payout, bet));
+    }
+    emitRoom(AVIATOR_SERVER_EVENTS.bettedUserInfo, liveBets());
+  }
+
+  function applyWalletUpdated(payload: Record<string, unknown>, emit: boolean): void {
+    const userId = String(payload.userId ?? "");
+    if (typeof payload.balance === "string") balances.set(userId, payload.balance);
+    if (emit) emitUser(userId, AVIATOR_SERVER_EVENTS.myInfo, legacyUser(userId));
+  }
+
+  if (opts.stateFanout) {
+    stopFanout = opts.stateFanout.subscribe((event) => {
+      // Our own publish already applied and emitted the event.
+      if (event.instanceId === instanceId) return;
+      switch (event.kind) {
+        case "round.waiting": applyRoundWaiting(event.payload, false); break;
+        case "round.started": applyRoundStarted(event.payload, false); break;
+        case "round.crashed": applyCrash(event.payload, false); break;
+        case "bet.placed": applyBetPlaced(event.payload, false); break;
+        case "bet.settled": applyBetSettled(event.payload, false); break;
+        case "wallet.updated": applyWalletUpdated(event.payload, false); break;
+      }
+    });
+  }
+
   return {
     isLegacySocket: (socket) => socket.handshake.query?.aviator === "1",
 
@@ -555,27 +707,13 @@ export function createAviatorAdapter(opts: AviatorAdapterOptions): AviatorAdapte
     cashOut,
 
     onRoundWaiting(payload) {
-      // `previousHand` is the hand that just ended: stakes settled during the
-      // previous round, not the (already deleted) open-bet map.
-      previousHand = roundSettled;
-      roundSettled = [];
-      openBets.clear();
-      current.roundId = String(payload.roundId ?? current.roundId);
-      current.GameState = "BET";
-      current.time = payload.startsAt ? new Date(String(payload.startsAt)).getTime() : now();
-      current.currentNum = 1;
-      current.startedAt = 0;
-      emitRoom(AVIATOR_SERVER_EVENTS.gameState, gameState());
-      emitRoom(AVIATOR_SERVER_EVENTS.previousHand, previousHand.map(toBettedUser));
-      emitRoom(AVIATOR_SERVER_EVENTS.bettedUserInfo, []);
+      applyRoundWaiting(payload, true);
+      broadcast("round.waiting", payload);
     },
 
     onRoundStarted(payload) {
-      current.roundId = String(payload.roundId ?? current.roundId);
-      current.GameState = "PLAYING";
-      current.startedAt = payload.startedAt ? new Date(String(payload.startedAt)).getTime() : now();
-      current.currentNum = 1;
-      emitRoom(AVIATOR_SERVER_EVENTS.gameState, gameState());
+      applyRoundStarted(payload, true);
+      broadcast("round.started", payload);
     },
 
     onTick(payload) {
@@ -586,45 +724,28 @@ export function createAviatorAdapter(opts: AviatorAdapterOptions): AviatorAdapte
     },
 
     onCrash(payload) {
-      const point = Number(payload.crashPoint);
-      current.GameState = "GAMEEND";
-      current.currentNum = Number.isFinite(point) ? point : current.currentNum;
-      if (Number.isFinite(point)) {
-        crashHistory.push(point);
-        while (crashHistory.length > env.AVIATOR_HISTORY_MAX) crashHistory.shift();
-      }
-      emitRoom(AVIATOR_SERVER_EVENTS.gameState, gameState());
-      emitRoom(AVIATOR_SERVER_EVENTS.history, [...crashHistory]);
+      applyCrash(payload, true);
+      broadcast("round.crashed", payload);
     },
 
-    onBetPlaced() {
+    onBetPlaced(payload) {
       // The synchronous ack already told this player; this frame keeps the
       // public feed consistent for the other legacy clients in the room.
-      emitRoom(AVIATOR_SERVER_EVENTS.bettedUserInfo, liveBets());
+      applyBetPlaced(payload, true);
+      broadcast("bet.placed", payload);
     },
 
     onBetSettled(payload) {
-      const userId = String(payload.userId ?? "");
-      const betId = String(payload.betId ?? "");
-      const slots = openBets.get(userId);
-      const slot = slots && (slots.f?.betId === betId ? "f" : slots.s?.betId === betId ? "s" : null);
-      if (!slot) return;
-      const payout = Number(payload.payout ?? 0);
-      const multiplierValue = Number(payload.multiplier ?? 0);
-      const bet = slots[slot]!;
-      recordSettlement(userId, bet, payout, Number.isFinite(multiplierValue) ? multiplierValue : current.currentNum);
-      delete slots[slot];
-      if (remember(finishGameSent, betId)) {
-        emitUser(userId, AVIATOR_SERVER_EVENTS.finishGame, settledUser(userId, slot, payout, bet));
-      }
-      emitRoom(AVIATOR_SERVER_EVENTS.bettedUserInfo, liveBets());
+      applyBetSettled(payload, true);
+      broadcast("bet.settled", payload);
     },
 
     onWalletUpdated(payload) {
-      const userId = String(payload.userId ?? "");
-      if (typeof payload.balance === "string") balances.set(userId, payload.balance);
-      emitUser(userId, AVIATOR_SERVER_EVENTS.myInfo, legacyUser(userId));
+      applyWalletUpdated(payload, true);
+      broadcast("wallet.updated", payload);
     },
+
+    close: () => stopFanout?.(),
 
     // The id is already authenticated (the gateway verified the legacy view
     // token), so no name→id lookup is needed here.

@@ -80,6 +80,7 @@ async function build(opts: {
   seed?: string;
   balance?: Record<string, string>;
   failCredit?: boolean;
+  failCreditTimes?: number;
 } = {}): Promise<Built> {
   const repo = new FakeGameRepository();
   // /v1/games reads this table; blackjack is intentionally not in the engine
@@ -90,7 +91,7 @@ async function build(opts: {
   await redis.flushall();
   const wallet = new FakeWalletClient(
     opts.balance ?? { [USER]: "1000.00000000" },
-    opts.failCredit ? { failCredit: true } : {},
+    opts.failCredit ? { failCredit: true } : opts.failCreditTimes ? { failCreditTimes: opts.failCreditTimes } : {},
   );
   const published: Built["published"] = [];
   const seed = await repo.createServerSeed(opts.seed ?? "blackjack-test-seed");
@@ -585,7 +586,7 @@ describe("settling a hand", () => {
     expect(built.published.filter((e) => e.type === "bet.settled")).toHaveLength(1);
   });
 
-  it("does not pretend a win was paid when the credit fails, and retries it on stand", async () => {
+  it("publishes nothing while the credit is down, so the later real payout is not blocked", async () => {
     const built = await build({ seed: naturalDeal().seed, failCredit: true });
     const dealt = await deal(built);
 
@@ -600,8 +601,9 @@ describe("settling a hand", () => {
     // the bet stays placed with no payout so history cannot book a phantom win
     expect(built.repo.bets[0]?.status).toBe("placed");
     expect(Number(built.repo.bets[0]?.payout)).toBe(0);
-    const event = built.published.find((e) => e.type === "bet.settled")!;
-    expect(event.payload).toMatchObject({ status: "placed", payout: "0.00000000" });
+    // History inserts on bet_id with ON CONFLICT DO NOTHING. Publishing a
+    // placeholder `placed` row here would make the real win unrecordable.
+    expect(built.published.filter((e) => e.type === "bet.settled")).toHaveLength(0);
 
     // standing again is the player's only retry surface; it re-attempts the same
     // stable payout key and still reports the truth when the wallet stays down
@@ -610,6 +612,42 @@ describe("settling a hand", () => {
     expect(retried.body.data?.payoutDelivered).toBe(false);
     expect(retried.body.data?.hand.payout).toBe("0.00000000");
     expect(credits(built.wallet)).toHaveLength(0);
+    expect(built.published.filter((e) => e.type === "bet.settled")).toHaveLength(0);
+  });
+
+  it("publishes exactly one final settlement when the wallet recovers before the retry", async () => {
+    const built = await build({ seed: naturalDeal().seed, failCredit: true });
+    const dealt = await deal(built);
+    const handId = dealt.body.data!.hand.id;
+
+    expect(built.published.filter((e) => e.type === "bet.settled")).toHaveLength(0);
+    // the wallet comes back before the player stands again
+    built.wallet.opts.failCredit = false;
+
+    const retried = await stand(built, handId);
+    expect(retried.res.statusCode).toBe(200);
+    expect(retried.body.data?.payoutDelivered).toBe(true);
+    expect(retried.body.data?.hand.payout).toBe("25.00000000");
+    expect(credits(built.wallet)).toHaveLength(1);
+    expect(Number(credits(built.wallet)[0]?.amount)).toBe(25);
+
+    // the ledger row is no longer the zero-payout `placed` placeholder: it is
+    // the paid win, and downstream sees one final event with the real amount
+    expect(built.repo.bets[0]).toMatchObject({ status: "cashed_out", payout: "25.00000000" });
+    const events = built.published.filter((e) => e.type === "bet.settled");
+    expect(events).toHaveLength(1);
+    expect(events[0]?.payload).toMatchObject({
+      betId: dealt.body.data!.hand.betId,
+      status: "cashed_out",
+      payout: "25.00000000",
+      won: true,
+    });
+    expect(events[0]?.payload.status).not.toBe("placed");
+
+    // standing once more is a replay, not a second credit or settlement
+    const again = await stand(built, handId);
+    expect(again.body.data?.replay).toBe(true);
+    expect(credits(built.wallet)).toHaveLength(1);
     expect(built.published.filter((e) => e.type === "bet.settled")).toHaveLength(1);
   });
 });

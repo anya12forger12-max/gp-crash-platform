@@ -482,9 +482,16 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
     }
 
     let balance: string | null = null;
-    let payoutDelivered = true;
+    let payoutDelivered = false;
+    let finalStatus: "lost" | "cancelled" | "cashed_out" | null = null;
     if (result === "lost") {
-      await repo.setBlackjackPayoutDelivered(claimed.id, true);
+      // A loss owes no credit, so it is final immediately. The claim still
+      // guards the event: a concurrent retry must not publish a second one.
+      if (await repo.claimBlackjackPayoutDelivered(claimed.id)) {
+        await repo.setBetLost(claimed.betId);
+        finalStatus = "lost";
+      }
+      payoutDelivered = true;
     } else {
       const credit = await creditWithRetry(wallet, {
         userId: claimed.userId,
@@ -493,40 +500,45 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
         idempotencyKey: `${result === "push" ? "blackjack-refund" : "blackjack-payout"}:${claimed.id}`,
       });
       if (!credit.ok) {
-        // the hand is settled and the outcome is decided, but no money moved. It
-        // stays `payout_delivered = false` so a later stand retries the same
-        // idempotency key rather than pretending the win was paid.
-        payoutDelivered = false;
+        // The hand is settled and the outcome is decided, but no money moved.
+        // Publish nothing: History keys on bet_id with ON CONFLICT DO NOTHING,
+        // so a `placed` placeholder would permanently block the real win from
+        // being recorded once the retry pays it. Leave the hand unpaid so the
+        // next stand retries the same idempotency key.
         app.log.error(
           { handId: claimed.id, userId: claimed.userId, code: credit.code },
           "blackjack payout failed after retries",
         );
-      } else {
+      } else if (await repo.claimBlackjackPayoutDelivered(claimed.id)) {
         balance = credit.balance ?? null;
-        await repo.setBlackjackPayoutDelivered(claimed.id, true);
+        payoutDelivered = true;
+        if (result === "push") {
+          await repo.setBetCancelled(claimed.betId);
+          finalStatus = "cancelled";
+        } else {
+          await repo.setBetCashout(claimed.betId, multiplierText, payout);
+          finalStatus = "cashed_out";
+        }
       }
     }
 
     // The bet row is the record history, leaderboards and the live feed read, so it
-    // must agree with the money: an unpaid win stays `placed` with a zero payout.
-    if (result === "lost") {
-      await repo.setBetLost(claimed.betId);
-    } else if (payoutDelivered) {
-      if (result === "push") await repo.setBetCancelled(claimed.betId);
-      else await repo.setBetCashout(claimed.betId, multiplierText, payout);
+    // must agree with the money: an unpaid win stays `placed` with a zero payout
+    // and is not published at all. Exactly one caller wins the payout claim and
+    // publishes the one final settlement, with the amount actually credited.
+    if (finalStatus) {
+      await publish("bet.settled", {
+        betId: claimed.betId,
+        userId: claimed.userId,
+        roundId: claimed.roundId,
+        game: "blackjack",
+        amount: claimed.amount,
+        multiplier: multiplierText,
+        payout: finalStatus === "lost" ? "0.00000000" : payout,
+        won: result === "won",
+        status: finalStatus,
+      });
     }
-
-    await publish("bet.settled", {
-      betId: claimed.betId,
-      userId: claimed.userId,
-      roundId: claimed.roundId,
-      game: "blackjack",
-      amount: claimed.amount,
-      multiplier: multiplierText,
-      payout: payoutDelivered ? payout : "0.00000000",
-      won: result === "won",
-      status: result === "lost" ? "lost" : payoutDelivered ? (result === "push" ? "cancelled" : "cashed_out") : "placed",
-    });
 
     return {
       hand: { ...claimed, payoutDelivered },
@@ -561,9 +573,26 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
       idempotencyKey: `${hand.result === "push" ? "blackjack-refund" : "blackjack-payout"}:${hand.id}`,
     });
     if (!credit.ok) return { hand, balance: null, payoutDelivered: false };
-    await repo.setBlackjackPayoutDelivered(hand.id, true);
+    // The retry is the only surface that can publish the missing settlement.
+    // Claim payout_delivered atomically so two concurrent stands cannot both
+    // announce a final result to History (which keeps the first row it sees).
+    if (!(await repo.claimBlackjackPayoutDelivered(hand.id))) {
+      return { hand: { ...hand, payoutDelivered: true }, balance: credit.balance ?? null, payoutDelivered: true };
+    }
+    const status = hand.result === "push" ? "cancelled" : "cashed_out";
     if (hand.result === "push") await repo.setBetCancelled(hand.betId);
     else await repo.setBetCashout(hand.betId, hand.multiplier ?? pad8(0), hand.payout);
+    await publish("bet.settled", {
+      betId: hand.betId,
+      userId: hand.userId,
+      roundId: hand.roundId,
+      game: "blackjack",
+      amount: hand.amount,
+      multiplier: hand.multiplier ?? pad8(0),
+      payout: hand.payout,
+      won: hand.result === "won",
+      status,
+    });
     return { hand: { ...hand, payoutDelivered: true }, balance: credit.balance ?? null, payoutDelivered: true };
   };
 

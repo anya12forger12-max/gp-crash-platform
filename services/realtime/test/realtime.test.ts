@@ -30,8 +30,13 @@ const silentLogger = {
 class FakeEventBus {
   streamHandler: ((e: EventEnvelope & { type: never }) => Promise<void> | void) | null = null;
   subscribed: string[] = [];
-  channelHandler: ((m: Record<string, unknown>) => void) | null = null;
+  channelHandlers = new Map<string, (m: Record<string, unknown>) => void>();
   channel: string | null = null;
+  get channelHandler(): ((m: Record<string, unknown>) => void) | null {
+    // The existing round.tick test drives this directly; state fan-out uses
+    // its own channel and must not overwrite it.
+    return this.channelHandlers.get("round.tick") ?? null;
+  }
 
   async subscribe(handler: (e: EventEnvelope & { type: never }) => Promise<void> | void, events: string[]) {
     this.streamHandler = handler as never;
@@ -40,8 +45,11 @@ class FakeEventBus {
   }
   async subscribeChannel(channel: string, handler: (m: Record<string, unknown>) => void) {
     this.channel = channel;
-    this.channelHandler = handler;
-    return async () => undefined;
+    this.channelHandlers.set(channel, handler);
+    return async () => { this.channelHandlers.delete(channel); };
+  }
+  async publishChannel(channel: string, message: Record<string, unknown>) {
+    this.channelHandlers.get(channel)?.(message);
   }
   async ping() { return true; }
   async close() { /* noop */ }

@@ -18,7 +18,8 @@ export class FakeWalletClient implements WalletClient {
 
   constructor(
     initial: Record<string, string> = {},
-    private readonly opts: { failCredit?: boolean; failCreditTimes?: number } = {},
+    /** Mutable so a test can model a wallet that recovers before a payout retry. */
+    readonly opts: { failCredit?: boolean; failCreditTimes?: number } = {},
   ) {
     for (const [userId, balance] of Object.entries(initial)) {
       this.balances.set(userId, toMoney(balance));
