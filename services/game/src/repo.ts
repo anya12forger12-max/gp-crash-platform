@@ -229,15 +229,24 @@ export interface GameRepository {
    *
    * Claiming first makes the recorded amount and the paid amount the same amount,
    * because only the request that won the claim credits and publishes.
+   *
+   * `expectedRoundId` binds the claim to the round whose multiplier was used. A
+   * bet left `placed` after a settlement failure must never be paid at a later
+   * round's multiplier; the predicate enforces that binding atomically.
    */
-  claimBetCashout(betId: string, multiplier: Money, payout: Money): Promise<{ cashoutMultiplier: Money; payout: Money } | null>;
+  claimBetCashout(
+    betId: string,
+    multiplier: Money,
+    payout: Money,
+    expectedRoundId?: string,
+  ): Promise<{ cashoutMultiplier: Money; payout: Money } | null>;
   /**
    * Undo a claim whose payout then failed, so the bet stays cashable.
    *
    * Guarded on both the status and the exact multiplier this caller wrote, so a rollback
    * can never clear a settlement some other request has since made.
    */
-  releaseBetCashout(betId: string, multiplier: Money): Promise<void>;
+  releaseBetCashout(betId: string, multiplier: Money, expectedRoundId?: string): Promise<void>;
   setBetLost(betId: string): Promise<void>;
   /**
    * Claim a loss, returning true only for the request that performed it.
@@ -506,7 +515,9 @@ export class PgGameRepository implements GameRepository {
       `SELECT id, game_id AS "gameId", round_number AS "roundNumber", server_seed_id AS "serverSeedId",
               seed_hash AS "seedHash", client_seed AS "clientSeed", nonce, crash_point AS "crashPoint",
               status, started_at AS "startedAt", ended_at AS "endedAt", created_at AS "createdAt"
-       FROM game_rounds WHERE game_id = $1 ORDER BY round_number DESC LIMIT $2`,
+       FROM game_rounds
+       WHERE game_id = $1 AND status IN ('crashed', 'settled')
+       ORDER BY round_number DESC LIMIT $2`,
       [gameId, limit],
     );
     return res.rows;
@@ -558,35 +569,48 @@ export class PgGameRepository implements GameRepository {
     return res.rows;
   }
 
-  async claimBetCashout(betId: string, multiplier: Money, payout: Money): Promise<{ cashoutMultiplier: Money; payout: Money } | null> {
+  async claimBetCashout(
+    betId: string,
+    multiplier: Money,
+    payout: Money,
+    expectedRoundId?: string,
+  ): Promise<{ cashoutMultiplier: Money; payout: Money } | null> {
     const res = await this.pool.query<{ cashout_multiplier: Money; payout: Money }>(
       `UPDATE bets SET status = 'cashed_out', cashout_multiplier = $2, payout = $3, settled_at = now()
-       WHERE id = $1 AND status = 'placed'
+       WHERE id = $1 AND status = 'placed' AND ($4::uuid IS NULL OR round_id = $4::uuid)
        RETURNING cashout_multiplier, payout`,
-      [betId, multiplier, payout],
+      [betId, multiplier, payout, expectedRoundId ?? null],
     );
     const row = res.rows[0];
     if (!row) return null;
     return { cashoutMultiplier: row.cashout_multiplier, payout: row.payout };
   }
 
-  async releaseBetCashout(betId: string, multiplier: Money): Promise<void> {
+  async releaseBetCashout(betId: string, multiplier: Money, expectedRoundId?: string): Promise<void> {
     await this.pool.query(
       `UPDATE bets SET status = 'placed', cashout_multiplier = NULL, payout = 0, settled_at = NULL
-       WHERE id = $1 AND status = 'cashed_out' AND cashout_multiplier = $2`,
-      [betId, multiplier],
+       WHERE id = $1 AND status = 'cashed_out' AND cashout_multiplier = $2
+         AND ($3::uuid IS NULL OR round_id = $3::uuid)`,
+      [betId, multiplier, expectedRoundId ?? null],
     );
   }
 
   async setBetCashout(betId: string, multiplier: Money, payout: Money): Promise<void> {
+    // Conditional: another settlement (manual cash-out, auto-cash-out, a retry)
+    // may already have won this bet. Their recorded payout is the one that was
+    // actually credited, so a late writer must never replace it.
     await this.pool.query(
-      `UPDATE bets SET status = 'cashed_out', cashout_multiplier = $2, payout = $3, settled_at = now() WHERE id = $1`,
+      `UPDATE bets SET status = 'cashed_out', cashout_multiplier = $2, payout = $3, settled_at = now()
+       WHERE id = $1 AND status = 'placed'`,
       [betId, multiplier, payout],
     );
   }
 
   async setBetLost(betId: string): Promise<void> {
-    await this.pool.query(`UPDATE bets SET status = 'lost', payout = 0, settled_at = now() WHERE id = $1`, [betId]);
+    await this.pool.query(
+      `UPDATE bets SET status = 'lost', payout = 0, settled_at = now() WHERE id = $1 AND status = 'placed'`,
+      [betId],
+    );
   }
 
   async claimBetLost(betId: string): Promise<boolean> {

@@ -122,34 +122,62 @@ describe("game-service routes", () => {
     await app.close();
   });
 
-  it("GET /v1/games/crash/rounds returns recent rounds newest-first", async () => {
+  it("GET /v1/games/crash/rounds returns recent finished rounds newest-first", async () => {
     const { app } = await buildApp();
-    await repo.createRound({
+    const seedId = (await repo.createServerSeed(seed)).id;
+    const first = await repo.createRound({
       id: randomUUID(),
       gameId: 1,
       roundNumber: "1",
-      serverSeedId: (await repo.createServerSeed(seed)).id,
+      serverSeedId: seedId,
       seedHash: serverSeedHash(seed),
       clientSeed: seed.slice(0, 8),
       nonce: "1",
       crashPoint: "1.5",
     });
-    await repo.createRound({
+    const second = await repo.createRound({
       id: randomUUID(),
       gameId: 1,
       roundNumber: "2",
-      serverSeedId: (await repo.createServerSeed(seed)).id,
+      serverSeedId: seedId,
       seedHash: serverSeedHash(seed),
       clientSeed: seed.slice(0, 8),
       nonce: "2",
       crashPoint: "2.0",
     });
+    await repo.setRoundStatus(first.id, "settled");
+    await repo.setRoundStatus(second.id, "crashed");
     const res = await app.inject({ method: "GET", url: "/v1/games/crash/rounds?limit=10" });
     expect(res.statusCode).toBe(200);
     const items = res.json().data.items as Array<{ roundNumber: number; crashPoint: string }>;
     expect(items.length).toBe(2);
     expect(items[0]!.roundNumber).toBe(2);
     expect(items[1]!.roundNumber).toBe(1);
+    expect(items.map((r) => r.crashPoint)).toEqual(["2.0", "1.5"]);
+    await app.close();
+  });
+
+  it("GET /v1/games/crash/rounds never discloses an active round's crash point", async () => {
+    const { app } = await buildApp();
+    const seedId = (await repo.createServerSeed(seed)).id;
+    const active = await repo.createRound({
+      id: randomUUID(),
+      gameId: 1,
+      roundNumber: "3",
+      serverSeedId: seedId,
+      seedHash: serverSeedHash(seed),
+      clientSeed: seed.slice(0, 8),
+      nonce: "3",
+      crashPoint: "10.0",
+    });
+    await repo.setRoundStatus(active.id, "running");
+    const realList = repo.listRecentRounds.bind(repo);
+    repo.listRecentRounds = async (gameId, limit) => [active, ...(await realList(gameId, limit))];
+    const res = await app.inject({ method: "GET", url: "/v1/games/crash/rounds?limit=10" });
+    expect(res.statusCode).toBe(200);
+    const items = res.json().data.items as Array<Record<string, unknown>>;
+    expect(items[0]?.status).toBe("running");
+    expect(Object.keys(items[0]!)).not.toContain("crashPoint");
     await app.close();
   });
 
@@ -230,11 +258,12 @@ describe("game-service routes", () => {
     expect(before.json().data.serverSeed).toBeNull();
     expect(before.json().data.clientSeed).toBe("roundsalt78");
     expect(before.json().data.nonce).toBe(7);
-    expect(before.json().data.crashPoint).toBe("2.25");
-    // revealed → seed surfaces
+    expect(before.json().data.crashPoint).toBeNull();
+    // revealed → seed and outcome surface together: the commitment is now open
     await repo.revealServerSeed(serverSeed.id);
     const after = await app.inject({ method: "GET", url: `/v1/games/fairness/verify/${round.id}` });
     expect(after.json().data.serverSeed).toBe(seed);
+    expect(after.json().data.crashPoint).toBe("2.25");
     await app.close();
   });
 
@@ -514,6 +543,60 @@ describe("game-service routes", () => {
     expect(bet?.payout).toBe("100");
     expect(bet!.cashoutMultiplier).toBe("1");
     expect(published.some((e) => e.type === "bet.settled" && e.payload.status === "cashed_out")).toBe(true);
+    await app.close();
+  });
+
+  it("cannot cash out a bet from an earlier round at the current round's multiplier", async () => {
+    wallet = new FakeWalletClient({ [USER_ID]: "100" });
+    const { app } = await buildApp(wallet);
+    const serverSeed = await repo.createServerSeed(seed);
+    const firstRound = randomUUID();
+    const secondRound = randomUUID();
+    await redis.hset(ROUND_CURRENT_KEY, {
+      roundId: firstRound,
+      game: "crash",
+      status: "waiting",
+      roundNumber: "1",
+      serverSeedHash: serverSeed.seedHash,
+      startsAt: new Date().toISOString(),
+      startedAt: "",
+      crashPoint: "2",
+      multiplier: "",
+    });
+    const placed = await app.inject({
+      method: "POST",
+      url: "/internal/bets/place",
+      headers: svc,
+      payload: { userId: USER_ID, roundId: firstRound, amount: "10", idempotencyKey: "stale-bet-1" },
+    });
+    expect(placed.statusCode).toBe(200);
+    const betId = placed.json().data.bet.id;
+
+    // the first round crashed and a new one is running; the old bet is still `placed`
+    await redis.hset(ROUND_CURRENT_KEY, {
+      roundId: secondRound,
+      game: "crash",
+      status: "running",
+      roundNumber: "2",
+      serverSeedHash: serverSeed.seedHash,
+      startsAt: "",
+      startedAt: new Date().toISOString(),
+      crashPoint: "1.2",
+      multiplier: "1.1",
+    });
+    const stale = await app.inject({
+      method: "POST",
+      url: `/internal/bets/${betId}/cashout`,
+      headers: svc,
+      payload: { userId: USER_ID },
+    });
+    expect(stale.statusCode).toBe(422);
+    expect((await repo.getBet(betId))?.status).toBe("placed");
+    expect(published.some((e) => e.type === "bet.settled")).toBe(false);
+
+    // the database predicate enforces the same binding even if the HTTP check is skipped
+    expect(await repo.claimBetCashout(betId, "1.1", "11", secondRound)).toBeNull();
+    expect((await repo.getBet(betId))?.status).toBe("placed");
     await app.close();
   });
 

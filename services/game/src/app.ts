@@ -778,7 +778,12 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
     const items = rows.map((r) => ({
       roundId: r.id,
       roundNumber: Number(r.roundNumber),
-      crashPoint: r.crashPoint,
+      // The crash point is fixed when the round is created. Publishing it while
+      // the round is still accepting bets turns this history endpoint into a
+      // sure-win oracle, so only finished rounds carry it. The repo filters to
+      // terminal rounds as well; this check keeps the response safe even if a
+      // fake or a future query returns an active row.
+      ...((r.status === "crashed" || r.status === "settled") && { crashPoint: r.crashPoint }),
       status: r.status,
       startedAt: r.startedAt,
       endedAt: r.endedAt,
@@ -1786,7 +1791,10 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
       serverSeed: serverSeed?.revealed ? serverSeed.seed : null,
       clientSeed: round.clientSeed,
       nonce: Number(round.nonce),
-      crashPoint: round.crashPoint,
+      // The outcome must stay hidden until the commitment is opened. Once the
+      // seed is revealed the crash point is reproducible by anyone, so this
+      // endpoint is safe to use as a verifier and useless as an oracle.
+      crashPoint: serverSeed?.revealed ? round.crashPoint : null,
       verifiedAt: new Date().toISOString(),
     };
     return pub(reply, result);
@@ -1953,6 +1961,12 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
     if (!current || current.status !== "running") {
       return denom(reply, 422, ERROR_CODES.BET_WINDOW_CLOSED, "round not RUNNING");
     }
+    // A stake from an earlier round must never be paid at this round's
+    // multiplier. The claim below repeats the binding in its UPDATE predicate,
+    // so a concurrent round flip cannot slip a stale bet through this check.
+    if (bet.roundId !== current.roundId) {
+      return denom(reply, 422, ERROR_CODES.BET_WINDOW_CLOSED, "bet belongs to a different round");
+    }
     const startedAtMs = current.startedAt ? Date.parse(current.startedAt) : Date.now();
     const multiplier = multiplierAtElapsedMs(Date.now() - startedAtMs);
     if (toDecimal(multiplier).gte(toDecimal(current.crashPoint))) {
@@ -1980,7 +1994,7 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
      * both credits and publishes. A loser replays what was actually recorded instead of
      * inventing a second answer.
      */
-    const claim = await repo.claimBetCashout(bet.id, multiplier, payout);
+    const claim = await repo.claimBetCashout(bet.id, multiplier, payout, current.roundId);
     if (!claim) {
       // someone else settled this bet first: report what was really paid, and stay quiet
       // on the event bus so the ledger, leaderboards and tournaments see it once
@@ -2003,7 +2017,7 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
     if (!wm.ok) {
       // the claim is ours and the payout failed: hand the bet back so it can be cashed
       // out again, rather than leaving a bet marked won that was never paid
-      await repo.releaseBetCashout(bet.id, claim.cashoutMultiplier);
+      await repo.releaseBetCashout(bet.id, claim.cashoutMultiplier, current.roundId);
       return denom(reply, 500, wm.code ?? "WALLET_ERROR", wm.message ?? "wallet credit failed");
     }
 

@@ -51,6 +51,7 @@ paths:
   /v1/games/crash/rounds:
     get:
       summary: Recent settled crash rounds
+      description: Only crashed/settled rounds are listed; crashPoint is never returned for an active round.
       operationId: listRecentRounds
       parameters:
         - name: limit
@@ -142,7 +143,7 @@ paths:
             format: uuid
       responses:
         "200":
-          description: Verification result (serverSeed null until revealed)
+          description: Verification result (serverSeed and crashPoint null until the seed is revealed)
           content:
             application/json:
               schema:
