@@ -9,9 +9,9 @@ export interface InputProps extends InputHTMLAttributes<HTMLInputElement> {
 
 export function Input({ label, hint, error, suffix, className = "", ...rest }: InputProps) {
   return (
-    <label className="flex flex-col gap-1">
+    <label className="group flex flex-col gap-1.5">
       {label ? (
-        <span className="text-[var(--text-xs)] font-semibold uppercase tracking-wide text-[var(--text-muted)]">
+        <span className="text-[var(--text-xs)] font-bold uppercase tracking-[0.12em] text-[var(--text-muted)] transition-colors group-focus-within:text-[var(--accent)]">
           {label}
         </span>
       ) : null}
@@ -19,9 +19,10 @@ export function Input({ label, hint, error, suffix, className = "", ...rest }: I
         <input
           className={[
             "h-12 w-full rounded-[var(--radius-input)] border bg-[var(--surface-2)] px-3",
-            "text-[var(--text-base)] text-[var(--text)] placeholder:text-[var(--text-muted)]",
-            "focus:outline focus:outline-2 focus:outline-offset-0 focus:outline-[var(--info)]",
-            error ? "border-[var(--danger)]" : "border-[var(--border)]",
+            "text-[var(--text-base)] text-[var(--text)] placeholder:text-[var(--text-muted)]/70",
+            "shadow-[inset_0_1px_2px_rgba(0,0,0,.18)] transition-all duration-press",
+            "focus:outline-none focus:ring-2 focus:ring-[var(--info)] focus:border-transparent",
+            error ? "border-[var(--danger)]" : "border-[var(--border)] hover:border-[color-mix(in_srgb,var(--primary)_40%,var(--border))]",
             className,
           ].join(" ")}
           {...rest}
@@ -84,7 +85,7 @@ export function AmountInput({
           aria-label="Decrease amount"
           disabled={disabled}
           onClick={() => bump(0.5)}
-          className="h-12 w-12 shrink-0 rounded-[var(--radius-input)] border border-[var(--border)] bg-[var(--surface-2)] text-[var(--text-lg)] font-bold disabled:opacity-50"
+          className="glass grid h-12 w-12 shrink-0 place-items-center rounded-[var(--radius-input)] text-[var(--text-xl)] font-bold transition-colors hover:border-[var(--primary)] disabled:opacity-50"
         >
           −
         </button>
@@ -95,7 +96,7 @@ export function AmountInput({
             disabled={disabled}
             value={value}
             onChange={(e) => onChange(e.target.value.replace(/[^\d.]/g, ""))}
-            className="tabular-nums h-12 w-full rounded-[var(--radius-input)] border border-[var(--border)] bg-[var(--surface-2)] px-3 pr-10 text-center text-[var(--text-lg)] font-bold text-[var(--text)]"
+            className="tabular-nums h-14 w-full rounded-[var(--radius-input)] border border-[var(--border)] bg-[var(--surface-2)] px-3 pr-10 text-center font-display text-[var(--text-xl)] font-bold text-[var(--text)] shadow-[inset_0_1px_2px_rgba(0,0,0,.18)] outline-none transition-shadow focus:border-transparent focus:ring-2 focus:ring-[var(--primary)]"
             aria-label="Bet amount"
           />
           <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[var(--text-sm)] text-[var(--text-muted)]">
@@ -107,7 +108,7 @@ export function AmountInput({
           aria-label="Increase amount"
           disabled={disabled}
           onClick={() => bump(2)}
-          className="h-12 w-12 shrink-0 rounded-[var(--radius-input)] border border-[var(--border)] bg-[var(--surface-2)] text-[var(--text-lg)] font-bold disabled:opacity-50"
+          className="glass grid h-12 w-12 shrink-0 place-items-center rounded-[var(--radius-input)] text-[var(--text-xl)] font-bold transition-colors hover:border-[var(--primary)] disabled:opacity-50"
         >
           +
         </button>
@@ -144,7 +145,7 @@ function QuickButton({
       type="button"
       onClick={onClick}
       disabled={disabled}
-      className="min-h-11 rounded-[var(--radius-input)] border border-[var(--border)] bg-[var(--surface)] text-[var(--text-sm)] font-bold text-[var(--text-muted)] transition-colors hover:text-[var(--text)] disabled:opacity-50"
+      className="min-h-11 rounded-[var(--radius-input)] border border-[var(--border)] bg-[var(--surface)] text-[var(--text-sm)] font-bold text-[var(--text-muted)] transition-all hover:-translate-y-0.5 hover:border-[color-mix(in_srgb,var(--primary)_50%,transparent)] hover:text-[var(--text)] disabled:opacity-50"
     >
       {children}
     </button>

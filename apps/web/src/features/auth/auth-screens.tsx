@@ -1,7 +1,19 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { useNavigate, Link } from "react-router-dom";
 import { useDispatch } from "react-redux";
-import { Button, Card, Input } from "@gp/ui";
+import { Button, Card, Input, Badge } from "@gp/ui";
+import {
+  Plane,
+  ShieldCheck,
+  Zap,
+  Eye,
+  EyeOff,
+  ArrowRight,
+  Sparkles,
+  LockKeyhole,
+  User as UserIcon,
+  Gift,
+} from "lucide-react";
 import type { AppDispatch } from "../../app/store.js";
 import { sessionEstablished, errorRaised } from "../../app/store.js";
 import { consumeReferral, pendingReferral } from "../referral/referral-capture.js";
@@ -22,6 +34,90 @@ function deviceId(): string {
     localStorage.setItem(key, id);
   }
   return id;
+}
+
+/** Shared cinematic frame: brand story on the left, form on the right. */
+function AuthFrame({
+  title,
+  subtitle,
+  children,
+  footer,
+}: {
+  title: string;
+  subtitle: string;
+  children: ReactNode;
+  footer: ReactNode;
+}) {
+  return (
+    <div className="app-atmosphere relative min-h-full">
+      <div className="relative z-10 mx-auto flex min-h-full w-full max-w-5xl flex-col items-center justify-center gap-8 px-4 py-8 lg:grid lg:grid-cols-[1fr_1fr] lg:gap-14 lg:px-6">
+        {/* brand panel */}
+        <div className="animate-fade-up hidden lg:block">
+          <div className="mb-7 flex items-center gap-3">
+            <span aria-hidden className="grid h-12 w-12 place-items-center rounded-2xl bg-brand text-white shadow-glow">
+              <Plane size={24} strokeWidth={2.2} />
+            </span>
+            <span className="font-display text-[var(--text-2xl)] font-extrabold tracking-tight">
+              Aviator<span className="text-[var(--accent)]">.</span>
+            </span>
+          </div>
+          <h2 className="font-display text-[clamp(2.4rem,4vw,3.4rem)] font-extrabold leading-[1.02] tracking-tight">
+            Play smart.<br />
+            <span className="gradient-text">Cash out first.</span>
+          </h2>
+          <p className="mt-5 max-w-md text-[var(--text-lg)] leading-relaxed text-[var(--text-muted)]">
+            The crash game where every round is provably fair, every payout is server-authoritative,
+            and the multiplier is yours to ride.
+          </p>
+          <div className="mt-8 flex flex-wrap gap-2">
+            <Badge tone="success"><ShieldCheck size={13} /> Provably fair</Badge>
+            <Badge tone="info"><Zap size={13} /> Instant payouts</Badge>
+            <Badge tone="warning"><Sparkles size={13} /> 18+ only</Badge>
+          </div>
+          <div aria-hidden className="relative mt-10 h-40 max-w-md overflow-hidden rounded-[var(--radius-xl)] border border-[var(--hairline)] bg-[var(--grad-surface)] p-5 shadow-lg">
+            <div className="orbit-ring absolute -right-10 -top-10 h-48 w-48" />
+            <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-[var(--text-muted)]">Current round</p>
+            <p className="mt-1 font-display text-[var(--text-3xl)] font-extrabold text-[var(--mult-high)] tabular-nums">12.84×</p>
+            <p className="mt-2 text-[var(--text-xs)] text-[var(--text-muted)]">Cashed out at 12.84× · paid instantly</p>
+          </div>
+        </div>
+
+        {/* form */}
+        <div className="w-full max-w-md animate-fade-up" style={{ animationDelay: "100ms" }}>
+          <div className="mb-6 text-center lg:hidden">
+            <span aria-hidden className="mx-auto mb-3 grid h-14 w-14 place-items-center rounded-2xl bg-brand text-white shadow-glow">
+              <Plane size={26} strokeWidth={2.2} />
+            </span>
+            <p className="font-display text-[var(--text-xl)] font-extrabold">
+              Aviator<span className="text-[var(--accent)]">.</span>
+            </p>
+          </div>
+          <h1 className="mb-1 text-center font-display text-[var(--text-2xl)] font-extrabold tracking-tight lg:text-left">
+            {title}
+          </h1>
+          <p className="mb-5 text-center text-[var(--text-sm)] text-[var(--text-muted)] lg:text-left">
+            {subtitle}
+          </p>
+          <Card className="p-5 shadow-lg sm:p-6">
+            <div className="flex flex-col gap-4">{children}</div>
+          </Card>
+          <div className="mt-5 text-center text-[var(--text-sm)] text-[var(--text-muted)]">{footer}</div>
+          <p className="mt-6 flex items-center justify-center gap-1.5 text-center text-[var(--text-xs)] text-[var(--text-muted)]">
+            <LockKeyhole size={12} className="text-[var(--success)]" />
+            18+ only. Every round is provably fair — verify any outcome before you play.
+          </p>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function ErrorNotice({ message }: { message: string }) {
+  return (
+    <p role="alert" className="animate-pop-in rounded-[var(--radius-input)] border border-[color-mix(in_srgb,var(--danger)_35%,transparent)] bg-[color-mix(in_srgb,var(--danger)_14%,transparent)] px-3 py-2 text-[var(--text-sm)] font-semibold text-[var(--danger)]">
+      {message}
+    </p>
+  );
 }
 
 export function LoginScreen() {
@@ -65,71 +161,66 @@ export function LoginScreen() {
   };
 
   return (
-    <div className="flex min-h-full flex-col justify-center gap-4 p-5">
-      <div className="flex flex-col items-center gap-2 py-6">
-        <div
-          aria-hidden
-          className="grid h-16 w-16 place-items-center rounded-2xl text-3xl"
-          style={{ background: "linear-gradient(135deg, var(--primary), var(--mult-high))" }}
-        >
-          ✈️
-        </div>
-        <h1 className="text-[var(--text-2xl)] font-extrabold">
-          GP<span style={{ color: "var(--primary)" }}>CRASH</span>
-        </h1>
-        <p className="text-[var(--text-sm)] text-[var(--text-muted)]">Play smart. Cash out before it flies.</p>
+    <AuthFrame
+      title="Welcome back"
+      subtitle="Sign in to pick up where you left off."
+      footer={
+        <>
+          New here?{" "}
+          <Link to="/register" className="font-bold text-[var(--primary)] hover:underline">
+            Create an account <ArrowRight size={13} className="inline" />
+          </Link>
+        </>
+      }
+    >
+      <Input
+        label="Email, phone or username"
+        value={login}
+        autoComplete="username"
+        onChange={(e) => setLogin(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") void submit();
+        }}
+        placeholder="you@example.com"
+      />
+      <div className="relative">
+        <Input
+          label="Password"
+          type={show ? "text" : "password"}
+          value={password}
+          autoComplete="current-password"
+          onChange={(e) => setPassword(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") void submit();
+          }}
+          suffix={
+            <button
+              type="button"
+              aria-label={show ? "Hide password" : "Show password"}
+              onClick={() => setShow((v) => !v)}
+              className="grid h-9 w-9 place-items-center rounded-lg text-[var(--text-muted)] transition-colors hover:text-[var(--text)]"
+            >
+              {show ? <EyeOff size={17} /> : <Eye size={17} />}
+            </button>
+          }
+        />
       </div>
 
-      <Card className="flex flex-col gap-3 p-4">
-        <Input
-          label="Email, phone or username"
-          value={login}
-          autoComplete="username"
-          onChange={(e) => setLogin(e.target.value)}
-          placeholder="you@example.com"
-        />
-        <div className="relative">
-          <Input
-            label="Password"
-            type={show ? "text" : "password"}
-            value={password}
-            autoComplete="current-password"
-            onChange={(e) => setPassword(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") void submit();
-            }}
-            suffix={
-              <button type="button" aria-label={show ? "Hide password" : "Show password"} onClick={() => setShow((v) => !v)}>
-                {show ? "🙈" : "👁️"}
-              </button>
-            }
-          />
-        </div>
+      {error ? <ErrorNotice message={error} /> : null}
 
-        {error ? (
-          <p role="alert" className="rounded-[var(--radius-input)] bg-[color-mix(in_srgb,var(--danger)_15%,transparent)] px-3 py-2 text-[var(--text-sm)] font-semibold text-[var(--danger)]">
-            {error}
-          </p>
-        ) : null}
+      <Button size="lg" fullWidth loading={busy} disabled={!login || !password} onClick={() => void submit()}>
+        Sign in <ArrowRight size={17} />
+      </Button>
 
-        <Button size="lg" fullWidth loading={busy} disabled={!login || !password} onClick={() => void submit()}>
-          Sign in
-        </Button>
-
-        <div className="flex items-center justify-between text-[var(--text-sm)]">
-          <Link to="/register" className="font-semibold text-[var(--info)]">
-            Create account
-          </Link>
-          <Link to="/support" className="text-[var(--text-muted)]">
-            Need help?
-          </Link>
-        </div>
-      </Card>
-
-      <p className="px-2 text-center text-[var(--text-xs)] leading-relaxed text-[var(--text-muted)]">
-        18+ only. Every round is provably fair — verify any outcome before you play.
-      </p>
-    </div>
+      <div className="flex items-center justify-between border-t border-[var(--hairline)] pt-4 text-[var(--text-sm)]">
+        <Link to="/support" className="font-semibold text-[var(--text-muted)] transition-colors hover:text-[var(--primary)]">
+          Need help?
+        </Link>
+        <Link to="/legal/terms" className="text-[var(--text-muted)] transition-colors hover:text-[var(--primary)]">
+          Terms
+        </Link>
+      </div>
+    </AuthFrame>
   );
 }
 
@@ -198,46 +289,64 @@ export function RegisterScreen() {
   };
 
   return (
-    <div className="flex min-h-full flex-col justify-center gap-4 p-5">
-      <h1 className="py-4 text-center text-[var(--text-2xl)] font-extrabold">Create your account</h1>
-      <Card className="flex flex-col gap-3 p-4">
-        <Input label="Username" value={username} onChange={(e) => setUsername(e.target.value.replace(/\s/g, ""))} hint="3–20 characters" />
-        <Input label="Email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} />
-        <Input label="Password" type="password" value={password} onChange={(e) => setPassword(e.target.value)} />
-        {password ? (
-          <div className="flex items-center gap-2">
-            <div className="flex flex-1 gap-1">
-              {[0, 1, 2, 3].map((i) => (
-                <div
-                  key={i}
-                  className="h-1.5 flex-1 rounded-full"
-                  style={{ background: i < strength ? strengthColor : "var(--surface-2)" }}
-                />
-              ))}
-            </div>
-            <span className="text-[var(--text-xs)] font-semibold" style={{ color: strengthColor }}>
-              {strengthLabel}
-            </span>
-          </div>
-        ) : null}
-        <Input label="Referral code (optional)" value={referral} onChange={(e) => setReferral(e.target.value.toUpperCase())} />
-
-        {error ? (
-          <p role="alert" className="rounded-[var(--radius-input)] bg-[color-mix(in_srgb,var(--danger)_15%,transparent)] px-3 py-2 text-[var(--text-sm)] font-semibold text-[var(--danger)]">
-            {error}
-          </p>
-        ) : null}
-
-        <Button size="lg" fullWidth loading={busy} disabled={!username || !password} onClick={() => void submit()}>
-          Sign up
-        </Button>
-        <p className="text-center text-[var(--text-sm)] text-[var(--text-muted)]">
+    <AuthFrame
+      title="Create your account"
+      subtitle="A few details and you're in the game."
+      footer={
+        <>
           Already have an account?{" "}
-          <Link to="/login" className="font-semibold text-[var(--info)]">
+          <Link to="/login" className="font-bold text-[var(--primary)] hover:underline">
             Sign in
           </Link>
-        </p>
-      </Card>
-    </div>
+        </>
+      }
+    >
+      <Input
+        label="Username"
+        value={username}
+        onChange={(e) => setUsername(e.target.value.replace(/\s/g, ""))}
+        hint="3–20 characters"
+      />
+      <Input label="Email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} />
+      <Input
+        label="Password"
+        type="password"
+        value={password}
+        onChange={(e) => setPassword(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") void submit();
+        }}
+      />
+      {password ? (
+        <div className="flex items-center gap-2">
+          <div className="flex flex-1 gap-1">
+            {[0, 1, 2, 3].map((i) => (
+              <div
+                key={i}
+                className="h-1.5 flex-1 rounded-full transition-colors"
+                style={{ background: i < strength ? strengthColor : "var(--surface-2)" }}
+              />
+            ))}
+          </div>
+          <span className="text-[var(--text-xs)] font-bold" style={{ color: strengthColor }}>
+            {strengthLabel}
+          </span>
+        </div>
+      ) : null}
+      <Input
+        label="Referral code (optional)"
+        value={referral}
+        onChange={(e) => setReferral(e.target.value.toUpperCase())}
+      />
+
+      {error ? <ErrorNotice message={error} /> : null}
+
+      <Button size="lg" fullWidth loading={busy} disabled={!username || !password} onClick={() => void submit()}>
+        <Gift size={17} /> Sign up <ArrowRight size={17} />
+      </Button>
+      <p className="flex items-center justify-center gap-1.5 text-[var(--text-xs)] text-[var(--text-muted)]">
+        <UserIcon size={12} /> Your username is public. Play responsibly.
+      </p>
+    </AuthFrame>
   );
 }

@@ -3,6 +3,8 @@ import { Provider, useSelector } from "react-redux";
 import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
 import { adminStore, type AdminRootState } from "./admin-store.js";
 import { AdminShell, AdminLogin, OverviewPage, ExposurePage, WithdrawalsPage, RiskFlagsPage, UsersPage, SupportTicketsPage, ConfigPage, BundlesPage, AuditPage } from "./pages/pages.js";
+import "@fontsource-variable/inter/wght.css";
+import "@fontsource-variable/space-grotesk/wght.css";
 import "@gp/ui/tokens.css";
 import "./styles.css";
 

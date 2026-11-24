@@ -1,8 +1,34 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useDispatch, useSelector } from "react-redux";
-import { Button, Card, Money, Stat, Badge, SectionTitle, Skeleton, ErrorState, Multiplier, MaskedName, ProgressBar, Chip } from "@gp/ui";
-import { Rocket, Wallet, Gift, Trophy, Zap, History, Radio, CalendarClock } from "lucide-react";
+import {
+  Button,
+  Card,
+  Money,
+  Stat,
+  Badge,
+  SectionTitle,
+  Skeleton,
+  ErrorState,
+  Multiplier,
+  MaskedName,
+  ProgressBar,
+  Avatar,
+} from "@gp/ui";
+import {
+  Rocket,
+  Wallet,
+  Gift,
+  Trophy,
+  Zap,
+  History,
+  Radio,
+  CalendarClock,
+  ArrowUpRight,
+  ShieldCheck,
+  Sparkles,
+  TrendingUp,
+} from "lucide-react";
 import { LeaderboardScreen } from "../leaderboard/leaderboard-screen.js";
 import type { RootState, AppDispatch } from "../../app/store.js";
 import { balanceUpdated } from "../../app/store.js";
@@ -15,14 +41,21 @@ interface Game {
   online?: number;
 }
 
-const ART: Record<string, { emoji: string; gradient: string }> = {
-  crash: { emoji: "🚀", gradient: "linear-gradient(135deg, var(--primary), var(--mult-high))" },
-  mines: { emoji: "💣", gradient: "linear-gradient(135deg, var(--warning), var(--danger))" },
-  roulette: { emoji: "🎡", gradient: "linear-gradient(135deg, var(--mult-mid), var(--info))" },
-  blackjack: { emoji: "🃏", gradient: "linear-gradient(135deg, var(--danger), var(--warning))" },
-  poker: { emoji: "♠️", gradient: "linear-gradient(135deg, var(--text), var(--primary))" },
-  slot: { emoji: "🎰", gradient: "linear-gradient(135deg, var(--success), var(--info))" },
-  slots: { emoji: "🎰", gradient: "linear-gradient(135deg, var(--success), var(--info))" },
+const ART: Record<string, { emoji: string; gradient: string; tag: string }> = {
+  crash: { emoji: "🚀", gradient: "linear-gradient(135deg, #ff5f6d, #e5383b 55%, #b5227a)", tag: "Original" },
+  mines: { emoji: "💣", gradient: "linear-gradient(135deg, #f59e0b, #ef4444)", tag: "Classic" },
+  roulette: { emoji: "🎡", gradient: "linear-gradient(135deg, #a855f7, #3b82f6)", tag: "Table" },
+  blackjack: { emoji: "🃏", gradient: "linear-gradient(135deg, #ef4444, #f59e0b)", tag: "Table" },
+  poker: { emoji: "♠️", gradient: "linear-gradient(135deg, #334155, #e5383b)", tag: "Table" },
+  slot: { emoji: "🎰", gradient: "linear-gradient(135deg, #22c55e, #3b82f6)", tag: "Slots" },
+  slots: { emoji: "🎰", gradient: "linear-gradient(135deg, #22c55e, #3b82f6)", tag: "Slots" },
+};
+
+const greeting = () => {
+  const h = new Date().getHours();
+  if (h < 12) return "Good morning";
+  if (h < 18) return "Good afternoon";
+  return "Good evening";
 };
 
 export function HomeScreen() {
@@ -77,22 +110,39 @@ export function HomeScreen() {
   }, [dispatch]);
 
   return (
-    <div className="flex flex-col gap-4 p-3">
-      {/* hero balance */}
+    <div className="flex flex-col gap-5 p-3 sm:p-4">
+      {/* greeting */}
+      <div className="flex items-center gap-3 animate-fade-up">
+        <Avatar name={user?.username ?? "Player"} size={44} />
+        <div className="min-w-0 flex-1">
+          <p className="text-[var(--text-xs)] font-semibold text-[var(--text-muted)]">{greeting()},</p>
+          <p className="truncate font-display text-[var(--text-lg)] font-extrabold">{user?.username ?? "Player"}</p>
+        </div>
+        {online ? <Badge tone="success" pulse>Live</Badge> : <Badge tone="warning">Offline</Badge>}
+      </div>
+
+      {/* balance hero */}
       <Card
-        className="relative overflow-hidden p-4"
-        style={{ background: "linear-gradient(135deg, color-mix(in srgb, var(--primary) 22%, var(--surface)), var(--surface))" }}
+        className="animate-fade-up p-5 sm:p-6"
+        style={{ animationDelay: "60ms", background: "var(--grad-hero)" }}
       >
-        <div aria-hidden className="pointer-events-none absolute -right-6 -top-6 text-8xl opacity-15">
-          🪙
+        <div aria-hidden className="pointer-events-none absolute -right-10 -top-16 h-56 w-56 rounded-full bg-[var(--primary)] opacity-20 blur-3xl" />
+        <div aria-hidden className="pointer-events-none absolute bottom-[-70px] left-[20%] h-40 w-40 rounded-full bg-[var(--accent-2)] opacity-20 blur-3xl" />
+        <div className="relative flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <p className="flex items-center gap-1.5 text-[var(--text-xs)] font-bold uppercase tracking-[0.18em] text-[var(--text-muted)]">
+              <ShieldCheck size={13} className="text-[var(--success)]" /> Total balance
+            </p>
+            <div className="mt-2">
+              <Money value={balance} currency={currency} size="xl" sign="none" className="font-display !text-[var(--text-3xl)] font-extrabold" />
+            </div>
+            <p className="mt-1 text-[var(--text-xs)] text-[var(--text-muted)]">Canonical to 8 decimals · no rounding</p>
+          </div>
+          <span aria-hidden className="grid h-12 w-12 place-items-center rounded-2xl bg-[var(--glass)] text-[var(--warning)] ring-1 ring-[var(--hairline)]">
+            <TrendingUp size={22} />
+          </span>
         </div>
-        <p className="text-[var(--text-xs)] font-semibold uppercase tracking-widest text-[var(--text-muted)]">
-          Total balance
-        </p>
-        <div className="mt-1 flex items-baseline gap-2">
-          <Money value={balance} currency={currency} size="xl" sign="none" />
-        </div>
-        <div className="mt-3 flex gap-2">
+        <div className="relative mt-5 flex gap-2">
           <Button variant="success" onClick={() => navigate("/wallet/deposit/crypto")} className="flex-1">
             <Gift size={16} /> Deposit
           </Button>
@@ -103,14 +153,60 @@ export function HomeScreen() {
       </Card>
 
       {stats ? (
-        <div className="grid grid-cols-2 gap-2">
+        <div className="grid grid-cols-2 gap-2 animate-fade-up" style={{ animationDelay: "100ms" }}>
           <Stat icon="🎯" label="Bets today" value={<span className="tabular-nums">{stats.betsToday}</span>} />
-          <Stat icon="🏆" label="Biggest win" value={stats.biggestWin !== "0" ? <Money value={stats.biggestWin} size="sm" sign="none" /> : <span className="tabular-nums">—</span>} />
+          <Stat
+            icon="🏆"
+            label="Biggest win"
+            value={
+              stats.biggestWin !== "0" ? (
+                <Money value={stats.biggestWin} size="sm" sign="none" />
+              ) : (
+                <span className="tabular-nums">—</span>
+              )
+            }
+          />
         </div>
       ) : null}
 
-      <section>
-        <SectionTitle action={online ? <Badge tone="live" pulse>Live</Badge> : <Badge tone="warning">Offline</Badge>}>
+      {/* featured game */}
+      <section className="animate-fade-up" style={{ animationDelay: "140ms" }}>
+        <SectionTitle eyebrow="Featured">Play the original</SectionTitle>
+        <button
+          type="button"
+          onClick={() => navigate("/crash")}
+          className="group relative w-full overflow-hidden rounded-[var(--radius-xl)] border border-[var(--hairline)] p-5 text-left shadow-md transition-all duration-press hover:-translate-y-1 hover:shadow-lg"
+          style={{ background: "linear-gradient(120deg, color-mix(in srgb, var(--primary) 42%, var(--surface)), var(--surface) 70%)" }}
+        >
+          <div aria-hidden className="pointer-events-none absolute -right-6 -top-10 text-[140px] leading-none opacity-10">🚀</div>
+          <div className="relative flex items-center justify-between gap-3">
+            <div>
+              <Badge tone="live" pulse className="mb-3">
+                {crashStatus === "running" ? "Round live" : "Next round soon"}
+              </Badge>
+              <h3 className="font-display text-[var(--text-2xl)] font-extrabold leading-tight">Aviator Crash</h3>
+              <p className="mt-1 max-w-xs text-[var(--text-sm)] text-[var(--text-muted)]">
+                Ride the curve, set an auto cash-out, and beat the plane.
+              </p>
+            </div>
+            <span aria-hidden className="grid h-14 w-14 shrink-0 place-items-center rounded-2xl bg-brand text-white shadow-glow transition-transform group-hover:scale-110">
+              <Rocket size={26} />
+            </span>
+          </div>
+          <div className="relative mt-5 flex items-center justify-between">
+            <span className="text-[var(--text-xs)] font-semibold text-[var(--text-muted)]">
+              {crashStatus === "running" ? "Betting open now" : crashNextIn ? `Next round in ${crashNextIn.toFixed(1)}s` : "Queue your next stake"}
+            </span>
+            <span className="flex items-center gap-1 font-display text-[var(--text-sm)] font-bold text-[var(--primary)]">
+              Play now <ArrowUpRight size={16} />
+            </span>
+          </div>
+        </button>
+      </section>
+
+      {/* games */}
+      <section className="animate-fade-up" style={{ animationDelay: "180ms" }}>
+        <SectionTitle eyebrow="The floor" action={online ? <Badge tone="live" pulse>Live</Badge> : <Badge tone="warning">Offline</Badge>}>
           Games
         </SectionTitle>
         {error ? (
@@ -118,13 +214,13 @@ export function HomeScreen() {
         ) : !games ? (
           <div className="grid grid-cols-2 gap-3">
             {[0, 1, 2, 3].map((i) => (
-              <Skeleton key={i} className="h-28" />
+              <Skeleton key={i} className="h-36" />
             ))}
           </div>
         ) : (
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
             {games.map((g) => {
-              const art = ART[g.code] ?? { emoji: "🎲", gradient: "linear-gradient(135deg, var(--info), var(--mult-mid))" };
+              const art = ART[g.code] ?? { emoji: "🎲", gradient: "linear-gradient(135deg, var(--info), var(--mult-mid))", tag: "Game" };
               const live = g.enabled;
               return (
                 <button
@@ -132,22 +228,32 @@ export function HomeScreen() {
                   type="button"
                   disabled={!live}
                   onClick={() => navigate(g.code === "crash" ? "/crash" : `/games/${g.code}`)}
-                  className="group relative overflow-hidden rounded-[var(--radius-card)] border border-[var(--border)] p-3 text-left transition-transform active:scale-[0.98] disabled:opacity-50"
+                  className="group relative overflow-hidden rounded-[var(--radius-card)] border border-[var(--hairline)] bg-[var(--surface)] p-3 text-left shadow-sm transition-all duration-press hover:-translate-y-1 hover:border-[color-mix(in_srgb,var(--primary)_50%,transparent)] hover:shadow-md active:scale-[0.98] disabled:opacity-50"
                 >
-                  <div className="absolute inset-0 opacity-25" style={{ background: art.gradient }} aria-hidden />
-                  <div className="relative flex flex-col gap-1">
-                    <span aria-hidden className="text-3xl">
-                      {art.emoji}
+                  <div
+                    className="relative mb-3 grid h-20 place-items-center overflow-hidden rounded-lg"
+                    style={{ background: art.gradient }}
+                    aria-hidden
+                  >
+                    <span className="absolute -bottom-6 -right-4 text-7xl opacity-20">{art.emoji}</span>
+                    <span className="relative text-4xl drop-shadow-lg transition-transform group-hover:scale-110">{art.emoji}</span>
+                    <span className="absolute left-2 top-2 rounded-full bg-black/30 px-2 py-0.5 text-[9px] font-bold uppercase tracking-wider text-white backdrop-blur-sm">
+                      {art.tag}
                     </span>
-                    <span className="text-[var(--text-base)] font-bold text-[var(--text)]">{g.name}</span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="truncate font-display text-[var(--text-base)] font-bold text-[var(--text)]">{g.name}</span>
                     {live ? (
-                      <span className="flex items-center gap-1 text-[var(--text-xs)] font-semibold text-[var(--success)]">
-                        <Zap size={12} /> Play now
+                      <span className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-[color-mix(in_srgb,var(--success)_18%,transparent)] text-[var(--success)]">
+                        <Zap size={14} fill="currentColor" />
                       </span>
                     ) : (
-                      <span className="text-[var(--text-xs)] text-[var(--text-muted)]">Coming soon</span>
+                      <span className="text-[10px] font-semibold text-[var(--text-muted)]">Soon</span>
                     )}
                   </div>
+                  <span className="mt-1 block text-[var(--text-xs)] font-semibold text-[var(--text-muted)]">
+                    {live ? "Play now" : "Coming soon"}
+                  </span>
                 </button>
               );
             })}
@@ -155,79 +261,87 @@ export function HomeScreen() {
         )}
       </section>
 
-      <section>
-        <SectionTitle>Quick nav</SectionTitle>
+      {/* quick nav */}
+      <section className="animate-fade-up" style={{ animationDelay: "220ms" }}>
+        <SectionTitle eyebrow="Shortcuts">Quick nav</SectionTitle>
         <div className="grid grid-cols-3 gap-2">
-          <button
-            type="button"
-            onClick={() => navigate("/crash")}
-            className="flex min-h-16 flex-col items-center justify-center gap-1 rounded-[var(--radius-card)] border border-[var(--border)] bg-[var(--surface)] p-2 text-[var(--text-sm)] font-semibold"
-          >
-            <Radio size={18} className="text-[var(--success)]" /> Live Now
-            <span className="text-[var(--text-xs)] text-[var(--text-muted)]">{crashStatus === "running" ? "LIVE" : "Waiting"}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => navigate("/crash")}
-            className="flex min-h-16 flex-col items-center justify-center gap-1 rounded-[var(--radius-card)] border border-[var(--border)] bg-[var(--surface)] p-2 text-[var(--text-sm)] font-semibold"
-          >
-            <CalendarClock size={18} className="text-[var(--info)]" /> Upcoming
-            <span className="text-[var(--text-xs)] text-[var(--text-muted)]">{crashNextIn ? `${crashNextIn.toFixed(1)}s` : "Next round"}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => navigate("/history")}
-            className="flex min-h-16 flex-col items-center justify-center gap-1 rounded-[var(--radius-card)] border border-[var(--border)] bg-[var(--surface)] p-2 text-[var(--text-sm)] font-semibold"
-          >
-            <History size={18} className="text-[var(--warning)]" /> Bet History
-          </button>
+          {[
+            { to: "/crash", icon: Radio, label: "Live now", sub: crashStatus === "running" ? "LIVE" : "Waiting", tint: "var(--success)" },
+            { to: "/crash", icon: CalendarClock, label: "Upcoming", sub: crashNextIn ? `${crashNextIn.toFixed(1)}s` : "Next round", tint: "var(--info)" },
+            { to: "/history", icon: History, label: "History", sub: "Your bets", tint: "var(--warning)" },
+          ].map((q) => (
+            <button
+              key={q.label}
+              type="button"
+              onClick={() => navigate(q.to)}
+              className="glass flex min-h-16 flex-col items-center justify-center gap-1 rounded-[var(--radius-card)] p-2 transition-all hover:-translate-y-0.5 hover:border-[var(--primary)]"
+            >
+              <q.icon size={18} style={{ color: q.tint }} />
+              <span className="text-[var(--text-sm)] font-bold">{q.label}</span>
+              <span className="text-[var(--text-xs)] text-[var(--text-muted)]">{q.sub}</span>
+            </button>
+          ))}
         </div>
       </section>
 
-      <section>
-        <SectionTitle action={<Badge tone="live" pulse>Live Wins</Badge>}>Live wins</SectionTitle>
+      {/* live wins */}
+      <section className="animate-fade-up" style={{ animationDelay: "260ms" }}>
+        <SectionTitle eyebrow="From the floor" action={<Badge tone="live" pulse>Live</Badge>}>
+          Live wins
+        </SectionTitle>
         {feedWins.length === 0 ? (
-          <Card className="p-3 text-[var(--text-sm)] text-[var(--text-muted)]">No wins yet — cash-outs appear here in real time.</Card>
+          <Card className="p-4 text-[var(--text-sm)] text-[var(--text-muted)]">
+            <div className="flex items-center gap-3">
+              <span aria-hidden className="grid h-10 w-10 place-items-center rounded-xl bg-[var(--surface-2)]">
+                <Sparkles size={18} />
+              </span>
+              No wins yet — cash-outs appear here in real time.
+            </div>
+          </Card>
         ) : (
-          <div className="no-scrollbar -mx-3 flex gap-2 overflow-x-auto px-3">
+          <div className="no-scrollbar -mx-3 flex gap-2 overflow-x-auto px-3 pb-1">
             {feedWins.slice(0, 20).map((w, i) => (
-              <Chip key={`${i}-${w.at}`} className="flex items-center gap-2">
-                <MaskedName name={w.username} />
+              <div key={`${i}-${w.at}`} className="glass flex shrink-0 items-center gap-2 rounded-[var(--radius-chip)] px-3 py-2">
+                <Avatar name={w.username} size={24} />
+                <span className="text-[var(--text-xs)] font-semibold"><MaskedName name={w.username} /></span>
                 {w.multiplier ? <Multiplier value={Number(w.multiplier)} size="sm" /> : null}
                 <Money value={w.payout ?? "0"} size="sm" sign="none" />
-              </Chip>
+              </div>
             ))}
           </div>
         )}
       </section>
 
-      <section>
-        <SectionTitle>Your progress</SectionTitle>
-        <Card className="flex flex-col gap-2 p-3">
+      {/* vip */}
+      <section className="animate-fade-up" style={{ animationDelay: "300ms" }}>
+        <SectionTitle eyebrow="Loyalty">Your progress</SectionTitle>
+        <Card className="p-4">
           <div className="flex items-center justify-between text-[var(--text-sm)]">
-            <span className="text-[var(--text-muted)]">VIP tier</span>
-            <span className="font-bold text-[var(--warning)]">{vipStatus?.tier.name ?? user?.vipTier ?? "Bronze"}</span>
+            <span className="flex items-center gap-2 text-[var(--text-muted)]">
+              <Trophy size={16} className="text-[var(--warning)]" /> VIP tier
+            </span>
+            <span className="font-display font-bold text-[var(--warning)]">{vipStatus?.tier.name ?? user?.vipTier ?? "Bronze"}</span>
           </div>
-          <ProgressBar percent={vipStatus?.percentToNext ?? 18} />
-          <p className="text-[var(--text-xs)] text-[var(--text-muted)]">
-            <Trophy size={12} className="mr-1 inline" />
-            Wager to level up and unlock rakeback
+          <div className="mt-3">
+            <ProgressBar percent={vipStatus?.percentToNext ?? 18} label="Progress to next VIP tier" />
+          </div>
+          <p className="mt-2 text-[var(--text-xs)] text-[var(--text-muted)]">
+            Wager to level up and unlock rakeback on every round.
           </p>
         </Card>
       </section>
 
-      <section>
-        <SectionTitle>Leaderboard preview</SectionTitle>
+      <section className="animate-fade-up" style={{ animationDelay: "340ms" }}>
+        <SectionTitle eyebrow="Top players">Leaderboard</SectionTitle>
         <LeaderboardScreen compact />
       </section>
 
       <button
         type="button"
         onClick={() => navigate("/crash")}
-        className="flex min-h-[var(--tap-min)] items-center justify-center gap-2 rounded-[var(--radius-card)] text-[var(--text-base)] font-bold text-white"
-        style={{ background: "linear-gradient(135deg, var(--primary), var(--mult-high))" }}
+        className="group flex min-h-14 items-center justify-center gap-2 rounded-[var(--radius-lg)] bg-brand font-display text-[var(--text-lg)] font-extrabold text-white shadow-glow transition-transform hover:-translate-y-0.5 active:translate-y-0"
       >
-        <Rocket size={18} /> Play Crash
+        <Rocket size={19} /> Play Crash <ArrowUpRight size={17} className="transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
       </button>
     </div>
   );

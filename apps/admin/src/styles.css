@@ -4,11 +4,120 @@
 
 @layer base {
   :root {
-    font-family: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+    font-family: var(--font-body);
+    background: var(--bg);
+    color: var(--text);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+  }
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+  body {
+    margin: 0;
     background: var(--bg);
     color: var(--text);
   }
-  html, body, #root { height: 100%; }
-  body { margin: 0; background: var(--bg); color: var(--text); }
-  .tabular-nums { font-variant-numeric: tabular-nums; }
+  h1,
+  h2,
+  h3 {
+    font-family: var(--font-display);
+    letter-spacing: -0.02em;
+  }
+  button,
+  input,
+  select,
+  textarea {
+    font: inherit;
+  }
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in srgb, var(--text) 22%, transparent) transparent;
+  }
+  *::-webkit-scrollbar {
+    width: 7px;
+    height: 7px;
+  }
+  *::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  *::-webkit-scrollbar-thumb {
+    background: color-mix(in srgb, var(--text) 22%, transparent);
+    border-radius: 999px;
+  }
+  :focus-visible {
+    outline: 2px solid var(--info);
+    outline-offset: 2px;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
+}
+
+@layer components {
+  .app-atmosphere {
+    position: fixed;
+    inset: 0;
+    z-index: 0;
+    pointer-events: none;
+    overflow: hidden;
+    background:
+      radial-gradient(75% 50% at 5% -5%, color-mix(in srgb, var(--primary) 12%, transparent), transparent 70%),
+      radial-gradient(70% 55% at 100% 100%, color-mix(in srgb, var(--accent-2) 12%, transparent), transparent 70%),
+      var(--bg);
+  }
+  .aurora-orb {
+    position: absolute;
+    border-radius: 999px;
+    filter: blur(80px);
+    opacity: 0.25;
+  }
+  .glass {
+    background: var(--glass);
+    border: 1px solid var(--hairline);
+    backdrop-filter: blur(18px) saturate(140%);
+    -webkit-backdrop-filter: blur(18px) saturate(140%);
+  }
+  .panel {
+    background: var(--grad-surface);
+    border: 1px solid var(--hairline);
+    box-shadow: var(--shadow-sm), var(--inset-highlight);
+  }
+  .gradient-text {
+    background: var(--grad-brand);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
+  .skeleton-shimmer {
+    background: linear-gradient(
+      100deg,
+      var(--surface-2) 20%,
+      color-mix(in srgb, var(--text) 12%, var(--surface-2)) 40%,
+      var(--surface-2) 60%
+    );
+    background-size: 200% 100%;
+    animation: shimmer 1.6s linear infinite;
+  }
+}
+
+@keyframes shimmer {
+  from {
+    background-position: 200% 0;
+  }
+  to {
+    background-position: -200% 0;
+  }
 }

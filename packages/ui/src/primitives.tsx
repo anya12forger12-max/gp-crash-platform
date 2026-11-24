@@ -9,7 +9,7 @@ export function Card({
 }: HTMLAttributes<HTMLDivElement> & { children?: ReactNode }) {
   return (
     <div
-      className={`rounded-[var(--radius-card)] border border-[var(--border)] bg-[var(--surface)] ${className}`}
+      className={`panel relative overflow-hidden rounded-[var(--radius-card)] ${className}`}
       {...rest}
     >
       {children}
@@ -17,10 +17,26 @@ export function Card({
   );
 }
 
-export function SectionTitle({ children, action }: { children: ReactNode; action?: ReactNode }) {
+export function SectionTitle({
+  children,
+  action,
+  eyebrow,
+}: {
+  children: ReactNode;
+  action?: ReactNode;
+  eyebrow?: string;
+}) {
   return (
-    <div className="mb-3 flex items-center justify-between">
-      <h2 className="text-[var(--text-lg)] font-bold text-[var(--text)]">{children}</h2>
+    <div className="mb-3 flex items-end justify-between gap-3">
+      <div className="min-w-0">
+        {eyebrow ? (
+          <p className="mb-1 text-[10px] font-bold uppercase tracking-[0.18em] text-[var(--accent)]">{eyebrow}</p>
+        ) : null}
+        <h2 className="flex items-center gap-2 font-display text-[var(--text-lg)] font-bold tracking-tight text-[var(--text)]">
+          <span aria-hidden className="h-4 w-1 rounded-full bg-brand" />
+          {children}
+        </h2>
+      </div>
       {action}
     </div>
   );
@@ -31,12 +47,15 @@ export function SectionTitle({ children, action }: { children: ReactNode; action
 export type BadgeTone = "neutral" | "success" | "warning" | "danger" | "info" | "live";
 
 const BADGE_TONES: Record<BadgeTone, string> = {
-  neutral: "bg-[var(--surface-2)] text-[var(--text-muted)]",
-  success: "bg-[color-mix(in_srgb,var(--success)_18%,transparent)] text-[var(--success)]",
-  warning: "bg-[color-mix(in_srgb,var(--warning)_18%,transparent)] text-[var(--warning)]",
-  danger: "bg-[color-mix(in_srgb,var(--danger)_18%,transparent)] text-[var(--danger)]",
-  info: "bg-[color-mix(in_srgb,var(--info)_18%,transparent)] text-[var(--info)]",
-  live: "bg-[color-mix(in_srgb,var(--danger)_18%,transparent)] text-[var(--danger)]",
+  neutral: "bg-[color-mix(in_srgb,var(--text)_8%,transparent)] text-[var(--text-muted)] border-[var(--hairline)]",
+  success:
+    "bg-[color-mix(in_srgb,var(--success)_16%,transparent)] text-[var(--success)] border-[color-mix(in_srgb,var(--success)_28%,transparent)]",
+  warning:
+    "bg-[color-mix(in_srgb,var(--warning)_16%,transparent)] text-[var(--warning)] border-[color-mix(in_srgb,var(--warning)_28%,transparent)]",
+  danger:
+    "bg-[color-mix(in_srgb,var(--danger)_16%,transparent)] text-[var(--danger)] border-[color-mix(in_srgb,var(--danger)_28%,transparent)]",
+  info: "bg-[color-mix(in_srgb,var(--info)_16%,transparent)] text-[var(--info)] border-[color-mix(in_srgb,var(--info)_28%,transparent)]",
+  live: "bg-[color-mix(in_srgb,var(--danger)_18%,transparent)] text-[var(--danger)] border-[color-mix(in_srgb,var(--danger)_32%,transparent)]",
 };
 
 export function Badge({
@@ -52,7 +71,7 @@ export function Badge({
 }) {
   return (
     <span
-      className={`inline-flex items-center gap-1.5 rounded-[var(--radius-chip)] px-2.5 py-1 text-[var(--text-xs)] font-semibold ${BADGE_TONES[tone]} ${className}`}
+      className={`inline-flex items-center gap-1.5 rounded-[var(--radius-chip)] border px-2.5 py-1 text-[var(--text-xs)] font-bold backdrop-blur-sm ${BADGE_TONES[tone]} ${className}`}
     >
       {tone === "live" ? (
         <span className="relative flex h-2 w-2">
@@ -81,10 +100,10 @@ export function Chip({
       aria-pressed={active}
       className={[
         "min-h-11 shrink-0 rounded-[var(--radius-chip)] border px-3 text-[var(--text-sm)] font-semibold",
-        "transition-colors duration-[var(--dur-press)]",
+        "transition-all duration-press ease-out active:scale-[0.97]",
         active
-          ? "border-transparent bg-[var(--primary)] text-white"
-          : "border-[var(--border)] bg-[var(--surface-2)] text-[var(--text-muted)]",
+          ? "border-transparent bg-brand text-white shadow-glow"
+          : "border-[var(--border)] bg-[var(--surface-2)] text-[var(--text-muted)] hover:border-[color-mix(in_srgb,var(--primary)_45%,transparent)] hover:text-[var(--text)]",
         className,
       ].join(" ")}
       {...rest}
@@ -97,7 +116,7 @@ export function Chip({
 /* ---------- states ---------- */
 
 export function Skeleton({ className = "" }: { className?: string }) {
-  return <div className={`animate-pulse rounded-[var(--radius-input)] bg-[var(--surface-2)] ${className}`} />;
+  return <div className={`skeleton-shimmer rounded-[var(--radius-input)] ${className}`} />;
 }
 
 export function EmptyState({
@@ -112,11 +131,11 @@ export function EmptyState({
   action?: ReactNode;
 }) {
   return (
-    <div className="flex flex-col items-center gap-2 px-6 py-10 text-center">
-      <div aria-hidden className="text-4xl">
+    <div className="flex flex-col items-center gap-2 px-6 py-10 text-center animate-fade-up">
+      <div aria-hidden className="grid h-16 w-16 place-items-center rounded-2xl bg-[var(--grad-glass)] text-3xl shadow-md ring-1 ring-[var(--hairline)]">
         {icon}
       </div>
-      <p className="text-[var(--text-base)] font-semibold text-[var(--text)]">{title}</p>
+      <p className="mt-1 font-display text-[var(--text-base)] font-bold text-[var(--text)]">{title}</p>
       {message ? <p className="max-w-xs text-[var(--text-sm)] text-[var(--text-muted)]">{message}</p> : null}
       {action ? <div className="mt-2">{action}</div> : null}
     </div>
@@ -125,16 +144,16 @@ export function EmptyState({
 
 export function ErrorState({ message, onRetry }: { message: string; onRetry?: () => void }) {
   return (
-    <div className="flex flex-col items-center gap-3 px-6 py-10 text-center">
-      <div aria-hidden className="text-4xl">
+    <div className="flex flex-col items-center gap-3 px-6 py-10 text-center animate-fade-up">
+      <div aria-hidden className="grid h-16 w-16 place-items-center rounded-2xl bg-[color-mix(in_srgb,var(--danger)_14%,transparent)] text-3xl ring-1 ring-[color-mix(in_srgb,var(--danger)_30%,transparent)]">
         ⚠️
       </div>
-      <p className="text-[var(--text-sm)] text-[var(--text-muted)]">{message}</p>
+      <p className="max-w-sm text-[var(--text-sm)] text-[var(--text-muted)]">{message}</p>
       {onRetry ? (
         <button
           type="button"
           onClick={onRetry}
-          className="min-h-11 rounded-[var(--radius-input)] border border-[var(--border)] px-4 text-[var(--text-sm)] font-semibold text-[var(--text)]"
+          className="min-h-11 rounded-[var(--radius-input)] border border-[var(--border)] bg-[var(--surface-2)] px-4 text-[var(--text-sm)] font-bold text-[var(--text)] transition-colors hover:border-[var(--primary)]"
         >
           Retry
         </button>
@@ -148,7 +167,7 @@ export function OfflineBanner({ online }: { online: boolean }) {
   return (
     <div
       role="status"
-      className="flex items-center justify-center gap-2 bg-[var(--warning)] px-3 py-1.5 text-[var(--text-xs)] font-bold text-[#2a1a00]"
+      className="flex items-center justify-center gap-2 bg-warning px-3 py-1.5 text-[var(--text-xs)] font-bold text-[var(--on-warning)]"
     >
       <span aria-hidden>📡</span> You&apos;re offline — actions are paused until you reconnect
     </div>

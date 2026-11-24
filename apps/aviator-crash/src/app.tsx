@@ -34,9 +34,7 @@ function App() {
             <div className="recharge-body-font">
               Insufficient balance amount
             </div>
-            <a href="https://induswin.com/#/pages/recharge/recharge">
-              Induswin.com
-            </a>
+            <p className="recharge-hint">Add funds from your wallet to keep playing.</p>
           </div>
         </div>
       )}

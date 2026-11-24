@@ -18,6 +18,14 @@ module.exports = function override(config, _env) {
         url: require.resolve('url/')
     };
 
+    // The legacy fork-ts-checker 6 plugin calls `minimatch_1.default(...)`,
+    // which no longer exists on the security-patched minimatch 11 override.
+    // Type checking runs as its own `pnpm typecheck` gate, so dropping the
+    // duplicate in-process checker removes the crash without weakening checks.
+    config.plugins = (config.plugins || []).filter(
+        (plugin) => plugin && plugin.constructor?.name !== 'ForkTsCheckerWebpackPlugin'
+    );
+
     // Add ProvidePlugin to make node modules available globally
     config.plugins = (config.plugins || []).concat([
         new webpack.ProvidePlugin({

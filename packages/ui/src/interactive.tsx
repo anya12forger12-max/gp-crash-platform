@@ -1,4 +1,4 @@
-import { useEffect, type ReactNode } from "react";
+import { useEffect, useRef, type ReactNode, type RefObject } from "react";
 
 /** Allow the overlay to be dismissed with Escape, respecting keyboard users. */
 function useEscape(onClose: () => void): void {
@@ -9,6 +9,45 @@ function useEscape(onClose: () => void): void {
     window.addEventListener("keydown", h);
     return () => window.removeEventListener("keydown", h);
   }, [onClose]);
+}
+
+/** Move focus into an overlay, keep Tab inside it, and restore focus on close. */
+function useFocusTrap(ref: RefObject<HTMLElement>, active: boolean): void {
+  useEffect(() => {
+    if (!active) return;
+    const container = ref.current;
+    if (!container) return;
+    const previous = document.activeElement as HTMLElement | null;
+    const selector =
+      'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+    const focusables = () => Array.from(container.querySelectorAll<HTMLElement>(selector));
+    const first = focusables()[0] ?? container;
+    // defer so the entrance animation does not swallow the focus
+    const raf = requestAnimationFrame(() => first.focus({ preventScroll: true }));
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Tab") return;
+      const items = focusables();
+      if (items.length === 0) {
+        e.preventDefault();
+        return;
+      }
+      const firstItem = items[0]!;
+      const lastItem = items[items.length - 1]!;
+      if (e.shiftKey && document.activeElement === firstItem) {
+        e.preventDefault();
+        lastItem.focus();
+      } else if (!e.shiftKey && document.activeElement === lastItem) {
+        e.preventDefault();
+        firstItem.focus();
+      }
+    };
+    container.addEventListener("keydown", onKey);
+    return () => {
+      cancelAnimationFrame(raf);
+      container.removeEventListener("keydown", onKey);
+      previous?.focus({ preventScroll: true });
+    };
+  }, [ref, active]);
 }
 
 export function IconButton({
@@ -25,7 +64,7 @@ export function IconButton({
       type="button"
       aria-label={label}
       onClick={onClick}
-      className="flex min-h-11 min-w-11 items-center justify-center rounded-[var(--radius-input)] border border-[var(--border)] bg-[var(--surface-2)] text-[var(--text)]"
+      className="glass flex min-h-11 min-w-11 items-center justify-center rounded-[var(--radius-input)] text-[var(--text)] transition-colors hover:border-[var(--primary)]"
     >
       {children}
     </button>
@@ -43,12 +82,12 @@ export function Avatar({
   return (
     <div
       aria-hidden
-      className="grid shrink-0 place-items-center rounded-full font-bold text-white"
+      className="grid shrink-0 place-items-center rounded-full font-display font-bold text-white shadow-md ring-2 ring-[color-mix(in_srgb,var(--primary)_35%,transparent)]"
       style={{
         width: size,
         height: size,
         fontSize: size * 0.45,
-        background: "linear-gradient(135deg, var(--primary), var(--mult-mid))",
+        background: "var(--grad-brand)",
       }}
     >
       {initial}
@@ -71,15 +110,14 @@ export function ProgressBar({
       aria-valuenow={Math.round(clamped)}
       aria-valuemin={0}
       aria-valuemax={100}
-      className="h-2 overflow-hidden rounded-full bg-[var(--surface-2)]"
+      className="relative h-2.5 overflow-hidden rounded-full bg-[var(--surface-2)] ring-1 ring-[var(--hairline)]"
     >
       <div
-        className="h-full transition-[width] duration-300"
-        style={{
-          width: `${clamped}%`,
-          background: "linear-gradient(90deg, var(--warning), var(--primary))",
-        }}
-      />
+        className="relative h-full overflow-hidden rounded-full transition-[width] duration-slow ease-out"
+        style={{ width: `${clamped}%`, background: "var(--grad-brand)", boxShadow: "0 0 14px color-mix(in srgb, var(--primary) 60%, transparent)" }}
+      >
+        <span aria-hidden className="absolute inset-0 animate-shimmer bg-[linear-gradient(100deg,transparent_30%,rgba(255,255,255,.35)_50%,transparent_70%)] bg-[length:200%_100%]" />
+      </div>
     </div>
   );
 }
@@ -94,7 +132,7 @@ export function Tabs({
   onChange: (id: string) => void;
 }) {
   return (
-    <div role="tablist" className="flex gap-2">
+    <div role="tablist" className="glass flex gap-1 rounded-[var(--radius-chip)] p-1">
       {tabs.map((t) => (
         <button
           key={t.id}
@@ -103,10 +141,10 @@ export function Tabs({
           aria-selected={active === t.id}
           onClick={() => onChange(t.id)}
           className={[
-            "min-h-11 flex-1 rounded-[var(--radius-chip)] border px-3 text-[var(--text-sm)] font-semibold",
+            "min-h-10 flex-1 rounded-[var(--radius-chip)] px-3 text-[var(--text-sm)] font-bold transition-all duration-press ease-out",
             active === t.id
-              ? "border-transparent bg-[var(--primary)] text-white"
-              : "border-[var(--border)] bg-[var(--surface-2)] text-[var(--text-muted)]",
+              ? "bg-brand text-white shadow-glow"
+              : "text-[var(--text-muted)] hover:text-[var(--text)]",
           ].join(" ")}
         >
           {t.label}
@@ -132,13 +170,20 @@ export function Switch({
       aria-checked={value}
       aria-label={label}
       onClick={() => onChange(!value)}
-      className="relative h-7 w-12 shrink-0 rounded-full transition-colors"
-      style={{ background: value ? "var(--success)" : "var(--surface-2)" }}
+      className="relative h-7 w-12 shrink-0 rounded-full border border-[var(--hairline)] transition-all duration-press"
+      style={{
+        background: value
+          ? "var(--grad-success)"
+          : "var(--surface-2)",
+        boxShadow: value ? "var(--shadow-glow-success)" : "none",
+      }}
     >
       <span
-        className="absolute top-1 h-5 w-5 rounded-full bg-white transition-all"
-        style={{ left: value ? 24 : 4 }}
-      />
+        className="absolute top-0.5 grid h-6 w-6 place-items-center rounded-full bg-white text-[9px] shadow-md transition-all duration-press ease-out"
+        style={{ left: value ? 22 : 2 }}
+      >
+        {value ? <span aria-hidden className="text-[var(--success)]">✓</span> : null}
+      </span>
     </button>
   );
 }
@@ -157,14 +202,14 @@ export function Select({
   return (
     <label className="flex flex-col gap-1">
       {label ? (
-        <span className="text-[var(--text-xs)] font-semibold uppercase tracking-wide text-[var(--text-muted)]">
+        <span className="text-[var(--text-xs)] font-bold uppercase tracking-wide text-[var(--text-muted)]">
           {label}
         </span>
       ) : null}
       <select
         value={value}
         onChange={(e) => onChange(e.target.value)}
-        className="h-12 w-full rounded-[var(--radius-input)] border border-[var(--border)] bg-[var(--surface-2)] px-3 text-[var(--text-base)] text-[var(--text)] focus:outline focus:outline-2 focus:outline-[var(--info)]"
+        className="h-12 w-full rounded-[var(--radius-input)] border border-[var(--border)] bg-[var(--surface-2)] px-3 text-[var(--text-base)] text-[var(--text)] transition-shadow focus:outline-none focus:ring-2 focus:ring-[var(--info)]"
       >
         {options.map((o) => (
           <option key={o.value} value={o.value}>
@@ -187,28 +232,31 @@ export function Sheet({
   title?: string;
   children: ReactNode;
 }) {
+  const ref = useRef<HTMLDivElement>(null);
   useEscape(onClose);
+  useFocusTrap(ref, open);
   if (!open) return null;
   return (
-    <div className="fixed inset-0 z-50" role="dialog" aria-modal="true" aria-label={title ?? "Sheet"}>
+    <div className="fixed inset-0 z-[var(--z-overlay)]" role="dialog" aria-modal="true" aria-label={title ?? "Sheet"}>
       <button
         type="button"
         aria-label="Close"
         onClick={onClose}
-        className="absolute inset-0 bg-black/60"
+        className="absolute inset-0 animate-fade-in bg-black/65 backdrop-blur-sm"
       />
       <div
-        className="safe-bottom absolute inset-x-0 bottom-0 max-h-[85vh] overflow-y-auto rounded-t-3xl border-t border-[var(--border)] bg-[var(--surface)] p-4"
-        style={{ animation: "sheet-in var(--dur-sheet) var(--ease)" }}
+        ref={ref}
+        className="safe-bottom glass absolute inset-x-0 bottom-0 max-h-[85vh] overflow-y-auto rounded-t-[var(--radius-xl)] border-t p-4 shadow-lg animate-sheet-in"
       >
+        <div aria-hidden className="mx-auto mb-3 h-1 w-10 rounded-full bg-[var(--text-muted)]/40" />
         {title ? (
           <div className="mb-3 flex items-center justify-between">
-            <h2 className="text-[var(--text-lg)] font-bold text-[var(--text)]">{title}</h2>
+            <h2 className="font-display text-[var(--text-lg)] font-bold text-[var(--text)]">{title}</h2>
             <button
               type="button"
               aria-label="Close sheet"
               onClick={onClose}
-              className="flex min-h-11 min-w-11 items-center justify-center rounded-[var(--radius-input)] border border-[var(--border)]"
+              className="grid min-h-11 min-w-11 place-items-center rounded-[var(--radius-input)] border border-[var(--border)] bg-[var(--surface-2)]"
             >
               ✕
             </button>
@@ -233,21 +281,23 @@ export function Dialog({
   children: ReactNode;
   actions?: ReactNode;
 }) {
+  const ref = useRef<HTMLDivElement>(null);
   useEscape(onClose);
+  useFocusTrap(ref, open);
   if (!open) return null;
   return (
-    <div className="fixed inset-0 z-50 grid place-items-center p-4" role="dialog" aria-modal="true" aria-label={title}>
+    <div className="fixed inset-0 z-[var(--z-overlay)] grid place-items-center p-4" role="dialog" aria-modal="true" aria-label={title}>
       <button
         type="button"
         aria-label="Close"
         onClick={onClose}
-        className="absolute inset-0 bg-black/60"
+        className="absolute inset-0 animate-fade-in bg-black/65 backdrop-blur-sm"
       />
       <div
-        className="relative w-full max-w-md rounded-[var(--radius-card)] border border-[var(--border)] bg-[var(--surface)] p-4"
-        style={{ animation: "sheet-in var(--dur-sheet) var(--ease)" }}
+        ref={ref}
+        className="glass relative w-full max-w-md rounded-[var(--radius-lg)] p-5 shadow-lg animate-sheet-in"
       >
-        <h2 className="mb-2 text-[var(--text-lg)] font-bold text-[var(--text)]">{title}</h2>
+        <h2 className="mb-2 font-display text-[var(--text-lg)] font-bold text-[var(--text)]">{title}</h2>
         {children}
         {actions ? <div className="mt-4 flex gap-2">{actions}</div> : null}
       </div>
@@ -283,7 +333,7 @@ export function ConfirmDialog({
             type="button"
             onClick={onClose}
             disabled={loading}
-            className="min-h-11 flex-1 rounded-[var(--radius-input)] border border-[var(--border)] px-3 font-semibold disabled:opacity-50"
+            className="min-h-11 flex-1 rounded-[var(--radius-input)] border border-[var(--border)] bg-[var(--surface-2)] px-3 font-bold disabled:opacity-50"
           >
             Cancel
           </button>
@@ -291,7 +341,7 @@ export function ConfirmDialog({
             type="button"
             onClick={onConfirm}
             disabled={loading}
-            className="min-h-11 flex-1 rounded-[var(--radius-input)] bg-[var(--primary)] px-3 font-semibold text-white disabled:opacity-50"
+            className="min-h-11 flex-1 rounded-[var(--radius-input)] bg-brand px-3 font-bold text-white shadow-glow disabled:opacity-50"
           >
             {loading ? "Working…" : confirmLabel}
           </button>

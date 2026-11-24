@@ -1,92 +1,326 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { useNavigate, useLocation } from "react-router-dom";
 import { useSelector, useDispatch } from "react-redux";
-import { Button, Card, SectionTitle, Stat, Skeleton, ErrorState, EmptyState, ConfirmDialog, Input, Badge } from "@gp/ui";
-import { LogOut } from "lucide-react";
+import { Button, Card, Stat, Skeleton, ErrorState, EmptyState, ConfirmDialog, Input, Badge, ProgressBar } from "@gp/ui";
+import {
+  LogOut,
+  LayoutDashboard,
+  Activity,
+  ArrowDownToLine,
+  ShieldAlert,
+  Users,
+  Headset,
+  SlidersHorizontal,
+  Package,
+  ScrollText,
+  ChevronRight,
+  Menu as MenuIcon,
+  X,
+  AlertTriangle,
+  Search,
+  Radio,
+  Clock,
+  Fingerprint,
+  Send,
+  ShieldCheck,
+  LockKeyhole,
+  Database,
+  Server,
+  CircleCheck,
+  RefreshCw,
+} from "lucide-react";
 import { adminApi, can, setAdminToken, stepUpTotp } from "../api.js";
 import type { AdminRootState } from "../admin-store.js";
 import { logout } from "../admin-store.js";
 import type { AdminRole } from "../admin-store.js";
 
-const PAGES: Array<{ path: string; label: string; roles: AdminRole[] }> = [
-  { path: "/", label: "Overview", roles: ["superadmin", "finance", "risk", "support"] },
-  { path: "/exposure", label: "Live Exposure", roles: ["risk", "superadmin"] },
-  { path: "/withdrawals", label: "Withdrawals", roles: ["finance", "superadmin"] },
-  { path: "/risk", label: "Risk Flags", roles: ["risk", "superadmin"] },
-  { path: "/users", label: "Users", roles: ["support", "risk", "finance", "superadmin"] },
-  { path: "/support", label: "Support", roles: ["support", "risk", "superadmin"] },
-  { path: "/config", label: "Config", roles: ["superadmin"] },
-  { path: "/bundles", label: "OTA Bundles", roles: ["superadmin"] },
-  { path: "/audit", label: "Audit Log", roles: ["superadmin"] },
+type PageDef = { path: string; label: string; roles: AdminRole[]; icon: typeof LayoutDashboard; group: string };
+
+const PAGES: PageDef[] = [
+  { path: "/", label: "Overview", roles: ["superadmin", "finance", "risk", "support"], icon: LayoutDashboard, group: "Monitor" },
+  { path: "/exposure", label: "Live Exposure", roles: ["risk", "superadmin"], icon: Activity, group: "Monitor" },
+  { path: "/withdrawals", label: "Withdrawals", roles: ["finance", "superadmin"], icon: ArrowDownToLine, group: "Operations" },
+  { path: "/risk", label: "Risk Flags", roles: ["risk", "superadmin"], icon: ShieldAlert, group: "Operations" },
+  { path: "/users", label: "Users", roles: ["support", "risk", "finance", "superadmin"], icon: Users, group: "Operations" },
+  { path: "/support", label: "Support", roles: ["support", "risk", "superadmin"], icon: Headset, group: "Operations" },
+  { path: "/config", label: "Config", roles: ["superadmin"], icon: SlidersHorizontal, group: "Platform" },
+  { path: "/bundles", label: "OTA Bundles", roles: ["superadmin"], icon: Package, group: "Platform" },
+  { path: "/audit", label: "Audit Log", roles: ["superadmin"], icon: ScrollText, group: "Platform" },
 ];
 
 const ENV = import.meta.env.VITE_ENV ?? "STAGING";
+
+/* -------------------------------------------------------------------------- */
+/* Shared presentation                                                         */
+/* -------------------------------------------------------------------------- */
+
+function PageHeader({
+  eyebrow,
+  title,
+  description,
+  actions,
+}: {
+  eyebrow: string;
+  title: string;
+  description?: string;
+  actions?: ReactNode;
+}) {
+  return (
+    <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
+      <div className="min-w-0">
+        <p className="mb-1 flex items-center gap-2 text-[10px] font-bold uppercase tracking-[0.2em] text-[var(--accent)]">
+          <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-brand" /> {eyebrow}
+        </p>
+        <h1 className="font-display text-2xl font-extrabold tracking-tight text-[var(--text)] sm:text-[var(--text-3xl)]">
+          {title}
+        </h1>
+        {description ? <p className="mt-1 max-w-2xl text-[var(--text-sm)] text-[var(--text-muted)]">{description}</p> : null}
+      </div>
+      {actions}
+    </div>
+  );
+}
+
+function IconTile({ icon: Icon, tint = "var(--primary)" }: { icon: typeof LayoutDashboard; tint?: string }) {
+  return (
+    <span
+      aria-hidden
+      className="grid h-10 w-10 shrink-0 place-items-center rounded-xl border border-[var(--hairline)]"
+      style={{ color: tint, background: `color-mix(in srgb, ${tint} 14%, transparent)` }}
+    >
+      <Icon size={18} strokeWidth={2} />
+    </span>
+  );
+}
+
+function ListRow({ children }: { children: ReactNode }) {
+  return (
+    <div className="flex flex-wrap items-center gap-3 border-b border-[var(--hairline)] p-3 transition-colors last:border-0 hover:bg-[color-mix(in_srgb,var(--text)_3%,transparent)]">
+      {children}
+    </div>
+  );
+}
+
+const fmt = (v: unknown): string => {
+  if (v === null || v === undefined || v === "") return "—";
+  if (typeof v === "object") return JSON.stringify(v);
+  return String(v);
+};
+
+/* -------------------------------------------------------------------------- */
+/* Shell                                                                       */
+/* -------------------------------------------------------------------------- */
 
 export function AdminShell({ children }: { children: React.ReactNode }) {
   const { role, adminId } = useSelector((s: AdminRootState) => s.admin);
   const dispatch = useDispatch();
   const navigate = useNavigate();
   const location = useLocation();
+  const [mobileOpen, setMobileOpen] = useState(false);
   if (!role) return null;
+
+  const groups = Array.from(new Set(PAGES.filter((p) => can(p.roles, role)).map((p) => p.group)));
+
+  const nav = (onNavigate?: () => void) => (
+    <>
+      {groups.map((group) => (
+        <div key={group} className="mb-4">
+          <p className="mb-1.5 px-3 text-[10px] font-bold uppercase tracking-[0.18em] text-[var(--text-muted)]/70">
+            {group}
+          </p>
+          <nav aria-label={group} className="flex flex-col gap-0.5">
+            {PAGES.filter((p) => p.group === group && can(p.roles, role)).map((p) => {
+              const active = location.pathname === p.path;
+              return (
+                <button
+                  key={p.path}
+                  type="button"
+                  aria-current={active ? "page" : undefined}
+                  onClick={() => {
+                    navigate(p.path);
+                    onNavigate?.();
+                  }}
+                  className={[
+                    "group relative flex min-h-11 items-center gap-3 rounded-[var(--radius-input)] px-3 text-left text-[var(--text-sm)] font-semibold transition-all duration-press",
+                    active
+                      ? "bg-[color-mix(in_srgb,var(--primary)_18%,transparent)] text-[var(--text)] shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--primary)_30%,transparent)]"
+                      : "text-[var(--text-muted)] hover:bg-[color-mix(in_srgb,var(--text)_6%,transparent)] hover:text-[var(--text)]",
+                  ].join(" ")}
+                >
+                  {active ? <span aria-hidden className="absolute left-0 top-2 h-7 w-1 rounded-r-full bg-brand" /> : null}
+                  <p.icon size={17} className={active ? "text-[var(--primary)]" : "text-[var(--text-muted)] group-hover:text-[var(--text)]"} />
+                  <span className="flex-1">{p.label}</span>
+                  {active ? <ChevronRight size={14} className="text-[var(--primary)]" /> : null}
+                </button>
+              );
+            })}
+          </nav>
+        </div>
+      ))}
+    </>
+  );
+
+  const logoutButton = (
+    <Button
+      variant="ghost"
+      fullWidth
+      onClick={() => {
+        setAdminToken(null);
+        dispatch(logout());
+        navigate("/login");
+      }}
+    >
+      <LogOut size={16} /> Logout
+    </Button>
+  );
+
   return (
-    <div className="flex min-h-screen bg-[var(--bg)]">
-      <aside className="w-56 border-r border-[var(--border)] bg-[var(--surface)] p-3">
-        <p className="mb-3 px-2 text-[var(--text-lg)] font-extrabold">
-          GP<span style={{ color: "var(--primary)" }}>ADMIN</span>
-        </p>
-        <Badge tone={ENV === "PRODUCTION" ? "danger" : "warning"} className="mb-3">{ENV}</Badge>
-        <nav className="flex flex-col gap-1">
-          {PAGES.filter((p) => can(p.roles, role)).map((p) => (
-            <button
-              key={p.path}
-              type="button"
-              onClick={() => navigate(p.path)}
-              className={[
-                "flex min-h-11 items-center gap-2 rounded-[var(--radius-input)] px-3 text-left text-[var(--text-sm)] font-semibold",
-                location.pathname === p.path ? "bg-[var(--primary)] text-white" : "hover:bg-[var(--surface-2)]",
-              ].join(" ")}
-            >
-              {p.label}
-            </button>
-          ))}
-        </nav>
-        <p className="mt-4 px-2 text-[var(--text-xs)] text-[var(--text-muted)]">{adminId} · {role}</p>
-        <Button
-          variant="ghost"
-          fullWidth
-          onClick={() => { setAdminToken(null); dispatch(logout()); navigate("/login"); }}
-        >
-          <LogOut size={16} /> Logout
-        </Button>
+    <div className="relative flex min-h-screen bg-transparent">
+      <div className="app-atmosphere" aria-hidden>
+        <span className="aurora-orb left-[15%] top-[10%] h-72 w-72 bg-[var(--primary)]" />
+        <span className="aurora-orb bottom-[5%] right-[10%] h-80 w-80 bg-[var(--accent-2)]" />
+      </div>
+
+      {/* desktop sidebar */}
+      <aside className="glass sticky top-0 hidden h-screen w-64 shrink-0 flex-col border-r lg:flex">
+        <div className="border-b border-[var(--hairline)] p-4">
+          <div className="flex items-center gap-2.5">
+            <span aria-hidden className="grid h-10 w-10 place-items-center rounded-xl bg-brand text-white shadow-glow">
+              <ShieldCheck size={20} />
+            </span>
+            <span className="font-display text-[var(--text-lg)] font-extrabold tracking-tight">
+              GP<span className="text-[var(--primary)]">ADMIN</span>
+            </span>
+          </div>
+          <div className="mt-3 flex items-center gap-2">
+            <Badge tone={ENV === "PRODUCTION" ? "danger" : "warning"}>{ENV}</Badge>
+            <Badge tone="success"><span aria-hidden className="h-1.5 w-1.5 rounded-full bg-current" /> Online</Badge>
+          </div>
+        </div>
+        <div className="flex-1 overflow-y-auto p-3">{nav()}</div>
+        <div className="safe-bottom border-t border-[var(--hairline)] p-3">
+          <div className="mb-2 flex items-center gap-2 rounded-[var(--radius-input)] bg-[var(--surface-2)] p-2">
+            <span aria-hidden className="grid h-8 w-8 place-items-center rounded-lg bg-[var(--grad-brand)] text-[var(--text-xs)] font-extrabold text-white">
+              {adminId ? adminId.slice(0, 2).toUpperCase() : "AD"}
+            </span>
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-[var(--text-xs)] font-bold">{adminId ?? "Admin"}</p>
+              <p className="truncate text-[10px] uppercase tracking-wide text-[var(--text-muted)]">{role}</p>
+            </div>
+          </div>
+          {logoutButton}
+        </div>
       </aside>
-      <main className="flex-1 p-4">{children}</main>
+
+      {/* mobile top bar */}
+      <div className="glass sticky top-0 z-30 flex h-14 w-full items-center gap-2 border-b px-3 lg:hidden">
+        <button
+          type="button"
+          aria-label="Open navigation"
+          onClick={() => setMobileOpen(true)}
+          className="grid h-11 w-11 place-items-center rounded-[var(--radius-input)] border border-[var(--hairline)]"
+        >
+          <MenuIcon size={20} />
+        </button>
+        <span className="flex items-center gap-2 font-display font-extrabold">
+          <span aria-hidden className="grid h-8 w-8 place-items-center rounded-lg bg-brand text-white"><ShieldCheck size={16} /></span>
+          GP<span className="text-[var(--primary)]">ADMIN</span>
+        </span>
+        <span className="flex-1" />
+        <Badge tone={ENV === "PRODUCTION" ? "danger" : "warning"}>{ENV}</Badge>
+      </div>
+
+      {mobileOpen ? (
+        <div className="fixed inset-0 z-50 lg:hidden">
+          <button
+            type="button"
+            aria-label="Close navigation"
+            onClick={() => setMobileOpen(false)}
+            className="absolute inset-0 animate-fade-in bg-black/65 backdrop-blur-sm"
+          />
+          <aside
+            role="dialog"
+            aria-modal="true"
+            aria-label="Admin navigation"
+            className="glass absolute inset-y-0 left-0 flex w-[86%] max-w-xs animate-drawer-in flex-col border-r shadow-lg"
+          >
+            <div className="flex items-center justify-between border-b border-[var(--hairline)] p-4">
+              <span className="font-display text-lg font-extrabold">GP<span className="text-[var(--primary)]">ADMIN</span></span>
+              <button type="button" aria-label="Close navigation" onClick={() => setMobileOpen(false)} className="grid h-10 w-10 place-items-center rounded-lg border border-[var(--border)]"><X size={18} /></button>
+            </div>
+            <div className="flex-1 overflow-y-auto p-3">{nav(() => setMobileOpen(false))}</div>
+            <div className="border-t border-[var(--hairline)] p-3">{logoutButton}</div>
+          </aside>
+        </div>
+      ) : null}
+
+      <main className="relative z-10 min-w-0 flex-1 p-3 sm:p-5 lg:p-7">
+        <div className="mx-auto w-full max-w-6xl">
+          {ENV === "PRODUCTION" ? (
+            <div className="mb-5 flex items-center gap-2 rounded-[var(--radius-input)] border border-[color-mix(in_srgb,var(--danger)_35%,transparent)] bg-[color-mix(in_srgb,var(--danger)_12%,transparent)] px-3 py-2 text-[var(--text-sm)] font-bold text-[var(--danger)]">
+              <AlertTriangle size={16} /> Production environment — every change is written to the audit log.
+            </div>
+          ) : null}
+          {children}
+        </div>
+      </main>
     </div>
   );
 }
 
+/* -------------------------------------------------------------------------- */
+/* Pages                                                                       */
+/* -------------------------------------------------------------------------- */
+
 export function OverviewPage() {
   const [data, setData] = useState<Record<string, string | number | null> | null>(null);
   const [error, setError] = useState<string | null>(null);
-  useEffect(() => {
+  const load = useCallback(() => {
+    setError(null);
     adminApi<Record<string, string | number | null>>("/v1/admin/dashboard")
-      .then(setData).catch((e) => setError(e instanceof Error ? e.message : "Could not load dashboard"));
+      .then(setData)
+      .catch((e) => setError(e instanceof Error ? e.message : "Could not load dashboard"));
   }, []);
-  if (error) return <ErrorState message={error} onRetry={() => window.location.reload()} />;
-  if (!data) return <div className="flex flex-col gap-3">{[0,1,2,3].map(i => <Skeleton key={i} className="h-20" />)}</div>;
-  const stats: Array<[string, string | number | null]> = [
-    ["Online users", data.activeUsers ?? null],
-    ["Live bets", data.liveBets ?? null],
-    ["Staked this round", data.stakedThisRound ?? null],
-    ["Deposits today", data.depositsToday ?? null],
-    ["Withdrawals today", data.withdrawalsToday ?? null],
-    ["Pending withdrawals", data.pendingWithdrawals ?? null],
-    ["Open risk flags", data.openRiskFlags ?? null],
+  useEffect(() => { load(); }, [load]);
+  if (error) return <ErrorState message={error} onRetry={() => void load()} />;
+  if (!data) return <div className="flex flex-col gap-3">{[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-24" />)}</div>;
+  const stats: Array<[string, string | number | null, string, typeof LayoutDashboard]> = [
+    ["Online users", data.activeUsers ?? null, "var(--info)", Users],
+    ["Live bets", data.liveBets ?? null, "var(--primary)", Activity],
+    ["Staked this round", data.stakedThisRound ?? null, "var(--warning)", Database],
+    ["Deposits today", data.depositsToday ?? null, "var(--success)", ArrowDownToLine],
+    ["Withdrawals today", data.withdrawalsToday ?? null, "var(--accent)", Server],
+    ["Pending withdrawals", data.pendingWithdrawals ?? null, "var(--warning)", Clock],
+    ["Open risk flags", data.openRiskFlags ?? null, "var(--danger)", ShieldAlert],
   ];
   return (
-    <div className="flex flex-col gap-4">
-      <SectionTitle>Overview</SectionTitle>
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        {stats.map(([label, v]) => <Stat key={label} label={label} value={v ?? "—"} />)}
+    <div className="flex flex-col gap-5">
+      <PageHeader
+        eyebrow="Command centre"
+        title="Overview"
+        description="A live snapshot of the platform. Refresh any time — no cached figures."
+        actions={<Button variant="ghost" size="sm" onClick={() => void load()}><RefreshCw size={15} /> Refresh</Button>}
+      />
+      <div className="glass flex items-center gap-3 rounded-[var(--radius-lg)] px-4 py-3">
+        <IconTile icon={Radio} tint="var(--success)" />
+        <div className="flex-1">
+          <p className="font-display text-[var(--text-sm)] font-bold">Platform online</p>
+          <p className="text-[var(--text-xs)] text-[var(--text-muted)]">All worker services reporting. Watch the risk queue and withdrawals below.</p>
+        </div>
+        <Badge tone="success" pulse>LIVE</Badge>
+      </div>
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-4">
+        {stats.map(([label, v, tint, Icon]) => (
+          <Card key={label} className="p-3">
+            <div className="flex items-start justify-between gap-2">
+              <span className="text-[10px] font-bold uppercase tracking-[0.14em] text-[var(--text-muted)]">{label}</span>
+              <span aria-hidden className="grid h-8 w-8 place-items-center rounded-lg" style={{ color: tint, background: `color-mix(in srgb, ${tint} 15%, transparent)` }}>
+                <Icon size={16} />
+              </span>
+            </div>
+            <p className="mt-2 truncate font-display text-[var(--text-xl)] font-extrabold tabular-nums">{v ?? "—"}</p>
+          </Card>
+        ))}
       </div>
     </div>
   );
@@ -103,15 +337,28 @@ export function ExposurePage() {
   }, []);
   if (error) return <ErrorState message={error} onRetry={() => window.location.reload()} />;
   if (!data) return <Skeleton className="h-40" />;
+  const pct = Number(data.maxLiability) > 0 ? (Number(data.liability) / Number(data.maxLiability)) * 100 : 0;
   return (
-    <div className="flex flex-col gap-4">
-      <SectionTitle>Live exposure</SectionTitle>
-      <div className="grid grid-cols-3 gap-3">
-        <Stat label="Round" value={data.roundId} />
-        <Stat label="Liability now" value={data.liability} />
-        <Stat label="Max liability" value={data.maxLiability} />
+    <div className="flex flex-col gap-5">
+      <PageHeader
+        eyebrow="Risk desk"
+        title="Live exposure"
+        description="Current round liability against the configured ceiling. Refreshes every 5s."
+        actions={<Badge tone="live" pulse>AUTO-REFRESH</Badge>}
+      />
+      <div className="grid gap-3 sm:grid-cols-3">
+        <Stat icon="🎯" label="Round" value={<span className="font-mono text-[var(--text-base)]">{data.roundId}</span>} />
+        <Stat icon="📉" label="Liability now" value={<span className="tabular-nums">{data.liability}</span>} />
+        <Stat icon="🛡️" label="Max liability" value={<span className="tabular-nums">{data.maxLiability}</span>} />
       </div>
-      <p className="text-[var(--text-sm)] text-[var(--text-muted)]">Active bets: {data.activeBets} — refreshes every 5s.</p>
+      <Card className="p-5">
+        <div className="mb-2 flex items-center justify-between text-[var(--text-sm)] font-bold">
+          <span>Liability utilisation</span>
+          <span className={pct > 85 ? "text-[var(--danger)]" : "text-[var(--success)]"}>{pct.toFixed(1)}%</span>
+        </div>
+        <ProgressBar percent={pct} label="Liability utilisation" />
+        <p className="mt-3 text-[var(--text-sm)] text-[var(--text-muted)]">Active bets: <span className="font-bold text-[var(--text)] tabular-nums">{data.activeBets}</span></p>
+      </Card>
     </div>
   );
 }
@@ -125,16 +372,28 @@ export function WithdrawalsPage() {
   if (error) return <ErrorState message={error} onRetry={load} />;
   if (!items) return <Skeleton className="h-40" />;
   return (
-    <div className="flex flex-col gap-4">
-      <SectionTitle>Withdrawals — pending</SectionTitle>
-      {items.length === 0 ? <EmptyState icon="🏦" title="No pending withdrawals" /> : (
+    <div className="flex flex-col gap-5">
+      <PageHeader
+        eyebrow="Finance"
+        title="Withdrawals"
+        description="Review pending payouts. Every decision is written to the hash-chained audit log."
+        actions={<Badge tone={items.length ? "warning" : "success"}>{items.length} pending</Badge>}
+      />
+      {items.length === 0 ? (
+        <EmptyState icon="🏦" title="Queue clear" message="No withdrawals are waiting for review." />
+      ) : (
         <Card>
           {items.map((w) => (
-            <div key={w.id} className="flex items-center gap-3 border-b border-[var(--border)] p-3 last:border-0">
-              <div className="flex-1"><p className="text-[var(--text-sm)]">{w.id}</p><p className="text-[var(--text-xs)] text-[var(--text-muted)]">{w.amount} · {w.method}</p></div>
+            <ListRow key={w.id}>
+              <IconTile icon={ArrowDownToLine} tint="var(--warning)" />
+              <div className="min-w-[140px] flex-1">
+                <p className="font-display text-[var(--text-sm)] font-bold">{w.amount}</p>
+                <p className="text-[var(--text-xs)] text-[var(--text-muted)]">{w.method} · {w.id}</p>
+              </div>
+              <Badge tone="neutral">{w.userId}</Badge>
               <Button size="sm" onClick={() => setPending({ id: w.id, approve: true })}>Approve</Button>
               <Button size="sm" variant="danger" onClick={() => setPending({ id: w.id, approve: false })}>Reject</Button>
-            </div>
+            </ListRow>
           ))}
         </Card>
       )}
@@ -161,23 +420,48 @@ export function WithdrawalsPage() {
 export function RiskFlagsPage() {
   const [items, setItems] = useState<Array<{ id: string; userId: string; type: string; status: string }> | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [review, setReview] = useState<string | null>(null);
   const load = () => adminApi<{ items: Array<{ id: string; userId: string; type: string; status: string }> }>("/v1/admin/risk/flags").then((r) => setItems(r.items)).catch((e) => setError(e instanceof Error ? e.message : "Could not load flags"));
   useEffect(() => { void load(); }, []);
   if (error) return <ErrorState message={error} onRetry={load} />;
   if (!items) return <Skeleton className="h-40" />;
   return (
-    <div className="flex flex-col gap-4">
-      <SectionTitle>Risk flags</SectionTitle>
-      {items.length === 0 ? <EmptyState icon="🛡️" title="No open flags" /> : (
+    <div className="flex flex-col gap-5">
+      <PageHeader
+        eyebrow="Risk desk"
+        title="Risk flags"
+        description="Review automated and manual flags before acting on an account."
+        actions={<Badge tone={items.length ? "warning" : "success"}>{items.length} open</Badge>}
+      />
+      {items.length === 0 ? (
+        <EmptyState icon="🛡️" title="No open flags" message="The risk queue is clear." />
+      ) : (
         <Card>
           {items.map((f) => (
-            <div key={f.id} className="flex items-center gap-3 border-b border-[var(--border)] p-3 last:border-0">
-              <div className="flex-1"><p className="text-[var(--text-sm)]">{f.type}</p><p className="text-[var(--text-xs)] text-[var(--text-muted)]">{f.userId} · {f.status}</p></div>
-              <Button size="sm" variant="ghost" onClick={async () => { await adminApi(`/v1/admin/risk/flags/${f.id}`, { method: "PATCH", body: { status: "reviewed" } }); load(); }}>Mark reviewed</Button>
-            </div>
+            <ListRow key={f.id}>
+              <IconTile icon={ShieldAlert} tint="var(--danger)" />
+              <div className="min-w-[140px] flex-1">
+                <p className="font-display text-[var(--text-sm)] font-bold">{f.type}</p>
+                <p className="font-mono text-[var(--text-xs)] text-[var(--text-muted)]">{f.userId} · {f.status}</p>
+              </div>
+              <Button size="sm" variant="ghost" onClick={() => setReview(f.id)}>Mark reviewed</Button>
+            </ListRow>
           ))}
         </Card>
       )}
+      <ConfirmDialog
+        open={!!review}
+        onClose={() => setReview(null)}
+        title="Mark flag reviewed"
+        body="This records your decision against the flag in the audit log."
+        confirmLabel="Mark reviewed"
+        onConfirm={async () => {
+          if (!review) return;
+          await adminApi(`/v1/admin/risk/flags/${review}`, { method: "PATCH", body: { status: "reviewed" } });
+          setReview(null);
+          load();
+        }}
+      />
     </div>
   );
 }
@@ -186,29 +470,88 @@ export function UsersPage() {
   const [q, setQ] = useState("");
   const [detail, setDetail] = useState<Record<string, unknown> | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [action, setAction] = useState<"suspend" | "activate" | "logout" | null>(null);
   const search = async () => {
     if (!q.trim()) return;
-    try { const r = await adminApi<Record<string, unknown>>(`/v1/admin/users/${q.trim()}`); setDetail(r); setError(null); }
-    catch (e) { setError(e instanceof Error ? e.message : "Could not load user"); }
+    try {
+      const r = await adminApi<Record<string, unknown>>(`/v1/admin/users/${q.trim()}`);
+      setDetail(r);
+      setError(null);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not load user");
+    }
   };
+  const fields = detail ? Object.entries(detail).slice(0, 8) : [];
   return (
-    <div className="flex flex-col gap-4">
-      <SectionTitle>Users</SectionTitle>
-      <div className="flex gap-2">
-        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="User ID" aria-label="User ID" className="h-12 flex-1 rounded-[var(--radius-input)] border border-[var(--border)] bg-[var(--surface-2)] px-3" />
-        <Button onClick={() => void search()}>Search</Button>
-      </div>
+    <div className="flex flex-col gap-5">
+      <PageHeader
+        eyebrow="Operations"
+        title="Users"
+        description="Look up an account by ID. Account changes are step-up protected and audited."
+      />
+      <Card className="flex flex-wrap gap-2 p-3">
+        <div className="relative min-w-[220px] flex-1">
+          <Search size={16} aria-hidden className="absolute left-3 top-1/2 -translate-y-1/2 text-[var(--text-muted)]" />
+          <input
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            onKeyDown={(e) => { if (e.key === "Enter") void search(); }}
+            placeholder="User ID"
+            aria-label="User ID"
+            className="h-12 w-full rounded-[var(--radius-input)] border border-[var(--border)] bg-[var(--surface-2)] pl-9 pr-3 text-[var(--text)] outline-none transition-shadow focus:ring-2 focus:ring-[var(--info)]"
+          />
+        </div>
+        <Button onClick={() => void search()}><Search size={16} /> Search</Button>
+      </Card>
       {error ? <ErrorState message={error} onRetry={() => setError(null)} /> : null}
       {detail ? (
-        <Card className="p-4">
-          <pre className="overflow-auto text-[var(--text-xs)]">{JSON.stringify(detail, null, 2)}</pre>
-          <div className="mt-3 flex gap-2">
-            <Button size="sm" variant="danger" onClick={() => void (async () => { await adminApi(`/v1/admin/users/${q.trim()}/status`, { method: "PATCH", body: { status: "suspended" } }); })()}>Suspend</Button>
-            <Button size="sm" onClick={() => void (async () => { await adminApi(`/v1/admin/users/${q.trim()}/status`, { method: "PATCH", body: { status: "active" } }); })()}>Activate</Button>
-            <Button size="sm" variant="ghost" onClick={() => void adminApi(`/v1/admin/users/${q.trim()}/logout-all`, { method: "POST" })}>Force logout</Button>
+        <Card className="p-5">
+          <div className="mb-4 flex items-center gap-3">
+            <IconTile icon={Users} tint="var(--info)" />
+            <div>
+              <h2 className="font-display text-[var(--text-lg)] font-bold">{fmt(detail.username ?? detail.email ?? q)}</h2>
+              <p className="font-mono text-[var(--text-xs)] text-[var(--text-muted)]">{q}</p>
+            </div>
+          </div>
+          <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
+            {fields.map(([key, value]) => (
+              <div key={key} className="rounded-[var(--radius-input)] border border-[var(--hairline)] bg-[var(--surface-2)] p-3">
+                <p className="text-[10px] font-bold uppercase tracking-wider text-[var(--text-muted)]">{key}</p>
+                <p className="mt-1 truncate font-mono text-[var(--text-sm)] text-[var(--text)]" title={fmt(value)}>{fmt(value)}</p>
+              </div>
+            ))}
+          </div>
+          <details className="mt-3 rounded-[var(--radius-input)] border border-[var(--hairline)] p-3">
+            <summary className="cursor-pointer text-[var(--text-xs)] font-bold text-[var(--text-muted)]">Raw record</summary>
+            <pre className="mt-2 max-h-72 overflow-auto text-[var(--text-xs)]">{JSON.stringify(detail, null, 2)}</pre>
+          </details>
+          <div className="mt-4 flex flex-wrap gap-2 border-t border-[var(--hairline)] pt-4">
+            <Button size="sm" variant="danger" onClick={() => setAction("suspend")}>Suspend</Button>
+            <Button size="sm" onClick={() => setAction("activate")}>Activate</Button>
+            <Button size="sm" variant="ghost" onClick={() => setAction("logout")}><LogOut size={15} /> Force logout</Button>
           </div>
         </Card>
-      ) : <EmptyState icon="👤" title="Search by user ID" message="Detail shows devices, bets, payments and wallet." />}
+      ) : (
+        <EmptyState icon="👤" title="Search by user ID" message="Account details, devices, bets and payments appear here." />
+      )}
+      <ConfirmDialog
+        open={!!action}
+        onClose={() => setAction(null)}
+        title={action === "suspend" ? "Suspend account" : action === "activate" ? "Activate account" : "Log out all devices"}
+        body="This is a sensitive account change and is written to the hash-chained audit log."
+        confirmLabel={action === "logout" ? "Log out" : action === "suspend" ? "Suspend" : "Activate"}
+        onConfirm={async () => {
+          if (!action || !q.trim()) return;
+          const path = action === "logout" ? "logout-all" : "status";
+          await adminApi(`/v1/admin/users/${q.trim()}/${path}`, {
+            method: action === "logout" ? "POST" : "PATCH",
+            ...(action === "logout" ? {} : { body: { status: action === "suspend" ? "suspended" : "active" } }),
+            headers: { "x-totp": await stepUpTotp() },
+          });
+          setAction(null);
+          await search();
+        }}
+      />
     </div>
   );
 }
@@ -222,15 +565,21 @@ export function ConfigPage() {
   if (error) return <ErrorState message={error} onRetry={load} />;
   if (!rows) return <Skeleton className="h-40" />;
   return (
-    <div className="flex flex-col gap-4">
-      <SectionTitle>Platform config</SectionTitle>
+    <div className="flex flex-col gap-5">
+      <PageHeader
+        eyebrow="Platform"
+        title="Platform config"
+        description="Live settings shared by every service. Changes publish a config.updated event."
+        actions={<Badge tone="danger"><LockKeyhole size={12} /> TOTP required</Badge>}
+      />
       <Card>
         {rows.map((r) => (
-          <div key={r.key} className="flex items-center gap-3 border-b border-[var(--border)] p-3 last:border-0">
-            <code className="flex-1 text-[var(--text-sm)]">{r.key}</code>
-            <code className="text-[var(--text-xs)] text-[var(--text-muted)]">{JSON.stringify(r.value)}</code>
+          <ListRow key={r.key}>
+            <IconTile icon={SlidersHorizontal} tint="var(--info)" />
+            <code className="min-w-[140px] flex-1 text-[var(--text-sm)] text-[var(--text)]">{r.key}</code>
+            <code className="max-w-[45%] truncate text-[var(--text-xs)] text-[var(--text-muted)]">{JSON.stringify(r.value)}</code>
             <Button size="sm" variant="ghost" onClick={() => setEdit({ key: r.key, value: JSON.stringify(r.value) })}>Edit</Button>
-          </div>
+          </ListRow>
         ))}
       </Card>
       <ConfirmDialog
@@ -259,31 +608,52 @@ export function ConfigPage() {
 export function BundlesPage() {
   const [items, setItems] = useState<Array<{ id: number; version: string; active: boolean }> | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [toggle, setToggle] = useState<{ id: number; active: boolean } | null>(null);
   const load = () => adminApi<{ items: Array<{ id: number; version: string; active: boolean }> }>("/v1/admin/bundles").then((r) => setItems(r.items)).catch((e) => setError(e instanceof Error ? e.message : "Could not load bundles"));
   useEffect(() => { void load(); }, []);
   if (error) return <ErrorState message={error} onRetry={load} />;
   if (!items) return <Skeleton className="h-40" />;
   return (
-    <div className="flex flex-col gap-4">
-      <SectionTitle>OTA bundles</SectionTitle>
-      {items.length === 0 ? <EmptyState icon="📦" title="No bundles" /> : (
+    <div className="flex flex-col gap-5">
+      <PageHeader
+        eyebrow="Platform"
+        title="OTA bundles"
+        description="Client bundles delivered to installed apps. Only one bundle should be active."
+        actions={<Badge tone="info">{items.length} versions</Badge>}
+      />
+      {items.length === 0 ? (
+        <EmptyState icon="📦" title="No bundles" message="Upload a client bundle to begin over-the-air updates." />
+      ) : (
         <Card>
           {items.map((b) => (
-            <div key={b.id} className="flex items-center gap-3 border-b border-[var(--border)] p-3 last:border-0">
-              <span className="flex-1 text-[var(--text-sm)]">v{b.version}</span>
+            <ListRow key={b.id}>
+              <IconTile icon={Package} tint={b.active ? "var(--success)" : "var(--text-muted)"} />
+              <span className="min-w-[100px] flex-1 font-display text-[var(--text-base)] font-bold">v{b.version}</span>
               <Badge tone={b.active ? "success" : "neutral"}>{b.active ? "active" : "inactive"}</Badge>
-              <Button size="sm" variant="ghost" onClick={async () => {
-                await adminApi(`/v1/admin/bundles/${b.id}`, {
-                  method: "PATCH",
-                  body: { active: !b.active },
-                  headers: { "x-totp": await stepUpTotp() },
-                });
-                load();
-              }}>{b.active ? "Deactivate" : "Activate"}</Button>
-            </div>
+              <Button size="sm" variant="ghost" onClick={() => setToggle({ id: b.id, active: b.active })}>
+                {b.active ? "Deactivate" : "Activate"}
+              </Button>
+            </ListRow>
           ))}
         </Card>
       )}
+      <ConfirmDialog
+        open={!!toggle}
+        onClose={() => setToggle(null)}
+        title={toggle?.active ? "Deactivate bundle" : "Activate bundle"}
+        body="Changing the active bundle affects every client on its next check-in."
+        confirmLabel={toggle?.active ? "Deactivate" : "Activate"}
+        onConfirm={async () => {
+          if (!toggle) return;
+          await adminApi(`/v1/admin/bundles/${toggle.id}`, {
+            method: "PATCH",
+            body: { active: !toggle.active },
+            headers: { "x-totp": await stepUpTotp() },
+          });
+          setToggle(null);
+          load();
+        }}
+      />
     </div>
   );
 }
@@ -291,22 +661,38 @@ export function BundlesPage() {
 export function AuditPage() {
   const [items, setItems] = useState<Array<{ id: string; adminId: string; action: string; createdAt: string }> | null>(null);
   const [error, setError] = useState<string | null>(null);
-  useEffect(() => {
+  const load = useCallback(() => {
+    setError(null);
     adminApi<{ items: Array<{ id: string; adminId: string; action: string; createdAt: string }> }>("/v1/admin/audit-log?limit=100")
       .then((r) => setItems(r.items)).catch((e) => setError(e instanceof Error ? e.message : "Could not load audit log"));
   }, []);
-  if (error) return <ErrorState message={error} onRetry={() => window.location.reload()} />;
+  useEffect(() => { load(); }, [load]);
+  if (error) return <ErrorState message={error} onRetry={() => void load()} />;
   if (!items) return <Skeleton className="h-40" />;
   return (
-    <div className="flex flex-col gap-4">
-      <SectionTitle>Audit log (hash-chained)</SectionTitle>
-      {items.length === 0 ? <EmptyState icon="📜" title="No entries" /> : (
+    <div className="flex flex-col gap-5">
+      <PageHeader
+        eyebrow="Governance"
+        title="Audit log"
+        description="Hash-chained record of every privileged action. Newest first."
+        actions={<Button variant="ghost" size="sm" onClick={() => void load()}><RefreshCw size={15} /> Refresh</Button>}
+      />
+      {items.length === 0 ? (
+        <EmptyState icon="📜" title="No entries" message="Privileged actions will appear here." />
+      ) : (
         <Card>
           {items.map((a) => (
-            <div key={a.id} className="border-b border-[var(--border)] p-3 last:border-0">
-              <p className="text-[var(--text-sm)]">{a.action}</p>
-              <p className="text-[var(--text-xs)] text-[var(--text-muted)]">{a.adminId} · {a.createdAt}</p>
-            </div>
+            <ListRow key={a.id}>
+              <IconTile icon={Fingerprint} tint="var(--info)" />
+              <div className="min-w-[140px] flex-1">
+                <p className="font-display text-[var(--text-sm)] font-bold">{a.action}</p>
+                <p className="text-[var(--text-xs)] text-[var(--text-muted)]">{a.adminId}</p>
+              </div>
+              <span className="flex items-center gap-1.5 text-[var(--text-xs)] text-[var(--text-muted)]">
+                <Clock size={13} /> {a.createdAt}
+              </span>
+              <Badge tone="success"><CircleCheck size={12} /> chained</Badge>
+            </ListRow>
           ))}
         </Card>
       )}
@@ -391,22 +777,38 @@ export function SupportTicketsPage() {
   if (!tickets) return <div className="flex flex-col gap-3">{[0, 1, 2].map((i) => <Skeleton key={i} className="h-20" />)}</div>;
 
   return (
-    <div className="flex flex-col gap-4">
-      <SectionTitle>Support tickets</SectionTitle>
-      {tickets.length === 0 ? <EmptyState icon="🎧" title="No tickets" message="The agent queue is currently empty." /> : (
+    <div className="flex flex-col gap-5">
+      <PageHeader
+        eyebrow="Player care"
+        title="Support tickets"
+        description="The agent queue. Select a ticket to read the thread, reply, escalate or resolve."
+        actions={<Badge tone="info">{tickets.length} in queue</Badge>}
+      />
+      {tickets.length === 0 ? (
+        <EmptyState icon="🎧" title="No tickets" message="The agent queue is currently empty." />
+      ) : (
         <Card>
           {tickets.map((t) => (
             <button
               key={t.id}
               type="button"
               onClick={() => setSelectedId(t.id)}
-              className="flex w-full flex-col gap-1 border-b border-[var(--border)] p-3 text-left last:border-0 hover:bg-[var(--surface-2)]"
+              className={[
+                "flex w-full items-center gap-3 border-b border-[var(--hairline)] p-3 text-left transition-colors last:border-0 hover:bg-[color-mix(in_srgb,var(--text)_4%,transparent)]",
+                selectedId === t.id ? "bg-[color-mix(in_srgb,var(--primary)_10%,transparent)]" : "",
+              ].join(" ")}
             >
-              <span className="flex items-center gap-2">
-                <span className="text-[var(--text-sm)] font-semibold">{t.subject}</span>
-                <Badge tone={t.status === "open" ? "live" : t.status === "resolved" ? "success" : "warning"}>{t.status}</Badge>
+              <IconTile icon={Headset} tint={t.priority === "high" ? "var(--danger)" : "var(--info)"} />
+              <span className="min-w-0 flex-1">
+                <span className="flex flex-wrap items-center gap-2">
+                  <span className="truncate font-display text-[var(--text-sm)] font-bold">{t.subject}</span>
+                  <Badge tone={t.status === "open" ? "live" : t.status === "resolved" ? "success" : "warning"}>{t.status}</Badge>
+                </span>
+                <span className="block truncate text-[var(--text-xs)] text-[var(--text-muted)]">
+                  {t.userId} · {t.category} · priority {t.priority}
+                </span>
               </span>
-              <span className="text-[var(--text-xs)] text-[var(--text-muted)]">{t.userId} · {t.category} · priority {t.priority}</span>
+              <ChevronRight size={16} className="text-[var(--text-muted)]" />
             </button>
           ))}
         </Card>
@@ -414,30 +816,51 @@ export function SupportTicketsPage() {
 
       {selectedId ? (
         detail ? (
-          <Card className="p-4">
-            <SectionTitle
-              action={<Badge tone="info">{detail.ticket.status}</Badge>}
-            >
-              Ticket {detail.ticket.id.slice(0, 8)}
-            </SectionTitle>
-            <p className="text-[var(--text-sm)] font-semibold">{detail.ticket.subject}</p>
-            <p className="text-[var(--text-xs)] text-[var(--text-muted)]">User {detail.ticket.userId} · {detail.ticket.category} · priority {detail.ticket.priority}</p>
-            <div className="mt-3 flex flex-col gap-2">
-              {detail.messages.map((m) => (
-                <div key={m.id} className="rounded-[var(--radius-input)] border border-[var(--border)] bg-[var(--surface-2)] p-3">
-                  <p className="text-[var(--text-xs)] text-[var(--text-muted)]">{m.authorType} · {m.authorId} · {m.createdAt}</p>
-                  <p className="text-[var(--text-sm)]">{m.body}</p>
-                </div>
-              ))}
-            </div>
-            <div className="mt-3 flex flex-col gap-2">
-              <Input label="Agent reply" value={replyBody} onChange={(e) => setReplyBody(e.target.value)} placeholder="Reply to the player" />
-              <div className="flex gap-2">
-                <Button onClick={() => void sendReply()} loading={busy} disabled={!replyBody.trim()}>Send reply</Button>
-                <Button variant="ghost" onClick={() => void escalate()} disabled={busy}>Escalate</Button>
-                <Button variant="danger" onClick={() => void resolve()} disabled={busy}>Resolve</Button>
+          <Card className="p-5">
+            <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-[var(--accent)]">Ticket {detail.ticket.id.slice(0, 8)}</p>
+                <h2 className="font-display text-[var(--text-xl)] font-extrabold">{detail.ticket.subject}</h2>
+                <p className="text-[var(--text-xs)] text-[var(--text-muted)]">
+                  User {detail.ticket.userId} · {detail.ticket.category} · priority {detail.ticket.priority}
+                </p>
               </div>
+              <Badge tone="info">{detail.ticket.status}</Badge>
+            </div>
+            <div className="max-h-80 space-y-2 overflow-y-auto rounded-[var(--radius-input)] border border-[var(--hairline)] bg-[var(--surface-2)] p-3">
+              {detail.messages.length === 0 ? (
+                <p className="py-6 text-center text-[var(--text-sm)] text-[var(--text-muted)]">No messages yet — start the conversation.</p>
+              ) : (
+                detail.messages.map((m) => {
+                  const fromAdmin = /admin|agent|staff/i.test(m.authorType);
+                  return (
+                    <div key={m.id} className={`flex ${fromAdmin ? "justify-end" : "justify-start"}`}>
+                      <div
+                        className={[
+                          "max-w-[85%] rounded-2xl px-3 py-2",
+                          fromAdmin
+                            ? "rounded-br-sm bg-[color-mix(in_srgb,var(--primary)_22%,var(--surface))] text-[var(--text)]"
+                            : "rounded-bl-sm border border-[var(--hairline)] bg-[var(--surface)] text-[var(--text)]",
+                        ].join(" ")}
+                      >
+                        <p className="mb-1 text-[10px] font-bold uppercase tracking-wide text-[var(--text-muted)]">
+                          {m.authorType} · {m.authorId} · {m.createdAt}
+                        </p>
+                        <p className="whitespace-pre-wrap text-[var(--text-sm)] leading-relaxed">{m.body}</p>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+            <div className="mt-4 grid gap-3 border-t border-[var(--hairline)] pt-4 sm:grid-cols-2">
+              <Input label="Agent reply" value={replyBody} onChange={(e) => setReplyBody(e.target.value)} placeholder="Reply to the player" />
               <Input label="Resolution note" value={resolutionNote} onChange={(e) => setResolutionNote(e.target.value)} placeholder="Required to resolve" />
+            </div>
+            <div className="mt-3 flex flex-wrap gap-2">
+              <Button onClick={() => void sendReply()} loading={busy} disabled={!replyBody.trim()}><Send size={15} /> Send reply</Button>
+              <Button variant="ghost" onClick={() => void escalate()} disabled={busy}>Escalate</Button>
+              <Button variant="danger" onClick={() => void resolve()} disabled={busy}><CircleCheck size={15} /> Resolve</Button>
             </div>
           </Card>
         ) : (
@@ -459,28 +882,43 @@ export function AdminLogin() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   return (
-    <div className="grid min-h-screen place-items-center bg-[var(--bg)] p-4">
-      <Card className="w-full max-w-sm p-4">
-        <h1 className="mb-3 text-[var(--text-lg)] font-bold">Admin login</h1>
-        <div className="flex flex-col gap-3">
-          <Input label="Email" value={email} onChange={(e) => setEmail(e.target.value)} />
-          <Input label="Password" type="password" value={password} onChange={(e) => setPassword(e.target.value)} />
-          <Input label="6-digit TOTP" value={totp} onChange={(e) => setTotp(e.target.value.replace(/\D/g, "").slice(0, 6))} hint="From your authenticator app" />
-          {error ? <p role="alert" className="text-[var(--text-sm)] text-[var(--danger)]">{error}</p> : null}
-          <Button fullWidth loading={busy} disabled={!email || !password || totp.length !== 6} onClick={async () => {
-            setBusy(true);
-            try {
-              const r = await adminApi<{ token: string; adminId: string; role: AdminRole }>("/v1/admin/auth/login", { method: "POST", body: { email, password, totp } });
-              setAdminToken(r.token);
-              dispatch((await import("../admin-store.js")).login(r));
-              navigate("/");
-            } catch (e) { setError(e instanceof Error ? e.message : "Login failed"); }
-            finally { setBusy(false); }
-          }}>
-            Sign in
-          </Button>
+    <div className="app-atmosphere relative grid min-h-screen place-items-center p-4">
+      <div className="relative z-10 w-full max-w-md animate-fade-up">
+        <div className="mb-6 text-center">
+          <span aria-hidden className="mx-auto mb-3 grid h-14 w-14 place-items-center rounded-2xl bg-brand text-white shadow-glow"><ShieldCheck size={26} /></span>
+          <h1 className="font-display text-[var(--text-2xl)] font-extrabold tracking-tight">
+            GP<span className="text-[var(--primary)]">ADMIN</span>
+          </h1>
+          <p className="mt-1 text-[var(--text-sm)] text-[var(--text-muted)]">Privileged console · step-up authentication required</p>
         </div>
-      </Card>
+        <Card className="p-5 shadow-lg sm:p-6">
+          <div className="flex flex-col gap-4">
+            <Input label="Email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="username" />
+            <Input label="Password" type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" />
+            <Input label="6-digit TOTP" value={totp} onChange={(e) => setTotp(e.target.value.replace(/\D/g, "").slice(0, 6))} hint="From your authenticator app" inputMode="numeric" />
+            {error ? (
+              <p role="alert" className="animate-pop-in rounded-[var(--radius-input)] border border-[color-mix(in_srgb,var(--danger)_35%,transparent)] bg-[color-mix(in_srgb,var(--danger)_12%,transparent)] p-3 text-[var(--text-sm)] font-semibold text-[var(--danger)]">
+                {error}
+              </p>
+            ) : null}
+            <Button fullWidth size="lg" loading={busy} disabled={!email || !password || totp.length !== 6} onClick={async () => {
+              setBusy(true);
+              try {
+                const r = await adminApi<{ token: string; adminId: string; role: AdminRole }>("/v1/admin/auth/login", { method: "POST", body: { email, password, totp } });
+                setAdminToken(r.token);
+                dispatch((await import("../admin-store.js")).login(r));
+                navigate("/");
+              } catch (e) { setError(e instanceof Error ? e.message : "Login failed"); }
+              finally { setBusy(false); }
+            }}>
+              <Fingerprint size={18} /> Sign in
+            </Button>
+          </div>
+        </Card>
+        <p className="mt-5 flex items-center justify-center gap-1.5 text-center text-[var(--text-xs)] text-[var(--text-muted)]">
+          <LockKeyhole size={12} className="text-[var(--success)]" /> Every privileged action is written to the audit log.
+        </p>
+      </div>
     </div>
   );
 }

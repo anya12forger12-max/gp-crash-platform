@@ -1,33 +1,36 @@
-import { useCallback } from "react";
-import { useDispatch, useSelector } from "react-redux";
+import { useSelector } from "react-redux";
 import { Badge } from "@gp/ui";
 import { Bell } from "lucide-react";
-import { notificationReadAll, type RootState } from "../app/store.js";
+import type { RootState } from "../app/store.js";
 
 /**
- * Notification bell — lives in the app shell header. Shows unread count badge
- * and opens the notification panel.
+ * Notification bell — lives in the app shell header. Opens the notification
+ * panel; the panel itself marks everything read when it becomes visible.
  */
-export function NotificationBell() {
-  const dispatch = useDispatch();
+export function NotificationBell({
+  onOpen,
+  expanded = false,
+}: {
+  onOpen: () => void;
+  expanded?: boolean;
+}) {
   const unreadCount = useSelector((s: RootState) => s.notification.unreadCount);
-
-  const markAllRead = useCallback(() => {
-    dispatch(notificationReadAll());
-  }, [dispatch]);
 
   return (
     <button
       type="button"
       aria-label="Notifications"
       aria-controls="notification-panel"
-      aria-expanded="false"
-      onClick={markAllRead}
-      className="relative flex h-11 w-11 items-center justify-center rounded-[var(--radius-input)] text-[var(--text)] hover:bg-[var(--surface-2)]"
+      aria-expanded={expanded}
+      onClick={onOpen}
+      className="glass relative grid h-11 w-11 place-items-center rounded-[var(--radius-input)] text-[var(--text)] transition-colors hover:border-[var(--primary)]"
     >
       <Bell size={20} />
       {unreadCount > 0 ? (
-        <Badge tone="danger" className="absolute -top-1 -right-1 flex h-5 w-5 items-center justify-center rounded-full text-[var(--text-xs)] font-bold pointer-events-none">
+        <Badge
+          tone="danger"
+          className="pointer-events-none absolute -right-1 -top-1 flex h-5 w-5 items-center justify-center rounded-full px-0 text-[var(--text-xs)] font-bold"
+        >
           {unreadCount > 9 ? "9+" : unreadCount}
         </Badge>
       ) : null}

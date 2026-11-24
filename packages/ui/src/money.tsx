@@ -155,13 +155,16 @@ export function Stat({
   icon?: string;
 }) {
   return (
-    <div className="rounded-[var(--radius-card)] border border-[var(--border)] bg-[var(--surface)] p-3">
-      <div className="flex items-center gap-1.5 text-[var(--text-xs)] font-semibold uppercase tracking-wide text-[var(--text-muted)]">
-        {icon ? <span aria-hidden>{icon}</span> : null}
-        {label}
+    <div className="group relative overflow-hidden rounded-[var(--radius-card)] border border-[var(--hairline)] bg-[var(--grad-surface)] p-3 shadow-sm transition-all duration-press hover:-translate-y-0.5 hover:border-[color-mix(in_srgb,var(--primary)_40%,transparent)] hover:shadow-md">
+      <div aria-hidden className="pointer-events-none absolute -right-8 -top-10 h-24 w-24 rounded-full bg-[var(--primary)] opacity-[0.08] blur-xl transition-opacity group-hover:opacity-20" />
+      <div className="relative flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-[0.14em] text-[var(--text-muted)]">
+        {icon ? <span aria-hidden className="text-[var(--text-base)] leading-none">{icon}</span> : null}
+        <span className="truncate">{label}</span>
       </div>
-      <div className="mt-1 text-[var(--text-lg)] font-bold text-[var(--text)]">{value}</div>
-      {hint ? <div className="text-[var(--text-xs)] text-[var(--text-muted)]">{hint}</div> : null}
+      <div className="relative mt-1.5 truncate font-display text-[var(--text-lg)] font-extrabold text-[var(--text)]">
+        {value}
+      </div>
+      {hint ? <div className="relative mt-0.5 text-[var(--text-xs)] text-[var(--text-muted)]">{hint}</div> : null}
     </div>
   );
 }
@@ -182,7 +185,7 @@ export function CopyField({ value, label }: { value: string; label?: string }) {
           {label}
         </span>
       ) : null}
-      <div className="flex items-center gap-2 rounded-[var(--radius-input)] border border-[var(--border)] bg-[var(--surface-2)] p-2">
+      <div className="flex items-center gap-2 rounded-[var(--radius-input)] border border-[var(--border)] bg-[var(--surface-2)] p-1.5 pl-3 transition-colors focus-within:border-[var(--primary)]">
         <code className="min-w-0 flex-1 truncate text-[var(--text-sm)] text-[var(--text)]">{value}</code>
         <button
           type="button"
@@ -191,9 +194,13 @@ export function CopyField({ value, label }: { value: string; label?: string }) {
             void navigator.clipboard?.writeText(value);
             setCopied(true);
           }}
-          className="min-h-11 min-w-11 rounded-[var(--radius-input)] bg-[var(--surface)] text-lg"
+          className="grid min-h-11 min-w-11 shrink-0 place-items-center rounded-[var(--radius-input)] border border-[var(--hairline)] bg-[var(--glass)] text-[var(--text-muted)] transition-colors hover:border-[var(--primary)] hover:text-[var(--primary)]"
         >
-          {copied ? "✅" : "📋"}
+          {copied ? (
+            <svg aria-hidden width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><polyline points="20 6 9 17 4 12" /></svg>
+          ) : (
+            <svg aria-hidden width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" /><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" /></svg>
+          )}
         </button>
       </div>
     </div>

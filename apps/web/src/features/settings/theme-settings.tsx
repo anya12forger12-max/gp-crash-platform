@@ -35,7 +35,7 @@ export function useTheme(): ThemeController {
       // keep the Android status bar / browser chrome matching the theme, so a
       // light theme doesn't leave a dark strip at the top of the WebView
       const meta = document.querySelector('meta[name="theme-color"]');
-      meta?.setAttribute("content", next === "light" ? "#F5F7FA" : next === "aviator" ? "#0A192F" : "#0B0E14");
+      meta?.setAttribute("content", next === "light" ? "#F5F7FA" : next === "aviator" ? "#07162D" : "#0B0E14");
     };
     apply();
     if (theme !== "system") return;

@@ -10,6 +10,7 @@ import { CrashRenderer } from "./canvas.js";
 import type { RootState, AppDispatch } from "../../app/store.js";
 import { balanceUpdated, roundSnapshot } from "../../app/store.js";
 import { endpoints } from "../../api/client.js";
+import { hapticNotification } from "../../lib/native-bridge.js";
 
 /** One rendered feed row. `username` is already a server-side pseudonym. */
 interface FeedRow {
@@ -212,6 +213,8 @@ export function CrashScreen() {
       setSettled({ betId: payload.betId, payout: payload.payout });
       setOpenBet(null);
       dispatch(balanceUpdated(payload.balance));
+      // a real device gets a success buzz the instant the wallet pays out
+      void hapticNotification("success");
     };
     const onRejected = () => {
       setOpenBet(null);
@@ -336,40 +339,83 @@ export function CrashScreen() {
         )}
       </div>
 
-      {/* canvas */}
-      <div className="relative overflow-hidden rounded-[var(--radius-card)] border border-[var(--border)] bg-[var(--surface)]"
-        style={{ height: "42vh", minHeight: 220 }}>
+      {/* canvas + flight HUD */}
+      <div
+        className="relative overflow-hidden rounded-[var(--radius-lg)] border border-[var(--hairline)] bg-[var(--surface)] shadow-md"
+        style={{ height: "42vh", minHeight: 220 }}
+      >
         <canvas ref={canvasRef} className="block h-full w-full" />
-        <div className="pointer-events-none absolute left-3 top-3 flex items-center gap-2">
-          <Badge tone={running ? "live" : "neutral"} pulse={running}>
-            {running ? "LIVE" : crash.status === "crashed" ? "CRASHED" : "WAITING"}
-          </Badge>
-        </div>
-        {openBet ? (
-          <div className="pointer-events-none absolute right-3 top-3">
-            <Badge tone="success">🎉 Stake placed: {openBet.amount}</Badge>
+        <div aria-hidden className="pointer-events-none absolute -right-16 -top-16 h-48 w-48 rounded-full bg-[var(--primary)] opacity-20 blur-3xl" />
+        <div className="pointer-events-none absolute inset-x-0 top-0 flex items-start justify-between gap-2 p-3">
+          <div className="flex items-center gap-2">
+            <Badge tone={running ? "live" : crash.status === "crashed" ? "danger" : "neutral"} pulse={running}>
+              {running ? "LIVE" : crash.status === "crashed" ? "CRASHED" : "WAITING"}
+            </Badge>
+            {running ? (
+              <span className="glass rounded-[var(--radius-chip)] px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-[var(--text-muted)]">
+                Round {crash.roundId ? crash.roundId.slice(0, 8) : "—"}
+              </span>
+            ) : null}
           </div>
-        ) : null}
+          {openBet ? (
+            <Badge tone="success">🎉 Stake placed: {openBet.amount}</Badge>
+          ) : null}
+        </div>
+        <div className="pointer-events-none absolute inset-x-0 bottom-0 flex items-end justify-between gap-3 bg-gradient-to-t from-[var(--bg)]/85 to-transparent p-3 pt-10">
+          <div>
+            <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-[var(--text-muted)]">
+              {crash.status === "crashed" ? "Crashed at" : "Multiplier"}
+            </p>
+            <Multiplier value={crash.multiplier} crashed={crash.status === "crashed"} size="md" />
+          </div>
+          <p className="text-right text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+            {crash.status === "running"
+              ? "Cash out before it flies"
+              : crash.status === "crashed"
+                ? "Next round starting soon"
+                : "Place your stake to join"}
+          </p>
+        </div>
       </div>
 
       {betError ? (
-        <p role="alert" data-testid="bet-error" className="rounded-lg bg-[var(--danger)]/10 p-2 text-sm text-[var(--danger)]">
+        <p
+          role="alert"
+          data-testid="bet-error"
+          className="animate-pop-in rounded-[var(--radius-input)] border border-[color-mix(in_srgb,var(--danger)_35%,transparent)] bg-[color-mix(in_srgb,var(--danger)_14%,transparent)] p-3 text-[var(--text-sm)] font-semibold text-[var(--danger)]"
+        >
           {betError}
         </p>
       ) : null}
       {settled ? (
-        <p role="status" data-testid="settled" className="rounded-lg bg-[var(--success)]/10 p-2 text-sm text-[var(--success)]">
+        <p
+          role="status"
+          data-testid="settled"
+          className="animate-pop-in rounded-[var(--radius-input)] border border-[color-mix(in_srgb,var(--success)_35%,transparent)] bg-[color-mix(in_srgb,var(--success)_14%,transparent)] p-3 text-[var(--text-sm)] font-semibold text-[var(--success)]"
+        >
           Cashed out. The server returned {settled.payout}.
         </p>
       ) : null}
       {!betting.connected ? (
-        <p className="rounded-lg bg-[var(--surface-2)] p-2 text-sm text-[var(--text-muted)]" data-testid="offline">
+        <p
+          className="rounded-[var(--radius-input)] border border-[color-mix(in_srgb,var(--warning)_40%,transparent)] bg-[color-mix(in_srgb,var(--warning)_12%,transparent)] p-3 text-[var(--text-sm)] text-[var(--warning)]"
+          data-testid="offline"
+        >
           Not connected — betting is unavailable until the live connection is restored.
         </p>
       ) : null}
 
       {/* bet panel */}
-      <Card className="flex flex-col gap-3 p-3">
+      <Card className="flex flex-col gap-3 p-4 shadow-md">
+        <div className="flex items-center justify-between">
+          <div>
+            <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-[var(--accent)]">Your move</p>
+            <h2 className="font-display text-[var(--text-lg)] font-extrabold">Place your stake</h2>
+          </div>
+          <Badge tone={betting.connected ? "success" : "warning"}>
+            {betting.connected ? "Connected" : "Reconnecting"}
+          </Badge>
+        </div>
         <div className="flex gap-2">
           {[2, 5, 10].map((mult) => (
             <Chip
@@ -458,8 +504,8 @@ export function CrashScreen() {
       </Card>
 
       {/* tabs */}
-      <Card className="flex flex-col">
-        <div className="flex gap-2 border-b border-[var(--border)] p-2">
+      <Card className="flex flex-col shadow-md">
+        <div className="no-scrollbar flex gap-2 overflow-x-auto border-b border-[var(--hairline)] p-2">
           {([["all", "🎰 All"], ["wins", "✨ Wins"], ["mine", "🎯 Mine"], ["chat", "💬 Chat"]] as const).map(([t, label]) => (
             <Chip key={t} active={tab === t} onClick={() => setTab(t)} className="flex-1">
               {label}
@@ -493,10 +539,10 @@ export function CrashScreen() {
                 key={row.key}
                 className="flex items-center justify-between gap-3 px-3 py-2 text-sm"
               >
-                <span className="truncate text-[var(--text-secondary)]">
+                <span className="truncate text-[var(--text-muted)]">
                   {tab === "mine" ? "Your bet" : row.username}
                 </span>
-                <span className="tabular-nums font-bold text-[var(--text-base)]">
+                <span className="tabular-nums font-display font-bold text-[var(--text-base)]">
                   {row.amount}
                 </span>
                 {row.multiplier ? <Multiplier value={Number(row.multiplier)} /> : null}
@@ -508,7 +554,7 @@ export function CrashScreen() {
           </ul>
         )}
         {feedStatus === "disconnected" ? (
-          <p className="px-3 py-2 text-xs text-[var(--text-secondary)]">
+          <p className="px-3 py-2 text-xs text-[var(--text-muted)]">
             Reconnecting to the live feed…
           </p>
         ) : null}

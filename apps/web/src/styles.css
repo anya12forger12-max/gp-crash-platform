@@ -4,8 +4,10 @@
 
 @layer base {
   :root {
-    font-family: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+    font-family: var(--font-body);
     -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
     /* stop iOS/Android from flashing white before the theme paints */
     background: var(--bg);
     color: var(--text);
@@ -24,10 +26,60 @@
     overscroll-behavior-y: none;
   }
 
+  h1,
+  h2,
+  h3,
+  h4 {
+    font-family: var(--font-display);
+    letter-spacing: -0.02em;
+  }
+
+  button,
+  input,
+  select,
+  textarea {
+    font: inherit;
+  }
+
+  ::selection {
+    background: color-mix(in srgb, var(--primary) 45%, transparent);
+    color: var(--text);
+  }
+
   /* every number that can change in place (balance, multiplier) uses tabular
      figures so digits never jitter while animating */
   .tabular-nums {
     font-variant-numeric: tabular-nums;
+  }
+
+  /* Thin, themed scrollbars — hidden scrollbars were disorienting for keyboard
+     and motor users. */
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in srgb, var(--text) 22%, transparent) transparent;
+  }
+  *::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+  *::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  *::-webkit-scrollbar-thumb {
+    background: color-mix(in srgb, var(--text) 22%, transparent);
+    border-radius: 999px;
+  }
+  /* horizontal chip rails stay clean */
+  .no-scrollbar {
+    scrollbar-width: none;
+  }
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--info);
+    outline-offset: 2px;
   }
 
   /* spec: respect prefers-reduced-motion for the 150ms/250ms transitions */
@@ -38,12 +90,8 @@
       animation-duration: 0.01ms !important;
       animation-iteration-count: 1 !important;
       transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
     }
-  }
-
-  ::-webkit-scrollbar {
-    width: 0;
-    height: 0;
   }
 }
 
@@ -54,7 +102,124 @@
   .safe-bottom {
     padding-bottom: env(safe-area-inset-bottom, 0px);
   }
-  .no-scrollbar {
-    scrollbar-width: none;
+
+  /*
+   * Atmosphere — a fixed, non-interactive backdrop. Two drifting aurora orbs,
+   * a faint technical grid and a vignette. Painted once behind the app so every
+   * screen inherits depth without per-screen markup.
+   */
+  .app-atmosphere {
+    position: fixed;
+    inset: 0;
+    z-index: 0;
+    pointer-events: none;
+    overflow: hidden;
+    background:
+      radial-gradient(80% 55% at 15% -5%, color-mix(in srgb, var(--primary) 16%, transparent), transparent 70%),
+      radial-gradient(70% 50% at 100% 100%, color-mix(in srgb, var(--accent-2) 14%, transparent), transparent 70%),
+      var(--bg);
+  }
+  .app-atmosphere::before {
+    content: "";
+    position: absolute;
+    inset: -40%;
+    background-image:
+      linear-gradient(var(--grid-line) 1px, transparent 1px),
+      linear-gradient(90deg, var(--grid-line) 1px, transparent 1px);
+    background-size: 44px 44px;
+    mask-image: radial-gradient(ellipse 60% 50% at 50% 40%, black, transparent 100%);
+    opacity: 0.55;
+  }
+  .app-atmosphere::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: radial-gradient(120% 90% at 50% 45%, transparent 40%, color-mix(in srgb, var(--bg) 92%, transparent) 100%);
+  }
+
+  .aurora-orb {
+    position: absolute;
+    border-radius: 999px;
+    filter: blur(70px);
+    opacity: 0.35;
+    animation: float-slow 14s ease-in-out infinite;
+  }
+
+  /* Frosted panel used by headers, cards and sheets */
+  .glass {
+    background: var(--glass);
+    border: 1px solid var(--hairline);
+    backdrop-filter: blur(18px) saturate(140%);
+    -webkit-backdrop-filter: blur(18px) saturate(140%);
+  }
+
+  .panel {
+    background: var(--grad-surface);
+    border: 1px solid var(--hairline);
+    box-shadow: var(--shadow-sm), var(--inset-highlight);
+  }
+
+  /* Gradient text for headings that need to feel like a brand moment */
+  .gradient-text {
+    background: var(--grad-brand);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
+
+  .skeleton-shimmer {
+    background: linear-gradient(
+      100deg,
+      var(--surface-2) 20%,
+      color-mix(in srgb, var(--text) 12%, var(--surface-2)) 40%,
+      var(--surface-2) 60%
+    );
+    background-size: 200% 100%;
+    animation: shimmer 1.6s linear infinite;
+  }
+
+  /* Decorative dashed orbit used by the landing hero */
+  .orbit-ring {
+    border: 1px dashed color-mix(in srgb, var(--primary) 45%, transparent);
+    border-radius: 999px;
+  }
+}
+
+/* Overlay animations used by inline styles in shared primitives. */
+@keyframes sheet-in {
+  from {
+    opacity: 0;
+    transform: translateY(18px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+@keyframes drawer-in {
+  from {
+    opacity: 0;
+    transform: translateX(-22px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+@keyframes float-slow {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-18px);
+  }
+}
+@keyframes shimmer {
+  from {
+    background-position: 200% 0;
+  }
+  to {
+    background-position: -200% 0;
   }
 }

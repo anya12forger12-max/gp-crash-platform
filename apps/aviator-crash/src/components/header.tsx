@@ -1,4 +1,5 @@
 import React from "react";
+import { toast } from "react-toastify";
 
 import logo from "../assets/images/logo.svg";
 import refound from "../assets/images/refund.png";
@@ -10,10 +11,10 @@ export default function Header() {
   const [howto, setHowto] = React.useState<'howto' | 'short' | 'more' | ''>("howto");
   const [, setFireSystem] = React.useState(false);
 
-  const Refound = async () => {
-      setTimeout(() => {
-        window.open("https://induswin.com/#/", "_self");
-      }, 1000)
+  // Refunds and play instructions belong to this platform. Never send a
+  // player to an unrelated third-party site from inside the game.
+  const Refound = () => {
+    toast.info("Refunds are handled in your wallet. Open Support from the main menu if you need help.");
   }
 
   return (
@@ -24,12 +25,12 @@ export default function Header() {
         </div>
         <div className="second-block">
           {state.userInfo.userType &&
-            <div className="center" onClick={Refound}>
-            REBACK&nbsp;
-            <button className="refound">
-              <img width={23} src={refound} alt="refound"></img>
+            <button type="button" className="center" onClick={Refound}>
+              REBACK&nbsp;
+              <span className="refound">
+                <img width={23} src={refound} alt=""></img>
+              </span>
             </button>
-          </div>
           }
           <button className="howto" onClick={() => setHowto("short")}>
             <div className="help-logo"></div>

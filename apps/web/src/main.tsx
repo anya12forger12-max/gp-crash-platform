@@ -2,10 +2,13 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { AppProviders } from "./app/providers.js";
 import { AppRouter } from "./app/router.js";
+import { ErrorBoundary } from "./components/error-boundary.js";
 import { bindApi } from "./api/client.js";
 import { initReferralCapture } from "./features/referral/referral-capture.js";
 import { store } from "./app/store.js";
 // tokens first so component styles can reference the custom properties
+import "@fontsource-variable/inter/wght.css";
+import "@fontsource-variable/space-grotesk/wght.css";
 import "@gp/ui/tokens.css";
 import "./styles.css";
 
@@ -21,8 +24,10 @@ if (!el) throw new Error("#root missing from index.html");
 
 createRoot(el).render(
   <StrictMode>
-    <AppProviders>
-      <AppRouter />
-    </AppProviders>
+    <ErrorBoundary>
+      <AppProviders>
+        <AppRouter />
+      </AppProviders>
+    </ErrorBoundary>
   </StrictMode>,
 );

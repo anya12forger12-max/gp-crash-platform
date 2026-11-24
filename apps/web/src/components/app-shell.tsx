@@ -1,36 +1,65 @@
 import { NavLink, useNavigate } from "react-router-dom";
 import { useDispatch, useSelector } from "react-redux";
 import { useEffect, useState } from "react";
-import { Money, OfflineBanner, Badge } from "@gp/ui";
-import { Home, Plane, Wallet as WalletIcon, History, Menu as MenuIcon, LogOut, User as UserIcon, LifeBuoy, Disc, Spade, Bell } from "lucide-react";
+import { Money, OfflineBanner, Badge, Avatar } from "@gp/ui";
+import {
+  Home,
+  Plane,
+  Wallet as WalletIcon,
+  History,
+  Menu as MenuIcon,
+  LogOut,
+  User as UserIcon,
+  LifeBuoy,
+  Disc,
+  Bell,
+  ShieldCheck,
+  Gift,
+  Trophy,
+  Settings,
+  Crown,
+  Heart,
+  Moon,
+  Sun,
+  Compass,
+  Coins,
+  ChevronRight,
+} from "lucide-react";
 import type { RootState, AppDispatch } from "../app/store.js";
 import { connectivityChanged, sessionCleared, themeChanged } from "../app/store.js";
 import { NotificationBell } from "./notification-bell.js";
 import { NotificationPanel } from "./notification-panel.js";
+import { setStatusBarStyle } from "../lib/native-bridge.js";
 
 const NAV = [
   { to: "/", label: "Home", icon: Home },
   { to: "/crash", label: "Crash", icon: Plane },
   { to: "/roulette", label: "Roulette", icon: Disc },
-  { to: "/blackjack", label: "Blackjack", icon: Spade },
-  { to: "/poker", label: "Poker", icon: Spade },
   { to: "/wallet", label: "Wallet", icon: WalletIcon },
   { to: "/history", label: "History", icon: History },
 ] as const;
 
 const DRAWER_LINKS = [
   { to: "/profile", label: "Profile", icon: UserIcon },
-  { to: "/wallet", label: "Wallet & Transactions", icon: WalletIcon },
-  { to: "/history", label: "Bet History", icon: History },
-  { to: "/fairness", label: "Provably Fair", icon: UserIcon },
-  { to: "/responsible-gaming", label: "Play Responsibly", icon: UserIcon },
-
-  { to: "/vip", label: "VIP Club", icon: UserIcon },
-  { to: "/referral", label: "Refer & Earn", icon: UserIcon },
-  { to: "/leaderboard", label: "Leaderboard", icon: UserIcon },
-  { to: "/settings", label: "Settings", icon: UserIcon },
+  { to: "/wallet", label: "Wallet & transactions", icon: WalletIcon },
+  { to: "/history", label: "Bet history", icon: History },
+  { to: "/fairness", label: "Provably fair", icon: ShieldCheck },
+  { to: "/responsible-gaming", label: "Play responsibly", icon: Heart },
+  { to: "/vip", label: "VIP club", icon: Crown },
+  { to: "/referral", label: "Refer & earn", icon: Gift },
+  { to: "/leaderboard", label: "Leaderboard", icon: Trophy },
+  { to: "/slot", label: "Slot", icon: Coins },
+  { to: "/support", label: "Help & support", icon: LifeBuoy },
+  { to: "/settings", label: "Settings", icon: Settings },
   { to: "/notifications", label: "Notifications", icon: Bell },
 ] as const;
+
+const THEME_CYCLE = {
+  dark: { next: "light", label: "Light theme", icon: Sun },
+  light: { next: "aviator", label: "Aviator theme", icon: Compass },
+  aviator: { next: "dark", label: "Dark theme", icon: Moon },
+  system: { next: "dark", label: "Dark theme", icon: Moon },
+} as const;
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const dispatch = useDispatch<AppDispatch>();
@@ -59,34 +88,46 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           : "dark"
         : theme;
     document.documentElement.dataset.theme = resolved;
+    // keep the Android status bar in the same palette as the app
+    void setStatusBarStyle(resolved === "light" ? "dark" : "light");
   }, [theme]);
 
+  const themeAction = THEME_CYCLE[theme];
+
   return (
-    <div className="flex h-full flex-col bg-[var(--bg)]">
-      <header className="safe-top sticky top-0 z-30 border-b border-[var(--border)] bg-[var(--surface)]">
-        <div className="flex h-[var(--topbar-h)] items-center gap-2 px-3">
+    <div className="relative flex h-full flex-col bg-transparent">
+      <div className="app-atmosphere" aria-hidden>
+        <span className="aurora-orb left-[-10%] top-[8%] h-64 w-64 bg-[var(--primary)]" />
+        <span className="aurora-orb bottom-[6%] right-[-12%] h-72 w-72 bg-[var(--accent-2)]" />
+      </div>
+
+      <a
+        href="#main-content"
+        className="sr-only z-[70] rounded-md bg-[var(--primary)] px-3 py-2 font-bold text-white focus:not-sr-only focus:fixed focus:left-3 focus:top-3"
+      >
+        Skip to content
+      </a>
+
+      <header className="safe-top glass sticky top-0 z-[var(--z-header)] border-b">
+        <div className="mx-auto flex h-[var(--topbar-h)] w-full max-w-5xl items-center gap-2 px-3">
           <button
             type="button"
             aria-label="Open menu"
             onClick={() => setDrawerOpen(true)}
-            className="flex h-11 w-11 items-center justify-center rounded-[var(--radius-input)] text-[var(--text)]"
+            className="glass grid h-11 w-11 place-items-center rounded-[var(--radius-input)] text-[var(--text)] transition-colors hover:border-[var(--primary)]"
           >
-            <MenuIcon size={22} />
+            <MenuIcon size={21} />
           </button>
 
           <button
             type="button"
             onClick={() => navigate("/")}
-            className="flex items-center gap-2 text-[var(--text-lg)] font-extrabold tracking-tight"
+            className="flex items-center gap-2 font-display text-[var(--text-lg)] font-extrabold tracking-tight"
           >
-            <span
-              aria-hidden
-              className="grid h-9 w-9 place-items-center rounded-xl text-lg"
-              style={{ background: "linear-gradient(135deg, var(--primary), var(--mult-high))" }}
-            >
-              ✈️
+            <span aria-hidden className="grid h-9 w-9 place-items-center rounded-xl bg-brand text-white shadow-glow">
+              <Plane size={18} strokeWidth={2.2} />
             </span>
-            <span>Aviator</span>
+            <span className="hidden sm:inline">Aviator<span className="text-[var(--accent)]">.</span></span>
           </button>
 
           <div className="flex-1" />
@@ -94,102 +135,128 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <button
             type="button"
             onClick={() => navigate("/wallet")}
-            className="flex h-11 items-center gap-2 rounded-[var(--radius-chip)] border border-[var(--border)] bg-[var(--surface-2)] px-3"
+            aria-live="polite"
+            className="glass flex h-11 items-center gap-2 rounded-[var(--radius-chip)] px-3 transition-colors hover:border-[var(--primary)]"
           >
+            <Coins size={15} className="text-[var(--warning)]" />
             <Money value={balance} currency={currency} size="sm" sign="none" />
           </button>
 
           <button
             type="button"
             onClick={() => navigate("/wallet/deposit/crypto")}
-            className="h-11 rounded-[var(--radius-chip)] px-4 text-[var(--text-sm)] font-bold text-white"
-            style={{ background: "var(--success)" }}
+            className="hidden h-11 rounded-[var(--radius-chip)] bg-success px-4 font-display text-[var(--text-sm)] font-bold text-[var(--on-success)] shadow-glow-success transition-transform hover:-translate-y-0.5 sm:block"
           >
             Deposit
           </button>
 
-          <NotificationBell />
+          <NotificationBell onOpen={() => setNotificationsOpen(true)} expanded={notificationsOpen} />
         </div>
         <OfflineBanner online={online} />
       </header>
 
-      <main className="no-scrollbar flex-1 overflow-y-auto pb-[calc(var(--bottomnav-h)+env(safe-area-inset-bottom,0px))]">
+      <main
+        id="main-content"
+        className="relative z-10 mx-auto w-full max-w-5xl flex-1 overflow-y-auto pb-[calc(var(--bottomnav-h)+env(safe-area-inset-bottom,0px)+16px)]"
+      >
         {children}
       </main>
 
-      <nav className="safe-bottom fixed inset-x-0 bottom-0 z-30 border-t border-[var(--border)] bg-[var(--surface)]">
-        <div className="grid h-[var(--bottomnav-h)] grid-cols-6">
+      <nav
+        aria-label="Primary"
+        className="safe-bottom glass fixed inset-x-0 bottom-0 z-[var(--z-nav)] border-t shadow-lg"
+      >
+        <div className="mx-auto grid h-[var(--bottomnav-h)] max-w-5xl grid-cols-6">
           {NAV.map(({ to, label, icon: Icon }) => (
             <NavLink
               key={to}
               to={to}
               end={to === "/"}
               className={({ isActive }) =>
-                `flex min-h-[var(--tap-min)] flex-col items-center justify-center gap-0.5 text-[var(--text-xs)] font-semibold ${
-                  isActive ? "text-[var(--primary)]" : "text-[var(--text-muted)]"
+                `group relative flex min-h-[var(--tap-min)] flex-col items-center justify-center gap-1 text-[10px] font-bold transition-colors ${
+                  isActive ? "text-[var(--primary)]" : "text-[var(--text-muted)] hover:text-[var(--text)]"
                 }`
               }
             >
-              <Icon size={20} />
-              {label}
+              {({ isActive }) => (
+                <>
+                  <span
+                    aria-hidden
+                    className={`absolute top-0 h-0.5 w-8 rounded-full bg-brand transition-opacity ${isActive ? "opacity-100" : "opacity-0"}`}
+                  />
+                  <Icon size={20} strokeWidth={isActive ? 2.4 : 1.8} />
+                  {label}
+                </>
+              )}
             </NavLink>
           ))}
           <button
             type="button"
             onClick={() => setDrawerOpen(true)}
-            className="flex min-h-[var(--tap-min)] flex-col items-center justify-center gap-0.5 text-[var(--text-xs)] font-semibold text-[var(--text-muted)]"
+            className="flex min-h-[var(--tap-min)] flex-col items-center justify-center gap-1 text-[10px] font-bold text-[var(--text-muted)] transition-colors hover:text-[var(--text)]"
           >
-            <MenuIcon size={20} />
-            Menu
+            <MenuIcon size={20} strokeWidth={1.8} />
+            More
           </button>
         </div>
       </nav>
 
       {drawerOpen ? (
-        <div className="fixed inset-0 z-50">
+        <div className="fixed inset-0 z-[var(--z-overlay)]">
           <button
             type="button"
             aria-label="Close menu"
             onClick={() => setDrawerOpen(false)}
-            className="absolute inset-0 bg-black/60"
+            className="absolute inset-0 animate-fade-in bg-black/65 backdrop-blur-sm"
           />
           <aside
-            className="absolute inset-y-0 left-0 flex w-[82%] max-w-xs flex-col border-r border-[var(--border)] bg-[var(--surface)]"
-            style={{ animation: "sheet-in var(--dur-sheet) var(--ease)" }}
+            role="dialog"
+            aria-modal="true"
+            aria-label="Navigation menu"
+            className="glass absolute inset-y-0 left-0 flex w-[86%] max-w-xs animate-drawer-in flex-col border-r shadow-lg"
           >
-            <div className="safe-top flex items-center gap-3 border-b border-[var(--border)] p-4">
-              <div
-                aria-hidden
-                className="grid h-12 w-12 place-items-center rounded-full text-xl"
-                style={{ background: "linear-gradient(135deg, var(--primary), var(--mult-mid))" }}
-              >
-                🤑
-              </div>
-              <div className="min-w-0">
-                <p className="truncate text-[var(--text-base)] font-bold">{user?.username ?? "Guest"}</p>
+            <div className="safe-top flex items-center gap-3 border-b border-[var(--hairline)] p-4">
+              <Avatar name={user?.username ?? "Guest"} size={46} />
+              <div className="min-w-0 flex-1">
+                <p className="truncate font-display text-[var(--text-base)] font-bold">{user?.username ?? "Guest"}</p>
                 <Badge tone="warning">{user?.vipTier ?? "Bronze"} VIP</Badge>
               </div>
+              <button
+                type="button"
+                aria-label="Close menu"
+                onClick={() => setDrawerOpen(false)}
+                className="grid h-10 w-10 place-items-center rounded-lg border border-[var(--border)]"
+              >
+                ×
+              </button>
             </div>
 
-            <nav className="flex-1 overflow-y-auto p-2">
+            <nav aria-label="More" className="flex-1 overflow-y-auto p-2">
               {DRAWER_LINKS.map(({ to, label, icon: Icon }) => (
                 <NavLink
                   key={to}
                   to={to}
                   onClick={() => setDrawerOpen(false)}
-                  className="flex min-h-[var(--tap-min)] items-center gap-3 rounded-[var(--radius-input)] px-3 text-[var(--text-base)] font-semibold text-[var(--text)] hover:bg-[var(--surface-2)]"
+                  className={({ isActive }) =>
+                    `flex min-h-[var(--tap-min)] items-center gap-3 rounded-[var(--radius-input)] px-3 text-[var(--text-sm)] font-semibold transition-colors ${
+                      isActive
+                        ? "bg-[color-mix(in_srgb,var(--primary)_16%,transparent)] text-[var(--primary)]"
+                        : "text-[var(--text)] hover:bg-[var(--surface-2)]"
+                    }`
+                  }
                 >
-                  <Icon size={18} className="text-[var(--text-muted)]" />
-                  {label}
+                  <Icon size={18} className="shrink-0 text-[var(--text-muted)]" />
+                  <span className="flex-1">{label}</span>
+                  <ChevronRight size={14} className="text-[color-mix(in_srgb,var(--text-muted)_60%,transparent)]" />
                 </NavLink>
               ))}
               <button
                 type="button"
-                onClick={() => dispatch(themeChanged(theme === "dark" ? "light" : "dark"))}
-                className="flex min-h-[var(--tap-min)] w-full items-center gap-3 rounded-[var(--radius-input)] px-3 text-[var(--text-base)] font-semibold hover:bg-[var(--surface-2)]"
+                onClick={() => dispatch(themeChanged(themeAction.next))}
+                className="flex min-h-[var(--tap-min)] w-full items-center gap-3 rounded-[var(--radius-input)] px-3 text-[var(--text-sm)] font-semibold transition-colors hover:bg-[var(--surface-2)]"
               >
-                <span aria-hidden>{theme === "dark" ? "🌙" : "☀️"}</span>
-                {theme === "dark" ? "Dark" : "Light"} theme
+                <themeAction.icon size={18} className="shrink-0 text-[var(--text-muted)]" />
+                <span className="flex-1 text-left">{themeAction.label}</span>
               </button>
             </nav>
 
@@ -200,7 +267,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 setDrawerOpen(false);
                 navigate("/login");
               }}
-              className="safe-bottom flex min-h-[var(--tap-min)] items-center gap-3 border-t border-[var(--border)] px-4 text-[var(--text-base)] font-bold text-[var(--danger)]"
+              className="safe-bottom flex min-h-[var(--tap-min)] items-center gap-3 border-t border-[var(--hairline)] px-4 text-[var(--text-base)] font-bold text-[var(--danger)]"
             >
               <LogOut size={18} />
               Logout
@@ -209,10 +276,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </div>
       ) : null}
 
-      <NotificationPanel
-        open={notificationsOpen}
-        onClose={() => setNotificationsOpen(false)}
-      />
+      <NotificationPanel open={notificationsOpen} onClose={() => setNotificationsOpen(false)} />
     </div>
   );
 }

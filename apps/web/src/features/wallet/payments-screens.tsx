@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { Button, Card, CopyField, ErrorState, SectionTitle, Select, Skeleton } from "@gp/ui";
+import { Button, Card, CopyField, ErrorState, SectionTitle, Select, Skeleton, Badge } from "@gp/ui";
 import { endpoints } from "../../api/client.js";
+import { DepositQr } from "./qr-code.js";
 
 export function CryptoDepositScreen() {
   const navigate = useNavigate();
@@ -33,11 +34,15 @@ export function CryptoDepositScreen() {
           <Button fullWidth size="lg" loading={busy} onClick={() => void fetchAddress()}>Get deposit address</Button>
         ) : (
           <>
+            <DepositQr value={deposit.qrData} label={`QR code for ${coin} on ${network} deposit address`} />
             <CopyField label={`Send only ${coin} on ${network}`} value={deposit.address} />
-            <p className="text-[var(--text-xs)] text-[var(--text-muted)]">
-              Network warning: send only {coin} on {network}. Requires {deposit.requiredConfirmations} confirmations.
-            </p>
-            <p className="rounded-lg bg-[var(--surface-2)] p-2 text-[var(--text-sm)]">Waiting for deposit…</p>
+            <div className="flex items-start gap-2 rounded-[var(--radius-input)] border border-[color-mix(in_srgb,var(--warning)_35%,transparent)] bg-[color-mix(in_srgb,var(--warning)_10%,transparent)] p-3 text-[var(--text-xs)] text-[var(--warning)]">
+              <span aria-hidden>⚠️</span>
+              <span>
+                Network warning: send only {coin} on {network}. Requires {deposit.requiredConfirmations} confirmations.
+              </span>
+            </div>
+            <Badge tone="info" className="self-center">Waiting for deposit…</Badge>
             <Button fullWidth onClick={() => navigate(`/payments/${deposit.paymentId}`)}>View payment status</Button>
           </>
         )}

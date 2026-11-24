@@ -24,6 +24,7 @@ const SettingsScreen = lazy(() => import("../features/settings/settings-screen.j
 const ReferralScreen = lazy(() => import("../features/referral/referral-screen.js").then(m => ({ default: m.ReferralScreen })));
 const FairnessScreen = lazy(() => import("../features/fairness/fairness-screen.js").then(m => ({ default: m.FairnessScreen })));
 const ResponsibleGamingScreen = lazy(() => import("../features/responsible-gaming/responsible-gaming-screen.js").then(m => ({ default: m.ResponsibleGamingScreen })));
+const SupportScreen = lazy(() => import("../features/support/support-screen.js").then(m => ({ default: m.SupportScreen })));
 
 const RouletteScreen = lazy(() => import("../features/roulette/roulette-screen.js").then(m => ({ default: m.RouletteScreen })));
 const BlackjackScreen = lazy(() => import("../features/blackjack/blackjack-screen.js").then(m => ({ default: m.BlackjackScreen })));
@@ -94,6 +95,7 @@ export function AppRouter() {
                     <Route path="/fairness" element={<FairnessScreen />} />
                     <Route path="/fairness/verify/:roundId?" element={<FairnessScreen />} />
                     <Route path="/responsible-gaming" element={<ResponsibleGamingScreen />} />
+                    <Route path="/support" element={<SupportScreen />} />
 
                     <Route path="/vip" element={<VipScreen />} />
                     <Route path="/referral" element={<ReferralScreen />} />

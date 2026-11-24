@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useDispatch, useSelector } from "react-redux";
-import { Button, Card } from "@gp/ui";
+import { Button, Card, ProgressBar } from "@gp/ui";
+import { Plane, ShieldCheck, Zap, RefreshCw } from "lucide-react";
 import type { AppDispatch, RootState } from "../../app/store.js";
 import { sessionCleared, sessionRestored, errorRaised } from "../../app/store.js";
 import { endpoints, isVerifiableUpdate, type AppVersionAnswer } from "../../api/client.js";
@@ -104,58 +105,75 @@ export function SplashScreen() {
   // the only affordance, because the remedy is the new bundle.
   if (blocked) {
     return (
-      <div className="flex min-h-full flex-col items-center justify-center gap-4 p-6" role="alertdialog"
-           aria-labelledby="update-required" aria-describedby="update-required-detail">
-        <h1 id="update-required" className="text-lg font-bold text-[var(--text-2xl)]">
-          Update required
-        </h1>
-        <p id="update-required-detail" className="max-w-xs text-center text-[var(--text-sm)] text-[var(--text-muted)]">
-          {error ??
-            `Version ${blocked.version} must be installed before you can continue. ` +
-              `This build is no longer accepted.`}
-        </p>
-        <Button onClick={() => globalThis.location.reload()} data-testid="reload-for-update">
-          Reload
-        </Button>
+      <div className="app-atmosphere relative min-h-full">
+        <div
+          className="relative z-10 flex min-h-full flex-col items-center justify-center gap-4 p-6"
+          role="alertdialog"
+          aria-labelledby="update-required"
+          aria-describedby="update-required-detail"
+        >
+          <span aria-hidden className="grid h-16 w-16 place-items-center rounded-2xl bg-[var(--grad-brand)] text-white shadow-glow">
+            <RefreshCw size={28} />
+          </span>
+          <h1 id="update-required" className="font-display text-[var(--text-2xl)] font-extrabold">
+            Update required
+          </h1>
+          <p id="update-required-detail" className="max-w-sm text-center text-[var(--text-sm)] leading-relaxed text-[var(--text-muted)]">
+            {error ??
+              `Version ${blocked.version} must be installed before you can continue. ` +
+                `This build is no longer accepted.`}
+          </p>
+          <Button size="lg" onClick={() => globalThis.location.reload()} data-testid="reload-for-update">
+            <RefreshCw size={17} /> Reload
+          </Button>
+        </div>
       </div>
     );
   }
 
   return (
-    <div className="flex min-h-full flex-col items-center justify-center gap-6 p-6">
-      <div
-        aria-hidden
-        className="grid h-20 w-20 place-items-center rounded-3xl text-4xl"
-        style={{ background: "linear-gradient(135deg, var(--primary), var(--mult-high))" }}
-      >
-        ✈️
-      </div>
-      <div className="text-center">
-        <h1 className="text-[var(--text-2xl)] font-extrabold">
-          GP<span style={{ color: "var(--primary)" }}>CRASH</span>
-        </h1>
-        <p className="mt-1 text-[var(--text-sm)] text-[var(--text-muted)]">
-          {error ?? (checking ? "Checking for updates…" : "Ready")}
-        </p>
-      </div>
-
-      <Card className="w-full max-w-xs p-3">
-        <div className="h-2 overflow-hidden rounded-full bg-[var(--surface-2)]">
+    <div className="app-atmosphere relative min-h-full">
+      <span className="aurora-orb left-[-8%] top-[6%] h-64 w-64 bg-[var(--primary)]" />
+      <span className="aurora-orb bottom-[4%] right-[-10%] h-72 w-72 bg-[var(--accent-2)]" />
+      <div className="relative z-10 flex min-h-full flex-col items-center justify-center gap-7 p-6">
+        <div className="relative">
+          <div aria-hidden className="orbit-ring absolute -inset-5 animate-spin-slow" />
           <div
-            className="h-full transition-[width] duration-200"
-            style={{ width: `${Math.round(progress * 100)}%`, background: "linear-gradient(90deg, var(--primary), var(--mult-high))" }}
-          />
+            aria-hidden
+            className="grid h-24 w-24 animate-float place-items-center rounded-[var(--radius-xl)] text-white shadow-glow"
+            style={{ background: "var(--grad-brand)" }}
+          >
+            <Plane size={44} strokeWidth={1.8} />
+          </div>
         </div>
-        <p className="mt-2 text-center text-[var(--text-xs)] text-[var(--text-muted)]">
-          Provably fair · instant payouts
-        </p>
-      </Card>
+        <div className="text-center">
+          <h1 className="font-display text-[var(--text-3xl)] font-extrabold tracking-tight">
+            Aviator<span className="text-[var(--accent)]">.</span>
+          </h1>
+          <p className="mt-1 text-[var(--text-sm)] text-[var(--text-muted)]" aria-live="polite">
+            {error ?? (checking ? "Checking for updates…" : "Ready")}
+          </p>
+        </div>
 
-      {error ? (
-        <Button variant="ghost" onClick={() => window.location.assign("/login")}>
-          Continue anyway
-        </Button>
-      ) : null}
+        <Card className="w-full max-w-xs p-4 shadow-lg">
+          <ProgressBar percent={progress * 100} label="Loading" />
+          <div className="mt-3 flex items-center justify-center gap-3">
+            <span className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-[var(--text-muted)]">
+              <ShieldCheck size={12} className="text-[var(--success)]" /> Provably fair
+            </span>
+            <span aria-hidden className="h-3 w-px bg-[var(--hairline)]" />
+            <span className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-[var(--text-muted)]">
+              <Zap size={12} className="text-[var(--warning)]" /> instant payouts
+            </span>
+          </div>
+        </Card>
+
+        {error ? (
+          <Button variant="ghost" onClick={() => window.location.assign("/login")}>
+            Continue anyway
+          </Button>
+        ) : null}
+      </div>
     </div>
   );
 }
