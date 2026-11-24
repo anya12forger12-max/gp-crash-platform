@@ -5,8 +5,8 @@ Capacitor Android shell, and a red-team detection harness.
 
 **Status: technically deployable, not licensed to operate.** Every declared
 service has source code, and the whole stack builds, passes its gates and runs
-locally (`pnpm check:all`, `scripts/predeploy/predeploy.sh`, and the compose
-stack). It is **not** licensed to operate real-money gaming and has not been
+locally (`pnpm check:all` with Docker available, `scripts/predeploy/predeploy.sh`,
+and the compose stack). It is **not** licensed to operate real-money gaming and has not been
 through the regulatory work that real-money gaming requires. See
 [Licensing and compliance](#licensing-and-compliance) — that section is not
 boilerplate, and it is the reason this README does not claim the platform is
