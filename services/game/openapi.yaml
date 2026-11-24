@@ -735,6 +735,25 @@ paths:
                 $ref: "#/components/schemas/ApiSuccess"
         "401":
           description: Bad service token
+  /internal/payouts/replay:
+    post:
+      summary: Retry decided instant-game wins whose wallet credit failed
+      description: >
+        Drains the durable instant-payout outbox. Each retry reuses the wallet
+        idempotency key decided at placement, so a win is paid at most once;
+        entries whose credit still fails stay queued.
+      security:
+        - ServiceToken: []
+      operationId: replayInstantPayouts
+      responses:
+        "200":
+          description: Number of payouts replayed/failed and still pending
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiSuccess"
+        "401":
+          description: Bad service token
 components:
   securitySchemes:
     ServiceToken:

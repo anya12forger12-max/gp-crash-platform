@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 import RedisMock from "ioredis-mock";
 import type Redis from "ioredis";
@@ -61,7 +61,11 @@ interface Built {
   seed: ServerSeedRow;
 }
 
-async function build(withRegistry = true, walletOverride?: FakeWalletClient): Promise<Built> {
+async function build(
+  withRegistry = true,
+  walletOverride?: FakeWalletClient,
+  registryOverride?: GameRegistry,
+): Promise<Built> {
   const repo = new FakeGameRepository();
   const redis = makeRedis();
   await redis.flushall();
@@ -104,7 +108,11 @@ async function build(withRegistry = true, walletOverride?: FakeWalletClient): Pr
     wallet,
     publish: publish as never,
     ...(withRegistry
-      ? { registry: new GameRegistry().register(createCrashAdapter()).register(createRouletteEngine()).register(createSlotEngine()) }
+      ? {
+          registry:
+            registryOverride ??
+            new GameRegistry().register(createCrashAdapter()).register(createRouletteEngine()).register(createSlotEngine()),
+        }
       : {}),
   });
   return { app, wallet, published, repo, seed };
