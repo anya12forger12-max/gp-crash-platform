@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <!--
         Release-only: cleartext is disabled and the private gateway CA is
@@ -9,6 +10,7 @@
     <application
         android:allowBackup="false"
         android:networkSecurityConfig="@xml/network_security_config"
-        android:usesCleartextTraffic="false" />
+        android:usesCleartextTraffic="false"
+        tools:replace="android:allowBackup" />
 
 </manifest>
