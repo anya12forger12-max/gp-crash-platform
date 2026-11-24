@@ -217,9 +217,18 @@ Unresolved ambiguities and intentional deviations from the specs, recorded per A
   cut let a black/even bet win on 0 because `isRed(0)` is false and `0 % 2` is 0.
 - **Columns are interleaved** (1,4,7… / 2,5,8… / 3,6,9…), not twelve-number bands; the first
   formula called 18 a sixth column.
-- **Wagers are validated before the wallet is touched.** An unknown `kind` used to reach
-  `resolveBet`, miss every payout branch and settle as a loss — the stake was taken for a bet
-  the player never made. `parseRouletteBet` now returns 400 on an unusable wager.
+- **Wagers and the whole outcome are resolved before the wallet is touched.** An unknown
+  `kind` used to reach `resolveBet`, miss every payout branch and settle as a loss — the stake
+  was taken for a bet the player never made. `parseRouletteBet` now returns 400 on an unusable
+  wager; a throwing resolver or corrupt nonce likewise refuses before the debit. A real
+  `bets` insert failure returns the stake with a key derived from the client idempotency key.
+- **Unpaid instant wins are durable, not just logged.** `creditWithRetry` covers a brief
+  wallet outage; after its window the decided amount, multiplier, game and stable wallet key
+  go to `game.instant_payouts` and the bet stays `placed` with no `bet.settled` event (History
+  keys on `betId`, so a placeholder would hide the eventual real win). Replaying the same
+  idempotency key, or `POST /internal/payouts/replay`, credits with the same key, claims the
+  bet and publishes once. Claim-before-publish and the unique bet key make double payment and
+  double settlement impossible.
 - **The instant-bet route refuses to spend another player's balance**: `body.userId` must
   equal the `x-user-id` the gateway injected, otherwise 403. The route debits by body id.
 - **The settlement reports what was drawn** (`outcome.detail.outcome`) so a player can see
