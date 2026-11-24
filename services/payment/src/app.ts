@@ -7,8 +7,9 @@ import { Readable } from "node:stream";
 import { ERROR_CODES, type ApiErrorResponse, type ApiSuccessResponse, type InternalEventType, serviceTokenOk, toDecimal } from "@gp/shared-types";
 import type { PaymentEnv } from "./env.js";
 import { confirmationRequirements } from "./env.js";
-import type { PaymentRepository, PaymentRow } from "./repo.js";
+import type { CreatePaymentInput, PaymentRepository, PaymentRow } from "./repo.js";
 import {
+  DEPOSIT_STATUSES,
   canonicalNetwork,
   deriveDepositAddress,
   isFullyConfirmed,
@@ -89,6 +90,12 @@ export interface PaymentAppDeps {
      * player sees never fell, however many withdrawals had been paid out.
      */
     debit(input: { userId: string; amount: string; type: string; idempotencyKey: string }): Promise<{ ok: boolean; code?: string; message?: string }>;
+    /**
+     * Current withdrawable (main) balance, used by the withdrawal risk score.
+     * `null` means the balance could not be read; the caller must then fail
+     * closed instead of treating the account as funded.
+     */
+    balance(userId: string): Promise<string | null>;
   } | null;
   publish?: (type: InternalEventType, payload: Record<string, unknown>) => Promise<unknown>;
   /** Seed for address derivation; injected so tests are deterministic. */
@@ -195,14 +202,50 @@ export async function buildPaymentService(deps: PaymentAppDeps): Promise<Fastify
     req.payment = { userId };
   };
 
-  /** Replay-safe: the same Idempotency-Key returns the original payment. */
-  const withIdempotency = async (
-    key: string | null,
-    build: () => Promise<PaymentRow>,
-  ): Promise<PaymentRow> => {
-    if (!key) return build();
-    const existing = await repo.findByIdempotencyKey(key);
-    return existing ?? build();
+  /**
+   * Replay-safe create.
+   *
+   * A read-then-insert is not enough: two concurrent retries both see no row,
+   * both debit (the wallet replays the debit key, but the loser still has no
+   * payment row), and the unique constraint turns the loser into a 500 while
+   * the money has already moved. Catch the unique race and return the winner.
+   *
+   * A replay must also describe the same request. Returning an unrelated
+   * payment just because it happens to share a key would let a caller attach a
+   * second, different withdrawal to the first one's status and destination.
+   */
+  const samePayment = (row: PaymentRow, input: CreatePaymentInput): boolean =>
+    row.userId === input.userId &&
+    row.direction === input.direction &&
+    row.method === input.method &&
+    row.currency === input.currency &&
+    toDecimal(row.amount).eq(toDecimal(input.amount)) &&
+    JSON.stringify(row.destination ?? null) === JSON.stringify(input.destination ?? null);
+
+  const createIdempotent = async (
+    input: CreatePaymentInput,
+  ): Promise<{ payment: PaymentRow; replayed: boolean } | { conflict: true }> => {
+    const key = input.idempotencyKey ?? null;
+    if (key) {
+      const existing = await repo.findByIdempotencyKey(key);
+      if (existing) {
+        if (!samePayment(existing, input)) return { conflict: true };
+        return { payment: existing, replayed: true };
+      }
+    }
+    try {
+      return { payment: await repo.create(input), replayed: false };
+    } catch (err) {
+      // The unique constraint is the real arbiter when two requests race.
+      if (key && (err as { code?: string }).code === "23505") {
+        const existing = await repo.findByIdempotencyKey(key);
+        if (existing) {
+          if (!samePayment(existing, input)) return { conflict: true };
+          return { payment: existing, replayed: true };
+        }
+      }
+      throw err;
+    }
   };
 
   app.get("/health", async () => ({ status: "ok", service: "payment" }));
@@ -225,6 +268,41 @@ export async function buildPaymentService(deps: PaymentAppDeps): Promise<Fastify
       if (!resolved) {
         return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "unsupported coin or network");
       }
+      const idempotencyKey = body.idempotencyKey ?? null;
+      const baseInput: CreatePaymentInput = {
+        userId: req.payment!.userId,
+        direction: "deposit",
+        method: "crypto",
+        currency: resolved.coin,
+        amount: "0", // the real amount arrives with the confirmed tx
+        status: "pending",
+        provider: "crypto",
+        idempotencyKey,
+      };
+      // Check before allocating: a retry must not burn a new derived address
+      // just to discover that the payment already exists.
+      if (idempotencyKey) {
+        const existing = await repo.findByIdempotencyKey(idempotencyKey);
+        if (existing) {
+          if (!samePayment(existing, baseInput)) {
+            return deny(reply, 409, ERROR_CODES.IDEMPOTENCY_CONFLICT, "idempotency key belongs to a different payment");
+          }
+          const address = existing.cryptoAddress ?? "";
+          return reply.code(201).send(
+            success(
+              {
+                paymentId: existing.id,
+                address,
+                qrData: `${resolved.coin}:${resolved.network}:${address}`,
+                requiredConfirmations: required[canonicalNetwork(resolved.network)] ?? 3,
+                expiresInSeconds: 3600,
+              },
+              reqId(req),
+            ),
+          );
+        }
+      }
+
       // One locked step: reserve the index, derive the address from it, and store
       // it. Splitting these is the race that handed two concurrent deposits the
       // same address, which the unique constraint then turned into an unhandled 500.
@@ -233,28 +311,19 @@ export async function buildPaymentService(deps: PaymentAppDeps): Promise<Fastify
         (index) => deriveDepositAddress(req.payment!.userId, resolved.coin, resolved.network, index, seed),
       );
 
-      const payment = await withIdempotency(body.idempotencyKey ?? null, () =>
-        repo.create({
-          userId: req.payment!.userId,
-          direction: "deposit",
-          method: "crypto",
-          currency: resolved.coin,
-          amount: "0", // the real amount arrives with the confirmed tx
-          status: "pending",
-          provider: "crypto",
-          cryptoAddress: address,
-          // must be persisted, otherwise the replay lookup finds nothing and a
-          // retry mints a second payment (and a second address)
-          idempotencyKey: body.idempotencyKey ?? null,
-        }),
-      );
-      return reply.code(201).send(
+      const created = await createIdempotent({ ...baseInput, cryptoAddress: address });
+      if ("conflict" in created) {
+        return deny(reply, 409, ERROR_CODES.IDEMPOTENCY_CONFLICT, "idempotency key belongs to a different payment");
+      }
+      const payment = created.payment;
+      const issuedAddress = payment.cryptoAddress ?? address;
+      return reply.code(created.replayed ? 200 : 201).send(
         success(
           {
             paymentId: payment.id,
-            address,
+            address: issuedAddress,
             // QR payload: coin + network + address, so a wallet can pre-fill
-            qrData: `${resolved.coin}:${resolved.network}:${address}`,
+            qrData: `${resolved.coin}:${resolved.network}:${issuedAddress}`,
             requiredConfirmations: required[canonicalNetwork(resolved.network)] ?? 3,
             expiresInSeconds: 3600,
           },
@@ -275,19 +344,21 @@ export async function buildPaymentService(deps: PaymentAppDeps): Promise<Fastify
         return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "amount must be positive");
       }
       const provider = String(body.provider ?? "p2p");
-      const payment = await withIdempotency(body.idempotencyKey ?? null, () =>
-        repo.create({
-          userId: req.payment!.userId,
-          direction: "deposit",
-          method: "fiat",
-          currency: String(body.currency ?? "INR").toUpperCase(),
-          amount,
-          status: "pending",
-          provider,
-          idempotencyKey: body.idempotencyKey ?? null,
-        }),
-      );
-      return reply.code(201).send(
+      const created = await createIdempotent({
+        userId: req.payment!.userId,
+        direction: "deposit",
+        method: "fiat",
+        currency: String(body.currency ?? "INR").toUpperCase(),
+        amount,
+        status: "pending",
+        provider,
+        idempotencyKey: body.idempotencyKey ?? null,
+      });
+      if ("conflict" in created) {
+        return deny(reply, 409, ERROR_CODES.IDEMPOTENCY_CONFLICT, "idempotency key belongs to a different payment");
+      }
+      const payment = created.payment;
+      return reply.code(created.replayed ? 200 : 201).send(
         success(
           {
             paymentId: payment.id,
@@ -314,31 +385,74 @@ export async function buildPaymentService(deps: PaymentAppDeps): Promise<Fastify
         return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "destination is required");
       }
       const method = body.method === "fiat" ? "fiat" : "crypto";
-      // amount above the threshold waits for the risk engine / admin review
-      const baseStatus = withdrawalStatus(amount, env.WITHDRAW_REVIEW_THRESHOLD);
+      const currency = String(body.currency ?? "INR").toUpperCase();
+      const idempotencyKey = body.idempotencyKey ?? null;
+      const expectedInput: CreatePaymentInput = {
+        userId: req.payment!.userId,
+        direction: "withdrawal",
+        method,
+        currency,
+        amount,
+        status: "awaiting_approval",
+        provider: method,
+        destination: body.destination ?? null,
+        idempotencyKey,
+      };
 
-      // Risk scoring (Financial §D): velocity, turnover, device cluster, etc.
-      // Advanced signals require wallet/history lookups; here we use the
-      // available context (amount, threshold) and defer the rest to the
-      // responsible-gaming service when wired.
+      // A retry must not be scored, debited or created again. Do this before
+      // any wallet call so a replay of a request whose first response was lost
+      // has no side effects.
+      if (idempotencyKey) {
+        const existing = await repo.findByIdempotencyKey(idempotencyKey);
+        if (existing) {
+          if (!samePayment(existing, expectedInput)) {
+            return deny(reply, 409, ERROR_CODES.IDEMPOTENCY_CONFLICT, "idempotency key belongs to a different payment");
+          }
+          return reply.code(200).send(
+            success(
+              {
+                paymentId: existing.id,
+                status: existing.status,
+                requiresApproval: existing.status === "awaiting_approval" || existing.status === "awaiting_second_approval",
+              },
+              reqId(req),
+            ),
+          );
+        }
+      }
+
+      // Real risk context. The previous constants made every withdrawal score
+      // "auto", so the hold/freeze branches were dead code. Read the actual
+      // balance and the player's recent history; if the balance cannot be read,
+      // never auto-approve.
+      const since24h = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+      const since30d = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString();
+      const [balance, withdrawalStats, depositedLast30d] = await Promise.all([
+        deps.wallet ? deps.wallet.balance(req.payment!.userId).catch(() => null) : Promise.resolve(null),
+        repo.withdrawalStats(req.payment!.userId, since24h),
+        repo.depositedSince(req.payment!.userId, since30d),
+      ]);
       const risk = scoreWithdrawal({
         amount,
-        balance: "10000", // placeholder; real balance from wallet in production
-        withdrawalsLast24h: 0,
-        withdrawnLast24h: "0",
-        depositedLast30d: "0",
+        balance: balance ?? "0",
+        withdrawalsLast24h: withdrawalStats.count,
+        withdrawnLast24h: withdrawalStats.total,
+        depositedLast30d,
         deviceAccountCount: 1,
         accountDeviceCount: 1,
         winStreak: 0,
         isNewAccount: false,
       });
       // risk band overrides the threshold decision
-      const status: PaymentStatus =
+      let status: PaymentStatus =
         risk.band === "freeze"
           ? "rejected"
           : risk.band === "hold"
             ? "awaiting_approval"
-            : baseStatus;
+            : withdrawalStatus(amount, env.WITHDRAW_REVIEW_THRESHOLD);
+      // Without a balance the amount-relative signal cannot be evaluated, so a
+      // human must look at it rather than the service guessing it is safe.
+      if (status === "approved" && balance === null) status = "awaiting_approval";
 
       /**
        * A withdrawal approved on request is charged here, before the response.
@@ -369,27 +483,22 @@ export async function buildPaymentService(deps: PaymentAppDeps): Promise<Fastify
           return deny(reply, 422, taken.code ?? ERROR_CODES.INSUFFICIENT_FUNDS, taken.message ?? "withdrawal could not be taken");
         }
       }
-      const payment = await withIdempotency(body.idempotencyKey ?? null, () =>
-        repo.create({
-          userId: req.payment!.userId,
-          direction: "withdrawal",
-          method,
-          currency: String(body.currency ?? "INR").toUpperCase(),
-          amount,
-          status,
-          provider: method,
-          destination: body.destination ?? null,
-          idempotencyKey: body.idempotencyKey ?? null,
-        }),
-      );
-      return reply.code(201).send(
+      const created = await createIdempotent({ ...expectedInput, status });
+      if ("conflict" in created) {
+        return deny(reply, 409, ERROR_CODES.IDEMPOTENCY_CONFLICT, "idempotency key belongs to a different payment");
+      }
+      const payment = created.payment;
+      // The debit above used the request key, so a concurrent winner may have
+      // already created the row. Returning the winner's row is the replay.
+      return reply.code(created.replayed ? 200 : 201).send(
         success(
           {
             paymentId: payment.id,
             status: payment.status,
             // the wallet debit happens on approval, not here, so a rejected
             // withdrawal never takes the money out of the balance
-            requiresApproval: payment.status === "awaiting_approval",
+            requiresApproval:
+              payment.status === "awaiting_approval" || payment.status === "awaiting_second_approval",
           },
           reqId(req),
         ),
@@ -458,6 +567,16 @@ export async function buildPaymentService(deps: PaymentAppDeps): Promise<Fastify
 
     const row = body.paymentId ? await repo.findById(body.paymentId) : null;
     if (!row) return reply.code(200).send(success({ processed: false, reason: "unknown_payment" }, reqId(req)));
+    // A signed webhook still names its target, so it must name a crypto
+    // deposit. Without these checks a crypto event could confirm and credit a
+    // fiat deposit -- or even a withdrawal -- just by knowing its id.
+    if (row.direction !== "deposit" || row.method !== "crypto") {
+      req.log.warn({ paymentId: row.id, direction: row.direction, method: row.method }, "crypto webhook for a non-crypto deposit");
+      return reply.code(200).send(success({ processed: false, reason: "wrong_payment_type" }, reqId(req)));
+    }
+    if (row.status !== "pending" && row.status !== "confirmed") {
+      return reply.code(200).send(success({ processed: false, reason: `payment_${row.status}` }, reqId(req)));
+    }
     const wasConfirmed = row.status === "confirmed";
 
     /**
@@ -467,12 +586,16 @@ export async function buildPaymentService(deps: PaymentAppDeps): Promise<Fastify
      * is describing money that arrived somewhere else -- and crediting it would bank a
      * deposit the player may never have sent, against an address we never handed them.
      *
+     * A missing address on either side is also a refusal: `depositAddressMatches`
+     * used to return null for "nothing to compare", which made an unissued or
+     * absent address pass the check. Crypto deposits always have an issued
+     * address, so there is no legitimate case for skipping this.
+     *
      * Answered 200 and not credited, deliberately: a webhook receiver that answers anything
      * else is retried, and retrying this forever cannot fix it. The event is already recorded
      * above, so the mismatch is on record for reconciliation.
      */
-    const addressOk = depositAddressMatches(row.cryptoAddress, body.address);
-    if (addressOk === false) {
+    if (depositAddressMatches(row.cryptoAddress, body.address) !== true) {
       req.log.error(
         { paymentId: row.id, issued: row.cryptoAddress, reported: body.address },
         "deposit address does not match the address issued for this payment",
@@ -496,6 +619,9 @@ export async function buildPaymentService(deps: PaymentAppDeps): Promise<Fastify
      * so an overpayment was banked and never noticed by anyone.
      */
     const amount = normaliseAmount(String(body.amount ?? row.amount));
+    if (!isPositiveAmount(amount)) {
+      return reply.code(200).send(success({ processed: false, reason: "invalid_amount" }, reqId(req)));
+    }
     if (!toDecimal(amount).eq(toDecimal(row.amount))) {
       req.log.warn(
         { paymentId: row.id, requested: row.amount, received: amount },
@@ -503,7 +629,12 @@ export async function buildPaymentService(deps: PaymentAppDeps): Promise<Fastify
       );
     }
     if (!enough) {
-      await repo.setStatus(row.id, "pending", { txHash: body.txHash, confirmations });
+      // A provider can deliver an older confirmation event after a later one
+      // already confirmed the deposit. Never move a confirmed payment back to
+      // pending, or a duplicate credit would become possible.
+      if (!wasConfirmed) {
+        await repo.setStatus(row.id, "pending", { txHash: body.txHash, confirmations });
+      }
       return reply.code(200).send(success({ processed: true, credited: false, confirmations }, reqId(req)));
     }
 
@@ -548,11 +679,27 @@ export async function buildPaymentService(deps: PaymentAppDeps): Promise<Fastify
     }
     const row = body.paymentId ? await repo.findById(body.paymentId) : null;
     if (!row) return reply.code(200).send(success({ processed: false, reason: "unknown_payment" }, reqId(req)));
-    if (!isPaymentStatus(body.status)) {
-      return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "unknown status");
+    // A fiat webhook may only settle a fiat deposit. Previously it accepted any
+    // payment id, so a signed provider event could confirm a withdrawal or a
+    // crypto deposit and, for `confirmed`, credit the wallet again.
+    if (row.direction !== "deposit" || row.method !== "fiat") {
+      req.log.warn({ paymentId: row.id, direction: row.direction, method: row.method }, "fiat webhook for a non-fiat deposit");
+      return reply.code(200).send(success({ processed: false, reason: "wrong_payment_type" }, reqId(req)));
     }
+    if (!isPaymentStatus(body.status) || !DEPOSIT_STATUSES.includes(body.status)) {
+      return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "unknown deposit status");
+    }
+    if (row.status !== "pending" && row.status !== "confirmed") {
+      return reply.code(200).send(success({ processed: false, reason: `payment_${row.status}` }, reqId(req)));
+    }
+    // A late or duplicated event must not move a confirmed deposit backwards
+    // (or re-credit it through a new event id).
+    if (row.status === "confirmed" && body.status !== "confirmed") {
+      return reply.code(200).send(success({ processed: false, reason: "already_confirmed" }, reqId(req)));
+    }
+    const newlyConfirmed = body.status === "confirmed" && row.status !== "confirmed";
     const updated = await repo.setStatus(row.id, body.status, { providerRef: body.providerRef });
-    if (body.status === "confirmed" && deps.wallet) {
+    if (newlyConfirmed && deps.wallet) {
       await deps.wallet.credit({
         userId: row.userId,
         amount: row.amount,
@@ -562,7 +709,7 @@ export async function buildPaymentService(deps: PaymentAppDeps): Promise<Fastify
         idempotencyKey: walletCreditKey(row.id),
       });
     }
-    if (body.status === "confirmed" && row.status !== "confirmed") await publishConfirmed(row, row.amount);
+    if (newlyConfirmed) await publishConfirmed(row, row.amount);
     return reply.code(200).send(success({ processed: true, status: updated?.status }, reqId(req)));
   });
 
@@ -603,52 +750,81 @@ export async function buildPaymentService(deps: PaymentAppDeps): Promise<Fastify
       if (decision !== "approved" && decision !== "rejected") {
         return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "decision must be approved or rejected");
       }
-      const row = await repo.findById(req.params.id);
+      let row = await repo.findById(req.params.id);
       if (!row) return deny(reply, 404, ERROR_CODES.NOT_FOUND, "payment not found");
       if (row.direction !== "withdrawal") {
         return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "only withdrawals are reviewed");
       }
 
+      const adminId = req.body?.adminId;
+      if (decision === "approved" && !adminId) {
+        return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "adminId is required to approve a withdrawal");
+      }
+
+      // Dual-control: rejection only needs one approver. The conditional
+      // update is the claim, so an approval racing a rejection cannot overwrite
+      // the decision that actually committed.
+      if (decision === "rejected") {
+        const updated = await repo.claimRejection(row.id, adminId ?? null);
+        if (updated) return reply.code(200).send(success({ status: updated.status }, reqId(req)));
+        row = await repo.findById(row.id);
+        if (row?.status === "rejected") {
+          return reply.code(200).send(success({ status: "rejected" }, reqId(req)));
+        }
+        return deny(reply, 409, ERROR_CODES.IDEMPOTENCY_CONFLICT, `withdrawal is already ${row?.status ?? "gone"}`);
+      }
+
       /**
-       * Only a withdrawal that is still awaiting review can be decided.
-       *
-       * Without this, an already-approved withdrawal could be approved again and an already
-       * *rejected* one flipped to approved: the route never looked at the current state, so
-       * a retried request or a second click quietly re-decided a settled withdrawal.
+       * Only a withdrawal that is still awaiting review can be decided. The
+       * claims below repeat that predicate in SQL, so two concurrent clicks
+       * cannot both act on the same stale read.
        */
-      if (row.status !== "awaiting_approval" && row.status !== "awaiting_second_approval") {
+      if (row.status === "awaiting_approval") {
+        const first = await repo.claimFirstApproval(row.id, adminId!);
+        if (first) {
+          return reply.code(200).send(success({ status: "awaiting_second_approval", requiresSecondApproval: true }, reqId(req)));
+        }
+        // Another admin may have won the first approval while we were reading.
+        // If it was our own repeated click, answer idempotently; otherwise the
+        // current state decides whether this call can be the second approval.
+        row = await repo.findById(row.id);
+        if (!row) return deny(reply, 404, ERROR_CODES.NOT_FOUND, "payment not found");
+        if (row.status === "awaiting_second_approval" && row.firstApproverId === adminId) {
+          return reply.code(200).send(success({ status: row.status, requiresSecondApproval: true }, reqId(req)));
+        }
+        if (row.status === "approved") return reply.code(200).send(success({ status: row.status }, reqId(req)));
+        if (row.status !== "awaiting_second_approval") {
+          return deny(reply, 409, ERROR_CODES.IDEMPOTENCY_CONFLICT, `withdrawal is already ${row.status}`);
+        }
+      }
+
+      if (row.status !== "awaiting_second_approval") {
         return deny(reply, 409, ERROR_CODES.IDEMPOTENCY_CONFLICT, `withdrawal is already ${row.status}`);
       }
-
-      const adminId = req.body?.adminId;
-
-      // Dual-control: rejection only needs one approver
-      if (decision === "rejected") {
-        if (adminId) await repo.setReviewedBy(row.id, adminId);
-        const updated = await repo.setStatus(row.id, "rejected", { providerRef: "rejected" });
-        return reply.code(200).send(success({ status: updated?.status }, reqId(req)));
-      }
-
-      // Dual-control: approval requires two distinct admins
-      if (!row.firstApproverId) {
-        // First approval: record and wait for second
-        if (adminId) {
-          await repo.setFirstApprover(row.id, adminId);
-          await repo.setReviewedBy(row.id, adminId);
-        }
-        await repo.setStatus(row.id, "awaiting_second_approval" as any, { providerRef: "first_approved" });
-        return reply.code(200).send(success({ status: "awaiting_second_approval", requiresSecondApproval: true }, reqId(req)));
-      }
-
-      // Second approval: must be a different admin
-      if (adminId && adminId === row.firstApproverId) {
+      if (row.firstApproverId === adminId) {
         return deny(reply, 409, ERROR_CODES.IDEMPOTENCY_CONFLICT, "second approver must differ from first");
       }
 
-      /**
-       * Charge it, then record the decision -- in that order.
-       */
+      // Claim the second slot before charging. A concurrent second approval
+      // then cannot both debit; only the winner reaches the wallet call.
+      const claimed = await repo.claimSecondApproval(row.id, adminId!);
+      if (claimed) {
+        row = claimed;
+      } else {
+        row = await repo.findById(row.id);
+        if (row?.status === "approved") {
+          return reply.code(200).send(success({ status: "approved" }, reqId(req)));
+        }
+        // A second approval only retries when the previous attempt claimed but
+        // could not finish (for example the wallet call failed after the claim).
+        // Anything else means another approver owns the transition.
+        if (!(row?.status === "awaiting_second_approval" && row.secondApproverId === adminId)) {
+          return deny(reply, 409, ERROR_CODES.IDEMPOTENCY_CONFLICT, "another approver already claimed this withdrawal");
+        }
+      }
+
       if (!deps.wallet) {
+        await repo.releaseSecondApproval(row.id, adminId!);
         return deny(reply, 503, ERROR_CODES.SERVICE_UNAVAILABLE, "wallet not configured");
       }
       const taken = await deps.wallet.debit({
@@ -658,11 +834,17 @@ export async function buildPaymentService(deps: PaymentAppDeps): Promise<Fastify
         idempotencyKey: withdrawalDebitKey(row.id),
       });
       if (!taken.ok) {
+        await repo.releaseSecondApproval(row.id, adminId!);
         return deny(reply, 422, taken.code ?? ERROR_CODES.INSUFFICIENT_FUNDS, taken.message ?? "withdrawal could not be taken");
       }
-      if (adminId) await repo.setSecondApprover(row.id, adminId);
-      const updated = await repo.setStatus(row.id, "approved", { providerRef: "approved" });
-      return reply.code(200).send(success({ status: updated?.status }, reqId(req)));
+      const updated = await repo.finalizeApproval(row.id, adminId!);
+      if (!updated) {
+        const current = await repo.findById(row.id);
+        if (current?.status === "approved") return reply.code(200).send(success({ status: "approved" }, reqId(req)));
+        req.log.error({ paymentId: row.id, adminId }, "withdrawal debited but approval state did not finalize");
+        return deny(reply, 500, ERROR_CODES.INTERNAL_ERROR, "withdrawal debited but approval state did not finalize");
+      }
+      return reply.code(200).send(success({ status: updated.status }, reqId(req)));
     },
   );
 

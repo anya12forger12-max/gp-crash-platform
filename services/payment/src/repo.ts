@@ -50,10 +50,23 @@ export interface PaymentRepository {
   findByIdempotencyKey(key: string): Promise<PaymentRow | null>;
   listByUser(userId: string, limit: number, offset: number): Promise<PaymentRow[]>;
   listByStatus(status: PaymentStatus, limit: number): Promise<PaymentRow[]>;
+  /** Count and sum of the player's non-failed withdrawals since `since`. */
+  withdrawalStats(userId: string, since: string): Promise<{ count: number; total: string }>;
+  /** Sum of confirmed deposits since `since`. */
+  depositedSince(userId: string, since: string): Promise<string>;
   setStatus(id: string, status: PaymentStatus, extra?: { txHash?: string; confirmations?: number; providerRef?: string }): Promise<PaymentRow | null>;
   setReviewedBy(id: string, adminId: string): Promise<void>;
   setFirstApprover(id: string, adminId: string): Promise<void>;
   setSecondApprover(id: string, adminId: string): Promise<void>;
+  /**
+   * Atomic dual-control claims. Each returns the updated row only when this
+   * caller won the transition; null means another request got there first.
+   */
+  claimFirstApproval(id: string, adminId: string): Promise<PaymentRow | null>;
+  claimSecondApproval(id: string, adminId: string): Promise<PaymentRow | null>;
+  releaseSecondApproval(id: string, adminId: string): Promise<void>;
+  claimRejection(id: string, adminId: string | null): Promise<PaymentRow | null>;
+  finalizeApproval(id: string, adminId: string): Promise<PaymentRow | null>;
   /**
    * Reserve the next derivation index and store the address, in one locked step.
    *
@@ -147,6 +160,32 @@ export class PgPaymentRepository implements PaymentRepository {
     return res.rows;
   }
 
+  async withdrawalStats(userId: string, since: string): Promise<{ count: number; total: string }> {
+    const res = await this.pool.query<{ count: number; total: string }>(
+      `SELECT count(*)::int AS count, COALESCE(SUM(amount), 0)::text AS total
+         FROM payments
+        WHERE user_id = $1
+          AND direction = 'withdrawal'
+          AND created_at >= $2::timestamptz
+          AND status NOT IN ('rejected', 'failed')`,
+      [userId, since],
+    );
+    return { count: Number(res.rows[0]?.count ?? 0), total: res.rows[0]?.total ?? "0" };
+  }
+
+  async depositedSince(userId: string, since: string): Promise<string> {
+    const res = await this.pool.query<{ total: string }>(
+      `SELECT COALESCE(SUM(amount), 0)::text AS total
+         FROM payments
+        WHERE user_id = $1
+          AND direction = 'deposit'
+          AND status = 'confirmed'
+          AND created_at >= $2::timestamptz`,
+      [userId, since],
+    );
+    return res.rows[0]?.total ?? "0";
+  }
+
   async setStatus(
     id: string,
     status: PaymentStatus,
@@ -176,6 +215,75 @@ export class PgPaymentRepository implements PaymentRepository {
 
   async setSecondApprover(id: string, adminId: string): Promise<void> {
     await this.pool.query(`UPDATE payments SET second_approver_id = $2, updated_at = now() WHERE id = $1`, [id, adminId]);
+  }
+
+  async claimFirstApproval(id: string, adminId: string): Promise<PaymentRow | null> {
+    const res = await this.pool.query<PaymentRow>(
+      `UPDATE payments
+          SET first_approver_id = $2,
+              reviewed_by = COALESCE(reviewed_by, $2),
+              status = 'awaiting_second_approval',
+              updated_at = now()
+        WHERE id = $1
+          AND status = 'awaiting_approval'
+          AND first_approver_id IS NULL
+        RETURNING ${COLUMNS}`,
+      [id, adminId],
+    );
+    return res.rows[0] ?? null;
+  }
+
+  async claimSecondApproval(id: string, adminId: string): Promise<PaymentRow | null> {
+    const res = await this.pool.query<PaymentRow>(
+      `UPDATE payments
+          SET second_approver_id = $2, updated_at = now()
+        WHERE id = $1
+          AND status = 'awaiting_second_approval'
+          AND first_approver_id IS NOT NULL
+          AND first_approver_id <> $2
+          AND second_approver_id IS NULL
+        RETURNING ${COLUMNS}`,
+      [id, adminId],
+    );
+    return res.rows[0] ?? null;
+  }
+
+  async releaseSecondApproval(id: string, adminId: string): Promise<void> {
+    await this.pool.query(
+      `UPDATE payments
+          SET second_approver_id = NULL, updated_at = now()
+        WHERE id = $1
+          AND status = 'awaiting_second_approval'
+          AND second_approver_id = $2`,
+      [id, adminId],
+    );
+  }
+
+  async claimRejection(id: string, adminId: string | null): Promise<PaymentRow | null> {
+    const res = await this.pool.query<PaymentRow>(
+      `UPDATE payments
+          SET status = 'rejected',
+              reviewed_by = COALESCE($2, reviewed_by),
+              updated_at = now()
+        WHERE id = $1
+          AND status IN ('awaiting_approval', 'awaiting_second_approval')
+        RETURNING ${COLUMNS}`,
+      [id, adminId],
+    );
+    return res.rows[0] ?? null;
+  }
+
+  async finalizeApproval(id: string, adminId: string): Promise<PaymentRow | null> {
+    const res = await this.pool.query<PaymentRow>(
+      `UPDATE payments
+          SET status = 'approved', updated_at = now()
+        WHERE id = $1
+          AND status = 'awaiting_second_approval'
+          AND second_approver_id = $2
+        RETURNING ${COLUMNS}`,
+      [id, adminId],
+    );
+    return res.rows[0] ?? null;
   }
 
   async countAddressForUser(userId: string, coin: string, network: string): Promise<number> {

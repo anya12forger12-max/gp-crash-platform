@@ -106,6 +106,7 @@ describe("payment service HTTP", () => {
   let credits: Array<{ userId: string; amount: string; idempotencyKey: string }>;
   let debits: Array<{ userId: string; amount: string; idempotencyKey: string }> & { fail?: boolean };
   let published: Array<{ type: string; payload: Record<string, unknown> }>;
+  let walletBalance: string | null;
   const user = { "x-user-id": "user-1" };
   const service = { "x-service-token": env.SERVICE_TOKEN };
 
@@ -115,6 +116,7 @@ describe("payment service HTTP", () => {
     debits = [];
     debits.fail = false;
     published = [];
+    walletBalance = "10000";
   });
 
   const build = (wallet: boolean = true) =>
@@ -129,6 +131,7 @@ describe("payment service HTTP", () => {
       },
       wallet: wallet
         ? {
+            balance: async (userId: string) => walletBalance,
             credit: async (input) => {
                 credits.push({ userId: input.userId, amount: input.amount, idempotencyKey: input.idempotencyKey });
                 return true;
@@ -181,7 +184,7 @@ describe("payment service HTTP", () => {
     const app = await build();
     const dep = await app.inject({ method: "POST", url: "/v1/payments/deposit/crypto", headers: user, payload: { coin: "USDT", network: "TRC20" } });
     const paymentId = dep.json().data.paymentId;
-    const event = { eventId: "evt-1", paymentId, amount: "25", confirmations: 3, network: "TRX", txHash: "0xabc" };
+    const event = { eventId: "evt-1", paymentId, address: dep.json().data.address, amount: "25", confirmations: 3, network: "TRX", txHash: "0xabc" };
     const res = await app.inject({
       method: "POST", url: "/v1/payments/webhook/crypto",
       headers: { "x-signature": sign(event, CRYPTO_SECRET) },
@@ -198,7 +201,7 @@ describe("payment service HTTP", () => {
     const app = await build();
     const dep = await app.inject({ method: "POST", url: "/v1/payments/deposit/crypto", headers: user, payload: { coin: "USDT", network: "TRC20" } });
     const paymentId = dep.json().data.paymentId;
-    const event = { eventId: "evt-2", paymentId, amount: "25", confirmations: 20, network: "TRX", txHash: "0xdef" };
+    const event = { eventId: "evt-2", paymentId, address: dep.json().data.address, amount: "25", confirmations: 20, network: "TRX", txHash: "0xdef" };
     const res = await app.inject({
       method: "POST", url: "/v1/payments/webhook/crypto",
       headers: { "x-signature": sign(event, CRYPTO_SECRET) },
@@ -282,6 +285,64 @@ describe("payment service HTTP", () => {
     await app.close();
   });
 
+  it("ignores a crypto webhook that names a withdrawal", async () => {
+    const app = await build();
+    const withdrawal = await repo.create({
+      userId: "user-1",
+      direction: "withdrawal",
+      method: "crypto",
+      currency: "USDT",
+      amount: "50.00000000",
+      status: "awaiting_approval",
+      provider: "crypto",
+      destination: { address: "TXYZ" },
+      idempotencyKey: "wd-wrong-type",
+    });
+    const event = {
+      eventId: "evt-wrong-type",
+      paymentId: withdrawal.id,
+      address: "0xwrong",
+      amount: "50.00000000",
+      confirmations: 3,
+      network: "BTC",
+      txHash: "0xwrong",
+    };
+    const res = await app.inject({
+      method: "POST", url: "/v1/payments/webhook/crypto",
+      headers: { "x-signature": sign(event, CRYPTO_SECRET) },
+      payload: event,
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().data).toMatchObject({ processed: false, reason: "wrong_payment_type" });
+    expect(credits).toHaveLength(0);
+    expect((await repo.findById(withdrawal.id))?.status).toBe("awaiting_approval");
+    await app.close();
+  });
+
+  it("ignores a fiat deposit confirmation for a crypto payment", async () => {
+    const app = await build();
+    const deposit = await repo.create({
+      userId: "user-1",
+      direction: "deposit",
+      method: "crypto",
+      currency: "BTC",
+      amount: "0.5",
+      status: "pending",
+      provider: "crypto",
+    });
+    const event = { eventId: "fiat-for-crypto-1", paymentId: deposit.id, status: "confirmed" };
+    const res = await app.inject({
+      method: "POST", url: "/v1/payments/webhook/fiat",
+      headers: { "x-signature": sign(event, FIAT_SECRET) },
+      payload: event,
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().data).toMatchObject({ processed: false, reason: "wrong_payment_type" });
+    expect(credits).toHaveLength(0);
+    expect((await repo.findById(deposit.id))?.status).toBe("pending");
+    await app.close();
+  });
+
   it("rejects an unsigned or forged webhook", async () => {
     const app = await build();
     const event = { eventId: "evt-3", paymentId: "x", confirmations: 99, network: "TRX" };
@@ -301,7 +362,7 @@ describe("payment service HTTP", () => {
     const app = await build(false);
     const dep = await app.inject({ method: "POST", url: "/v1/payments/deposit/crypto", headers: user, payload: { coin: "BTC", network: "BTC" } });
     const paymentId = dep.json().data.paymentId;
-    const event = { eventId: "evt-4", paymentId, amount: "0.5", confirmations: 3, network: "BTC" };
+    const event = { eventId: "evt-4", paymentId, address: dep.json().data.address, amount: "0.5", confirmations: 3, network: "BTC" };
     const res = await app.inject({
       method: "POST", url: "/v1/payments/webhook/crypto",
       headers: { "x-signature": sign(event, CRYPTO_SECRET) },
@@ -403,7 +464,7 @@ describe("payment service HTTP", () => {
     })).statusCode).toBe(200);
     // now rejected: approving it must not quietly re-decide it
     expect((await app.inject({
-      method: "POST", url: `/internal/payments/${id}/review`, headers, payload: { decision: "approved" },
+      method: "POST", url: `/internal/payments/${id}/review`, headers, payload: { decision: "approved", adminId: "33333333-3333-4333-8333-333333333333" },
     })).statusCode).toBe(409);
     // and nothing was taken
     expect(debits).toHaveLength(0);
@@ -453,6 +514,67 @@ describe("payment service HTTP", () => {
       payload: { method: "crypto", amount: "50", destination: { address: "TXYZ" } },
     });
     expect(res.json().data).toMatchObject({ status: "approved", requiresApproval: false });
+    await app.close();
+  });
+
+  it("holds a small withdrawal when the real balance cannot be read", async () => {
+    const app = await build(false);
+    const res = await app.inject({
+      method: "POST", url: "/v1/payments/withdraw", headers: user,
+      payload: { method: "crypto", amount: "50", destination: { address: "TXYZ" } },
+    });
+    expect(res.json().data).toMatchObject({ status: "awaiting_approval", requiresApproval: true });
+    expect(debits).toHaveLength(0);
+    await app.close();
+  });
+
+  it("scores the real withdrawal history instead of always auto-approving", async () => {
+    const app = await build();
+    // Three normal withdrawals in 24h cross the velocity threshold.
+    for (const amount of ["10", "20", "30"]) {
+      const res = await app.inject({
+        method: "POST", url: "/v1/payments/withdraw", headers: user,
+        payload: { method: "crypto", amount, destination: { address: "TXYZ" } },
+      });
+      expect(res.statusCode).toBe(201);
+    }
+    const latest = await app.inject({
+      method: "POST", url: "/v1/payments/withdraw", headers: user,
+      payload: { method: "crypto", amount: "40", destination: { address: "TXYZ" } },
+    });
+    expect(latest.json().data).toMatchObject({ status: "awaiting_approval" });
+    await app.close();
+  });
+
+  it("replays a withdrawal idempotency key instead of debiting twice", async () => {
+    const app = await build();
+    const first = await app.inject({
+      method: "POST", url: "/v1/payments/withdraw", headers: user,
+      payload: { method: "crypto", amount: "50", destination: { address: "TXYZ" }, idempotencyKey: "wd-replay" },
+    });
+    expect(first.statusCode).toBe(201);
+    const second = await app.inject({
+      method: "POST", url: "/v1/payments/withdraw", headers: user,
+      payload: { method: "crypto", amount: "50", destination: { address: "TXYZ" }, idempotencyKey: "wd-replay" },
+    });
+    expect(second.statusCode).toBe(200);
+    expect(second.json().data.paymentId).toBe(first.json().data.paymentId);
+    expect(debits).toHaveLength(1);
+    await app.close();
+  });
+
+  it("rejects a withdrawal idempotency replay that names a different amount", async () => {
+    const app = await build();
+    const first = await app.inject({
+      method: "POST", url: "/v1/payments/withdraw", headers: user,
+      payload: { method: "crypto", amount: "50", destination: { address: "TXYZ" }, idempotencyKey: "wd-mismatch" },
+    });
+    const second = await app.inject({
+      method: "POST", url: "/v1/payments/withdraw", headers: user,
+      payload: { method: "crypto", amount: "60", destination: { address: "TXYZ" }, idempotencyKey: "wd-mismatch" },
+    });
+    expect(second.statusCode).toBe(409);
+    expect(debits).toHaveLength(1);
     await app.close();
   });
 

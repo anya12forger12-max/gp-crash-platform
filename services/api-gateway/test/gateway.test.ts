@@ -167,6 +167,16 @@ describe("api-gateway", () => {
     await app.close();
   });
 
+  it("forwards query strings to the upstream", async () => {
+    const proxy = fakeUpstream({ body: JSON.stringify({ success: true, data: {} }) });
+    const app = await buildGateway({ responsibleGaming: async () => ({ allowed: true }), env, redis: new Redis(), proxy });
+    const res = await app.inject({ method: "GET", url: "/v1/payments?limit=1&status=pending", headers: { authorization: `Bearer ${playerToken}` } });
+    expect(res.statusCode).toBe(200);
+    const calls = (proxy as ReturnType<typeof vi.fn>).mock.calls as [string, RequestInit][];
+    expect(calls[0]?.[0]).toContain("/v1/payments?limit=1&status=pending");
+    await app.close();
+  });
+
   it("injects X-User-Id/X-Device-Id/X-Role for authenticated requests", async () => {
     const proxy = fakeUpstream({});
     const app = await buildGateway({ responsibleGaming: async () => ({ allowed: true }), env, redis: new Redis(), proxy });

@@ -17,6 +17,18 @@ const repo = new PgPaymentRepository(pool);
 
 const wallet = env.WALLET_URL
   ? {
+      balance: async (userId: string) => {
+        try {
+          const res = await fetchWithTimeout(`${env.WALLET_URL}/internal/wallet/balances/${userId}`, {
+            headers: { "x-service-token": env.SERVICE_TOKEN },
+          });
+          if (!res.ok) return null;
+          const body = (await res.json().catch(() => ({}))) as { data?: { balance?: string } };
+          return typeof body.data?.balance === "string" ? body.data.balance : null;
+        } catch {
+          return null;
+        }
+      },
       credit: async (input: {
         userId: string;
         amount: string;

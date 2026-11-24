@@ -662,13 +662,14 @@ export async function buildGateway(opts: GatewayBuildOptions): Promise<FastifyIn
   });
 
   app.all("/v1/*", async (req, reply) => {
-    const path = req.url.split("?")[0] ?? req.url;
+    const requestedUrl = new URL(req.url, "http://gateway.invalid");
+    const path = requestedUrl.pathname;
     if (path === "/v1/health") return;
     const [, , prefix] = path.split("/");
     if (prefix && ROUTE_MAP[prefix] && env[ROUTE_MAP[prefix]]) {
       const upstream = env[ROUTE_MAP[prefix]];
       const isAdminPath = prefix === "admin";
-      const target = new URL(`${upstream}${path}`);
+      const target = new URL(`${upstream}${path}${requestedUrl.search}`);
       const headers: Record<string, string> = {
         // A bodyless POST (e.g. /v1/auth/logout) must not gain a JSON content
         // type here: Fastify rejects `content-type: application/json` with an
