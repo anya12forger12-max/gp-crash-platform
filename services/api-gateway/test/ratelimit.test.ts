@@ -11,10 +11,20 @@ it("rate limiter: 3 requests against max 2 – third blocked", async () => {
   expect(r1.allowed).toBe(true);
   expect(r2.allowed).toBe(true);
   expect(r3.allowed).toBe(false);
-  const ttl = await redis.pttl("ratelimit:user-123");
+  const ttl = await redis.pttl("ratelimit:user-123:1.1.1.1");
   console.log("TTL", ttl);
   expect(ttl).toBeGreaterThan(0);
   expect(ttl).toBeLessThanOrEqual(60_000);
+});
+
+it("rate limiter: a stolen token used from another IP cannot exhaust the victim's budget", async () => {
+  const redis = new Redis();
+  const first = await checkRateLimit(redis, "user-456", "1.1.1.1", 1, 60_000);
+  const fromVictim = await checkRateLimit(redis, "user-456", "1.1.1.1", 1, 60_000);
+  const fromAttacker = await checkRateLimit(redis, "user-456", "9.9.9.9", 1, 60_000);
+  expect(first.allowed).toBe(true);
+  expect(fromVictim.allowed).toBe(false);
+  expect(fromAttacker.allowed).toBe(true);
 });
 
 it("rate limiter: fails closed when Redis is down", async () => {
