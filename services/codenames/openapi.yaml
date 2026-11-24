@@ -14,9 +14,26 @@ paths:
             application/json:
               schema:
                 type: object
+  /v1/codenames/games/{gameId}/join:
+    post:
+      summary: Join a game as a guesser
+      operationId: joinCodenamesGame
+      parameters:
+        - name: gameId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Seated player
+        "403":
+          description: Game has ended
   /v1/codenames/games/{gameId}:
     get:
-      summary: Get a codenames game
+      summary: Get a codenames game (redacted for guessers)
+      description: Only seated players may read state. Guessers receive a flat board; the assassin word and team assignments are never disclosed.
       operationId: getCodenamesGame
       parameters:
         - name: gameId
@@ -52,7 +69,7 @@ paths:
                 type: object
   /v1/codenames/games/{gameId}/status:
     post:
-      summary: Update codenames game status
+      summary: Update codenames game status (host or admin only)
       operationId: updateCodenamesGameStatus
       parameters:
         - name: gameId
