@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect } from "vitest";
 import { randomUUID } from "node:crypto";
 import RedisMock from "ioredis-mock";
 import type Redis from "ioredis";
@@ -8,7 +8,7 @@ type TypeRedis = Redis;
 
 import { buildGameService } from "../src/app.js";
 import { CrashRoundEngine, type RoundEngineConfig } from "../src/engine.js";
-import { createCrashAdapter, createRouletteEngine, createSlotEngine, GameRegistry } from "../src/engines/index.js";
+import { createCrashAdapter, createRouletteEngine, createSlotEngine, GameRegistry, type GameEngine } from "../src/engines/index.js";
 import { gameEnvSchema } from "../src/env.js";
 import { FakeGameRepository } from "./fake-repo.js";
 import { FakeWalletClient } from "./fake-wallet.js";
@@ -536,5 +536,123 @@ describe("instant games through the service", () => {
     });
     expect(res.statusCode).toBe(401);
     expect(wallet.ledger).toHaveLength(0);
+  });
+
+  it("never takes the stake when outcome resolution fails", async () => {
+    const slot = createSlotEngine();
+    const broken: GameEngine = {
+      code: slot.code,
+      displayName: slot.displayName,
+      mode: slot.mode,
+      supportsAutoCashout: slot.supportsAutoCashout,
+      isWinningAt: (cp, m) => slot.isWinningAt(cp, m),
+      cashoutPayout: (s, m) => slot.cashoutPayout(s, m),
+      roundOutcome: (r) => slot.roundOutcome(r),
+      resolveBet: () => {
+        throw new Error("reels unavailable");
+      },
+    };
+    const registry = new GameRegistry().register(createCrashAdapter()).register(createRouletteEngine()).register(broken);
+    const { app, wallet, repo } = await build(true, undefined, registry);
+    const res = await app.inject({
+      method: "POST",
+      url: "/v1/games/instant/slot/bets",
+      headers: asUser(),
+      payload: { userId: USER, amount: "10.00000000", idempotencyKey: randomUUID() },
+    });
+    expect(res.statusCode).toBe(500);
+    expect(wallet.ledger).toHaveLength(0);
+    expect(repo.bets).toHaveLength(0);
+  });
+
+  it("returns the stake when the bet row cannot be inserted", async () => {
+    const wallet = new FakeWalletClient({ [USER]: "100" });
+    const { app, repo } = await build(true, wallet);
+    repo.failInserts = true;
+    const res = await app.inject({
+      method: "POST",
+      url: "/v1/games/instant/slot/bets",
+      headers: asUser(),
+      payload: { userId: USER, amount: "10.00000000", idempotencyKey: randomUUID() },
+    });
+    expect(res.statusCode).toBeGreaterThanOrEqual(500);
+    expect(repo.bets).toHaveLength(0);
+    expect(wallet.balances.get(USER)).toBe("100");
+    expect(wallet.ledger.filter((e) => e.type === "bet_refund")).toHaveLength(1);
+  });
+
+  /** Place spins until one wins, so the payout path is exercised deterministically. */
+  interface WinData {
+    bet: { id: string; status: string };
+    outcome: { status: string; payout: string };
+  }
+
+  async function firstWin(app: Built["app"]): Promise<{ betId: string; key: string; data: WinData }> {
+    for (let i = 0; i < 60; i++) {
+      const key = randomUUID();
+      const res = await app.inject({
+        method: "POST",
+        url: "/v1/games/instant/slot/bets",
+        headers: asUser(),
+        payload: { userId: USER, amount: "10.00000000", idempotencyKey: key },
+      });
+      const data = res.json().data as WinData;
+      if (data?.outcome?.status === "won") return { betId: data.bet.id, key, data };
+    }
+    throw new Error("no winning spin in 60 tries");
+  }
+
+  it("queues an unpaid win durably and repairs it when the key is replayed", async () => {
+    // three failures consume the whole creditWithRetry window; the next credit
+    // (the replay) succeeds, which is exactly the recovery being tested.
+    const wallet = new FakeWalletClient({ [USER]: "100000.00000000" }, { failCreditTimes: 3 });
+    const { app, repo, published } = await build(true, wallet);
+    const { betId, key, data } = await firstWin(app);
+
+    expect(data.bet.status).toBe("placed");
+    expect((await repo.getBet(betId))!.status).toBe("placed");
+    expect(repo.instantPayouts).toMatchObject([
+      { betId, userId: USER, idempotencyKey: `instant-payout:${betId}` },
+    ]);
+    const owed = repo.instantPayouts[0]!.amount;
+    expect(Number(owed)).toBeGreaterThan(0);
+    expect(wallet.ledger.filter((e) => e.type === "payout")).toHaveLength(0);
+    // no settlement event yet: History keys on betId, so a `placed` placeholder
+    // would permanently hide the real win once the payout lands
+    expect(published.filter((e) => e.type === "bet.settled" && e.payload.betId === betId)).toHaveLength(0);
+
+    const replay = await app.inject({
+      method: "POST",
+      url: "/v1/games/instant/slot/bets",
+      headers: asUser(),
+      payload: { userId: USER, amount: "10.00000000", idempotencyKey: key },
+    });
+    expect(replay.statusCode).toBe(200);
+    expect(replay.json().data).toMatchObject({ replay: true, payoutDelivered: true });
+    expect((await repo.getBet(betId))!.status).toBe("cashed_out");
+    expect(repo.instantPayouts).toHaveLength(0);
+    expect(wallet.ledger.filter((e) => e.type === "payout")).toHaveLength(1);
+    expect(published.filter((e) => e.type === "bet.settled" && e.payload.betId === betId)).toMatchObject([
+      { payload: { status: "cashed_out", payout: owed } },
+    ]);
+  });
+
+  it("drains pending instant payouts from the internal outbox", async () => {
+    const wallet = new FakeWalletClient({ [USER]: "100000.00000000" }, { failCreditTimes: 3 });
+    const { app, repo } = await build(true, wallet);
+    const { betId } = await firstWin(app);
+    expect(repo.instantPayouts).toHaveLength(1);
+
+    const denied = await app.inject({ method: "POST", url: "/internal/payouts/replay" });
+    expect(denied.statusCode).toBe(401);
+    const drained = await app.inject({
+      method: "POST",
+      url: "/internal/payouts/replay",
+      headers: { "x-service-token": env.SERVICE_TOKEN },
+    });
+    expect(drained.statusCode).toBe(200);
+    expect(drained.json().data).toMatchObject({ replayed: 1, failed: 0, pending: 0 });
+    expect((await repo.getBet(betId))!.status).toBe("cashed_out");
+    expect(wallet.ledger.filter((e) => e.type === "payout")).toHaveLength(1);
   });
 });
