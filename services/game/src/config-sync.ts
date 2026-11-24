@@ -18,6 +18,19 @@ export interface ConfigSource {
   getGameByCode(code: string): Promise<{ code: string; enabled: boolean } | null>;
   getConfig(key: string): Promise<unknown | null>;
   setConfig(key: string, value: unknown): Promise<void>;
+  /** Copy the authoritative admin values into this service's mirror. Optional so
+   * lightweight test doubles that only exercise event mirroring still compile. */
+  mirrorAdminConfig?(keys: readonly string[]): Promise<number>;
+}
+
+/**
+ * Reconcile the local mirror with admin before deriving engine config. An event
+ * published while this process was down would otherwise be lost forever: the
+ * mirror would keep yesterday's value and nothing would replay the change.
+ */
+export async function reconcileEngineConfigFromAdmin(repo: ConfigSource): Promise<number> {
+  if (!repo.mirrorAdminConfig) return 0;
+  return repo.mirrorAdminConfig(ENGINE_CONFIG_KEYS);
 }
 
 /**

@@ -859,6 +859,28 @@ export class PgGameRepository implements GameRepository {
       [key, JSON.stringify(value)],
     );
   }
+
+  async mirrorAdminConfig(keys: readonly string[]): Promise<number> {
+    try {
+      // The admin service is the authority. A value changed while this process
+      // was down has no live event to replay, so startup copies the authoritative
+      // rows into the local mirror before any engine or route reads it.
+      const res = await this.pool.query(
+        `INSERT INTO platform_config (key, value, updated_at)
+         SELECT key, value, now() FROM admin.platform_config WHERE key = ANY($1::text[])
+         ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`,
+        [[...keys]],
+      );
+      return res.rowCount ?? 0;
+    } catch (err) {
+      // A deployment that has not migrated admin yet still boots with the
+      // game-local defaults. Every other failure must surface: silently
+      // serving stale financial limits is worse than a loud failed start.
+      const code = (err as { code?: string }).code;
+      if (code === "42P01" || code === "3F000") return 0;
+      throw err;
+    }
+  }
 }
 
 // ---- PostgreSQL numeric columns come back as strings/lookups; tidy for domain use ----

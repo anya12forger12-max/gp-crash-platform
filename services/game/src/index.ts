@@ -8,7 +8,7 @@ import { CrashRoundEngine, type PublishEvent } from "./engine.js";
 import { HttpWalletClient } from "./wallet.js";
 import { buildGameService } from "./app.js";
 import { createCrashAdapter, createSlotEngine, createRouletteEngine, GameRegistry } from "./engines/index.js";
-import { loadEngineConfig, syncEngineConfig } from "./config-sync.js";
+import { loadEngineConfig, reconcileEngineConfigFromAdmin, syncEngineConfig } from "./config-sync.js";
 
 const env = loadEnv(gameEnvSchema);
 const { PORT, DATABASE_URL } = env;
@@ -29,6 +29,10 @@ await assertDependenciesReachable({ redis, pool });
 const repo = new PgGameRepository(pool);
 const wallet = new HttpWalletClient(env.WALLET_URL, walletServiceToken(env));
 
+// Admin owns platform_config. Reconcile before deriving config so a change
+// published while the process was down is not silently replaced by yesterday's
+// local mirror.
+const mirrored = await reconcileEngineConfigFromAdmin(repo);
 const config = await loadEngineConfig(repo);
 
 const engine = new CrashRoundEngine({

@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import { FakeGameRepository } from "./fake-repo.js";
-import { ENGINE_CONFIG_KEYS, loadEngineConfig, syncEngineConfig } from "../src/config-sync.js";
+import { ENGINE_CONFIG_KEYS, loadEngineConfig, reconcileEngineConfigFromAdmin, syncEngineConfig } from "../src/config-sync.js";
 import type { RoundEngineConfig } from "../src/engine.js";
 
 /** Records what the engine was told, standing in for CrashRoundEngine.updateConfig. */
@@ -96,5 +96,26 @@ describe("game config sync", () => {
   it("refuses to derive a config when the game is disabled", async () => {
     repo.games = repo.games.map((g) => ({ ...g, enabled: false }));
     await expect(loadEngineConfig(repo)).rejects.toThrow(/missing or disabled/);
+  });
+
+  it("reconciles the local mirror from authoritative admin values at startup", async () => {
+    // A superadmin changed house_edge while the game process was down. There is
+    // no live config.updated event to replay, so startup must read admin.
+    await repo.setConfig("house_edge", 0.01);
+    repo.adminConfig.set("house_edge", 0.05);
+    repo.adminConfig.set("max_bet", 750);
+    repo.adminConfig.set("ad_banner_slot", "ignored");
+
+    expect(await reconcileEngineConfigFromAdmin(repo)).toBe(2);
+    expect(await repo.getConfig("house_edge")).toBe(0.05);
+    expect(await repo.getConfig("max_bet")).toBe(750);
+    expect(await repo.getConfig("ad_banner_slot")).toBeNull();
+    expect(await loadEngineConfig(repo)).toMatchObject({ houseEdge: 0.05, maxBet: "750" });
+  });
+
+  it("keeps local defaults for keys admin has never set", async () => {
+    await repo.setConfig("min_bet", 25);
+    expect(await reconcileEngineConfigFromAdmin(repo)).toBe(0);
+    expect(await repo.getConfig("min_bet")).toBe(25);
   });
 });

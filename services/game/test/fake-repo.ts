@@ -478,11 +478,24 @@ export class FakeGameRepository implements GameRepository {
     if (row && row.settledAt === null) row.settledAt = now();
   }
 
+  /** Stands in for admin.platform_config so startup reconciliation is testable. */
+  adminConfig = new Map<string, unknown>();
+
   async getConfig(key: string): Promise<unknown | null> {
     return this.config.get(key) ?? null;
   }
 
   async setConfig(key: string, value: unknown): Promise<void> {
     this.config.set(key, value);
+  }
+
+  async mirrorAdminConfig(keys: readonly string[]): Promise<number> {
+    let copied = 0;
+    for (const key of keys) {
+      if (!this.adminConfig.has(key)) continue;
+      this.config.set(key, this.adminConfig.get(key));
+      copied++;
+    }
+    return copied;
   }
 }
