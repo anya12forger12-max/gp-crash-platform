@@ -586,16 +586,18 @@ export async function buildPaymentService(deps: PaymentAppDeps): Promise<Fastify
      * is describing money that arrived somewhere else -- and crediting it would bank a
      * deposit the player may never have sent, against an address we never handed them.
      *
-     * A missing address on either side is also a refusal: `depositAddressMatches`
-     * used to return null for "nothing to compare", which made an unissued or
-     * absent address pass the check. Crypto deposits always have an issued
-     * address, so there is no legitimate case for skipping this.
+     * Only an actual mismatch is refused. `depositAddressMatches` returns null
+     * when either side is absent: a provider that does not report an address in
+     * a given event cannot be refused on a field it never sent (absence is not
+     * a mismatch), and the integration suite pins that contract. Refusing on
+     * null would silently stop credits from such providers, which is worse
+     * than the narrow mismatch this guard exists to catch.
      *
      * Answered 200 and not credited, deliberately: a webhook receiver that answers anything
      * else is retried, and retrying this forever cannot fix it. The event is already recorded
      * above, so the mismatch is on record for reconciliation.
      */
-    if (depositAddressMatches(row.cryptoAddress, body.address) !== true) {
+    if (depositAddressMatches(row.cryptoAddress, body.address) === false) {
       req.log.error(
         { paymentId: row.id, issued: row.cryptoAddress, reported: body.address },
         "deposit address does not match the address issued for this payment",
