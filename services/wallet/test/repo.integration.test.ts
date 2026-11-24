@@ -1,67 +1,103 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import pg from "pg";
+import Decimal from "decimal.js";
 import { PgWalletRepository } from "../src/repo.js";
+import { DoubleEntryLedger } from "../src/ledger.js";
 
 const connectionString = process.env.DATABASE_URL;
 
 describe.skipIf(!connectionString)("wallet-repo (postgres integration)", () => {
   let pool: pg.Pool;
   let repo: PgWalletRepository;
+  let ledger: DoubleEntryLedger;
   let userId: string;
   let key: (name: string) => string;
+  let movementKeys: string[];
+  let userIds: string[];
 
   beforeEach(async () => {
     const searchPath = connectionString!.includes("options=") ? "" : "?options=-csearch_path%3Dwallet";
     pool = new pg.Pool({ connectionString: connectionString! + searchPath });
     repo = new PgWalletRepository(pool);
+    ledger = new DoubleEntryLedger(pool);
     userId = crypto.randomUUID();
+    userIds = [userId];
+    movementKeys = [];
     // Idempotency keys must be unique per run — the dev DB persists transactions.
     key = (name: string) => `${userId}${name}`;
   });
 
   afterEach(async () => {
     if (pool) {
-      // Cascade deletes transactions for this run's wallet, keeping the dev DB tidy.
-      await pool.query("DELETE FROM wallets WHERE user_id = $1", [userId]).catch(() => undefined);
+      // Movements are written by the ledger; clean its journal first, then the
+      // wallet read model. Cascades remove this run's transactions.
+      await pool.query(
+        `DELETE FROM journal_lines WHERE journal_entry_id IN (
+           SELECT id FROM journal_entries
+            WHERE reference_type = 'MOVEMENT' AND reference_id = ANY($1::text[])
+         )`,
+        [movementKeys],
+      ).catch(() => undefined);
+      await pool.query(
+        `DELETE FROM journal_entries
+          WHERE reference_type = 'MOVEMENT' AND reference_id = ANY($1::text[])`,
+        [movementKeys],
+      ).catch(() => undefined);
+      await pool.query("DELETE FROM ledger_accounts WHERE user_id = ANY($1::uuid[])", [userIds]).catch(() => undefined);
+      await pool.query("DELETE FROM wallets WHERE user_id = ANY($1::uuid[])", [userIds]).catch(() => undefined);
       await pool.end();
     }
   });
 
-  it("creates a wallet, applies movements, and replays idempotent keys", async () => {
+  const move = async (
+    input: { userId: string; type: "deposit" | "bet" | "payout"; amount: string; idempotencyKey: string },
+    signed: string,
+  ) => {
+    movementKeys.push(input.idempotencyKey);
+    return ledger.postMovement(
+      {
+        userId: input.userId,
+        amount: input.amount,
+        type: input.type,
+        referenceType: input.type === "deposit" ? "payment" : "bet",
+        referenceId: null,
+        idempotencyKey: input.idempotencyKey,
+      },
+      new Decimal(signed),
+    );
+  };
+
+  it("reads movements written by the ledger and replays an idempotent key", async () => {
     const wallet = await repo.createWallet(userId);
     expect(wallet.userId).toBe(userId);
 
-    const credit = await repo.applyMovement(
-      { userId, amount: "100.50000000", type: "deposit", referenceType: "payment", referenceId: null, idempotencyKey: key("dep") },
+    const credit = await move(
+      { userId, amount: "100.50000000", type: "deposit", idempotencyKey: key("dep") },
       "+100.50000000",
     );
     expect(credit.ok).toBe(true);
-    if (credit.ok) expect(credit.wallet.balance).toBe("100.5");
+    if (credit.ok) expect(credit.balance).toBe("100.50000000");
 
-    const replay = await repo.applyMovement(
-      { userId, amount: "100.50000000", type: "deposit", referenceType: "payment", referenceId: null, idempotencyKey: key("dep") },
+    const stored = await repo.getTransactionByIdempotencyKey(key("dep"));
+    expect(stored).toMatchObject({ type: "deposit", amount: "100.5", balanceAfter: "100.5" });
+    expect(await repo.findEntryByKey(key("dep"))).toEqual(stored);
+
+    const replay = await move(
+      { userId, amount: "100.50000000", type: "deposit", idempotencyKey: key("dep") },
       "+100.50000000",
     );
     expect(replay.ok).toBe(true);
-    if (replay.ok) expect(replay.wallet.balance).toBe("100.5");
+    if (replay.ok) expect(replay.created).toBe(false);
 
-    const debit = await repo.applyMovement(
-      { userId, amount: "30.25000000", type: "bet", referenceType: "bet", referenceId: null, idempotencyKey: key("bet1") },
+    const debit = await move(
+      { userId, amount: "30.25000000", type: "bet", idempotencyKey: key("bet1") },
       "-30.25000000",
     );
     expect(debit.ok).toBe(true);
-    if (debit.ok) expect(debit.wallet.balance).toBe("70.25");
-
-    const insufficient = await repo.applyMovement(
-      { userId, amount: "1000.00", type: "bet", referenceType: "bet", referenceId: null, idempotencyKey: key("bet2") },
-      "-1000.00",
-    );
-    expect(insufficient.ok).toBe(false);
-    if (!insufficient.ok) expect(insufficient.code).toBe("INSUFFICIENT_FUNDS");
+    expect((await repo.findWalletByUser(userId))?.balance).toBe("70.25");
 
     const txs = await repo.listTransactions(userId, { limit: 10 });
-    expect(txs.items.length).toBe(2);
-    expect(txs.items[0]!.type).toBe("bet");
+    expect(txs.items.map((t) => t.type)).toEqual(["bet", "deposit"]);
   }, 15000);
 
   it("pages transactions sharing one millisecond exactly once (composite cursor)", async () => {
@@ -98,31 +134,47 @@ describe.skipIf(!connectionString)("wallet-repo (postgres integration)", () => {
     expect(legacy.items.map((item) => item.id)).toEqual(ordered.rows.slice(2, 4).map((r) => r.id));
   }, 15000);
 
-  it("NO_WALLET when moving a user without a wallet", async () => {
+  it("returns NO_WALLET when moving a user without a wallet", async () => {
     const absent = crypto.randomUUID();
-    const res = await repo.applyMovement(
-      { userId: absent, amount: "5", type: "bet", referenceType: "bet", referenceId: null, idempotencyKey: key("absent") },
+    const res = await move(
+      { userId: absent, amount: "5", type: "bet", idempotencyKey: key("absent") },
       "-5",
     );
     expect(res.ok).toBe(false);
     if (!res.ok) expect(res.code).toBe("NO_WALLET");
   }, 15000);
 
+  it("returns INSUFFICIENT_FUNDS without writing a transaction", async () => {
+    await repo.createWallet(userId);
+    const res = await move(
+      { userId, amount: "1000", type: "bet", idempotencyKey: key("overdraw") },
+      "-1000",
+    );
+    expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.code).toBe("INSUFFICIENT_FUNDS");
+    expect(await repo.listTransactions(userId, { limit: 10 })).toMatchObject({ items: [] });
+  }, 15000);
+
   it("IDEMPOTENCY_CONFLICT when a key is replayed for a different user", async () => {
-    const userA = crypto.randomUUID();
+    const userA = userId;
     const userB = crypto.randomUUID();
+    userIds.push(userB);
     await repo.createWallet(userA);
     await repo.createWallet(userB);
-    const original = await repo.applyMovement(
-      { userId: userA, amount: "10", type: "deposit", referenceType: "payment", referenceId: null, idempotencyKey: key("shared") },
+    const original = await move(
+      { userId: userA, amount: "10", type: "deposit", idempotencyKey: key("shared") },
       "+10",
     );
     expect(original.ok).toBe(true);
-    const cross = await repo.applyMovement(
-      { userId: userB, amount: "10", type: "deposit", referenceType: "payment", referenceId: null, idempotencyKey: key("shared") },
+    const cross = await move(
+      { userId: userB, amount: "10", type: "deposit", idempotencyKey: key("shared") },
       "+10",
     );
     expect(cross.ok).toBe(false);
     if (!cross.ok) expect(cross.code).toBe("IDEMPOTENCY_CONFLICT");
+
+    // the second user's wallet and transaction list are untouched
+    expect((await repo.findWalletByUser(userB))?.balance).toBe("0");
+    expect(await repo.listTransactions(userB, { limit: 10 })).toMatchObject({ items: [] });
   }, 15000);
 });
