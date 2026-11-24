@@ -16,7 +16,8 @@ paths:
                 type: object
   /v1/gin-rummy/games/{gameId}:
     get:
-      summary: Get a gin rummy game
+      summary: Get a gin rummy game (own hand only)
+      description: Players only. The response carries `hand` for the caller and `opponent_hand_count`; neither player's raw hand array nor the stock pile is disclosed.
       operationId: getGinRummyGame
       parameters:
         - name: gameId
@@ -35,6 +36,7 @@ paths:
   /v1/gin-rummy/games/{gameId}/end:
     post:
       summary: End a gin rummy game
+      description: Players or admins only. No winner may be supplied by the client; the server derives it from the authoritative game state.
       operationId: endGinRummyGame
       parameters:
         - name: gameId
