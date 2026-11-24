@@ -133,7 +133,7 @@ export class FakePaymentRepository implements PaymentRepository {
     expected: PaymentStatus,
     next: PaymentStatus,
     adminId: string,
-    approver: "first" | "second",
+    _approver: "first" | "second",
   ): Promise<PaymentRow | null> {
     const row = this.payments.find((p) => p.id === id);
     if (!row) return null;

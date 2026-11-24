@@ -276,7 +276,7 @@ export class PgPaymentRepository implements PaymentRepository {
     expected: PaymentStatus,
     next: PaymentStatus,
     adminId: string,
-    approver: "first" | "second",
+    _approver: "first" | "second",
   ): Promise<PaymentRow | null> {
     const res = await this.pool.query<PaymentRow>(
       `UPDATE payments
