@@ -46,13 +46,16 @@ export async function createMessage(pool: pg.Pool, input: CreateMessageInput): P
 }
 
 export async function listMessages(pool: pg.Pool, room: string, limit: number = 50): Promise<ChatMessage[]> {
+  // Defence in depth: every caller gets a finite, positive page size even if a
+  // future route forgets to validate its query string.
+  const safeLimit = Number.isFinite(limit) ? Math.min(Math.max(1, Math.trunc(limit)), 100) : 50;
   const result = await pool.query(
     `SELECT id, room, user_id, username, content, created_at
      FROM chat_messages
      WHERE room = $1
      ORDER BY created_at DESC
      LIMIT $2`,
-    [room, limit],
+    [room, safeLimit],
   );
   return result.rows as ChatMessage[];
 }

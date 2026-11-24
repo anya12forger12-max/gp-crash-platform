@@ -45,6 +45,20 @@ export function resolveMessageRoom(urlRoom: string, bodyRoom: string | undefined
   return bodyRoom === urlRoom ? urlRoom : null;
 }
 
+export const MAX_MESSAGE_LIMIT = 100;
+const DEFAULT_MESSAGE_LIMIT = 50;
+
+/**
+ * A negative or non-numeric limit is invalid, not a request for "everything".
+ * Valid values are clamped to the platform's page size (00_shared_contracts.md).
+ */
+export function parseMessageLimit(raw: unknown): { ok: true; limit: number } | { ok: false } {
+  if (raw === undefined) return { ok: true, limit: DEFAULT_MESSAGE_LIMIT };
+  const parsed = z.coerce.number().int().min(1).safeParse(raw);
+  if (!parsed.success) return { ok: false };
+  return { ok: true, limit: Math.min(parsed.data, MAX_MESSAGE_LIMIT) };
+}
+
 export async function buildChatService(env: ChatEnv): Promise<FastifyInstance> {
   const app = Fastify({ logger: { level: env.LOG_LEVEL } });
 
@@ -99,9 +113,12 @@ export async function buildChatService(env: ChatEnv): Promise<FastifyInstance> {
   // ---------- list messages ----------
   app.get("/v1/chat/rooms/:room/messages", async (req, reply) => {
     const { room } = req.params as { room: string };
-    const limit = (req.query as { limit?: string }).limit ? Number((req.query as { limit?: string }).limit) : 50;
+    const parsedLimit = parseMessageLimit((req.query as { limit?: string }).limit);
+    if (!parsedLimit.ok) {
+      return reply.code(400).send({ error: "VALIDATION_ERROR", message: "invalid limit" });
+    }
     const pool = getPool(env.DATABASE_URL);
-    const messages = await listMessages(pool, room, limit);
+    const messages = await listMessages(pool, room, parsedLimit.limit);
     return reply.send({ messages });
   });
 

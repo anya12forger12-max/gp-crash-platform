@@ -30,6 +30,28 @@ paths:
               schema:
                 type: object
   /v1/chat/rooms/{roomId}/messages:
+    get:
+      summary: List recent chat messages
+      description: "The `limit` query parameter must be a positive integer; values above 100 are clamped and invalid values return 400."
+      operationId: listChatMessages
+      parameters:
+        - name: roomId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 50
+      responses:
+        "200":
+          description: Messages
+        "400":
+          description: Invalid limit
     post:
       summary: Post a chat message
       description: The room in the URL is authoritative. A `room` in the body is accepted only when it matches the URL; a mismatch is a 400.
