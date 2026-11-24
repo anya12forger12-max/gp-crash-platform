@@ -1,13 +1,10 @@
 import { useEffect, useState } from "react";
 import { Card, Chip, EmptyState, ErrorState, Money, Multiplier, Skeleton } from "@gp/ui";
 import { endpoints } from "../../api/client.js";
-import { useSelector } from "react-redux";
-import type { RootState } from "../../app/store.js";
 
-type Entry = { rank: number; userId: string; username: string; totalPayout: string; bestMultiplier: string };
+type Entry = { rank: number; username: string; totalPayout: string; bestMultiplier: string; isSelf?: boolean };
 
 export function LeaderboardScreen({ compact = false }: { compact?: boolean }) {
-  const { user } = useSelector((s: RootState) => s.session);
   const [period, setPeriod] = useState<"daily" | "weekly">("daily");
   const [entries, setEntries] = useState<Entry[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -42,11 +39,11 @@ export function LeaderboardScreen({ compact = false }: { compact?: boolean }) {
               key={e.rank}
               className={[
                 "flex items-center gap-3 border-b border-[var(--border)] p-3 last:border-0",
-                user?.id === e.userId ? "bg-[color-mix(in_srgb,var(--warning)_10%,transparent)]" : "",
+                e.isSelf ? "bg-[color-mix(in_srgb,var(--warning)_10%,transparent)]" : "",
               ].join(" ")}
             >
               <span className="tabular-nums w-8 text-center font-bold">{e.rank}</span>
-              <span className="min-w-0 flex-1 truncate text-[var(--text-sm)]">{e.username}{user?.id === e.userId ? " (you)" : ""}</span>
+              <span className="min-w-0 flex-1 truncate text-[var(--text-sm)]">{e.username}{e.isSelf ? " (you)" : ""}</span>
               <Multiplier value={Number(e.bestMultiplier)} size="sm" />
               <Money value={e.totalPayout} size="sm" />
             </div>

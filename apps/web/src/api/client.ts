@@ -553,7 +553,9 @@ export const endpoints = {
   leaderboard: (period: "daily" | "weekly" = "daily") =>
     api<{
       period: string;
-      entries: Array<{ rank: number; userId: string; username: string; totalPayout: string; bestMultiplier: string }>;
+      // Public boards withhold account ids. The server marks the viewer's own
+      // rows with `isSelf` from the gateway-injected x-user-id.
+      entries: Array<{ rank: number; username: string; totalPayout: string; bestMultiplier: string; isSelf?: boolean }>;
     }>(`/v1/leaderboard?period=${period}`),
   vipStatus: () =>
     api<{
