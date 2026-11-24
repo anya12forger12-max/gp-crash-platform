@@ -58,8 +58,10 @@ mock-crypto-provider and mock-fiat-provider for webhook testing
 Commands:
 cp .env.example .env
 pnpm install
-pnpm dev            # docker compose up + migrations + seed
-pnpm seed           # games, vip tiers, platform_config defaults, one admin
+pnpm dev            # local infrastructure + all services in dev mode
+pnpm migrate        # every service's schema and seed rows
+# The initial superadmin is created by admin-risk at startup from
+# SEED_ADMIN_EMAIL / SEED_ADMIN_PASSWORD. There is no standalone seed script.
 Android emulator reaches the backend at http://10.0.2.2:8080.
 5. Production Deployment Options
 Option A — Docker Compose on VPS (simpler)

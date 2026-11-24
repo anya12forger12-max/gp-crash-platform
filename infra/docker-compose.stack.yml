@@ -50,7 +50,7 @@ services:
     ports: ["3011:3011"]
     environment:
       ADMIN_JWT_SECRET: "local-admin-secret-0123456789abcdefghi"
-      ADMIN_JWT_TTL_MS: "1"
+      ADMIN_JWT_TTL_MS: "900000"
       ADMIN_RISK_URL: "http://admin-risk:3011"
       AUTH_URL: "http://auth:3001"
       CDN_BASE_URL: "http://cdn.localhost:9000"

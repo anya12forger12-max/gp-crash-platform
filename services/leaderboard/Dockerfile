@@ -32,4 +32,5 @@ ENV PORT=3020
 
 EXPOSE 3020
 
+HEALTHCHECK CMD wget -qO- http://127.0.0.1:3020/health || exit 1
 CMD ["node", "--import", "tsx", "services/leaderboard/dist/index.js"]

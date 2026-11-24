@@ -79,6 +79,24 @@ for dir in "$ROOT"/services/*/ "$ROOT"/apps/*/; do
   fi
 done
 
+# Root scripts that invoke scripts/* must point at a file that exists. Two
+# published commands (`pnpm seed`, `pnpm ota:publish`) referenced missing files;
+# every static gate stayed green until an operator followed the runbook.
+while IFS=$'\t' read -r name file; do
+  [ -n "$file" ] || continue
+  if [ ! -f "$ROOT/$file" ]; then
+    printf '  root script %-16s references missing file %s\n' "$name" "$file"
+    fail=1
+  fi
+done < <(node -e '
+  const p = require(process.argv[1]);
+  for (const [name, cmd] of Object.entries(p.scripts ?? {})) {
+    for (const file of String(cmd).match(/scripts\/[A-Za-z0-9._-]+\.(?:sh|mjs|ts)/g) ?? []) {
+      console.log(`${name}\t${file}`);
+    }
+  }
+' "$ROOT/package.json")
+
 if [ "$fail" -ne 0 ]; then
   echo "service-scripts check FAILED: every service must declare ${REQUIRED[*]} (plus migrate where it owns a schema)"
   exit 1

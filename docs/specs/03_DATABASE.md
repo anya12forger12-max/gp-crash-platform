@@ -317,7 +317,7 @@ Extra Redis Keys
 | otp:ratelimit:{login} | String (TTL 60s) | Auth | 1 OTP per minute |
 | ws:online | Set | Realtime | Online userIds for stats |
 | dlq:{event} | Stream | event-bus | Dead-letter events |
-Seed Data (pnpm seed)
+Seed Data (pnpm migrate, plus admin-risk startup for the first superadmin)
 games: { code: 'crash', name: 'Crash', enabled: true }
 vip_tiers: Bronze (0), Silver, Gold, Platinum, Diamond with thresholds/rates from config
 platform_config: min_bet, max_bet, max_payout, house_edge (0.01), betting_window_ms (5000), tick_interval_ms (100), withdrawal_min, withdrawal_max, withdrawal_approval_threshold, deposit_confirmations, referral_depth, referral_percents, abnormal_win thresholds, shared_ip threshold

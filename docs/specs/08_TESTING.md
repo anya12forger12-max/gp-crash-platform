@@ -35,6 +35,6 @@ Password reset: OTP expiry, max attempts, all sessions revoked
 Leaderboard: daily and weekly totals correct after settled bets
 Admin aggregation: user detail returns partial data when one service is down
 Error codes: every code in 02_API.md is produced by at least one test
-Seed script: fresh DB + pnpm seed gives a working platform
+Seeding: fresh DB + pnpm migrate gives a working platform (VIP tiers and platform config come from migrations; the initial superadmin comes from admin-risk startup)
 Frontend Tests
 See 06_FRONTEND.md Part 7.

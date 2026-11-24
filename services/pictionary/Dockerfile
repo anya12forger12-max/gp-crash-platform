@@ -32,4 +32,5 @@ ENV PORT=3021
 
 EXPOSE 3021
 
+HEALTHCHECK CMD wget -qO- http://127.0.0.1:3021/health || exit 1
 CMD ["node", "--import", "tsx", "services/pictionary/dist/index.js"]

@@ -24,7 +24,14 @@ cd "$ROOT"
 red() { printf '\033[31m%s\033[0m\n' "$*"; }
 green() { printf '\033[32m%s\033[0m\n' "$*"; }
 
-SERVICES=(auth wallet game history payment vip referral ota realtime admin-risk responsible-gaming rewards tournaments api-gateway promotions)
+# Derive the list from the tree instead of a hand-maintained array: the forked
+# @gg services were added to the stack but left out of this gate, so their
+# copy-pasted Dockerfiles shipped without health probes.
+mapfile -t SERVICES < <(find services -mindepth 2 -maxdepth 2 -name Dockerfile -printf '%h\n' | sed 's|^services/||' | sort)
+if [[ ${#SERVICES[@]} -ne $(find services -mindepth 2 -maxdepth 2 -name Dockerfile | wc -l) ]]; then
+  red "  could not enumerate every service Dockerfile"
+  exit 1
+fi
 fail=0
 
 echo "checking Dockerfile / package / port agreement ..."
@@ -40,8 +47,10 @@ for svc in "${SERVICES[@]}"; do
   fi
 
   pkg="$(node -e "console.log(require('./services/$svc/package.json').name)")"
-  build_target="$(grep -oE 'pnpm --filter @gp/[a-z0-9-]+ build' "$df" | head -1 | grep -oE '@gp/[a-z0-9-]+')"
-  copy_target="$(grep -oE '^COPY services/[a-z0-9-]+ ' "$df" | head -1 | awk '{print $2}')"
+  # forked services use the @gg scope and COPY a subdirectory, so match the
+  # whole scoped package name and stop the copy match at / or whitespace
+  build_target="$(grep -oE 'pnpm --filter @[a-z0-9-]+/[a-z0-9-]+ build' "$df" | head -1 | grep -oE '@[a-z0-9-]+/[a-z0-9-]+')"
+  copy_target="$(grep -oE '^COPY services/[a-z0-9-]+(/| )' "$df" | head -1 | grep -oE 'services/[a-z0-9-]+')"
   run_target="$(grep -oE 'services/[a-z0-9-]+/dist/index\.js' "$df" | head -1 | cut -d/ -f2)"
   expose="$(grep -oE '^EXPOSE [0-9]+' "$df" | awk '{print $2}')"
   health_port="$(grep -oE 'HEALTHCHECK CMD wget -qO- http://[^ /]*:[0-9]+' "$df" | grep -oE '[0-9]+$' | head -1)"

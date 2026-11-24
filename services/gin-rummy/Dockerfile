@@ -32,4 +32,5 @@ ENV PORT=3019
 
 EXPOSE 3019
 
+HEALTHCHECK CMD wget -qO- http://127.0.0.1:3019/health || exit 1
 CMD ["node", "--import", "tsx", "services/gin-rummy/dist/index.js"]

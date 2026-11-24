@@ -32,4 +32,5 @@ ENV PORT=3018
 
 EXPOSE 3018
 
+HEALTHCHECK CMD wget -qO- http://127.0.0.1:3018/health || exit 1
 CMD ["node", "--import", "tsx", "services/game-engine/dist/index.js"]
