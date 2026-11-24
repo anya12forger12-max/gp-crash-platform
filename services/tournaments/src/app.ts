@@ -61,6 +61,8 @@ export interface TournamentWallet {
     type: "payout" | "bet_refund";
     idempotencyKey: string;
   }): Promise<{ ok: boolean; code?: string; message?: string }>;
+  /** Prove whether a debit with this key actually committed after a lost response. */
+  lookupDebit(idempotencyKey: string): Promise<{ found: boolean }>;
 }
 
 export interface PlayerStateLookup {
@@ -77,6 +79,16 @@ export interface PlayerStateLookup {
 }
 
 export type ExclusionState = "not-excluded" | "excluded" | "unknown";
+
+/**
+ * Wallet answers that prove no money moved. An explicit refusal must release
+ * the reservation but never credit a refund: that would mint withdrawable funds
+ * for a player who was simply short of balance. A lost or generic response is
+ * resolved by looking up the idempotency key, never by guessing.
+ */
+const DEFINITE_WALLET_REFUSALS = new Set([
+  "INSUFFICIENT_FUNDS", "NO_WALLET", "VALIDATION_ERROR", "IDEMPOTENCY_CONFLICT",
+]);
 
 function publicSend<T>(req: FastifyRequest, data: T): { request_id: string; success: true; data: T } {
   return { request_id: String(req.id ?? ""), success: true as const, data };
@@ -113,6 +125,16 @@ function realWallet(env: TournamentsEnv): TournamentWallet {
   return {
     debit: (input) => post("/internal/wallet/debit", { ...input, referenceType: "bet" }),
     credit: (input) => post("/internal/wallet/credit", { ...input, referenceType: "bet" }),
+    lookupDebit: async (key) => {
+      if (!env.WALLET_URL) return { found: false };
+      const res = await fetchWithTimeout(
+        `${env.WALLET_URL.replace(/\/$/, "")}/internal/wallet/idempotency/${encodeURIComponent(key)}`,
+        { method: "GET", headers: { "x-service-token": walletServiceToken(env) } },
+      );
+      if (res.status !== 200) return { found: false };
+      const parsed = (await res.json().catch(() => ({}))) as { data?: { found?: boolean } };
+      return { found: parsed.data?.found === true };
+    },
   };
 }
 
@@ -230,6 +252,7 @@ export async function buildTournamentsService(
       };
       if (!p.userId || !p.tournamentId) return;
       await opts.repo.recordPlay({
+        eventId: envelope.id,
         tournamentId: p.tournamentId,
         userId: p.userId,
         winnings: p.payout ?? "0",
@@ -330,28 +353,69 @@ export async function buildTournamentsService(
 
     // The slot is taken first, under a lock, so the capacity check and the pool
     // growth are consistent. Money is only taken once there is an entry to pay
-    // for; if the debit then fails the entry is refunded by the wallet's own
-    // compensating path rather than left here as a free seat.
+    // for. If the wallet answer is lost, the idempotency key is queried before
+    // anything is released or refunded: guessing here would either mint funds
+    // or sell a free seat.
     const reserved = await opts.repo.tryReserveEntry(t.id, userId, fee);
     if (!reserved.ok) return deny(reply, 409, ERROR_CODES.IDEMPOTENCY_CONFLICT, reserved.reason);
 
-    const paid = await wallet.debit({
+    const release = () => opts.repo.releaseEntry({
+      tournamentId: t.id,
       userId,
-      amount: fee,
-      type: "bet",
-      idempotencyKey: `tournament-entry:${t.code}:${userId}`,
+      entryId: reserved.entryId,
+      stake: fee,
     });
-    if (!paid.ok) {
-      req.log.error({ tournament: t.code, code: paid.code }, "entry fee debit failed");
-      // refund the fee the wallet never took, and be explicit that the seat is
-      // gone, so a retry is a fresh entry rather than a silent double charge
-      await wallet.credit({
+    const debitKey = `tournament-entry:${t.code}:${userId}`;
+
+    /**
+     * Resolve a lost/generic wallet answer. Only a confirmed ledger entry lets
+     * the reservation stand; without one the seat goes back to the pool and no
+     * compensating credit is issued (there is nothing to compensate).
+     */
+    const debitCommitted = async (reason: string): Promise<boolean> => {
+      try {
+        const { found } = await wallet.lookupDebit(debitKey);
+        if (found) {
+          // The debit did commit, so the player has paid for this reserved seat.
+          req.log.warn({ tournament: t.code, reason }, "entry fee debit confirmed by lookup");
+          return true;
+        }
+        req.log.error({ tournament: t.code, reason }, "entry fee debit not found by lookup");
+      } catch (err) {
+        // Cannot prove payment: fail closed rather than issuing an unbacked
+        // credit or leaving a seat funded by other entrants.
+        req.log.error({ err, tournament: t.code, reason }, "entry fee debit lookup failed");
+      }
+      await release();
+      return false;
+    };
+
+    let paid: Awaited<ReturnType<TournamentWallet["debit"]>>;
+    try {
+      paid = await wallet.debit({
         userId,
         amount: fee,
-        type: "bet_refund",
-        idempotencyKey: `tournament-entry-refund:${t.code}:${userId}`,
+        type: "bet",
+        idempotencyKey: debitKey,
       });
-      return deny(reply, 502, ERROR_CODES.SERVICE_UNAVAILABLE, "entry fee could not be taken");
+    } catch (err) {
+      req.log.error({ err, tournament: t.code }, "entry fee debit threw");
+      if (!(await debitCommitted("transport error"))) {
+        return deny(reply, 502, ERROR_CODES.SERVICE_UNAVAILABLE, "entry fee could not be taken");
+      }
+      paid = { ok: true };
+    }
+
+    if (!paid.ok) {
+      req.log.error({ tournament: t.code, code: paid.code }, "entry fee debit failed");
+      // A definite refusal moved no money: release the seat and issue no refund.
+      if (paid.code && DEFINITE_WALLET_REFUSALS.has(paid.code)) {
+        await release();
+        return deny(reply, 502, ERROR_CODES.SERVICE_UNAVAILABLE, "entry fee could not be taken");
+      }
+      if (!(await debitCommitted(`wallet error ${paid.code ?? "unknown"}`))) {
+        return deny(reply, 502, ERROR_CODES.SERVICE_UNAVAILABLE, "entry fee could not be taken");
+      }
     }
 
     await opts.publish?.("tournament.entered", { userId, tournamentCode: t.code, fee });

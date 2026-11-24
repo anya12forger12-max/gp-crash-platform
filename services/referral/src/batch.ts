@@ -1,5 +1,5 @@
 import Decimal from "decimal.js";
-import { stableRef } from "@gp/shared-types";
+import { referralCreditKey } from "./credit-key.js";
 import type { CommissionRow, ReferralRepository } from "./repo.js";
 
 /**
@@ -44,7 +44,7 @@ export interface BatchWallet {
  * length for any batch size.
  */
 export function batchCreditKey(referrerId: string, commissionIds: string[]): string {
-  return stableRef("referral-batch", referrerId, [...commissionIds].sort().join(","));
+  return referralCreditKey(referrerId, commissionIds);
 }
 
 /**
@@ -71,10 +71,11 @@ export interface BatchCreditResult {
  * Credit every uncredited commission, grouped by referrer, and mark the
  * credited ones.
  *
- * Extracted verbatim from the `setInterval` closure in `index.ts` so the
- * production path itself is what the tests drive. Credit-before-mark order is
- * deliberate: a crash between the two leaves the rows uncredited, and the
- * caller's idempotency key replays the wallet credit instead of paying twice.
+ * Extracted from the `setInterval` closure in `index.ts` so the production path
+ * itself is what the tests drive. Rows are claimed under a row lock before the
+ * wallet call, and the stored key is shared with the on-demand claim route. A
+ * definitive rejection releases the claim; an ambiguous crash leaves it in
+ * place so the same key replays rather than paying twice.
  *
  * Throws if the repository fails, leaving the outer `index.ts` catch to log it
  * -- the same behaviour the inline loop had.
@@ -87,27 +88,30 @@ export async function runBatchCredit(
   const result: BatchCreditResult = { credited: 0, failed: 0 };
   if (pending.length === 0) return result;
 
-  const byReferrer = new Map<string, CommissionRow[]>();
-  for (const row of pending) {
-    const list = byReferrer.get(row.referrerId);
-    if (list) list.push(row);
-    else byReferrer.set(row.referrerId, [row]);
-  }
-
-  for (const [referrerId, rows] of byReferrer) {
-    const total = sumCommissions(rows);
+  // The global list is only used to discover which referrers have work. Each
+  // referrer's rows are then claimed atomically, so a claim route running at
+  // the same time cannot pay a set this loop is about to pay under a different
+  // wallet key.
+  const referrerIds = [...new Set(pending.map((r) => r.referrerId))];
+  for (const referrerId of referrerIds) {
+    const claim = await repo.claimUncreditedForReferrer(referrerId, 500);
+    if (claim.rows.length === 0) continue;
+    const total = sumCommissions(claim.rows);
     const ok = await wallet.credit({
       userId: referrerId,
       amount: total.toFixed(8),
       type: "referral_commission",
       referenceType: "referral",
       referenceId: referrerId,
-      idempotencyKey: batchCreditKey(referrerId, rows.map((r) => r.id)),
+      idempotencyKey: claim.creditKey,
     });
     if (ok) {
-      await repo.markCredited(rows.map((r) => r.id));
+      await repo.markCredited(claim.rows.map((r) => r.id), claim.creditKey);
       result.credited += 1;
     } else {
+      // A definite refusal moved no money; make the rows payable again under
+      // the identical key on the next tick.
+      await repo.releaseClaimedCommissions(claim.rows.map((r) => r.id), claim.creditKey);
       result.failed += 1;
     }
   }

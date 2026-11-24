@@ -7,11 +7,10 @@ import type { MilestoneMetric, PlayerProgress, RewardDefinition, RewardKind } fr
  * Two things are load-bearing here and both exist because the obvious version is
  * wrong under concurrency:
  *
- *   * `applyBetMetrics` is an UPSERT that recomputes every counter from the
- *     incoming event rather than incrementing a stored number. An increment is
- *     cheaper and is also lossy: replayed or out-of-order events would double
- *     count or walk a counter backwards, and a milestone is a liability, so the
- *     stored figure has to be derivable from the events that produced it.
+ *   * `applyBetMetrics` claims the event envelope id before applying an UPSERT.
+ *     Additive counters still increment (one event = one bet), but the event-id
+ *     insert makes a replay a no-op and the transaction keeps the two writes
+ *     atomic. GREATEST keeps record-like figures monotonic.
  *   * `insertClaim` is the idempotency boundary. The unique constraint on
  *     (user_id, reward_code, period_key) is what actually prevents double
  *     payment; the service checks first, but two concurrent taps can both pass a
@@ -19,6 +18,8 @@ import type { MilestoneMetric, PlayerProgress, RewardDefinition, RewardKind } fr
  */
 
 export interface BetMetricsEvent {
+  /** The event-bus envelope id; one envelope may be delivered more than once. */
+  eventId: string;
   userId: string;
   game: string;
   amount: string;
@@ -170,32 +171,47 @@ export class PgRewardsRepository implements RewardsRepository {
   }
 
   /**
-   * Fold one settled bet into the player's progress.
+   * Fold one settled bet into the player's progress, at most once per envelope.
    *
-   * Counters are recomputed with GREATEST/max rather than incremented, so a
-   * replayed event cannot inflate a figure and a stale event cannot lower it.
-   * `distinct_games` is the exception: it needs the set of games a player has
-   * touched, so a scalar column cannot express it. It is derived from the
-   * history service's own record rather than guessed here -- see
-   * `syncDistinctGames`, which is called with an authoritative count.
+   * GREATEST keeps record-like figures monotonic; the additive counters are
+   * protected by the event-id claim in the same transaction. `distinct_games`
+   * remains the exception: it needs the set of games a player has touched, so
+   * it is derived from history via `syncDistinctGames` with an authoritative
+   * count rather than guessed here.
    */
   async applyBetMetrics(event: BetMetricsEvent): Promise<boolean> {
-    const amount = event.amount;
-    const res = await this.pool.query(
-      `INSERT INTO player_progress
-         (user_id, bets_placed, total_wagered, winning_bets, best_multiplier, best_streak)
-       VALUES ($1, 1, $2::numeric, $3, GREATEST($4, 0)::numeric, GREATEST($5, 0))
-       ON CONFLICT (user_id) DO UPDATE SET
-         bets_placed    = player_progress.bets_placed + 1,
-         total_wagered  = player_progress.total_wagered + EXCLUDED.total_wagered,
-         winning_bets   = player_progress.winning_bets + EXCLUDED.winning_bets,
-         best_multiplier = GREATEST(player_progress.best_multiplier, EXCLUDED.best_multiplier),
-         best_streak     = GREATEST(player_progress.best_streak, EXCLUDED.best_streak),
-         updated_at      = now()
-       RETURNING user_id`,
-      [event.userId, amount, event.won ? 1 : 0, event.bestMultiplier ?? "0", event.bestStreak ?? 0],
-    );
-    return res.rowCount === 1;
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      const seen = await client.query(
+        `INSERT INTO rewards_bet_events (event_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`,
+        [event.eventId, event.userId],
+      );
+      if ((seen.rowCount ?? 0) === 0) {
+        await client.query("COMMIT");
+        return false;
+      }
+      await client.query(
+        `INSERT INTO player_progress
+           (user_id, bets_placed, total_wagered, winning_bets, best_multiplier, best_streak)
+         VALUES ($1, 1, $2::numeric, $3, GREATEST($4, 0)::numeric, GREATEST($5, 0))
+         ON CONFLICT (user_id) DO UPDATE SET
+           bets_placed    = player_progress.bets_placed + 1,
+           total_wagered  = player_progress.total_wagered + EXCLUDED.total_wagered,
+           winning_bets   = player_progress.winning_bets + EXCLUDED.winning_bets,
+           best_multiplier = GREATEST(player_progress.best_multiplier, EXCLUDED.best_multiplier),
+           best_streak     = GREATEST(player_progress.best_streak, EXCLUDED.best_streak),
+           updated_at      = now()`,
+        [event.userId, event.amount, event.won ? 1 : 0, event.bestMultiplier ?? "0", event.bestStreak ?? 0],
+      );
+      await client.query("COMMIT");
+      return true;
+    } catch (err) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      throw err;
+    } finally {
+      client.release();
+    }
   }
 
   /**

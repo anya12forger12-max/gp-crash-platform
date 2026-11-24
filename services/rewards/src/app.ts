@@ -217,6 +217,7 @@ export async function buildRewardsService(opts: BuildRewardsServiceOptions): Pro
       };
       if (!p.userId || p.amount === undefined) return;
       await opts.repo.applyBetMetrics({
+        eventId: envelope.id,
         userId: p.userId,
         game: p.game ?? "crash",
         amount: p.amount,

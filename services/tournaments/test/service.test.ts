@@ -47,6 +47,7 @@ class FakeTournamentsRepository implements TournamentsRepository {
   tournaments: TournamentRow[] = [];
   entries: EntryRow[] = [];
   settledMarks: string[] = [];
+  playedEvents = new Set<string>();
 
   async listTournaments(filter: { status?: TournamentStatus; limit: number }) {
     return this.tournaments
@@ -84,7 +85,20 @@ class FakeTournamentsRepository implements TournamentsRepository {
     t.prizePool = (Number(t.prizePool) + Number(stake)).toFixed(8);
     return { ok: true as const, entryId: entry.id, entries: mine.length + 1 };
   }
-  async recordPlay(input: { tournamentId: string; userId: string; winnings: string; bestMultiplier: string }) {
+  async releaseEntry(input: { tournamentId: string; userId: string; entryId: string; stake: string }) {
+    const idx = this.entries.findIndex(
+      (e) => e.id === input.entryId && e.tournamentId === input.tournamentId && e.userId === input.userId,
+    );
+    if (idx < 0) return;
+    this.entries.splice(idx, 1);
+    const t = this.tournaments.find((x) => x.id === input.tournamentId);
+    if (t) t.prizePool = (Number(t.prizePool) - Number(input.stake)).toFixed(8);
+  }
+  async recordPlay(input: {
+    eventId: string; tournamentId: string; userId: string; winnings: string; bestMultiplier: string;
+  }) {
+    if (this.playedEvents.has(input.eventId)) return;
+    this.playedEvents.add(input.eventId);
     const e = this.entries.find((x) => x.tournamentId === input.tournamentId && x.userId === input.userId);
     if (!e) return;
     e.winnings = (Number(e.winnings) + Number(input.winnings)).toFixed(8);
@@ -181,6 +195,10 @@ async function harness(
       async credit(input) {
         credits.push(input);
         return deps.wallet?.credit ? deps.wallet.credit(input) : { ok: true };
+      },
+      async lookupDebit(key) {
+        if (deps.wallet?.lookupDebit) return deps.wallet.lookupDebit(key);
+        return { found: debits.some((d) => d.idempotencyKey === key) };
       },
     },
     playerState: {
@@ -283,6 +301,80 @@ describe("tournaments service", () => {
     expect(h.debits).toHaveLength(0);
   });
 
+  it("does not mint a refund when the wallet explicitly refuses the entry fee", async () => {
+    h = await harness({}, {
+      wallet: { debit: async () => ({ ok: false, code: "INSUFFICIENT_FUNDS" }) },
+    });
+    h.repo.tournaments.push(makeTournament());
+
+    const res = await h.app.inject({
+      method: "POST", url: "/v1/tournaments/winter-cup/enter", headers: asUser(), payload: {},
+    });
+
+    expect(res.statusCode).toBe(502);
+    expect(h.debits).toHaveLength(1);
+    // A definite refusal moved no money: compensating here would create funds.
+    expect(h.credits).toHaveLength(0);
+    // The seat and the pooled fee must be released with it.
+    expect(h.repo.entries).toHaveLength(0);
+    expect(Number(h.repo.tournaments[0]?.prizePool)).toBe(0);
+  });
+
+  it("keeps a paid reservation when a lost debit response is later confirmed", async () => {
+    h = await harness({}, {
+      wallet: {
+        debit: async (input) => {
+          h.debits.push(input);
+          throw new Error("wallet response lost after commit");
+        },
+        lookupDebit: async () => ({ found: true }),
+      },
+    });
+    h.repo.tournaments.push(makeTournament());
+
+    const res = await h.app.inject({
+      method: "POST", url: "/v1/tournaments/winter-cup/enter", headers: asUser(), payload: {},
+    });
+
+    expect(res.statusCode).toBe(200);
+    // The debit is already in the ledger, so no compensating credit is issued.
+    expect(h.credits).toHaveLength(0);
+    expect(h.repo.entries).toHaveLength(1);
+  });
+
+  it("releases the seat and mints no refund when a lost debit never committed", async () => {
+    h = await harness({}, {
+      wallet: {
+        debit: async () => { throw new Error("wallet response lost before commit"); },
+        lookupDebit: async () => ({ found: false }),
+      },
+    });
+    h.repo.tournaments.push(makeTournament());
+
+    const res = await h.app.inject({
+      method: "POST", url: "/v1/tournaments/winter-cup/enter", headers: asUser(), payload: {},
+    });
+
+    expect(res.statusCode).toBe(502);
+    expect(h.credits).toHaveLength(0);
+    expect(h.repo.entries).toHaveLength(0);
+    expect(Number(h.repo.tournaments[0]?.prizePool)).toBe(0);
+  });
+
+  it("counts a redelivered bet.settled once in the standings", async () => {
+    await h.repo.tryReserveEntry("t-1", U1, "10.00000000");
+    const eventId = randomUUID();
+    await h.repo.recordPlay({
+      eventId, tournamentId: "t-1", userId: U1,
+      winnings: "25.00000000", bestMultiplier: "3.00",
+    });
+    await h.repo.recordPlay({
+      eventId, tournamentId: "t-1", userId: U1,
+      winnings: "25.00000000", bestMultiplier: "3.00",
+    });
+    expect(Number(h.repo.entries[0]?.winnings)).toBe(25);
+  });
+
   it("refuses entry when the tournament is full", async () => {
     h.repo.tournaments[0]!.maxEntries = 1;
     await h.app.inject({ method: "POST", url: "/v1/tournaments/winter-cup/enter", headers: asUser(), payload: {} });
@@ -308,8 +400,8 @@ describe("tournaments service", () => {
     h.repo.tournaments[0]!.prizePool = "100.00000000";
     await h.repo.tryReserveEntry("t-1", U1, "10.00000000");
     await h.repo.tryReserveEntry("t-1", U2, "10.00000000");
-    await h.repo.recordPlay({ tournamentId: "t-1", userId: U1, winnings: "500.00000000", bestMultiplier: "5" });
-    await h.repo.recordPlay({ tournamentId: "t-1", userId: U2, winnings: "100.00000000", bestMultiplier: "2" });
+    await h.repo.recordPlay({ eventId: randomUUID(), tournamentId: "t-1", userId: U1, winnings: "500.00000000", bestMultiplier: "5" });
+    await h.repo.recordPlay({ eventId: randomUUID(), tournamentId: "t-1", userId: U2, winnings: "100.00000000", bestMultiplier: "2" });
     h.repo.tournaments[0]!.status = "finished";
 
     const res = await h.app.inject({
@@ -385,8 +477,8 @@ describe("tournaments service", () => {
     h.repo.tournaments[0]!.prizePool = "100.00000000";
     await h.repo.tryReserveEntry("t-1", U1, "10.00000000");
     await h.repo.tryReserveEntry("t-1", U2, "10.00000000");
-    await h.repo.recordPlay({ tournamentId: "t-1", userId: U1, winnings: "500.00000000", bestMultiplier: "5" });
-    await h.repo.recordPlay({ tournamentId: "t-1", userId: U2, winnings: "100.00000000", bestMultiplier: "2" });
+    await h.repo.recordPlay({ eventId: randomUUID(), tournamentId: "t-1", userId: U1, winnings: "500.00000000", bestMultiplier: "5" });
+    await h.repo.recordPlay({ eventId: randomUUID(), tournamentId: "t-1", userId: U2, winnings: "100.00000000", bestMultiplier: "2" });
     h.repo.tournaments[0]!.status = "finished";
 
     const res = await h.app.inject({
@@ -406,7 +498,7 @@ describe("tournaments service", () => {
   it("gives every prize the same derived reference, so a retry replays rather than doubles", async () => {
     h.repo.tournaments[0]!.prizePool = "100.00000000";
     await h.repo.tryReserveEntry("t-1", U1, "10.00000000");
-    await h.repo.recordPlay({ tournamentId: "t-1", userId: U1, winnings: "50.00000000", bestMultiplier: "2" });
+    await h.repo.recordPlay({ eventId: randomUUID(), tournamentId: "t-1", userId: U1, winnings: "50.00000000", bestMultiplier: "2" });
     h.repo.tournaments[0]!.status = "finished";
     const settled = await h.app.inject({ method: "POST", url: "/internal/tournaments/winter-cup/settle", headers: asService(), payload: {} });
     expect(settled.statusCode).toBe(200);
@@ -491,8 +583,8 @@ describe("tournaments service", () => {
   it("ranks standings so the client never has to", async () => {
     await h.repo.tryReserveEntry("t-1", U1, "10.00000000");
     await h.repo.tryReserveEntry("t-1", U2, "10.00000000");
-    await h.repo.recordPlay({ tournamentId: "t-1", userId: U2, winnings: "500.00000000", bestMultiplier: "9" });
-    await h.repo.recordPlay({ tournamentId: "t-1", userId: U1, winnings: "100.00000000", bestMultiplier: "2" });
+    await h.repo.recordPlay({ eventId: randomUUID(), tournamentId: "t-1", userId: U2, winnings: "500.00000000", bestMultiplier: "9" });
+    await h.repo.recordPlay({ eventId: randomUUID(), tournamentId: "t-1", userId: U1, winnings: "100.00000000", bestMultiplier: "2" });
 
     const res = await h.app.inject({ method: "GET", url: "/v1/tournaments/winter-cup/standings" });
     expect(res.statusCode).toBe(200);
@@ -551,7 +643,11 @@ describe("entry fails closed when the protection answers are unknown", () => {
       }),
       repo: h.repo,
       bus: { publish: async () => undefined, subscribe: async () => async () => undefined, close: async () => undefined } as never,
-      wallet: { async debit(i) { h.debits.push(i); return { ok: true }; }, async credit() { return { ok: true }; } },
+      wallet: {
+        async debit(i) { h.debits.push(i); return { ok: true }; },
+        async credit() { return { ok: true }; },
+        async lookupDebit() { return { found: false }; },
+      },
       playerState: {
         async exclusionState() { return "not-excluded" as const; },
         async lossWindow() { return null; },

@@ -1,4 +1,5 @@
 import type { Pool } from "pg";
+import { referralCreditKey } from "./credit-key.js";
 import { generateCode } from "./referral.js";
 
 export interface ReferralCodeRow {
@@ -24,8 +25,12 @@ export interface CommissionRow {
   roundId: string;
   tierLevel: number;
   amount: string;
+  /** True only once the wallet has confirmed the payment. */
   credited: boolean;
   createdAt: string;
+  /** Wallet idempotency key while a claim is in flight. */
+  creditKey?: string | null;
+  creditClaimedAt?: string | null;
 }
 
 export interface InsertCommissionInput {
@@ -54,7 +59,22 @@ export interface ReferralRepository {
   tierStatsFor(referrerId: string): Promise<TierStats[]>;
   insertCommission(input: InsertCommissionInput): Promise<CommissionRow | null>;
   listUncredited(limit: number): Promise<CommissionRow[]>;
-  markCredited(ids: string[]): Promise<void>;
+  /**
+   * Atomically claim this referrer's oldest uncredited commissions.
+   *
+   * A claim leaves `credited = false` but stores the wallet idempotency key.
+   * After the retry window an in-flight claim is returned with the SAME key,
+   * so a crash after the wallet call replays that payment instead of creating
+   * a new set. FOR UPDATE SKIP LOCKED keeps concurrent claimers disjoint.
+   */
+  claimUncreditedForReferrer(
+    referrerId: string,
+    limit: number,
+  ): Promise<{ rows: CommissionRow[]; creditKey: string }>;
+  /** Put a definitively rejected claim back in the pending pool. */
+  releaseClaimedCommissions(ids: string[], creditKey: string): Promise<void>;
+  /** Confirm payment: rows leave the in-flight state and cannot be claimed again. */
+  markCredited(ids: string[], creditKey: string): Promise<void>;
   sumUncredited(referrerId: string): Promise<string>;
   listCommissions(referrerId: string, limit: number, offset: number): Promise<CommissionRow[]>;
   countCommissions(referrerId: string): Promise<number>;
@@ -188,9 +208,108 @@ export class PgReferralRepository implements ReferralRepository {
     return res.rows;
   }
 
-  async markCredited(ids: string[]): Promise<void> {
+  async claimUncreditedForReferrer(
+    referrerId: string,
+    limit: number,
+  ): Promise<{ rows: CommissionRow[]; creditKey: string }> {
+    const columns = `id, referrer_id AS "referrerId", referred_id AS "referredId",
+                        bet_id AS "betId", round_id AS "roundId",
+                        tier_level AS "tierLevel", amount::text AS amount,
+                        credited, credit_key AS "creditKey",
+                        credit_claimed_at::text AS "creditClaimedAt",
+                        created_at AS "createdAt"`;
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+
+      // An in-flight claim whose wallet response was lost must be retried with
+      // the SAME key. The store keeps `credited = false` until confirmation,
+      // so only the retry window (not a new set of ids) governs this branch.
+      const stale = await client.query<CommissionRow>(
+        `SELECT ${columns}
+           FROM referral_commissions
+          WHERE referrer_id = $1 AND credited = false
+            AND credit_key IS NOT NULL
+            AND credit_claimed_at < now() - interval '60 seconds'
+            AND credit_key = (
+              SELECT credit_key FROM referral_commissions
+               WHERE referrer_id = $1 AND credited = false
+                 AND credit_key IS NOT NULL
+                 AND credit_claimed_at < now() - interval '60 seconds'
+               ORDER BY credit_claimed_at ASC LIMIT 1
+            )
+          ORDER BY created_at ASC
+          LIMIT $2
+          FOR UPDATE SKIP LOCKED`,
+        [referrerId, limit],
+      );
+      if (stale.rows.length > 0) {
+        const ids = stale.rows.map((r) => r.id);
+        const creditKey = stale.rows[0]!.creditKey!;
+        await client.query(
+          `UPDATE referral_commissions SET credit_claimed_at = now()
+            WHERE id = ANY($1::uuid[]) AND credit_key = $2 AND credited = false`,
+          [ids, creditKey],
+        );
+        await client.query("COMMIT");
+        const now = new Date().toISOString();
+        return {
+          rows: stale.rows.map((r) => ({ ...r, creditKey, creditClaimedAt: now })),
+          creditKey,
+        };
+      }
+
+      const res = await client.query<CommissionRow>(
+        `SELECT ${columns}
+           FROM referral_commissions
+          WHERE referrer_id = $1 AND credited = false AND credit_key IS NULL
+          ORDER BY created_at ASC
+          LIMIT $2
+          FOR UPDATE SKIP LOCKED`,
+        [referrerId, limit],
+      );
+      const rows = res.rows;
+      if (rows.length === 0) {
+        await client.query("COMMIT");
+        return { rows, creditKey: "" };
+      }
+      const ids = rows.map((r) => r.id);
+      const creditKey = referralCreditKey(referrerId, ids);
+      const claimedAt = new Date().toISOString();
+      await client.query(
+        `UPDATE referral_commissions
+            SET credit_key = $2, credit_claimed_at = now()
+          WHERE id = ANY($1::uuid[]) AND credited = false AND credit_key IS NULL`,
+        [ids, creditKey],
+      );
+      await client.query("COMMIT");
+      return { rows: rows.map((r) => ({ ...r, creditKey, creditClaimedAt: claimedAt })), creditKey };
+    } catch (err) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+
+  async releaseClaimedCommissions(ids: string[], creditKey: string): Promise<void> {
     if (ids.length === 0) return;
-    await this.pool.query(`UPDATE referral_commissions SET credited = true WHERE id = ANY($1::uuid[])`, [ids]);
+    await this.pool.query(
+      `UPDATE referral_commissions
+          SET credit_key = NULL, credit_claimed_at = NULL
+        WHERE id = ANY($1::uuid[]) AND credit_key = $2 AND credited = false`,
+      [ids, creditKey],
+    );
+  }
+
+  async markCredited(ids: string[], creditKey: string): Promise<void> {
+    if (ids.length === 0) return;
+    await this.pool.query(
+      `UPDATE referral_commissions
+          SET credited = true, credit_key = NULL, credit_claimed_at = NULL
+        WHERE id = ANY($1::uuid[]) AND credit_key = $2 AND credited = false`,
+      [ids, creditKey],
+    );
   }
 
   async sumUncredited(referrerId: string): Promise<string> {

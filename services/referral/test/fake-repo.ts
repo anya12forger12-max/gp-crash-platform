@@ -8,6 +8,7 @@ import type {
   RelationRow,
   TierStats,
 } from "../src/repo.js";
+import { referralCreditKey } from "../src/credit-key.js";
 import { generateCode } from "../src/referral.js";
 
 /** In-memory ReferralRepository, mirroring the UNIQUE constraints the SQL enforces. */
@@ -97,8 +98,52 @@ export class FakeReferralRepository implements ReferralRepository {
     return this.commissions.filter((c) => !c.credited).slice(0, limit).map((c) => ({ ...c }));
   }
 
-  async markCredited(ids: string[]): Promise<void> {
-    for (const c of this.commissions) if (ids.includes(c.id)) c.credited = true;
+  async claimUncreditedForReferrer(referrerId: string, limit: number) {
+    const now = Date.now();
+    const retryWindowMs = 60_000;
+    const staleForReferrer = this.commissions
+      .filter(
+        (c) => c.referrerId === referrerId && !c.credited && c.creditKey
+          && c.creditClaimedAt && Date.parse(c.creditClaimedAt) < now - retryWindowMs,
+      )
+      .sort((a, b) => Date.parse(a.creditClaimedAt!) - Date.parse(b.creditClaimedAt!));
+    if (staleForReferrer.length > 0) {
+      const creditKey = staleForReferrer[0]!.creditKey!;
+      const rows = staleForReferrer.filter((c) => c.creditKey === creditKey).slice(0, limit);
+      for (const row of rows) row.creditClaimedAt = new Date(now).toISOString();
+      return { rows: rows.map((r) => ({ ...r })), creditKey };
+    }
+
+    const rows = this.commissions
+      .filter((c) => c.referrerId === referrerId && !c.credited && !c.creditKey)
+      .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+      .slice(0, limit);
+    if (rows.length === 0) return { rows, creditKey: "" };
+    const creditKey = referralCreditKey(referrerId, rows.map((r) => r.id));
+    for (const row of rows) {
+      row.creditKey = creditKey;
+      row.creditClaimedAt = new Date(now).toISOString();
+    }
+    return { rows: rows.map((r) => ({ ...r })), creditKey };
+  }
+
+  async releaseClaimedCommissions(ids: string[], creditKey: string): Promise<void> {
+    for (const c of this.commissions) {
+      if (ids.includes(c.id) && c.creditKey === creditKey) {
+        c.creditKey = null;
+        c.creditClaimedAt = null;
+      }
+    }
+  }
+
+  async markCredited(ids: string[], creditKey: string): Promise<void> {
+    for (const c of this.commissions) {
+      if (ids.includes(c.id) && c.creditKey === creditKey) {
+        c.credited = true;
+        c.creditKey = null;
+        c.creditClaimedAt = null;
+      }
+    }
   }
 
   async sumUncredited(referrerId: string): Promise<string> {

@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach } from "vitest";
 import { referralEnvSchema, type ReferralEnv } from "../src/env.js";
 import { buildReferralService } from "../src/app.js";
 import { FakeReferralRepository } from "./fake-repo.js";
+import { batchCreditKey, runBatchCredit } from "../src/batch.js";
 import {
   DEFAULT_TIER_PERCENTS,
   buildChain,
@@ -278,9 +279,9 @@ describe("referral service HTTP", () => {
     await app.close();
   });
 
-  it("claims accrued commission into the wallet exactly once", async () => {
+  it("claims accrued commission into the wallet exactly once, with the batch's key", async () => {
     const app = await build();
-    await repo.insertCommission({
+    const commission = await repo.insertCommission({
       referrerId: "user-1", referredId: "referee-1", betId: "bet-1", roundId: "r1",
       tierLevel: 1, amount: "5.00000000",
     });
@@ -289,12 +290,44 @@ describe("referral service HTTP", () => {
     expect(res.json().data).toMatchObject({ claimed: "5.00000000", count: 1 });
     expect(credits).toHaveLength(1);
     expect(credits[0]!.amount).toBe("5.00000000");
+    // The timer and the route must produce the same wallet key for one set.
+    expect(credits[0]!.idempotencyKey).toBe(batchCreditKey("user-1", [commission!.id]));
 
-    // a second claim has nothing left, so it cannot pay twice
+    // a second claim has nothing left, and the batch sees nothing either
     const again = await app.inject({ method: "POST", url: "/v1/referral/claim", headers: auth });
     expect(again.statusCode).toBe(422);
+    const batch = await runBatchCredit(repo, {
+      credit: async (input) => {
+        credits.push({ userId: input.userId, amount: input.amount, idempotencyKey: input.idempotencyKey });
+        return true;
+      },
+    });
+    expect(batch).toEqual({ credited: 0, failed: 0 });
     expect(credits).toHaveLength(1);
     await app.close();
+  });
+
+  it("replays an in-flight claim with the same wallet key after the retry window", async () => {
+    const commission = await repo.insertCommission({
+      referrerId: "user-1", referredId: "referee-2", betId: "bet-2", roundId: "r2",
+      tierLevel: 1, amount: "5.00000000",
+    });
+    const first = await repo.claimUncreditedForReferrer("user-1", 1000);
+    expect(first.creditKey).toBe(batchCreditKey("user-1", [commission!.id]));
+    // The wallet call may have succeeded before the process died; the row is
+    // deliberately still uncredited so it can be replayed with the same key.
+    expect(repo.commissions[0]!.credited).toBe(false);
+    for (const row of repo.commissions) {
+      row.creditClaimedAt = new Date(Date.now() - 61_000).toISOString();
+    }
+
+    const replay = await repo.claimUncreditedForReferrer("user-1", 1000);
+    expect(replay.creditKey).toBe(first.creditKey);
+    expect(replay.rows.map((r) => r.id)).toEqual(first.rows.map((r) => r.id));
+
+    await repo.markCredited(replay.rows.map((r) => r.id), replay.creditKey);
+    const afterConfirmation = await repo.claimUncreditedForReferrer("user-1", 1000);
+    expect(afterConfirmation.rows).toHaveLength(0);
   });
 
   it("503s the claim when no wallet is configured rather than losing the commission", async () => {

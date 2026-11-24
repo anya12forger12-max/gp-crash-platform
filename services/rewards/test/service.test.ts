@@ -36,6 +36,7 @@ class FakeRewardsRepository implements RewardsRepository {
   progress = new Map<string, PlayerProgress>();
   claims: RewardClaimRow[] = [];
   metrics: BetMetricsEvent[] = [];
+  eventIds = new Set<string>();
 
   async listActiveRewards() {
     return this.rewards.filter((r) => r.active);
@@ -54,6 +55,8 @@ class FakeRewardsRepository implements RewardsRepository {
     );
   }
   async applyBetMetrics(event: BetMetricsEvent) {
+    if (this.eventIds.has(event.eventId)) return false;
+    this.eventIds.add(event.eventId);
     this.metrics.push(event);
     const p = await this.getProgress(event.userId);
     p.values.bets_placed = String(Number(p.values.bets_placed) + 1);
@@ -469,13 +472,19 @@ describe("rewards service", () => {
     expect(res.statusCode).toBe(400);
   });
 
-  it("advances progress from a bet.settled event, so reaching a milestone needs no action", async () => {
-    const applied: BetMetricsEvent[] = [];
+  it("advances progress once per bet.settled envelope, even on redelivery", async () => {
+    const repo = new FakeRewardsRepository();
     const bus = {
       publish: async () => undefined,
       close: async () => undefined,
-      subscribe: vi.fn(async (handler: (e: { payload: Record<string, unknown> }) => Promise<void>) => {
-        await handler({ payload: { userId: USER, game: "crash", amount: "10.00000000", payout: "0", won: false } });
+      subscribe: vi.fn(async (handler: (e: { id: string; payload: Record<string, unknown> }) => Promise<void>) => {
+        const envelope = {
+          id: "evt-rewards-1",
+          payload: { userId: USER, game: "crash", amount: "10.00000000", payout: "0", won: false },
+        };
+        await handler(envelope);
+        // at-least-once delivery: the same envelope arrives again after a crash
+        await handler(envelope);
         return async () => undefined;
       }),
     } as unknown as EventBus;
@@ -486,13 +495,15 @@ describe("rewards service", () => {
         DATABASE_URL: "postgres://u:p@localhost:5432/db",
         REDIS_URL: "redis://localhost:6379", SERVICE_TOKEN: SERVICE, LOG_LEVEL: "silent",
       }),
-      repo: { ...new FakeRewardsRepository(), applyBetMetrics: async (e: BetMetricsEvent) => { applied.push(e); return true; } } as unknown as RewardsRepository,
+      repo,
       bus,
     });
-    expect(applied).toHaveLength(1);
-    expect(applied[0]?.userId).toBe(USER);
-    expect(applied[0]?.amount).toBe("10.00000000");
-    void app;
+    expect(repo.metrics).toHaveLength(1);
+    expect(repo.metrics[0]?.eventId).toBe("evt-rewards-1");
+    const progress = await repo.getProgress(USER);
+    expect(progress.values.bets_placed).toBe("1");
+    expect(progress.values.total_wagered).toBe("10");
+    await app.close();
   });
 });
 

@@ -44,7 +44,20 @@ export interface TournamentsRepository {
     { ok: true; entryId: string; entries: number } | { ok: false; reason: string }
   >;
 
+  /**
+   * Give a reserved seat back when the wallet definitively refused the debit.
+   * The pool and the capacity check are restored in the same transaction, so a
+   * failed payment cannot leave a free seat funded by the other entrants.
+   */
+  releaseEntry(input: {
+    tournamentId: string;
+    userId: string;
+    entryId: string;
+    stake: string;
+  }): Promise<void>;
+
   recordPlay(input: {
+    eventId: string;
     tournamentId: string;
     userId: string;
     winnings: string;
@@ -209,30 +222,81 @@ export class PgTournamentsRepository implements TournamentsRepository {
     }
   }
 
+  async releaseEntry(input: {
+    tournamentId: string;
+    userId: string;
+    entryId: string;
+    stake: string;
+  }): Promise<void> {
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      // Serialise with other entrants: returning the slot and shrinking the pool
+      // must see the same tournament row that reserved it.
+      await client.query("SELECT 1 FROM tournaments WHERE id = $1 FOR UPDATE", [input.tournamentId]);
+      const removed = await client.query(
+        `DELETE FROM tournament_entries
+          WHERE id = $1 AND tournament_id = $2 AND user_id = $3`,
+        [input.entryId, input.tournamentId, input.userId],
+      );
+      if ((removed.rowCount ?? 0) > 0) {
+        await client.query(
+          `UPDATE tournaments SET prize_pool = prize_pool - $2::numeric WHERE id = $1`,
+          [input.tournamentId, input.stake],
+        );
+      }
+      await client.query("COMMIT");
+    } catch (err) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+
   /**
-   * Fold a settled bet into an entry.
+   * Fold a settled bet into an entry exactly once.
    *
-   * GREATEST rather than addition for the best multiplier so a replayed event
-   * cannot invent a record; winnings accumulate because they genuinely can.
+   * GREATEST rather than addition for the best multiplier so a stale event
+   * cannot invent a record, and the event-id insert is the real replay guard:
+   * the event bus is at-least-once, so winnings must not accumulate on a redelivery.
    */
   async recordPlay(input: {
+    eventId: string;
     tournamentId: string;
     userId: string;
     winnings: string;
     bestMultiplier: string;
   }): Promise<void> {
-    // The parameter array is [1, 2, 4, 5] because the placeholders are, and a
-    // positional gap is the whole problem: the stray `null` this used to pass as
-    // $3 was never referenced by the SQL, so Postgres could not infer a type for
-    // it and every call failed with "could not determine data type of parameter
-    // $3". A fake repository never notices, because it is not Postgres.
-    await this.pool.query(
-      `UPDATE tournament_entries
-          SET winnings = winnings + $3::numeric,
-              best_multiplier = GREATEST(best_multiplier, $4::numeric)
-        WHERE tournament_id = $1 AND user_id = $2`,
-      [input.tournamentId, input.userId, input.winnings, input.bestMultiplier],
-    );
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      const seen = await client.query(
+        `INSERT INTO tournament_bet_events (event_id, tournament_id, user_id)
+         VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`,
+        [input.eventId, input.tournamentId, input.userId],
+      );
+      if ((seen.rowCount ?? 0) === 0) {
+        await client.query("COMMIT");
+        return;
+      }
+      // The event id occupies $1-$3 in the insert above; this statement has
+      // four parameters of its own. Referencing $5 here made every fresh
+      // settlement fail with "could not determine data type of parameter $5".
+      await client.query(
+        `UPDATE tournament_entries
+            SET winnings = winnings + $3::numeric,
+                best_multiplier = GREATEST(best_multiplier, $4::numeric)
+          WHERE tournament_id = $1 AND user_id = $2`,
+        [input.tournamentId, input.userId, input.winnings, input.bestMultiplier],
+      );
+      await client.query("COMMIT");
+    } catch (err) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      throw err;
+    } finally {
+      client.release();
+    }
   }
 
   async standingsFor(tournamentId: string, limit: number): Promise<Array<Omit<Standing, "rank">>> {
@@ -251,7 +315,7 @@ export class PgTournamentsRepository implements TournamentsRepository {
       // would then need migrating every time a name changes
       `SELECT e.user_id, NULL::text AS username,
               sum(e.winnings)::text AS winnings,
-              max(e.best_multiplier)::text AS "bestMultiplier"
+              max(e.best_multiplier)::text AS best_multiplier
          FROM tournament_entries e
         WHERE e.tournament_id = $1
         GROUP BY e.user_id
