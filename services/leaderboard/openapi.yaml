@@ -31,9 +31,19 @@ paths:
             application/json:
               schema:
                 type: object
+  /internal/leaderboard/results:
+    post:
+      summary: Record an authoritative game result (service token only)
+      operationId: recordLeaderboardResult
+      responses:
+        "200":
+          description: Result recorded
+        "401":
+          description: Missing or invalid service token
   /v1/leaderboard/scores:
     post:
-      summary: Submit a leaderboard score
+      summary: Publish a score from a server-owned game result
+      description: Accepts `game_type` and `result_id` only. A client `score` is rejected; the value is derived from the stored result, bound to the caller and consumed once.
       operationId: submitLeaderboardScore
       responses:
         "201":
