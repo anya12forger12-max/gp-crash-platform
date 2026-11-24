@@ -155,11 +155,15 @@ export class PgPaymentRepository implements PaymentRepository {
   constructor(private readonly pool: Pool) {}
 
   async create(input: CreatePaymentInput): Promise<PaymentRow> {
+    // A bare check-then-insert let two concurrent replays both pass the lookup;
+    // the loser got a unique-violation 500 instead of its original payment. Let
+    // the unique index decide the winner and return the committed row to both.
     const res = await this.pool.query<PaymentRow>(
       `INSERT INTO payments
          (id, user_id, direction, method, currency, amount, status, provider, provider_ref,
           crypto_address, destination, idempotency_key)
        VALUES (COALESCE($1::uuid, gen_random_uuid()), $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+       ON CONFLICT (idempotency_key) DO NOTHING
        RETURNING ${COLUMNS}`,
       [
         input.id ?? null,
@@ -176,7 +180,20 @@ export class PgPaymentRepository implements PaymentRepository {
         input.idempotencyKey ?? null,
       ],
     );
-    return res.rows[0]!;
+    if (res.rows[0]) return res.rows[0]!;
+    // No row means a unique index won the race: either the idempotency key or
+    // (when a caller supplies one) the payment id. Return the committed payment
+    // rather than throwing, so a replay is indistinguishable from a sequential
+    // retry.
+    if (input.idempotencyKey) {
+      const byKey = await this.findByIdempotencyKey(input.idempotencyKey);
+      if (byKey) return byKey;
+    }
+    if (input.id) {
+      const byId = await this.findById(input.id);
+      if (byId) return byId;
+    }
+    throw new Error("payment insert conflicted but no committed row was found");
   }
 
   async findById(id: string): Promise<PaymentRow | null> {

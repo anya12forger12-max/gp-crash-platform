@@ -4,7 +4,7 @@ import TypeRedis from "ioredis";
 import RedisMock from "ioredis-mock";
 import { paymentEnvSchema, confirmationRequirements, type PaymentEnv } from "../src/env.js";
 import { buildPaymentService } from "../src/app.js";
-import type { PaymentRow } from "../src/repo.js";
+import { PgPaymentRepository, type PaymentRow } from "../src/repo.js";
 import { FakePaymentRepository } from "./fake-repo.js";
 import {
   deriveDepositAddress,
@@ -950,5 +950,55 @@ describe("payment service HTTP", () => {
     expect(credits[0]?.idempotencyKey).toMatch(/^withdrawal-reversal:/);
     repo.create = originalCreate;
     await app.close();
+  });
+});
+
+describe("atomic payment idempotency", () => {
+  const committed: PaymentRow = {
+    id: "11111111-1111-4111-8111-111111111111",
+    userId: "u1",
+    direction: "deposit",
+    method: "fiat",
+    currency: "USD",
+    amount: "10.00000000",
+    status: "pending",
+    provider: "upi",
+    providerRef: null,
+    cryptoAddress: null,
+    txHash: null,
+    confirmations: 0,
+    destination: null,
+    reviewedBy: null,
+    firstApproverId: null,
+    secondApproverId: null,
+    idempotencyKey: "same-key",
+    createdAt: "2026-01-01T00:00:00.000Z",
+    updatedAt: "2026-01-01T00:00:00.000Z",
+  };
+
+  it("returns the winning row when two replays race on the same key", async () => {
+    const statements: string[] = [];
+    const pool = {
+      query: async (sql: string) => {
+        statements.push(sql);
+        if (sql.startsWith("INSERT")) return { rows: [] }; // unique index won
+        if (sql.includes("WHERE idempotency_key")) return { rows: [committed] };
+        return { rows: [] };
+      },
+    };
+    const repo = new PgPaymentRepository(pool as never);
+    const row = await repo.create({
+      userId: "u1",
+      direction: "deposit",
+      method: "fiat",
+      currency: "USD",
+      amount: "10",
+      status: "pending",
+      provider: "upi",
+      idempotencyKey: "same-key",
+    });
+    expect(row).toEqual(committed);
+    expect(statements[0]).toContain("ON CONFLICT (idempotency_key) DO NOTHING");
+    expect(statements.some((s) => s.includes("WHERE idempotency_key"))).toBe(true);
   });
 });
