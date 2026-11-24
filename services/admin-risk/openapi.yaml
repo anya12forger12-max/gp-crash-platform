@@ -317,6 +317,45 @@ paths:
                 value: {}
       responses:
         "200": { description: Updated; publishes config.updated }
+  /v1/admin/events/dlq:
+    get:
+      summary: "Inspect dead-lettered internal events (roles: superadmin)"
+      operationId: adminListDlq
+      parameters:
+        - { name: type, in: query, required: true, schema: { type: string } }
+        - { name: limit, in: query, schema: { type: integer, default: 100, maximum: 1000 } }
+      responses:
+        "200":
+          description: Dead-lettered envelopes with their diagnostic error
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiSuccess" }
+        "400": { description: Invalid event type }
+        "503": { description: Event bus not configured }
+  /v1/admin/events/dlq/{type}/replay:
+    post:
+      summary: "Republish dead-lettered events with their original envelope id (roles: superadmin)"
+      operationId: adminReplayDlq
+      parameters:
+        - { name: type, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                ids:
+                  type: array
+                  description: "Redis stream ids to replay; omit to replay all"
+                  items: { type: string }
+      responses:
+        "200":
+          description: Replayed and skipped stream ids
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiSuccess" }
+        "404": { description: No matching dead-lettered events }
   /v1/admin/bundles:
     get:
       summary: "List OTA bundles (roles: superadmin)"

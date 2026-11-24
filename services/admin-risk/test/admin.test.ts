@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import bcrypt from "bcryptjs";
 import TypeRedis from "ioredis";
 import RedisMock from "ioredis-mock";
+import type { EventBus } from "@gp/event-bus";
 import { adminRiskEnvSchema, type AdminRiskEnv } from "../src/env.js";
 import { buildAdminService } from "../src/app.js";
 import { FakeAdminRiskRepository } from "./fake-repo.js";
@@ -48,11 +49,12 @@ describe("admin-risk-service", () => {
     published = [];
   });
 
-  const build = (opts: { fetchImpl?: typeof fetch; env?: AdminRiskEnv } = {}) =>
+  const build = (opts: { fetchImpl?: typeof fetch; env?: AdminRiskEnv; bus?: EventBus } = {}) =>
     buildAdminService({
       env: opts.env ?? env,
       repo,
       redis,
+      bus: opts.bus,
       publish: async (type, payload) => {
         published.push({ type, payload: payload as Record<string, unknown> });
         return { streamKey: "", id: "" };
@@ -414,6 +416,68 @@ describe("admin-risk-service", () => {
       expect(bad.statusCode).toBe(400);
       const noValue = await app.inject({ method: "PATCH", url: "/v1/admin/config/min_bet", headers: h, payload: {} });
       expect(noValue.statusCode).toBe(400);
+    });
+  });
+
+  describe("event DLQ", () => {
+    const fakeBus = () => ({
+      readDlq: async (type: string) => [
+        { streamId: "1-0", envelope: { id: "evt-1", type, payload: { betId: "b1" }, publishedAt: "now", error: "boom" } },
+      ],
+      dlqLength: async () => 1,
+      replayDlq: async (_type: string, ids?: string[]) => ({ replayed: ids ?? ["1-0"], skipped: [] }),
+    }) as unknown as EventBus;
+
+    it("lets a superadmin inspect and replay dead letters, with required audit records", async () => {
+      const app = await build({ bus: fakeBus() });
+      const seed = await seedAdmin(repo, { role: "superadmin" });
+      const h = { authorization: `Bearer ${tokenFor(seed.id, "superadmin")}` };
+
+      const list = await app.inject({ method: "GET", url: "/v1/admin/events/dlq?type=bet.placed", headers: h });
+      expect(list.statusCode).toBe(200);
+      expect(list.json().data).toMatchObject({ type: "bet.placed", count: 1 });
+      expect(list.json().data.entries[0].envelope.error).toBe("boom");
+
+      const replay = await app.inject({
+        method: "POST",
+        url: "/v1/admin/events/dlq/bet.placed/replay",
+        headers: h,
+        payload: { ids: ["1-0"] },
+      });
+      expect(replay.statusCode).toBe(200);
+      expect(replay.json().data.replayed).toEqual(["1-0"]);
+      expect(repo.auditLog.some((e) => e.action === "EVENT_DLQ_VIEW")).toBe(true);
+      expect(repo.auditLog.some((e) => e.action === "EVENT_DLQ_REPLAY")).toBe(true);
+    });
+
+    it("blocks unauthenticated and non-superadmin callers", async () => {
+      const app = await build({ bus: fakeBus() });
+      const seed = await seedAdmin(repo, { role: "finance" });
+      const anonymous = await app.inject({ method: "GET", url: "/v1/admin/events/dlq?type=bet.placed" });
+      expect(anonymous.statusCode).toBe(401);
+      const forbidden = await app.inject({
+        method: "POST",
+        url: "/v1/admin/events/dlq/bet.placed/replay",
+        headers: { authorization: `Bearer ${tokenFor(seed.id, "finance")}` },
+        payload: {},
+      });
+      expect(forbidden.statusCode).toBe(403);
+      expect(repo.auditLog.some((e) => e.action === "EVENT_DLQ_REPLAY")).toBe(false);
+    });
+
+    it("validates the event type and id list", async () => {
+      const app = await build({ bus: fakeBus() });
+      const seed = await seedAdmin(repo, { role: "superadmin" });
+      const h = { authorization: `Bearer ${tokenFor(seed.id, "superadmin")}` };
+      const badType = await app.inject({ method: "GET", url: "/v1/admin/events/dlq?type=bad%20type", headers: h });
+      expect(badType.statusCode).toBe(400);
+      const badIds = await app.inject({
+        method: "POST",
+        url: "/v1/admin/events/dlq/bet.placed/replay",
+        headers: h,
+        payload: { ids: [42] },
+      });
+      expect(badIds.statusCode).toBe(400);
     });
   });
 

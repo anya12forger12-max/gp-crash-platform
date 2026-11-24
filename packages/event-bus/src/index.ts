@@ -29,6 +29,25 @@ export interface PublishResult {
 export interface PublishChannelResult {
   channel: string;
 }
+
+/** One dead-lettered envelope plus the Redis stream id it was stored under. */
+export interface DlqEntry<T = unknown> {
+  streamId: string;
+  envelope: EventEnvelope<T> & { error?: string };
+}
+
+export interface DlqReadOptions {
+  start?: string;
+  end?: string;
+  /** Default 100, capped at 1000 per call. */
+  count?: number;
+}
+
+export interface DlqReplayResult {
+  replayed: string[];
+  skipped: string[];
+}
+
 export interface ConsumerOptions {
   group: string;
   consumer: string;
@@ -381,5 +400,72 @@ export class EventBus {
   /** Count entries in dlq:<type> (for admin restart/backfill decisions). */
   async dlqLength(type: string): Promise<number> {
     return this.consumer.xlen(toDlqKey(type));
+  }
+
+  /**
+   * Read dead-lettered envelopes without mutating the DLQ. The `error` field is
+   * diagnostic metadata added by the bus, not part of the original event.
+   */
+  async readDlq<T = unknown>(type: string, options: DlqReadOptions = {}): Promise<Array<DlqEntry<T>>> {
+    const count = Math.min(Math.max(Math.trunc(options.count ?? 100), 1), 1000);
+    const entries = await (this.consumer as unknown as {
+      xrange(...args: unknown[]): Promise<Array<[string, Array<string>]>>;
+    }).xrange(toDlqKey(type), options.start ?? "-", options.end ?? "+", "COUNT", String(count));
+
+    return entries.flatMap(([streamId, fields]) => {
+      const raw = fieldsToObject(fields).envelope;
+      if (raw === undefined) return [];
+      try {
+        return [{ streamId, envelope: JSON.parse(raw) as EventEnvelope<T> & { error?: string } }];
+      } catch {
+        return [];
+      }
+    });
+  }
+
+  /**
+   * Republish dead-lettered events to their original stream and remove the DLQ
+   * entry only after XADD succeeds. The envelope `id` is preserved so consumers
+   * that dedupe by event id still treat the retry as the same event.
+   */
+  async replayDlq(type: string, streamIds?: string[]): Promise<DlqReplayResult> {
+    const key = toDlqKey(type);
+    const raw = (this.consumer as unknown as {
+      xrange(...args: unknown[]): Promise<Array<[string, Array<string>]>>;
+    });
+    const entries = streamIds?.length
+      ? (await Promise.all(streamIds.map(async (id) => raw.xrange(key, id, id)))).flat()
+      : await raw.xrange(key, "-", "+");
+
+    const replayed: string[] = [];
+    const skipped: string[] = [];
+    for (const [streamId, fields] of entries) {
+      const rawEnvelope = fieldsToObject(fields).envelope;
+      if (rawEnvelope === undefined) {
+        skipped.push(streamId);
+        continue;
+      }
+      let envelope: EventEnvelope;
+      try {
+        envelope = JSON.parse(rawEnvelope) as EventEnvelope;
+      } catch {
+        // A malformed DLQ row can never be replayed; leave it for inspection.
+        skipped.push(streamId);
+        continue;
+      }
+      const { error: _error, ...original } = envelope as EventEnvelope & { error?: string };
+      await this.producer.xadd(
+        toStreamKey(type),
+        "MAXLEN",
+        "~",
+        String(STREAM_MAXLEN),
+        "*",
+        "envelope",
+        JSON.stringify(original),
+      );
+      await this.consumer.xdel(key, streamId);
+      replayed.push(streamId);
+    }
+    return { replayed, skipped: [...new Set([...skipped, ...(streamIds ?? []).filter((id) => !replayed.includes(id) && !skipped.includes(id))])] };
   }
 }

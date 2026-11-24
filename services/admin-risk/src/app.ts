@@ -41,6 +41,7 @@ function pub(reply: FastifyReply, data: object): FastifyReply {
 }
 
 const ROLE_LEVELS: Record<AdminRole, number> = { superadmin: 4, finance: 3, risk: 2, support: 1 };
+const DLQ_TYPE_RE = /^[A-Za-z0-9._:-]{1,128}$/;
 
 function clientIp(req: { headers: Record<string, unknown>; socket?: { remoteAddress?: string } }): string {
   // The leftmost X-Forwarded-For hop is client-controlled. Prefer the header
@@ -70,6 +71,7 @@ function headerString(headers: Record<string, unknown>, name: string): string | 
 export async function buildAdminService(opts: AdminAppBuildOptions): Promise<FastifyInstance> {
   const { env, repo, redis } = opts;
   void redis;
+  const bus = opts.bus;
   const publish = opts.publish ?? ((type: InternalEventType, payload: Record<string, unknown>) => new EventBus(env.REDIS_URL).publish(type, payload));
   const app = Fastify({ logger: { level: env.LOG_LEVEL } });
   registerErrorHandler(app);
@@ -454,6 +456,41 @@ export async function buildAdminService(opts: AdminAppBuildOptions): Promise<Fas
     });
     await publish("config.updated", { key, value });
     return pub(reply, { key, value });
+  });
+
+  // ---------- Internal event DLQ (superadmin) ----------
+  app.get<{ Querystring: { type?: string; limit?: string } }>("/v1/admin/events/dlq", { preHandler: requireRole(["superadmin"]) }, async (req, reply) => {
+    const admin = adminOf(req);
+    const type = req.query?.type;
+    if (!type || !DLQ_TYPE_RE.test(type)) {
+      return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "a valid event type is required");
+    }
+    if (!bus) return deny(reply, 503, ERROR_CODES.SERVICE_UNAVAILABLE, "event bus not configured");
+    const limit = Math.min(Math.max(Number(req.query?.limit ?? 100), 1), 1000);
+    const [entries, count] = await Promise.all([bus.readDlq(type, { count: limit }), bus.dlqLength(type)]);
+    await audit(admin.id, admin.ip, admin.ua, { action: "EVENT_DLQ_VIEW", targetResource: "event_dlq", targetId: type });
+    return pub(reply, { type, count, entries });
+  });
+
+  app.post<{ Params: { type: string }; Body: { ids?: string[] } }>("/v1/admin/events/dlq/:type/replay", { preHandler: requireRole(["superadmin"]) }, async (req, reply) => {
+    const admin = adminOf(req);
+    const { type } = req.params;
+    if (!DLQ_TYPE_RE.test(type)) return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "invalid event type");
+    const ids = (req.body as { ids?: unknown } | undefined)?.ids;
+    if (ids !== undefined && (!Array.isArray(ids) || ids.some((id) => typeof id !== "string" || id.length === 0))) {
+      return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "ids must be an array of stream ids");
+    }
+    if (!bus) return deny(reply, 503, ERROR_CODES.SERVICE_UNAVAILABLE, "event bus not configured");
+    const result = await bus.replayDlq(type, ids as string[] | undefined);
+    if (result.replayed.length === 0) {
+      return deny(reply, 404, ERROR_CODES.NOT_FOUND, "no matching dead-lettered events");
+    }
+    await audit(admin.id, admin.ip, admin.ua, {
+      action: "EVENT_DLQ_REPLAY", required: true,
+      targetResource: "event_dlq", targetId: type,
+      afterState: { replayed: result.replayed, skipped: result.skipped },
+    });
+    return pub(reply, { type, ...result });
   });
 
   // ---------- OTA bundles (superadmin) ----------
