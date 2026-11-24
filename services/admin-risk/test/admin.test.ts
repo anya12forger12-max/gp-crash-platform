@@ -265,6 +265,27 @@ describe("admin-risk-service", () => {
     });
   });
 
+  describe("withdrawal event semantics", () => {
+    it("does not publish a terminal withdrawal.reviewed for the first approval", async () => {
+      const ok = (data: unknown): Response =>
+        ({ ok: true, status: 200, json: async () => ({ success: true, data }) }) as unknown as Response;
+      const fetchImpl = (async (input: string | URL | Request) => {
+        const url = String(input);
+        if (url.includes("/internal/payments?")) return ok({ items: [] });
+        if (url.endsWith("/approve")) return ok({ status: "awaiting_second_approval", requiresSecondApproval: true });
+        return ok({ withdrawal: { id: "w-1", status: "awaiting_approval" } });
+      }) as unknown as typeof fetch;
+      const app = await build({ env: { ...env, PAYMENT_URL: "http://payment:3006" }, fetchImpl });
+      const seed = await seedAdmin(repo, { role: "finance" });
+      const h = { authorization: `Bearer ${tokenFor(seed.id, "finance")}` };
+      const res = await app.inject({ method: "POST", url: `/v1/admin/withdrawals/${randomUUID()}/approve`, headers: h });
+      expect(res.statusCode).toBe(200);
+      expect(res.json().data.status).toBe("awaiting_second_approval");
+      expect(published.filter((p) => p.type === "withdrawal.reviewed")).toHaveLength(0);
+      await app.close();
+    });
+  });
+
   describe("risk flags", () => {
     it("lists and updates flags, writing a hash-chained audit entry", async () => {
       const app = await build();

@@ -232,10 +232,16 @@ export async function buildAdminService(opts: AdminAppBuildOptions): Promise<Fas
       targetResource: "withdrawal",
       targetId: id,
       beforeState: before,
-      afterState: { decision: "approved", adminId: admin.id },
+      afterState: { decision: "approved", adminId: admin.id, status: res.status },
     });
-    await publish("withdrawal.reviewed", { paymentId: id, decision: "approved", adminId: admin.id });
-    return pub(reply, { id, decision: "approved" });
+    // Dual control means the first approval is not the financial decision:
+    // payment only moves the money after a *different* admin approves again.
+    // `withdrawal.reviewed` is documented as terminal, so publish it only for
+    // the completed payout, never for the intermediate stage.
+    if (res.status === "completed") {
+      await publish("withdrawal.reviewed", { paymentId: id, decision: "approved", adminId: admin.id });
+    }
+    return pub(reply, { id, decision: "approved", status: res.status });
   });
 
   app.post("/v1/admin/withdrawals/:id/reject", { preHandler: requireRole(["finance", "superadmin"]) }, async (req, reply) => {
@@ -606,11 +612,11 @@ export class PaymentInternalClient {
       "GET", this.base, `/internal/payments/${encodeURIComponent(id)}`, this.token, undefined, this.fetchImpl,
     ).then((d) => d?.withdrawal ?? null);
   }
-  async approveWithdrawal(id: string, adminId: string): Promise<boolean> {
-    return (await internalRequest(
+  async approveWithdrawal(id: string, adminId: string): Promise<{ status: string; requiresSecondApproval?: boolean } | null> {
+    return internalRequest<{ status: string; requiresSecondApproval?: boolean }>(
       "POST", this.base, `/internal/payments/${encodeURIComponent(id)}/approve`, this.token,
       { adminId }, this.fetchImpl,
-    )) !== null;
+    );
   }
   async rejectWithdrawal(id: string, adminId: string): Promise<boolean> {
     return (await internalRequest(
