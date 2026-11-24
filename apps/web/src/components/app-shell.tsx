@@ -1,7 +1,7 @@
 import { NavLink, useNavigate } from "react-router-dom";
 import { useDispatch, useSelector } from "react-redux";
-import { useEffect, useState } from "react";
-import { Money, OfflineBanner, Badge, Avatar } from "@gp/ui";
+import { useEffect, useRef, useState } from "react";
+import { Money, OfflineBanner, Badge, Avatar, useEscape, useFocusTrap, useScrollLock } from "@gp/ui";
 import {
   Home,
   Plane,
@@ -26,10 +26,11 @@ import {
   ChevronRight,
 } from "lucide-react";
 import type { RootState, AppDispatch } from "../app/store.js";
-import { connectivityChanged, sessionCleared, themeChanged } from "../app/store.js";
+import { connectivityChanged, themeChanged } from "../app/store.js";
 import { NotificationBell } from "./notification-bell.js";
 import { NotificationPanel } from "./notification-panel.js";
 import { setStatusBarStyle } from "../lib/native-bridge.js";
+import { logoutSession } from "../lib/logout.js";
 
 const NAV = [
   { to: "/", label: "Home", icon: Home },
@@ -65,6 +66,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const dispatch = useDispatch<AppDispatch>();
   const { balance, currency, online, user, theme } = useSelector((s: RootState) => s.session);
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const drawerRef = useRef<HTMLElement>(null);
+  useEscape(() => setDrawerOpen(false), drawerOpen);
+  useScrollLock(drawerOpen);
+  useFocusTrap(drawerRef, drawerOpen);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const navigate = useNavigate();
 
@@ -81,15 +86,22 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   }, [dispatch]);
 
   useEffect(() => {
-    const resolved =
-      theme === "system"
-        ? window.matchMedia("(prefers-color-scheme: light)").matches
-          ? "light"
-          : "dark"
-        : theme;
-    document.documentElement.dataset.theme = resolved;
-    // keep the Android status bar in the same palette as the app
-    void setStatusBarStyle(resolved === "light" ? "dark" : "light");
+    const media = window.matchMedia("(prefers-color-scheme: light)");
+    const apply = () => {
+      const resolved = theme === "system" ? (media.matches ? "light" : "dark") : theme;
+      document.documentElement.dataset.theme = resolved;
+      document.querySelector('meta[name="theme-color"]')
+        ?.setAttribute("content", resolved === "light" ? "#F5F7FA" : resolved === "aviator" ? "#07162D" : "#0B0E14");
+      // keep the Android status bar in the same palette as the app
+      void setStatusBarStyle(resolved === "light" ? "dark" : "light");
+    };
+    apply();
+    // A player can leave the OS theme switched while the app is open. Settings
+    // listens for this, but the shell owns the document theme on every screen.
+    if (theme === "system") media.addEventListener("change", apply);
+    return () => {
+      if (theme === "system") media.removeEventListener("change", apply);
+    };
   }, [theme]);
 
   const themeAction = THEME_CYCLE[theme];
@@ -210,6 +222,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             className="absolute inset-0 animate-fade-in bg-black/65 backdrop-blur-sm"
           />
           <aside
+            ref={drawerRef}
             role="dialog"
             aria-modal="true"
             aria-label="Navigation menu"
@@ -263,9 +276,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <button
               type="button"
               onClick={() => {
-                dispatch(sessionCleared());
                 setDrawerOpen(false);
-                navigate("/login");
+                void logoutSession(dispatch).finally(() => navigate("/login"));
               }}
               className="safe-bottom flex min-h-[var(--tap-min)] items-center gap-3 border-t border-[var(--hairline)] px-4 text-[var(--text-base)] font-bold text-[var(--danger)]"
             >

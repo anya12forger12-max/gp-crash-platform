@@ -79,7 +79,7 @@ export function ChatPanel() {
           </button>
         ) : null}
         {error ? (
-          <p role="alert" className="sticky bottom-0 mx-auto rounded-lg bg-[var(--danger)]/10 px-3 py-1 text-[var(--text-xs)] text-[var(--danger)] text-center w-full">
+          <p role="alert" className="sticky bottom-0 mx-auto w-full rounded-lg bg-[color-mix(in_srgb,var(--danger)_10%,transparent)] px-3 py-1 text-center text-[var(--text-xs)] text-[var(--danger)]">
             {error}
           </p>
         ) : null}

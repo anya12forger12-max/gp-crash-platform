@@ -57,6 +57,10 @@ export interface VersionAnswer {
   checksum: string;
   mandatory: boolean;
   minNativeVersion?: string;
+  /** True when a newer bundle exists but needs a newer native shell. */
+  nativeUpdateRequired: boolean;
+  /** Direct APK URL to send the client to when nativeUpdateRequired is true. */
+  apkUrl: string;
 }
 
 export interface CandidateBundle {
@@ -96,5 +100,25 @@ export function resolveVersion(
     checksum: best.checksum,
     mandatory: best.mandatory,
     minNativeVersion: best.minNativeVersion,
+    nativeUpdateRequired: false,
+    apkUrl: "",
   };
+}
+
+/**
+ * Find a published bundle that would apply to this client but whose shell
+ * requirement it does not meet. Answering only "no update" left old APKs with
+ * no way to discover that an upgrade exists, so the version endpoint now
+ * surfaces this as an explicit native gate with a direct download URL.
+ */
+export function nativeGateBlocker(
+  bundles: CandidateBundle[],
+  client: { current: string; native: string },
+): string | null {
+  const blocking = bundles
+    .filter((b) => b.active)
+    .filter((b) => compareVersions(b.version, client.current) > 0)
+    .filter((b) => compareVersions(client.native, b.minNativeVersion) < 0)
+    .sort((a, b) => compareVersions(b.version, a.version))[0];
+  return blocking?.minNativeVersion ?? null;
 }

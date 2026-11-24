@@ -322,9 +322,15 @@ export function HomeScreen() {
             </span>
             <span className="font-display font-bold text-[var(--warning)]">{vipStatus?.tier.name ?? user?.vipTier ?? "Bronze"}</span>
           </div>
-          <div className="mt-3">
-            <ProgressBar percent={vipStatus?.percentToNext ?? 18} label="Progress to next VIP tier" />
-          </div>
+          {vipStatus ? (
+            <div className="mt-3">
+              <ProgressBar percent={vipStatus.percentToNext} label="Progress to next VIP tier" />
+            </div>
+          ) : (
+            <p className="mt-3 text-[var(--text-xs)] text-[var(--text-muted)]">
+              Tier progress is available after your first wager.
+            </p>
+          )}
           <p className="mt-2 text-[var(--text-xs)] text-[var(--text-muted)]">
             Wager to level up and unlock rakeback on every round.
           </p>

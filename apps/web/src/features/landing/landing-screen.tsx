@@ -126,13 +126,15 @@ export function LandingScreen() {
           </div>
         </section>
 
-        {/* live ticker */}
+        {/* illustrative payout range — never presented as live results */}
         <div className="border-y border-[var(--hairline)] bg-[var(--glass)] backdrop-blur-md">
-          <div className="no-scrollbar mx-auto flex max-w-6xl gap-6 overflow-x-auto px-4 py-3 sm:px-6">
-            {[1.34, 4.82, 12.6, 2.11, 7.45, 31.8, 1.92].map((m, i) => (
-              <div key={i} className="flex shrink-0 items-center gap-2">
+          <div className="no-scrollbar mx-auto flex max-w-6xl items-center gap-6 overflow-x-auto px-4 py-3 sm:px-6">
+            <span className="shrink-0 text-[10px] font-bold uppercase tracking-[0.18em] text-[var(--text-muted)]">
+              Illustrative payouts
+            </span>
+            {[1.34, 4.82, 12.6, 2.11, 7.45, 31.8, 1.92].map((m) => (
+              <div key={m} className="flex shrink-0 items-center gap-2">
                 <span className="h-1.5 w-1.5 rounded-full bg-[var(--success)]" />
-                <span className="text-[var(--text-xs)] text-[var(--text-muted)]">Round {1240 - i}</span>
                 <Multiplier value={m} size="sm" />
               </div>
             ))}
@@ -223,8 +225,8 @@ export function LandingScreen() {
               <Link to="/legal/terms" className="transition-colors hover:text-[var(--primary)]">Terms</Link>
               <Link to="/legal/privacy" className="transition-colors hover:text-[var(--primary)]">Privacy</Link>
               <Link to="/legal/disclaimer" className="transition-colors hover:text-[var(--primary)]">Disclaimer</Link>
-              <a href="/responsible-gaming" className="transition-colors hover:text-[var(--primary)]">Play responsibly</a>
-              <a href="/fairness" className="transition-colors hover:text-[var(--primary)]">Provably fair</a>
+              <Link to="/support" className="transition-colors hover:text-[var(--primary)]">Play responsibly</Link>
+              <Link to="/support" className="transition-colors hover:text-[var(--primary)]">Provably fair</Link>
             </div>
           </div>
         </footer>

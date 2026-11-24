@@ -122,7 +122,7 @@ export function ResponsibleGamingScreen() {
       </p>
 
       {loadError ? (
-        <p role="alert" className="mt-3 rounded-lg bg-[var(--danger)]/10 p-3 text-sm text-[var(--danger)]">
+        <p role="alert" className="mt-3 rounded-lg bg-[color-mix(in_srgb,var(--danger)_10%,transparent)] p-3 text-sm text-[var(--danger)]">
           {loadError}
         </p>
       ) : null}

@@ -1,6 +1,8 @@
 import { Link } from "react-router-dom";
+import { useSelector } from "react-redux";
 import { Card, SectionTitle, Badge } from "@gp/ui";
 import { LifeBuoy, ShieldCheck, Wallet, CircleHelp, MessageCircle, FileText } from "lucide-react";
+import type { RootState } from "../../app/store.js";
 
 const FAQS = [
   {
@@ -26,6 +28,13 @@ const FAQS = [
 ];
 
 export function SupportScreen() {
+  const signedIn = useSelector((s: RootState) => s.session.status === "authenticated");
+  const cards = [
+    { id: "fairness", to: "/fairness", icon: ShieldCheck, title: "Provably fair", body: "Verify any round outcome", tint: "var(--success)" },
+    { id: "payments", to: "/wallet", icon: Wallet, title: "Wallet & payments", body: "Deposits, withdrawals, status", tint: "var(--warning)" },
+    { id: "responsible", to: "/responsible-gaming", icon: LifeBuoy, title: "Play responsibly", body: "Limits, cooling off, exclusion", tint: "var(--accent)" },
+  ];
+
   return (
     <div className="flex flex-col gap-4 p-3 sm:p-4">
       <Card className="p-5" style={{ background: "var(--grad-hero)" }}>
@@ -37,27 +46,32 @@ export function SupportScreen() {
         </p>
       </Card>
 
-      <div className="grid gap-3 sm:grid-cols-3">
-        {[
-          { to: "/fairness", icon: ShieldCheck, title: "Provably fair", body: "Verify any round outcome", tint: "var(--success)" },
-          { to: "/wallet", icon: Wallet, title: "Wallet & payments", body: "Deposits, withdrawals, status", tint: "var(--warning)" },
-          { to: "/responsible-gaming", icon: LifeBuoy, title: "Play responsibly", body: "Limits, cooling off, exclusion", tint: "var(--accent)" },
-        ].map((c) => (
-          <Link
-            key={c.to}
-            to={c.to}
-            className="glass flex items-center gap-3 rounded-[var(--radius-card)] p-4 transition-all hover:-translate-y-0.5 hover:border-[var(--primary)]"
-          >
-            <span aria-hidden className="grid h-10 w-10 shrink-0 place-items-center rounded-xl" style={{ color: c.tint, background: `color-mix(in srgb, ${c.tint} 16%, transparent)` }}>
-              <c.icon size={19} />
-            </span>
-            <span className="min-w-0">
-              <span className="block font-display text-sm font-bold">{c.title}</span>
-              <span className="block text-xs text-[var(--text-muted)]">{c.body}</span>
-            </span>
-          </Link>
-        ))}
-      </div>
+      <section className="grid gap-3 sm:grid-cols-3" aria-label="Help topics">
+        {cards.map((c) => {
+          const content = (
+            <>
+              <span aria-hidden className="grid h-10 w-10 shrink-0 place-items-center rounded-xl" style={{ color: c.tint, background: `color-mix(in srgb, ${c.tint} 16%, transparent)` }}>
+                <c.icon size={19} />
+              </span>
+              <span className="min-w-0">
+                <span className="block font-display text-sm font-bold">{c.title}</span>
+                <span className="block text-xs text-[var(--text-muted)]">{c.body}</span>
+              </span>
+              {signedIn ? null : <span className="ml-auto text-[10px] font-bold uppercase tracking-wider text-[var(--text-muted)]">Sign in</span>}
+            </>
+          );
+          const className = "glass flex items-center gap-3 rounded-[var(--radius-card)] p-4 transition-all hover:-translate-y-0.5 hover:border-[var(--primary)]";
+          return (
+            <div key={c.id} id={c.id}>
+              {signedIn ? (
+                <Link to={c.to} className={className}>{content}</Link>
+              ) : (
+                <div className={`${className} cursor-default`}>{content}</div>
+              )}
+            </div>
+          );
+        })}
+      </section>
 
       <section>
         <SectionTitle eyebrow="Common questions">Frequently asked</SectionTitle>

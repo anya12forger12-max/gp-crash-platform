@@ -390,13 +390,22 @@ export interface PokerTableData {
   balance?: string | null;
 }
 
-export interface AppVersionAnswer {  updateAvailable: boolean;
+export interface AppVersionAnswer {
+  updateAvailable: boolean;
   version: string;
   bundleUrl: string;
   /** SHA-256 of the bundle, lower case. Empty when there is no update. */
   checksum: string;
   mandatory: boolean;
   minNativeVersion: string;
+  /**
+   * A published bundle can apply to this SPA but still require a newer APK
+   * shell. The service returns this in the *no eligible bundle* answer; the old
+   * three-field type discarded both it and the download URL.
+   */
+  nativeUpdateRequired: boolean;
+  /** Direct HTTPS APK URL; empty when the operator has not configured one. */
+  apkUrl: string;
 }
 
 /** A SHA-256 digest: 64 hex characters. Mirrors the OTA service's own `isSha256`. */
@@ -420,6 +429,19 @@ export function isSha256(value: string): boolean {
 export function isVerifiableUpdate(answer: AppVersionAnswer): boolean {
   if (!answer.updateAvailable) return true; // nothing to verify
   return isSha256(answer.checksum) && answer.bundleUrl.trim().length > 0;
+}
+
+/**
+ * APK links open in the system browser, so configuration must not be able to
+ * smuggle a `javascript:` or `file:` URL into the native-update gate.
+ */
+export function isApkDownloadUrl(value: string): boolean {
+  try {
+    const url = new URL(value.trim());
+    return url.protocol === "https:" && url.hostname.length > 0;
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -487,7 +509,14 @@ export const endpoints = {
   }) => api<AuthSessionPayload>("/v1/auth/register", { method: "POST", body, anonymous: true }),
   // the service answers `{ user }` (app.ts:287), not a bare user object
   me: () => api<{ user: { id: string; username: string; email?: string | null; role: string } }>("/v1/auth/me"),
+  /** Revoke the current server session before dropping the local token. */
+  logout: () => api<Record<string, never>>("/v1/auth/logout", { method: "POST" }),
+  forgotPassword: (login: string) =>
+    api<{ ok: boolean }>("/v1/auth/password/forgot", { method: "POST", body: { login }, anonymous: true }),
+  resetPassword: (body: { login: string; otp: string; newPassword: string }) =>
+    api<{ ok: boolean }>("/v1/auth/password/reset", { method: "POST", body, anonymous: true }),
   profile: () => api<{ profile: UserProfile }>("/v1/user/profile"),
+  referralCode: () => api<{ code: string; link: string; deepLink: string }>("/v1/referral/code"),
   balance: () => api<WalletBalance>("/v1/wallet/balance"),
   transactions: (cursor?: string, limit = 20) => {
     const q = new URLSearchParams({ limit: String(limit) });

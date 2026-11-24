@@ -7,7 +7,7 @@ import { z } from "zod";
 import { ERROR_CODES, serviceTokenOk, type ApiErrorResponse, type ApiSuccessResponse } from "@gp/shared-types";
 import type { OtaEnv } from "./env.js";
 import type { OtaRepository } from "./repo.js";
-import { isSafeFilename, isSha256, resolveVersion, type VersionAnswer } from "./bundle.js";
+import { isSafeFilename, isSha256, nativeGateBlocker, resolveVersion, type VersionAnswer } from "./bundle.js";
 
 /**
  * The admin bodies, parsed rather than cast.
@@ -29,11 +29,6 @@ const registerBundleBodySchema = z.object({
 });
 
 const setBundleActiveBodySchema = z.object({ active: z.boolean() });
-
-function headerString(headers: Record<string, unknown>, name: string): string | null {
-  const value = headers[name];
-  return typeof value === "string" && value.length > 0 ? value : null;
-}
 
 function success<T>(data: T, requestId: string): ApiSuccessResponse<T> {
   return { request_id: requestId, success: true, data };
@@ -97,22 +92,31 @@ export async function buildOtaService(deps: OtaAppDeps): Promise<FastifyInstance
     const current = String(q.current ?? "0.0.0");
     const native = String(q.native ?? "0.0.0");
     const bundles = await repo.list();
-    const answer: VersionAnswer | null = resolveVersion(
-      bundles.map((b) => ({
-        version: b.version,
-        bundleUrl: b.bundleUrl,
-        checksum: b.checksum,
-        mandatory: b.mandatory,
-        minNativeVersion: b.minNativeVersion,
-        active: b.active,
-      })),
-      { current, native },
-    );
+    const candidates = bundles.map((b) => ({
+      version: b.version,
+      bundleUrl: b.bundleUrl,
+      checksum: b.checksum,
+      mandatory: b.mandatory,
+      minNativeVersion: b.minNativeVersion,
+      active: b.active,
+    }));
+    const answer: VersionAnswer | null = resolveVersion(candidates, { current, native });
+    // A newer bundle can exist and still be unusable because the APK shell is
+    // too old. Surface that explicitly instead of answering a bare "no update".
+    const nativeBlocker = answer ? null : nativeGateBlocker(candidates, { current, native });
     // No eligible bundle is the common case and must not look like an error:
     // the client simply keeps the bundle it already has.
     return reply.code(200).send(
       success(
-        answer ?? { updateAvailable: false, version: current, bundleUrl: "", checksum: "", mandatory: false },
+        answer ?? {
+          updateAvailable: false,
+          version: current,
+          bundleUrl: "",
+          checksum: "",
+          mandatory: false,
+          nativeUpdateRequired: nativeBlocker !== null,
+          apkUrl: nativeBlocker !== null ? env.APK_DOWNLOAD_URL : "",
+        },
         reqId(req),
       ),
     );

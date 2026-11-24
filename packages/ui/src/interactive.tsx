@@ -1,18 +1,29 @@
 import { useEffect, useRef, type ReactNode, type RefObject } from "react";
 
-/** Allow the overlay to be dismissed with Escape, respecting keyboard users. */
-function useEscape(onClose: () => void): void {
+/** Allow the overlay to be dismissed with Escape, but only while it is open. */
+export function useEscape(onClose: () => void, active: boolean): void {
   useEffect(() => {
+    if (!active) return;
     const h = (e: KeyboardEvent) => {
       if (e.key === "Escape") onClose();
     };
     window.addEventListener("keydown", h);
     return () => window.removeEventListener("keydown", h);
-  }, [onClose]);
+  }, [onClose, active]);
+}
+
+/** Stop the page behind a modal from scrolling while it is presented. */
+export function useScrollLock(active: boolean): void {
+  useEffect(() => {
+    if (!active) return;
+    const previous = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => { document.body.style.overflow = previous; };
+  }, [active]);
 }
 
 /** Move focus into an overlay, keep Tab inside it, and restore focus on close. */
-function useFocusTrap(ref: RefObject<HTMLElement>, active: boolean): void {
+export function useFocusTrap(ref: RefObject<HTMLElement>, active: boolean): void {
   useEffect(() => {
     if (!active) return;
     const container = ref.current;
@@ -233,7 +244,8 @@ export function Sheet({
   children: ReactNode;
 }) {
   const ref = useRef<HTMLDivElement>(null);
-  useEscape(onClose);
+  useEscape(onClose, open);
+  useScrollLock(open);
   useFocusTrap(ref, open);
   if (!open) return null;
   return (
@@ -248,7 +260,7 @@ export function Sheet({
         ref={ref}
         className="safe-bottom glass absolute inset-x-0 bottom-0 max-h-[85vh] overflow-y-auto rounded-t-[var(--radius-xl)] border-t p-4 shadow-lg animate-sheet-in"
       >
-        <div aria-hidden className="mx-auto mb-3 h-1 w-10 rounded-full bg-[var(--text-muted)]/40" />
+        <div aria-hidden className="mx-auto mb-3 h-1 w-10 rounded-full bg-[color-mix(in_srgb,var(--text-muted)_40%,transparent)]" />
         {title ? (
           <div className="mb-3 flex items-center justify-between">
             <h2 className="font-display text-[var(--text-lg)] font-bold text-[var(--text)]">{title}</h2>
@@ -282,7 +294,8 @@ export function Dialog({
   actions?: ReactNode;
 }) {
   const ref = useRef<HTMLDivElement>(null);
-  useEscape(onClose);
+  useEscape(onClose, open);
+  useScrollLock(open);
   useFocusTrap(ref, open);
   if (!open) return null;
   return (
@@ -313,6 +326,7 @@ export function ConfirmDialog({
   body,
   confirmLabel = "Confirm",
   loading = false,
+  error = null,
 }: {
   open: boolean;
   onClose: () => void;
@@ -321,6 +335,7 @@ export function ConfirmDialog({
   body: string;
   confirmLabel?: string;
   loading?: boolean;
+  error?: string | null;
 }) {
   return (
     <Dialog
@@ -349,6 +364,11 @@ export function ConfirmDialog({
       }
     >
       <p className="text-[var(--text-sm)] text-[var(--text-muted)]">{body}</p>
+      {error ? (
+        <p role="alert" className="mt-3 rounded-[var(--radius-input)] border border-[color-mix(in_srgb,var(--danger)_35%,transparent)] bg-[color-mix(in_srgb,var(--danger)_12%,transparent)] p-3 text-[var(--text-sm)] font-semibold text-[var(--danger)]">
+          {error}
+        </p>
+      ) : null}
     </Dialog>
   );
 }

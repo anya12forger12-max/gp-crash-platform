@@ -5,6 +5,32 @@ import { readFileSync } from "node:fs";
 
 const gateway = process.env.VITE_API_URL ?? "http://localhost:8080";
 
+// Every dynamic import specifier in apps/web/src. See reservedStrings below.
+const LAZY_MODULE_SPECIFIERS = [
+  "../lobby/home-screen.js",
+  "../features/blackjack/blackjack-screen.js",
+  "../features/fairness/fairness-screen.js",
+  "../features/history/history-screen.js",
+  "../features/leaderboard/leaderboard-screen.js",
+  "../features/legal/age-verification-policy-screen.js",
+  "../features/legal/intellectual-property-screen.js",
+  "../features/legal/legal-disclaimer-screen.js",
+  "../features/legal/privacy-policy-screen.js",
+  "../features/legal/terms-of-service-screen.js",
+  "../features/notifications/notifications-screen.js",
+  "../features/poker/poker-screen.js",
+  "../features/profile/profile-screen.js",
+  "../features/referral/referral-screen.js",
+  "../features/responsible-gaming/responsible-gaming-screen.js",
+  "../features/roulette/roulette-screen.js",
+  "../features/settings/settings-screen.js",
+  "../features/slot/slot-screen.js",
+  "../features/support/support-screen.js",
+  "../features/vip/vip-screen.js",
+  "../features/wallet/payments-screens.js",
+  "../features/wallet/wallet-screen.js",
+];
+
 // The version this client reports to the OTA service, taken from package.json.
 //
 // It was the string "1.0.0" written into the splash screen, while package.json
@@ -35,8 +61,10 @@ export default defineConfig({
               renameGlobals: false,
               // Keep module specifiers intact: the post transform runs before
               // Vite import analysis, so encoding a lazy import path turns it into
-              // a runtime fetch of a non-existent /lobby/*.js URL in the APK.
-              reservedStrings: ["../lobby/home-screen.js"],
+              // a runtime fetch of a non-existent /features/*.js URL in the APK.
+              // Every dynamic import in src must be listed here, not just the
+              // lobby one that first exposed the bug.
+              reservedStrings: [...LAZY_MODULE_SPECIFIERS],
               rotateStringArray: true,
               selfDefending: false,
               splitStrings: false,

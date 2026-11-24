@@ -1,18 +1,13 @@
 import { createRoot } from "react-dom/client";
-import { Provider, useSelector } from "react-redux";
+import { Provider } from "react-redux";
 import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
-import { adminStore, type AdminRootState } from "./admin-store.js";
-import { AdminShell, AdminLogin, OverviewPage, ExposurePage, WithdrawalsPage, RiskFlagsPage, UsersPage, SupportTicketsPage, ConfigPage, BundlesPage, AuditPage } from "./pages/pages.js";
+import { adminStore } from "./admin-store.js";
+import { Gate } from "./route-guard.js";
+import { AdminLogin, OverviewPage, ExposurePage, WithdrawalsPage, RiskFlagsPage, UsersPage, SupportTicketsPage, ConfigPage, BundlesPage, AuditPage } from "./pages/pages.js";
 import "@fontsource-variable/inter/wght.css";
 import "@fontsource-variable/space-grotesk/wght.css";
 import "@gp/ui/tokens.css";
 import "./styles.css";
-
-function Gate({ children }: { children: React.ReactNode }) {
-  const role = useSelector((s: AdminRootState) => s.admin.role);
-  if (!role) return <Navigate to="/login" replace />;
-  return <AdminShell>{children}</AdminShell>;
-}
 
 function App() {
   return (
@@ -29,6 +24,7 @@ function App() {
           <Route path="/config" element={<Gate><ConfigPage /></Gate>} />
           <Route path="/bundles" element={<Gate><BundlesPage /></Gate>} />
           <Route path="/audit" element={<Gate><AuditPage /></Gate>} />
+          <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </BrowserRouter>
     </Provider>

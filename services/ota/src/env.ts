@@ -12,6 +12,23 @@ export const otaEnvSchema = z.object({
   REDIS_URL: z.string().min(1).url(),
   SERVICE_TOKEN: z.string().min(16),
   CDN_BASE_URL: z.string().url(),
+  /**
+   * Direct APK download URL returned to clients whose native shell is too old
+   * to run a published bundle. Empty disables the download link in tests; a
+   * real deployment must set an HTTPS URL or blocked players have no upgrade
+   * path. The client independently rejects non-HTTPS links.
+   */
+  APK_DOWNLOAD_URL: z
+    .union([z.string().url(), z.literal("")])
+    .default("")
+    .refine((value) => {
+      if (!value) return true;
+      try {
+        return new URL(value).protocol === "https:";
+      } catch {
+        return false;
+      }
+    }, "APK_DOWNLOAD_URL must use HTTPS"),
   /** Refuse to register a bundle whose checksum is not 64 hex chars. */
   REQUIRE_BUNDLE_CHECKSUM: z
     .enum(["true", "false"])

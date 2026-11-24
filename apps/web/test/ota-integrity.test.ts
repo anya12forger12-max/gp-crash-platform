@@ -30,6 +30,8 @@ const answer = (over: Partial<AppVersionAnswer> = {}): AppVersionAnswer => ({
   checksum: sha("a"),
   mandatory: false,
   minNativeVersion: "1.0.0",
+  nativeUpdateRequired: false,
+  apkUrl: "",
   ...over,
 });
 

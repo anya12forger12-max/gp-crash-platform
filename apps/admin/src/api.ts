@@ -45,6 +45,7 @@ export const ADMIN_PAGES = [
   { path: "/withdrawals", label: "Withdrawals", roles: ["finance", "superadmin"] as AdminRole[] },
   { path: "/risk", label: "Risk Flags", roles: ["risk", "superadmin"] as AdminRole[] },
   { path: "/users", label: "Users", roles: ["support", "risk", "finance", "superadmin"] as AdminRole[] },
+  { path: "/support", label: "Support", roles: ["support", "risk", "superadmin"] as AdminRole[] },
   { path: "/config", label: "Config", roles: ["superadmin"] as AdminRole[] },
   { path: "/bundles", label: "OTA Bundles", roles: ["superadmin"] as AdminRole[] },
   { path: "/audit", label: "Audit Log", roles: ["superadmin"] as AdminRole[] },

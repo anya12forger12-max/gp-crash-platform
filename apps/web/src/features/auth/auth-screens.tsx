@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { useNavigate, Link } from "react-router-dom";
+import { useNavigate, useLocation, Link } from "react-router-dom";
 import { useDispatch } from "react-redux";
 import { Button, Card, Input, Badge } from "@gp/ui";
 import {
@@ -13,6 +13,9 @@ import {
   LockKeyhole,
   User as UserIcon,
   Gift,
+  KeyRound,
+  MailCheck,
+  ArrowLeft,
 } from "lucide-react";
 import type { AppDispatch } from "../../app/store.js";
 import { sessionEstablished, errorRaised } from "../../app/store.js";
@@ -76,7 +79,7 @@ function AuthFrame({
           </div>
           <div aria-hidden className="relative mt-10 h-40 max-w-md overflow-hidden rounded-[var(--radius-xl)] border border-[var(--hairline)] bg-[var(--grad-surface)] p-5 shadow-lg">
             <div className="orbit-ring absolute -right-10 -top-10 h-48 w-48" />
-            <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-[var(--text-muted)]">Current round</p>
+            <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-[var(--text-muted)]">Illustrative round</p>
             <p className="mt-1 font-display text-[var(--text-3xl)] font-extrabold text-[var(--mult-high)] tabular-nums">12.84×</p>
             <p className="mt-2 text-[var(--text-xs)] text-[var(--text-muted)]">Cashed out at 12.84× · paid instantly</p>
           </div>
@@ -123,6 +126,8 @@ function ErrorNotice({ message }: { message: string }) {
 export function LoginScreen() {
   const dispatch = useDispatch<AppDispatch>();
   const navigate = useNavigate();
+  const location = useLocation();
+  const passwordReset = (location.state as { passwordReset?: boolean } | null)?.passwordReset === true;
   const [login, setLogin] = useState("");
   const [password, setPassword] = useState("");
   const [show, setShow] = useState(false);
@@ -173,6 +178,12 @@ export function LoginScreen() {
         </>
       }
     >
+      {passwordReset ? (
+        <p role="status" className="animate-pop-in rounded-[var(--radius-input)] border border-[color-mix(in_srgb,var(--success)_30%,transparent)] bg-[color-mix(in_srgb,var(--success)_10%,transparent)] p-3 text-[var(--text-sm)] text-[var(--success)]">
+          Password updated. Sign in with your new password.
+        </p>
+      ) : null}
+
       <Input
         label="Email, phone or username"
         value={login}
@@ -213,6 +224,9 @@ export function LoginScreen() {
       </Button>
 
       <div className="flex items-center justify-between border-t border-[var(--hairline)] pt-4 text-[var(--text-sm)]">
+        <Link to="/forgot" className="font-semibold text-[var(--info)] transition-colors hover:underline">
+          Forgot password?
+        </Link>
         <Link to="/support" className="font-semibold text-[var(--text-muted)] transition-colors hover:text-[var(--primary)]">
           Need help?
         </Link>
@@ -347,6 +361,133 @@ export function RegisterScreen() {
       <p className="flex items-center justify-center gap-1.5 text-[var(--text-xs)] text-[var(--text-muted)]">
         <UserIcon size={12} /> Your username is public. Play responsibly.
       </p>
+    </AuthFrame>
+  );
+}
+
+/** Public OTP reset flow required by 06_FRONTEND.md and 02_API.md. */
+export function ForgotPasswordScreen() {
+  const navigate = useNavigate();
+  const [step, setStep] = useState<"request" | "reset">("request");
+  const [login, setLogin] = useState("");
+  const [otp, setOtp] = useState("");
+  const [password, setPassword] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const requestCode = async () => {
+    if (!login.trim() || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await endpoints.forgotPassword(login.trim());
+      setStep("reset");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not send a reset code");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const reset = async () => {
+    if (!/^\d{6}$/.test(otp) || password.length < 8 || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await endpoints.resetPassword({ login: login.trim(), otp, newPassword: password });
+      navigate("/login", { replace: true, state: { passwordReset: true } });
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not reset your password");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <AuthFrame
+      title={step === "request" ? "Reset your password" : "Enter your code"}
+      subtitle={
+        step === "request"
+          ? "We will send a one-time code to the email or phone on your account."
+          : "A six-digit code was sent. It expires shortly."
+      }
+      footer={
+        <Link to="/login" className="inline-flex items-center gap-1 font-bold text-[var(--primary)] hover:underline">
+          <ArrowLeft size={13} /> Back to sign in
+        </Link>
+      }
+    >
+      <div aria-hidden className="mx-auto grid h-14 w-14 place-items-center rounded-2xl bg-brand text-white shadow-glow">
+        {step === "request" ? <MailCheck size={26} /> : <KeyRound size={26} />}
+      </div>
+      <Input
+        label="Email, phone or username"
+        value={login}
+        autoComplete="username"
+        disabled={step === "reset"}
+        onChange={(e) => setLogin(e.target.value)}
+        onKeyDown={(e) => {
+          if (step === "request" && e.key === "Enter") void requestCode();
+        }}
+      />
+      {step === "reset" ? (
+        <>
+          <Input
+            label="6-digit code"
+            value={otp}
+            inputMode="numeric"
+            maxLength={6}
+            onChange={(e) => setOtp(e.target.value.replace(/\D/g, "").slice(0, 6))}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") void reset();
+            }}
+            hint="Check your email or messages"
+          />
+          <Input
+            label="New password"
+            type="password"
+            value={password}
+            autoComplete="new-password"
+            onChange={(e) => setPassword(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") void reset();
+            }}
+            hint="At least 8 characters"
+          />
+        </>
+      ) : null}
+
+      {error ? <ErrorNotice message={error} /> : null}
+
+      {step === "request" ? (
+        <Button size="lg" fullWidth loading={busy} disabled={!login.trim()} onClick={() => void requestCode()}>
+          <MailCheck size={17} /> Send reset code
+        </Button>
+      ) : (
+        <Button
+          size="lg"
+          fullWidth
+          loading={busy}
+          disabled={!/^\d{6}$/.test(otp) || password.length < 8}
+          onClick={() => void reset()}
+        >
+          <KeyRound size={17} /> Reset password
+        </Button>
+      )}
+      {step === "reset" ? (
+        <button
+          type="button"
+          className="text-center text-[var(--text-xs)] font-semibold text-[var(--text-muted)] hover:text-[var(--primary)]"
+          onClick={() => {
+            setStep("request");
+            setOtp("");
+            setPassword("");
+            setError(null);
+          }}
+        >
+          Use a different account
+        </button>
+      ) : null}
     </AuthFrame>
   );
 }

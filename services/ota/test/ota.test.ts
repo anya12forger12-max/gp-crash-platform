@@ -1,20 +1,30 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import { otaEnvSchema, type OtaEnv } from "../src/env.js";
 import { buildOtaService } from "../src/app.js";
-import { compareVersions, isSafeFilename, isSha256, resolveVersion } from "../src/bundle.js";
+import { compareVersions, isSafeFilename, isSha256, nativeGateBlocker, resolveVersion } from "../src/bundle.js";
 import { FakeOtaRepository } from "./fake-repo.js";
 
-const env: OtaEnv = otaEnvSchema.parse({
+const rawEnv = {
   NODE_ENV: "test",
   DATABASE_URL: "postgres://gp:gp@localhost:5432/gp",
   REDIS_URL: "redis://localhost:6379",
   SERVICE_TOKEN: "0123456789abcdef0123456789",
   CDN_BASE_URL: "https://cdn.example.com/bundles",
   REQUIRE_BUNDLE_CHECKSUM: "true",
-});
+} as const;
+const env: OtaEnv = otaEnvSchema.parse(rawEnv);
 
 const SHA = "a".repeat(64);
 const service = { "x-service-token": env.SERVICE_TOKEN };
+
+describe("OTA environment", () => {
+  it("requires an HTTPS APK download URL when one is configured", () => {
+    expect(otaEnvSchema.safeParse({ ...rawEnv, APK_DOWNLOAD_URL: "https://cdn.example.com/app.apk" }).success).toBe(true);
+    expect(otaEnvSchema.safeParse({ ...rawEnv, APK_DOWNLOAD_URL: "http://cdn.example.com/app.apk" }).success).toBe(false);
+    expect(otaEnvSchema.safeParse({ ...rawEnv, APK_DOWNLOAD_URL: "javascript:alert(1)" }).success).toBe(false);
+    expect(otaEnvSchema.safeParse({ ...rawEnv, APK_DOWNLOAD_URL: "" }).success).toBe(true);
+  });
+});
 
 describe("version comparison", () => {
   it("orders semver correctly, including prereleases", () => {
@@ -57,6 +67,13 @@ describe("resolveVersion", () => {
 
   it("never offers an inactive bundle", () => {
     expect(resolveVersion([bundle({ active: false })], { current: "1.1.0", native: "1.0.0" })).toBeNull();
+  });
+
+  it("reports a native upgrade when a newer bundle needs a newer APK", () => {
+    expect(nativeGateBlocker([bundle({ minNativeVersion: "2.0.0" })], { current: "1.1.0", native: "1.5.0" })).toBe("2.0.0");
+    expect(nativeGateBlocker([bundle({ minNativeVersion: "2.0.0" })], { current: "1.2.0", native: "1.5.0" })).toBeNull();
+    expect(nativeGateBlocker([bundle({ minNativeVersion: "2.0.0", active: false })], { current: "1.1.0", native: "1.5.0" })).toBeNull();
+    expect(nativeGateBlocker([bundle({ minNativeVersion: "2.0.0" })], { current: "1.1.0", native: "2.0.0" })).toBeNull();
   });
 
   it("gates on the native wrapper version so the shell can run the bundle", () => {
@@ -212,6 +229,36 @@ describe("ota service HTTP", () => {
     await app.inject({ method: "PATCH", url: `/internal/bundles/${created.json().data.id}`, headers: service, payload: { active: true } });
     const res = await app.inject({ method: "GET", url: "/v1/app/version?current=1.1.0&native=1.0.0" });
     expect(res.json().data).toMatchObject({ updateAvailable: true, version: "1.2.0", mandatory: true, checksum: SHA });
+    await app.close();
+  });
+
+  it("tells a too-old APK to upgrade, with the direct download URL", async () => {
+    const apkUrl = "https://cdn.example.com/gp-crash-platform.apk";
+    const app = await buildOtaService({ env: { ...env, APK_DOWNLOAD_URL: apkUrl }, repo });
+    const created = await app.inject({
+      method: "POST",
+      url: "/internal/bundles",
+      headers: service,
+      payload: { version: "1.2.0", filename: "a.zip", checksum: SHA, minNativeVersion: "2.0.0" },
+    });
+    await app.inject({
+      method: "PATCH",
+      url: `/internal/bundles/${created.json().data.id}`,
+      headers: service,
+      payload: { active: true },
+    });
+
+    const blocked = await app.inject({ method: "GET", url: "/v1/app/version?current=1.1.0&native=1.5.0" });
+    expect(blocked.json().data).toMatchObject({
+      updateAvailable: false,
+      nativeUpdateRequired: true,
+      apkUrl,
+    });
+
+    // once the shell is new enough the normal bundle offer takes over, with no
+    // stale native-update flag left behind
+    const eligible = await app.inject({ method: "GET", url: "/v1/app/version?current=1.1.0&native=2.0.0" });
+    expect(eligible.json().data).toMatchObject({ updateAvailable: true, nativeUpdateRequired: false, apkUrl: "" });
     await app.close();
   });
 

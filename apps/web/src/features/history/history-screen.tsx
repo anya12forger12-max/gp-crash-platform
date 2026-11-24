@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { Button, Card, Chip, EmptyState, ErrorState, Money, Multiplier, SectionTitle, Skeleton, Badge, TimeAgo } from "@gp/ui";
 import { endpoints } from "../../api/client.js";
@@ -25,32 +25,40 @@ export function HistoryScreen() {
   const [summary, setSummary] = useState<{ totalWagered: string; totalPayout: string; net: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [offset, setOffset] = useState(0);
+  const [total, setTotal] = useState<number | null>(null);
+  const [loadingMore, setLoadingMore] = useState(false);
 
-  const load = (nextOffset: number, replace: boolean) => {
+  // One loader for both the initial fetch and pagination. Two competing
+  // loaders previously kept rows from the old filter alive and hid refresh
+  // failures behind stale results.
+  const load = useCallback(async (nextOffset: number, replace: boolean) => {
     setError(null);
-    endpoints.historyBets({ status: status || undefined, limit: 20, offset: nextOffset })
-      .then((r) => {
-        setBets((prev) => (replace || !prev ? r.items : [...prev, ...r.items]));
-        setSummary(r.summary);
-        setOffset(nextOffset + r.items.length);
-      })
-      .catch((e) => setError(e instanceof Error ? e.message : "Could not load history"));
-  };
-
-  useEffect(() => {
-    let stop = false;
-    endpoints.historyBets({ status: status || undefined, limit: 20, offset: 0 })
-      .then((r) => {
-        if (stop) return;
-        setBets(r.items);
-        setSummary(r.summary);
-        setOffset(r.items.length);
-      })
-      .catch((e) => { if (!stop) setError(e instanceof Error ? e.message : "Could not load history"); });
-    return () => { stop = true; };
+    if (replace) {
+      setBets(null);
+      setSummary(null);
+      setTotal(null);
+    } else {
+      setLoadingMore(true);
+    }
+    try {
+      const r = await endpoints.historyBets({ status: status || undefined, limit: 20, offset: nextOffset });
+      setBets((prev) => (replace || !prev ? r.items : [...prev, ...r.items]));
+      setSummary(r.summary);
+      setTotal(r.total);
+      setOffset(nextOffset + r.items.length);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not load history");
+    } finally {
+      setLoadingMore(false);
+    }
   }, [status]);
 
-  if (error && !bets) return <ErrorState message={error} onRetry={() => load(0, true)} />;
+  useEffect(() => {
+    void load(0, true);
+  }, [load]);
+
+  const hasMore = total !== null && offset < total;
+  if (error && !bets) return <ErrorState message={error} onRetry={() => void load(0, true)} />;
 
   return (
     <div className="flex flex-col gap-4 p-3">
@@ -62,6 +70,12 @@ export function HistoryScreen() {
           </Chip>
         ))}
       </div>
+
+      {error && bets ? (
+        <p role="alert" className="animate-pop-in rounded-[var(--radius-input)] border border-[color-mix(in_srgb,var(--danger)_35%,transparent)] bg-[color-mix(in_srgb,var(--danger)_12%,transparent)] p-3 text-[var(--text-sm)] font-semibold text-[var(--danger)]">
+          {error}
+        </p>
+      ) : null}
 
       {summary ? (
         <Card className="grid grid-cols-3 gap-2 p-3 text-center">
@@ -117,10 +131,15 @@ export function HistoryScreen() {
         </Card>
       )}
 
-      {bets && bets.length > 0 ? (
-        <Button variant="ghost" fullWidth onClick={() => load(offset, false)}>
-          Load more
+      {bets && bets.length > 0 && hasMore ? (
+        <Button variant="ghost" fullWidth loading={loadingMore} disabled={loadingMore} onClick={() => void load(offset, false)}>
+          {loadingMore ? "Loading…" : "Load more"}
         </Button>
+      ) : null}
+      {bets && bets.length > 0 && total !== null && !hasMore ? (
+        <p className="py-2 text-center text-[var(--text-xs)] text-[var(--text-muted)]">
+          You’re all caught up · {bets.length} of {total} bets
+        </p>
       ) : null}
     </div>
   );
@@ -132,12 +151,21 @@ export function HistoryDetailScreen() {
   const [bet, setBet] = useState<null | (Bet & { serverSeedHash?: string; clientSeed?: string; nonce?: number; verifyPath?: string })>(null);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
+  const load = useCallback(async () => {
     if (!betId) return;
-    endpoints.historyBet(betId).then(setBet).catch((e) => setError(e instanceof Error ? e.message : "Could not load bet"));
+    setError(null);
+    try {
+      setBet(await endpoints.historyBet(betId));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not load bet");
+    }
   }, [betId]);
 
-  if (error) return <ErrorState message={error} onRetry={() => window.location.reload()} />;
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  if (error) return <ErrorState message={error} onRetry={() => void load()} />;
   if (!bet) return <div className="p-3"><Skeleton className="h-40" /></div>;
 
   return (

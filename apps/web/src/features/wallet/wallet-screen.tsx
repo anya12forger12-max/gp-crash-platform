@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useSelector } from "react-redux";
-import { Button, Card, Money, Chip, EmptyState, SectionTitle, Badge, MovementAmount, ErrorState, TimeAgo } from "@gp/ui";
+import { Button, Card, Money, Chip, EmptyState, SectionTitle, Badge, MovementAmount, ErrorState, TimeAgo, Skeleton } from "@gp/ui";
 import { Bitcoin, Banknote, ArrowDownToLine, ArrowUpFromLine } from "lucide-react";
 import { endpoints } from "../../api/client.js";
 import type { RootState } from "../../app/store.js";
@@ -24,13 +24,17 @@ export function WalletScreen() {
   const [method, setMethod] = useState<"crypto" | "fiat">("crypto");
   const [rows, setRows] = useState<WalletTransaction[] | null>(null);
   const [txError, setTxError] = useState<string | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
   const [filter, setFilter] = useState<string>("all");
 
   const loadTransactions = useCallback(() => {
     setTxError(null);
+    setRows(null);
+    setRefreshing(true);
     endpoints.transactions(undefined, 50)
       .then((r) => setRows(r.items))
-      .catch((e) => setTxError(e instanceof Error ? e.message : "Could not load transactions"));
+      .catch((e) => setTxError(e instanceof Error ? e.message : "Could not load transactions"))
+      .finally(() => setRefreshing(false));
   }, []);
 
   useEffect(() => {
@@ -120,7 +124,9 @@ export function WalletScreen() {
             {txError ? (
               <ErrorState message={txError} onRetry={() => { setTxError(null); void loadTransactions(); }} />
             ) : !rows ? (
-              <p className="p-6 text-center text-[var(--text-sm)] text-[var(--text-muted)]">Loading…</p>
+              <div aria-busy={refreshing} className="flex flex-col gap-2 p-3">
+                {[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-14" />)}
+              </div>
             ) : visibleRows.length === 0 ? (
               <EmptyState icon="🧾" title="No transactions yet" message="Your deposits, bets and payouts will appear here." />
             ) : (

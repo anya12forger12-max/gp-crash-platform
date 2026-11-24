@@ -1,10 +1,11 @@
 import { useDispatch, useSelector } from "react-redux";
 import { Button, Card, SectionTitle, Badge } from "@gp/ui";
 import { LogOut, Copy, Check } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import type { AppDispatch, RootState } from "../../app/store.js";
-import { sessionCleared } from "../../app/store.js";
+import { logoutSession } from "../../lib/logout.js";
+import { endpoints } from "../../api/client.js";
 import { ThemeSettings, MultiplierLegend } from "./theme-settings.js";
 
 export function SettingsScreen() {
@@ -13,6 +14,18 @@ export function SettingsScreen() {
   const navigate = useNavigate();
   const [confirmLogout, setConfirmLogout] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [referralCode, setReferralCode] = useState<string | null>(null);
+
+  // The code uses a dedicated alphabet and is issued by the referral service;
+  // deriving it from the username used to show players a code that could never
+  // be redeemed.
+  useEffect(() => {
+    let alive = true;
+    void endpoints.referralCode()
+      .then((info) => { if (alive) setReferralCode(info.code); })
+      .catch(() => { if (alive) setReferralCode(null); });
+    return () => { alive = false; };
+  }, []);
 
   return (
     <div className="flex flex-col gap-4 p-3">
@@ -29,14 +42,15 @@ export function SettingsScreen() {
             <button
               type="button"
               className="inline-flex min-h-11 items-center gap-2 rounded-[var(--radius-input)] border border-[var(--border)] px-3"
+              disabled={!referralCode}
               onClick={() => {
-                const code = (user?.username ?? "").toUpperCase().slice(0, 8);
-                void navigator.clipboard?.writeText(code);
+                if (!referralCode) return;
+                void navigator.clipboard?.writeText(referralCode);
                 setCopied(true);
                 setTimeout(() => setCopied(false), 1500);
               }}
             >
-              <span className="tabular-nums font-bold">{(user?.username ?? "").toUpperCase().slice(0, 8)}</span>
+              <span className="tabular-nums font-bold">{referralCode ?? "Loading…"}</span>
               {copied ? <Check size={14} /> : <Copy size={14} />}
             </button>
           }
@@ -100,8 +114,7 @@ export function SettingsScreen() {
               variant="danger"
               className="flex-1"
               onClick={() => {
-                dispatch(sessionCleared());
-                navigate("/login");
+                void logoutSession(dispatch).finally(() => navigate("/login"));
               }}
             >
               <LogOut size={16} /> Log out

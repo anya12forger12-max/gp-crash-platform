@@ -59,7 +59,7 @@ paths:
                     properties:
                       data:
                         type: object
-                        required: [updateAvailable, version, bundleUrl, checksum, mandatory]
+                        required: [updateAvailable, version, bundleUrl, checksum, mandatory, nativeUpdateRequired, apkUrl]
                         properties:
                           updateAvailable: { type: boolean }
                           version: { type: string }
@@ -69,6 +69,12 @@ paths:
                             description: SHA-256 of the zip, verified by the client before swapping.
                           mandatory: { type: boolean }
                           minNativeVersion: { type: string }
+                          nativeUpdateRequired:
+                            type: boolean
+                            description: A newer bundle exists but needs a newer native APK shell.
+                          apkUrl:
+                            type: string
+                            description: Direct HTTPS APK URL when nativeUpdateRequired is true.
   /internal/bundles:
     get:
       summary: List all registered bundles

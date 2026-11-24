@@ -116,7 +116,7 @@ export function Chip({
 /* ---------- states ---------- */
 
 export function Skeleton({ className = "" }: { className?: string }) {
-  return <div className={`skeleton-shimmer rounded-[var(--radius-input)] ${className}`} />;
+  return <div aria-hidden className={`skeleton-shimmer rounded-[var(--radius-input)] ${className}`} />;
 }
 
 export function EmptyState({
@@ -144,7 +144,7 @@ export function EmptyState({
 
 export function ErrorState({ message, onRetry }: { message: string; onRetry?: () => void }) {
   return (
-    <div className="flex flex-col items-center gap-3 px-6 py-10 text-center animate-fade-up">
+    <div role="alert" className="flex flex-col items-center gap-3 px-6 py-10 text-center animate-fade-up">
       <div aria-hidden className="grid h-16 w-16 place-items-center rounded-2xl bg-[color-mix(in_srgb,var(--danger)_14%,transparent)] text-3xl ring-1 ring-[color-mix(in_srgb,var(--danger)_30%,transparent)]">
         ⚠️
       </div>

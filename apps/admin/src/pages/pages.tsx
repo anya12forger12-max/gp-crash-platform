@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useNavigate, useLocation } from "react-router-dom";
 import { useSelector, useDispatch } from "react-redux";
-import { Button, Card, Stat, Skeleton, ErrorState, EmptyState, ConfirmDialog, Input, Badge, ProgressBar } from "@gp/ui";
+import { Button, Card, Stat, Skeleton, ErrorState, EmptyState, ConfirmDialog, Input, Badge, ProgressBar, useEscape, useFocusTrap, useScrollLock } from "@gp/ui";
 import {
   LogOut,
   LayoutDashboard,
@@ -29,24 +29,64 @@ import {
   CircleCheck,
   RefreshCw,
 } from "lucide-react";
-import { adminApi, can, setAdminToken, stepUpTotp } from "../api.js";
+import { adminApi, can, setAdminToken, stepUpTotp, ADMIN_PAGES } from "../api.js";
 import type { AdminRootState } from "../admin-store.js";
-import { logout } from "../admin-store.js";
+import { login, logout } from "../admin-store.js";
 import type { AdminRole } from "../admin-store.js";
 
 type PageDef = { path: string; label: string; roles: AdminRole[]; icon: typeof LayoutDashboard; group: string };
 
-const PAGES: PageDef[] = [
-  { path: "/", label: "Overview", roles: ["superadmin", "finance", "risk", "support"], icon: LayoutDashboard, group: "Monitor" },
-  { path: "/exposure", label: "Live Exposure", roles: ["risk", "superadmin"], icon: Activity, group: "Monitor" },
-  { path: "/withdrawals", label: "Withdrawals", roles: ["finance", "superadmin"], icon: ArrowDownToLine, group: "Operations" },
-  { path: "/risk", label: "Risk Flags", roles: ["risk", "superadmin"], icon: ShieldAlert, group: "Operations" },
-  { path: "/users", label: "Users", roles: ["support", "risk", "finance", "superadmin"], icon: Users, group: "Operations" },
-  { path: "/support", label: "Support", roles: ["support", "risk", "superadmin"], icon: Headset, group: "Operations" },
-  { path: "/config", label: "Config", roles: ["superadmin"], icon: SlidersHorizontal, group: "Platform" },
-  { path: "/bundles", label: "OTA Bundles", roles: ["superadmin"], icon: Package, group: "Platform" },
-  { path: "/audit", label: "Audit Log", roles: ["superadmin"], icon: ScrollText, group: "Platform" },
-];
+// Navigation and route guards must read the SAME matrix. A second hand-written
+// list here used to let a finance admin open /config by typing the URL even
+// though the link was hidden.
+const PAGE_ICONS: Record<string, PageDef["icon"]> = {
+  "/": LayoutDashboard,
+  "/exposure": Activity,
+  "/withdrawals": ArrowDownToLine,
+  "/risk": ShieldAlert,
+  "/users": Users,
+  "/support": Headset,
+  "/config": SlidersHorizontal,
+  "/bundles": Package,
+  "/audit": ScrollText,
+};
+const PAGE_GROUPS: Record<string, string> = {
+  "/": "Monitor",
+  "/exposure": "Monitor",
+  "/withdrawals": "Operations",
+  "/risk": "Operations",
+  "/users": "Operations",
+  "/support": "Operations",
+  "/config": "Platform",
+  "/bundles": "Platform",
+  "/audit": "Platform",
+};
+const PAGES: PageDef[] = ADMIN_PAGES.map((p) => ({
+  ...p,
+  roles: [...p.roles],
+  icon: PAGE_ICONS[p.path] ?? LayoutDashboard,
+  group: PAGE_GROUPS[p.path] ?? "Platform",
+}));
+
+/** One pending/error state per privileged action: prevents double submits. */
+function useAdminAction() {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const run = async (action: () => Promise<void>) => {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await action();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "The action was refused");
+    } finally {
+      setBusy(false);
+    }
+  };
+  const reset = () => { setError(null); setBusy(false); };
+  return { busy, error, run, reset };
+}
 
 const ENV = import.meta.env.VITE_ENV ?? "STAGING";
 
@@ -117,6 +157,10 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
   const navigate = useNavigate();
   const location = useLocation();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const mobileNavRef = useRef<HTMLElement>(null);
+  useEscape(() => setMobileOpen(false), mobileOpen);
+  useScrollLock(mobileOpen);
+  useFocusTrap(mobileNavRef, mobileOpen);
   if (!role) return null;
 
   const groups = Array.from(new Set(PAGES.filter((p) => can(p.roles, role)).map((p) => p.group)));
@@ -125,7 +169,7 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
     <>
       {groups.map((group) => (
         <div key={group} className="mb-4">
-          <p className="mb-1.5 px-3 text-[10px] font-bold uppercase tracking-[0.18em] text-[var(--text-muted)]/70">
+          <p className="mb-1.5 px-3 text-[10px] font-bold uppercase tracking-[0.18em] text-[color-mix(in_srgb,var(--text-muted)_70%,transparent)]">
             {group}
           </p>
           <nav aria-label={group} className="flex flex-col gap-0.5">
@@ -239,6 +283,7 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
             className="absolute inset-0 animate-fade-in bg-black/65 backdrop-blur-sm"
           />
           <aside
+            ref={mobileNavRef}
             role="dialog"
             aria-modal="true"
             aria-label="Admin navigation"
@@ -329,13 +374,18 @@ export function OverviewPage() {
 export function ExposurePage() {
   const [data, setData] = useState<{ roundId: string; liability: string; maxLiability: string; activeBets: number } | null>(null);
   const [error, setError] = useState<string | null>(null);
-  useEffect(() => {
-    const load = () => adminApi<{ roundId: string; liability: string; maxLiability: string; activeBets: number }>("/v1/admin/exposure").then(setData).catch((e) => setError(e instanceof Error ? e.message : "Could not load exposure"));
-    void load();
-    const t = setInterval(load, 5000);
-    return () => clearInterval(t);
+  const load = useCallback(() => {
+    setError(null);
+    return adminApi<{ roundId: string; liability: string; maxLiability: string; activeBets: number }>("/v1/admin/exposure")
+      .then(setData)
+      .catch((e) => setError(e instanceof Error ? e.message : "Could not load exposure"));
   }, []);
-  if (error) return <ErrorState message={error} onRetry={() => window.location.reload()} />;
+  useEffect(() => {
+    void load();
+    const t = setInterval(() => void load(), 5000);
+    return () => clearInterval(t);
+  }, [load]);
+  if (error) return <ErrorState message={error} onRetry={() => void load()} />;
   if (!data) return <Skeleton className="h-40" />;
   const pct = Number(data.maxLiability) > 0 ? (Number(data.liability) / Number(data.maxLiability)) * 100 : 0;
   return (
@@ -367,7 +417,13 @@ export function WithdrawalsPage() {
   const [items, setItems] = useState<Array<{ id: string; userId: string; amount: string; method: string; status: string }> | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState<{ id: string; approve: boolean } | null>(null);
-  const load = () => adminApi<{ items: Array<{ id: string; userId: string; amount: string; method: string; status: string }> }>("/v1/admin/withdrawals?status=pending").then((r) => setItems(r.items)).catch((e) => setError(e instanceof Error ? e.message : "Could not load withdrawals"));
+  const decision = useAdminAction();
+  const load = () => {
+    setError(null);
+    return adminApi<{ items: Array<{ id: string; userId: string; amount: string; method: string; status: string }> }>("/v1/admin/withdrawals?status=pending")
+      .then((r) => setItems(r.items))
+      .catch((e) => setError(e instanceof Error ? e.message : "Could not load withdrawals"));
+  };
   useEffect(() => { void load(); }, []);
   if (error) return <ErrorState message={error} onRetry={load} />;
   if (!items) return <Skeleton className="h-40" />;
@@ -399,11 +455,13 @@ export function WithdrawalsPage() {
       )}
       <ConfirmDialog
         open={!!pending}
-        onClose={() => setPending(null)}
+        onClose={() => { setPending(null); decision.reset(); }}
         title={pending?.approve ? "Approve withdrawal" : "Reject withdrawal"}
         body="This action is written to the hash-chained audit log."
         confirmLabel={pending?.approve ? "Approve" : "Reject"}
-        onConfirm={async () => {
+        loading={decision.busy}
+        error={decision.error}
+        onConfirm={() => void decision.run(async () => {
           if (!pending) return;
           await adminApi(`/v1/admin/withdrawals/${pending.id}/${pending.approve ? "approve" : "reject"}`, {
             method: "POST",
@@ -411,7 +469,7 @@ export function WithdrawalsPage() {
           });
           setPending(null);
           load();
-        }}
+        })}
       />
     </div>
   );
@@ -421,7 +479,13 @@ export function RiskFlagsPage() {
   const [items, setItems] = useState<Array<{ id: string; userId: string; type: string; status: string }> | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [review, setReview] = useState<string | null>(null);
-  const load = () => adminApi<{ items: Array<{ id: string; userId: string; type: string; status: string }> }>("/v1/admin/risk/flags").then((r) => setItems(r.items)).catch((e) => setError(e instanceof Error ? e.message : "Could not load flags"));
+  const decision = useAdminAction();
+  const load = () => {
+    setError(null);
+    return adminApi<{ items: Array<{ id: string; userId: string; type: string; status: string }> }>("/v1/admin/risk/flags")
+      .then((r) => setItems(r.items))
+      .catch((e) => setError(e instanceof Error ? e.message : "Could not load flags"));
+  };
   useEffect(() => { void load(); }, []);
   if (error) return <ErrorState message={error} onRetry={load} />;
   if (!items) return <Skeleton className="h-40" />;
@@ -451,16 +515,18 @@ export function RiskFlagsPage() {
       )}
       <ConfirmDialog
         open={!!review}
-        onClose={() => setReview(null)}
+        onClose={() => { setReview(null); decision.reset(); }}
         title="Mark flag reviewed"
         body="This records your decision against the flag in the audit log."
         confirmLabel="Mark reviewed"
-        onConfirm={async () => {
+        loading={decision.busy}
+        error={decision.error}
+        onConfirm={() => void decision.run(async () => {
           if (!review) return;
           await adminApi(`/v1/admin/risk/flags/${review}`, { method: "PATCH", body: { status: "reviewed" } });
           setReview(null);
           load();
-        }}
+        })}
       />
     </div>
   );
@@ -471,8 +537,10 @@ export function UsersPage() {
   const [detail, setDetail] = useState<Record<string, unknown> | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [action, setAction] = useState<"suspend" | "activate" | "logout" | null>(null);
+  const decision = useAdminAction();
   const search = async () => {
     if (!q.trim()) return;
+    setError(null);
     try {
       const r = await adminApi<Record<string, unknown>>(`/v1/admin/users/${q.trim()}`);
       setDetail(r);
@@ -503,7 +571,7 @@ export function UsersPage() {
         </div>
         <Button onClick={() => void search()}><Search size={16} /> Search</Button>
       </Card>
-      {error ? <ErrorState message={error} onRetry={() => setError(null)} /> : null}
+      {error ? <ErrorState message={error} onRetry={() => void search()} /> : null}
       {detail ? (
         <Card className="p-5">
           <div className="mb-4 flex items-center gap-3">
@@ -536,11 +604,13 @@ export function UsersPage() {
       )}
       <ConfirmDialog
         open={!!action}
-        onClose={() => setAction(null)}
+        onClose={() => { setAction(null); decision.reset(); }}
         title={action === "suspend" ? "Suspend account" : action === "activate" ? "Activate account" : "Log out all devices"}
         body="This is a sensitive account change and is written to the hash-chained audit log."
         confirmLabel={action === "logout" ? "Log out" : action === "suspend" ? "Suspend" : "Activate"}
-        onConfirm={async () => {
+        loading={decision.busy}
+        error={decision.error}
+        onConfirm={() => void decision.run(async () => {
           if (!action || !q.trim()) return;
           const path = action === "logout" ? "logout-all" : "status";
           await adminApi(`/v1/admin/users/${q.trim()}/${path}`, {
@@ -550,7 +620,7 @@ export function UsersPage() {
           });
           setAction(null);
           await search();
-        }}
+        })}
       />
     </div>
   );
@@ -560,7 +630,13 @@ export function ConfigPage() {
   const [rows, setRows] = useState<Array<{ key: string; value: unknown }> | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [edit, setEdit] = useState<{ key: string; value: string } | null>(null);
-  const load = () => adminApi<{ items: Array<{ key: string; value: unknown }> }>("/v1/admin/config").then((r) => setRows(r.items)).catch((e) => setError(e instanceof Error ? e.message : "Could not load config"));
+  const decision = useAdminAction();
+  const load = () => {
+    setError(null);
+    return adminApi<{ items: Array<{ key: string; value: unknown }> }>("/v1/admin/config")
+      .then((r) => setRows(r.items))
+      .catch((e) => setError(e instanceof Error ? e.message : "Could not load config"));
+  };
   useEffect(() => { void load(); }, []);
   if (error) return <ErrorState message={error} onRetry={load} />;
   if (!rows) return <Skeleton className="h-40" />;
@@ -584,11 +660,13 @@ export function ConfigPage() {
       </Card>
       <ConfirmDialog
         open={!!edit}
-        onClose={() => setEdit(null)}
+        onClose={() => { setEdit(null); decision.reset(); }}
         title={`Update ${edit?.key ?? ""}`}
         body="A diff preview is shown in the audit log. This publishes config.updated."
         confirmLabel="Save"
-        onConfirm={async () => {
+        loading={decision.busy}
+        error={decision.error}
+        onConfirm={() => void decision.run(async () => {
           if (!edit) return;
           let parsed: unknown = edit.value;
           try { parsed = JSON.parse(edit.value); } catch { parsed = edit.value; }
@@ -599,7 +677,7 @@ export function ConfigPage() {
           });
           setEdit(null);
           load();
-        }}
+        })}
       />
     </div>
   );
@@ -609,7 +687,13 @@ export function BundlesPage() {
   const [items, setItems] = useState<Array<{ id: number; version: string; active: boolean }> | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [toggle, setToggle] = useState<{ id: number; active: boolean } | null>(null);
-  const load = () => adminApi<{ items: Array<{ id: number; version: string; active: boolean }> }>("/v1/admin/bundles").then((r) => setItems(r.items)).catch((e) => setError(e instanceof Error ? e.message : "Could not load bundles"));
+  const decision = useAdminAction();
+  const load = () => {
+    setError(null);
+    return adminApi<{ items: Array<{ id: number; version: string; active: boolean }> }>("/v1/admin/bundles")
+      .then((r) => setItems(r.items))
+      .catch((e) => setError(e instanceof Error ? e.message : "Could not load bundles"));
+  };
   useEffect(() => { void load(); }, []);
   if (error) return <ErrorState message={error} onRetry={load} />;
   if (!items) return <Skeleton className="h-40" />;
@@ -639,11 +723,13 @@ export function BundlesPage() {
       )}
       <ConfirmDialog
         open={!!toggle}
-        onClose={() => setToggle(null)}
+        onClose={() => { setToggle(null); decision.reset(); }}
         title={toggle?.active ? "Deactivate bundle" : "Activate bundle"}
         body="Changing the active bundle affects every client on its next check-in."
         confirmLabel={toggle?.active ? "Deactivate" : "Activate"}
-        onConfirm={async () => {
+        loading={decision.busy}
+        error={decision.error}
+        onConfirm={() => void decision.run(async () => {
           if (!toggle) return;
           await adminApi(`/v1/admin/bundles/${toggle.id}`, {
             method: "PATCH",
@@ -652,7 +738,7 @@ export function BundlesPage() {
           });
           setToggle(null);
           load();
-        }}
+        })}
       />
     </div>
   );
@@ -906,7 +992,7 @@ export function AdminLogin() {
               try {
                 const r = await adminApi<{ token: string; adminId: string; role: AdminRole }>("/v1/admin/auth/login", { method: "POST", body: { email, password, totp } });
                 setAdminToken(r.token);
-                dispatch((await import("../admin-store.js")).login(r));
+                dispatch(login(r));
                 navigate("/");
               } catch (e) { setError(e instanceof Error ? e.message : "Login failed"); }
               finally { setBusy(false); }

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useBetting } from "../../realtime/RealtimeProvider.js";
 import { realtimeSocket } from "../../realtime/socket.js";
@@ -19,6 +19,56 @@ interface FeedRow {
   amount: string;
   multiplier?: string;
   payout?: string;
+}
+
+/**
+ * A tiny, decorative pulse of the last crashes. It uses confirmed server
+ * outcomes only and never predicts the next one; the chips stay the accessible
+ * record of the round history.
+ */
+function RoundSparkline({ values }: { values: number[] }) {
+  const gradientId = useId().replace(/:/g, "");
+  const points = values.slice(0, 12).reverse();
+  if (points.length < 2) return null;
+  const width = 132;
+  const height = 34;
+  const pad = 3;
+  const min = Math.min(...points);
+  const max = Math.max(...points);
+  const span = max - min || 1;
+  const coords = points.map((value, index) => ({
+    x: pad + (index * (width - pad * 2)) / (points.length - 1),
+    y: height - pad - ((value - min) / span) * (height - pad * 2),
+  }));
+  const line = coords.map(({ x, y }) => `${x.toFixed(1)},${y.toFixed(1)}`).join(" ");
+  const area = `${pad},${height - pad} ${line} ${width - pad},${height - pad}`;
+  const last = coords[coords.length - 1]!;
+  return (
+    <svg
+      aria-hidden
+      viewBox={`0 0 ${width} ${height}`}
+      className="h-9 w-[132px] shrink-0 overflow-visible"
+      preserveAspectRatio="none"
+    >
+      <defs>
+        <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="var(--primary)" stopOpacity="0.45" />
+          <stop offset="100%" stopColor="var(--primary)" stopOpacity="0" />
+        </linearGradient>
+      </defs>
+      <polygon points={area} fill={`url(#${gradientId})`} />
+      <polyline
+        points={line}
+        fill="none"
+        stroke="var(--primary)"
+        strokeWidth="1.8"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <circle cx={last.x} cy={last.y} r="2.8" fill="var(--primary)" />
+      <circle cx={last.x} cy={last.y} r="5.5" fill="var(--primary)" opacity="0.22" />
+    </svg>
+  );
 }
 
 /**
@@ -325,17 +375,20 @@ export function CrashScreen() {
   return (
     <div className="flex min-h-full flex-col gap-3 p-3">
       {/* recent rounds */}
-      <div className="no-scrollbar -mx-3 flex gap-2 overflow-x-auto px-3">
+      <div className="no-scrollbar -mx-3 flex items-center gap-2 overflow-x-auto px-3">
         {recent.length === 0 ? (
           <span className="py-1 text-[var(--text-xs)] text-[var(--text-muted)]">
             Round history appears here after the first crash
           </span>
         ) : (
-          recent.map((cp, i) => (
-            <Chip key={`${cp}-${i}`} onClick={() => navigate("/fairness")}>
-              <Multiplier value={cp} size="sm" />
-            </Chip>
-          ))
+          <>
+            <RoundSparkline values={recent} />
+            {recent.map((cp, i) => (
+              <Chip key={`${cp}-${i}`} onClick={() => navigate("/fairness")}>
+                <Multiplier value={cp} size="sm" />
+              </Chip>
+            ))}
+          </>
         )}
       </div>
 
@@ -361,7 +414,7 @@ export function CrashScreen() {
             <Badge tone="success">🎉 Stake placed: {openBet.amount}</Badge>
           ) : null}
         </div>
-        <div className="pointer-events-none absolute inset-x-0 bottom-0 flex items-end justify-between gap-3 bg-gradient-to-t from-[var(--bg)]/85 to-transparent p-3 pt-10">
+        <div className="pointer-events-none absolute inset-x-0 bottom-0 flex items-end justify-between gap-3 bg-gradient-to-t from-[color-mix(in_srgb,var(--bg)_85%,transparent)] to-transparent p-3 pt-10">
           <div>
             <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-[var(--text-muted)]">
               {crash.status === "crashed" ? "Crashed at" : "Multiplier"}

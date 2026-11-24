@@ -5,9 +5,10 @@ import { render, screen, fireEvent, waitFor, cleanup } from "@testing-library/re
 import { Provider } from "react-redux";
 import { MemoryRouter } from "react-router-dom";
 
-import { LoginScreen, RegisterScreen } from "../src/features/auth/auth-screens.js";
-import { store, sessionCleared } from "../src/app/store.js";
+import { LoginScreen, RegisterScreen, ForgotPasswordScreen } from "../src/features/auth/auth-screens.js";
+import { store, sessionCleared, sessionEstablished } from "../src/app/store.js";
 import { endpoints } from "../src/api/client.js";
+import { logoutSession } from "../src/lib/logout.js";
 
 /**
  * The auth contract between these screens and the auth service, pinned.
@@ -137,5 +138,55 @@ describe("me() against the auth contract", () => {
     expect(me).toHaveProperty("user");
     expect(me.user.id).toBe("user-1");
     expect(me.user.username).toBe("contractuser");
+  });
+});
+
+describe("logout against the auth contract", () => {
+  const establish = () => store.dispatch(sessionEstablished({
+    user: { ...user, email: undefined },
+    accessToken: ACCESS,
+    refreshToken: REFRESH,
+  }));
+
+  it("revokes the server session before clearing the local one", async () => {
+    establish();
+    await logoutSession(store.dispatch);
+
+    expect(String(fetchMock.mock.calls[0]?.[0])).toContain("/v1/auth/logout");
+    expect((fetchMock.mock.calls[0]?.[1] as RequestInit).method).toBe("POST");
+    expect(store.getState().session.status).toBe("anonymous");
+  });
+
+  it("still clears the local session when the server cannot be reached", async () => {
+    establish();
+    fetchMock.mockRejectedValueOnce(new Error("offline"));
+    await logoutSession(store.dispatch);
+    expect(store.getState().session.status).toBe("anonymous");
+  });
+});
+
+describe("forgot-password screen against the auth contract", () => {
+  it("requests an OTP, then submits it with the new password", async () => {
+    renderScreen(<ForgotPasswordScreen />);
+    fireEvent.change(screen.getByLabelText(/email, phone or username/i), {
+      target: { value: "player@example.test" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /send reset code/i }));
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    expect(String(fetchMock.mock.calls[0]?.[0])).toContain("/v1/auth/password/forgot");
+    expect(sentBody()).toEqual({ login: "player@example.test" });
+
+    fireEvent.change(await screen.findByLabelText(/6-digit code/i), { target: { value: "123456" } });
+    fireEvent.change(screen.getByLabelText(/new password/i), { target: { value: "new-secure-pass" } });
+    fireEvent.click(screen.getByRole("button", { name: /reset password/i }));
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    expect(String(fetchMock.mock.calls[1]?.[0])).toContain("/v1/auth/password/reset");
+    expect(sentBody(1)).toEqual({
+      login: "player@example.test",
+      otp: "123456",
+      newPassword: "new-secure-pass",
+    });
   });
 });
