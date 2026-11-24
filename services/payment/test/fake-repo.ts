@@ -62,6 +62,20 @@ export class FakePaymentRepository implements PaymentRepository {
     return this.payments.filter((p) => p.status === status).slice(0, limit).map((p) => ({ ...p }));
   }
 
+  async withdrawalStats(userId: string, since: string): Promise<{ count: number; total: string }> {
+    const sinceMs = Date.parse(since);
+    const rows = this.payments.filter(
+      (p) => p.userId === userId && p.direction === "withdrawal" && Date.parse(p.createdAt) >= sinceMs && (p.status === "approved" || p.status === "awaiting_approval" || p.status === "awaiting_second_approval" || p.status === "completed"),
+    );
+    return { count: rows.length, total: rows.reduce((sum, p) => sum + Number(p.amount), 0).toFixed(8) };
+  }
+
+  async depositedSince(userId: string, since: string): Promise<string> {
+    const sinceMs = Date.parse(since);
+    const rows = this.payments.filter((p) => p.userId === userId && p.direction === "deposit" && p.status === "confirmed" && Date.parse(p.createdAt) >= sinceMs);
+    return rows.reduce((sum, p) => sum + Number(p.amount), 0).toFixed(8);
+  }
+
   async setStatus(
     id: string,
     status: PaymentStatus,
@@ -90,6 +104,46 @@ export class FakePaymentRepository implements PaymentRepository {
   async setSecondApprover(id: string, adminId: string): Promise<void> {
     const row = this.payments.find((p) => p.id === id);
     if (row) row.secondApproverId = adminId;
+  }
+
+  async claimFirstApproval(id: string, adminId: string): Promise<PaymentRow | null> {
+    const row = this.payments.find((p) => p.id === id);
+    if (!row || row.status !== "awaiting_approval" || row.firstApproverId) return null;
+    row.firstApproverId = adminId;
+    row.reviewedBy = adminId;
+    row.status = "awaiting_second_approval";
+    row.updatedAt = new Date().toISOString();
+    return { ...row };
+  }
+
+  async claimSecondApproval(id: string, adminId: string): Promise<PaymentRow | null> {
+    const row = this.payments.find((p) => p.id === id);
+    if (!row || row.status !== "awaiting_second_approval" || row.firstApproverId === adminId || row.secondApproverId) return null;
+    row.secondApproverId = adminId;
+    row.updatedAt = new Date().toISOString();
+    return { ...row };
+  }
+
+  async releaseSecondApproval(id: string, adminId: string): Promise<void> {
+    const row = this.payments.find((p) => p.id === id);
+    if (row) row.secondApproverId = null;
+  }
+
+  async claimRejection(id: string, _adminId: string | null): Promise<PaymentRow | null> {
+    const row = this.payments.find((p) => p.id === id);
+    if (!row || (row.status !== "awaiting_approval" && row.status !== "awaiting_second_approval")) return null;
+    row.status = "rejected";
+    row.reviewedBy = _adminId;
+    row.updatedAt = new Date().toISOString();
+    return { ...row };
+  }
+
+  async finalizeApproval(id: string, adminId: string): Promise<PaymentRow | null> {
+    const row = this.payments.find((p) => p.id === id);
+    if (!row || row.status !== "awaiting_second_approval" || row.secondApproverId !== adminId) return null;
+    row.status = "approved";
+    row.updatedAt = new Date().toISOString();
+    return { ...row };
   }
 
   async allocateAddress(

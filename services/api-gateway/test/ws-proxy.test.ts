@@ -512,6 +512,39 @@ describe("upgrade rate limiting", () => {
     await new Promise<void>((r) => gw.close(() => r()));
   }, 20_000);
 
+  it("refuses a legacy upgrade that presents a token for a dead session", async () => {
+    const rt = createServer();
+    const srv = new IOServer(rt, { transports: ["websocket"] });
+    await new Promise<void>((r) => rt.listen(0, r));
+    const rtPort = (rt.address() as { port: number }).port;
+
+    const gw = createServer();
+    installUpgradeProxy(gw, {
+      env: { REALTIME_URL: `http://127.0.0.1:${rtPort}` },
+      verify,
+      log: quiet,
+      rateLimit: async () => ({ allowed: true, retryAfterMs: 0 }),
+      sessionAlive: async () => false,
+    });
+    await new Promise<void>((r) => gw.listen(0, r));
+    const p = (gw.address() as { port: number }).port;
+
+    const result = await new Promise<{ status?: number }>((resolve) => {
+      const c = new WebSocket(
+        `ws://127.0.0.1:${p}/socket.io/?EIO=4&transport=websocket&token=${token("revoked-legacy")}`,
+      );
+      c.once("unexpected-response", (_rq, res) => { c.terminate(); resolve({ status: res.statusCode }); });
+      c.once("open", () => { c.close(); resolve({ status: 101 }); });
+      c.once("error", () => resolve({}));
+      setTimeout(() => { c.terminate(); resolve({}); }, 5000);
+    });
+    expect(result.status).toBe(401);
+
+    await new Promise<void>((r) => srv.close(() => r()));
+    await new Promise<void>((r) => rt.close(() => r()));
+    await new Promise<void>((r) => gw.close(() => r()));
+  }, 20_000);
+
   it("fails closed when the rate limiter throws, so an outage cannot open unlimited sockets", async () => {
     // An unavailable limiter is exactly when an attacker can create unbounded
     // upstream connections. Refusing upgrades temporarily is recoverable.

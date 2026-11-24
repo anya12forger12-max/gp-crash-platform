@@ -229,7 +229,8 @@ export interface FairnessVerifyResult {
   serverSeed: string | null;
   clientSeed: string;
   nonce: number;
-  crashPoint: Money;
+  /** Null until the server seed has been revealed: an unrevealed outcome is a sure-win oracle. */
+  crashPoint: Money | null;
   verifiedAt: string;
 }
 

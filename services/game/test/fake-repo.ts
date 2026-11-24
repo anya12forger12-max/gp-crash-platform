@@ -184,8 +184,10 @@ export class FakeGameRepository implements GameRepository {
   }
 
   async listRecentRounds(gameId: number, limit: number): Promise<RoundRow[]> {
+    // mirrors the query in PgRepo: only finished rounds are public history,
+    // because an active round's crash point must never be exposed there
     return this.rounds
-      .filter((r) => r.gameId === gameId)
+      .filter((r) => r.gameId === gameId && (r.status === "crashed" || r.status === "settled"))
       .sort((a, b) => Number(b.roundNumber) - Number(a.roundNumber))
       .slice(0, limit);
   }
@@ -235,7 +237,7 @@ export class FakeGameRepository implements GameRepository {
 
   async setBetCashout(betId: string, multiplier: Money, payout: Money): Promise<void> {
     const bet0 = this.bets.find((b) => b.id === betId);
-    if (bet0) {
+    if (bet0 && bet0.status === "placed") {
       bet0.status = "cashed_out";
       bet0.cashoutMultiplier = multiplier;
       bet0.payout = payout;
@@ -243,11 +245,17 @@ export class FakeGameRepository implements GameRepository {
     }
   }
 
-  async claimBetCashout(betId: string, multiplier: Money, payout: Money): Promise<{ cashoutMultiplier: Money; payout: Money } | null> {
+  async claimBetCashout(
+    betId: string,
+    multiplier: Money,
+    payout: Money,
+    expectedRoundId?: string,
+  ): Promise<{ cashoutMultiplier: Money; payout: Money } | null> {
     const b = this.bets.find((x) => x.id === betId);
-    // mirrors the SQL predicate: only a bet still `placed` can be claimed, so a second
-    // cash-out cannot overwrite the first one's recorded payout
-    if (!b || b.status !== "placed") return null;
+    // mirrors the SQL predicate: only a bet still `placed` in the round whose
+    // multiplier was used can be claimed, so neither a second cash-out nor a
+    // stale bet from an older round can overwrite the recorded payout
+    if (!b || b.status !== "placed" || (expectedRoundId && b.roundId !== expectedRoundId)) return null;
     b.status = "cashed_out";
     b.cashoutMultiplier = multiplier;
     b.payout = payout;
@@ -255,9 +263,9 @@ export class FakeGameRepository implements GameRepository {
     return { cashoutMultiplier: multiplier, payout };
   }
 
-  async releaseBetCashout(betId: string, multiplier: Money): Promise<void> {
+  async releaseBetCashout(betId: string, multiplier: Money, expectedRoundId?: string): Promise<void> {
     const b = this.bets.find((x) => x.id === betId);
-    if (b && b.status === "cashed_out" && b.cashoutMultiplier === multiplier) {
+    if (b && b.status === "cashed_out" && b.cashoutMultiplier === multiplier && (!expectedRoundId || b.roundId === expectedRoundId)) {
       b.status = "placed";
       b.cashoutMultiplier = null;
       b.payout = "0.00000000";
@@ -267,7 +275,7 @@ export class FakeGameRepository implements GameRepository {
 
   async setBetLost(betId: string): Promise<void> {
     const bet = this.bets.find((b) => b.id === betId);
-    if (bet) {
+    if (bet && bet.status === "placed") {
       bet.status = "lost";
       bet.payout = toMoney(0);
       bet.settledAt = now();

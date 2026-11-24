@@ -28,7 +28,7 @@ Route /v1/* to the correct internal service:
 Validate JWT on authenticated routes; inject X-User-Id and X-Device-Id headers downstream
 Public routes (no JWT): /v1/auth/register, /v1/auth/login, /v1/auth/refresh, /v1/app/version, /v1/payments/webhook/*
 Admin routes validate admin JWT with role claim
-Rate limiting per user and per IP using Redis key ratelimit:{userId|ip} (TTL window)
+Rate limiting per user **and** source IP using Redis key `ratelimit:{userId}:{ip}` (or `ratelimit:{ip}` when anonymous), with a fixed TTL window. Failed authentications are counted in a separate per-IP bucket so invalid-token floods cannot bypass budgets keyed on a verified user.
 Attach request ID to every request for tracing
 CORS restricted to the SPA origin
 Endpoints by Service

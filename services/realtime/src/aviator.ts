@@ -82,6 +82,14 @@ export interface AviatorAdapterOptions {
   logger?: Logger;
   fetchImpl?: typeof fetch;
   checkResponsibleGaming?: typeof checkResponsibleGaming;
+  /**
+   * Session liveness and revocation checks shared with the canonical socket
+   * path. A legacy socket has no identity at handshake, so `enterRoom` is the
+   * only place these can be enforced; skipping them there let a logged-out or
+   * suspended player keep betting with a still-signed JWT.
+   */
+  sessionAlive?: (userId: string, sessionId: string | null) => Promise<boolean>;
+  isSessionRevoked?: (sessionId: string) => boolean;
 }
 
 export interface AviatorAdapter {
@@ -393,6 +401,19 @@ export function createAviatorAdapter(opts: AviatorAdapterOptions): AviatorAdapte
       return null;
     }
     const identity = verdict.identity;
+    // A signed JWT is not a live session. `enterRoom` is the legacy dialect's
+    // handshake, so it must apply the same two revocation gates the canonical
+    // path applies in io.use: an explicit revocation event and the auth
+    // service's `session:{sid}` key. Otherwise logout, suspension and password
+    // reset leave the old cert usable until it expires.
+    if (identity.sessionId && opts.isSessionRevoked?.(identity.sessionId)) {
+      socket.emit(AVIATOR_SERVER_EVENTS.error, { index: "f", message: "session revoked" });
+      return null;
+    }
+    if (opts.sessionAlive && !(await opts.sessionAlive(identity.userId, identity.sessionId ?? null).catch(() => false))) {
+      socket.emit(AVIATOR_SERVER_EVENTS.error, { index: "f", message: "session revoked" });
+      return null;
+    }
     // A canonical socket clears this check at handshake. The legacy dialect has
     // no handshake token, so its `enterRoom` is the entry point: an excluded
     // account must not be able to even read the live feed. Fails closed.

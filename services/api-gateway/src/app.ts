@@ -156,6 +156,12 @@ function verifyJwt(token: string, secret: string, strictClaims = false): Verifie
     if (strictClaims && (decoded.iss !== "gp-auth" || decoded.type !== "access")) {
       return { ok: false };
     }
+    // A production/staging access token is always bound to a revocable
+    // session. Accepting a sid-less token would let an old signing-key artifact
+    // or a token minted for another purpose skip the liveness check below.
+    if (strictClaims && typeof decoded.sid !== "string") {
+      return { ok: false };
+    }
     const userId = decoded.sub;
     const role = typeof decoded.role === "string" ? decoded.role : "player";
     const deviceId = typeof decoded.deviceId === "string" ? decoded.deviceId : null;
@@ -326,6 +332,9 @@ export function socketUpgradeRateLimit(redis: Redis, env: GatewayEnv) {
 
 export async function buildGateway(opts: GatewayBuildOptions): Promise<FastifyInstance> {
   const { env, redis } = opts;
+  // Only unit tests mint hand-written tokens without issuer/type/sid. Every
+  // deployable environment — including staging — enforces the real contract.
+  const strictAuth = env.NODE_ENV !== "test";
   const corsOrigins = parseOrigins(env.CORS_ORIGIN, env.NODE_ENV === "production");
   const proxy = opts.proxy ?? defaultProxy;
   const socketProxy = opts.socketProxy ?? defaultSocketProxy;
@@ -360,6 +369,26 @@ export async function buildGateway(opts: GatewayBuildOptions): Promise<FastifyIn
 
   app.addHook("preHandler", async (req, reply) => {
     const path = req.url.split("?")[0] ?? req.url;
+    /**
+     * Failed authentication is itself a credential-guessing surface. The
+     * normal budget is keyed on a *verified* user, so a flood of bad tokens
+     * never spent any allowance at all. Count failures per source address
+     * before returning the denial; the public budget is already sized for
+     * anonymous login/TOTP probes.
+     */
+    const authFailure = async (): Promise<FastifyReply | null> => {
+      const decision = await checkRateLimit(
+        redis,
+        `authfail:ip:${req.ip}`,
+        req.ip,
+        env.PUBLIC_RATE_LIMIT_MAX_REQUESTS,
+        env.PUBLIC_RATE_LIMIT_WINDOW_MS,
+        "gateway",
+      );
+      if (decision.allowed) return null;
+      reply.header("retry-after", String(Math.ceil(decision.retryAfterMs / 1000)));
+      return deny(reply, 429, ERROR_CODES.RATE_LIMITED, "too many failed authentications", decision.retryAfterMs);
+    };
     // Probe endpoints must stay anonymous or a liveness probe gets a 401.
     if (path === "/v1/health" || path === "/health" || path === "/ready") return;
     if (isPublic(path)) {
@@ -381,9 +410,9 @@ export async function buildGateway(opts: GatewayBuildOptions): Promise<FastifyIn
         return deny(reply, 503, ERROR_CODES.SERVICE_UNAVAILABLE, "admin api not configured (ADMIN_JWT_SECRET unset)");
       }
       const token = extractBearer(req.headers.authorization);
-      if (!token) return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "missing bearer token");
+      if (!token) return (await authFailure()) ?? deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "missing bearer token");
       const admin = verifyAdminJwt(token, env.ADMIN_JWT_SECRET);
-      if (!admin.ok) return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "invalid or expired admin token");
+      if (!admin.ok) return (await authFailure()) ?? deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "invalid or expired admin token");
 
       const decision = await checkRateLimit(redis, `admin:ip:${req.ip}`, req.ip, env.ADMIN_RATE_LIMIT_MAX_REQUESTS, env.ADMIN_RATE_LIMIT_WINDOW_MS, "gateway");
       if (!decision.allowed) {
@@ -402,9 +431,9 @@ export async function buildGateway(opts: GatewayBuildOptions): Promise<FastifyIn
     }
 
     const token = extractBearer(req.headers.authorization);
-    if (!token) return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "missing bearer token");
-    const verified = verifyJwt(token, env.JWT_ACCESS_SECRET, env.NODE_ENV === "production");
-    if (!verified.ok) return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "invalid or expired token");
+    if (!token) return (await authFailure()) ?? deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "missing bearer token");
+    const verified = verifyJwt(token, env.JWT_ACCESS_SECRET, strictAuth);
+    if (!verified.ok) return (await authFailure()) ?? deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "invalid or expired token");
 
     /**
      * A signed token is not a live session. Auth deletes `session:{sid}` when a
@@ -412,8 +441,8 @@ export async function buildGateway(opts: GatewayBuildOptions): Promise<FastifyIn
      * token kept working until expiry, so revocation took no effect at all.
      * Older hand-minted tokens have no sid; production tokens always do.
      */
-    if (env.NODE_ENV === "production" && !verified.sessionId) {
-      return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "token has no session");
+    if (strictAuth && !verified.sessionId) {
+      return (await authFailure()) ?? deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "token has no session");
     }
     if (verified.sessionId) {
       let sessionUser: string | null;
@@ -423,7 +452,7 @@ export async function buildGateway(opts: GatewayBuildOptions): Promise<FastifyIn
         return deny(reply, 503, ERROR_CODES.SERVICE_UNAVAILABLE, "session store unavailable");
       }
       if (sessionUser !== verified.userId) {
-        return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "session revoked");
+        return (await authFailure()) ?? deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "session revoked");
       }
     }
 
@@ -633,13 +662,14 @@ export async function buildGateway(opts: GatewayBuildOptions): Promise<FastifyIn
   });
 
   app.all("/v1/*", async (req, reply) => {
-    const path = req.url.split("?")[0] ?? req.url;
+    const requestedUrl = new URL(req.url, "http://gateway.invalid");
+    const path = requestedUrl.pathname;
     if (path === "/v1/health") return;
     const [, , prefix] = path.split("/");
     if (prefix && ROUTE_MAP[prefix] && env[ROUTE_MAP[prefix]]) {
       const upstream = env[ROUTE_MAP[prefix]];
       const isAdminPath = prefix === "admin";
-      const target = new URL(`${upstream}${path}`);
+      const target = new URL(`${upstream}${path}${requestedUrl.search}`);
       const headers: Record<string, string> = {
         // A bodyless POST (e.g. /v1/auth/logout) must not gain a JSON content
         // type here: Fastify rejects `content-type: application/json` with an
@@ -720,12 +750,12 @@ export async function buildGateway(opts: GatewayBuildOptions): Promise<FastifyIn
   if (env.REALTIME_URL) {
     installUpgradeProxy(app.server, {
       env,
-      verify: (token: string) => verifyJwt(token, env.JWT_ACCESS_SECRET, env.NODE_ENV === "production"),
+      verify: (token: string) => verifyJwt(token, env.JWT_ACCESS_SECRET, strictAuth),
       // A signed JWT is not a live socket session. REST already checks the sid
       // against `session:{sid}`; the upgrade path must do the same or a revoked
       // player can keep reconnecting with the same unexpired access token.
       sessionAlive: async (userId: string, sessionId: string | null) => {
-        if (!sessionId) return env.NODE_ENV !== "production";
+        if (!sessionId) return !strictAuth;
         try {
           return (await redis.get(`session:${sessionId}`)) === userId;
         } catch {
