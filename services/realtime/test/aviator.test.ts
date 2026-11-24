@@ -78,7 +78,12 @@ const noFetch: typeof fetch = vi.fn(async () => new Response("{}", { status: 200
 type RgCheck = NonNullable<RealtimeOptions["checkResponsibleGaming"]>;
 const allowAll: RgCheck = async () => ({ allowed: true });
 
-function makeHandle(game = new AviatorGame(), bus = new FakeEventBus(), checkRg: RgCheck = allowAll) {
+function makeHandle(
+  game = new AviatorGame(),
+  bus = new FakeEventBus(),
+  checkRg: RgCheck = allowAll,
+  sessionAlive?: NonNullable<RealtimeOptions["sessionAlive"]>,
+) {
   const http = Fastify({ logger: false }) as unknown as { server: HttpServer };
   const handle = buildRealtime({
     env,
@@ -88,6 +93,7 @@ function makeHandle(game = new AviatorGame(), bus = new FakeEventBus(), checkRg:
     httpServer: http.server,
     fetchImpl: noFetch,
     checkResponsibleGaming: checkRg,
+    sessionAlive,
   });
   return { handle, bus, game, http };
 }
@@ -133,8 +139,13 @@ describe("Aviator legacy socket transport", () => {
     await Promise.all(closers.map((close) => close()));
   });
 
-  async function setup(game = new AviatorGame(), bus = new FakeEventBus(), checkRg: RgCheck = allowAll) {
-    const made = makeHandle(game, bus, checkRg);
+  async function setup(
+    game = new AviatorGame(),
+    bus = new FakeEventBus(),
+    checkRg: RgCheck = allowAll,
+    sessionAlive?: NonNullable<RealtimeOptions["sessionAlive"]>,
+  ) {
+    const made = makeHandle(game, bus, checkRg, sessionAlive);
     const port = await listen(made.http);
     closers.push(async () => {
       made.handle.io.close();
@@ -165,6 +176,49 @@ describe("Aviator legacy socket transport", () => {
     expect((await error).index).toBe("f");
     await new Promise((r) => setTimeout(r, 30));
     expect(snapshot).not.toHaveBeenCalled();
+  });
+
+  it("refuses enterRoom after an explicit session revocation", async () => {
+    const sid = "revoked-legacy-session";
+    const token = makeToken(env.JWT_ACCESS_SECRET, "user-revoked-legacy", 3600, sid);
+    const bus = new FakeEventBus();
+    const { game, socket } = await setup(new AviatorGame(), bus);
+    await emitEvent(bus, "session.revoked", { userId: "user-revoked-legacy", sid });
+
+    const error = once<{ index: string; message: string }>(socket, AVIATOR_SERVER_EVENTS.error);
+    const snapshot = vi.fn();
+    socket.on(AVIATOR_SERVER_EVENTS.myInfo, snapshot);
+    socket.emit("enterRoom", { token });
+
+    expect(await error).toMatchObject({ index: "f", message: "session revoked" });
+    await new Promise((r) => setTimeout(r, 30));
+    expect(snapshot).not.toHaveBeenCalled();
+    expect(game.calls).toHaveLength(0);
+  });
+
+  it("refuses enterRoom when the auth service no longer has the session", async () => {
+    const token = makeToken(env.JWT_ACCESS_SECRET, "user-dead-session", 3600, "dead-session");
+    const { game, socket } = await setup(new AviatorGame(), new FakeEventBus(), allowAll, async () => false);
+
+    const error = once<{ index: string; message: string }>(socket, AVIATOR_SERVER_EVENTS.error);
+    const snapshot = vi.fn();
+    socket.on(AVIATOR_SERVER_EVENTS.myInfo, snapshot);
+    socket.emit("enterRoom", { token });
+
+    expect(await error).toMatchObject({ index: "f", message: "session revoked" });
+    await new Promise((r) => setTimeout(r, 30));
+    expect(snapshot).not.toHaveBeenCalled();
+    expect(game.calls).toHaveLength(0);
+  });
+
+  it("keeps enterRoom working while the session is live", async () => {
+    const token = makeToken(env.JWT_ACCESS_SECRET, "user-live-session", 3600, "live-session");
+    const alive = vi.fn(async () => true);
+    const { socket } = await setup(new AviatorGame(), new FakeEventBus(), allowAll, alive);
+    const limits = once<{ min: number; max: number }>(socket, AVIATOR_SERVER_EVENTS.getBetLimits);
+    socket.emit("enterRoom", { token });
+    expect(await limits).toEqual({ min: 1, max: 1000 });
+    expect(alive).toHaveBeenCalledWith("user-live-session", "live-session");
   });
 
   it("refuses a self-excluded account at enterRoom, before it can read the feed", async () => {

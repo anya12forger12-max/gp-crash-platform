@@ -235,6 +235,10 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
     logger: log,
     fetchImpl: opts.fetchImpl,
     checkResponsibleGaming: opts.checkResponsibleGaming,
+    // The legacy socket authenticates later, so the revocation gates belong in
+    // its `enterRoom` path rather than only at this handshake.
+    sessionAlive: opts.sessionAlive,
+    isSessionRevoked: (sid) => revokedSessions.has(sid),
   });
 
   // ---- authentication and player-protection on handshake ----
@@ -828,10 +832,11 @@ export function attachRedisAdapter(io: Server, env: RealtimeEnv): { pub: Redis; 
 }
 
 export { HttpGameClient };
-export function makeToken(secret: string, userId: string, ttlSeconds = 3600): string {
+export function makeToken(secret: string, userId: string, ttlSeconds = 3600, sessionId?: string): string {
   // Match the claims auth actually mints; the handshake rejects a token with a
-  // different issuer or type even when the signature is valid.
-  return jwt.sign({ type: "access", role: "player" }, secret, {
+  // different issuer or type even when the signature is valid. `sid` is what
+  // ties a token to a revocable server-side session.
+  return jwt.sign({ type: "access", role: "player", ...(sessionId ? { sid: sessionId } : {}) }, secret, {
     algorithm: "HS256",
     subject: userId,
     issuer: "gp-auth",

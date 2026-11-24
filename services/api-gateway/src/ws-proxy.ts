@@ -282,7 +282,26 @@ export function installUpgradeProxy(
           return;
         }
       }
-    if (decision.action === "refuse") {
+      // Legacy Aviator sockets normally carry no handshake token and are
+      // authenticated later at `enterRoom`; realtime applies the same
+      // revocation/liveness gates there. Some clients do send the cert on the
+      // upgrade URL though, and when they do it must not skip those gates.
+      if (decision.action === "proxy" && decision.legacy && options.sessionAlive) {
+        const token = extractSocketToken(req);
+        if (token) {
+          const verdict = verify(token);
+          const alive = verdict.ok
+            ? await options.sessionAlive(verdict.userId!, verdict.sessionId ?? null).catch(() => false)
+            : false;
+          if (!alive) {
+            log.warn({ url: redactSocketUrl(req.url), reason: "session revoked" }, "refusing legacy websocket upgrade");
+            socket.write("HTTP/1.1 401 Unauthorized\r\nconnection: close\r\ncontent-length: 0\r\n\r\n");
+            socket.destroy();
+            return;
+          }
+        }
+      }
+      if (decision.action === "refuse") {
       // refuse BEFORE dialling upstream, so an unauthenticated client never
       // causes a connection to the realtime service at all
       log.warn({ url: redactSocketUrl(req.url), reason: decision.reason }, "refusing websocket upgrade");
