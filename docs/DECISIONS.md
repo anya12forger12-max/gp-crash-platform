@@ -745,6 +745,12 @@ Three go/no-go decisions resolved:
   receive no snapshot until `enterRoom` verifies the JWT **and** passes the same
   responsible-gaming read check a canonical socket clears at handshake, so a
   self-excluded account cannot use the legacy dialect to watch the live feed.
+  `enterRoom` also applies the two session gates a canonical socket clears in
+  `io.use`: an explicit `session.revoked` sid and the auth service's
+  `session:{sid}` liveness key. A token presented on the upgrade URL is checked
+  at the gateway too; a tokenless upgrade stays pending and is rejected at
+  `enterRoom` instead. Logout, suspension and password reset therefore revoke
+  both socket dialects, not just REST.
   Canonical `/ws` sockets still require a handshake token. Direct callers of
   realtime can opt in with `?aviator=1`, but the gateway never marks an arbitrary
   socket as legacy.
