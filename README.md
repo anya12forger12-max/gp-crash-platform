@@ -1,13 +1,14 @@
 # Aviator Platform
 
-Real-money crash game platform: 12 Fastify microservices, a React web client, a
+Real-money crash game platform: 21 Fastify services, a React web client, a
 Capacitor Android shell, and a red-team detection harness.
 
-**Status: partial implementation — not deployable.** Several declared services
-have no source code (currently: `chat`, `codenames`, `game-engine`, `gin-rummy`,
-`leaderboard`, `pictionary` — only `node_modules/` present). It is **not** licensed to operate,
-and it has not been through the regulatory work that real-money gaming requires.
-See [Licensing and compliance](#licensing-and-compliance) — that section is not
+**Status: technically deployable, not licensed to operate.** Every declared
+service has source code, and the whole stack builds, passes its gates and runs
+locally (`pnpm check:all`, `scripts/predeploy/predeploy.sh`, and the compose
+stack). It is **not** licensed to operate real-money gaming and has not been
+through the regulatory work that real-money gaming requires. See
+[Licensing and compliance](#licensing-and-compliance) — that section is not
 boilerplate, and it is the reason this README does not claim the platform is
 production-ready.
 
@@ -29,7 +30,7 @@ production-ready.
 
 ## What is here
 
-### Services (12)
+### Services (21)
 
 | Service | Port | Responsibility |
 |---|---|---|
@@ -44,6 +45,15 @@ production-ready.
 | `ota` | 3009 | Bundle registry gated on the native wrapper version |
 | `realtime` | 3010 | Socket.io gateway, rooms, live bet feed |
 | `admin-risk` | 3011 | Operator dashboard, audit log, risk rules, config |
+| `responsible-gaming` | 3012 | Deposit/loss/session limits, cooling-off and self-exclusion |
+| `rewards` | 3013 | Loyalty rewards and rakeback claims |
+| `tournaments` | 3014 | Tournament entry, settlement and prize rules |
+| `chat` | 3016 | Moderated player chat |
+| `codenames` | 3017 | Codenames game state and seating |
+| `game-engine` | 3018 | Shared game-engine primitives |
+| `gin-rummy` | 3019 | Gin rummy game state and seating |
+| `leaderboard` | 3020 | Masked leaderboard aggregation |
+| `pictionary` | 3021 | Pictionary game state and seating |
 | `promotions` | 3022 | Promotion catalogue, claims and wagering progress |
 
 ### Apps
@@ -313,16 +323,17 @@ configuration flag.
 
 Honest list of what is missing or unproven:
 
-- **No integration test runs the services together.** Every service is tested in
-  isolation against fakes and an in-memory bus. A wiring bug *between* services
-  would not be caught by anything in this repository.
+- **Integration coverage is script-level, not full browser E2E.**
+  `scripts/integration-test.sh` exercises all 21 services against real
+  infrastructure, but an end-to-end player journey driven through the browser
+  is not yet part of the gate suite.
 - **The socket path is proven over loopback**, with real socket.io clients and
   servers, but not from a browser or the Capacitor shell.
 - **Money is credited in-app and by webhook only.** No card, e-wallet, or bank
   transfer rail is implemented; `payment` handles a crypto rail and a fiat
   adapter shape.
-- **Rakeback is a VIP-tier feature only.** No bonus, promotion, or campaign
-  engine exists.
+- **Promotions are intentionally simple.** The catalogue/claims engine and VIP
+  rakeback exist, but there is no general campaign or bonus builder.
 - **No customer support surface** — no tickets, no escalation, no audit of
   support access to player accounts.
 - **The game catalogue is a single crash game.** The engine is hardcoded to one
