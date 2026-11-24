@@ -65,6 +65,36 @@ for name, schema in sorted(owned.items()):
     elif selected != schema:
         problems.append(f"{name}: DATABASE_URL selects schema {selected!r}, service owns {schema!r}")
 
+# Time windows are consumed as milliseconds. A generator that missed TS numeric
+# separators (`60_000`) used to emit "1" for every rate-limit window, turning
+# each one into a one-millisecond bucket that denied almost every request.
+windows = {}
+for name, svc in services.items():
+    for key, value in (svc.get("environment") or {}).items():
+        if not key.endswith("_WINDOW_MS"):
+            continue
+        raw = str(value)
+        try:
+            n = int(raw)
+        except ValueError:
+            problems.append(f"{name}: {key}={raw!r} is not an integer millisecond value")
+            continue
+        windows.setdefault(name, {})[key] = n
+        if n < 1000:
+            problems.append(f"{name}: {key}={n} is below 1000ms (bad generator default?)")
+
+for service, keys in {
+    "api-gateway": [
+        "RATE_LIMIT_WINDOW_MS", "GAMEPLAY_RATE_LIMIT_WINDOW_MS",
+        "ADMIN_RATE_LIMIT_WINDOW_MS", "PUBLIC_RATE_LIMIT_WINDOW_MS",
+    ],
+    "auth": ["RATELIMIT_WINDOW_MS"],
+    "game": ["RATELIMIT_WINDOW_MS"],
+}.items():
+    for key in keys:
+        if windows.get(service, {}).get(key) != 60000:
+            problems.append(f"{service}: {key} must be 60000, got {windows.get(service, {}).get(key)!r}")
+
 # every *_URL that names a service in this stack must be resolvable
 for name, svc in services.items():
     for key, value in (svc.get("environment") or {}).items():

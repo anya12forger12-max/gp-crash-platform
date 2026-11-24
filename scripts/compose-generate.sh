@@ -43,10 +43,16 @@ OPTIONAL = {
     "REQUIRE_AGE_ATTESTATION", "REQUIRE_AGE_VERIFICATION", "MIN_AGE", "AGE_MINIMUM",
     "FEED_MAX", "HEARTBEAT_MS", "STALE_SOCKET_MS", "SEED", "CLEANUP_INTERVAL_MS",
     "ACCESS_TOKEN_TTL_MS", "REFRESH_TOKEN_TTL_MS", "REDIS_SESSION_TTL_MS",
-    "RATE_LIMIT_MAX_REQUESTS", "RATE_LIMIT_WINDOW_MS", "MONEY_RATE_LIMIT_MAX_REQUESTS",
-    "SOCKET_MAX_EVENTS_PER_WINDOW", "SOCKET_EVENTS_WINDOW_MS",
-    "PUBLIC_RATE_LIMIT_MAX_REQUESTS", "PUBLIC_RATE_LIMIT_WINDOW_MS",
-    "ADMIN_RATE_LIMIT_MAX_REQUESTS", "ADMIN_RATE_LIMIT_WINDOW_MS",
+    "RATE_LIMIT_MAX_REQUESTS", "MONEY_RATE_LIMIT_MAX_REQUESTS",
+    "SOCKET_MAX_EVENTS_PER_WINDOW",
+    "PUBLIC_RATE_LIMIT_MAX_REQUESTS",
+    "ADMIN_RATE_LIMIT_MAX_REQUESTS",
+    # Optional override that deliberately falls back to SERVICE_TOKEN via
+    # walletServiceToken(); emitting a fabricated placeholder would break auth.
+    "WALLET_SERVICE_TOKEN",
+    # *_WINDOW_MS are deliberately NOT optional: they are millisecond controls
+    # and the generated stack must state them so stack-check can catch a
+    # generator that emits a one-millisecond window.
     "CDN_BASE_URL", "CRYPTO_PROVIDER_BASE_URL", "FIAT_PROVIDER_BASE_URL",
     "CRYPTO_PROVIDER_API_KEY", "FIAT_PROVIDER_API_KEY", "PAYMENT_PROVIDER",
 }
@@ -85,8 +91,16 @@ def schema_keys(svc):
             out.append((m.group(1), m.group(2)))
     return out
 
+# Required local dev values that the schema cannot supply a meaningful default
+# for. Scoped by key here rather than in COMMON, which every service inherits.
+LOCAL_SECRETS = {
+    "OTP_HASH_KEY": "local-otp-hmac-key-0123456789abcdef",
+}
+
 def value_for(key, rule):
     """A value that satisfies the zod rule beside the key."""
+    if key in LOCAL_SECRETS:
+        return LOCAL_SECRETS[key]
     if key.endswith("_URL"):
         # `OTA_URL` names the `ota` service; the constant is upper case and the
         # service name is not, so a plain lookup misses every one of them
@@ -105,9 +119,24 @@ def value_for(key, rule):
     dm = re.search(r"\.default\(\s*([\"'])(.*?)\1\s*\)", rule)
     if dm:
         return dm.group(2)
-    dm = re.search(r"\.default\(\s*(-?\d+(?:\.\d+)?|true|false)\s*\)", rule)
+    # TS numeric separators are legal source but not legal env values:
+    # `.default(60_000)` must become "60000", not fall through to the numeric
+    # fallback and emit "1" (a one-millisecond rate-limit window).
+    # Defaults are also written as arithmetic (`15 * 60 * 1000`); evaluate that
+    # restricted form too, or a TTL silently becomes one millisecond.
+    dm = re.search(r"\.default\(\s*(true|false|-?[0-9][0-9_ +\-*/().]*)\s*\)", rule)
     if dm:
-        return dm.group(1)
+        if dm.group(1) in ("true", "false"):
+            return dm.group(1)
+        expr = dm.group(1).replace("_", "")
+        if re.fullmatch(r"[0-9 +\-*/().]+", expr):
+            try:
+                value = eval(expr, {"__builtins__": {}}, {})  # noqa: S307 - validated numeric expression only
+                if isinstance(value, (int, float)):
+                    return str(int(value)) if float(value).is_integer() else str(value)
+            except (SyntaxError, ZeroDivisionError, ValueError, OverflowError):
+                pass
+        return expr
     if ".url(" in rule or ".url()" in rule:
         return f"http://{key.lower().replace('_', '-')}.localhost:9999"
     if ".email(" in rule:
@@ -118,8 +147,8 @@ def value_for(key, rule):
             return first.group(1).split(",")[0].strip().strip('"\'')
     if "z.coerce.number" in rule or re.search(r"z\.number\(\)", rule):
         for lo, hi in ((1, 3), (1, 60), (100, 900), (1000, 9999)):
-            m = re.search(r"(?:\.min\(|positive\(\)\s*(?:&&|\)))\(?(\d+)", rule)
-            floor = int(m.group(1)) if m else lo
+            m = re.search(r"(?:\.min\(|positive\(\)\s*(?:&&|\)))\(?(\d[\d_]*)", rule)
+            floor = int(m.group(1).replace("_", "")) if m else lo
             v = max(lo, floor)
             if v <= hi:
                 return str(v)
@@ -127,8 +156,8 @@ def value_for(key, rule):
     if ".boolean" in rule or "z.coerce.boolean" in rule:
         return "true"
     # a string: satisfy its own minimum, generously
-    m = re.search(r"\.min\((\d+)\)", rule)
-    return "L" * (int(m.group(1)) * 2 if m else 32)
+    m = re.search(r"\.min\((\d[\d_]*)\)", rule)
+    return "L" * (int(m.group(1).replace("_", "")) * 2 if m else 32)
 
 lines = [
 "# The whole platform as one stack: 21 services, Postgres and Redis.",
