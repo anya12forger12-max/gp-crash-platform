@@ -42,5 +42,10 @@ export default defineConfig({
   define: {
     "import.meta.env.VITE_APP_VERSION": JSON.stringify(pkg.version),
   },
+  // The dependency pre-bundler defaults to Vite's `"modules"` target, which
+  // esbuild 0.28 cannot lower destructuring for when several of those browser
+  // targets are combined (the dev server dies with 574 transform errors).
+  // Pin it to the same es2022 target the production build already uses.
+  optimizeDeps: { esbuildOptions: { target: "es2022" } },
   build: { outDir: "dist", sourcemap: false, target: "es2022" },
 });
