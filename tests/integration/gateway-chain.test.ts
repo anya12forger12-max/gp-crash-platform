@@ -64,7 +64,7 @@ let wallet: Awaited<ReturnType<typeof buildWalletService>>;
 let rg: Awaited<ReturnType<typeof buildResponsibleGamingService>>;
 
 const token = (sub = PLAYER, deviceId = "dev-1") =>
-  jwt.sign({ sub, role: "player", deviceId, type: "access" }, JWT_SECRET, {
+  jwt.sign({ sub, role: "player", deviceId, sid: sub, type: "access" }, JWT_SECRET, {
     algorithm: "HS256", issuer: "gp-auth", expiresIn: "15m",
   });
 
@@ -135,6 +135,11 @@ beforeEach(async () => {
   // player must not be answered from a previous test's cache
   const keys = await redis.keys("*");
   if (keys.length) await redis.del(...keys);
+  // the flush above also removed the live-session markers, so restore them
+  // before any authenticated request reaches the gateway
+  for (const user of [PLAYER, "bbbbbbbb-2222-4222-8222-bbbbbbbb2222"]) {
+    await redis.set(`session:${user}`, user);
+  }
   await wallet.handleUserRegistered({ userId: PLAYER });
 });
 

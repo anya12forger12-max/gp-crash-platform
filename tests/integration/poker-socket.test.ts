@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { io as ioClient, type Socket } from "socket.io-client";
 import { randomUUID } from "node:crypto";
+import { Redis } from "ioredis";
 import jwt from "jsonwebtoken";
 
 import { buildRealtimeService } from "../../services/realtime/src/app.js";
@@ -42,7 +43,7 @@ const JWT_SECRET = "integration-poker-socket-jwt-0123456789";
 
 /** The same secret auth mints with and realtime verifies the handshake against. */
 const accessToken = (sub: string): string =>
-  jwt.sign({ type: "access", role: "player", deviceId: "dev-1" }, JWT_SECRET, {
+  jwt.sign({ type: "access", role: "player", deviceId: "dev-1", sid: sub }, JWT_SECRET, {
     algorithm: "HS256", subject: sub, issuer: "gp-auth", expiresIn: "15m",
   });
 
@@ -79,6 +80,9 @@ const handView = (round: number): PokerTableSnapshot => ({
 });
 
 beforeAll(async () => {
+  const sessions = new Redis(REDIS_URL, { maxRetriesPerRequest: 3 });
+  for (const user of [SEAT_A, SEAT_B]) await sessions.set(`session:${user}`, user);
+  sessions.disconnect();
   const env = realtimeEnvSchema.parse({
     NODE_ENV: "test",
     PORT: 3015,

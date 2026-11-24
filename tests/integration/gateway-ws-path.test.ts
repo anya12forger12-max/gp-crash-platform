@@ -58,7 +58,7 @@ const USER = "77777777-7777-4777-8777-777777777777";
 const ROUND_KEY = `round:current:crash:it:${randomUUID()}`;
 
 const accessToken = (sub = USER) =>
-  jwt.sign({ type: "access", role: "player", deviceId: "gw-it" }, JWT_SECRET, {
+  jwt.sign({ type: "access", role: "player", deviceId: "gw-it", sid: sub }, JWT_SECRET, {
     algorithm: "HS256", subject: sub, issuer: "gp-auth", expiresIn: "15m",
   });
 
@@ -198,6 +198,7 @@ beforeAll(async () => {
   pool = new Pool({ connectionString: DATABASE_URL, max: 6 });
   gamePool = new Pool({ connectionString: GAME_DATABASE_URL, max: 4 });
   redis = new Redis(REDIS_URL, { maxRetriesPerRequest: 3 });
+  await redis.set(`session:${USER}`, USER);
 
   wallet = await buildWalletService({
     env: walletEnvSchema.parse({

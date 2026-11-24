@@ -115,7 +115,7 @@ const ROUND_KEY = `round:current:crash:it:${randomUUID()}`;
 
 /** A JWT minted exactly as auth would mint it, with the secret realtime verifies. */
 const accessToken = (sub = USER) =>
-  jwt.sign({ type: "access", role: "player", deviceId: "it-device" }, JWT_SECRET, {
+  jwt.sign({ type: "access", role: "player", deviceId: "it-device", sid: sub }, JWT_SECRET, {
     algorithm: "HS256", subject: sub, issuer: "gp-auth", expiresIn: "15m",
   });
 
@@ -183,6 +183,8 @@ beforeAll(async () => {
   pool = new Pool({ connectionString: DATABASE_URL, max: 6 });
   gamePool = new Pool({ connectionString: GAME_DATABASE_URL, max: 4 });
   redis = new Redis(REDIS_URL, { maxRetriesPerRequest: 3 });
+  // A realtime handshake now checks the live session marker auth maintains.
+  await redis.set(`session:${USER}`, USER);
 
   const walletEnv = walletEnvSchema.parse({
     NODE_ENV: "test", PORT: 3000, DATABASE_URL, REDIS_URL, SERVICE_TOKEN, LOG_LEVEL: "silent",

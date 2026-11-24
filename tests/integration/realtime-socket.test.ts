@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { io as ioClient, type Socket } from "socket.io-client";
 import { randomUUID } from "node:crypto";
+import { Redis } from "ioredis";
 import jwt from "jsonwebtoken";
 
 import { buildRealtimeService } from "../../services/realtime/src/app.js";
@@ -47,7 +48,7 @@ const JWT_SECRET = "integration-realtime-jwt-0123456789";
  * of the auth -> realtime trust boundary rather than of a stand-in.
  */
 const accessToken = (sub: string, ttl = "15m"): string =>
-  jwt.sign({ type: "access", role: "player", deviceId: "dev-1" }, JWT_SECRET, {
+  jwt.sign({ type: "access", role: "player", deviceId: "dev-1", sid: sub }, JWT_SECRET, {
     algorithm: "HS256", subject: sub, issuer: "gp-auth", expiresIn: ttl,
   });
 const PLAYER = "aaaaaaaa-1111-4111-8111-aaaaaaaa1111";
@@ -89,6 +90,9 @@ function countingGameStub(current: unknown, placeOk = false) {
 }
 
 beforeAll(async () => {
+  const sessions = new Redis(REDIS_URL, { maxRetriesPerRequest: 3 });
+  for (const user of [PLAYER, OTHER]) await sessions.set(`session:${user}`, user);
+  sessions.disconnect();
   const env = realtimeEnvSchema.parse({
     NODE_ENV: "test",
     PORT: 3010,
