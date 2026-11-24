@@ -52,7 +52,8 @@ paths:
                 type: object
   /v1/game/sessions/{sessionId}/end:
     post:
-      summary: End a game session
+      summary: End a game session (host or admin only)
+      description: The caller must be the host stored on the session row or carry a verified admin role. Other authenticated players receive 403.
       operationId: endGameSession
       parameters:
         - name: sessionId

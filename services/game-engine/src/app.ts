@@ -1,11 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import Fastify, { type FastifyInstance } from "fastify";
+import Fastify, { type FastifyInstance, type FastifyRequest } from "fastify";
 import cors from "@fastify/cors";
 import jwt from "@fastify/jwt";
 
 import { type GameEngineEnv } from "./env.js";
-import { getPool, closePool, createSession, getSession, endSession, joinSession, listSessionPlayers } from "./db.js";
+import { getPool, closePool, createSession, getSession, endSession, joinSession, listSessionPlayers, type GameSession } from "./db.js";
 
 /**
  * The request's route path.
@@ -30,7 +30,23 @@ const JoinSessionSchema = z.object({
 type JWTPayload = {
   userId: string;
   username: string;
+  role?: string;
 };
+
+const ADMIN_ROLES = new Set(["superadmin", "finance", "risk", "support", "admin"]);
+
+export function isAdminViewer(role: string | undefined): boolean {
+  return typeof role === "string" && ADMIN_ROLES.has(role);
+}
+
+/**
+ * Ending a session is a host decision. The host comes from the stored session
+ * row, never from the request; an admin step-in is allowed as the documented
+ * exception. Being merely logged in (or even seated as a player) is not enough.
+ */
+export function canEndSession(session: GameSession, userId: string, admin: boolean): boolean {
+  return admin || session.host_id === userId;
+}
 
 export async function buildGameEngineService(env: GameEngineEnv): Promise<FastifyInstance> {
   const app = Fastify({ logger: { level: env.LOG_LEVEL } });
@@ -58,6 +74,12 @@ export async function buildGameEngineService(env: GameEngineEnv): Promise<Fastif
     }
   });
 
+  const verifiedUser = async (req: FastifyRequest): Promise<JWTPayload> => {
+    const token = req.headers.authorization?.replace("Bearer ", "");
+    if (!token) throw new Error("missing bearer token");
+    return app.jwt.verify<JWTPayload>(token);
+  };
+
   // ---------- create session ----------
   app.post("/v1/game/sessions", async (req, reply) => {
     const parsed = CreateSessionSchema.safeParse(req.body);
@@ -65,14 +87,7 @@ export async function buildGameEngineService(env: GameEngineEnv): Promise<Fastif
       return reply.code(400).send({ error: "VALIDATION_ERROR", message: parsed.error.flatten() });
     }
 
-    // Get user from JWT
-    const authHeader = req.headers.authorization;
-    if (!authHeader) {
-      return reply.code(401).send({ error: "UNAUTHORIZED", message: "missing bearer token" });
-    }
-    const token = authHeader.replace("Bearer ", "");
-    const decoded = await app.jwt.verify<JWTPayload>(token);
-
+    const decoded = await verifiedUser(req);
     const pool = getPool(env.DATABASE_URL);
     const session = await createSession(pool, {
       id: randomUUID(),
@@ -104,15 +119,14 @@ export async function buildGameEngineService(env: GameEngineEnv): Promise<Fastif
     if (!parsed.success) {
       return reply.code(400).send({ error: "VALIDATION_ERROR", message: parsed.error.flatten() });
     }
-
-    const token = req.headers.authorization?.replace("Bearer ", "");
-    if (!token) {
-      return reply.code(401).send({ error: "UNAUTHORIZED", message: "missing bearer token" });
+    const { id } = req.params as { id: string };
+    if (id !== parsed.data.session_id) {
+      return reply.code(400).send({ error: "VALIDATION_ERROR", message: "session_id does not match the URL" });
     }
-    const decoded = await app.jwt.verify<JWTPayload>(token);
 
+    const decoded = await verifiedUser(req);
     const pool = getPool(env.DATABASE_URL);
-    const session = await getSession(pool, parsed.data.session_id);
+    const session = await getSession(pool, id);
     if (!session) {
       return reply.code(404).send({ error: "SESSION_NOT_FOUND", message: "session not found" });
     }
@@ -120,14 +134,24 @@ export async function buildGameEngineService(env: GameEngineEnv): Promise<Fastif
       return reply.code(409).send({ error: "SESSION_NOT_WAITING", message: "session is not accepting players" });
     }
 
-    const player = await joinSession(pool, parsed.data.session_id, decoded.userId);
+    const player = await joinSession(pool, id, decoded.userId);
     return reply.send({ player });
   });
 
   // ---------- end session ----------
   app.post("/v1/game/sessions/:id/end", async (req, reply) => {
     const { id } = req.params as { id: string };
+    const decoded = await verifiedUser(req);
+    const admin = isAdminViewer(decoded.role);
+
     const pool = getPool(env.DATABASE_URL);
+    const session = await getSession(pool, id);
+    if (!session) {
+      return reply.code(404).send({ error: "SESSION_NOT_FOUND", message: "session not found" });
+    }
+    if (!canEndSession(session, decoded.userId, admin)) {
+      return reply.code(403).send({ error: "FORBIDDEN", message: "only the host or an admin may end a session" });
+    }
     await endSession(pool, id);
     return reply.send({ ok: true });
   });
