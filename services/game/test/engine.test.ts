@@ -26,11 +26,25 @@ interface TestBet {
   autoCashout: string | null;
 }
 
+interface RunOpts {
+  wallet?: FakeWalletClient;
+  bets: TestBet[];
+  seed?: { seed: string };
+  config?: Partial<RoundEngineConfig>;
+  /** Simulate a manual cash-out whose Redis fan-out failed after the DB claim. */
+  settleInDb?: boolean;
+  /** Model a restart: the durable row exists but the live hash was lost. */
+  skipLiveHash?: boolean;
+  /** Fail one publish to observe the round before settlement finished. */
+  failPublish?: (type: string, payload: Record<string, unknown>) => Error | null;
+}
+
 class Harness {
   repo = new FakeGameRepository();
   redis = new RedisMock() as unknown as TypeRedis;
   wallet = new FakeWalletClient();
   published: Array<{ type: string; payload: Record<string, unknown> }> = [];
+  engine: CrashRoundEngine | null = null;
 
   async reset() {
     this.repo = new FakeGameRepository();
@@ -38,30 +52,20 @@ class Harness {
     await this.redis.flushall();
     this.wallet = new FakeWalletClient();
     this.published = [];
+    this.engine = null;
   }
 
-  /**
-   * Run one round; bets are injected during the WAITING sleep into the LIVE round
-   * (the same hook the HTTP bet route uses).
-   */
-  async runOnce(opts: {
-    wallet?: FakeWalletClient;
-    bets: TestBet[];
-    seed?: { seed: string };
-    config?: Partial<RoundEngineConfig>;
-    /** Simulate a manual cash-out whose Redis fan-out failed after the DB claim. */
-    settleInDb?: boolean;
-  }): Promise<{ crashPoint: string; seedId: string }> {
+  makeEngine(opts: RunOpts): CrashRoundEngine {
     let t = 0;
     const base = Date.now();
-    if (opts.seed) await this.repo.createServerSeed(opts.seed.seed);
-    const roundConfig = { ...config, ...opts.config };
     const engine = new CrashRoundEngine({
       repo: this.repo,
       redis: this.redis,
-      config: roundConfig,
+      config: { ...config, ...opts.config },
       wallet: opts.wallet ?? this.wallet,
       publish: async (type, payload) => {
+        const failure = opts.failPublish?.(type, payload);
+        if (failure) throw failure;
         this.published.push({ type, payload });
         return { streamKey: "events:" + type, id: "1" };
       },
@@ -84,7 +88,9 @@ class Harness {
                 nonce: "1",
                 idempotencyKey: `bet-${betId}`,
               });
-              await this.redis.hset(ROUND_BETS_KEY(roundId), betId, JSON.stringify({ betId, userId: b.userId, amount: b.amount, autoCashout: b.autoCashout, status: "placed" }));
+              if (!opts.skipLiveHash) {
+                await this.redis.hset(ROUND_BETS_KEY(roundId), betId, JSON.stringify({ betId, userId: b.userId, amount: b.amount, autoCashout: b.autoCashout, status: "placed" }));
+              }
               if (opts.settleInDb) await this.repo.claimBetCashout(betId, "2", "20");
               exposure = String(Number(exposure) + Number(b.amount));
             }
@@ -95,6 +101,17 @@ class Harness {
         t += ms;
       },
     });
+    this.engine = engine;
+    return engine;
+  }
+
+  /**
+   * Run one round; bets are injected during the WAITING sleep into the LIVE round
+   * (the same hook the HTTP bet route uses).
+   */
+  async runOnce(opts: RunOpts): Promise<{ crashPoint: string; seedId: string }> {
+    if (opts.seed) await this.repo.createServerSeed(opts.seed.seed);
+    const engine = this.makeEngine(opts);
     const round = await engine.runOneRound();
     return { crashPoint: round.crashPoint, seedId: String(round.serverSeedHash) };
   }
@@ -326,5 +343,121 @@ describe("crash engine current-round read cache", () => {
     await h.redis.hset(ROUND_CURRENT_KEY, "roundId", "22222222-0000-4000-8000-000000000002");
     const fresh = await engine.readCurrentRound();
     expect(fresh?.roundId).toBe("22222222-0000-4000-8000-000000000002");
+  });
+});
+
+describe("crash settlement durability", () => {
+  let h: Harness;
+
+  beforeEach(async () => {
+    h = new Harness();
+    await h.reset();
+  });
+
+  async function seedRound(status: "waiting" | "running" | "crashed"): Promise<{ roundId: string; betId: string }> {
+    const seed = await h.repo.createServerSeed("durable-seed");
+    const roundId = randomUUID();
+    await h.repo.createRound({
+      id: roundId,
+      gameId: 1,
+      roundNumber: "1",
+      serverSeedId: seed.id,
+      seedHash: seed.seedHash,
+      clientSeed: "client",
+      nonce: "1",
+      crashPoint: "2.50",
+    });
+    await h.repo.setRoundStatus(roundId, status);
+    const betId = randomUUID();
+    await h.repo.insertBet({
+      id: betId,
+      userId: USER_ID,
+      roundId,
+      gameId: 1,
+      amount: "10",
+      autoCashout: null,
+      clientSeed: "client",
+      nonce: "1",
+      idempotencyKey: `durable-${betId}`,
+    });
+    return { roundId, betId };
+  }
+
+  it("settles from durable rows even when the live Redis hash was lost", async () => {
+    await h.runOnce({ bets: [{ userId: USER_ID, amount: "50", autoCashout: null }], skipLiveHash: true });
+
+    const bet = h.repo.bets[0]!;
+    expect(bet.status).toBe("lost");
+    expect(h.published.filter((e) => e.type === "bet.settled")).toHaveLength(1);
+    expect(h.repo.rounds[0]!.status).toBe("settled");
+  });
+
+  it("does not mark the round SETTLED while a settlement is still outstanding", async () => {
+    let failed = false;
+    await expect(
+      h.runOnce({
+        bets: [{ userId: USER_ID, amount: "50", autoCashout: null }],
+        failPublish: (type) => {
+          if (type === "bet.settled" && !failed) {
+            failed = true;
+            return new Error("event bus down");
+          }
+          return null;
+        },
+      }),
+    ).rejects.toThrow("event bus down");
+
+    expect(h.repo.rounds[0]!.status).toBe("crashed");
+    // recovery closes the round from the same durable row
+    expect(await h.engine!.reconcileInterruptedRounds()).toBe(true);
+    expect(h.repo.rounds[0]!.status).toBe("settled");
+  });
+
+  it("reconciles an interrupted RUNNING round from Postgres with no live state", async () => {
+    const { roundId, betId } = await seedRound("running");
+    const wallet = new FakeWalletClient({ [USER_ID]: "100" });
+    const engine = h.makeEngine({ bets: [], wallet });
+
+    expect(await engine.reconcileInterruptedRounds()).toBe(true);
+    expect((await h.repo.getBet(betId))!.status).toBe("lost");
+    expect((await h.repo.getRound(roundId))!.status).toBe("settled");
+    const settled = h.published.filter((e) => e.type === "bet.settled");
+    expect(settled).toHaveLength(1);
+    expect(settled[0]!.payload).toMatchObject({ betId, roundId, status: "lost", multiplier: "2.50" });
+    expect(wallet.balances.get(USER_ID)).toBe("100");
+  });
+
+  it("refunds placed bets of a round that never ran", async () => {
+    const { roundId, betId } = await seedRound("waiting");
+    const wallet = new FakeWalletClient({ [USER_ID]: "100" });
+    await wallet.debit({ userId: USER_ID, amount: "10", type: "bet", idempotencyKey: `bet:${betId}` });
+    const engine = h.makeEngine({ bets: [], wallet });
+
+    expect(await engine.reconcileInterruptedRounds()).toBe(true);
+    expect(wallet.balances.get(USER_ID)).toBe("100");
+    expect(wallet.ledger.filter((e) => e.type === "bet_refund")).toMatchObject([
+      { userId: USER_ID, amount: "10" },
+    ]);
+    expect((await h.repo.getBet(betId))!.status).toBe("cancelled");
+    expect((await h.repo.getRound(roundId))!.status).toBe("settled");
+    expect(h.published.filter((e) => e.type === "bet.settled")).toMatchObject([
+      { payload: { status: "cancelled", payout: "0" } },
+    ]);
+  });
+
+  it("replays a claimed-but-unpaid cash-out without paying twice", async () => {
+    const { roundId, betId } = await seedRound("running");
+    await h.repo.claimBetCashout(betId, "2", "20");
+    const wallet = new FakeWalletClient({ [USER_ID]: "100" });
+    const engine = h.makeEngine({ bets: [], wallet });
+
+    expect(await engine.reconcileInterruptedRounds()).toBe(true);
+    expect(wallet.balances.get(USER_ID)).toBe("120");
+    expect(wallet.ledger.filter((e) => e.type === "payout")).toHaveLength(1);
+    // a second pass (e.g. leadership regained) replays the same idempotency key
+    await h.repo.setRoundStatus(roundId, "crashed");
+    expect(await engine.reconcileInterruptedRounds()).toBe(true);
+    expect(wallet.balances.get(USER_ID)).toBe("120");
+    expect(wallet.ledger.filter((e) => e.type === "payout")).toHaveLength(1);
   });
 });

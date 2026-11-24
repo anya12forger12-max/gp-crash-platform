@@ -209,6 +209,12 @@ export interface GameRepository {
   getLatestRoundId(gameId: number): Promise<string | null>;
   setRoundStatus(id: string, status: RoundRow["status"], extra?: { startedAt?: string; endedAt?: string }): Promise<void>;
   listRecentRounds(gameId: number, limit: number): Promise<RoundRow[]>;
+  /**
+   * Rounds this game left unfinished by a previous process. The durable row is
+   * the only source of truth for recovery: the live Redis hash may be gone after
+   * a restart, so settlement that reads only Redis strands the bets forever.
+   */
+  listUnsettledRounds(gameId: number): Promise<RoundRow[]>;
 
   // bets
   insertBet(input: InsertBetInput): Promise<BetRow>;
@@ -527,6 +533,17 @@ export class PgGameRepository implements GameRepository {
               status, started_at AS "startedAt", ended_at AS "endedAt", created_at AS "createdAt"
        FROM game_rounds WHERE game_id = $1 ORDER BY round_number DESC LIMIT $2`,
       [gameId, limit],
+    );
+    return res.rows;
+  }
+
+  async listUnsettledRounds(gameId: number): Promise<RoundRow[]> {
+    const res = await this.pool.query<RoundRow>(
+      `SELECT id, game_id AS "gameId", round_number AS "roundNumber", server_seed_id AS "serverSeedId",
+              seed_hash AS "seedHash", client_seed AS "clientSeed", nonce, crash_point AS "crashPoint",
+              status, started_at AS "startedAt", ended_at AS "endedAt", created_at AS "createdAt"
+       FROM game_rounds WHERE game_id = $1 AND status <> 'settled' ORDER BY round_number`,
+      [gameId],
     );
     return res.rows;
   }

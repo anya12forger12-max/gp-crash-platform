@@ -195,6 +195,12 @@ export class FakeGameRepository implements GameRepository {
       .slice(0, limit);
   }
 
+  async listUnsettledRounds(gameId: number): Promise<RoundRow[]> {
+    return this.rounds
+      .filter((r) => r.gameId === gameId && r.status !== "settled")
+      .sort((a, b) => Number(a.roundNumber) - Number(b.roundNumber));
+  }
+
   /** Set to make the next inserts throw, emulating a database failure mid-placement. */
   failInserts = false;
 

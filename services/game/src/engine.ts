@@ -158,6 +158,10 @@ export class CrashRoundEngine {
           await this.sleep(this.config.gapMs);
           continue;
         }
+        // A previous leader may have died mid-round. Finish those rounds from
+        // the durable rows before opening a new one; an unfinished round whose
+        // bets are still `placed` is money held with no outcome.
+        await this.reconcileInterruptedRounds();
         await this.runOneRound();
       } catch (err) {
         this.log(`round error: ${err instanceof Error ? err.message : String(err)}`);
@@ -288,15 +292,18 @@ export class CrashRoundEngine {
       await this.sleep(this.config.tickIntervalMs);
     }
 
-    // --- crashed + settled ---
+    // --- crashed, then settled ---
     await this.repo.setRoundStatus(roundId, "crashed");
-    await this.repo.setRoundStatus(roundId, "settled");
     const settled: LiveRound = { ...round, status: "crashed", multiplier: crashPoint };
     this.current = settled;
     await this.redis.hset(this.roundCurrentKey, this.liveRoundToHash(settled));
 
     await this.publish("round.crashed", { roundId, crashPoint });
     await this.settleBets(roundId, crashPoint);
+    // The round is not SETTLED until every bet has been transitioned. Marking it
+    // first made a crash between the two writes permanent: on restart nothing
+    // looked unfinished, and the placed bets were stranded with the stake held.
+    await this.repo.setRoundStatus(roundId, "settled");
     this.log(`round ${roundId} crashed at ${crashPoint} (nonce ${nonce})`);
     await this.sleep(this.config.gapMs);
     return settled;
@@ -304,32 +311,131 @@ export class CrashRoundEngine {
 
   /** Mark ALL still-placed bets lost and publish one bet.settled per bet. */
   private async settleBets(roundId: string, crashPoint: Money): Promise<void> {
-    const bets = await this.redis.hgetall(ROUND_BETS_KEY(roundId));
-    for (const [betId, raw] of Object.entries(bets)) {
+    // The durable bet rows, not the live hash, are the settlement source. Redis
+    // is a cache of the running round: it can be flushed, expire, or never be
+    // written by a follower, and a bet that is missing there still owes the
+    // player a settlement. The reverse is also true -- a stale `placed` entry
+    // can describe a bet already paid by a cash-out whose fan-out failed -- so
+    // the conditional DB claim decides who publishes.
+    const bets = await this.repo.listRoundBets(roundId);
+    for (const bet of bets) {
+      if (bet.status !== "placed") continue;
+      if (!(await this.repo.claimBetLost(bet.id))) continue;
+      await this.markLiveBetLost(roundId, bet.id);
+      await this.publish("bet.settled", {
+        betId: bet.id,
+        userId: bet.userId,
+        roundId,
+        game: this.config.gameCode,
+        amount: bet.amount,
+        multiplier: crashPoint,
+        payout: "0",
+        status: "lost",
+      });
+    }
+    await this.redis.hdel(this.roundCurrentKey, "multiplier");
+  }
+
+  /** Update a live snapshot only when one exists; recovery may have no Redis hash. */
+  private async markLiveBetLost(roundId: string, betId: string): Promise<void> {
+    const raw = await this.redis.hget(ROUND_BETS_KEY(roundId), betId);
+    if (!raw) return;
+    try {
       const bet = JSON.parse(raw) as LiveBet;
-      if (bet.status === "placed") {
-        // Claim the loss before touching live state. The manual cash-out route
-        // commits its DB claim and pays the wallet *before* updating Redis; if
-        // that fan-out fails (its outbox branch exists for exactly this case),
-        // the bet is still `placed` here. An unconditional setBetLost then
-        // flipped the paid row to `lost` and emitted a second, contradictory
-        // bet.settled. The conditional claim simply skips already-settled bets.
-        if (!(await this.repo.claimBetLost(betId))) continue;
-        bet.status = "lost";
-        await this.redis.hset(ROUND_BETS_KEY(roundId), betId, JSON.stringify(bet));
+      await this.redis.hset(ROUND_BETS_KEY(roundId), betId, JSON.stringify({ ...bet, status: "lost" }));
+    } catch {
+      // a corrupt cache entry is not authority over the DB row; drop it so no
+      // reader can mistake it for a live bet
+      await this.redis.hdel(ROUND_BETS_KEY(roundId), betId);
+    }
+  }
+
+  /**
+   * Finish rounds a previous process left in WAITING/RUNNING/CRASHED.
+   *
+   * Called once after acquiring leadership, before a new round opens. Every
+   * decision comes from durable rows: the Redis round hash is gone after a
+   * restart, so a Redis-driven recovery would find nothing to settle.
+   *
+   * - RUNNING/CRASHED: the crash point is committed in the round row, so all
+   *   remaining placed bets lose and are published exactly once via the claim.
+   * - WAITING: no game ran, so the stake is refunded and the bet cancelled.
+   * - CASHOUT rows: the wallet credit may never have happened if the process
+   *   died between claiming and paying. Replaying the stable idempotency key
+   *   repairs that without paying twice.
+   *
+   * A round is closed only when every one of its bets reached a final state. A
+   * wallet that is still down leaves it unfinished; the next loop (or the next
+   * leader) retries rather than silently abandoning the money.
+   */
+  async reconcileInterruptedRounds(): Promise<boolean> {
+    const game = await this.repo.getGameByCode(this.config.gameCode);
+    if (!game) return true;
+    const rounds = await this.repo.listUnsettledRounds(game.id);
+    let allFinal = true;
+    for (const round of rounds) {
+      let complete = true;
+      for (const bet of await this.repo.listRoundBets(round.id)) {
+        if (bet.status === "cashed_out") {
+          const paid = await this.wallet.credit({
+            userId: bet.userId,
+            amount: bet.payout,
+            type: "payout",
+            idempotencyKey: `cashout:${bet.id}`,
+          });
+          if (!paid.ok) {
+            complete = false;
+            this.log(`reconciliation: cash-out ${bet.id} still unpaid (${paid.code ?? "WALLET_ERROR"})`);
+          }
+          continue;
+        }
+        if (bet.status !== "placed") continue;
+        if (round.status === "waiting") {
+          if (!(await this.repo.claimBetCancel(bet.id))) continue;
+          const refund = await this.wallet.credit({
+            userId: bet.userId,
+            amount: bet.amount,
+            type: "bet_refund",
+            idempotencyKey: `cancel:${bet.id}`,
+          });
+          if (!refund.ok) {
+            await this.repo.releaseBetCancel(bet.id);
+            complete = false;
+            this.log(`reconciliation: refund for ${bet.id} failed (${refund.code ?? "WALLET_ERROR"})`);
+            continue;
+          }
+          await this.publish("bet.settled", {
+            betId: bet.id,
+            userId: bet.userId,
+            roundId: round.id,
+            game: this.config.gameCode,
+            amount: bet.amount,
+            multiplier: bet.amount,
+            payout: "0",
+            status: "cancelled",
+          });
+          continue;
+        }
+        if (!(await this.repo.claimBetLost(bet.id))) continue;
         await this.publish("bet.settled", {
-          betId,
+          betId: bet.id,
           userId: bet.userId,
-          roundId,
+          roundId: round.id,
           game: this.config.gameCode,
           amount: bet.amount,
-          multiplier: crashPoint,
+          multiplier: round.crashPoint,
           payout: "0",
           status: "lost",
         });
       }
+      if (complete) {
+        await this.redis.del(ROUND_BETS_KEY(round.id));
+        await this.repo.setRoundStatus(round.id, "settled");
+      } else {
+        allFinal = false;
+      }
     }
-    await this.redis.hdel(this.roundCurrentKey, "multiplier");
+    return allFinal;
   }
 
   private async processAutoCashouts(roundId: string, multiplier: Money): Promise<void> {
