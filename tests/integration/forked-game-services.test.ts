@@ -281,6 +281,7 @@ describe("leaderboard service", () => {
   beforeAll(async () => {
     app = await buildLeaderboardService({
       ...baseEnv,
+      SERVICE_TOKEN: SECRET,
       DATABASE_URL: forSchema("leaderboard"),
       PORT: 3020,
     } as never);
@@ -290,14 +291,30 @@ describe("leaderboard service", () => {
   it("publishes a score and reads it back on the public board", async () => {
     const userId = randomUUID();
     const token = await playerToken(app, userId);
+    // Scores are derived from an authoritative game result recorded by the
+    // game service, never trusted from the player's request body.
+    const resultId = randomUUID();
+    const recorded = await app.inject({
+      method: "POST",
+      url: "/internal/leaderboard/results",
+      headers: { "x-service-token": SECRET },
+      payload: {
+        id: resultId,
+        user_id: userId,
+        username: `player_${userId.slice(0, 6)}`,
+        game_type: "crash",
+        result_value: 4200,
+      },
+    });
+    expect(recorded.statusCode, recorded.body).toBe(200);
 
     const submitted = await app.inject({
       method: "POST",
       url: "/v1/leaderboard/scores",
       headers: { authorization: `Bearer ${token}` },
-      payload: { game_type: "crash", score: 4200 },
+      payload: { game_type: "crash", result_id: resultId },
     });
-    expect(submitted.statusCode).toBe(201);
+    expect(submitted.statusCode, submitted.body).toBe(201);
 
     const board = await app.inject({ method: "GET", url: "/v1/leaderboard/crash" });
     expect(board.statusCode).toBe(200);

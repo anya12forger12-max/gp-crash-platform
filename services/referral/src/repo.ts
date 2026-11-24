@@ -1,4 +1,5 @@
 import type { Pool } from "pg";
+import { randomInt } from "node:crypto";
 import { generateCode } from "./referral.js";
 
 export interface ReferralCodeRow {
@@ -62,7 +63,7 @@ export interface ReferralRepository {
 
 const randomBytes = (n: number): Uint8Array => {
   const b = new Uint8Array(n);
-  for (let i = 0; i < n; i++) b[i] = crypto.randomInt(0, 256);
+  for (let i = 0; i < n; i++) b[i] = randomInt(0, 256);
   return b;
 };
 
