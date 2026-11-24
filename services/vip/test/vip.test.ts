@@ -4,6 +4,7 @@ import { buildVipService } from "../src/app.js";
 import { FakeVipRepository } from "./fake-repo.js";
 import { currentTier, loyaltyFor, progressTo, rakebackFor } from "../src/vip.js";
 import { defaultTiers } from "../src/tiers.js";
+import { applySettledBet } from "../src/activity.js";
 import { DEFAULT_TIERS } from "./fake-repo.js";
 
 const env: VipEnv = vipEnvSchema.parse({
@@ -438,6 +439,59 @@ describe("tier ladder is seeded from config", () => {
     const ready = await app.inject({ method: "GET", url: "/ready" });
     expect(ready.statusCode).toBe(503);
     expect(ready.json().status).toBe("not_ready");
+    await app.close();
+  });
+});
+
+describe("VIP event ownership and claim settlement", () => {
+  it("accrues a settled bet once even when the event is replayed", async () => {
+    const repo = new FakeVipRepository();
+    const event = { betId: "bet-42", userId: "user-1", amount: "100", status: "cashed_out" };
+    await applySettledBet(repo, event);
+    await applySettledBet(repo, event);
+    await applySettledBet(repo, { ...event, betId: "bet-43" });
+    const progress = (await repo.getProgress("user-1"))!;
+    expect(progress.totalWagered).toBe("200.00000000");
+    // 1% Bronze rakeback on each 100 wager, exactly twice
+    expect(progress.rakebackAccrued).toBe("2.00000000");
+    expect(repo.betEvents.size).toBe(2);
+  });
+
+  it("keeps the accrual claimable if the DB settlement after wallet credit fails", async () => {
+    const repo = new FakeVipRepository();
+    await repo.ensureProgress("user-1", 1);
+    await repo.addRakeback("user-1", "5");
+    const ledger = new Map<string, string>();
+    const app = await buildVipService({
+      env,
+      repo,
+      wallet: {
+        credit: async (input) => {
+          if (!ledger.has(input.idempotencyKey)) ledger.set(input.idempotencyKey, input.amount);
+          return true;
+        },
+      },
+    });
+    const settle = repo.settleClaim.bind(repo);
+    let first = true;
+    repo.settleClaim = async (input) => {
+      if (first) { first = false; throw new Error("db unavailable after wallet credit"); }
+      return settle(input);
+    };
+
+    const failed = await app.inject({ method: "POST", url: "/v1/vip/rakeback/claim", headers: user });
+    expect(failed.statusCode).toBeGreaterThanOrEqual(500);
+    expect(ledger.size).toBe(1);
+    expect(repo.claims[0]!.status).toBe("pending");
+    expect((await repo.getProgress("user-1"))!.rakebackAccrued).toBe("5.00000000");
+
+    // Retry uses the same stored wallet key and settles the same accrual once.
+    const retry = await app.inject({ method: "POST", url: "/v1/vip/rakeback/claim", headers: user });
+    expect(retry.statusCode).toBe(200);
+    expect(ledger.size).toBe(1);
+    expect(repo.claims).toHaveLength(1);
+    expect(repo.claims[0]!.status).toBe("credited");
+    expect((await repo.getProgress("user-1"))!.rakebackAccrued).toBe("0.00000000");
     await app.close();
   });
 });

@@ -52,6 +52,32 @@ export interface VipRepository {
   findPendingClaim(userId: string): Promise<RakebackClaim | null>;
   /** Flip a pending claim to credited. Idempotent on an already-credited row. */
   markClaimCredited(id: string): Promise<void>;
+  /**
+   * Consume a settled bet exactly once and accrue wagering + rakeback in the
+   * same transaction. Returns false for a betId already processed, so an
+   * at-least-once event replay cannot mint rakeback a second time.
+   */
+  applyBetEvent(input: {
+    betId: string;
+    userId: string;
+    amount: string;
+    rakeback: string;
+    baseTierId: number;
+  }): Promise<boolean>;
+  /**
+   * Settle a paid claim: flip it to credited, consume its accrual and award
+   * loyalty coins in one transaction. The wallet move has already committed;
+   * splitting these writes allowed a crash between them to leave the accrual
+   * claimable and pay it again with a fresh key.
+   */
+  settleClaim(input: { claimId: string; userId: string; amount: string; loyaltyCoins: string }): Promise<void>;
+}
+
+export class VipClaimConflictError extends Error {
+  constructor(claimId: string) {
+    super(`vip: claim ${claimId} is not pending; refusing to settle it twice`);
+    this.name = "VipClaimConflictError";
+  }
 }
 
 export interface TierChange {
@@ -217,6 +243,74 @@ export class PgVipRepository implements VipRepository {
       `UPDATE rakeback_claims SET status = 'credited' WHERE id = $1 AND status = 'pending'`,
       [id],
     );
+  }
+
+  async applyBetEvent(input: {
+    betId: string; userId: string; amount: string; rakeback: string; baseTierId: number;
+  }): Promise<boolean> {
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      const seen = await client.query(
+        `INSERT INTO vip_bet_events (bet_id, user_id, amount)
+         VALUES ($1, $2, $3::numeric)
+         ON CONFLICT (bet_id) DO NOTHING`,
+        [input.betId, input.userId, input.amount],
+      );
+      if ((seen.rowCount ?? 0) === 0) {
+        await client.query("COMMIT");
+        return false;
+      }
+      await client.query(
+        `INSERT INTO vip_progress (user_id, tier_id) VALUES ($1, $2)
+         ON CONFLICT (user_id) DO UPDATE SET user_id = EXCLUDED.user_id`,
+        [input.userId, input.baseTierId],
+      );
+      await client.query(
+        `UPDATE vip_progress
+            SET total_wagered = total_wagered + $2::numeric,
+                rakeback_accrued = rakeback_accrued + $3::numeric,
+                updated_at = now()
+          WHERE user_id = $1`,
+        [input.userId, input.amount, input.rakeback],
+      );
+      await client.query("COMMIT");
+      return true;
+    } catch (err) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+
+  async settleClaim(input: {
+    claimId: string; userId: string; amount: string; loyaltyCoins: string;
+  }): Promise<void> {
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      const claimed = await client.query(
+        `UPDATE rakeback_claims SET status = 'credited'
+          WHERE id = $1 AND status = 'pending'`,
+        [input.claimId],
+      );
+      if ((claimed.rowCount ?? 0) === 0) throw new VipClaimConflictError(input.claimId);
+      await client.query(
+        `UPDATE vip_progress
+            SET rakeback_accrued = GREATEST(rakeback_accrued - $2::numeric, 0),
+                loyalty_coins = loyalty_coins + $3::numeric,
+                updated_at = now()
+          WHERE user_id = $1`,
+        [input.userId, input.amount, input.loyaltyCoins],
+      );
+      await client.query("COMMIT");
+    } catch (err) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      throw err;
+    } finally {
+      client.release();
+    }
   }
 
   async applyTierChange(input: {

@@ -11,6 +11,7 @@ export class FakeVipRepository implements VipRepository {
   progress = new Map<string, ProgressRow>();
   claims: RakebackClaim[] = [];
   history: TierChange[] = [];
+  betEvents = new Set<string>();
 
   private row(userId: string): ProgressRow | undefined {
     return this.progress.get(userId);
@@ -98,6 +99,27 @@ export class FakeVipRepository implements VipRepository {
   async markClaimCredited(id: string): Promise<void> {
     const claim = this.claims.find((c) => c.id === id);
     if (claim && claim.status === "pending") claim.status = "credited";
+  }
+
+  async applyBetEvent(input: {
+    betId: string; userId: string; amount: string; rakeback: string; baseTierId: number;
+  }): Promise<boolean> {
+    if (this.betEvents.has(input.betId)) return false;
+    this.betEvents.add(input.betId);
+    await this.ensureProgress(input.userId, input.baseTierId);
+    await this.addWagered(input.userId, input.amount);
+    if (Number(input.rakeback) > 0) await this.addRakeback(input.userId, input.rakeback);
+    return true;
+  }
+
+  async settleClaim(input: {
+    claimId: string; userId: string; amount: string; loyaltyCoins: string;
+  }): Promise<void> {
+    const claim = this.claims.find((c) => c.id === input.claimId);
+    if (!claim || claim.status !== "pending") throw new Error("claim is not pending");
+    await this.subtractRakebackAccrued(input.userId, input.amount);
+    await this.addLoyaltyCoins(input.userId, input.loyaltyCoins);
+    claim.status = "credited";
   }
 
   async applyTierChange(input: {
