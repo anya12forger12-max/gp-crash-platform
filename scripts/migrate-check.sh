@@ -15,15 +15,25 @@
 # Two of those produced plausible-looking SQL that only failed on execution, so
 # "the migration file is valid JS" was never evidence of anything. This runs them.
 #
+# Docker is preferred (CI and normal development). When Docker is unavailable,
+# the same migrations run against a uniquely named local throwaway database.
+#
 # Usage: scripts/migrate-check.sh [--keep]
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=lib/local-datastores.sh
+source "$ROOT/scripts/lib/local-datastores.sh"
+
+ensure_node_toolchain "$ROOT" || exit 1
+
 CONTAINER="gp-migrate-check"
+PG_CONTAINER="$CONTAINER"
 PORT="${MIGRATE_CHECK_PORT:-5433}"
 PASSWORD="migratecheck"
 KEEP=0
 [[ "${1:-}" == "--keep" ]] && KEEP=1
+LOCAL_DB_NAME=""
 
 SCHEMAS=(auth wallet game payment referral history ota vip admin responsible_gaming rewards tournaments \
   chat codenames game_engine gin_rummy leaderboard pictionary promotions)
@@ -33,52 +43,79 @@ declare -A _UNUSED_SERVICE_SCHEMA=(
   [referral]=referral [history]=history [ota]=ota [vip]=vip [admin-risk]=admin [responsible-gaming]=responsible_gaming [rewards]=rewards [tournaments]=tournaments [promotions]=promotions
 )
 
-red() { printf '\033[31m%s\033[0m\n' "$*"; }
-green() { printf '\033[32m%s\033[0m\n' "$*"; }
-
 cleanup() {
-  if [[ $KEEP -eq 0 ]]; then
-    docker rm -f "$CONTAINER" >/dev/null 2>&1 || true
-  else
-    echo "kept $CONTAINER (port $PORT)"
+  if [[ $DATASTORE_MODE == "docker" ]]; then
+    if [[ $KEEP -eq 0 ]]; then
+      docker rm -f "$CONTAINER" >/dev/null 2>&1 || true
+    else
+      echo "kept $CONTAINER (port $PORT)"
+    fi
+    return
+  fi
+
+  if [[ -n "$LOCAL_DB_NAME" ]]; then
+    if [[ $KEEP -eq 0 ]]; then
+      drop_local_database "$LOCAL_DB_NAME"
+    else
+      echo "kept local database '$LOCAL_DB_NAME'"
+    fi
   fi
 }
 trap cleanup EXIT
 
-if docker ps -a --format '{{.Names}}' | grep -qx "$CONTAINER"; then
-  docker rm -f "$CONTAINER" >/dev/null 2>&1 || true
+if docker_usable; then
+  DATASTORE_MODE=docker
+else
+  DATASTORE_MODE=local
+  require_local_pg_tools || exit 1
 fi
 
-echo "starting throwaway postgres on :$PORT ..."
-docker run -d --name "$CONTAINER" \
-  -e POSTGRES_PASSWORD="$PASSWORD" -e POSTGRES_USER=gp -e POSTGRES_DB=gp \
-  -p "$PORT:5432" postgres:16-alpine >/dev/null || {
-  red "could not start postgres"; exit 1;
-}
+if [[ $DATASTORE_MODE == "docker" ]]; then
+  if docker ps -a --format '{{.Names}}' | grep -qx "$CONTAINER"; then
+    docker rm -f "$CONTAINER" >/dev/null 2>&1 || true
+  fi
 
-# A gate that flakes is worse than no gate, so readiness is confirmed with a
-# real query rather than a fixed sleep, and retried once on a slow start.
-wait_for_pg() {
-  for _ in $(seq 1 60); do
-    if docker exec "$CONTAINER" psql -U gp -d gp -tAc "SELECT 1" >/dev/null 2>&1; then
-      return 0
-    fi
-    sleep 1
-  done
-  return 1
-}
+  echo "starting throwaway postgres on :$PORT ..."
+  docker run -d --name "$CONTAINER" \
+    -e POSTGRES_PASSWORD="$PASSWORD" -e POSTGRES_USER=gp -e POSTGRES_DB=gp \
+    -p "$PORT:5432" postgres:16-alpine >/dev/null || {
+    red "could not start postgres"; exit 1;
+  }
 
-if ! wait_for_pg; then
-  echo "  postgres slow to start; retrying once ..."
-  sleep 5
+  wait_for_pg() {
+    for _ in $(seq 1 60); do
+      if docker exec "$CONTAINER" psql -U gp -d gp -tAc "SELECT 1" >/dev/null 2>&1; then
+        return 0
+      fi
+      sleep 1
+    done
+    return 1
+  }
+
   if ! wait_for_pg; then
-    red "postgres never became ready"
-    docker logs --tail 20 "$CONTAINER" 2>&1 | sed 's/^/    /'
+    echo "  postgres slow to start; retrying once ..."
+    sleep 5
+    if ! wait_for_pg; then
+      red "postgres never became ready"
+      docker logs --tail 20 "$CONTAINER" 2>&1 | sed 's/^/    /'
+      exit 1
+    fi
+  fi
+
+  export DATABASE_URL="postgres://gp:${PASSWORD}@localhost:${PORT}/gp"
+else
+  echo "using local Postgres (Docker unavailable) ..."
+  if ! local_pg_ready; then
+    red "local Postgres at $LOCAL_PG_ADMIN_URL is not reachable"
     exit 1
   fi
+  LOCAL_DB_NAME="$(new_database_name gp_migrate_check)"
+  if ! create_local_database "$LOCAL_DB_NAME"; then
+    red "could not create local database"
+    exit 1
+  fi
+  export DATABASE_URL="$(database_url_for "$LOCAL_DB_NAME")"
 fi
-
-export DATABASE_URL="postgres://gp:${PASSWORD}@localhost:${PORT}/gp"
 fail=0
 
 for svc in auth wallet game payment referral history ota vip admin-risk responsible-gaming rewards tournaments chat codenames game-engine gin-rummy leaderboard pictionary promotions; do
@@ -98,9 +135,8 @@ if [[ $fail -eq 0 ]]; then
   echo
   echo "verifying resulting schema ..."
   for schema in "${SCHEMAS[@]}"; do
-    n="$(docker exec "$CONTAINER" psql -U gp -d gp -tAc \
-      "SELECT count(*) FROM pg_class c JOIN pg_namespace nn ON nn.oid=c.relnamespace
-       WHERE nn.nspname='$schema' AND c.relkind='r' AND c.relname NOT LIKE 'pgm%'" 2>/dev/null)"
+    n="$(pg_query "SELECT count(*) FROM pg_class c JOIN pg_namespace nn ON nn.oid=c.relnamespace
+        WHERE nn.nspname='$schema' AND c.relkind='r' AND c.relname NOT LIKE 'pgm%'" | tr -d '[:space:]')"
     if [[ "${n:-0}" -eq 0 ]]; then
       red "  schema '$schema' has no tables -- migration did not take effect"
       fail=1
@@ -111,8 +147,7 @@ if [[ $fail -eq 0 ]]; then
 
   # the VIP ladder is the specific regression: it used to be created empty,
   # which made every authenticated VIP route 500
-  tiers="$(docker exec "$CONTAINER" psql -U gp -d gp -tAc \
-    "SELECT count(*) FROM vip.vip_tiers" 2>/dev/null || echo 0)"
+  tiers="$(pg_query "SELECT count(*) FROM vip.vip_tiers" 2>/dev/null | tr -d '[:space:]')"
   if [[ "${tiers:-0}" -lt 5 ]]; then
     red "  vip.vip_tiers has ${tiers:-0} row(s); the seed must insert 5"
     fail=1
