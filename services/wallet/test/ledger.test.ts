@@ -34,8 +34,18 @@ function fakePool() {
       return { rows: [] as unknown[] };
     }
     if (/INSERT INTO ledger_accounts/i.test(sql)) {
-      // the statement is (user_id, account_type, currency)
-      const [userId, accountType, currency] = params as [string | null, string, string];
+      // Two statement shapes: player accounts bind (user_id, type, currency);
+      // system accounts bind NULL literally and (type, currency). The fake has
+      // to model the PARTIAL unique index on system accounts, not the ordinary
+      // (user_id, type, currency) constraint where NULLs never conflict.
+      const system = /VALUES \(NULL/i.test(sql);
+      if (system && !/ON CONFLICT \(account_type, currency\) WHERE user_id IS NULL/i.test(sql)) {
+        throw new Error("system accounts must conflict on the partial unique index");
+      }
+      const [first, second, third] = params as [string, string, string | undefined];
+      const userId = system ? null : first;
+      const accountType = system ? first : second;
+      const currency = system ? second : third!;
       const existing = accounts.find(
         (a) => a.userId === userId && a.accountType === accountType && a.currency === currency,
       );
@@ -154,6 +164,36 @@ describe("double-entry journal", () => {
     // a redelivered event must not move the money twice
     expect(second.created).toBe(false);
     expect((await ledger.balancesForUser(UID)).USER_MAIN).toBe("100.00000000");
+  });
+
+  /**
+   * NULL never conflicts under the ordinary (user_id, type, currency) unique
+   * constraint, so the old conflict target minted a new house account on every
+   * journal and split its balance across rows. This pins the partial-index
+   * target: repeated journals must land on one canonical account per type.
+   */
+  it("reuses one system account per type across repeated journals", async () => {
+    const contraTypes = ["PLATFORM_REVENUE", "ESCROW_LOCK", "AFFILIATE_POOL"] as const;
+    for (const accountType of contraTypes) {
+      for (let i = 0; i < 3; i++) {
+        await ledger.postJournal({
+          referenceType: "DEPOSIT",
+          referenceId: `${accountType}-${i}`,
+          lines: [
+            { accountType: "USER_MAIN", userId: UID, amount: "10" },
+            { accountType, amount: "-10" },
+          ],
+        });
+      }
+    }
+
+    const system = pool.accounts.filter((a) => a.userId === null && a.currency === "COIN");
+    expect(system).toHaveLength(contraTypes.length);
+    for (const accountType of contraTypes) {
+      const account = system.find((a) => a.accountType === accountType);
+      expect(account?.balance).toBe("-30.00000000");
+      expect(pool.lines.filter((l) => l.accountId === account?.id)).toHaveLength(3);
+    }
   });
 
   it("leaves no trace when the post fails", async () => {

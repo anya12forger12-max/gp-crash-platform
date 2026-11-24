@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from "vitest";
 import { Pool } from "pg";
 import { Redis } from "ioredis";
@@ -314,14 +315,25 @@ describe("the ledger invariants, in the database", () => {
          VALUES (gen_random_uuid(), 'BAD', 'unbalanced-probe', 'should not commit')
          RETURNING id`,
       );
+      // System accounts are unique per (type, currency) now: reusing the
+      // canonical row is the point of the invariant, not an obstacle to this
+      // unbalanced-journal probe.
       const account = await client.query<{ id: string }>(
         `INSERT INTO ledger_accounts (user_id, account_type, currency, balance)
-         VALUES (NULL, 'PLATFORM_REVENUE', 'COIN', 0) RETURNING id`,
+         VALUES (NULL, 'PLATFORM_REVENUE', 'COIN', 0)
+         ON CONFLICT (account_type, currency) WHERE user_id IS NULL DO NOTHING
+         RETURNING id`,
       );
+      const accountId = account.rows[0]?.id ?? (
+        await client.query<{ id: string }>(
+          `SELECT id FROM ledger_accounts
+            WHERE user_id IS NULL AND account_type = 'PLATFORM_REVENUE' AND currency = 'COIN'`,
+        )
+      ).rows[0]!.id;
       await client.query(
         `INSERT INTO journal_lines (journal_entry_id, account_id, amount)
          VALUES ($1, $2, 5)`,
-        [entry.rows[0]!.id, account.rows[0]!.id],
+        [entry.rows[0]!.id, accountId],
       );
       // the trigger is DEFERRABLE INITIALLY DEFERRED, so the violation surfaces
       // at commit rather than at insert
@@ -430,6 +442,7 @@ describe("a tournament prize, settled through the real wallet", () => {
     const standings = await repo.standingsFor(tRow.id, 10);
     for (const [i, s] of standings.entries()) {
       await repo.recordPlay({
+        eventId: randomUUID(),
         tournamentId: tRow.id, userId: s.userId,
         winnings: i === 0 ? "500.00000000" : "50.00000000", bestMultiplier: i === 0 ? "5" : "1.5",
       });

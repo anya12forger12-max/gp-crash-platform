@@ -48,6 +48,62 @@ export type WalletMovementResult =
   | { ok: false; code: "NO_WALLET"; message: string }
   | { ok: false; code: "IDEMPOTENCY_CONFLICT"; message: string };
 
+/**
+ * Opaque keyset cursor. `createdAt` is optional only for a legacy id-only
+ * cursor, whose timestamp is resolved from the row before querying.
+ */
+export interface TransactionCursor {
+  createdAt?: string;
+  id: string;
+}
+
+export class InvalidCursorError extends Error {
+  constructor() {
+    super("invalid transaction cursor");
+    this.name = "InvalidCursorError";
+  }
+}
+
+const LEGACY_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Opaque, URL-safe encoding of the last row's full sort key. */
+export function encodeTransactionCursor(row: { createdAt: string; id: string }): string {
+  return Buffer.from(JSON.stringify({ createdAt: row.createdAt, id: row.id }), "utf8").toString("base64url");
+}
+
+/**
+ * Parse a cursor without trusting it as SQL. Legacy raw UUIDs are accepted and
+ * resolved by the repository; anything else must decode to the full sort key.
+ * Malformed cursors are reported to the route as a validation error (400).
+ */
+export function parseTransactionCursor(raw: string): TransactionCursor {
+  if (typeof raw !== "string" || raw.length === 0 || raw.length > 4096) throw new InvalidCursorError();
+  if (LEGACY_ID.test(raw)) return { id: raw };
+  let decoded: string;
+  try {
+    decoded = Buffer.from(raw, "base64url").toString("utf8");
+  } catch {
+    throw new InvalidCursorError();
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(decoded);
+  } catch {
+    throw new InvalidCursorError();
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new InvalidCursorError();
+  const { createdAt, id } = parsed as Record<string, unknown>;
+  if (
+    typeof createdAt !== "string" ||
+    typeof id !== "string" ||
+    id.length === 0 ||
+    Number.isNaN(Date.parse(createdAt))
+  ) {
+    throw new InvalidCursorError();
+  }
+  return { createdAt: new Date(createdAt).toISOString(), id };
+}
+
 export interface WalletRepoResult {
   wallet: WalletRow | null;
   entry: WalletTxRow | null;
@@ -218,11 +274,26 @@ export class PgWalletRepository implements WalletRepository {
   ): Promise<{ items: WalletTxRow[]; nextCursor: string | null }> {
     const wallet = await this.findWalletByUser(userId);
     if (!wallet) return { items: [], nextCursor: null };
+    const cursor = opts.cursor ? parseTransactionCursor(opts.cursor) : null;
     const params: unknown[] = [wallet.id];
     let sql = `SELECT ${sel} FROM wallet_transactions WHERE wallet_id = $1`;
-    if (opts.cursor) {
-      params.push(opts.cursor);
-      sql += ` AND id < $${params.length}`;
+    if (cursor) {
+      // Old clients sent a bare id. Resolve its timestamp so the same composite
+      // comparison still applies -- the old `id < cursor` predicate skipped rows
+      // whenever several transactions shared a created_at value.
+      let createdAt = cursor.createdAt;
+      if (!createdAt) {
+        const prior = await this.pool.query<{ created_at: Date }>(
+          `SELECT created_at FROM wallet_transactions WHERE wallet_id = $1 AND id = $2`,
+          [wallet.id, cursor.id],
+        );
+        const row = prior.rows[0];
+        if (!row) return { items: [], nextCursor: null };
+        createdAt = new Date(row.created_at).toISOString();
+      }
+      const first = params.length + 1;
+      params.push(createdAt, cursor.id);
+      sql += ` AND (created_at, id) < ($${first}::timestamptz, $${first + 1}::uuid)`;
     }
     if (opts.type) {
       params.push(opts.type);
@@ -230,10 +301,18 @@ export class PgWalletRepository implements WalletRepository {
     }
     params.push(opts.limit + 1);
     sql += ` ORDER BY created_at DESC, id DESC LIMIT $${params.length}`;
-    const res = await this.pool.query(sql, params);
+    let res;
+    try {
+      res = await this.pool.query(sql, params);
+    } catch (err) {
+      // A cursor id that is not a UUID is caller input, not a database fault.
+      if (cursor && (err as { code?: string }).code === "22P02") throw new InvalidCursorError();
+      throw err;
+    }
     const rows = res.rows.map((r) => rowToTx(r as Record<string, unknown>));
     const items = rows.slice(0, opts.limit);
-    const nextCursor = rows.length > opts.limit ? (items[items.length - 1]?.id ?? null) : null;
+    const last = items[items.length - 1];
+    const nextCursor = rows.length > opts.limit && last ? encodeTransactionCursor(last) : null;
     return { items, nextCursor };
   }
 

@@ -18,7 +18,13 @@ import { EventBus } from "@gp/event-bus";
 import { pad8, type DoubleEntryLedger } from "./ledger.js";
 import type { MovementType } from "./movement.js";
 import type { WalletEnv } from "./env.js";
-import type { WalletRepository, WalletTxRow, WalletRow } from "./repo.js";
+import {
+  InvalidCursorError,
+  parseTransactionCursor,
+  type WalletRepository,
+  type WalletTxRow,
+  type WalletRow,
+} from "./repo.js";
 
 export type PublishEvent = (type: InternalEventType, payload: Record<string, unknown>) => Promise<unknown>;
 
@@ -102,6 +108,16 @@ async function buildWalletService(opts: WalletBuildOptions): Promise<WalletServi
     if (!userId) return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "missing or invalid x-user-id");
     const q = req.query as { cursor?: string; limit?: string; type?: string };
     const limit = Math.min(Math.max(Number(q.limit ?? 20) || 20, 1), 100);
+    if (q.cursor !== undefined) {
+      try {
+        parseTransactionCursor(q.cursor);
+      } catch (err) {
+        if (err instanceof InvalidCursorError) {
+          return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "invalid cursor");
+        }
+        throw err;
+      }
+    }
     const { items, nextCursor } = await repo.listTransactions(userId, {
       cursor: q.cursor,
       limit,
@@ -271,6 +287,38 @@ async function buildWalletService(opts: WalletBuildOptions): Promise<WalletServi
     const currency = await opts.ledger.currencyOf(userId);
     return publicSend(req, { balance: b.USER_MAIN, bonus: b.USER_BONUS, escrow: b.ESCROW_LOCK, currency });
   });
+
+  /**
+   * Lookup by idempotency key for failure recovery (e.g. a tournament that
+   * lost the response to a wallet movement). The key decides whether money
+   * already moved, so a malformed key is a caller error, not a miss.
+   */
+  const lookupByIdempotencyKey = async (req: { params?: unknown }, reply: FastifyReply) => {
+    if (!serviceAuthed(req as { headers: Record<string, unknown> })) {
+      return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "invalid service token");
+    }
+    const { key } = (req.params ?? {}) as { key?: string };
+    // `key` is already URL-decoded by Fastify; don't decode it twice.
+    if (
+      typeof key !== "string" ||
+      key.length === 0 ||
+      key.length > 128 ||
+      key.trim() !== key ||
+      // A regex character class for control bytes trips no-control-regex; the
+      // code-point check is the same guard without embedding them in a literal.
+      [...key].some((ch) => {
+        const code = ch.charCodeAt(0);
+        return code < 0x20 || code === 0x7f;
+      })
+    ) {
+      return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "invalid idempotency key");
+    }
+    const entry = await repo.findEntryByKey(key);
+    return reply.code(200).send(publicSend(req as { headers: Record<string, unknown> }, { found: entry !== null, entry }));
+  };
+  app.get("/internal/wallet/idempotency", async (req, reply) => lookupByIdempotencyKey(req, reply));
+  app.get("/internal/wallet/idempotency/", async (req, reply) => lookupByIdempotencyKey(req, reply));
+  app.get("/internal/wallet/idempotency/:key", async (req, reply) => lookupByIdempotencyKey(req, reply));
 
   app.get("/internal/wallet/:userId", async (req, reply) => {
     if (!serviceAuthed(req)) return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "invalid service token");

@@ -64,6 +64,40 @@ describe.skipIf(!connectionString)("wallet-repo (postgres integration)", () => {
     expect(txs.items[0]!.type).toBe("bet");
   }, 15000);
 
+  it("pages transactions sharing one millisecond exactly once (composite cursor)", async () => {
+    const wallet = await repo.createWallet(userId);
+    const stamp = "2026-01-01T00:00:00.000Z";
+    for (let i = 0; i < 6; i++) {
+      await pool.query(
+        `INSERT INTO wallet_transactions
+           (id, wallet_id, type, amount, balance_after, reference_type, reference_id, idempotency_key, created_at)
+         VALUES (gen_random_uuid(), $1, 'deposit', 1, $2, 'payment', NULL, $3, $4)`,
+        [wallet.id, i + 1, key(`same-ms-${i}`), stamp],
+      );
+    }
+
+    const seen: string[] = [];
+    let cursor: string | null = null;
+    for (let page = 0; page < 10; page++) {
+      const result = await repo.listTransactions(userId, { cursor: cursor ?? undefined, limit: 2 });
+      seen.push(...result.items.map((item) => item.id));
+      cursor = result.nextCursor;
+      if (!cursor) break;
+    }
+    expect(seen).toHaveLength(6);
+    expect(new Set(seen).size).toBe(6);
+
+    // A bare id from an older client still works: its timestamp is resolved
+    // from the row before applying the composite comparison.
+    const first = await repo.listTransactions(userId, { limit: 2 });
+    const legacy = await repo.listTransactions(userId, { cursor: first.items[1]!.id, limit: 2 });
+    const ordered = await pool.query<{ id: string }>(
+      `SELECT id FROM wallet_transactions WHERE wallet_id = $1 ORDER BY created_at DESC, id DESC`,
+      [wallet.id],
+    );
+    expect(legacy.items.map((item) => item.id)).toEqual(ordered.rows.slice(2, 4).map((r) => r.id));
+  }, 15000);
+
   it("NO_WALLET when moving a user without a wallet", async () => {
     const absent = crypto.randomUUID();
     const res = await repo.applyMovement(

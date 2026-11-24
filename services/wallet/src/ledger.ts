@@ -84,8 +84,17 @@ export class InsufficientFundsError extends Error {
 export class DoubleEntryLedger {
   constructor(private readonly pool: Pool) {}
 
-  /** resolve (and lazily create) the account ids for one journal entry */
-  private async accountIds(client: PoolClient, lines: JournalLineInput[], currency: string): Promise<string[]> {
+  /**
+   * Resolve (and lazily create) the account ids for one journal entry.
+   *
+   * Player accounts are unique on (user_id, account_type, currency). System
+   * accounts have user_id NULL, and NULL never conflicts in a unique constraint,
+   * so they are governed by a separate PARTIAL unique index on
+   * (account_type, currency) WHERE user_id IS NULL. The conflict target below
+   * must name that index -- the old (user_id, account_type, currency) target
+   * never matched and minted a fresh house account on every journal.
+   */
+  private async ensureAccounts(client: PoolClient, lines: JournalLineInput[], currency: string): Promise<string[]> {
     const ids: string[] = [];
     for (const line of lines) {
       if (line.userId) {
@@ -101,7 +110,7 @@ export class DoubleEntryLedger {
         const res = await client.query<{ id: string }>(
           `INSERT INTO ledger_accounts (user_id, account_type, currency, balance)
            VALUES (NULL, $1, $2, 0)
-           ON CONFLICT (user_id, account_type, currency) DO UPDATE SET updated_at = now()
+           ON CONFLICT (account_type, currency) WHERE user_id IS NULL DO UPDATE SET updated_at = now()
            RETURNING id`,
           [line.accountType, currency],
         );
@@ -137,7 +146,7 @@ export class DoubleEntryLedger {
 
       // lock the touched accounts in a deterministic order, so two concurrent
       // movements touching the same pair cannot deadlock
-      const ids = await this.accountIds(client, input.lines, currency);
+      const ids = await this.ensureAccounts(client, input.lines, currency);
       const ordered = [...ids].sort();
       await client.query(`SELECT id FROM ledger_accounts WHERE id = ANY($1::uuid[]) ORDER BY id FOR UPDATE`, [ordered]);
 
@@ -357,7 +366,7 @@ export class DoubleEntryLedger {
         return { ok: false, created: false, code: "INSUFFICIENT_FUNDS", message: "balance too low" };
       }
 
-      const ids = await this.accountIds(client, lines, wrow.currency);
+      const ids = await this.ensureAccounts(client, lines, wrow.currency);
       const ordered = [...ids].sort();
       await client.query(
         `SELECT id FROM ledger_accounts WHERE id = ANY($1::uuid[]) ORDER BY id FOR UPDATE`,

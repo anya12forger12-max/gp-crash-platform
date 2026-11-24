@@ -50,6 +50,10 @@ paths:
       parameters:
         - name: cursor
           in: query
+          description: >
+            Opaque base64url keyset cursor encoding the last row's
+            (createdAt, id). Pass nextCursor from the previous page unchanged;
+            malformed cursors are rejected with 400 VALIDATION_ERROR.
           schema:
             type: string
         - name: limit
@@ -68,6 +72,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiSuccess"
+        "400":
+          description: Invalid cursor or limit
         "401":
           description: Missing x-user-id
   /internal/wallet/debit:
@@ -118,6 +124,38 @@ paths:
           description: Bad service token
         "404":
           description: No wallet
+  /internal/wallet/idempotency/{key}:
+    get:
+      summary: Look up a wallet transaction by its idempotency key (failure recovery)
+      security:
+        - ServiceToken: []
+      operationId: findEntryByIdempotencyKey
+      parameters:
+        - name: key
+          in: path
+          required: true
+          description: Previously supplied idempotencyKey (1-128 characters)
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 128
+      responses:
+        "200":
+          description: found is false with a null entry when the key is unknown
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  found:
+                    type: boolean
+                  entry:
+                    nullable: true
+                    type: object
+        "400":
+          description: Missing or malformed key
+        "401":
+          description: Bad service token
   /internal/wallet/{userId}:
     get:
       summary: Wallet row for internal consumers (audit, admin tooling)

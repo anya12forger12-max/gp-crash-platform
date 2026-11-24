@@ -360,6 +360,96 @@ describe("wallet-service", () => {
     await app.close();
   });
 
+  it("paginates many transactions in one millisecond without skipping or repeating", async () => {
+    const app = await buildApp();
+    await repo.createWallet(auth["x-user-id"]!);
+    for (let i = 0; i < 6; i++) {
+      await app.inject({
+        method: "POST",
+        url: "/internal/wallet/credit",
+        headers: svc,
+        payload: {
+          userId: auth["x-user-id"],
+          amount: "1.00",
+          type: "deposit",
+          referenceType: "payment",
+          referenceId: "55555555-5555-4555-8555-000000000004",
+          idempotencyKey: `dep-same-ms-${i}-0001`,
+        },
+      });
+    }
+    // Force the tie that broke the old `id < cursor` pagination: every row has
+    // the same created_at, so id must break the tie in both ORDER BY and cursor.
+    const stamp = "2026-01-01T00:00:00.000Z";
+    for (const tx of repo.txs) tx.createdAt = stamp;
+
+    const seen: string[] = [];
+    let cursor: string | null = null;
+    for (let page = 0; page < 10; page++) {
+      const suffix = cursor ? `&cursor=${encodeURIComponent(cursor)}` : "";
+      const res = await app.inject({ method: "GET", url: `/v1/wallet/transactions?limit=2${suffix}`, headers: auth });
+      expect(res.statusCode).toBe(200);
+      const body = res.json().data as { items: Array<{ id: string }>; nextCursor: string | null };
+      seen.push(...body.items.map((item) => item.id));
+      cursor = body.nextCursor;
+      if (!cursor) break;
+    }
+    expect(seen).toHaveLength(6);
+    expect(new Set(seen).size).toBe(6);
+    expect(seen).toEqual(repo.txs.map((tx) => tx.id).reverse());
+
+    const bad = await app.inject({ method: "GET", url: "/v1/wallet/transactions?cursor=garbage", headers: auth });
+    expect(bad.statusCode).toBe(400);
+    expect(bad.json().error.code).toBe("VALIDATION_ERROR");
+    await app.close();
+  });
+
+  it("looks up a transaction by idempotency key for internal failure recovery", async () => {
+    const app = await buildApp();
+    await repo.createWallet(auth["x-user-id"]!);
+    await app.inject({
+      method: "POST",
+      url: "/internal/wallet/credit",
+      headers: svc,
+      payload: {
+        userId: auth["x-user-id"],
+        amount: "7.00",
+        type: "deposit",
+        referenceType: "payment",
+        referenceId: "55555555-5555-4555-8555-000000000006",
+        idempotencyKey: "recovery-lookup-key-0001",
+      },
+    });
+
+    const found = await app.inject({
+      method: "GET",
+      url: "/internal/wallet/idempotency/recovery-lookup-key-0001",
+      headers: svc,
+    });
+    expect(found.statusCode).toBe(200);
+    expect(found.json().data.found).toBe(true);
+    expect(found.json().data.entry).toMatchObject({ idempotencyKey: "recovery-lookup-key-0001" });
+
+    const missing = await app.inject({
+      method: "GET",
+      url: "/internal/wallet/idempotency/never-used-key-0001",
+      headers: svc,
+    });
+    expect(missing.json().data).toEqual({ found: false, entry: null });
+
+    const empty = await app.inject({ method: "GET", url: "/internal/wallet/idempotency", headers: svc });
+    expect(empty.statusCode).toBe(400);
+    expect(empty.json().error.code).toBe("VALIDATION_ERROR");
+    const blank = await app.inject({ method: "GET", url: "/internal/wallet/idempotency/%20", headers: svc });
+    expect(blank.statusCode).toBe(400);
+    const denied = await app.inject({
+      method: "GET",
+      url: "/internal/wallet/idempotency/recovery-lookup-key-0001",
+    });
+    expect(denied.statusCode).toBe(401);
+    await app.close();
+  });
+
   it("internal /internal/wallet/:userId returns wallet and transactions", async () => {
     const app = await buildApp();
     await repo.createWallet(auth["x-user-id"]!);
