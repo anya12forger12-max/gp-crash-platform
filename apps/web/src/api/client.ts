@@ -391,13 +391,22 @@ export interface PokerTableData {
   balance?: string | null;
 }
 
-export interface AppVersionAnswer {  updateAvailable: boolean;
+export interface AppVersionAnswer {
+  updateAvailable: boolean;
   version: string;
   bundleUrl: string;
   /** SHA-256 of the bundle, lower case. Empty when there is no update. */
   checksum: string;
   mandatory: boolean;
   minNativeVersion: string;
+  /**
+   * A published bundle can apply to this SPA but still require a newer APK
+   * shell. The service returns this in the *no eligible bundle* answer, which
+   * the old three-field type discarded along with the download URL.
+   */
+  nativeUpdateRequired: boolean;
+  /** Direct HTTPS APK URL; empty when the operator has not configured one. */
+  apkUrl: string;
 }
 
 /** A SHA-256 digest: 64 hex characters. Mirrors the OTA service's own `isSha256`. */
@@ -421,6 +430,21 @@ export function isSha256(value: string): boolean {
 export function isVerifiableUpdate(answer: AppVersionAnswer): boolean {
   if (!answer.updateAvailable) return true; // nothing to verify
   return isSha256(answer.checksum) && answer.bundleUrl.trim().length > 0;
+}
+
+/**
+ * A native-update link is opened in the system browser / in-app browser, so an
+ * untrusted scheme must never reach it. The service supplies an URL configured
+ * by the operator, but treating configuration as trusted input is how a typo
+ * (`javascript:…`) becomes a script-injection path on the splash screen.
+ */
+export function isApkDownloadUrl(value: string): boolean {
+  try {
+    const url = new URL(value.trim());
+    return url.protocol === "https:" && url.hostname.length > 0;
+  } catch {
+    return false;
+  }
 }
 
 /**

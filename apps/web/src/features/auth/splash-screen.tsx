@@ -3,7 +3,7 @@ import { useDispatch, useSelector } from "react-redux";
 import { Button, Card } from "@gp/ui";
 import type { AppDispatch, RootState } from "../../app/store.js";
 import { sessionCleared, sessionRestored, errorRaised } from "../../app/store.js";
-import { endpoints, isVerifiableUpdate, type AppVersionAnswer } from "../../api/client.js";
+import { endpoints, isApkDownloadUrl, isVerifiableUpdate, type AppVersionAnswer } from "../../api/client.js";
 
 /**
  * Splash — 06_FRONTEND.md: logo + progress, native OTA check, mandatory update
@@ -20,6 +20,14 @@ export function SplashScreen() {
   // A mandatory update means this client must not be allowed to continue: it is the
   // control that keeps a known-vulnerable build out of a real-money app.
   const [blocked, setBlocked] = useState<AppVersionAnswer | null>(null);
+  // Re-checking after an APK install is the only way out of the native gate. A
+  // page reload would repeat the same answer until the OS actually swaps the APK.
+  const [attempt, setAttempt] = useState(0);
+  const retry = () => {
+    setBlocked(null);
+    setError(null);
+    setAttempt((n) => n + 1);
+  };
 
   useEffect(() => {
     let cancelled = false;
@@ -27,6 +35,10 @@ export function SplashScreen() {
     const ticker = setInterval(() => setProgress((p) => Math.min(0.9, p + 0.06)), 120);
 
     const run = async () => {
+      setError(null);
+      setBlocked(null);
+      setChecking(true);
+      setProgress(0.12);
       try {
         // The real build version, injected from package.json. It used to be the
         // literal "1.0.0" while package.json said 0.1.0, so every OTA comparison ran
@@ -46,6 +58,14 @@ export function SplashScreen() {
           if (!cancelled) dispatch(errorRaised(e instanceof Error ? e.message : "version check failed"));
         }
         if (cancelled) return;
+        // The native gate is checked BEFORE the OTA notice. A bundle that needs a
+        // newer APK arrives as `updateAvailable: false, nativeUpdateRequired: true`;
+        // the old client discarded both fields on the type boundary and showed a
+        // "Ready" splash with no way to discover the upgrade.
+        if (version?.nativeUpdateRequired) {
+          setBlocked(version);
+          return;
+        }
         if (version && version.updateAvailable && version.mandatory) {
           /**
            * Previously this set a message -- "A mandatory update is downloading" --
@@ -97,26 +117,52 @@ export function SplashScreen() {
       cancelled = true;
       clearInterval(ticker);
     };
-  }, [dispatch, accessToken]);
+  }, [dispatch, accessToken, attempt]);
 
   // A blocked client is rendered as blocked and nothing else: no session is
-  // established, so the router cannot move it past this point. The reload button is
-  // the only affordance, because the remedy is the new bundle.
+  // established, so the router cannot move it past this point. The two gates have
+  // different remedies: an OTA bundle arrives on reload, an APK must be installed
+  // first and then re-checked.
   if (blocked) {
+    const native = blocked.nativeUpdateRequired;
+    const canDownload = native && isApkDownloadUrl(blocked.apkUrl);
     return (
       <div className="flex min-h-full flex-col items-center justify-center gap-4 p-6" role="alertdialog"
            aria-labelledby="update-required" aria-describedby="update-required-detail">
         <h1 id="update-required" className="text-lg font-bold text-[var(--text-2xl)]">
-          Update required
+          {native ? "Android update required" : "Update required"}
         </h1>
         <p id="update-required-detail" className="max-w-xs text-center text-[var(--text-sm)] text-[var(--text-muted)]">
           {error ??
-            `Version ${blocked.version} must be installed before you can continue. ` +
-              `This build is no longer accepted.`}
+            (native
+              ? `This bundle needs Android ${blocked.minNativeVersion} or newer. ` +
+                (canDownload
+                  ? "Install the latest APK, then check again."
+                  : "Get the latest APK from the official download page, then check again.")
+              : `Version ${blocked.version} must be installed before you can continue. ` +
+                `This build is no longer accepted.`)}
         </p>
-        <Button onClick={() => globalThis.location.reload()} data-testid="reload-for-update">
-          Reload
-        </Button>
+        {canDownload ? (
+          <a
+            className="inline-flex min-h-11 items-center justify-center rounded-lg px-5 text-sm font-semibold text-white"
+            style={{ background: "var(--primary)" }}
+            href={blocked.apkUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            data-testid="download-apk"
+          >
+            Download Android update
+          </a>
+        ) : null}
+        {native ? (
+          <Button variant="ghost" onClick={retry} data-testid="recheck-update">
+            Check again
+          </Button>
+        ) : (
+          <Button onClick={() => globalThis.location.reload()} data-testid="reload-for-update">
+            Reload
+          </Button>
+        )}
       </div>
     );
   }
@@ -152,8 +198,8 @@ export function SplashScreen() {
       </Card>
 
       {error ? (
-        <Button variant="ghost" onClick={() => window.location.assign("/login")}>
-          Continue anyway
+        <Button variant="ghost" onClick={retry} data-testid="retry-startup-check">
+          Retry check
         </Button>
       ) : null}
     </div>

@@ -1,12 +1,12 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, waitFor, cleanup } from "@testing-library/react";
+import { render, screen, waitFor, cleanup, fireEvent } from "@testing-library/react";
 import { Provider } from "react-redux";
 import { configureStore } from "@reduxjs/toolkit";
 
 import { SplashScreen } from "../src/features/auth/splash-screen.js";
 import { sessionReducer, feedReducer, sessionEstablished } from "../src/app/store.js";
-import type { AppVersionAnswer } from "../src/api/client.js";
+import { isApkDownloadUrl, type AppVersionAnswer } from "../src/api/client.js";
 
 /**
  * The splash screen is where the mandatory-update gate lives, and it was not a gate.
@@ -45,6 +45,8 @@ const answer = (over: Partial<AppVersionAnswer> = {}): AppVersionAnswer => ({
   checksum: sha("a"),
   mandatory: true,
   minNativeVersion: "1.0.0",
+  nativeUpdateRequired: false,
+  apkUrl: "",
   ...over,
 });
 
@@ -138,6 +140,67 @@ describe("a mandatory update, on the splash screen", () => {
     renderSplash();
     await waitFor(() => expect(screen.getByText(/ready/i)).toBeTruthy());
     expect(screen.queryByText(/update required/i)).toBeNull();
+  });
+});
+
+describe("the native-update gate, on the splash screen", () => {
+  const nativeAnswer = (over: Partial<AppVersionAnswer> = {}) =>
+    answer({
+      updateAvailable: false,
+      mandatory: false,
+      nativeUpdateRequired: true,
+      minNativeVersion: "1.2.0",
+      apkUrl: "https://download.example.test/gp-aviator-release.apk",
+      ...over,
+    });
+
+  it("offers the direct APK download instead of a dead-end reload", async () => {
+    api.appVersion.mockResolvedValue(nativeAnswer());
+    renderSplash();
+
+    expect(await screen.findByText(/android update required/i)).toBeTruthy();
+    expect(screen.getByText(/needs android 1\.2\.0 or newer/i)).toBeTruthy();
+    const link = screen.getByRole("link", { name: /download android update/i });
+    expect(link).toHaveProperty("href", nativeAnswer().apkUrl);
+    expect(link).toHaveProperty("rel", "noopener noreferrer");
+    expect(screen.getByTestId("recheck-update")).toBeTruthy();
+    expect(screen.queryByTestId("reload-for-update")).toBeNull();
+    expect(api.me).not.toHaveBeenCalled();
+  });
+
+  it("never turns a missing or non-HTTPS URL into a link", async () => {
+    api.appVersion.mockResolvedValue(nativeAnswer({ apkUrl: "" }));
+    renderSplash();
+    expect(await screen.findByText(/android update required/i)).toBeTruthy();
+    expect(screen.queryByRole("link", { name: /download android update/i })).toBeNull();
+    expect(screen.getByText(/official download page/i)).toBeTruthy();
+    cleanup();
+
+    api.appVersion.mockResolvedValue(nativeAnswer({ apkUrl: "javascript:alert(1)" }));
+    renderSplash();
+    expect(await screen.findByText(/android update required/i)).toBeTruthy();
+    expect(screen.queryByRole("link", { name: /download android update/i })).toBeNull();
+  });
+
+  it("re-runs the version check after the player installs the APK", async () => {
+    api.appVersion
+      .mockResolvedValueOnce(nativeAnswer())
+      .mockResolvedValueOnce(answer({ updateAvailable: false, mandatory: false }));
+    renderSplash();
+
+    expect(await screen.findByText(/android update required/i)).toBeTruthy();
+    fireEvent.click(screen.getByTestId("recheck-update"));
+
+    await waitFor(() => expect(api.appVersion).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(screen.getByText(/ready/i)).toBeTruthy());
+    expect(screen.queryByText(/android update required/i)).toBeNull();
+  });
+
+  it("accepts only HTTPS URLs as APK download targets", () => {
+    expect(isApkDownloadUrl("https://download.example.test/app.apk")).toBe(true);
+    expect(isApkDownloadUrl("http://download.example.test/app.apk")).toBe(false);
+    expect(isApkDownloadUrl("javascript:alert(1)")).toBe(false);
+    expect(isApkDownloadUrl("not a url")).toBe(false);
   });
 });
 
