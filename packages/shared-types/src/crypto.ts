@@ -58,3 +58,4 @@ export function serviceTokenOk(
   if (typeof token !== "string" || token.length === 0) return false;
   return safeEqual(token, expected);
 }
+

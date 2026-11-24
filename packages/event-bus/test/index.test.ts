@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { EventBus } from "@gp/event-bus";
+import { EventBus, toStreamKey } from "@gp/event-bus";
 import { Redis } from "ioredis";
 
 const REDIS_URL = process.env.REDIS_URL ?? "redis://localhost:6379";
@@ -87,6 +87,58 @@ describe.skipIf(!redisAvailable)("event-bus (integration: requires redis on loca
     expect(envelope.type).toBe(type);
     expect(envelope.payload).toMatchObject({ userId: "u1", username: "alice" });
     await stop();
+  });
+
+  it("reclaims an entry left pending by a process that died before ACK", async () => {
+    // Fresh stream/group so no other test's pending entries can be claimed.
+    const type = `bet.settled.${Date.now()}` as any;
+    const streamKey = toStreamKey(type);
+    const group = `reclaim-group-${Date.now()}`;
+    const consumer = `restarted-worker-${Date.now()}`;
+    const betId = `bet-left-pending-${Date.now()}`;
+    const client = new Redis(REDIS_URL, { maxRetriesPerRequest: 1 });
+
+    try {
+      await bus.publish(type, { betId });
+      // Simulate death AFTER XREADGROUP but BEFORE XACK: the entry is pending
+      // and owned by the consumer name the restarted process will reuse.
+      await client.xgroup("CREATE", streamKey, group, "0", "MKSTREAM");
+      const delivered = await client.xreadgroup(
+        "GROUP", group, consumer, "COUNT", 1, "STREAMS", streamKey, ">"
+      );
+      expect(delivered).not.toBeNull();
+      const before = (await client.xpending(streamKey, group)) as unknown as [number, ...unknown[]];
+      expect(before[0]).toBe(1);
+
+      const handler = vi.fn();
+      const markProcessed = vi.fn();
+      const restarted = new EventBus(REDIS_URL);
+      const stop = await restarted.subscribe(handler, [type], {
+        group,
+        consumer,
+        markProcessed,
+        blockMs: 50,
+        pendingIdleMs: 0,
+        reclaimIntervalMs: 600_000, // prove the STARTUP path does the work
+      });
+
+      for (let i = 0; i < 100 && handler.mock.calls.length === 0; i++) {
+        await new Promise((r) => setTimeout(r, 20));
+      }
+      await new Promise((r) => setTimeout(r, 50));
+      expect(handler).toHaveBeenCalledTimes(1);
+      expect(handler.mock.calls[0]![0].payload).toMatchObject({ betId });
+      // Reclaim is not a blind ACK: processing succeeded first.
+      expect(markProcessed).toHaveBeenCalledTimes(1);
+      const after = (await client.xpending(streamKey, group)) as unknown as [number, ...unknown[]];
+      expect(after[0]).toBe(0);
+
+      await stop();
+      await restarted.close();
+    } finally {
+      await client.del(streamKey);
+      await client.quit();
+    }
   });
 
   it("pushes failures to the DLQ stream", async () => {

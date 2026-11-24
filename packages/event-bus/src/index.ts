@@ -40,6 +40,14 @@ export interface ConsumerOptions {
   isProcessed?: (envelope: EventEnvelope) => Promise<boolean> | boolean;
   markProcessed?: (envelope: EventEnvelope) => Promise<void> | void;
   onError?: (err: unknown) => void;
+  /**
+   * A pending entry older than this may be claimed from another consumer name
+   * (a process that died before ACK). Default 60s: lower risks stealing work
+   * that is still being processed by a live worker.
+   */
+  pendingIdleMs?: number;
+  /** How often the pump sweeps for pending entries. Default 30s. */
+  reclaimIntervalMs?: number;
 }
 
 export interface EventBusConnections {
@@ -196,7 +204,11 @@ export class EventBus {
     events: TEvent[],
     options: ConsumerOptions
   ): Promise<() => Promise<void>> {
-    const { group, consumer, maxRetries = 5, blockMs = 5000, batchSize = 25, isProcessed, markProcessed, onError } = options;
+    const {
+      group, consumer, maxRetries = 5, blockMs = 5000, batchSize = 25,
+      isProcessed, markProcessed, onError,
+      pendingIdleMs = 60_000, reclaimIntervalMs = 30_000,
+    } = options;
     let stopping = false;
 
     for (const type of events) {
@@ -209,6 +221,71 @@ export class EventBus {
       }
     }
 
+    /**
+     * One entry, whether it arrived from `>` or was claimed from the pending
+     * list. The ACK is always the LAST step, and only follows a successful
+     * handler + markProcessed (or an already-processed idempotency check).
+     */
+    const processEntry = async (
+      streamKey: string,
+      type: TEvent,
+      streamId: string,
+      fields: Array<string>,
+    ): Promise<void> => {
+      const raw = fieldsToObject(fields).envelope;
+      if (raw === undefined) {
+        await this.consumer.xack(streamKey, group, streamId);
+        return;
+      }
+      let envelope: EventEnvelope;
+      try {
+        envelope = JSON.parse(raw) as EventEnvelope;
+      } catch {
+        await this.consumer.xack(streamKey, group, streamId);
+        return;
+      }
+      // Retry the handler up to `maxRetries` times before dead-lettering.
+      // Previously every failure was DLQ'd on the first attempt, which
+      // silently ignored the documented `maxRetries` option.
+      let attempt = 0;
+      for (;;) {
+        try {
+          if (isProcessed && (await isProcessed(envelope))) {
+            await this.consumer.xack(streamKey, group, streamId);
+            break;
+          }
+          await handler(envelope as EventEnvelope & { type: TEvent });
+          if (markProcessed) await markProcessed(envelope);
+          await this.consumer.xack(streamKey, group, streamId);
+          break;
+        } catch (err) {
+          attempt += 1;
+          onError?.(err);
+          if (attempt > maxRetries) {
+            await this.consumer.xadd(
+              toDlqKey(type),
+              "MAXLEN",
+              "~",
+              String(STREAM_MAXLEN),
+              "*",
+              "envelope",
+              JSON.stringify({ ...envelope, error: String(err) }),
+            );
+            await this.consumer.xack(streamKey, group, streamId);
+            break;
+          }
+        }
+      }
+    };
+
+    const processEntries = async (
+      type: TEvent,
+      entries: Array<[string, Array<string>]>,
+    ): Promise<void> => {
+      const streamKey = toStreamKey(type);
+      for (const [streamId, fields] of entries) await processEntry(streamKey, type, streamId, fields);
+    };
+
     const consumeOne = async (type: TEvent): Promise<void> => {
       const streamKey = toStreamKey(type);
       const res = await this.consumer.xreadgroup(
@@ -218,58 +295,61 @@ export class EventBus {
       if (!res) return;
       const entries = res as Array<[string, Array<[string, Array<string>]>]>;
       for (const [_stream, streamEntries] of entries) {
-        for (const [streamId, fields] of streamEntries) {
-          const raw = fieldsToObject(fields).envelope;
-          if (raw === undefined) {
-            await this.consumer.xack(streamKey, group, streamId);
-            continue;
-          }
-          let envelope: EventEnvelope;
-          try {
-            envelope = JSON.parse(raw) as EventEnvelope;
-          } catch {
-            await this.consumer.xack(streamKey, group, streamId);
-            continue;
-          }
-          // Retry the handler up to `maxRetries` times before dead-lettering.
-          // Previously every failure was DLQ'd on the first attempt, which
-          // silently ignored the documented `maxRetries` option.
-          let attempt = 0;
-          for (;;) {
-            try {
-              if (isProcessed && (await isProcessed(envelope))) {
-                await this.consumer.xack(streamKey, group, streamId);
-                break;
-              }
-              await handler(envelope as EventEnvelope & { type: TEvent });
-              if (markProcessed) await markProcessed(envelope);
-              await this.consumer.xack(streamKey, group, streamId);
-              break;
-            } catch (err) {
-              attempt += 1;
-              onError?.(err);
-              if (attempt > maxRetries) {
-                await this.consumer.xadd(
-                  toDlqKey(type),
-                  "MAXLEN",
-                  "~",
-                  String(STREAM_MAXLEN),
-                  "*",
-                  "envelope",
-                  JSON.stringify({ ...envelope, error: String(err) }),
-                );
-                await this.consumer.xack(streamKey, group, streamId);
-                break;
-              }
-            }
-          }
-        }
+        await processEntries(type, streamEntries);
       }
     };
 
+    /**
+     * Recover entries that were delivered but never ACKed — the exact state a
+     * process leaves behind when it dies after handling an event but before
+     * XACK. Claiming is not acknowledging: the claimed entries go through the
+     * same handler/markProcessed pipeline above, which ACKs only on success.
+     */
+    const reclaimPending = async (startup: boolean): Promise<void> => {
+      for (const type of events) {
+        const streamKey = toStreamKey(type);
+        // Entries owned by THIS consumer name are safe to reclaim immediately
+        // on startup (it is a fresh process with an old name). During steady
+        // state require them to be stale too, so a live worker is not duplicated.
+        const minIdle = startup ? 0 : pendingIdleMs;
+        const pending = (await this.consumer.xpending(streamKey, group, "-", "+", batchSize)) as unknown as
+          Array<[string, string, number, number]>;
+        const mine = pending
+          .filter((row) => String(row[1]) === consumer && Number(row[2]) >= minIdle)
+          .map((row) => row[0]);
+        if (mine.length > 0) {
+          // ioredis's xclaim overloads end in a callback type; call the raw
+          // command so a variadic id list type-checks.
+          const claimed = await (this.consumer as unknown as {
+            xclaim(...args: unknown[]): Promise<Array<[string, Array<string>]>>;
+          }).xclaim(streamKey, group, consumer, minIdle, ...mine);
+          await processEntries(type, claimed);
+        }
+
+        // Entries held by OTHER (dead) consumer names need a minimum idle time.
+        const auto = (await this.consumer.xautoclaim(
+          streamKey, group, consumer, pendingIdleMs, "0-0", "COUNT", batchSize,
+        )) as [string, Array<[string, Array<string>]>, ...unknown[]];
+        if (auto[1]?.length) await processEntries(type, auto[1]);
+      }
+    };
+
+    // Startup reclaim is awaited: by the time subscribe() resolves, an event
+    // left pending by a previous instance has been reprocessed and ACKed.
+    try {
+      await reclaimPending(true);
+    } catch (err) {
+      onError?.(err);
+    }
+
+    let lastReclaim = Date.now();
     const pump = async (): Promise<void> => {
       while (!stopping) {
         try {
+          if (Date.now() - lastReclaim >= reclaimIntervalMs) {
+            await reclaimPending(false);
+            lastReclaim = Date.now();
+          }
           for (const type of events) {
             await consumeOne(type);
           }
