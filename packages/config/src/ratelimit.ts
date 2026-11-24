@@ -10,9 +10,13 @@ export interface RateLimitDecision {
 export const RATELIMIT_PREFIX = "ratelimit:";
 
 /**
- * Fixed-window per-user/IP rate limiting.
- * Key: `ratelimit:{userId}` for authed, `ratelimit:{ip}` for anonymous.
- * Window: TTL on the key (set on first hit) — cooldown resets with the window.
+ * Fixed-window rate limiting, always keyed by caller address as well as
+ * identity: `ratelimit:{userId}:{ip}` for authed, `ratelimit:{ip}` for anonymous.
+ * A user-only key let anyone holding a stolen token spend the victim's entire
+ * allowance from another address and lock them out of every route, including
+ * withdrawals. Including the address bounds that denial of service to the
+ * source of the abuse; a legitimate user on another network keeps their own
+ * budget. Window: TTL on the key (set on first hit) — cooldown resets with it.
  * Atomic INCR + EXPIRE via Redis; count=1 first sets the window TTL.
  *
  * Fail-closed: if Redis is unreachable, return `allowed: false` so the
@@ -29,7 +33,10 @@ export async function checkRateLimit(
   windowMs: number,
   label?: string,
 ): Promise<RateLimitDecision> {
-  const id = keyUser ?? ip;
+  // Both halves are part of the identity: the same user on a different network
+  // must not inherit a budget exhausted by a stolen token, and two different
+  // users behind one NAT must not share a budget either.
+  const id = keyUser ? `${keyUser}:${ip}` : ip;
   // The label namespaces the counter per service. Without it every service
   // shares one budget for the same client, so a player using three services
   // burns three times the intended allowance and one noisy service starves

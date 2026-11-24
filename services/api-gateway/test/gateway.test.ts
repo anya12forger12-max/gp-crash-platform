@@ -101,6 +101,45 @@ describe("api-gateway", () => {
     await app.close();
   });
 
+  it("enforces issuer, token type and live sessions in staging, not only production", async () => {
+    const staging = gatewayEnvSchema.parse({ ...env, NODE_ENV: "staging" });
+    const redis = new Redis();
+    const app = await buildGateway({
+      responsibleGaming: async () => ({ allowed: true }),
+      env: staging,
+      redis,
+      proxy: fakeUpstream({ body: JSON.stringify({ success: true, data: {} }) }),
+    });
+
+    // A hand-minted token with the right secret but no issuer/type is refused
+    // outside the test harness, even though it carries a sid.
+    const loose = jwt.sign({ sub: "user-124", sid: "sess-stage", type: "access" }, env.JWT_ACCESS_SECRET);
+    const wrongClaims = await app.inject({ method: "GET", url: "/v1/auth/me", headers: { authorization: `Bearer ${loose}` } });
+    expect(wrongClaims.statusCode).toBe(401);
+
+    // Correct claims still need the server-side session outside production too.
+    const noSession = await app.inject({ method: "GET", url: "/v1/auth/me", headers: { authorization: `Bearer ${jwt.sign({ sub: "user-124", type: "access", sid: "sess-stage" }, env.JWT_ACCESS_SECRET, { issuer: "gp-auth" })}` } });
+    expect(noSession.statusCode).toBe(401);
+
+    await redis.set("session:sess-stage", "user-124");
+    const ok = await app.inject({ method: "GET", url: "/v1/auth/me", headers: { authorization: `Bearer ${jwt.sign({ sub: "user-124", type: "access", sid: "sess-stage" }, env.JWT_ACCESS_SECRET, { issuer: "gp-auth" })}` } });
+    expect(ok.statusCode).toBe(200);
+    await app.close();
+  });
+
+  it("rate limits invalid tokens by source IP instead of letting them bypass budgets", async () => {
+    const app = await buildGateway({ responsibleGaming: async () => ({ allowed: true }), env, redis: new Redis() });
+    const bad = "not-a-jwt";
+    for (let i = 0; i < env.PUBLIC_RATE_LIMIT_MAX_REQUESTS; i++) {
+      const res = await app.inject({ method: "GET", url: "/v1/auth/me", headers: { authorization: `Bearer ${bad}` } });
+      expect(res.statusCode).toBe(401);
+    }
+    const flooded = await app.inject({ method: "GET", url: "/v1/auth/me", headers: { authorization: `Bearer ${bad}` } });
+    expect(flooded.statusCode).toBe(429);
+    expect(flooded.json().error.code).toBe("RATE_LIMITED");
+    await app.close();
+  });
+
   it("returns 401 when the bearer token is missing", async () => {
     const app = await buildGateway({ responsibleGaming: async () => ({ allowed: true }), env, redis: new Redis() });
     const res = await app.inject({ method: "GET", url: "/v1/auth/me" });
