@@ -145,13 +145,28 @@ export async function buildPromotionsService(deps: PromotionsAppDeps): Promise<F
     if (existing) {
       return deny(reply, 409, ERROR_CODES.IDEMPOTENCY_CONFLICT, "already claimed");
     }
-    // eligibility: check self-exclusion via responsible-gaming
-    if (deps.rg) {
-      const check = await deps.rg.check(userId, "deposit", promo.bonusAmount);
-      if (!check.allowed) {
-        return deny(reply, 403, ERROR_CODES.VALIDATION_ERROR, check.reason ?? "not eligible");
-      }
+    /**
+     * A claim mints real wallet money. The responsible-gaming check is a hard
+     * precondition, not an optional enhancement: without it a self-excluded
+     * player could collect a bonus. Previously the check was skipped entirely
+     * when the dependency was absent. Fail closed on missing or failing RG.
+     */
+    if (!deps.rg) {
+      return deny(reply, 503, ERROR_CODES.SERVICE_UNAVAILABLE, "responsible-gaming check unavailable");
     }
+    let allowed: { allowed: boolean; reason?: string };
+    try {
+      allowed = await deps.rg.check(userId, "deposit", promo.bonusAmount);
+    } catch {
+      return deny(reply, 503, ERROR_CODES.SERVICE_UNAVAILABLE, "responsible-gaming check failed");
+    }
+    if (!allowed.allowed) {
+      return deny(reply, 403, ERROR_CODES.VALIDATION_ERROR, allowed.reason ?? "not eligible");
+    }
+    if (!deps.wallet) {
+      return deny(reply, 503, ERROR_CODES.SERVICE_UNAVAILABLE, "wallet credit unavailable");
+    }
+
     // decimal.js, not a JS float: a float here would round a bonus differently
     // from the DB NUMERIC and the ledger would drift on every claim.
     const claim = await repo.createClaim({
@@ -168,8 +183,16 @@ export async function buildPromotionsService(deps: PromotionsAppDeps): Promise<F
     if (!claim) {
       return deny(reply, 409, ERROR_CODES.IDEMPOTENCY_CONFLICT, "already claimed");
     }
-    if (deps.wallet) {
-      await deps.wallet.credit({
+
+    /**
+     * A claim is only successful if the wallet actually credited the bonus.
+     * The old code ignored the boolean entirely, so a failed credit still
+     * returned 201 and a live wagering obligation the player could never meet.
+     * Remove the claim on failure and never publish a success event.
+     */
+    let credited = false;
+    try {
+      credited = await deps.wallet.credit({
         userId,
         amount: claim.bonusAmount,
         type: "bonus",
@@ -177,6 +200,12 @@ export async function buildPromotionsService(deps: PromotionsAppDeps): Promise<F
         referenceId: claim.id,
         idempotencyKey: `promo-claim-${claim.id}`,
       });
+    } catch {
+      credited = false;
+    }
+    if (!credited) {
+      await repo.deleteClaim(claim.id);
+      return deny(reply, 503, ERROR_CODES.SERVICE_UNAVAILABLE, "bonus could not be credited");
     }
     if (deps.publish) {
       await deps.publish("config.updated" as any, { userId, promotionId: promo.id, amount: claim.bonusAmount });

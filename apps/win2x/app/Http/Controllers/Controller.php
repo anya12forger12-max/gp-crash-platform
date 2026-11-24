@@ -18,6 +18,7 @@ use Auth;
 use DB;
 use Carbon\Carbon;
 use Storage;
+use App\Support\SecureHttpClient;
 
 class Controller extends BaseController
 {
@@ -97,10 +98,8 @@ class Controller extends BaseController
 		$post_data = http_build_query($req, '', '&');
 		$hmac = hash_hmac('sha512', $post_data, $this->settings->private_key);
 		if($this->ch === null) {
-			$this->ch = curl_init('https://www.coinpayments.net/api.php');
-			curl_setopt($this->ch, CURLOPT_FAILONERROR, TRUE);
-			curl_setopt($this->ch, CURLOPT_RETURNTRANSFER, TRUE);
-			curl_setopt($this->ch, CURLOPT_SSL_VERIFYPEER, 0);
+			$this->ch = curl_init();
+			curl_setopt_array($this->ch, SecureHttpClient::options('https://www.coinpayments.net/api.php'));
 		}
 		curl_setopt($this->ch, CURLOPT_HTTPHEADER, array('HMAC: '.$hmac));
 		curl_setopt($this->ch, CURLOPT_POSTFIELDS, $post_data);
@@ -112,13 +111,15 @@ class Controller extends BaseController
 			} else {
 				$dec = json_decode($data, TRUE);
 			}
-			if($dec !== NULL && count($dec)) {
-				return $dec;
-			} else {
-				return array('error' => 'Unable to parse JSON result ('.json_last_error().')');
+			if(is_array($dec) && count($dec)) {
+				return SecureHttpClient::validateCoinPaymentsResponse($dec);
 			}
+
+			\Log::warning('coinpayments.invalid_response', ['cmd' => $cmd]);
+			return array('error' => 'Unable to parse JSON result ('.json_last_error_msg().')');
 		} else {
-			return array('error' => 'cURL error: '.curl_error($this->ch));
+			\Log::warning('coinpayments.transport_error', ['cmd' => $cmd, 'error' => curl_error($this->ch)]);
+			return array('error' => 'Provider request failed');
 		}
 	}
 

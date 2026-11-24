@@ -279,6 +279,84 @@ describe("auth-service", () => {
     await app.close();
   });
 
+  it("requires a valid TOTP at login once MFA is enabled", async () => {
+    const app = await buildApp();
+    await app.inject({ method: "POST", url: "/v1/auth/register", payload: registerBody });
+    const userId = repo.users[0]!.id;
+    const headers = { "x-user-id": userId };
+    const enroll = await app.inject({ method: "POST", url: "/v1/auth/mfa/enroll", headers });
+    const secret = enroll.json().data.secret as string;
+    expect((await app.inject({
+      method: "POST", url: "/v1/auth/mfa/verify", headers, payload: { code: computeTOTP(secret) },
+    })).statusCode).toBe(200);
+
+    const login = (totp?: string) => app.inject({
+      method: "POST", url: "/v1/auth/login",
+      payload: { login: "alice", password: "supersecret1", deviceId: "device-1", appVersion: "1.0.0", ...(totp ? { totp } : {}) },
+    });
+
+    const missing = await login();
+    expect(missing.statusCode).toBe(401);
+    expect(missing.json().error.code).toBe("INVALID_CREDENTIALS");
+    expect(missing.json().error.message).toContain("MFA");
+
+    const wrong = await login("000000");
+    expect(wrong.statusCode).toBe(401);
+    expect(wrong.json().error.code).toBe("INVALID_CREDENTIALS");
+    expect(repo.sessions).toHaveLength(1); // only the registration issued tokens
+
+    const ok = await login(computeTOTP(secret));
+    expect(ok.statusCode).toBe(200);
+    expect(ok.json().data.tokens.accessToken).toBeTruthy();
+    expect(published.some((e) => e.type === "user.login")).toBe(true);
+    await app.close();
+  });
+
+  it("fails closed at login when an enabled MFA secret is missing", async () => {
+    const app = await buildApp();
+    await app.inject({ method: "POST", url: "/v1/auth/register", payload: registerBody });
+    const userId = repo.users[0]!.id;
+    const headers = { "x-user-id": userId };
+    const secret = (await app.inject({ method: "POST", url: "/v1/auth/mfa/enroll", headers })).json().data.secret as string;
+    await app.inject({ method: "POST", url: "/v1/auth/mfa/verify", headers, payload: { code: computeTOTP(secret) } });
+    await redis.del(`mfa:secret:${userId}`);
+
+    const res = await app.inject({
+      method: "POST", url: "/v1/auth/login",
+      payload: { login: "alice", password: "supersecret1", deviceId: "device-1", appVersion: "1.0.0", totp: computeTOTP(secret) },
+    });
+    expect(res.statusCode).toBe(401);
+    expect(res.json().error.code).toBe("INVALID_CREDENTIALS");
+    expect(repo.sessions).toHaveLength(1);
+    await app.close();
+  });
+
+  it("rate-limits TOTP guesses at login", async () => {
+    const app = await buildApp();
+    await app.inject({ method: "POST", url: "/v1/auth/register", payload: registerBody });
+    const userId = repo.users[0]!.id;
+    const headers = { "x-user-id": userId };
+    const secret = (await app.inject({ method: "POST", url: "/v1/auth/mfa/enroll", headers })).json().data.secret as string;
+    await app.inject({ method: "POST", url: "/v1/auth/mfa/verify", headers, payload: { code: computeTOTP(secret) } });
+
+    for (let i = 0; i < 5; i++) {
+      const res = await app.inject({
+        method: "POST", url: "/v1/auth/login",
+        payload: { login: "alice", password: "supersecret1", deviceId: "device-1", appVersion: "1.0.0", totp: "000000" },
+      });
+      expect(res.statusCode).toBe(401);
+    }
+    const limited = await app.inject({
+      method: "POST", url: "/v1/auth/login",
+      // even the correct code must be refused once the budget is spent
+      payload: { login: "alice", password: "supersecret1", deviceId: "device-1", appVersion: "1.0.0", totp: computeTOTP(secret) },
+    });
+    expect(limited.statusCode).toBe(429);
+    expect(limited.json().error.code).toBe("RATE_LIMITED");
+    expect(repo.sessions).toHaveLength(1);
+    await app.close();
+  });
+
   it("rejects an unauthenticated call to /v1/auth/me", async () => {
     const app = await buildApp();
     const res = await app.inject({ method: "GET", url: "/v1/auth/me" });

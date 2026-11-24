@@ -38,6 +38,8 @@ COPY --from=builder /app/services/auth/dist ./dist
 ENV NODE_ENV=production
 ENV PORT=3001
 
+# Node images default to root; drop privileges before starting the service.
+USER node
 EXPOSE 3001
 
 # Run the built service (tsc output is plain JS, no tsx needed at runtime)

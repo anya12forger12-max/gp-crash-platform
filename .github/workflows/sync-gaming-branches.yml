@@ -1,12 +1,16 @@
-name: Sync gaming branches
+name: Review gaming branches
 
+# Previously this job force-pushed external code into protected branches every
+# night with a PAT. It now only verifies pinned, signed upstreams and publishes a
+# report. A failed run is the alert: a human reviews the upstream commits and
+# opens a PR. There is no write token and no push path in the job.
 on:
   schedule:
     - cron: '0 3 * * *'
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   sync:
@@ -15,18 +19,20 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
         with:
-          # A PAT is required when the gaming branches are protected; falls
-          # back to the workflow token when they are not.
-          token: ${{ secrets.SYNC_TOKEN || github.token }}
           fetch-depth: 0
 
-      - name: Configure git
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-
-      - name: Mirror sources and replay branch-local commits
+      - name: Verify pinned and signed upstreams (no pushes)
         env:
           GP_REMOTE: origin
-          PUSH: '1'
+          # The script also appends to GITHUB_STEP_SUMMARY when running in Actions.
+          SYNC_REPORT: sync-gaming-report.md
         run: bash scripts/sync-gaming-branches.sh
+
+      - name: Publish review report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gaming-sync-report
+          path: sync-gaming-report.md
+          if-no-files-found: ignore
+          retention-days: 14

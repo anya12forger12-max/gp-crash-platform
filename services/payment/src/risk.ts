@@ -41,6 +41,13 @@ export interface RiskResult {
   signals: Record<string, number>;
 }
 
+/**
+ * Signals an external client must supply. Velocity/turnover are derived from
+ * this service's own payment history and the amount from the request, so the
+ * caller cannot fake a benign score by hardcoding them.
+ */
+export type ExternalRiskSignals = Omit<RiskContext, "amount" | "withdrawalsLast24h" | "withdrawnLast24h">;
+
 export function scoreWithdrawal(ctx: RiskContext): RiskResult {
   const signals: Record<string, number> = {};
   let score = 0;

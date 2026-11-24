@@ -184,6 +184,28 @@ export async function buildAdminService(opts: AdminAppBuildOptions): Promise<Fas
     return true;
   };
 
+  /**
+   * Refuse to serve admin traffic with a broken audit trail. Verification is
+   * intentionally done at boot as well as on demand: a service that starts with
+   * a gap or a forged hash must not approve withdrawals or change platform
+   * config while its evidence chain is unusable.
+   */
+  const startupChain = await repo.verifyAuditChain().catch((err: unknown) => ({
+    ok: false,
+    checked: 0,
+    failure: {
+      sequenceNumber: "0",
+      reason: "hash" as const,
+      detail: `verification failed: ${err instanceof Error ? err.message : String(err)}`,
+    },
+  }));
+  if (!startupChain.ok) {
+    throw new Error(
+      `AUDIT_CHAIN_INVALID: ${startupChain.failure?.reason ?? "unknown"} at ` +
+      `sequence ${startupChain.failure?.sequenceNumber ?? "?"} after ${startupChain.checked} entries`,
+    );
+  }
+
   // ---------- Public: login ----------
   app.post<{ Body: { email?: string; password?: string; totp?: string } }>("/v1/admin/auth/login", async (req, reply) => {
     const { email, password, totp } = req.body ?? {};
@@ -554,8 +576,20 @@ export async function buildAdminService(opts: AdminAppBuildOptions): Promise<Fas
     const admin = adminOf(req);
     const limit = Math.min(Math.max(Number((req.query as { limit?: string }).limit ?? 50), 1), 500);
     const entries = await repo.listAudit(limit);
+    // Verification covers the full chain, not just the page being displayed.
+    const chain = await repo.verifyAuditChain();
     await audit(admin.id, admin.ip, admin.ua, { action: "AUDIT_VIEW", targetResource: "audit_log" });
-    return pub(reply, { entries });
+    return pub(reply, { entries, chain });
+  });
+
+  app.get("/v1/admin/audit-log/verify", { preHandler: requireRole(["superadmin"]) }, async (req, reply) => {
+    const admin = adminOf(req);
+    const chain = await repo.verifyAuditChain();
+    await audit(admin.id, admin.ip, admin.ua, { action: "AUDIT_VERIFY", targetResource: "audit_log" });
+    if (!chain.ok) {
+      return deny(reply, 409, ERROR_CODES.IDEMPOTENCY_CONFLICT, "audit chain verification failed", chain.failure);
+    }
+    return pub(reply, chain);
   });
 
   // ---------- Threshold check (used by abnormal_win consumer thresholds) ----------

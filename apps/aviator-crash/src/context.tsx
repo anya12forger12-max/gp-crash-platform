@@ -1,10 +1,10 @@
 /* eslint-disable react-hooks/exhaustive-deps */
 import React, { useEffect } from "react";
 import { UnityContext } from "react-unity-webgl";
-import { useLocation } from "react-router";
 import { io } from "socket.io-client";
 import { toast } from "react-toastify";
 import { config } from "./config";
+import { sessionToken } from "./session-token";
 
 export interface BettedUserType {
   name: string;
@@ -191,13 +191,11 @@ let newState;
 let newBetState;
 
 export const Provider = ({ children }: any) => {
-  // Capture the session token once, then remove it from the URL so it is not
-  // left in browser history, copied links, or subsequent Referer headers.
-  const location = useLocation();
-  const tokenRef = React.useRef<string | null>(
-    new URLSearchParams(location.search).get("cert")
-  );
-  const token = tokenRef.current;
+  // The legacy `cert` JWT is captured and stripped from the URL by
+  // session-token.ts at module load (before this component renders). Keeping
+  // it in a ref here was too late: the secret was visible in the address bar
+  // and in history for the whole first render.
+  const token = sessionToken();
   const [state, setState] = React.useState<ContextDataType>(init_state);
 
   newState = state;
@@ -255,19 +253,6 @@ export const Provider = ({ children }: any) => {
       }
     });
     return () => unityContext.removeAllEventListeners();
-  }, []);
-
-  React.useEffect(() => {
-    if (!tokenRef.current) return;
-    const params = new URLSearchParams(window.location.search);
-    if (!params.has("cert")) return;
-    params.delete("cert");
-    const query = params.toString();
-    window.history.replaceState(
-      window.history.state,
-      "",
-      window.location.pathname + (query ? `?${query}` : "") + window.location.hash
-    );
   }, []);
 
   React.useEffect(() => {

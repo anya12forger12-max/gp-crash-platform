@@ -1,6 +1,5 @@
 import Decimal from "decimal.js";
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { createHash } from "node:crypto";
 
 /** Payment status values from 03_DATABASE.md. */
 export type PaymentStatus =
@@ -71,26 +70,46 @@ export function verifyWebhookSignature(
 }
 
 /**
- * Derive a deterministic, collision-resistant deposit address label.
+ * Secure deposit-address derivation.
  *
- * A production deployment uses real BIP-44 HD derivation (financial prompt §A);
- * here the address is a one-way function of (user, coin, network, index) so it is
- * stable, unique per user, and never leaks the user id in the clear.
+ * A deposit address is money: it must be an address on the real chain, produced
+ * by a custodian that holds the corresponding private key (an HD wallet or a
+ * KMS/HSM), from a per-user/per-coin derivation path. Hashing a service token
+ * into an address-shaped string does not create a spendable address -- it just
+ * makes an unspendable placeholder that looks like one, and any funds a player
+ * sends there are lost. There is deliberately no in-process fallback:
+ * `buildPaymentService` refuses to start in production without a real deriver,
+ * and refuses to issue addresses at all when one is not configured.
+ *
+ * A BIP-44-style `m/44'/coin'/account'/0/index` deriver is the expected
+ * implementation. No BIP-32/39 library is available to this service in the
+ * workspace lockfile, so this package defines the seam and the caller supplies
+ * an implementation backed by the custody/KMS system. Adding a dependency or
+ * inventing elliptic-curve math here would be out of scope and unsafe.
  */
-export function deriveDepositAddress(
-  userId: string,
-  coin: string,
-  network: string,
-  index: number,
-  seed: string,
-): string {
-  const material = createHash("sha256")
-    .update(`${seed}|${userId}|${coin}|${network}|${index}`)
-    .digest("hex");
-  // keep it address-shaped and visibly network-scoped
+export interface AddressDeriver {
+  derive(input: { userId: string; coin: string; network: string; index: number }): Promise<string> | string;
+}
+
+const BASE58 = /^[1-9A-HJ-NP-Za-km-z]+$/;
+const BECH32_DATA = /^[qpzry9x8gf2tvdw0s3jn54khce6mua7l]+$/; // BIP-173 charset; excludes 'b','i','o','1'
+
+/**
+ * Reject anything that is not a syntactically valid address for the chain.
+ * This is a format check, not a checksum: the custody system remains
+ * responsible for producing an address it can actually spend from.
+ */
+export function isValidDepositAddress(coin: string, network: string, address: string): boolean {
   const net = canonicalNetwork(network);
-  const prefix = net === "TRC20" ? "T" : net === "BTC" ? "bc1q" : net === "SOL" ? "So1" : "0x";
-  return prefix + material.slice(0, 38);
+  const value = address.trim();
+  if (net === "BTC") {
+    return /^bc1q[qpzry9x8gf2tvdw0s3jn54khce6mua7l]{38}$/.test(value) && BECH32_DATA.test(value.slice(4));
+  }
+  if (net === "TRC20") return /^T[1-9A-HJ-NP-Za-km-z]{33}$/.test(value) && BASE58.test(value);
+  if (net === "SOL") return /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(value) && BASE58.test(value);
+  if (net === "ETH" || net === "ERC20") return /^0x[0-9a-fA-F]{40}$/.test(value);
+  // Unknown network/coin: never pass an unverifiable address through.
+  return false;
 }
 
 /** Coin/network pairs we accept, so a typo cannot mint an unspendable address. */

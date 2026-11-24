@@ -43,7 +43,7 @@ abstract class CPHelper
 		$text = '<form action="'.$this->endpoint.'" method="post" id="coinPayForm">';
 
 		foreach($data as $name => $value) {
-			$text .= '<input type="hidden" name="'.$name.'" value="'.$value.'">';
+			$text .= '<input type="hidden" name="'.htmlspecialchars((string) $name, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8').'" value="'.htmlspecialchars((string) $value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8').'">';
 		}
 
 		return $text.'</form>';

@@ -7,6 +7,8 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Session;
 use Carbon\Carbon;
 use DB;
+use App\Support\ProvablyFair;
+use Illuminate\Support\Facades\Log;
 
 class DiceController extends Controller {
 	
@@ -18,8 +20,8 @@ class DiceController extends Controller {
 	public function index() {
 		$list = Dice::limit(9)->orderBy('id', 'desc')->get();
 		$last = Dice::orderBy('id', 'desc')->first();
-		$hash = bin2hex(random_bytes(16));
-		if($this->user) $this->redis->set('dice.hash.' . $this->user->id, $hash);
+		// Publish a commitment to the server seed before the player bets.
+		$hash = $this->beginFairRound();
 		$sum = Dice::orderBy('id', 'desc')->sum('sum');
 		$betsCount = ($last ? $last->id : 0);
 		$betsSum = ($sum ? $sum : 0);
@@ -43,13 +45,31 @@ class DiceController extends Controller {
 		}
         return view('pages.dice', compact('game', 'betsCount', 'betsSum', 'hash'));
 	}
-	
+
+	/**
+	 * Generate a fresh server seed for the next round and return its public
+	 * SHA-256 commitment. The seed itself stays server-side until settlement.
+	 */
+	private function beginFairRound(): string
+	{
+		$serverSeed = ProvablyFair::newServerSeed();
+		$roundId = ProvablyFair::newRoundId('dice');
+		$commitment = ProvablyFair::seedCommitment($serverSeed);
+
+		if($this->user) {
+			$this->redis->set('dice.seed.' . $this->user->id, $serverSeed);
+			$this->redis->set('dice.round.' . $this->user->id, $roundId);
+			$this->redis->set('dice.hash.' . $this->user->id, $commitment);
+		}
+
+		return $commitment;
+	}
+
 	public function play(Request $r) {
 		// Dice debits and credits the same user row from a stale model. Without
 		// this lock, concurrent bets overwrite each other's balance updates.
 		if(!\Cache::add('action.user.' . $this->user->id, '', 2)) return response()->json(['type' => 'error', 'msg' => 'Wait before previous action!']);
 		if($this->user->ban) return;
-		$profit = Profit::calc();
 		$perc = preg_replace('/[^0-9.]/', '', $r->perc);
         $sum = preg_replace('/[^0-9.]/', '', round($r->sum, 2));
         $balType = $r->balance;
@@ -62,29 +82,64 @@ class DiceController extends Controller {
 		if(!$sum) return response()->json(['type' => 'error', 'msg' => 'You have not entered a bid amount!']);
 		if($perc < 1) return response()->json(['type' => 'error', 'msg' => 'You entered the wrong chance!']);
 		if($perc > 95) return response()->json(['type' => 'error', 'msg' => 'You entered the wrong chance!']);
-		
+
+		// Bind the bet to the previously committed server seed. The audit row
+		// is written before any outcome is generated or balance is moved.
+		$uid = (int) $this->user->id;
+		$serverSeed = (string) $this->redis->get('dice.seed.'.$uid);
+		$roundId = (string) $this->redis->get('dice.round.'.$uid);
+		if($serverSeed === '' || $roundId === '') return response()->json(['type' => 'error', 'msg' => 'Please reload the game to start a new round!']);
+
+		try {
+			$clientSeed = ProvablyFair::normalizeClientSeed($r->input('client_seed'));
+		} catch(\InvalidArgumentException $e) {
+			return response()->json(['type' => 'error', 'msg' => $e->getMessage()]);
+		}
+		if($clientSeed === '') $clientSeed = bin2hex(random_bytes(8));
+
+		$chance = round($perc, 2);
+		$vip = round(96/$chance, 2);
+		// Validate before creating the audit row so a rejected bet cannot
+		// leave a pending round that would block the player's next bet.
+		if($sum == round($sum*$vip, 2)) return response()->json(['type' => 'error', 'msg' => 'Your bet is equal to the win!']);
+
+		$betData = json_encode([
+			'user_id' => $uid,
+			'sum' => (string) $sum,
+			'perc' => (string) round($perc, 2),
+			'balance' => $balType,
+			'round_id' => $roundId,
+		], JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+		$commit = ProvablyFair::commit($serverSeed, $roundId, $betData, $clientSeed);
+		$seedCommitment = ProvablyFair::seedCommitment($serverSeed);
+
+		try {
+			DB::table('fair_rounds')->insert([
+				'round_id' => $roundId,
+				'game' => 'dice',
+				'user_id' => $uid,
+				'seed_commitment' => $seedCommitment,
+				'commit_hash' => $commit,
+				'client_seed' => $clientSeed,
+				'bet_data' => $betData,
+				'status' => 'pending',
+				'created_at' => now(),
+				'updated_at' => now(),
+			]);
+		} catch(\Throwable $e) {
+			Log::error('fair.round.commit_failed', ['round_id' => $roundId, 'error' => $e->getMessage()]);
+			return response()->json(['type' => 'error', 'msg' => 'Fairness audit is unavailable; please try again later.']);
+		}
+		Log::info('fair.round.committed', ['round_id' => $roundId, 'game' => 'dice', 'user_id' => $uid]);
+
 		DB::beginTransaction();
 
 		try {
-			$chance = round($perc, 2);
-			$vip = round(96/$chance, 2);
-			$rand = $this->secureInt(0, 10000);
+			// Outcome comes only from the committed seed/bet data. No re-rolls
+			// and no profit-target adjustments are possible after the bet.
+			$rand = ProvablyFair::roll($serverSeed, $roundId, $betData, $clientSeed, 0, 10000);
 			$generate = $rand / 100;
 
-			if($sum == round($sum*$vip, 2)) {
-				DB::rollback();
-				return response()->json(['type' => 'error', 'msg' => 'Your bet is equal to the win!']);
-			}
-			
-			if($profit['now'] < $profit['need'] && $this->secureInt(1, 10) > 7 || $profit['now'] && $this->secureInt(1, 10) > 7) {
-				while($perc >= $generate) {
-					$chance = round($perc, 2);
-					$vip = round(96/$chance,2);
-					$rand = $this->secureInt(0, 10000);
-					$generate = $rand / 100;
-				}
-			}
-		
 			$win = 0;
 			$win_sum = 0;
 			$profit = 0;
@@ -124,7 +179,7 @@ class DiceController extends Controller {
 			$this->user[$balType] += $win_sum;
 			$this->user->save();
 
-			$hash = $this->redis->get('dice.hash.' . $this->user->id);
+			$hash = $commit;
 
 			Dice::create([
 				'user_id' => $this->user->id,
@@ -146,6 +201,21 @@ class DiceController extends Controller {
 			}
 			
 			DB::commit();
+
+			// Settlement is complete: reveal the seed in the audit log. The
+			// public verification endpoint only exposes it for revealed rounds.
+			try {
+				DB::table('fair_rounds')->where('round_id', $roundId)->where('status', 'pending')->update([
+					'server_seed' => $serverSeed,
+					'outcome' => (string) $generate,
+					'status' => 'revealed',
+					'revealed_at' => now(),
+					'updated_at' => now(),
+				]);
+				Log::info('fair.round.revealed', ['round_id' => $roundId, 'game' => 'dice']);
+			} catch(\Throwable $e) {
+				Log::error('fair.round.reveal_failed', ['round_id' => $roundId, 'error' => $e->getMessage()]);
+			}
 		} catch(Exception $e) {
 			DB::rollback();
 			return response()->json(['type' => 'error', 'msg' => 'Unknown error!']);
@@ -187,9 +257,7 @@ class DiceController extends Controller {
 		}
 		
 		$this->redis->del('dice.hash.' . $this->user->id);
-		
-		$newHash = bin2hex(random_bytes(16));
-		$this->redis->set('dice.hash.' . $this->user->id, $newHash);
+		$newHash = $this->beginFairRound();
 		
 		return [
 			'status' => 'success',

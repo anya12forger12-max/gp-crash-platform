@@ -1,5 +1,6 @@
 import { registerErrorHandler } from "@gp/config";
 import Fastify, { type FastifyInstance, type FastifyReply } from "fastify";
+import { z } from "zod";
 import type { Redis } from "ioredis";
 import {
   changePasswordBodySchema,
@@ -33,6 +34,16 @@ import {
 
 const RESET_OTP_MAX_ATTEMPTS = 5;
 const RESET_OTP_TTL_MS = 10 * 60 * 1000;
+
+/**
+ * The shared login contract predates login-time MFA. Extend it locally rather
+ * than changing another package's schema: `totp` is optional at the type level
+ * because accounts without MFA must keep working, and is *required* below as
+ * soon as `mfa:enabled:<userId>` is set.
+ */
+const loginWithTotpBodySchema = loginBodySchema.extend({
+  totp: z.string().regex(/^\d{6}$/).optional(),
+});
 
 export type PublishEvent = (type: InternalEventType, payload: Record<string, unknown>) => Promise<unknown>;
 export type OtpSender = (userId: string, code: string) => Promise<void>;
@@ -227,7 +238,7 @@ export async function buildAuthService(opts: AuthBuildOptions): Promise<FastifyI
 
   // ---------- Public: login ----------
   app.post("/v1/auth/login", async (req, reply) => {
-    const parsed = loginBodySchema.safeParse(req.body);
+    const parsed = loginWithTotpBodySchema.safeParse(req.body);
     if (!parsed.success) {
       return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "invalid login payload");
     }
@@ -239,14 +250,41 @@ export async function buildAuthService(opts: AuthBuildOptions): Promise<FastifyI
     if (user.status === "deleted") {
       return deny(reply, 403, ERROR_CODES.ACCOUNT_SUSPENDED, "account is closed");
     }
+    if (user.status !== "active" && user.status !== "dormant") {
+      return deny(reply, 403, ERROR_CODES.ACCOUNT_SUSPENDED, "account is suspended");
+    }
+
+    /**
+     * A password is not enough once MFA is enrolled. The previous login route
+     * issued a full token pair straight after the password check, so an MFA
+     * enrolment only protected sensitive operations, not the account itself:
+     * anyone with the password could log in and use every non-MFA route.
+     *
+     * Fail closed on a missing secret as well as a bad code -- a partially
+     * written enrolment must never become a password-only login path.
+     */
+    const mfaEnabled = await redis.get(`mfa:enabled:${user.id}`) === "1";
+    if (mfaEnabled) {
+      if (!body.totp) {
+        return deny(reply, 401, ERROR_CODES.INVALID_CREDENTIALS, "MFA code required");
+      }
+      // Share the budget with the other TOTP verifications so a login form
+      // cannot be used to guess codes without limit.
+      if (await mfaAttemptExceeded(user.id)) {
+        return deny(reply, 429, ERROR_CODES.RATE_LIMITED, "too many verification attempts");
+      }
+      const secret = await redis.get(`mfa:secret:${user.id}`);
+      if (!secret || !verifyTOTP(secret, body.totp)) {
+        return deny(reply, 401, ERROR_CODES.INVALID_CREDENTIALS, "invalid MFA code");
+      }
+      await clearMfaAttempts(user.id);
+    }
+
     // dormant accounts are re-activated on a successful login
     if (user.status === "dormant") {
       await repo.updateStatus(user.id, "active");
       await repo.updateLastActivity(user.id);
       user.status = "active";
-    }
-    if (user.status !== "active") {
-      return deny(reply, 403, ERROR_CODES.ACCOUNT_SUSPENDED, "account is suspended");
     }
 
     // track activity

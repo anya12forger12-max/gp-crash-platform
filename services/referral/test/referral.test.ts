@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach } from "vitest";
+import { readFileSync } from "node:fs";
 import { referralEnvSchema, type ReferralEnv } from "../src/env.js";
 import { buildReferralService } from "../src/app.js";
 import { FakeReferralRepository } from "./fake-repo.js";
@@ -61,6 +62,14 @@ describe("referral maths", () => {
     expect(isValidCode(code)).toBe(true);
     // 0/O and 1/I/L are excluded so a spoken/typed code is never ambiguous
     expect(code).not.toMatch(/[O0I1L]/);
+  });
+
+  it("generates referral codes from a cryptographic random source", () => {
+    const src = readFileSync(new URL("../src/repo.ts", import.meta.url), "utf8");
+    expect(src).not.toContain("Math.random");
+    expect(src).toContain("node:crypto");
+    const fake = readFileSync(new URL("./fake-repo.ts", import.meta.url), "utf8");
+    expect(fake).not.toContain("Math.random");
   });
 
   it("normalises and validates codes", () => {

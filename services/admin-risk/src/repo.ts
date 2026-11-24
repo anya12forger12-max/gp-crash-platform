@@ -89,6 +89,75 @@ export interface AdminRiskRepository {
   audit(input: InsertAuditInput): Promise<AuditLogRow>;
   listAudit(limit: number): Promise<AuditLogRow[]>;
   getLatestAuditHash(): Promise<string | null>;
+  /** Walk the whole chain and prove no entry was edited, reordered or removed. */
+  verifyAuditChain(): Promise<AuditChainVerification>;
+}
+
+export interface AuditChainFailure {
+  sequenceNumber: string;
+  reason: "gap" | "link" | "hash";
+  detail: string;
+}
+
+export interface AuditChainVerification {
+  ok: boolean;
+  checked: number;
+  failure?: AuditChainFailure;
+}
+
+/**
+ * Pure chain verification, shared by Postgres and the in-memory fake.
+ *
+ * An append-only trigger stops UPDATE/DELETE, but it cannot detect a row that
+ * was inserted with a forged hash, a restored database snapshot with entries
+ * missing, or a compromised process that wrote through the maintenance
+ * escape hatch. Walking the chain recomputes every hash from the committed
+ * row and checks that each entry points at its immediate predecessor and that
+ * no sequence number is missing.
+ */
+export function verifyAuditChainRows(rows: AuditLogRow[]): AuditChainVerification {
+  const ordered = [...rows].sort((a, b) => Number(a.sequenceNumber) - Number(b.sequenceNumber));
+  let expectedSequence = 1;
+  let expectedPrevious = NULL_HASH;
+  for (const row of ordered) {
+    const sequence = Number(row.sequenceNumber);
+    if (!Number.isSafeInteger(sequence) || sequence !== expectedSequence) {
+      return {
+        ok: false, checked: expectedSequence - 1,
+        failure: { sequenceNumber: row.sequenceNumber, reason: "gap", detail: `expected sequence ${expectedSequence}` },
+      };
+    }
+    if (row.previousHash !== expectedPrevious) {
+      return {
+        ok: false, checked: sequence,
+        failure: { sequenceNumber: row.sequenceNumber, reason: "link", detail: "previous_hash does not match the preceding entry" },
+      };
+    }
+    const rawCreatedAt = row.createdAt as unknown;
+    const createdAt = typeof rawCreatedAt === "string" ? rawCreatedAt : (rawCreatedAt as Date).toISOString();
+    const recomputed = auditHash({
+      id: row.id,
+      previousHash: row.previousHash,
+      adminId: row.adminId,
+      ipAddress: row.ipAddress,
+      userAgent: row.userAgent,
+      action: row.action,
+      targetResource: row.targetResource,
+      targetId: row.targetId,
+      beforeState: row.beforeState,
+      afterState: row.afterState,
+      createdAt,
+    });
+    if (recomputed !== row.currentHash) {
+      return {
+        ok: false, checked: sequence,
+        failure: { sequenceNumber: row.sequenceNumber, reason: "hash", detail: "stored hash does not match the canonical row" },
+      };
+    }
+    expectedSequence += 1;
+    expectedPrevious = row.currentHash;
+  }
+  return { ok: true, checked: ordered.length };
 }
 
 const NULL_HASH = "0".repeat(64);
@@ -362,5 +431,17 @@ export class PgAdminRiskRepository implements AdminRiskRepository {
       [],
     );
     return row?.currentHash ?? null;
+  }
+
+  async verifyAuditChain(): Promise<AuditChainVerification> {
+    const res = await this.pool.query<AuditLogRow>(
+      `SELECT id, sequence_number AS "sequenceNumber", admin_id AS "adminId", action,
+              target_resource AS "targetResource", target_id AS "targetId",
+              before_state AS "beforeState", after_state AS "afterState",
+              previous_hash AS "previousHash", current_hash AS "currentHash", created_at AS "createdAt",
+              host(ip_address) AS "ipAddress", user_agent AS "userAgent"
+         FROM audit_logs ORDER BY sequence_number ASC`,
+    );
+    return verifyAuditChainRows(res.rows);
   }
 }

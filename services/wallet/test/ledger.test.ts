@@ -69,6 +69,29 @@ function fakePool() {
       const acct = accounts.find((a) => a.id === params[0])!;
       return { rows: [{ balance: acct.balance }] };
     }
+    if (/account_type AS "accountType"[\s\S]*balance::text[\s\S]*FOR UPDATE/i.test(sql)) {
+      // locked balance read inside debitBonusFirst
+      const idList = params[0] as string[];
+      return {
+        rows: accounts
+          .filter((a) => idList.includes(a.id))
+          .map((a) => ({ accountType: a.accountType, balance: a.balance })),
+      };
+    }
+    if (/l\.amount::text AS amount/i.test(sql)) {
+      // replay of a bonus-first wager: reconstruct the posted split
+      const [referenceType, referenceId] = params as [string, string];
+      const entry = entries.find((e) => e.referenceType === referenceType && e.referenceId === referenceId);
+      if (!entry) return { rows: [] };
+      return {
+        rows: lines
+          .filter((l) => l.entryId === entry.id)
+          .map((l) => {
+            const acct = accounts.find((a) => a.id === l.accountId)!;
+            return { accountType: acct.accountType, amount: l.amount };
+          }),
+      };
+    }
     if (/account_type AS "accountType"/i.test(sql)) {
       const [userId, currency] = params as [string, string];
       return {
@@ -287,6 +310,30 @@ describe("bonus balance is not withdrawable", () => {
     expect(used.bonusUsed).toBe("10.00000000");
     expect(used.mainUsed).toBe("30.00000000");
     expect((await ledger.balancesForUser(UID)).USER_MAIN).toBe("70.00000000");
+  });
+
+  it("computes the bonus split from locked balances, not a pre-debit read", async () => {
+    await ledger.postJournal({
+      referenceType: "REWARD", referenceId: "r1",
+      lines: [
+        { accountType: "USER_BONUS", userId: UID, amount: "10" },
+        { accountType: "PLATFORM_REVENUE", amount: "-10" },
+      ],
+    });
+    await ledger.postJournal({
+      referenceType: "DEPOSIT", referenceId: "d1",
+      lines: [
+        { accountType: "USER_MAIN", userId: UID, amount: "100" },
+        { accountType: "PLATFORM_REVENUE", amount: "-100" },
+      ],
+    });
+    // The old implementation called balancesForUser outside the journal lock.
+    // If that path is still used, this test fails before any money moves.
+    ledger.balancesForUser = async () => {
+      throw new Error("bonus split must be computed inside the locked transaction");
+    };
+    const used = await ledger.debitBonusFirst({ userId: UID, amount: "25", referenceId: "b1", referenceType: "BET" });
+    expect(used).toEqual({ bonusUsed: "10.00000000", mainUsed: "15.00000000" });
   });
 
   it("refuses a wager the player cannot cover in total", async () => {

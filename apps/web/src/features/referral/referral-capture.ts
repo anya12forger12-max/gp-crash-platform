@@ -19,6 +19,21 @@ import { Clipboard } from "@capacitor/clipboard";
 const KEY = "gp.pendingRef";
 const CODE_RE = /^[A-Z0-9]{4,16}$/;
 
+/**
+ * Build the only deep link this app recognises. The API also returns a
+ * `deepLink` string, but a screen must not navigate to an API-provided URL:
+ * reconstruct it from the validated code so scheme, host/path and alphabet
+ * cannot be swapped for something hostile.
+ */
+export function referralDeepLink(code: string | null | undefined): string | null {
+  const valid = clean(code);
+  return valid ? `app://r/${valid}` : null;
+}
+
+export function isExpectedReferralDeepLink(url: string | null | undefined, code: string | null | undefined): boolean {
+  return typeof url === "string" && referralDeepLink(code) === url;
+}
+
 function clean(raw: string | null | undefined): string | null {
   if (!raw) return null;
   const code = raw.trim().toUpperCase();

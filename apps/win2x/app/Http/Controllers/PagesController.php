@@ -27,6 +27,7 @@ use Carbon\Carbon;
 use DB;
 use App\Lib\coinPayments;
 use App\Lib\CoinPaymentHosted;
+use App\Support\ProvablyFair;
 
 class PagesController extends Controller
 {
@@ -379,12 +380,77 @@ class PagesController extends Controller
 	}
 	
 	public function fairCheck(Request $r) {
-		$hash = $r->get('hash');
-		if(!$hash) return [
+		$hash = (string) $r->get('hash');
+		if($hash === '' || strlen($hash) > 128 || !preg_match('/^[A-Za-z0-9:_-]+$/', $hash)) return [
 			'success' => false,
 			'type' => 'error',
 			'msg' => 'Field cannot be empty!'
 		];
+
+		// New rounds carry a real commit/reveal proof. Verify the seed hash,
+		// the bet commitment and the derived outcome before revealing seeds.
+		try {
+			// The dice page publishes the seed commitment before the bet;
+			// the bet history publishes the per-round commitment hash. Both
+			// must resolve to the same audit record.
+			$fairRound = DB::table('fair_rounds')->where('commit_hash', $hash)->first()
+				?: DB::table('fair_rounds')->where('seed_commitment', $hash)->orderBy('id', 'desc')->first();
+		} catch(\Throwable $e) {
+			$fairRound = null;
+			\Log::warning('fair.audit_unavailable', ['error' => $e->getMessage()]);
+		}
+
+		if($fairRound) {
+			if($fairRound->status !== 'revealed' || !$fairRound->server_seed) {
+				return [
+					'success' => false,
+					'type' => 'error',
+					'verifiable' => true,
+					'msg' => 'Round is still pending; the seed will be revealed after settlement.',
+				];
+			}
+
+			$seedOk = hash_equals((string) $fairRound->seed_commitment, ProvablyFair::seedCommitment((string) $fairRound->server_seed));
+			$commitOk = ProvablyFair::verify(
+				(string) $fairRound->commit_hash,
+				(string) $fairRound->server_seed,
+				(string) $fairRound->round_id,
+				(string) $fairRound->bet_data,
+				(string) ($fairRound->client_seed ?? '')
+			);
+			$expected = ProvablyFair::roll(
+				(string) $fairRound->server_seed,
+				(string) $fairRound->round_id,
+				(string) $fairRound->bet_data,
+				(string) ($fairRound->client_seed ?? '')
+			);
+			$outcomeOk = hash_equals((string) $fairRound->outcome, (string) $expected);
+			$verified = $seedOk && $commitOk && $outcomeOk;
+
+			\Log::info('fair.check.verified', [
+				'round_id' => $fairRound->round_id,
+				'game' => $fairRound->game,
+				'verified' => $verified,
+				'ip' => $r->ip(),
+			]);
+			if(!$verified) \Log::warning('fair.check.failed', ['round_id' => $fairRound->round_id]);
+
+			return [
+				'success' => $verified,
+				'type' => $verified ? 'success' : 'error',
+				'verifiable' => true,
+				'msg' => $verified ? 'Commitment and outcome verified.' : 'Verification failed!',
+				'round' => $fairRound->round_id,
+				'number' => $fairRound->outcome,
+				'game' => $fairRound->game,
+				'bet_data' => $fairRound->bet_data,
+				'seed_commitment' => $fairRound->seed_commitment,
+				'commit_hash' => $fairRound->commit_hash,
+				'server_seed' => $fairRound->server_seed,
+				'client_seed' => $fairRound->client_seed,
+			];
+		}
+
 		$jackpot = Jackpot::where(['hash' => $hash, 'status' => 3])->first();
 		$wheel = Wheel::where(['hash' => $hash, 'status' => 3])->first();
 		$crash = Crash::where(['hash' => $hash, 'status' => 2])->first();
@@ -430,12 +496,16 @@ class PagesController extends Controller
 			];
 		}
 		
+		\Log::info('fair.check.legacy_hash', ['hash' => substr($hash, 0, 16), 'ip' => $r->ip()]);
+
 		return [
 			'success' => true,
 			'type' => 'success',
 			'msg' => 'Hash finded!',
 			'round' => $info['id'],
-			'number' => $info['number']
+			'number' => $info['number'],
+			'verifiable' => false,
+			'disclaimer' => 'Legacy round: this value is only a lookup token, not a cryptographic proof. Outcomes from these rounds cannot be independently verified.',
 		];
 	}
 	
@@ -446,28 +516,37 @@ class PagesController extends Controller
 			'type' => 'error',
 			'msg' => 'You are not banned in chat!'
 		];
-		if($this->user->balance < 0.50) return [
-			'success' => false,
-			'type' => 'error',
-			'msg' => 'You do not have enough money to unlock!'
-		];
-		
-		$this->user->balance -= 0.50;
+		// A banned account may still appeal its chat ban, but must never be
+		// charged for it: that would let a ban move value out of the account.
+		$accountBanned = (bool) $this->user->ban;
+		if(!$accountBanned) {
+			if($this->user->balance < 0.50) return [
+				'success' => false,
+				'type' => 'error',
+				'msg' => 'You do not have enough money to unlock!'
+			];
+
+			$this->user->balance -= 0.50;
+		} else {
+			\Log::info('banned_user.chat_appeal', ['user_id' => $this->user->id]);
+		}
 		$this->user->banchat = null;
 		$this->user->save();
 		
 		$returnValue = ['unique_id' => $this->user->unique_id, 'ban' => 0];
 		$this->redis->publish('ban.msg', json_encode($returnValue));
 		
-		$this->redis->publish('updateBalance', json_encode([
-            'unique_id' => $this->user->unique_id,
-            'balance' 	=> $this->user->balance
-        ]));
+		if(!$accountBanned) {
+			$this->redis->publish('updateBalance', json_encode([
+				'unique_id' => $this->user->unique_id,
+				'balance' 	=> $this->user->balance
+			]));
+		}
 		
 		return [
-			'success' => false,
+			'success' => true,
 			'type' => 'success',
-			'msg' => 'You are unlocked in chat!'
+			'msg' => $accountBanned ? 'Chat ban lifted (no charge while the account is banned).' : 'You are unlocked in chat!'
 		];
 	}
 	
@@ -680,10 +759,20 @@ class PagesController extends Controller
 	}
 	
 	public function createForm($endpoint, $fields) {
-		$text = '<form action="'.$endpoint.'" method="post" id="coinPayForm">';
+		// Only the known provider endpoint may receive a generated form, and
+		// every value is escaped for an HTML attribute (social usernames used
+		// to be reflected here verbatim).
+		$host = strtolower((string) parse_url((string) $endpoint, PHP_URL_HOST));
+		if(strtolower((string) parse_url((string) $endpoint, PHP_URL_SCHEME)) !== 'https' ||
+		   !in_array($host, ['perfectmoney.is', 'www.perfectmoney.is'], true)) {
+			return '';
+		}
+
+		$escape = fn($value) => htmlspecialchars((string) $value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+		$text = '<form action="'.$escape($endpoint).'" method="post" id="coinPayForm">';
 
 		foreach($fields as $name => $value) {
-			$text .= '<input type="hidden" name="'.$name.'" value="'.$value.'">';
+			$text .= '<input type="hidden" name="'.$escape($name).'" value="'.$escape($value).'">';
 		}
 
 		return $text.'</form>';

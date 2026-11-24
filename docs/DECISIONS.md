@@ -778,3 +778,61 @@ Three go/no-go decisions resolved:
   separated value into an explicit allowlist. The referenced
   `docs/specs/00_shared_contracts.md` does not exist in this tree;
   `docs/00_MASTER_INSTRUCTIONS.md` plus specs 02/04 were used instead.
+
+## Security hardening pass (2026-11-24)
+
+This pass covered the owned web, landing, Aviator Crash, mobile and OTA files. It
+did not touch `infra/**`, `scripts/**`, `services/payment`, `apps/win2x/**` or
+`vercel.json`.
+
+- **OTA notices are signed, and a client without the pinned key refuses every
+  update.** `services/ota` signs the exact ECDSA P-256 payload
+  `gp-ota-v1\n<version>\n<bundleUrl>\n<checksum>` (IEEE P1363, base64url) with
+  `OTA_SIGNING_PRIVATE_KEY`. The SPA verifies that signature with the SPKI key
+  baked in as `VITE_OTA_PUBLIC_KEY`, then downloads the bundle and checks its
+  SHA-256 before anything can be applied. Missing key, missing signature,
+  WebCrypto failure, redirect, plaintext URL, failed fetch or digest mismatch
+  all fail closed; the "Continue anyway" button is gone. The key is generated
+  outside the repo and provisioned through the environment; rotating it means
+  rebuilding the SPA/APK with the new public key. A release must set both the
+  private key on the OTA service and the public key in the web build — a missing
+  public key locks the mandatory-update gate closed by design, so deployment
+  checks should assert it.
+- **Browser tokens are memory-only; native keeps Preferences.** `localStorage`
+  and `sessionStorage` are readable by any script on the origin, so the web
+  build no longer persists the 15-minute access token or the 30-day refresh
+  token anywhere. Both live in Redux memory and disappear on reload. Legacy
+  `gp.auth` entries are deleted on boot and on logout. The APK still writes the
+  pair through the native Preferences bridge and rehydrates it asynchronously.
+  Cost: a web page reload now requires signing in again — intentional.
+- **Navigation targets are validated at the point of use.** Fiat checkout URLs
+  must be exact `https://pay.<p2p|upi>.example/checkout/<id>` URLs and are opened
+  with `noopener,noreferrer`; referral deep links are rebuilt locally from the
+  validated code as `app://r/<CODE>` instead of trusting the API's `deepLink`.
+- **CSP is enforced in the assets we own.** The SPA's production policy is
+  generated in `apps/web/vite.config.ts` (hash of the pre-paint theme script,
+  pinned API/WS/CDN origins in `connect-src`); the landing Flask app sends a
+  header with the same hashed-bootstrap approach; the legacy Aviator HTML
+  carries its own policy plus `Referrer-Policy: no-referrer` and cache-busting
+  meta tags. Dev builds of the SPA keep an inline-script exception for Vite HMR.
+  **Infra follow-up:** meta CSP cannot express `frame-ancestors`, so the host
+  nginx/CDN must still send `frame-ancestors 'none'`, `X-Content-Type-Options:
+  nosniff` and `Referrer-Policy: no-referrer` for the SPA and legacy client, plus
+  `Cache-Control: no-store` on HTML pages that can carry a session token. The
+  Aviator policy allows `wasm-unsafe-eval` for Unity; if a future Unity build
+  needs full `eval`, treat that as a build blocker, not a silent CSP relaxation.
+- **Legacy `?cert=<JWT>` is still on the wire.** Replacing it with a short-lived
+  single-use ticket needs a ticket-exchange endpoint and a gateway change, both
+  outside the files owned by this pass. The client now reads the JWT
+  synchronously at module load, strips it from history before React renders,
+  keeps it only in memory with a 15-minute TTL, and asks browsers not to send a
+  Referer or cache the page. Residual risk: the bearer JWT is still delivered in
+  a URL, so any TLS terminator or proxy that logs full request URLs will record
+  it. Until the exchange endpoint exists, those logs must be scrubbed or kept
+  out of the URL-logging path. The legacy `enterRoom` protocol is unchanged.
+- **The shipped WebView config is gated, not just the source.** The generated
+  `android/app/src/main/assets/capacitor.config.json` used to contain the values
+  from a debug `cap sync` (`allowMixedContent: true`,
+  `webContentsDebuggingEnabled: true`, `androidScheme: http`). It is now the
+  hardened release config, and a release-gate test compares the generated file
+  with the safe source defaults so a stray `apk:debug` sync fails CI.

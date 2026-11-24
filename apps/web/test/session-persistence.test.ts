@@ -2,81 +2,130 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 /**
- * The session has to survive a reload.
+ * Token storage has two very different contracts:
  *
- * 06_FRONTEND.md:77 keeps auth "tokens (in memory + Capacitor Preferences)" and
- * :125 has the splash "check stored token → Home or Login". The pair lived only
- * in the Redux store, which is memory: a refresh dropped the session and bounced
- * a signed-in player to /login, so the splash's stored-token branch could never
- * be taken in the web app. On the web, Capacitor Preferences is localStorage
- * (06_FRONTEND.md:227).
+ *  - Native (APK): the pair is kept in Capacitor Preferences and rehydrated
+ *    asynchronously by the splash, because the Keychain/Keystore-backed store
+ *    is the one place a session may survive a cold start.
+ *  - Browser: `localStorage`/`sessionStorage` are readable by any script on the
+ *    origin. A 15-minute access token and a 30-day refresh token must never be
+ *    written there; both live only in Redux memory and vanish on reload.
  *
- * These tests pin that behaviour at the storage boundary: what is written on
- * sign-in, what is restored on boot, and what is removed on sign-out.
+ * These tests pin both halves, including removal of the legacy WebView copy.
  */
 
 const TOKENS_KEY = "gp.auth";
 const user = { id: "u1", username: "alice", role: "player" };
 
+const bridge = vi.hoisted(() => ({
+  isNative: vi.fn(() => false),
+  storageGet: vi.fn(async (_key: string) => null as string | null),
+  storageSet: vi.fn(async (_key: string, _value: string) => undefined),
+  storageRemove: vi.fn(async (_key: string) => undefined),
+}));
+
+vi.mock("../src/lib/native-bridge.js", () => bridge);
+
 beforeEach(() => {
   localStorage.clear();
+  sessionStorage.clear();
+  vi.clearAllMocks();
+  bridge.isNative.mockReturnValue(false);
+  bridge.storageGet.mockResolvedValue(null);
   // a fresh module registry, so the store reads storage at import time
   vi.resetModules();
 });
 
 afterEach(() => {
   localStorage.clear();
+  sessionStorage.clear();
 });
 
-describe("session token storage", () => {
-  it("writes the token pair on sign-in", async () => {
+describe("browser token storage", () => {
+  it("keeps the token pair in memory only on sign-in", async () => {
     const { store, sessionEstablished } = await import("../src/app/store.js");
 
     store.dispatch(sessionEstablished({ user, accessToken: "access-1", refreshToken: "refresh-1" }));
 
-    expect(JSON.parse(localStorage.getItem(TOKENS_KEY) ?? "null")).toEqual({
-      accessToken: "access-1",
-      refreshToken: "refresh-1",
-    });
+    const session = store.getState().session;
+    expect(session.status).toBe("authenticated");
+    expect(session.accessToken).toBe("access-1");
+    expect(session.refreshToken).toBe("refresh-1");
+    // the 30-day refresh token is never persisted on the web
+    expect(localStorage.getItem(TOKENS_KEY)).toBeNull();
+    expect(sessionStorage.getItem(TOKENS_KEY)).toBeNull();
+    expect(bridge.storageSet).not.toHaveBeenCalled();
   });
 
-  it("restores the token pair on boot, so the splash can check it", async () => {
+  it("ignores and deletes a legacy pair found in localStorage on boot", async () => {
     localStorage.setItem(TOKENS_KEY, JSON.stringify({ accessToken: "access-2", refreshToken: "refresh-2" }));
+    sessionStorage.setItem(TOKENS_KEY, JSON.stringify({ accessToken: "old", refreshToken: "old" }));
 
-    const { store } = await import("../src/app/store.js");
+    const { store, hydrateStoredTokens } = await import("../src/app/store.js");
 
     // "idle", not "anonymous": the router shows the splash until the check
     // resolves, and the splash is the thing that decides Home vs Login
     expect(store.getState().session.status).toBe("idle");
-    expect(store.getState().session.accessToken).toBe("access-2");
-    expect(store.getState().session.refreshToken).toBe("refresh-2");
+    expect(store.getState().session.accessToken).toBeNull();
+    expect(store.getState().session.refreshToken).toBeNull();
+    expect(await hydrateStoredTokens()).toBeNull();
+    expect(localStorage.getItem(TOKENS_KEY)).toBeNull();
+    expect(sessionStorage.getItem(TOKENS_KEY)).toBeNull();
   });
 
-  it("removes the stored pair on sign-out", async () => {
+  it("clears memory and any legacy copy on sign-out", async () => {
     const { store, sessionEstablished, sessionCleared } = await import("../src/app/store.js");
 
     store.dispatch(sessionEstablished({ user, accessToken: "access-3", refreshToken: "refresh-3" }));
-    expect(localStorage.getItem(TOKENS_KEY)).not.toBeNull();
+    localStorage.setItem(TOKENS_KEY, JSON.stringify({ accessToken: "old", refreshToken: "old" }));
 
     store.dispatch(sessionCleared());
-    expect(localStorage.getItem(TOKENS_KEY)).toBeNull();
-  });
-
-  it("ignores a stored value that is not a token", async () => {
-    // corrupt storage must not stop the app booting, and must not be mistaken
-    // for a session
-    localStorage.setItem(TOKENS_KEY, JSON.stringify({ accessToken: "" }));
-
-    const { store } = await import("../src/app/store.js");
 
     expect(store.getState().session.accessToken).toBeNull();
+    expect(store.getState().session.refreshToken).toBeNull();
+    expect(localStorage.getItem(TOKENS_KEY)).toBeNull();
+    expect(bridge.storageRemove).not.toHaveBeenCalled();
   });
 
-  it("ignores unreadable storage rather than throwing", async () => {
+  it("ignores corrupt legacy storage rather than throwing", async () => {
     localStorage.setItem(TOKENS_KEY, "{not json");
 
     const { store } = await import("../src/app/store.js");
 
     expect(store.getState().session.accessToken).toBeNull();
+    expect(localStorage.getItem(TOKENS_KEY)).toBeNull();
+  });
+});
+
+describe("native token storage", () => {
+  it("rehydrates the pair from Capacitor Preferences for the splash", async () => {
+    bridge.isNative.mockReturnValue(true);
+    bridge.storageGet.mockResolvedValue(
+      JSON.stringify({ accessToken: "native-access", refreshToken: "native-refresh" }),
+    );
+    localStorage.setItem(TOKENS_KEY, JSON.stringify({ accessToken: "stale", refreshToken: "stale" }));
+
+    const { store, hydrateStoredTokens } = await import("../src/app/store.js");
+    expect(store.getState().session.accessToken).toBeNull(); // Preferences read is async
+
+    const tokens = await hydrateStoredTokens();
+    expect(tokens).toEqual({ accessToken: "native-access", refreshToken: "native-refresh" });
+    expect(bridge.storageGet).toHaveBeenCalledWith(TOKENS_KEY);
+    // the upgrade path must not leave a WebView localStorage copy behind
+    expect(localStorage.getItem(TOKENS_KEY)).toBeNull();
+  });
+
+  it("writes and clears the pair through Preferences", async () => {
+    bridge.isNative.mockReturnValue(true);
+    const { store, sessionEstablished, sessionCleared } = await import("../src/app/store.js");
+
+    store.dispatch(sessionEstablished({ user, accessToken: "n-access", refreshToken: "n-refresh" }));
+    expect(bridge.storageSet).toHaveBeenCalledWith(
+      TOKENS_KEY,
+      JSON.stringify({ accessToken: "n-access", refreshToken: "n-refresh" }),
+    );
+
+    store.dispatch(sessionCleared());
+    expect(bridge.storageRemove).toHaveBeenCalledWith(TOKENS_KEY);
   });
 });

@@ -1,4 +1,5 @@
 import type { Pool } from "pg";
+import { randomBytes as cryptoRandomBytes } from "node:crypto";
 import { generateCode } from "./referral.js";
 
 export interface ReferralCodeRow {
@@ -60,11 +61,12 @@ export interface ReferralRepository {
   countCommissions(referrerId: string): Promise<number>;
 }
 
-const randomBytes = (n: number): Uint8Array => {
-  const b = new Uint8Array(n);
-  for (let i = 0; i < n; i++) b[i] = Math.floor(Math.random() * 256);
-  return b;
-};
+/**
+ * Referral codes double as a bearer-style credential in referral links, so
+ * A predictable, non-cryptographic PRNG is not acceptable here. Node's
+ * CSPRNG is the only source used for code generation.
+ */
+const randomBytes = (n: number): Uint8Array => cryptoRandomBytes(n);
 
 export class PgReferralRepository implements ReferralRepository {
   constructor(private readonly pool: Pool) {}

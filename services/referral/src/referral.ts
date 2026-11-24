@@ -60,11 +60,18 @@ const CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
 const CODE_LENGTH = 8;
 
 export function generateCode(randomBytes: (n: number) => Uint8Array): string {
-  const bytes = randomBytes(CODE_LENGTH);
+  // Rejection sampling rather than plain modulo: 29 does not divide 256, so
+  // modulo would make the first few alphabet letters measurably more likely
+  // and shrink the effective search space of a referral code.
+  const limit = Math.floor(256 / CODE_ALPHABET.length) * CODE_ALPHABET.length;
   let out = "";
-  for (let i = 0; i < CODE_LENGTH; i++) {
-    // rejection-free modulo: alphabet is 29 chars, bias is negligible for 6 bits
-    out += CODE_ALPHABET[bytes[i]! % CODE_ALPHABET.length];
+  for (let round = 0; out.length < CODE_LENGTH; round++) {
+    if (round > 64) throw new Error("referral code random source returned no usable bytes");
+    for (const byte of randomBytes(CODE_LENGTH - out.length)) {
+      if (byte >= limit) continue;
+      out += CODE_ALPHABET[byte % CODE_ALPHABET.length];
+      if (out.length === CODE_LENGTH) break;
+    }
   }
   return out;
 }

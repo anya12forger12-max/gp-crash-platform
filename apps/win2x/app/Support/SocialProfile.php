@@ -48,9 +48,77 @@ final class SocialProfile
         return new self(
             strtolower($provider),
             $providerId !== '' ? $providerId : 'unknown',
-            $name !== '' ? $name : 'Player',
-            $avatar,
+            self::sanitizeName($name !== '' ? $name : 'Player'),
+            self::sanitizeAvatar($avatar),
         );
+    }
+
+    /**
+     * Display names are stored in the database and interpolated by legacy
+     * JavaScript, so strip markup/control characters before persisting them.
+     */
+    public static function sanitizeName(string $name): string
+    {
+        $name = strip_tags($name);
+        $name = preg_replace('/[\x00-\x1F\x7F]/u', ' ', $name) ?? '';
+        $name = preg_replace('/\s+/u', ' ', $name) ?? '';
+        $name = trim($name);
+
+        if ($name === '') {
+            return 'Player';
+        }
+
+        return function_exists('mb_substr') ? mb_substr($name, 0, 64) : substr($name, 0, 64);
+    }
+
+    /**
+     * Only public HTTPS image URLs may be stored as avatars. An optional
+     * `security.avatar_hosts` allowlist (comma-separated env value, `*.`
+     * wildcards supported) can restrict hosts further.
+     */
+    public static function sanitizeAvatar(string $url): string
+    {
+        $url = trim($url);
+        if ($url === '' || preg_match('/[\x00-\x20\x7F]/', $url)) {
+            return '';
+        }
+
+        $parts = parse_url($url);
+        if (!is_array($parts) || strtolower((string) ($parts['scheme'] ?? '')) !== 'https' ||
+            empty($parts['host']) || isset($parts['user']) || isset($parts['pass'])) {
+            return '';
+        }
+
+        $host = strtolower((string) $parts['host']);
+        if (filter_var($host, FILTER_VALIDATE_IP) !== false ||
+            preg_match('/(^|\.)(localhost|local|internal|test|invalid)$/', $host)) {
+            return '';
+        }
+
+        $allowed = function_exists('config') ? (array) config('security.avatar_hosts', []) : [];
+        if ($allowed !== []) {
+            $matched = false;
+            foreach ($allowed as $pattern) {
+                $pattern = strtolower(trim((string) $pattern));
+                if ($pattern === '') {
+                    continue;
+                }
+                if (str_starts_with($pattern, '*.')) {
+                    $suffix = substr($pattern, 2);
+                    $matched = $host === $suffix || str_ends_with($host, '.'.$suffix);
+                } else {
+                    $matched = $host === $pattern;
+                }
+                if ($matched) {
+                    break;
+                }
+            }
+            if (!$matched) {
+                return '';
+            }
+        }
+
+        return $url;
     }
 
     /**

@@ -3,11 +3,11 @@
 	"appName": "Aviator",
 	"webDir": "../web/dist",
 	"android": {
-		"allowMixedContent": true,
-		"webContentsDebuggingEnabled": true
+		"allowMixedContent": false,
+		"webContentsDebuggingEnabled": false
 	},
 	"server": {
-		"androidScheme": "http"
+		"androidScheme": "https"
 	},
 	"plugins": {
 		"CapacitorHttp": {

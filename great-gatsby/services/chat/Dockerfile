@@ -29,6 +29,8 @@ COPY --from=builder /app/services/chat/dist ./dist
 ENV NODE_ENV=production
 ENV PORT=3016
 
+# Node images default to root; drop privileges before starting the service.
+USER node
 EXPOSE 3016
 
 CMD ["node", "--import", "tsx", "great-gatsby/services/chat/dist/index.js"]

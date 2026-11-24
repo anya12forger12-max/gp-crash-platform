@@ -1,0 +1,15 @@
+# Admin allowlist template for infra/nginx/default.conf.
+#
+# Render the CIDR list from the operator-controlled ADMIN_ALLOWLIST_CIDRS value,
+# mount the result at /etc/nginx/admin-allowlist.conf, and change the /v1/admin/
+# location in default.conf from `deny all;` to:
+#
+#     include /etc/nginx/admin-allowlist.conf;
+#
+# Never place a `allow all;` rule here. The final `deny all;` is mandatory: nginx
+# evaluates allow/deny in order, so anything after it would be unreachable.
+allow 127.0.0.1;
+allow ::1;
+# allow 10.0.0.0/8;      # operations VPN
+# allow 192.168.0.0/16;  # management network
+deny all;

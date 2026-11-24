@@ -53,6 +53,8 @@ export interface PromotionsRepository {
   findById(id: string): Promise<Promotion | null>;
   /** null means the unique (user, promotion) constraint won a concurrent race */
   createClaim(claim: Omit<Claim, "id">): Promise<Claim | null>;
+  /** Compensating removal when the wallet credit fails: no successful claim without money. */
+  deleteClaim(claimId: string): Promise<void>;
   findClaimByUserAndPromo(userId: string, promotionId: string): Promise<Claim | null>;
   listClaimsByUser(userId: string): Promise<Claim[]>;
   updateClaimProgress(claimId: string, progress: string): Promise<void>;
@@ -90,6 +92,14 @@ export class InMemoryPromotionsRepository implements PromotionsRepository {
     const p = this.promotions.find((x) => x.id === claim.promotionId);
     if (p) p.claimsCount += 1;
     return c;
+  }
+
+  async deleteClaim(claimId: string): Promise<void> {
+    const index = this.claims.findIndex((c) => c.id === claimId);
+    if (index < 0) return;
+    const [claim] = this.claims.splice(index, 1);
+    const p = this.promotions.find((x) => x.id === claim!.promotionId);
+    if (p) p.claimsCount = Math.max(0, p.claimsCount - 1);
   }
 
   async findClaimByUserAndPromo(userId: string, promotionId: string): Promise<Claim | null> {
@@ -259,6 +269,29 @@ export class PgPromotionsRepository implements PromotionsRepository {
       );
       await client.query("COMMIT");
       return toClaim(row);
+    } catch (err) {
+      await client.query("ROLLBACK");
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+
+  async deleteClaim(claimId: string): Promise<void> {
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      const { rows } = await client.query<{ promotion_id: string }>(
+        `DELETE FROM promotions.promotion_claims WHERE id = $1 RETURNING promotion_id`,
+        [claimId],
+      );
+      if (rows[0]) {
+        await client.query(
+          `UPDATE promotions.promotions SET claims_count = GREATEST(claims_count - 1, 0), updated_at = now() WHERE id = $1`,
+          [rows[0].promotion_id],
+        );
+      }
+      await client.query("COMMIT");
     } catch (err) {
       await client.query("ROLLBACK");
       throw err;

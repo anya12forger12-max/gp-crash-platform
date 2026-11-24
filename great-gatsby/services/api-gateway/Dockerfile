@@ -29,6 +29,8 @@ COPY --from=builder /app/services/api-gateway/dist ./dist
 ENV NODE_ENV=production
 ENV PORT=8080
 
+# Node images default to root; drop privileges before starting the service.
+USER node
 EXPOSE 8080
 
 CMD ["node", "dist/index.js"]

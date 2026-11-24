@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { randomBytes as cryptoRandomBytes, randomUUID } from "node:crypto";
 import Decimal from "decimal.js";
 import type {
   CommissionRow,
@@ -19,10 +19,11 @@ export class FakeReferralRepository implements ReferralRepository {
   async getOrCreateCode(userId: string): Promise<ReferralCodeRow> {
     const existing = this.codes.find((c) => c.userId === userId);
     if (existing) return existing;
-    let code = generateCode(() => new Uint8Array(8).map(() => Math.floor(Math.random() * 256)));
+    const bytes = (n: number): Uint8Array => cryptoRandomBytes(n);
+    let code = generateCode(bytes);
     // the SQL has UNIQUE(code); mirror it so tests cannot collide
     while (this.codes.some((c) => c.code === code)) {
-      code = generateCode(() => new Uint8Array(8).map(() => Math.floor(Math.random() * 256)));
+      code = generateCode(bytes);
     }
     const row: ReferralCodeRow = { userId, code, createdAt: new Date().toISOString() };
     this.codes.push(row);

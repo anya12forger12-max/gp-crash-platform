@@ -59,4 +59,17 @@ if [ -z "${APP_KEY:-}" ]; then
   fi
 fi
 
+# Legacy installations import data.sql instead of running Laravel migrations.
+# Create the provably-fair audit table idempotently before serving requests.
+if ! php artisan fair:prepare --no-interaction; then
+  echo "[win2x] WARNING: could not prepare provably-fair audit table" >&2
+fi
+
+# Invalidate sessions committed by a previous build (or left in a mounted
+# volume) so no deploy can restore a logged-in session from the image.
+echo "[win2x] invalidating sessions from the previous deployment ..."
+if ! php artisan sessions:invalidate --no-interaction; then
+  echo "[win2x] WARNING: session invalidation failed; check SESSION_DRIVER" >&2
+fi
+
 exec apache2-foreground

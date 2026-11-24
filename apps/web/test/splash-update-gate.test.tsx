@@ -24,6 +24,7 @@ import { isApkDownloadUrl, type AppVersionAnswer } from "../src/api/client.js";
 const api = vi.hoisted(() => ({
   appVersion: vi.fn(),
   me: vi.fn(),
+  verifyOtaUpdate: vi.fn(),
 }));
 
 vi.mock("../src/api/client.js", async () => {
@@ -34,6 +35,15 @@ vi.mock("../src/api/client.js", async () => {
     ...actual,
     endpoints: { appVersion: api.appVersion, me: api.me },
   };
+});
+
+// The download + WebCrypto verification has its own test suite; here we pin
+// that the splash actually calls it before allowing anything past the gate.
+vi.mock("../src/api/ota-integrity.js", async () => {
+  const actual = await vi.importActual<typeof import("../src/api/ota-integrity.js")>(
+    "../src/api/ota-integrity.js",
+  );
+  return { ...actual, verifyOtaUpdate: api.verifyOtaUpdate };
 });
 
 const sha = (n: string) => n.repeat(64);
@@ -66,6 +76,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   // the service answers `data: { user }` (services/auth/src/app.ts /v1/auth/me)
   api.me.mockResolvedValue({ user: { id: "u1", username: "tester", role: "player" } });
+  api.verifyOtaUpdate.mockResolvedValue({ bundle: new ArrayBuffer(0), version: "1.2.0", checksum: sha("a") });
   localStorage.clear();
 });
 
@@ -94,6 +105,33 @@ describe("a mandatory update, on the splash screen", () => {
     renderSplash();
     await screen.findByText(/update required/i);
     expect(screen.getByTestId("reload-for-update")).toBeTruthy();
+    // the old "Continue anyway" button is gone: there is no waiver for a
+    // mandatory update whose integrity cannot be established.
+    expect(screen.queryByText(/continue anyway/i)).toBeNull();
+  });
+
+  it("verifies the bundle and signature before the mandatory gate stands", async () => {
+    const notice = answer({ mandatory: true });
+    api.appVersion.mockResolvedValue(notice);
+
+    renderSplash();
+
+    expect(await screen.findByText(/update required/i)).toBeTruthy();
+    expect(api.verifyOtaUpdate).toHaveBeenCalledWith(notice);
+    expect(api.me).not.toHaveBeenCalled();
+  });
+
+  it("keeps the gate closed when verification fails, and explains why", async () => {
+    api.appVersion.mockResolvedValue(answer({ mandatory: true }));
+    api.verifyOtaUpdate.mockRejectedValue(new Error("bundle checksum does not match the signed metadata"));
+
+    renderSplash();
+
+    expect(await screen.findByText(/update required/i)).toBeTruthy();
+    expect(screen.getByText(/failed integrity verification/i)).toBeTruthy();
+    expect(screen.getByText(/checksum does not match/i)).toBeTruthy();
+    expect(api.me).not.toHaveBeenCalled();
+    expect(screen.queryByText(/continue anyway/i)).toBeNull();
   });
 
   it("refuses an update it cannot integrity-check", async () => {

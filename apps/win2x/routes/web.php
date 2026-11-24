@@ -41,32 +41,33 @@ Auth::routes();
 Route::group(['middleware' => 'auth'], function () {
 	Route::get('/profile/history', ['as' => 'profile.history', 'uses' => 'PagesController@profileHistory']);
 	Route::get('/affiliate', ['as' => 'affiliate', 'uses' => 'PagesController@affiliate']);
-	Route::post('/affiliate/get', 'PagesController@affiliateGet');
+	Route::post('/affiliate/get', 'PagesController@affiliateGet')->middleware('notbanned');
 	Route::get('/free', ['as' => 'free', 'uses' => 'PagesController@free']);
 	Route::post('/free/getWheel', 'PagesController@freeGetWheel');
-	Route::post('/free/spin', 'PagesController@freeSpin');
-	Route::post('/promo/activate', 'PagesController@promoActivate');
+	Route::post('/free/spin', 'PagesController@freeSpin')->middleware('notbanned');
+	Route::post('/promo/activate', 'PagesController@promoActivate')->middleware('notbanned');
     Route::get('/logout', ['as' => 'logout.get', 'uses' => 'AuthController@logout']);
 	Route::post('/chat', 'ChatController@add_message');
+	// Appeal stays reachable for banned accounts; it never moves value for them.
 	Route::post('/unbanMe', 'PagesController@unbanMe');
-	Route::post('/exchange', 'PagesController@exchange');
-	Route::post('/pay', 'PagesController@pay');
-	Route::post('/withdraw', 'PagesController@userWithdraw');
-	Route::post('/withdraw/cancel', 'PagesController@userWithdrawCancel');
+	Route::post('/exchange', 'PagesController@exchange')->middleware('notbanned');
+	Route::post('/pay', 'PagesController@pay')->middleware('notbanned');
+	Route::post('/withdraw', 'PagesController@userWithdraw')->middleware('notbanned');
+	Route::post('/withdraw/cancel', 'PagesController@userWithdrawCancel')->middleware('notbanned');
 	
-	Route::post('/jackpot/newBet', 'JackpotController@newBet');
-	Route::post('/wheel/newBet', 'WheelController@newBet');
-	Route::post('/battle/newBet', 'BattleController@newBet');
-	Route::post('/dice/play', 'DiceController@play');
-	Route::group(['prefix' => 'bomb'], function() {
+	Route::post('/jackpot/newBet', 'JackpotController@newBet')->middleware('notbanned');
+	Route::post('/wheel/newBet', 'WheelController@newBet')->middleware('notbanned');
+	Route::post('/battle/newBet', 'BattleController@newBet')->middleware('notbanned');
+	Route::post('/dice/play', 'DiceController@play')->middleware('notbanned');
+	Route::group(['prefix' => 'bomb', 'middleware' => 'notbanned'], function() {
 		Route::post('/newBet', 'BombController@createRoom');
 		Route::post('/joinGame', 'BombController@joinGame');
 	});
-	Route::group(['prefix' => 'coinflip'], function() {
+	Route::group(['prefix' => 'coinflip', 'middleware' => 'notbanned'], function() {
 		Route::post('/newBet', 'CoinFlipController@createRoom');
 		Route::post('/joinGame', 'CoinFlipController@joinGame');
 	});
-	Route::group(['prefix' => 'crash'], function() {
+	Route::group(['prefix' => 'crash', 'middleware' => 'notbanned'], function() {
 		Route::post('/newBet', 'CrashController@newBet');
 		Route::post('/cashout', 'CrashController@Cashout');
 	});

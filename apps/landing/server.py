@@ -11,6 +11,8 @@ Check: python3 server.py verify --apk <path> --sha256 <hash>
 from __future__ import annotations
 
 import argparse
+import base64
+import hashlib
 import os
 import re
 import subprocess
@@ -31,6 +33,48 @@ MAX_REF = 24
 
 # Custom scheme from apps/mobile (AndroidManifest intent-filter: app://r/<code>)
 APP_SCHEME = "app://r/"
+
+
+def theme_bootstrap_csp_hash() -> str:
+    """Hash the one inline script the landing page needs before first paint.
+
+    A hash rather than a nonce keeps the template static (and cacheable): an
+    injected script has different bytes, so it cannot match. Computed from the
+    template so editing the bootstrap cannot leave a stale policy behind.
+    """
+    html = (HERE / "templates" / "index.html").read_text(encoding="utf-8")
+    match = re.search(r'<script id="theme-bootstrap">([\s\S]*?)</script>', html)
+    if not match:
+        raise RuntimeError("templates/index.html is missing the theme bootstrap script")
+    digest = hashlib.sha256(match.group(1).encode("utf-8")).digest()
+    return "sha256-" + base64.b64encode(digest).decode("ascii")
+
+
+def security_headers() -> dict[str, str]:
+    """Headers for every landing response, including the APK download itself."""
+    return {
+        "Content-Security-Policy": "; ".join(
+            [
+                "default-src 'self'",
+                f"script-src 'self' '{theme_bootstrap_csp_hash()}'",
+                # React-free page, but the copy buttons set inline styles via JS.
+                "style-src 'self' 'unsafe-inline'",
+                "img-src 'self' data:",
+                "font-src 'self' data:",
+                "connect-src 'self'",
+                "form-action 'none'",
+                "object-src 'none'",
+                "base-uri 'none'",
+                "frame-ancestors 'none'",
+            ]
+        ),
+        # A ?ref= code and the download page must not be cached or leaked via
+        # the Referer header to the CDN/other origins.
+        "Referrer-Policy": "no-referrer",
+        "X-Content-Type-Options": "nosniff",
+        "X-Frame-Options": "DENY",
+        "Permissions-Policy": "geolocation=(), camera=(), microphone=(), payment=()",
+    }
 
 
 def aapt_badging(apk: Path, sdk_root: str | None = None) -> str:
@@ -66,6 +110,17 @@ def create_app(apk: Path | None = None, sdk_root: str | None = None) -> Flask:
     app = Flask(__name__, static_folder="static", template_folder="templates")
     apk_path = Path(apk or DEFAULT_APK).resolve()
     cache = ReleaseCache(apk_path, aapt_badging(apk_path, sdk_root))
+    headers = security_headers()
+
+    @app.after_request
+    def apply_security_headers(response):
+        for name, value in headers.items():
+            response.headers.setdefault(name, value)
+        # The download endpoint sets its own Cache-Control (no-cache); HTML
+        # pages carry a referral code and must not be stored by a shared cache.
+        if response.mimetype == "text/html":
+            response.headers["Cache-Control"] = "no-store"
+        return response
 
     @app.get("/api/release.json")
     def release_json():

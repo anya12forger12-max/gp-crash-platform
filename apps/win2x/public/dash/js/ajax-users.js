@@ -1,4 +1,24 @@
 "use strict";
+if (typeof window.escapeHtml !== 'function') {
+	window.escapeHtml = function (value) {
+		return String(value === null || value === undefined ? '' : value).replace(/[&<>"']/g, function (ch) {
+			return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch];
+		});
+	};
+}
+var escapeHtml = window.escapeHtml;
+if (typeof window.safeAvatarUrl !== 'function') {
+	window.safeAvatarUrl = function (value) {
+		try {
+			var url = new URL(String(value || ''), window.location.origin);
+			if (url.protocol !== 'https:') return '';
+			return window.escapeHtml(url.href);
+		} catch (e) {
+			return '';
+		}
+	};
+}
+var safeAvatarUrl = window.safeAvatarUrl;
 var KTDatatablesDataSourceAjaxServer = function() {
 
 	var initTable1 = function() {
@@ -19,19 +39,19 @@ var KTDatatablesDataSourceAjaxServer = function() {
 				{ data: "username", visible: false, searchable: true },
 				{ data: "username", searchable: false,
 					render: function (data, type, row) {
-						return '<img src="'+ row.avatar +'" style="width:26px;border-radius:50%;margin-right:10px;vertical-align:middle;">' + data;
+						return '<img src="'+ safeAvatarUrl(row.avatar) +'" style="width:26px;border-radius:50%;margin-right:10px;vertical-align:middle;">' + escapeHtml(data);
 					}
 
 				},
 				{ data: "balance", searchable: false,
 					render: function (data, type, row) {
-						return data + '$';
+						return escapeHtml(data) + '$';
 					}
 
 				},
 				{ data: "bonus", searchable: false,
 					render: function (data, type, row) {
-						return data + '$';
+						return escapeHtml(data) + '$';
 					}
 
 				},
@@ -46,7 +66,7 @@ var KTDatatablesDataSourceAjaxServer = function() {
 				},
 				{ data: "ip", searchable: true, orderable: false,
 					render: function (data, type, row) {
-						return data;
+						return escapeHtml(data);
 					}
 
 				},
@@ -59,7 +79,7 @@ var KTDatatablesDataSourceAjaxServer = function() {
 				},
 				{ data: null, searchable: false, orderable: false,
 					render: function (data, type, row) {
-						return '<a href="/admin/user/'+ row.id +'" class="btn btn-sm btn-clean btn-icon btn-icon-md" title="Edit"><i class="la la-edit"></i></a>';
+						return '<a href="/admin/user/'+ escapeHtml(row.id) +'" class="btn btn-sm btn-clean btn-icon btn-icon-md" title="Edit"><i class="la la-edit"></i></a>';
 					}
 				}
 			]

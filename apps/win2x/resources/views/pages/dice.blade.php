@@ -67,6 +67,10 @@
 									</div>
                                 </label>
                             </div>
+							<label class="client-seed" style="display:block;margin:10px 0;">
+								Client seed (optional, A-Z 0-9 _ - up to 64 chars)
+								<input type="text" id="clientSeed" maxlength="64" pattern="[A-Za-z0-9_-]*" autocomplete="off">
+							</label>
                             <button type="button" class="btn btn-green btn-play"><span>Make bet</span></button>
                         </div>
                         <div class="bet-footer">

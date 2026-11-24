@@ -14,7 +14,8 @@ $(document).ready(function() {
 			data: {
 				balance: localStorage.getItem('balance') || 'balance',
 				sum: $('#sum').val(),
-				perc: $('#r1').val()
+				perc: $('#r1').val(),
+				client_seed: ($('#clientSeed').val() || '').trim()
 			},
 			success: function(data) {
 				if(data.status == 'success') {

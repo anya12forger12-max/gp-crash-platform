@@ -26,6 +26,7 @@ use Symfony\Component\Process\Process;
 use Symfony\Component\Process\Exception\ProcessFailedException;
 use DB;
 use Storage;
+use App\Support\PerfectMoneyClient;
 
 class AdminController extends Controller {
 	
@@ -34,8 +35,6 @@ class AdminController extends Controller {
     const CLEAR = 'chat.clear';
 	const DELETE_MSG_CHANNEL = 'del.msg';
 	
-	protected $ssl_fix = ['ssl' => ['verify_peer' => false, 'verify_peer_name' => false]];
-
     public function __construct() {
         parent::__construct();
 		$jackpot_easy = Jackpot::where('room', 'easy')->orderBy('id', 'desc')->first();
@@ -419,22 +418,29 @@ class AdminController extends Controller {
 		if($withdraw->status > 0) return redirect()->route('admin.withdraws')->with('error', 'This withdraw has already been processed or canceled');
 		
 		if($withdraw->system == 'perfectmoney') {
-			$descripion = 'Withdraw from '.$this->settings->domain. ' number: '.$withdraw->id;
-			$url = file_get_contents('https://perfectmoney.is/acct/confirm.asp?AccountID=' . urlencode(trim($this->settings->pm_uid)) . '&PassPhrase=' . urlencode(trim($this->settings->pm_pass)) . '&Payer_Account=' . urlencode(trim($this->settings->pm_usd_wallet)) . '&Payee_Account=' . urlencode(trim($withdraw->wallet)) . '&Amount=' . $withdraw->value . '&Memo=' . urlencode(trim($descripion)) . '&PAYMENT_ID=' . urlencode(trim($withdraw->id)), false, stream_context_create($this->ssl_fix));
-			
-			if(!$url) return redirect()->route('admin.withdraws')->with('error', 'Connection error');
-			if(!preg_match_all("/<input name='(.*)' type='hidden' value='(.*)'>/", $url, $result, PREG_SET_ORDER)) return redirect()->route('admin.withdraws')->with('error', 'Invalid output');
-			
-			$data = [];
-			foreach($result as $item) {
-				if($item[1] == 'ERROR') {
-					return redirect()->route('admin.withdraws')->with('error', $item[2]);
-				} else {
-					$data['data'][$item[1]] = $item[2];
-				}
+			$description = 'Withdraw from '.$this->settings->domain. ' number: '.$withdraw->id;
+			$client = new PerfectMoneyClient();
+			$result = $client->confirmWithdrawal([
+				'AccountID' => $this->settings->pm_uid,
+				'PassPhrase' => $this->settings->pm_pass,
+				'Payer_Account' => $this->settings->pm_usd_wallet,
+				'Payee_Account' => $withdraw->wallet,
+				'Amount' => $withdraw->value,
+				'Memo' => $description,
+				'PAYMENT_ID' => $withdraw->id,
+			]);
+
+			if(!$result['ok']) {
+				return redirect()->route('admin.withdraws')->with('error', $result['error']);
 			}
 
-			$data['status'] = 'success';
+			// The confirmed payment must match the queued withdrawal exactly.
+			$fields = $result['fields'];
+			if(!hash_equals((string) $withdraw->id, (string) ($fields['PAYMENT_ID'] ?? '')) ||
+			   abs((float) ($fields['PAYMENT_AMOUNT'] ?? 0) - (float) $withdraw->value) > 0.01) {
+				\Log::warning('perfectmoney.mismatched_confirmation', ['withdraw_id' => $withdraw->id]);
+				return redirect()->route('admin.withdraws')->with('error', 'Invalid provider response');
+			}
 			
 			$withdraw->status = 1;
 			$withdraw->save();
@@ -453,7 +459,7 @@ class AdminController extends Controller {
 				$withdraw->status = 1;
 				$withdraw->save();
 			} else {
-				return redirect()->route('admin.withdraws')->with('success', $res['error']);
+				return redirect()->route('admin.withdraws')->with('error', (string) ($res['error'] ?? 'Provider error'));
 			}
 		}
 		

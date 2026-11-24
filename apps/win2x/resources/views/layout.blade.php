@@ -32,7 +32,7 @@
     <link rel="stylesheet" href="/css/notify.css">
     <link rel="stylesheet" href="/css/animation.css">
     <link rel="stylesheet" href="/css/media.css">
-    <script src="https://code.jquery.com/jquery-3.3.1.min.js" integrity="sha256-FgpCb/KJQlLNfOu91ta32o/NMZxltwRo8QtmkMRdAu8=" crossorigin="anonymous"></script>
+    <script src="/js/jquery-3.8.0.min.js" integrity="sha384-y+mmtWM/UTOfSHNDviSCB4KK3sjOB+d26CdhTfXdfo+iil53SyrMmplvPuHHGfaD" crossorigin="anonymous"></script>
     <meta name="csrf-token" content="{{ csrf_token() }}">
     <script>
         $.ajaxSetup({ headers: { "X-CSRF-TOKEN": $('meta[name="csrf-token"]').attr("content") } });
@@ -45,8 +45,8 @@
         }
     </script>
     {!! NoCaptcha::renderJs() !!}
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/popper.js/1.14.3/umd/popper.min.js"></script>
-    <script src="https://stackpath.bootstrapcdn.com/bootstrap/4.1.1/js/bootstrap.min.js"></script>
+    <script src="/js/popper-1.16.1.min.js" integrity="sha384-9/reFTGAW83EW2RDu2S0VKaIzap3H66lZH81PoYlFhbGU+6BZp6G7niu735Sk7lN" crossorigin="anonymous"></script>
+    <script src="/js/bootstrap-4.6.2.min.js" integrity="sha384-+sLIOodYLS7CIrQpBjl+C7nPvqq+FbNUBDunl/OZv93DB7Ln/533i8e/mZXLi/P+" crossorigin="anonymous"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.8.4/socket.io.js"></script>
     <script type="text/javascript" src="/js/perfect-scrollbar.min.js"></script>
     <script type="text/javascript" src="/js/wnoty.js"></script>
@@ -1149,7 +1149,7 @@
 					</svg>
 				</button>
 				<div class="fair-modal__container">
-					<h1><span>Fair game</span></h1><span>Our fair play system ensures that we cannot manipulate the outcome of the game. <br><br> Just as you cut a deck in a real casino. This implementation gives you complete peace of mind during the game, knowing that we cannot “adjust” the bets in our favor.<br><br></span>
+					<h1><span>Verifiable rounds</span></h1><span>Only rounds with a commit/reveal proof can be independently verified. Before betting we publish a hash of a secret server seed; after settlement we reveal both seeds and the bet data so you can recompute the outcome. If the check reports that a round is not verifiable, its hash is only a legacy lookup token and the outcome cannot be proven.<br><br>Historical rounds created before this protocol, and games that still use house-adjusted outcomes, are not provably fair. Do not treat their hashes as proof.<br><br></span>
 					<div class="collapse-component">
 						<div class="form-field">
 							<div class="input-valid">
@@ -1163,6 +1163,7 @@
 						</div>
 					</div>
 					<button type="button" class="btn btn-rotate checkHash"><span>Check</span></button>
+					<div id="fairProof" class="fair-proof" style="display:none;word-break:break-all;white-space:pre-wrap;"></div>
 					<div class="fair-table" style="display: none;">
 						<table class="table">
 							<thead>

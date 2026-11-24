@@ -69,13 +69,19 @@ async function customStrategySetup() {
 
 async function initializeBrowser() {
     const headless = config.HEADLESS;
+    // Chromium's sandbox is a security boundary: disabling it lets page content
+    // escape into the container process. Keep it on unless the operator has an
+    // explicit reason (e.g. a host without user namespaces) and opts in.
+    const allowNoSandbox = /^(1|true|yes)$/i.test(process.env.BOT_ALLOW_NO_SANDBOX || '');
+    const args = headless ? ['--disable-dev-shm-usage', '--disable-gpu'] : ['--start-maximized'];
+    if (allowNoSandbox) {
+        logger.warn('BOT_ALLOW_NO_SANDBOX=1: Chromium sandbox is DISABLED. Only use this on an isolated host.');
+        args.push('--no-sandbox');
+    }
     const browser = await puppeteer.launch({
         headless,
         defaultViewport: headless ? undefined : null,
-        args: headless
-            // Chromium in a container has no user namespace or /dev/shm budget.
-            ? ['--no-sandbox', '--disable-dev-shm-usage', '--disable-gpu']
-            : ['--start-maximized']
+        args
     });
     const page = await browser.newPage();
     page.setDefaultNavigationTimeout(config.NAVIGATION.TIMEOUT);

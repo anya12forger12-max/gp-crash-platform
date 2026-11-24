@@ -40,6 +40,12 @@ jobs:
           node-version: 20
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npm test
+      # Advisory for now: the imported bot still has a known high/critical
+      # transitive backlog (puppeteer/socket.io). The command is visible here so
+      # the count cannot quietly grow; make it blocking once those are upgraded.
+      - name: dependency audit (advisory)
+        continue-on-error: true
+        run: npm audit --audit-level=high
 
   win2x:
     name: win2x
@@ -54,7 +60,18 @@ jobs:
         run: |
           find apps/win2x -name '*.php' -not -path '*/vendor/*' -print0 \
             | xargs -0 -n1 php -l > /dev/null
+      - name: Dependency audit
+        run: npm audit --audit-level=high
+        working-directory: apps/win2x
+
+      # Every credential in the compose file is a required interpolation. Use
+      # obvious throwaway values here: this job only checks syntax/shape.
       - name: Compose file parses
+        env:
+          WIN2X_DB_ROOT_PASSWORD: ci-only-test-root-password
+          WIN2X_DB_PASSWORD: ci-only-test-db-password
+          REDIS_PASSWORD: ci-only-test-redis-password
+          WIN2X_APP_KEY: ci-only-test-app-key
         run: docker compose -f apps/win2x/docker-compose.yml config --quiet
 
   aviator-crash:
@@ -70,6 +87,13 @@ jobs:
           node-version: 20
       - run: npm ci --no-audit --no-fund
       - run: npm test
+      # Advisory: react-scripts@5 pulls a large vulnerable transitive tree that
+      # needs a major upgrade out of scope for this hardening pass. The high
+      # threshold makes the backlog visible on every run (overrides already fix
+      # jquery@3.3.1, nth-check@1.0.2 and webpack-dev-server@4.15.2).
+      - name: dependency audit (advisory)
+        continue-on-error: true
+        run: npm audit --audit-level=high
       # Build exactly as the production image does: an empty API origin means
       # the browser calls the gateway through the nginx side-car proxy.
       - run: npm run build
@@ -87,7 +111,32 @@ jobs:
         run: |
           bash scripts/compose-generate.sh
           git diff --exit-code -- infra/docker-compose.stack.yml
+      - name: Stack config fails closed without credentials
+        run: |
+          # A missing required secret must abort config parsing. Unset the
+          # variables explicitly in case a runner has any inherited values.
+          if env -u GP_DB_PASSWORD -u REDIS_PASSWORD -u SERVICE_TOKEN \
+              docker compose -f infra/docker-compose.stack.yml config --quiet >/dev/null 2>&1; then
+            echo "compose config succeeded without secrets"
+            exit 1
+          fi
+          echo "PASS: missing credentials rejected"
+
       - name: Stack config parses and extension contexts exist
+        env:
+          # Throwaway CI-only values; never real credentials.
+          GP_DB_PASSWORD: ci-only-db-password
+          REDIS_PASSWORD: ci-only-redis-password
+          SERVICE_TOKEN: ci-only-service-token
+          JWT_ACCESS_SECRET: ci-only-access-secret
+          JWT_REFRESH_SECRET: ci-only-refresh-secret
+          ADMIN_JWT_SECRET: ci-only-admin-secret
+          OTP_HMAC_SECRET: ci-only-otp-secret
+          CRYPTO_WEBHOOK_SECRET: ci-only-crypto-webhook-secret
+          FIAT_WEBHOOK_SECRET: ci-only-fiat-webhook-secret
+          WIN2X_DB_ROOT_PASSWORD: ci-only-win2x-root-password
+          WIN2X_DB_PASSWORD: ci-only-win2x-password
+          WIN2X_APP_KEY: ci-only-win2x-app-key
         run: |
           docker compose -f infra/docker-compose.stack.yml config --quiet
           python3 - <<'PY'

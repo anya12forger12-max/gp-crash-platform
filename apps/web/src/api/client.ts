@@ -1,4 +1,7 @@
 import type { RootState, AppDispatch } from "../app/store.js";
+import { isSha256 } from "./ota-integrity.js";
+
+export { isSha256 } from "./ota-integrity.js";
 
 /**
  * Thin fetch wrapper against the api-gateway (02_API.md). The gateway verifies
@@ -423,25 +426,18 @@ export interface AppVersionAnswer {
   nativeUpdateRequired: boolean;
   /** Direct HTTPS APK URL; empty when the operator has not configured one. */
   apkUrl: string;
+  /** ECDSA P-256 signature of version+bundleUrl+checksum, when an update exists. */
+  signature?: string;
 }
 
-/** A SHA-256 digest: 64 hex characters. Mirrors the OTA service's own `isSha256`. */
-export function isSha256(value: string): boolean {
-  return /^[0-9a-f]{64}$/.test(value.trim());
-}
 
 /**
- * Whether an update notice may be acted on.
+ * Shape-only precondition for an update notice.
  *
- * The whole point of the checksum is that a client can tell a genuine bundle from a
- * tampered one. An update that arrives with no well-formed digest cannot be
- * verified, so accepting it would mean trusting the transport alone -- and since
- * the notice can be `mandatory`, treating an unverifiable one as genuine would let
- * anyone who can answer this endpoint keep a real-money client running whatever
- * they liked.
- *
- * So the digest is a precondition, not a nicety: an update notice without one is
- * refused rather than shown.
+ * A missing digest or URL means the notice cannot even be handed to the real
+ * verifier in `ota-integrity.ts`. This is NOT the integrity check: the bundle
+ * must still be downloaded and matched against the digest, and the digest/URL /
+ * version must be matched against the service's signature with the pinned key.
  */
 export function isVerifiableUpdate(answer: AppVersionAnswer): boolean {
   if (!answer.updateAvailable) return true; // nothing to verify

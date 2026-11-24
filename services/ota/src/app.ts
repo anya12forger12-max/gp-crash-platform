@@ -8,6 +8,7 @@ import { ERROR_CODES, serviceTokenOk, type ApiErrorResponse, type ApiSuccessResp
 import type { OtaEnv } from "./env.js";
 import type { OtaRepository } from "./repo.js";
 import { isSafeFilename, isSha256, nativeGateBlocker, resolveVersion, type VersionAnswer } from "./bundle.js";
+import { createMetadataSigner, type SignedMetadata } from "./signature.js";
 
 /**
  * The admin bodies, parsed rather than cast.
@@ -45,8 +46,18 @@ export interface OtaAppDeps {
   repo: OtaRepository;
 }
 
+/** The public answer gains a signature whenever there is actually a bundle to install. */
+type SignedVersionAnswer = VersionAnswer & {
+  nativeUpdateRequired: boolean;
+  apkUrl: string;
+  signature?: string;
+};
+
 export async function buildOtaService(deps: OtaAppDeps): Promise<FastifyInstance> {
   const { env, repo } = deps;
+  // Fail at startup, not on the first client request, if the signing key is
+  // missing, malformed or the wrong algorithm.
+  const signMetadata = createMetadataSigner(env.OTA_SIGNING_PRIVATE_KEY);
   const app = Fastify({ logger: { level: env.LOG_LEVEL }, genReqId: () => randomUUID() });
   const redis = new Redis(env.REDIS_URL);
   registerErrorHandler(app as any);
@@ -105,21 +116,35 @@ export async function buildOtaService(deps: OtaAppDeps): Promise<FastifyInstance
     // too old. Surface that explicitly instead of answering a bare "no update".
     const nativeBlocker = answer ? null : nativeGateBlocker(candidates, { current, native });
     // No eligible bundle is the common case and must not look like an error:
-    // the client simply keeps the bundle it already has.
-    return reply.code(200).send(
-      success(
-        answer ?? {
-          updateAvailable: false,
-          version: current,
-          bundleUrl: "",
-          checksum: "",
-          mandatory: false,
-          nativeUpdateRequired: nativeBlocker !== null,
-          apkUrl: nativeBlocker !== null ? env.APK_DOWNLOAD_URL : "",
-        },
-        reqId(req),
-      ),
-    );
+    // the client simply keeps the bundle it already has. There is nothing to
+    // sign in that case (and no bundle URL to pin).
+    if (!answer) {
+      return reply.code(200).send(
+        success(
+          {
+            updateAvailable: false,
+            version: current,
+            bundleUrl: "",
+            checksum: "",
+            mandatory: false,
+            nativeUpdateRequired: nativeBlocker !== null,
+            apkUrl: nativeBlocker !== null ? env.APK_DOWNLOAD_URL : "",
+          },
+          reqId(req),
+        ),
+      );
+    }
+    const signed: SignedVersionAnswer = {
+      ...answer,
+      nativeUpdateRequired: false,
+      apkUrl: "",
+      signature: signMetadata({
+        version: answer.version,
+        bundleUrl: answer.bundleUrl,
+        checksum: answer.checksum,
+      } satisfies SignedMetadata),
+    };
+    return reply.code(200).send(success(signed, reqId(req)));
   });
 
   // ---- POST /internal/bundles (admin) ----

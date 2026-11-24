@@ -80,6 +80,24 @@ jobs:
           echo "tracked files: $(git ls-files | wc -l)"
           exit $fail
 
+      # The repo-specific scanner covers the checks the generic patterns above
+      # cannot know about: required compose interpolations, development constants,
+      # high-entropy credential assignments, loopback-only published ports and
+      # seeded-superadmin variables.
+      - name: repository secret scan
+        run: bash scripts/predeploy/secret-scan.sh
+
+      - name: production env gate rejects missing credentials
+        run: |
+          # With NODE_ENV=production the same scanner must fail when the required
+          # secrets are absent; a green run here would mean the gate is inert.
+          if NODE_ENV=production bash scripts/predeploy/secret-scan.sh >"$RUNNER_TEMP/production-scan.log" 2>&1; then
+            cat "$RUNNER_TEMP/production-scan.log"
+            echo "::error::production gate passed without credentials"
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/production-scan.log"
+
   static:
     name: static
     runs-on: ubuntu-latest

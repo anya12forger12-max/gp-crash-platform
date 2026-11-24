@@ -568,6 +568,53 @@ describe("admin-risk-service", () => {
       }
     });
 
+    it("verifies the full chain and reports tampering", async () => {
+      const seed = await seedAdmin(repo, { role: "superadmin" });
+      await repo.audit({
+        adminId: seed.id, ipAddress: "127.0.0.1", userAgent: "vitest",
+        action: "CONFIG_CHANGE", targetResource: "platform_config", targetId: "min_bet",
+      });
+      const app = await build();
+      const h = { authorization: `Bearer ${tokenFor(seed.id, "superadmin")}`, ...stepUp(seed) };
+
+      const ok = await app.inject({ method: "GET", url: "/v1/admin/audit-log/verify", headers: h });
+      expect(ok.statusCode).toBe(200);
+      expect(ok.json().data).toMatchObject({ ok: true, checked: 1 });
+
+      repo.auditLog[0]!.action = "TAMPERED";
+      const bad = await app.inject({ method: "GET", url: "/v1/admin/audit-log/verify", headers: h });
+      expect(bad.statusCode).toBe(409);
+      expect(bad.json().error.details).toMatchObject({ reason: "hash", sequenceNumber: "1" });
+      await app.close();
+    });
+
+    it("detects a removed audit row as a chain gap", async () => {
+      const seed = await seedAdmin(repo, { role: "superadmin" });
+      for (let i = 0; i < 2; i++) {
+        await repo.audit({
+          adminId: seed.id, ipAddress: "127.0.0.1", userAgent: "vitest",
+          action: "CONFIG_CHANGE", targetResource: "platform_config", targetId: `key-${i}`,
+        });
+      }
+      const app = await build();
+      const h = { authorization: `Bearer ${tokenFor(seed.id, "superadmin")}`, ...stepUp(seed) };
+      repo.auditLog.splice(0, 1);
+
+      const res = await app.inject({ method: "GET", url: "/v1/admin/audit-log/verify", headers: h });
+      expect(res.statusCode).toBe(409);
+      expect(res.json().error.details).toMatchObject({ reason: "gap", sequenceNumber: "2" });
+      await app.close();
+    });
+
+    it("refuses to boot when the audit chain is already broken", async () => {
+      await repo.audit({
+        adminId: randomUUID(), ipAddress: "127.0.0.1", userAgent: "vitest",
+        action: "CONFIG_CHANGE", targetResource: "platform_config",
+      });
+      repo.auditLog[0]!.currentHash = "f".repeat(64);
+      await expect(build()).rejects.toThrow(/AUDIT_CHAIN_INVALID/);
+    });
+
     it("ignores forwarded headers supplied directly by an untrusted peer", async () => {
       const app = await build();
       const seed = await seedAdmin(repo, { role: "superadmin" });

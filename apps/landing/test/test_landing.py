@@ -5,6 +5,9 @@ Run: python3 -m pytest apps/landing/test -q
 
 from __future__ import annotations
 
+import base64
+import hashlib
+import re
 import sys
 from pathlib import Path
 
@@ -13,7 +16,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from release import Release, ReleaseCache, describe_apk, human_size, sha256_file  # noqa: E402
-from server import create_app, normalise_ref  # noqa: E402
+from server import create_app, normalise_ref, security_headers, theme_bootstrap_csp_hash  # noqa: E402
 
 BADGING = (
     "package: name='com.gp.crash' versionCode='7' versionName='1.2.3'\n"
@@ -176,3 +179,36 @@ class TestRoutes:
         client = app.test_client()
         assert client.get("/api/release.json").status_code == 503
         assert client.get("/download/app-release.apk").status_code == 404
+
+
+class TestSecurityHeaders:
+    def test_every_response_gets_a_restrictive_csp(self, client):
+        res = client.get("/")
+        csp = res.headers["Content-Security-Policy"]
+        assert "default-src 'self'" in csp
+        assert "frame-ancestors 'none'" in csp
+        assert "object-src 'none'" in csp
+        assert "base-uri 'none'" in csp
+        assert "connect-src 'self'" in csp
+        assert "unsafe-inline" not in csp.split("script-src")[1].split(";")[0]
+
+    def test_only_the_hashed_inline_bootstrap_may_run(self):
+        csp = security_headers()["Content-Security-Policy"]
+        assert f"'{theme_bootstrap_csp_hash()}'" in csp
+        # The hash tracks the template, not a hardcoded string.
+        html = (Path(__file__).resolve().parents[1] / "templates" / "index.html").read_text()
+        script = re.search(r'<script id="theme-bootstrap">([\s\S]*?)</script>', html).group(1)
+        expected = "sha256-" + base64.b64encode(hashlib.sha256(script.encode()).digest()).decode()
+        assert theme_bootstrap_csp_hash() == expected
+
+    def test_referral_pages_are_not_cached_or_used_as_referrer(self, client):
+        res = client.get("/?ref=alice")
+        assert res.headers["Referrer-Policy"] == "no-referrer"
+        assert res.headers["Cache-Control"] == "no-store"
+        assert res.headers["X-Frame-Options"] == "DENY"
+        assert res.headers["X-Content-Type-Options"] == "nosniff"
+
+    def test_apk_download_keeps_its_own_cache_header(self, client):
+        res = client.get("/download/app-release.apk")
+        assert res.headers["Cache-Control"] == "no-cache"
+        assert res.headers["Content-Security-Policy"]

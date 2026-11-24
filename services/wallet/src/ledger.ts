@@ -249,6 +249,12 @@ export class DoubleEntryLedger {
    * the remainder hits USER_MAIN. This is what "non-withdrawable" means in
    * practice: the player cannot turn bonus funds into cash at the withdrawal
    * step, they can only play with them.
+   *
+   * The split is computed *inside the same transaction that locks the player's
+   * accounts and posts the journal*. Computing it from a plain read beforehand
+   * let two concurrent wagers both believe the same bonus balance was still
+   * available: either the second one double-spent it or it failed even though
+   * the main balance could have covered the remainder.
    */
   async debitBonusFirst(input: {
     userId: string;
@@ -256,28 +262,102 @@ export class DoubleEntryLedger {
     referenceId: string;
     referenceType: string;
   }): Promise<{ bonusUsed: string; mainUsed: string }> {
-    const balances = await this.balancesForUser(input.userId);
-    const want = toDecimal(input.amount);
-    const bonusUsed = pad8(toDecimal(balances.USER_BONUS).lt(want) ? balances.USER_BONUS : want);
-    const mainUsed = pad8(want.minus(toDecimal(bonusUsed)));
-    const lines: JournalLineInput[] = [
-      { accountType: "USER_MAIN", userId: input.userId, amount: pad8(toDecimal(mainUsed).neg()) },
-    ];
-    if (toDecimal(bonusUsed).gt(0)) {
-      lines.push({ accountType: "USER_BONUS", userId: input.userId, amount: pad8(toDecimal(bonusUsed).neg()) });
+    const currency = await this.currencyOf(input.userId);
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+
+      // Create/lock every touched account, then lock them again in a stable
+      // order for the balance read. The ON CONFLICT DO UPDATE in accountIds is
+      // itself a row lock; the explicit FOR UPDATE makes the intent unambiguous.
+      const seeds: JournalLineInput[] = [
+        { accountType: "USER_MAIN", userId: input.userId, amount: "0" },
+        { accountType: "USER_BONUS", userId: input.userId, amount: "0" },
+        { accountType: "PLATFORM_REVENUE", amount: "0" },
+      ];
+      const ids = await this.accountIds(client, seeds, currency);
+      const ordered = [...ids].sort();
+      await client.query(`SELECT id FROM ledger_accounts WHERE id = ANY($1::uuid[]) ORDER BY id FOR UPDATE`, [ordered]);
+      const locked = await client.query<{ accountType: AccountType; balance: string }>(
+        `SELECT account_type AS "accountType", balance::text AS balance
+           FROM ledger_accounts WHERE id = ANY($1::uuid[]) ORDER BY id FOR UPDATE`,
+        [ordered],
+      );
+      const balanceOf = (type: AccountType): string => {
+        return locked.rows.find((r) => r.accountType === type)?.balance ?? "0.00000000";
+      };
+      const want = toDecimal(input.amount);
+      if (want.lte(0)) throw new InsufficientFundsError("USER_BONUS", pad8(want), pad8(want));
+      const bonusAvailable = toDecimal(balanceOf("USER_BONUS"));
+      const mainAvailable = toDecimal(balanceOf("USER_MAIN"));
+      const bonusUsed = pad8(bonusAvailable.lt(want) ? bonusAvailable : want);
+      const mainUsed = pad8(want.minus(toDecimal(bonusUsed)));
+      if (mainAvailable.lt(toDecimal(mainUsed))) {
+        throw new InsufficientFundsError("USER_MAIN", mainUsed, pad8(mainAvailable));
+      }
+
+      const lines: JournalLineInput[] = [
+        { accountType: "USER_MAIN", userId: input.userId, amount: pad8(toDecimal(mainUsed).neg()) },
+      ];
+      if (toDecimal(bonusUsed).gt(0)) {
+        lines.push({ accountType: "USER_BONUS", userId: input.userId, amount: pad8(toDecimal(bonusUsed).neg()) });
+      }
+      // the platform revenue account is the contra for wagers that are lost; for a
+      // wager in flight the stake itself is the liability, so the contra is the
+      // round escrow. Kept as PLATFORM_REVENUE here and reconciled at settlement.
+      lines.push({ accountType: "PLATFORM_REVENUE", amount: pad8(want) });
+      DoubleEntryLedger.checkBalanced(lines);
+
+      const entry = await client.query<{ id: string }>(
+        `INSERT INTO journal_entries (reference_type, reference_id, description)
+         VALUES ($1, $2, $3)
+         ON CONFLICT (reference_type, reference_id) DO NOTHING
+         RETURNING id`,
+        [input.referenceType, input.referenceId, "wager: bonus credit spent first"],
+      );
+      if (entry.rows.length === 0) {
+        // Replay: report the split that was actually posted, not one computed
+        // from today's balances.
+        const prior = await client.query<{ accountType: AccountType; amount: string }>(
+          `SELECT a.account_type AS "accountType", l.amount::text AS amount
+             FROM journal_lines l
+             JOIN journal_entries e ON e.id = l.journal_entry_id
+             JOIN ledger_accounts a ON a.id = l.account_id
+            WHERE e.reference_type = $1 AND e.reference_id = $2`,
+          [input.referenceType, input.referenceId],
+        );
+        await client.query("COMMIT");
+        const used = (type: AccountType): string => pad8(
+          toDecimal(prior.rows.find((r) => r.accountType === type)?.amount ?? "0").abs(),
+        );
+        return { bonusUsed: used("USER_BONUS"), mainUsed: used("USER_MAIN") };
+      }
+
+      const entryId = entry.rows[0]!.id;
+      const lineIds = lines.map((line) => {
+        const i = seeds.findIndex((s) => s.accountType === line.accountType);
+        return ids[i]!;
+      });
+      for (let i = 0; i < lines.length; i++) {
+        await client.query(
+          `INSERT INTO journal_lines (journal_entry_id, account_id, amount) VALUES ($1, $2, $3::numeric)`,
+          [entryId, lineIds[i]!, lines[i]!.amount],
+        );
+      }
+      for (let i = 0; i < lines.length; i++) {
+        await client.query(
+          `UPDATE ledger_accounts SET balance = balance + $2::numeric, updated_at = now() WHERE id = $1`,
+          [lineIds[i]!, lines[i]!.amount],
+        );
+      }
+      await client.query("COMMIT");
+      return { bonusUsed, mainUsed };
+    } catch (err) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      throw err;
+    } finally {
+      client.release();
     }
-    // the platform revenue account is the contra for wagers that are lost; for a
-    // wager in flight the stake itself is the liability, so the contra is the
-    // round escrow. Kept as PLATFORM_REVENUE here and reconciled at settlement.
-    lines.push({ accountType: "PLATFORM_REVENUE", amount: pad8(want) });
-    await this.postJournal({
-      referenceType: input.referenceType,
-      referenceId: input.referenceId,
-      description: "wager: bonus credit spent first",
-      lines,
-      requireSufficientFunds: true,
-    });
-    return { bonusUsed, mainUsed };
   }
   async postMovement(input: MovementInput, signed: Decimal): Promise<MovementResult> {
     const delta = toDecimal(signed);

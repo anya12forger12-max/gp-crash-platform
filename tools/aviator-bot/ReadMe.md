@@ -102,6 +102,14 @@ module.exports = {
 };
 ```
 
+### Container browser sandbox
+
+The bot runs headless Chromium with its sandbox **enabled** by default. The old
+image always passed `--no-sandbox`, which removes the browser's main containment
+boundary for any page the bot visits. If the host cannot run user namespaces,
+set `BOT_ALLOW_NO_SANDBOX=1` explicitly; the bot logs a warning when it does so.
+Use it only on an isolated host, never on one shared with other workloads.
+
 ### Strategy Configuration
 ```javascript
 BETTING_STRATEGIES: {

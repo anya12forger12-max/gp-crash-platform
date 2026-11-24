@@ -75,6 +75,14 @@ paths:
                           apkUrl:
                             type: string
                             description: Direct HTTPS APK URL when nativeUpdateRequired is true.
+                          signature:
+                            type: string
+                            description: >-
+                              ECDSA P-256/SHA-256 signature (base64url, IEEE P1363) of the
+                              `gp-ota-v1` canonical encoding of version, bundleUrl and
+                              checksum. Present when updateAvailable is true; the client
+                              fails closed if it is absent or does not verify with the
+                              pinned public key.
   /internal/bundles:
     get:
       summary: List all registered bundles

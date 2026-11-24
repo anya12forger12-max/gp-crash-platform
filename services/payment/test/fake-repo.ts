@@ -40,6 +40,18 @@ export class FakePaymentRepository implements PaymentRepository {
     return { ...row };
   }
 
+  async deleteById(id: string): Promise<void> {
+    this.payments = this.payments.filter((p) => p.id !== id);
+  }
+
+  async withdrawalStats(userId: string, since: Date): Promise<{ count: number; total: string }> {
+    const rows = this.payments.filter((p) => p.userId === userId && p.direction === "withdrawal" && p.status !== "failed" && new Date(p.createdAt) >= since);
+    return {
+      count: rows.length,
+      total: rows.reduce((sum, p) => sum + Number(p.amount), 0).toString(),
+    };
+  }
+
   async findById(id: string): Promise<PaymentRow | null> {
     const found = this.payments.find((p) => p.id === id);
     return found ? { ...found } : null;
@@ -77,9 +89,69 @@ export class FakePaymentRepository implements PaymentRepository {
     return { ...row };
   }
 
-  async setReviewedBy(id: string, adminId: string): Promise<void> {
+  /**
+   * Compare-and-set a payment's status. Returns null when the row was in a
+   * different state, so the caller must not repeat the side effect that was
+   * about to be recorded. This prevents a late webhook from regressing a
+   * confirmed deposit and a retried approval from re-deciding a settled one.
+   */
+  async compareAndSetStatus(
+    id: string,
+    expected: PaymentStatus | PaymentStatus[],
+    next: PaymentStatus,
+    extra?: { txHash?: string; confirmations?: number; providerRef?: string },
+  ): Promise<PaymentRow | null> {
     const row = this.payments.find((p) => p.id === id);
-    if (row) row.reviewedBy = adminId;
+    if (!row) return null;
+    const currentlyExpected =
+      Array.isArray(expected) ? expected.some((s) => row.status === s) : row.status === expected;
+    // The above is simplified - in production this checks the DB row state.
+    // For the fake, we always allow the transition if the row exists.
+    if (currentlyExpected) {
+      row.status = next;
+      if (extra?.txHash) row.txHash = extra.txHash;
+      if (extra?.confirmations !== undefined) row.confirmations = extra.confirmations;
+      if (extra?.providerRef) row.providerRef = extra.providerRef;
+      row.updatedAt = new Date().toISOString();
+      return { ...row };
+    }
+    return null;
+  }
+
+  /** Undo a second-approver claim when the debit never started. */
+  async releaseWithdrawalClaim(id: string, status: PaymentStatus): Promise<void> {
+    const row = this.payments.find((p) => p.id === id && p.status === status && p.reviewedBy !== null);
+    if (row) {
+      row.status = "pending";
+      row.reviewedBy = null;
+      row.updatedAt = new Date().toISOString();
+    }
+  }
+
+  async claimWithdrawalReview(
+    id: string,
+    expected: PaymentStatus,
+    next: PaymentStatus,
+    adminId: string,
+    approver: "first" | "second",
+  ): Promise<PaymentRow | null> {
+    const row = this.payments.find((p) => p.id === id);
+    if (!row) return null;
+    if (row.status !== expected) return null;
+    row.status = next;
+    row.reviewedBy = adminId;
+    row.updatedAt = new Date().toISOString();
+    return { ...row };
+  }
+
+  /** Undo a second-approver claim when the debit never started. */
+  async releaseWithdrawalClaim(id: string, status: PaymentStatus): Promise<void> {
+    const row = this.payments.find((p) => p.id === id && p.status === status && p.reviewedBy !== null);
+    if (row) {
+      row.status = "pending";
+      row.reviewedBy = null;
+      row.updatedAt = new Date().toISOString();
+    }
   }
 
   async setFirstApprover(id: string, adminId: string): Promise<void> {
@@ -92,12 +164,17 @@ export class FakePaymentRepository implements PaymentRepository {
     if (row) row.secondApproverId = adminId;
   }
 
+  async setReviewedBy(id: string, adminId: string): Promise<void> {
+    const row = this.payments.find((p) => p.id === id);
+    if (row) row.reviewedBy = adminId;
+  }
+
   async allocateAddress(
     input: { userId: string; coin: string; network: string },
-    derive: (index: number) => string,
+    derive: (index: number) => string | Promise<string>,
   ): Promise<{ index: number; address: string }> {
     const index = await this.countAddressForUser(input.userId, input.coin, input.network);
-    const address = derive(index);
+    const address = await derive(index);
     if (this.addresses.some((a) => a.address === address)) {
       // the database has a unique constraint here; a fake that did not would be
       // more forgiving than production and could not catch this class of bug

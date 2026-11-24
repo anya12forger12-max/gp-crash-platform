@@ -30,6 +30,8 @@ COPY --from=builder /app ./
 ENV NODE_ENV=production
 ENV PORT=3017
 
+# Node images default to root; drop privileges before starting the service.
+USER node
 EXPOSE 3017
 
 CMD ["node", "--import", "tsx", "services/codenames/dist/index.js"]

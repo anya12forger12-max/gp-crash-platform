@@ -26,11 +26,11 @@
     	<link href="/css/notify.css" rel="stylesheet" />
 		<link href="/dash/css/datatables.bundle.min.css" rel="stylesheet" type="text/css" />
 		
-		<script src="/dash/js/jquery.min.js" type="text/javascript"></script>
+		<script src="/dash/js/jquery.min.js" type="text/javascript" integrity="sha384-y+mmtWM/UTOfSHNDviSCB4KK3sjOB+d26CdhTfXdfo+iil53SyrMmplvPuHHGfaD" crossorigin="anonymous"></script>
 		<script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.8.4/socket.io.js"></script>
     	<script src="/js/wnoty.js" type="text/javascript"></script>
-		<script src="/dash/js/popper.min.js" type="text/javascript"></script>
-		<script src="/dash/js/bootstrap.min.js" type="text/javascript"></script>
+		<script src="/dash/js/popper.min.js" type="text/javascript" integrity="sha384-9/reFTGAW83EW2RDu2S0VKaIzap3H66lZH81PoYlFhbGU+6BZp6G7niu735Sk7lN" crossorigin="anonymous"></script>
+		<script src="/dash/js/bootstrap.min.js" type="text/javascript" integrity="sha384-+sLIOodYLS7CIrQpBjl+C7nPvqq+FbNUBDunl/OZv93DB7Ln/533i8e/mZXLi/P+" crossorigin="anonymous"></script>
 		<script src="/dash/js/perfect-scrollbar.min.js" type="text/javascript"></script>
 		<script src="/dash/js/scripts.bundle.js" type="text/javascript"></script>
 		<script src="/dash/js/datatables.bundle.min.js" type="text/javascript"></script>

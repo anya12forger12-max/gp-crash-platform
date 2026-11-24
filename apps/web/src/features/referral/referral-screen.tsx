@@ -3,10 +3,12 @@ import { useSelector } from "react-redux";
 import { Button, Card, CopyField, EmptyState, SectionTitle, Skeleton, ErrorState, Stat, Money } from "@gp/ui";
 import { Share2, Gift, Users } from "lucide-react";
 import { api, type RootState } from "../helpers.js";
+import { referralDeepLink } from "./referral-capture.js";
 
 interface ReferralInfo {
   code: string;
   link: string;
+  /** API echo only; navigation reconstructs the link from `code`. */
   deepLink: string;
 }
 
@@ -70,6 +72,11 @@ export function ReferralScreen() {
     }
   };
 
+  // Reconstructed locally from the validated code. Never navigate to the
+  // API-provided `deepLink` itself: a tampered response could point _self at
+  // any scheme or host. An invalid code simply disables the button.
+  const safeDeepLink = info ? referralDeepLink(info.code) : null;
+
   if (error) return <ErrorState message={error} onRetry={load} />;
 
   return (
@@ -92,7 +99,10 @@ export function ReferralScreen() {
               </Button>
               <Button
                 variant="ghost"
-                onClick={() => window.open(info.deepLink, "_self")}
+                disabled={!safeDeepLink}
+                onClick={() => {
+                  if (safeDeepLink) window.open(safeDeepLink, "_self");
+                }}
                 title="Opens the installed app"
               >
                 Open app

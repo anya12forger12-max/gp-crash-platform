@@ -125,20 +125,31 @@ One stack brings up Postgres, Redis, all 21 core services **and the three
 imported gaming extensions** (Aviator client, bot, Win2x):
 
 ```bash
+# Every credential is required by the generated file: an unset value makes
+# `docker compose config` / `up` fail instead of booting with a known password.
+# Copy .env.example to .env, fill in each blank with a freshly generated value
+# (`openssl rand -hex 32`), then load it into the shell:
+set -a; . ./.env; set +a
+
 bash scripts/compose-generate.sh                       # regenerate if ports moved
 
 # The core stack does NOT migrate on startup, so this has to come first. Skipping
 # it does not fail loudly: most services come up fine and only the two that touch
 # an absent relation crash-loop with `relation "..." does not exist`.
-DATABASE_URL="postgres://gp:gp_dev_password@localhost:5432/gp" pnpm migrate
+DATABASE_URL="postgres://gp:${GP_DB_PASSWORD}@localhost:5432/gp?options=-csearch_path%3Dwallet" pnpm migrate
 
 docker compose -f infra/docker-compose.stack.yml up -d --build
 docker compose -f infra/docker-compose.stack.yml ps    # wait for "healthy"
 ```
 
+All published ports are bound to `127.0.0.1`. Put a TLS terminating reverse proxy
+(`infra/nginx/default.conf`) in front for anything beyond local development;
+production also requires `NODE_ENV=production` and real secrets, checked by
+`bash scripts/predeploy/secret-scan.sh`.
+
 | Component | URL | Notes |
 |---|---|---|
-| API gateway (only API entry point) | `http://localhost:8080` | Auth, wallet, game, realtime |
+| API gateway (only published service API) | `http://localhost:8080` | Auth, wallet, game, realtime; internal services have no host ports |
 | Web client | `http://localhost:5173` | `pnpm --filter web dev` |
 | Aviator client (imported) | `http://localhost:4000` | Static SPA; nginx proxies `/api/*` and `/socket.io/*` to the gateway |
 | Win2x (imported) | `http://localhost:8100` | Laravel + its own MySQL container; schema imported once on first boot |
@@ -146,22 +157,23 @@ docker compose -f infra/docker-compose.stack.yml ps    # wait for "healthy"
 
 Core-service env is derived from each service's **own** env schema, so the file
 cannot drift from what a service requires. Extension env is overridable with
-`BOT_STRATEGY`, `BOT_BASE_URL`, `WIN2X_APP_KEY`, `WIN2X_DB_*` and
-`WIN2X_ADMINER_ENABLED`. Every default in the generated file is a local
-development value.
+`BOT_STRATEGY`, `BOT_BASE_URL`, `WIN2X_APP_KEY` and `WIN2X_DB_*`. No credential
+is stored in the generated file: tokens, JWT keys, database/Redis passwords and
+the Win2x app key are all required `${VAR:?}` interpolations. No seeded
+superadmin is created — bootstrap an admin out of band and rotate it at first
+login.
 
-`public/adminer.php` in Win2x is denied at the Apache layer by default. Only set
-`WIN2X_ADMINER_ENABLED=true` on a port reachable from a trusted network.
+`public/adminer.php` is **not shipped in the Win2x image**. The
+`WIN2X_ADMINER_ENABLED` flag is not an access control: never add an adminer.php
+to a host reachable from the internet.
 
 ### Run one service, against local datastores
 
 ```bash
-docker run -d --name gp-postgres -e POSTGRES_USER=gp \
-  -e POSTGRES_PASSWORD=gp_dev_password -e POSTGRES_DB=gp \
-  -p 5432:5432 postgres:16-alpine
-docker run -d --name gp-redis -p 6379:6379 redis:7-alpine
-
-cp .env.example .env   # then fill in real values; never commit it
+cp .env.example .env   # fill in GP_DB_PASSWORD / REDIS_PASSWORD; never commit it
+set -a; . ./.env; set +a
+docker compose -f infra/docker-compose.yml up -d   # Postgres + Redis on 127.0.0.1
+```
 
 # every service that owns a schema. Each uses its own `--schema`, so a service
 # directory name is not always its schema name: `responsible-gaming` owns
@@ -192,6 +204,8 @@ that exist because a real class of defect was invisible to everything else.
 | `pnpm dockerfile:check` | images that build the wrong code or expose the wrong port |
 | `tools/detection evasion --max-recall-cost` | a detector weakened by a cheap adversary |
 | `ci.yml` `secrets` job | committed credentials, including full git history |
+| `scripts/predeploy/secret-scan.sh` | dev constants, high-entropy assignments, missing required env refs, non-loopback ports, and production with missing secrets |
+| `imported-extensions.yml` `npm audit --audit-level=high` | known-vulnerable dependencies in the imported apps (advisory for the two npm apps with an outstanding upgrade backlog; blocking for Win2x) |
 
 The last three are not ceremony. Each one exists because the failure it targets
 passed every other gate:
@@ -304,6 +318,9 @@ configuration flag.
   *"Upgrade to GitHub Pro or make this repository public to enable this
   feature."* Rulesets are gated identically. Until that is resolved, nothing
   prevents a force-push to `main`, and CI is advisory rather than required.
+  The scheduled `sync-gaming-branches.yml` job does **not** push: it verifies
+  pinned, signed upstream commits and publishes a review report; a human opens
+  the PR. `PUSH=1` is rejected by the script.
 - To fix: upgrade the account to GitHub Pro, then apply the settings in
   `docs/BRANCH-PROTECTION.md`, which contains the exact API calls used here.
 

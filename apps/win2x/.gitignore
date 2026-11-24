@@ -3,6 +3,10 @@
 /public/storage
 /storage/*.key
 /storage/framework/views/*.php
+# Never commit live session data; deploy must start with an empty session store.
+/storage/framework/sessions/*
+!/storage/framework/sessions/.gitignore
+!/storage/framework/sessions/.gitkeep
 /bootstrap/cache/*.php
 /vendor
 .env

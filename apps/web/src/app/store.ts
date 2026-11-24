@@ -14,8 +14,8 @@ import notificationSlice, {
 
 /**
  * Session + wallet + connection state (06_FRONTEND.md Part 2). Tokens live in
- * memory here; the spec also wants them in Capacitor Preferences, which the
- * native bridge handles when running inside the APK.
+ * memory here. In the APK they are additionally kept in Capacitor Preferences
+ * through the native bridge; on the web they are memory-only by design.
  */
 export interface User {
   id: string;
@@ -58,20 +58,19 @@ interface AuthState {
 const THEME_KEY = "gp.theme";
 
 /**
- * Session key: the token pair survives a reload.
+ * Native-only token key.
  *
- * 06_FRONTEND.md:77 keeps auth "tokens (in memory + Capacitor Preferences)",
- * and :125 has the splash "check stored token → Home or Login". The pair was
- * held only in the Redux store, which is memory: a refresh -- or opening the
- * app again -- dropped the session and bounced a signed-in player to /login,
- * so the splash's stored-token branch could never be taken on the web.
+ * The APK keeps the token pair in Capacitor Preferences (Keychain/Keystore-backed)
+ * so a signed-in player survives a cold start (06_FRONTEND.md:77, :125). The
+ * browser has no equivalent protected store: `localStorage` (and even
+ * `sessionStorage`) is readable by any script on the origin, so persisting a
+ * 15-minute access token — let alone the 30-day refresh token — there turns any
+ * XSS into a durable account takeover. On the web both tokens now live only in
+ * this module's Redux store and disappear on reload. The user must sign in
+ * again; that is the intended trade-off.
  *
- * On native the pair goes to Capacitor Preferences (Keychain/Keystore-backed)
- * through the bridge; `localStorage` is only the browser fallback. Reading
- * native storage is asynchronous, so the splash calls `hydrateStoredTokens()`
- * before its `/v1/auth/me` check. Only the pair is written; the user object is
- * re-fetched through `/v1/auth/me`, so nothing but tokens -- the thing the
- * server can re-validate -- outlives the page.
+ * Existing `gp.auth` values written by older builds are deleted on boot and on
+ * every session transition, so upgrading a browser does not leave a stale copy.
  */
 const TOKENS_KEY = "gp.auth";
 
@@ -80,53 +79,51 @@ interface StoredTokens {
   refreshToken: string | null;
 }
 
-function readStoredTokens(): StoredTokens | null {
-  // In an APK, never seed the store from the old WebView localStorage copy: it
-  // survives upgrades and would keep a token in a location the native storage
-  // migration is meant to remove.
-  if (isNative() || typeof localStorage === "undefined") return null;
-  try {
-    const raw = localStorage.getItem(TOKENS_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<StoredTokens>;
-    // a token that is not a non-empty string is not a token; treat it as absent
-    return typeof parsed.accessToken === "string" && parsed.accessToken.length > 0
-      ? { accessToken: parsed.accessToken, refreshToken: typeof parsed.refreshToken === "string" ? parsed.refreshToken : null }
-      : null;
-  } catch {
-    // corrupt or unreadable storage must not stop the app booting
-    return null;
+/** Remove the legacy WebView/browser copy wherever an old build may have put it. */
+function clearLegacyBrowserTokens(): void {
+  for (const name of ["localStorage", "sessionStorage"] as const) {
+    try {
+      globalThis[name]?.removeItem(TOKENS_KEY);
+    } catch {
+      // storage may be unavailable (private mode / opaque origin); in-memory
+      // state remains authoritative
+    }
   }
 }
+clearLegacyBrowserTokens();
 
 function persistTokens(tokens: StoredTokens): void {
-  // Fire-and-forget: the in-memory value is already authoritative, and storage
-  // is only there for the next launch. On native this writes to Preferences.
-  void storageSet(TOKENS_KEY, JSON.stringify(tokens));
-  if (isNative() && typeof localStorage !== "undefined") {
-    try { localStorage.removeItem(TOKENS_KEY); } catch { /* no-op */ }
-  }
+  // Native only. Fire-and-forget: the in-memory value is authoritative; Preferences
+  // is just there for the next launch. Web tokens are deliberately never written.
+  if (!isNative()) return;
+  void storageSet(TOKENS_KEY, JSON.stringify(tokens)).catch(() => {
+    // a failed Preferences write must not break the session that is in memory
+  });
+  clearLegacyBrowserTokens();
 }
 
 function clearStoredTokens(): void {
-  void storageRemove(TOKENS_KEY);
+  if (isNative()) void storageRemove(TOKENS_KEY).catch(() => undefined);
+  clearLegacyBrowserTokens();
 }
 
-/** Async rehydration for native storage; the browser path is a no-op duplicate read. */
+/**
+ * Async rehydration for native Preferences only. On the web there is nothing
+ * safe to rehydrate from, so this always returns null and the splash sends an
+ * anonymous visitor to login after the version check.
+ */
 export async function hydrateStoredTokens(): Promise<StoredTokens | null> {
+  if (!isNative()) return null;
   const raw = await storageGet(TOKENS_KEY);
+  clearLegacyBrowserTokens();
   if (!raw) return null;
   try {
     const parsed = JSON.parse(raw) as Partial<StoredTokens>;
     if (typeof parsed.accessToken !== "string" || parsed.accessToken.length === 0) return null;
-    const tokens: StoredTokens = {
+    return {
       accessToken: parsed.accessToken,
       refreshToken: typeof parsed.refreshToken === "string" ? parsed.refreshToken : null,
     };
-    if (isNative() && typeof localStorage !== "undefined") {
-      try { localStorage.removeItem(TOKENS_KEY); } catch { /* no-op */ }
-    }
-    return tokens;
   } catch {
     return null;
   }
@@ -150,14 +147,11 @@ function persistTheme(theme: ThemeChoice): void {
   }
 }
 
-/** Restored once at module load, so the splash's first render can already see it. */
-const storedTokens = readStoredTokens();
-
 const initialState: AuthState = {
   status: "idle",
   user: null,
-  accessToken: storedTokens?.accessToken ?? null,
-  refreshToken: storedTokens?.refreshToken ?? null,
+  accessToken: null,
+  refreshToken: null,
   balance: "0",
   currency: "₹",
   vipTier: "Bronze",
@@ -194,7 +188,7 @@ const slice = createSlice({
      * user from `/v1/auth/me`. It must not re-dispatch sessionEstablished here:
      * a 401 on that `me()` call can silently refresh the pair inside the api
      * client, and replaying the old token from the splash's closure would put
-     * the expired one back into the store (and into localStorage).
+     * the expired one back into the store (and, on native, into Preferences).
      */
     sessionRestored(state, action: PayloadAction<{ user: User }>) {
       state.status = "authenticated";

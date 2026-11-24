@@ -6,3 +6,4 @@ vendor
 !.env.example
 storage/logs/*
 bootstrap/cache/*
+storage/framework/sessions/*

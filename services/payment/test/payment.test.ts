@@ -6,7 +6,7 @@ import { paymentEnvSchema, confirmationRequirements, type PaymentEnv } from "../
 import { buildPaymentService } from "../src/app.js";
 import { FakePaymentRepository } from "./fake-repo.js";
 import {
-  deriveDepositAddress,
+  isValidDepositAddress,
   isFullyConfirmed,
   isPositiveAmount,
   normaliseAmount,
@@ -77,17 +77,17 @@ describe("payment rules", () => {
     expect(resolveNetwork("XYZ", "XYZ")).toBeNull();
   });
 
-  it("derives a stable, network-scoped address that hides the user id", () => {
-    const a = deriveDepositAddress("user-1", "BTC", "BTC", 0, "seed");
-    const b = deriveDepositAddress("user-1", "BTC", "BTC", 0, "seed");
-    const c = deriveDepositAddress("user-1", "BTC", "BTC", 1, "seed");
-    const d = deriveDepositAddress("user-2", "BTC", "BTC", 0, "seed");
-    expect(a).toBe(b); // stable
-    expect(a).not.toBe(c); // unique per derivation index
-    expect(a).not.toBe(d); // unique per user
-    expect(a.startsWith("bc1q")).toBe(true);
-    expect(a).not.toContain("user-1");
-    expect(deriveDepositAddress("user-1", "USDT", "TRC20", 0, "seed").startsWith("T")).toBe(true);
+  it("accepts only real, network-shaped deposit addresses", () => {
+    expect(isValidDepositAddress("BTC", "BTC", "bc1q" + "q".repeat(38))).toBe(true);
+    expect(isValidDepositAddress("USDT", "TRC20", "T" + "a".repeat(33))).toBe(true);
+    expect(isValidDepositAddress("ETH", "ERC20", "0x" + "a".repeat(40))).toBe(true);
+    expect(isValidDepositAddress("SOL", "SOL", "a".repeat(44))).toBe(true);
+    // the old SHA256/service-token placeholders must never pass
+    expect(isValidDepositAddress("BTC", "BTC", "bc1q" + "1".repeat(38))).toBe(false); // hex placeholder, '1' is not bech32
+    expect(isValidDepositAddress("BTC", "BTC", "bc1q" + "b".repeat(38))).toBe(false); // 'b' is not bech32 data
+    expect(isValidDepositAddress("USDT", "TRC20", "0x" + "a".repeat(40))).toBe(false);
+    expect(isValidDepositAddress("ETH", "ERC20", "T" + "a".repeat(33))).toBe(false);
+    expect(isValidDepositAddress("XYZ", "XYZ", "anything")).toBe(false);
   });
 
   it("verifies webhook signatures in constant time and rejects tampering", () => {
@@ -117,7 +117,27 @@ describe("payment service HTTP", () => {
     published = [];
   });
 
-  const build = (wallet: boolean = true) =>
+  // Deterministic *format-valid* addresses from a test custody seam. Production
+  // supplies a real HD/KMS deriver; the service never derives from a seed here.
+  const bech32Suffix = "023456789";
+  const base58Suffix = "123456789";
+  const addressFor = (network: string, index: number): string => {
+    const net = network.toUpperCase();
+    if (net === "BTC") return `bc1q${"q".repeat(37)}${bech32Suffix[index % 9]}`;
+    if (net === "TRC20") return `T${"a".repeat(32)}${base58Suffix[index % 9]}`;
+    if (net === "SOL") return `${"a".repeat(43)}${base58Suffix[index % 9]}`;
+    return `0x${"a".repeat(39)}${(index % 16).toString(16)}`;
+  };
+  const benignRisk = async () => ({
+    balance: "10000",
+    depositedLast30d: "10000",
+    deviceAccountCount: 1,
+    accountDeviceCount: 1,
+    winStreak: 0,
+    isNewAccount: false,
+  });
+
+  const build = (wallet: boolean = true, opts: { risk?: boolean; deriver?: boolean } = {}) =>
     buildPaymentService({
       env,
       repo,
@@ -141,7 +161,10 @@ describe("payment service HTTP", () => {
               },
           }
         : null,
-      addressSeed: "test-seed",
+      addressDeriver: opts.deriver === false
+        ? null
+        : { derive: ({ network, index }) => addressFor(network, index) },
+      riskSignals: opts.risk === false ? undefined : benignRisk,
     });
 
   const sign = (body: unknown, secret: string) =>
@@ -330,7 +353,7 @@ describe("payment service HTTP", () => {
     // below the review threshold, so it is approved immediately with no human involved
     const res = await app.inject({
       method: "POST", url: "/v1/payments/withdraw", headers: user,
-      payload: { method: "crypto", amount: "50.00000000", destination: { address: "0xabc" } },
+      payload: { method: "crypto", amount: "50.00000000", destination: { address: "0xabc" }, idempotencyKey: "w-50-a" },
     });
     expect(res.statusCode).toBe(201);
     expect(res.json().data.status).toBe("approved");
@@ -345,7 +368,7 @@ describe("payment service HTTP", () => {
     debits.fail = true;
     const res = await app.inject({
       method: "POST", url: "/v1/payments/withdraw", headers: user,
-      payload: { method: "crypto", amount: "50.00000000", destination: { address: "0xabc" } },
+      payload: { method: "crypto", amount: "50.00000000", destination: { address: "0xabc" }, idempotencyKey: "w-50-a" },
     });
     expect(res.statusCode).toBe(422);
     // no withdrawal row the operator could pay out against money that was never taken
@@ -357,7 +380,7 @@ describe("payment service HTTP", () => {
     const app = await build();
     const req = await app.inject({
       method: "POST", url: "/v1/payments/withdraw", headers: user,
-      payload: { method: "crypto", amount: "5000.00000000", destination: { address: "0xabc" } },
+      payload: { method: "crypto", amount: "5000.00000000", destination: { address: "0xabc" }, idempotencyKey: "w-5000-a" },
     });
     expect(req.json().data.status).toBe("awaiting_approval");
     // held means held: nothing is taken until a decision is made
@@ -393,17 +416,17 @@ describe("payment service HTTP", () => {
     const app = await build();
     const req = await app.inject({
       method: "POST", url: "/v1/payments/withdraw", headers: user,
-      payload: { method: "crypto", amount: "5000.00000000", destination: { address: "0xabc" } },
+      payload: { method: "crypto", amount: "5000.00000000", destination: { address: "0xabc" }, idempotencyKey: "w-5000-a" },
     });
     const id = req.json().data.paymentId;
     const headers = { "x-service-token": env.SERVICE_TOKEN };
 
     expect((await app.inject({
-      method: "POST", url: `/internal/payments/${id}/review`, headers, payload: { decision: "rejected" },
+      method: "POST", url: `/internal/payments/${id}/review`, headers, payload: { decision: "rejected", adminId: "11111111-1111-4111-8111-111111111111" },
     })).statusCode).toBe(200);
     // now rejected: approving it must not quietly re-decide it
     expect((await app.inject({
-      method: "POST", url: `/internal/payments/${id}/review`, headers, payload: { decision: "approved" },
+      method: "POST", url: `/internal/payments/${id}/review`, headers, payload: { decision: "approved", adminId: "11111111-1111-4111-8111-111111111111" },
     })).statusCode).toBe(409);
     // and nothing was taken
     expect(debits).toHaveLength(0);
@@ -414,18 +437,18 @@ describe("payment service HTTP", () => {
     const app = await build();
     const req = await app.inject({
       method: "POST", url: "/v1/payments/withdraw", headers: user,
-      payload: { method: "crypto", amount: "5000.00000000", destination: { address: "0xabc" } },
+      payload: { method: "crypto", amount: "5000.00000000", destination: { address: "0xabc" }, idempotencyKey: "w-5000-a" },
     });
     const id = req.json().data.paymentId;
     const headers = { "x-service-token": env.SERVICE_TOKEN };
     await app.inject({
       method: "POST", url: `/internal/payments/${id}/review`, headers,
-      payload: { decision: "approved", adminId: "admin-1" },
+      payload: { decision: "approved", adminId: "11111111-1111-4111-8111-111111111111" },
     });
     debits.fail = true;
     const res = await app.inject({
       method: "POST", url: `/internal/payments/${id}/review`, headers,
-      payload: { decision: "approved", adminId: "admin-2" },
+      payload: { decision: "approved", adminId: "22222222-2222-4222-8222-222222222222" },
     });
     expect(res.statusCode).toBe(422);
     const row = (await repo.findById(id))!;
@@ -437,7 +460,7 @@ describe("payment service HTTP", () => {
     const app = await build();
     const res = await app.inject({
       method: "POST", url: "/v1/payments/withdraw", headers: user,
-      payload: { method: "crypto", amount: "2500", currency: "USDT", destination: { address: "TXYZ" } },
+      payload: { method: "crypto", amount: "2500", currency: "USDT", destination: { address: "TXYZ" }, idempotencyKey: "w-2500" },
     });
     expect(res.statusCode).toBe(201);
     expect(res.json().data).toMatchObject({ status: "awaiting_approval", requiresApproval: true });
@@ -450,7 +473,7 @@ describe("payment service HTTP", () => {
     const app = await build();
     const res = await app.inject({
       method: "POST", url: "/v1/payments/withdraw", headers: user,
-      payload: { method: "crypto", amount: "50", destination: { address: "TXYZ" } },
+      payload: { method: "crypto", amount: "50", destination: { address: "TXYZ" }, idempotencyKey: "w-50" },
     });
     expect(res.json().data).toMatchObject({ status: "approved", requiresApproval: false });
     await app.close();
@@ -460,7 +483,7 @@ describe("payment service HTTP", () => {
     const app = await build();
     const created = await app.inject({
       method: "POST", url: "/v1/payments/withdraw", headers: user,
-      payload: { method: "crypto", amount: "50", destination: { address: "TXYZ" } },
+      payload: { method: "crypto", amount: "50", destination: { address: "TXYZ" }, idempotencyKey: "w-50" },
     });
     const id = created.json().data.paymentId;
     const res = await app.inject({ method: "GET", url: `/v1/payments/${id}`, headers: { "x-user-id": "someone-else" } });
@@ -484,7 +507,7 @@ describe("payment service HTTP", () => {
     const app = await build();
     const created = await app.inject({
       method: "POST", url: "/v1/payments/withdraw", headers: user,
-      payload: { method: "fiat", amount: "50", destination: { accountNumber: "1234567890", ifsc: "X0" } },
+      payload: { method: "fiat", amount: "50", destination: { accountNumber: "1234567890", ifsc: "X0" }, idempotencyKey: "w-fiat-50" },
     });
     const id = created.json().data.paymentId;
     const res = await app.inject({ method: "GET", url: `/v1/payments/${id}`, headers: user });
@@ -503,7 +526,7 @@ describe("payment service HTTP", () => {
     const app = await build();
     const created = await app.inject({
       method: "POST", url: "/v1/payments/withdraw", headers: user,
-      payload: { method: "crypto", amount: "5000", destination: { address: "TXYZ" } },
+      payload: { method: "crypto", amount: "5000", destination: { address: "TXYZ" }, idempotencyKey: "w-5000" },
     });
     const id = created.json().data.paymentId;
 
@@ -513,15 +536,15 @@ describe("payment service HTTP", () => {
 
     const first = await app.inject({
       method: "POST", url: `/internal/payments/${id}/review`, headers: service,
-      payload: { decision: "approved", adminId: "admin-1" },
+      payload: { decision: "approved", adminId: "11111111-1111-4111-8111-111111111111" },
     });
     expect(first.json().data.status).toBe("awaiting_second_approval");
     const second = await app.inject({
       method: "POST", url: `/internal/payments/${id}/review`, headers: service,
-      payload: { decision: "approved", adminId: "admin-2" },
+      payload: { decision: "approved", adminId: "22222222-2222-4222-8222-222222222222" },
     });
     expect(second.json().data.status).toBe("approved");
-    expect((await repo.findById(id))?.reviewedBy).toBe("admin-1");
+    expect((await repo.findById(id))?.reviewedBy).toBe("22222222-2222-4222-8222-222222222222");
     await app.close();
   });
 
@@ -530,9 +553,144 @@ describe("payment service HTTP", () => {
     const dep = await app.inject({ method: "POST", url: "/v1/payments/deposit/crypto", headers: user, payload: { coin: "BTC", network: "BTC" } });
     const res = await app.inject({
       method: "POST", url: `/internal/payments/${dep.json().data.paymentId}/review`, headers: service,
-      payload: { decision: "approved" },
+      payload: { decision: "approved", adminId: "11111111-1111-4111-8111-111111111111" },
     });
     expect(res.statusCode).toBe(400);
+    await app.close();
+  });
+
+  it("requires an idempotency key on withdrawal and replays without a second debit", async () => {
+    const app = await build();
+    const base = { method: "crypto", amount: "50", destination: { address: "TXYZ" } };
+    const missing = await app.inject({ method: "POST", url: "/v1/payments/withdraw", headers: user, payload: base });
+    expect(missing.statusCode).toBe(400);
+    expect(missing.json().error.message).toContain("idempotencyKey");
+
+    const payload = { ...base, idempotencyKey: "withdraw-replay-1" };
+    const first = await app.inject({ method: "POST", url: "/v1/payments/withdraw", headers: user, payload });
+    const second = await app.inject({ method: "POST", url: "/v1/payments/withdraw", headers: user, payload });
+    expect(first.statusCode).toBe(201);
+    expect(second.statusCode).toBe(201);
+    expect(second.json().data.paymentId).toBe(first.json().data.paymentId);
+    expect(repo.payments).toHaveLength(1);
+    expect(debits).toHaveLength(1);
+    // the wallet key is derived from the persisted payment id, not a random request value
+    expect(debits[0]!.idempotencyKey).toBe(`withdrawal:${first.json().data.paymentId}`);
+    await app.close();
+  });
+
+  it("does not record a withdrawal when the wallet debit fails", async () => {
+    const app = await build();
+    debits.fail = true;
+    const res = await app.inject({
+      method: "POST", url: "/v1/payments/withdraw", headers: user,
+      payload: { method: "crypto", amount: "50", destination: { address: "TXYZ" }, idempotencyKey: "w-fail" },
+    });
+    expect(res.statusCode).toBe(422);
+    expect(debits).toHaveLength(1);
+    expect(repo.payments.filter((p) => p.direction === "withdrawal")).toHaveLength(0);
+    await app.close();
+  });
+
+  it("fails closed to review hold when real risk signals are unavailable or incomplete", async () => {
+    const noSignals = await build(true, { risk: false });
+    const held = await noSignals.inject({
+      method: "POST", url: "/v1/payments/withdraw", headers: user,
+      payload: { method: "crypto", amount: "50", destination: { address: "TXYZ" }, idempotencyKey: "w-no-signals" },
+    });
+    expect(held.json().data).toMatchObject({ status: "awaiting_approval", requiresApproval: true });
+    expect(debits).toHaveLength(0);
+    await noSignals.close();
+
+    const incomplete = await buildPaymentService({
+      env, repo, redis: new RedisMock() as unknown as TypeRedis,
+      addressDeriver: { derive: ({ network, index }) => addressFor(network, index) },
+      riskSignals: async () => ({ balance: "10000" } as any),
+    });
+    const held2 = await incomplete.inject({
+      method: "POST", url: "/v1/payments/withdraw", headers: user,
+      payload: { method: "crypto", amount: "50", destination: { address: "TXYZ" }, idempotencyKey: "w-incomplete" },
+    });
+    expect(held2.json().data.status).toBe("awaiting_approval");
+    await incomplete.close();
+  });
+
+  it("rejects a withdrawal when real risk signals put it in the freeze band", async () => {
+    // Many accounts on one device + many devices on this account is real fraud
+    // signal data supplied by the risk client, not a hardcoded assumption.
+    const app = await buildPaymentService({
+      env, repo, redis: new RedisMock() as unknown as TypeRedis,
+      addressDeriver: { derive: ({ network, index }) => addressFor(network, index) },
+      riskSignals: async () => ({
+        balance: "150", depositedLast30d: "1000",
+        deviceAccountCount: 10, accountDeviceCount: 10, winStreak: 20, isNewAccount: true,
+      }),
+    });
+    const res = await app.inject({
+      method: "POST", url: "/v1/payments/withdraw", headers: user,
+      payload: { method: "crypto", amount: "150", destination: { address: "TXYZ" }, idempotencyKey: "w-freeze" },
+    });
+    expect(res.json().data.status).toBe("rejected");
+    await app.close();
+  });
+
+  it("never issues a fabricated deposit address without a custody deriver", async () => {
+    const noDeriver = await build(true, { deriver: false });
+    const res = await noDeriver.inject({
+      method: "POST", url: "/v1/payments/deposit/crypto", headers: user, payload: { coin: "BTC", network: "BTC" },
+    });
+    expect(res.statusCode).toBe(503);
+    expect(res.body).not.toContain("bc1q");
+    expect(repo.addresses).toHaveLength(0);
+    await noDeriver.close();
+
+    const badDeriver = await buildPaymentService({
+      env, repo, redis: new RedisMock() as unknown as TypeRedis,
+      addressDeriver: { derive: () => "bc1q" + "not-a-real-address" },
+    });
+    const bad = await badDeriver.inject({
+      method: "POST", url: "/v1/payments/deposit/crypto", headers: user, payload: { coin: "BTC", network: "BTC" },
+    });
+    // an invalid derivation must not be persisted or handed to a player
+    expect(bad.statusCode).toBe(500);
+    expect(repo.addresses).toHaveLength(0);
+    await badDeriver.close();
+  });
+
+  it("refuses to boot in production without a secure address deriver", async () => {
+    await expect(buildPaymentService({
+      env: { ...env, NODE_ENV: "production" }, repo,
+      redis: new RedisMock() as unknown as TypeRedis,
+    })).rejects.toThrow(/ADDRESS_DERIVER_REQUIRED/);
+  });
+
+  it("requires a valid adminId and two distinct approvers before charging", async () => {
+    const app = await build();
+    const req = await app.inject({
+      method: "POST", url: "/v1/payments/withdraw", headers: user,
+      payload: { method: "crypto", amount: "5000", destination: { address: "TXYZ" }, idempotencyKey: "w-dual" },
+    });
+    const id = req.json().data.paymentId;
+    const review = (adminId?: string) => app.inject({
+      method: "POST", url: `/internal/payments/${id}/review`, headers: service,
+      payload: { decision: "approved", ...(adminId ? { adminId } : {}) },
+    });
+
+    expect((await review()).statusCode).toBe(400);
+    expect((await review("not-a-uuid")).statusCode).toBe(400);
+    const first = await review("11111111-1111-4111-8111-111111111111");
+    expect(first.statusCode).toBe(200);
+    expect((await review("11111111-1111-4111-8111-111111111111")).statusCode).toBe(409);
+    const rowBefore = (await repo.findById(id))!;
+    expect(rowBefore.firstApproverId).toBe("11111111-1111-4111-8111-111111111111");
+    expect(rowBefore.secondApproverId).toBeNull();
+    expect(debits).toHaveLength(0);
+
+    const second = await review("22222222-2222-4222-8222-222222222222");
+    expect(second.statusCode).toBe(200);
+    const rowAfter = (await repo.findById(id))!;
+    expect(rowAfter.secondApproverId).toBe("22222222-2222-4222-8222-222222222222");
+    expect(debits).toHaveLength(1);
     await app.close();
   });
 });

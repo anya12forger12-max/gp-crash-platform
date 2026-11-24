@@ -2,6 +2,10 @@ FROM node:20-slim
 
 WORKDIR /app
 
+# Puppeteer downloads Chromium during `npm ci`. Put it in a shared location so
+# the unprivileged runtime user can execute it after the build stage finishes.
+ENV PUPPETEER_CACHE_DIR=/opt/puppeteer
+
 # Install puppeteer dependencies
 RUN apt-get update && apt-get install -y \
     ca-certificates \
@@ -28,7 +32,7 @@ RUN apt-get update && apt-get install -y \
     && rm -rf /var/lib/apt/lists/*
 
 COPY package*.json ./
-RUN npm ci
+RUN npm ci && chown -R node:node "$PUPPETEER_CACHE_DIR"
 
 COPY . .
 
@@ -37,6 +41,10 @@ COPY . .
 # bot was written for; override it only when targeting a compatible client.
 ENV BOT_STRATEGY=moderate \
     BOT_HEADLESS=true
+
+# Chromium writes its profile under /tmp and the node user's home directory.
+RUN mkdir -p /home/node/.cache && chown -R node:node /home/node
+USER node
 
 EXPOSE 3000
 

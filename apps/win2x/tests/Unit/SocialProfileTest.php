@@ -82,4 +82,46 @@ final class SocialProfileTest extends TestCase
         $this->assertSame('Player', $profile->name);
         $this->assertSame('', $profile->avatar);
     }
+
+    public function testMarkupAndControlCharactersAreStrippedFromNames(): void
+    {
+        $profile = SocialProfile::fromSocialite((object) [
+            'id' => '123',
+            'name' => "<img src=x onerror=alert(1)>\nAda\tLovelace\x00",
+        ], 'google');
+
+        $this->assertSame('Ada Lovelace', $profile->name);
+        $this->assertStringNotContainsString('<', $profile->name);
+        $this->assertSame('Player', SocialProfile::sanitizeName("<script>\n</script>"));
+    }
+
+    public function testOnlyPublicHttpsAvatarUrlsAreStored(): void
+    {
+        $this->assertSame(
+            'https://cdn.example/ada.png',
+            SocialProfile::sanitizeAvatar('https://cdn.example/ada.png')
+        );
+
+        foreach ([
+            'javascript:alert(1)',
+            'http://cdn.example/ada.png',
+            'https://user:pass@cdn.example/ada.png',
+            'https://127.0.0.1/ada.png',
+            'https://localhost/ada.png',
+            'https://cdn.example/ada.png" onerror="alert(1)',
+        ] as $avatar) {
+            $this->assertSame('', SocialProfile::sanitizeAvatar($avatar), $avatar);
+        }
+    }
+
+    public function testConfiguredAvatarHostAllowlistIsEnforced(): void
+    {
+        config(['security.avatar_hosts' => ['cdn.example', '*.trusted.example']]);
+
+        $this->assertSame('https://cdn.example/a.png', SocialProfile::sanitizeAvatar('https://cdn.example/a.png'));
+        $this->assertSame('https://img.trusted.example/a.png', SocialProfile::sanitizeAvatar('https://img.trusted.example/a.png'));
+        $this->assertSame('', SocialProfile::sanitizeAvatar('https://evil.example/a.png'));
+
+        config(['security.avatar_hosts' => []]);
+    }
 }

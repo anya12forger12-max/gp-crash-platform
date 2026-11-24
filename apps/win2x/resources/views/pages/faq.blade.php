@@ -45,9 +45,9 @@
                 </div>
             </div>
             <div class="faq-content">
-                <p>The random number generator creates provable and completely honest random numbers that are used to determine the result of each game played on the site.</p>
-                <p>Each user can check the outcome of any game in a completely deterministic way. Providing a single parameter - the client cache, the inputs of the random number generator, {{$settings->sitename}} can't manipulate the results to his advantage.</p>
-                <p>Random number generator {{$settings->sitename}} allows each game to request any number of random numbers from a given client seed, server seed, and one-time number.</p>
+                <p>Rounds marked as verifiable use commit/reveal: a hash of the server seed is published before the bet, and the server seed, client seed and bet data are revealed after settlement. You can recompute the outcome from those values in the check dialog.</p>
+                <p>Not every game on this legacy site participates in that protocol. If the checker says a hash is a legacy lookup token, the outcome cannot be independently verified and may have been adjusted by the house. Only a successful commit/reveal verification is proof.</p>
+                <p>For verifiable rounds, {{$settings->sitename}} cannot change the outcome after the bet is committed.</p>
             </div>
         </div>
         <div class="faq-item">

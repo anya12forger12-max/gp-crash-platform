@@ -9,6 +9,7 @@ use Illuminate\Support\Facades\Input;
 use Illuminate\Support\Facades\Cookie;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Session;
+use App\Support\UserCache;
 
 class AuthController extends Controller {
 
@@ -105,7 +106,9 @@ class AuthController extends Controller {
 
     public function logout()
     {
-		Cache::flush();
+		// Never flush the shared cache: one user's logout must not clear
+		// throttles, game state or API nonces for every other player.
+		if($this->user) UserCache::forget((int) $this->user->id);
         Auth::logout();
 		Session::flush();
         return redirect()->intended('/');

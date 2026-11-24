@@ -3,6 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { Button, Card, CopyField, ErrorState, SectionTitle, Select, Skeleton, Badge } from "@gp/ui";
 import { endpoints } from "../../api/client.js";
 import { DepositQr } from "./qr-code.js";
+import { isAllowedPaymentRedirect } from "./payment-redirect.js";
 
 export function CryptoDepositScreen() {
   const navigate = useNavigate();
@@ -74,8 +75,17 @@ export function FiatDepositScreen() {
     try {
       const r = await endpoints.depositFiat({ amount, provider });
       setPaymentId(r.paymentId);
-      // in-app browser outside the APK; new tab inside it during dev
-      window.open(r.redirectUrl, "_blank");
+      // The deposit itself succeeded, but the browser only ever navigates to
+      // an exact allowlisted HTTPS checkout for the selected provider.
+      if (!isAllowedPaymentRedirect(r.redirectUrl, provider)) {
+        setError("The payment provider returned an unsafe redirect URL. No page was opened.");
+        return;
+      }
+      // in-app browser outside the APK; new tab inside it during dev.
+      // noopener/noreferrer stops the checkout from reading this window or the
+      // referrer (which could contain a referral code or session hint).
+      const checkout = window.open(r.redirectUrl, "_blank", "noopener,noreferrer");
+      if (checkout) checkout.opener = null;
     } catch (e) { setError(e instanceof Error ? e.message : "Could not create deposit"); }
     finally { setBusy(false); }
   };

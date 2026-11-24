@@ -1,3 +1,30 @@
+// Escape every server-provided value before interpolating it into HTML.
+// jQuery .html()/.append() parse their arguments as markup, so concatenation
+// of API/socket data is an XSS sink even when the server stores the value.
+if (typeof window.escapeHtml !== 'function') {
+	window.escapeHtml = function (value) {
+		return String(value === null || value === undefined ? '' : value).replace(/[&<>"']/g, function (ch) {
+			return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch];
+		});
+	};
+}
+var escapeHtml = window.escapeHtml;
+
+// Avatars are only accepted from public HTTPS origins by the server; enforce
+// the same rule in the browser before writing a URL into an attribute.
+if (typeof window.safeAvatarUrl !== 'function') {
+	window.safeAvatarUrl = function (value) {
+		try {
+			var url = new URL(String(value || ''), window.location.origin);
+			if (url.protocol !== 'https:') return '';
+			return window.escapeHtml(url.href);
+		} catch (e) {
+			return '';
+		}
+	};
+}
+var safeAvatarUrl = window.safeAvatarUrl;
+
 $(document).ready(function() {
 	initBalance();
 	const container = document.querySelector('.chat-conversation-inner');
@@ -230,7 +257,7 @@ $(document).ready(function() {
 				if(data.success) {
 					var html = '';
 						html += '<div class="user-modal__head">';
-						html += '<div class="avatar"><img src="'+ escapeHtml(data.info['avatar']) +'" alt=""></div>';
+						html += '<div class="avatar"><img src="'+ safeAvatarUrl(data.info['avatar']) +'" alt=""></div>';
 						html += '<div class="user-block"><div class="user-name"><span class="sanitize-name"><span class="sanitize-text">'+ escapeHtml(data.info['username']) +'</span></span></div></div>';
 						html += '</div>';
 						html += '<div class="card-stats">';
@@ -239,21 +266,21 @@ $(document).ready(function() {
 						html += '<div class="item-value positive">';
 						html += '<div class="icon-wrapper">';
 						html += '<svg class="icon icon-coin"><use xlink:href="/img/symbols.svg#icon-coin"></use></svg>';
-						html += '</div> '+ data.info['betAmount'] +'</div>';
+						html += '</div> '+ escapeHtml(data.info['betAmount']) +'</div>';
 						html += '</div>';
 						html += '<div class="stats-item">';
 						html += '<div class="item-label">Total games</div>';
-						html += '<div class="item-value">'+ data.info['totalGames'] +'</div>';
+						html += '<div class="item-value">'+ escapeHtml(data.info['totalGames']) +'</div>';
 						html += '</div>';
 						html += '</div>';
 						html += '<div class="card-stats">';
 						html += '<div class="stats-item">';
 						html += '<div class="item-label">Victories</div>';
-						html += '<div class="item-value">'+ data.info['wins'] +'</div>';
+						html += '<div class="item-value">'+ escapeHtml(data.info['wins']) +'</div>';
 						html += '</div>';
 						html += '<div class="stats-item">';
 						html += '<div class="item-label">Defeats</div>';
-						html += '<div class="item-value">'+ data.info['lose'] +'</div>';
+						html += '<div class="item-value">'+ escapeHtml(data.info['lose']) +'</div>';
 						html += '</div>';
 						html += '</div>';
 					$('#userModal .user-modal__container').html(html);
@@ -364,7 +391,7 @@ $(document).ready(function() {
             type    : $(this).attr('method'),
             data    : $(this).serialize(),
             success : function(data) {
-                if(data.success) {
+                if(data.success && typeof data.form === 'string' && /^\s*<form\b/i.test(data.form)) {
 					$('body').append(data.form);
 					document.getElementById("coinPayForm").submit();
                 } else {
@@ -530,6 +557,21 @@ $(document).ready(function() {
                     $('#gameNumber').text('');
                     $('.fair-table').slideUp();
                 }
+                // .text() is used so provider-controlled values can never be
+                // parsed as markup.
+                if(data.verifiable === false && data.disclaimer) {
+                    $('#fairProof').text(data.disclaimer).show();
+                } else if(data.seed_commitment) {
+                    $('#fairProof').text(
+                        'Bet: ' + data.bet_data + '\n' +
+                        'Seed commitment: ' + data.seed_commitment + '\n' +
+                        'Commitment: ' + data.commit_hash + '\n' +
+                        'Server seed: ' + data.server_seed + '\n' +
+                        'Client seed: ' + data.client_seed
+                    ).show();
+                } else {
+                    $('#fairProof').hide();
+                }
                 $.notify({
                     type: data.type,
                     message: data.msg
@@ -626,15 +668,17 @@ $(document).ready(function() {
 		}
     })
 	.on('chat', function (data) {
+		var chatTime = Number.isFinite(Number(data.time2)) ? Number(data.time2) : 0;
+		var userId = escapeHtml(data.unique_id);
 		if(admin == 1 || moder == 1) {
             var panel = '';
 			if(!data.ban) {
 				panel += '<div class="delete">';
-				panel += '<button type="button" class="btn btn-light" onclick="chatdelet('+ data.time2 +')">';
+				panel += '<button type="button" class="btn btn-light" onclick="chatdelet('+ chatTime +')">';
 				panel += '<svg class="icon"><use xlink:href="/img/symbols.svg#icon-close"></use></svg><span>Delete</span>';
 				panel += '</button>';
 				if(!data.admin) {
-					panel += '<button type="button" class="btn btn-light btnBan" data-name="' + escapeHtml(data.username) + '" data-id="' + data.unique_id + '">';
+					panel += '<button type="button" class="btn btn-light btnBan" data-name="' + escapeHtml(data.username) + '" data-id="' + userId + '">';
 					panel += '<svg class="icon">';
 					panel += '<use xlink:href="/img/symbols.svg#icon-ban"></use>';
 					panel += '</svg><span>Ban</span></button>';
@@ -642,11 +686,11 @@ $(document).ready(function() {
 				panel += '</div>';
 			} else {
 				panel += '<div class="delete">';
-				panel += '<button type="button" class="btn btn-light" onclick="chatdelet('+ data.time2 +')">';
+				panel += '<button type="button" class="btn btn-light" onclick="chatdelet('+ chatTime +')">';
 				panel += '<svg class="icon"><use xlink:href="/img/symbols.svg#icon-close"></use></svg><span>Delete</span>';
 				panel += '</button>';
 				if(!data.admin) {
-					panel += '<button type="button" class="btn btn-light btnUnBan" data-name="' + escapeHtml(data.username) + '" data-id="' + data.unique_id + '">';
+					panel += '<button type="button" class="btn btn-light btnUnBan" data-name="' + escapeHtml(data.username) + '" data-id="' + userId + '">';
 					panel += '<svg class="icon">';
 					panel += '<use xlink:href="/img/symbols.svg#icon-ban"></use>';
 					panel += '</svg><span>Unban</span>';
@@ -662,13 +706,13 @@ $(document).ready(function() {
         if(data.admin) name = '<span class="admin-badge isAdmin" data-toggle="tooltip" data-placement="top" title="Admin"><span class=""><svg class="icon icon-a"><use xlink:href="/img/symbols.svg#icon-a"></use></svg></span></span> Admin ';
         if(data.moder) name = '<span class="admin-badge isModerator" data-toggle="tooltip" data-placement="top" title="Moder"><span class=""><svg class="icon icon-m"><use xlink:href="/img/symbols.svg#icon-m"></use></svg></span></span> ' + escapeHtml(data.username);
         if(data.youtuber) name = '<span class="admin-badge isYouTuber" data-toggle="tooltip" data-placement="top" title="YouTuber"><span class=""><svg class="icon icon-y"><use xlink:href="/img/symbols.svg#icon-y"></use></svg></span></span> ' + escapeHtml(data.username);
-		var messages = data.messages;
+		var messages = escapeHtml(data.messages);
 		$('.chat-conversation-inner').append(
-			'<div class="message-block user_' + data.unique_id + '" id="chatm_' + data.time2 + '" >' +
-			'<div class="message-avatar ' + type + '"><img src="' + escapeHtml(data.avatar) + '" alt=""></div>' +
+			'<div class="message-block user_' + userId + '" id="chatm_' + chatTime + '" >' +
+			'<div class="message-avatar ' + type + '"><img src="' + safeAvatarUrl(data.avatar) + '" alt=""></div>' +
 			'<div class="message-content">' +
 			'<div>' +
-			'<button class="user-link" type="button" data-id="' + data.unique_id + '">' +
+			'<button class="user-link" type="button" data-id="' + userId + '">' +
 			'<span class="sanitize-name">' +
 			'<span class="sanitize-text">' + name + '<span>&nbsp;</span></span>' +
 			'</span>' +

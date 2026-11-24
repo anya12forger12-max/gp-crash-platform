@@ -8,11 +8,18 @@
     />
     <meta name="theme-color" content="#0B0E14" />
     <meta name="description" content="Provably fair crash betting — place your stake, cash out before it flies away." />
+    <!--
+      Filled at build time from vite.config.ts. Production allows only same-origin
+      assets plus the hashed theme bootstrap below; an injected inline script has
+      different bytes and is blocked. `frame-ancestors` cannot be expressed in a
+      meta tag, so the host must also send that header (see docs/DECISIONS.md).
+    -->
+    <meta http-equiv="Content-Security-Policy" content="%VITE_APP_CSP%" />
     <link rel="manifest" href="/manifest.json" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="apple-touch-icon" href="/icon-192.png" />
     <title>Aviator</title>
-    <script>
+    <script id="theme-bootstrap">
       // Apply the theme before first paint so a light-theme user never sees a
       // dark flash (and vice versa) on launch.
       (function () {

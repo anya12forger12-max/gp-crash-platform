@@ -1,16 +1,26 @@
 import { describe, it, expect, beforeEach } from "vitest";
+import { generateKeyPairSync, verify } from "node:crypto";
 import { otaEnvSchema, type OtaEnv } from "../src/env.js";
 import { buildOtaService } from "../src/app.js";
 import { compareVersions, isSafeFilename, isSha256, nativeGateBlocker, resolveVersion } from "../src/bundle.js";
+import { canonicalSignedPayload } from "../src/signature.js";
 import { FakeOtaRepository } from "./fake-repo.js";
 
+// A fresh keypair per test process: the service must never ship a signing key,
+// and a test key in the repo would be one more key to confuse with production.
+const keys = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
+const privateKeyPem = keys.privateKey.export({ type: "pkcs8", format: "pem" }) as string;
+const publicKey = keys.publicKey;
+
 const rawEnv = {
+
   NODE_ENV: "test",
   DATABASE_URL: "postgres://gp:gp@localhost:5432/gp",
   REDIS_URL: "redis://localhost:6379",
   SERVICE_TOKEN: "0123456789abcdef0123456789",
   CDN_BASE_URL: "https://cdn.example.com/bundles",
   REQUIRE_BUNDLE_CHECKSUM: "true",
+  OTA_SIGNING_PRIVATE_KEY: privateKeyPem,
 } as const;
 const env: OtaEnv = otaEnvSchema.parse(rawEnv);
 
@@ -268,5 +278,51 @@ describe("ota service HTTP", () => {
     // the splash screen calls this before login
     expect((await app.inject({ method: "GET", url: "/v1/app/version?current=1.0.0&native=1.0.0" })).statusCode).toBe(200);
     await app.close();
+  });
+
+  it("signs version, bundleUrl and checksum on the public notice", async () => {
+    const app = await build();
+    const created = await app.inject({
+      method: "POST", url: "/internal/bundles", headers: service,
+      payload: { version: "1.2.0", filename: "a.zip", checksum: SHA, minNativeVersion: "1.0.0", mandatory: true },
+    });
+    await app.inject({ method: "PATCH", url: `/internal/bundles/${created.json().data.id}`, headers: service, payload: { active: true } });
+
+    const res = await app.inject({ method: "GET", url: "/v1/app/version?current=1.1.0&native=1.0.0" });
+    const answer = res.json().data;
+    const sig = Buffer.from(answer.signature, "base64url");
+    const signed = { version: answer.version, bundleUrl: answer.bundleUrl, checksum: answer.checksum };
+
+    expect(sig).toHaveLength(64); // IEEE P1363 r || s for P-256
+    expect(
+      verify("sha256", Buffer.from(canonicalSignedPayload(signed), "utf8"),
+        { key: publicKey, dsaEncoding: "ieee-p1363" }, sig),
+    ).toBe(true);
+    // Every field the client installs from is covered: rewriting any one of
+    // them invalidates the signature.
+    for (const tampered of [
+      { ...signed, version: "9.9.9" },
+      { ...signed, bundleUrl: "https://evil.example/a.zip" },
+      { ...signed, checksum: "b".repeat(64) },
+    ]) {
+      expect(
+        verify("sha256", Buffer.from(canonicalSignedPayload(tampered), "utf8"),
+          { key: publicKey, dsaEncoding: "ieee-p1363" }, sig),
+      ).toBe(false);
+    }
+    await app.close();
+  });
+
+  it("does not attach a signature to a no-update answer", async () => {
+    const app = await build();
+    const res = await app.inject({ method: "GET", url: "/v1/app/version?current=1.0.0&native=1.0.0" });
+    expect(res.json().data.updateAvailable).toBe(false);
+    expect(res.json().data.signature).toBeUndefined();
+    await app.close();
+  });
+
+  it("refuses to start without a usable signing key", async () => {
+    expect(() => otaEnvSchema.parse({ ...env, OTA_SIGNING_PRIVATE_KEY: "" })).toThrow();
+    await expect(buildOtaService({ env: { ...env, OTA_SIGNING_PRIVATE_KEY: "not a key" }, repo })).rejects.toThrow();
   });
 });

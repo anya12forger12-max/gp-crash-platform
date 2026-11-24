@@ -1,5 +1,7 @@
 <?php namespace App\Lib;
 
+use App\Support\SecureHttpClient;
+
 class CoinPaymentHosted {
 	
 	private $private_key;
@@ -150,10 +152,8 @@ class CoinPaymentHosted {
 	    
 		// Create cURL handle and initialize (if needed)
 		if ($this->ch === null) {
-			$this->ch = curl_init('https://www.coinpayments.net/api.php');
-			curl_setopt($this->ch, CURLOPT_FAILONERROR, TRUE);
-			curl_setopt($this->ch, CURLOPT_RETURNTRANSFER, TRUE);
-			curl_setopt($this->ch, CURLOPT_SSL_VERIFYPEER, 0);
+			$this->ch = curl_init();
+			curl_setopt_array($this->ch, SecureHttpClient::options('https://www.coinpayments.net/api.php'));
 		}
 		curl_setopt($this->ch, CURLOPT_HTTPHEADER, array('HMAC: '.$hmac));
 		curl_setopt($this->ch, CURLOPT_POSTFIELDS, $post_data);
@@ -166,14 +166,17 @@ class CoinPaymentHosted {
 			} else {
 				$dec = json_decode($data, TRUE);
 			}
-			if ($dec !== NULL && count($dec)) {
-				return $dec;
-			} else {
-				// If you are using PHP 5.5.0 or higher you can use json_last_error_msg() for a better error message
-				return array('error' => 'Unable to parse JSON result ('.json_last_error().')');
+			if (is_array($dec) && count($dec)) {
+				return SecureHttpClient::validateCoinPaymentsResponse($dec);
 			}
+
+			return array('error' => 'Unable to parse JSON result ('.json_last_error_msg().')');
 		} else {
-			return array('error' => 'cURL error: '.curl_error($this->ch));
+			$error = curl_error($this->ch);
+			if (function_exists('logger')) {
+				logger()->warning('coinpayments.transport_error', ['cmd' => $cmd, 'error' => $error]);
+			}
+			return array('error' => 'Provider request failed');
 		}
 	}
 };

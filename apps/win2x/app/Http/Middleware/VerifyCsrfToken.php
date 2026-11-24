@@ -12,7 +12,11 @@ class VerifyCsrfToken extends Middleware
      * @var array
      */
     protected $except = [
-        'api/*'
+        'api/*',
+        // Payment providers POST their IPNs without a browser session/token.
+        // Both handlers verify the provider HMAC before touching a deposit.
+        'result/cp',
+        'result/pm',
     ];
 	
 

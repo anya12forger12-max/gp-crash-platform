@@ -5,6 +5,7 @@ import { Plane, ShieldCheck, Zap, RefreshCw, Download, RotateCcw, Smartphone } f
 import type { AppDispatch, RootState } from "../../app/store.js";
 import { sessionCleared, sessionRestored, errorRaised, hydrateStoredTokens, tokensHydrated } from "../../app/store.js";
 import { endpoints, isApkDownloadUrl, isVerifiableUpdate, type AppVersionAnswer } from "../../api/client.js";
+import { verifyOtaUpdate } from "../../api/ota-integrity.js";
 
 /**
  * Splash — 06_FRONTEND.md: logo + progress, native OTA check, mandatory update
@@ -73,17 +74,32 @@ export function SplashScreen() {
            * and then fell straight through to `endpoints.me()` and logged the user
            * in. Nothing was ever downloaded, and the gate that exists to keep a
            * vulnerable client out was a string. Now it stops here.
+           *
+           * Before the gate is allowed to stand, the notice itself must survive
+           * real verification: pinned signature over version/URL/checksum, then
+           * a download whose SHA-256 matches the signed digest. A shape-valid
+           * checksum is only the first precondition. On any failure -- including
+           * no pinned key, no WebCrypto, or a failed fetch -- we still block, and
+           * say why. There is no "continue anyway" path past a failed check.
            */
+          let verificationMessage: string | null = null;
           if (!isVerifiableUpdate(version)) {
-            // an update we cannot integrity-check is not an update we can honour;
-            // refusing is the only safe reading, and saying so beats proceeding
-            setError(
-              `Update ${version.version} cannot be verified (missing a valid SHA-256 checksum). ` +
-                `Refusing to continue.`,
-            );
-            setBlocked(version);
-            return;
+            verificationMessage =
+              `Update ${version.version} cannot be verified (missing a valid SHA-256 checksum or bundle URL). ` +
+              `Refusing to continue.`;
+          } else {
+            try {
+              // Resolving means the returned bytes are exactly what the OTA
+              // service signed. The native updater stages verified bytes before
+              // applying them; this screen must not pass the gate on anything less.
+              await verifyOtaUpdate(version);
+            } catch (e) {
+              verificationMessage =
+                `Update ${version.version} failed integrity verification: ` +
+                `${e instanceof Error ? e.message : "unknown error"}. Refusing to continue.`;
+            }
           }
+          setError(verificationMessage);
           setBlocked(version);
           return;
         }
