@@ -10,6 +10,22 @@ export interface RateLimitDecision {
 export const RATELIMIT_PREFIX = "ratelimit:";
 
 /**
+ * INCR + first-hit PEXPIRE + PTTL in one server-side operation.
+ *
+ * The previous INCR-then-PEXPIRE pair left a window where the counter existed
+ * without a TTL: a crash between the two commands (or a concurrent wrapper
+ * restart) left a key that never expired, permanently locking a client out.
+ * Doing it in Lua also removes an extra PTTL round trip on denial.
+ */
+const INCR_WITH_TTL = `
+local count = redis.call('INCR', KEYS[1])
+if count == 1 then
+  redis.call('PEXPIRE', KEYS[1], ARGV[1])
+end
+return { count, redis.call('PTTL', KEYS[1]) }
+`;
+
+/**
  * Fixed-window per-user/IP rate limiting.
  * Key: `ratelimit:{userId}` for authed, `ratelimit:{ip}` for anonymous.
  * Window: TTL on the key (set on first hit) — cooldown resets with the window.
@@ -37,13 +53,11 @@ export async function checkRateLimit(
   const key = label ? `${RATELIMIT_PREFIX}${label}:${id}` : `${RATELIMIT_PREFIX}${id}`;
 
   try {
-    const count = await redis.incr(key);
-    if (count === 1) {
-      await redis.pexpire(key, windowMs);
-    }
+    const result = (await redis.eval(INCR_WITH_TTL, 1, key, windowMs)) as [number, number];
+    const count = Number(result[0]);
+    const ttl = Number(result[1]);
 
     if (count > maxRequests) {
-      const ttl = await redis.pttl(key);
       return { allowed: false, retryAfterMs: ttl > 0 ? ttl : windowMs };
     }
     return { allowed: true, retryAfterMs: 0 };

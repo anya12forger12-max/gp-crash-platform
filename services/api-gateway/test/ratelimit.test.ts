@@ -19,8 +19,11 @@ it("rate limiter: 3 requests against max 2 – third blocked", async () => {
 
 it("rate limiter: fails closed when Redis is down", async () => {
   const redis = new Redis();
-  // Force every Redis command to reject, as an outage would.
-  redis.incr = () => {
+  // The limiter runs INCR + first-hit PEXPIRE + PTTL inside one Lua script, so
+  // the outage has to make `eval` reject. Stubbing `incr` used to pass when the
+  // limiter called it directly; now it never runs and ioredis-mock answers the
+  // script with a real TTL (e.g. 59980), making the test assert the wrong path.
+  redis.eval = () => {
     throw new Error("ECONNREFUSED");
   };
   const decision = await checkRateLimit(redis, "user-123", "1.1.1.1", 2, 60_000);
