@@ -84,20 +84,24 @@ describe("the payment repository, executed by Postgres", () => {
     expect(read?.id).toBe(payment.id);
   });
 
-  it("refuses a second payment with the same idempotency key", async () => {
+  it("returns the original payment for a replayed idempotency key without minting a second row", async () => {
     const input = {
       userId: PLAYER, direction: "deposit" as const, method: "crypto" as const, currency: "USDT",
       amount: "100.00000000", status: "pending" as const, provider: "crypto",
       idempotencyKey: "pay-key-0002",
     };
-    await repo.create(input);
-    // the unique constraint is the boundary: a retried deposit must not mint a
-    // second payment, and it must fail rather than silently overwrite
-    await expect(repo.create(input)).rejects.toThrow();
-    const { rows } = await pool.query<{ n: number }>(
-      "SELECT count(*)::int AS n FROM payments WHERE idempotency_key = $1", [input.idempotencyKey],
+    const first = await repo.create(input);
+    // The unique index is the concurrency boundary. ON CONFLICT DO NOTHING + a
+    // read-back makes a replay indistinguishable from a sequential retry: both
+    // callers see the same committed row instead of the loser getting a 500.
+    const replay = await repo.create(input);
+    expect(replay.id).toBe(first.id);
+    expect(replay.amount).toBe(first.amount);
+    const { rows } = await pool.query<{ n: number; amount: string }>(
+      "SELECT count(*)::int AS n, min(amount::text) AS amount FROM payments WHERE idempotency_key = $1", [input.idempotencyKey],
     );
     expect(rows[0]?.n).toBe(1);
+    expect(rows[0]?.amount).toBe("100.00000000");
   });
 
   it("keeps players' deposit addresses separate", async () => {

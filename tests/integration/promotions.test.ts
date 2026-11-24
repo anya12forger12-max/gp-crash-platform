@@ -81,12 +81,15 @@ describe("promotions service over real HTTP", () => {
   it("claims an active promotion exactly once, crediting the bonus wallet on first claim", async () => {
     const repo = new InMemoryPromotionsRepository();
     repo.seed([promo()]);
-    const credited: Array<{ userId: string; amount: string; type: string }> = [];
+    const credited: Array<{ userId: string; amount: string; rewardId: string }> = [];
     const app = await makeApp({
       repo,
       wallet: {
-        credit: async (input: { userId: string; amount: string; type: string; referenceType: string; referenceId: string; idempotencyKey: string }) => {
-          credited.push({ userId: input.userId, amount: input.amount, type: input.type });
+        // Bonuses go to the dedicated /internal/wallet/credit-bonus rail, whose
+        // journal is idempotent on rewardId. The old generic `credit` stub hid
+        // that contract from this suite entirely.
+        creditBonus: async (input: { userId: string; amount: string; rewardId: string; reason: string }) => {
+          credited.push({ userId: input.userId, amount: input.amount, rewardId: input.rewardId });
           return true;
         },
       },
@@ -109,9 +112,10 @@ describe("promotions service over real HTTP", () => {
     });
     expect(second.statusCode).toBe(409);
 
-    expect(credited).toEqual([
-      { userId: USER_ID, amount: "100", type: "bonus" },
-    ]);
+    expect(credited).toHaveLength(1);
+    expect(credited[0]).toMatchObject({ userId: USER_ID, amount: "100" });
+    // The rewardId is the claim id: a retry of the credit cannot pay twice.
+    expect(credited[0]!.rewardId).toBe(firstBody.data.claim.id);
 
     const claims = await app.inject({
       method: "GET",
