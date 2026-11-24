@@ -20,6 +20,19 @@ if (buildingRelease && !hasReleaseSigning) {
     )
 }
 
+// Tag-driven versions (07_ANDROID_APK.md §Signed Standalone Release Build).
+// The literal default is also read by scripts/ota-publish.ts as the native floor
+// for OTA bundles, so keep it in this form rather than hiding it in a function.
+def defaultVersionName = "0.1.0"
+def appVersionName = env['GP_VERSION_NAME']?.trim() ?: defaultVersionName
+def appVersionCode = (env['GP_VERSION_CODE']?.trim() ?: "1").toInteger()
+if (!(appVersionName ==~ /\d+\.\d+\.\d+(?:[-+][A-Za-z0-9.]+)?/)) {
+    throw new GradleException('GP_VERSION_NAME must be a semantic version (e.g. 1.2.3)')
+}
+if (appVersionCode < 1) {
+    throw new GradleException('GP_VERSION_CODE must be a positive integer')
+}
+
 android {
     namespace "com.gp.crash"
     compileSdk rootProject.ext.compileSdkVersion
@@ -27,8 +40,8 @@ android {
         applicationId "com.gp.crash"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 1
-        versionName "0.1.0"
+        versionCode appVersionCode
+        versionName appVersionName
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.

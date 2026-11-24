@@ -69,4 +69,26 @@ describe("Android release architecture", () => {
     expect(networkConfig).toContain("cleartextTrafficPermitted=\"false\"");
     expect(networkConfig).toContain("@raw/gateway_ca");
   });
+
+  it("downloads Gradle from the canonical, checksummed distribution", () => {
+    const wrapper = read("apps/mobile/android/gradle/wrapper/gradle-wrapper.properties");
+    expect(wrapper).toContain(
+      "distributionUrl=https\\://services.gradle.org/distributions/gradle-8.2.1-all.zip",
+    );
+    expect(wrapper).not.toContain("file:");
+    expect(wrapper).toMatch(/^distributionSha256Sum=[0-9a-f]{64}$/m);
+  });
+
+  it("takes Android versions from the release tag instead of hardcoding them", () => {
+    const gradle = read("apps/mobile/android/app/build.gradle");
+    expect(gradle).toContain('def defaultVersionName = "0.1.0"');
+    expect(gradle).toContain("env['GP_VERSION_NAME']");
+    expect(gradle).toContain("env['GP_VERSION_CODE']");
+    expect(gradle).toContain("versionCode appVersionCode");
+    expect(gradle).toContain("versionName appVersionName");
+
+    const workflow = read(".github/workflows/apk-release.yml");
+    expect(workflow).toContain("GP_VERSION_NAME: ${{ env.GP_VERSION_NAME }}");
+    expect(workflow).toContain("GP_VERSION_CODE: ${{ env.GP_VERSION_CODE }}");
+  });
 });

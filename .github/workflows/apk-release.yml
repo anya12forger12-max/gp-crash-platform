@@ -10,6 +10,11 @@ on:
       - "v*.*.*"
       - "apk-v*.*.*"
   workflow_dispatch:
+    inputs:
+      version:
+        description: "Android versionName for a manual build (e.g. 1.0.0)"
+        required: true
+        default: "0.1.0"
 
 permissions:
   contents: read
@@ -39,6 +44,23 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
 
+      - name: Resolve Android version from the release tag
+        shell: bash
+        run: |
+          set -euo pipefail
+          raw="${{ github.event_name == 'workflow_dispatch' && inputs.version || github.ref_name }}"
+          version="${raw#apk-v}"
+          version="${version#v}"
+          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-+][A-Za-z0-9.]+)?$ ]]; then
+            echo "::error::Cannot derive an Android versionName from '$raw'"
+            exit 1
+          fi
+          IFS=. read -r major minor patch <<< "${version%%[+-]*}"
+          version_code=$((10#$major * 10000 + 10#$minor * 100 + 10#$patch))
+          echo "GP_VERSION_NAME=$version" >> "$GITHUB_ENV"
+          echo "GP_VERSION_CODE=$version_code" >> "$GITHUB_ENV"
+          echo "Android version: $version ($version_code)"
+
       - name: Verify the native project is in the checkout
         run: |
           set -euo pipefail
@@ -64,6 +86,8 @@ jobs:
           GP_RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
           GP_RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
           GP_RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+          GP_VERSION_NAME: ${{ env.GP_VERSION_NAME }}
+          GP_VERSION_CODE: ${{ env.GP_VERSION_CODE }}
           JAVA_HOME: /usr/lib/jvm/java-17-openjdk-amd64
         run: pnpm --filter @gp/mobile apk:release
 

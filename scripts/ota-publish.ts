@@ -76,8 +76,14 @@ export function registerBody(opts: Pick<PublishOptions, "version" | "minNativeVe
 export function optionsFromEnv(env: NodeJS.ProcessEnv): PublishOptions {
   const webPkg = JSON.parse(readFileSync(join(ROOT, "apps/web/package.json"), "utf8")) as { version: string };
   const gradle = readFileSync(join(ROOT, "apps/mobile/android/app/build.gradle"), "utf8");
-  const native = gradle.match(/versionName\s+"([^"]+)"/)?.[1];
-  if (!native) throw new Error("cannot read versionName from apps/mobile/android/app/build.gradle");
+  // The APK's versionName is tag-driven. An APK release exports GP_VERSION_NAME;
+  // otherwise fall back to the literal default in build.gradle, which is also
+  // what a locally built debug APK reports.
+  const native =
+    env.GP_VERSION_NAME?.trim() ||
+    gradle.match(/defaultVersionName\s*=\s*"([^"]+)"/)?.[1] ||
+    gradle.match(/versionName\s+"([^"]+)"/)?.[1];
+  if (!native) throw new Error("cannot read native versionName from apps/mobile/android/app/build.gradle (or GP_VERSION_NAME)");
   // An empty string is what a tag-triggered run passes for an unsupplied
   // workflow input; treat it as absent rather than as an invalid version.
   const version = env.OTA_VERSION?.trim() || webPkg.version;

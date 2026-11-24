@@ -69,11 +69,19 @@ describe("OTA publisher", () => {
     expect(isSha256("A".repeat(64))).toBe(false); // the service stores lowercase
   });
 
-  it("reads the native floor from the Android manifest, not from a hardcoded string", () => {
+  it("reads the native floor from the Android build, not from a hardcoded string", () => {
     const parsed = optionsFromEnv({ OTA_VERSION: "2.0.0", OTA_REGISTER: "0" } as NodeJS.ProcessEnv);
     expect(parsed.version).toBe("2.0.0");
     expect(parsed.minNativeVersion).toBe("0.1.0");
     expect(parsed.register).toBe(false);
+  });
+
+  it("uses the tag-driven APK version as the native floor when an APK release exports it", () => {
+    const parsed = optionsFromEnv({
+      GP_VERSION_NAME: "1.4.2",
+      OTA_REGISTER: "0",
+    } as NodeJS.ProcessEnv);
+    expect(parsed.minNativeVersion).toBe("1.4.2");
   });
 
   it("zips the build and sends its real SHA-256 to the registry", async () => {

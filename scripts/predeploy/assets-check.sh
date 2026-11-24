@@ -16,8 +16,10 @@ if [ -z "$VERSION" ]; then
   echo "FAIL: could not read versionName from shipped APK"
   exit 1
 fi
+NORMALIZED="${TAG#apk-v}"
+NORMALIZED="${NORMALIZED#v}"
 echo "tag=$TAG shipped versionName=$VERSION"
-if [ "$TAG" = "v$VERSION" ] || [ "$TAG" = "$VERSION" ]; then
+if [ "$NORMALIZED" = "$VERSION" ]; then
   echo "PASS: shipped artifact matches tag"
   exit 0
 fi
