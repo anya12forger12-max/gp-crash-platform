@@ -1,0 +1,124 @@
+name: OTA bundle
+
+# 09_DEPLOYMENT.md §9 / OPENCODE_VERSION_CONTROL_PROMPT.md §3: a `web-v*` tag
+# builds the SPA, zips it, hashes it, uploads it and registers it INACTIVE with
+# the OTA service. Activation stays a separate QA action in the admin console:
+# publishing a bundle is not the same as deciding that players should receive it.
+
+on:
+  push:
+    tags:
+      - "web-v*.*.*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Bundle version (default: apps/web/package.json version)"
+        required: false
+      min_native_version:
+        description: "Minimum APK versionName that can run this bundle"
+        required: false
+      mandatory:
+        description: "Force every eligible client onto this bundle once activated"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ota-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: build, upload and register bundle
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      OTA_VERSION: ${{ inputs.version }}
+      OTA_MIN_NATIVE_VERSION: ${{ inputs.min_native_version }}
+      OTA_MANDATORY: ${{ inputs.mandatory && '1' || '0' }}
+      OTA_INTERNAL_URL: ${{ secrets.OTA_INTERNAL_URL }}
+      OTA_SERVICE_TOKEN: ${{ secrets.OTA_SERVICE_TOKEN }}
+      CDN_BASE_URL: ${{ secrets.CDN_BASE_URL }}
+      S3_ENDPOINT: ${{ secrets.S3_ENDPOINT }}
+      S3_BUCKET: ${{ secrets.S3_BUCKET }}
+      AWS_ACCESS_KEY_ID: ${{ secrets.S3_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.S3_SECRET_ACCESS_KEY }}
+      AWS_DEFAULT_REGION: ${{ secrets.S3_REGION || 'us-east-1' }}
+      OTA_UPLOAD_COMMAND: >-
+        aws s3 cp "$OTA_BUNDLE_PATH"
+        "s3://$S3_BUCKET/bundles/$OTA_BUNDLE_FILENAME"
+        --endpoint-url "$S3_ENDPOINT" --only-show-errors
+      VITE_API_URL: ${{ secrets.RELEASE_API_URL }}
+      VITE_WS_URL: ${{ secrets.RELEASE_WS_URL }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 20
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+
+      # Secrets are checked before the build: a publish that uploads a zip but
+      # cannot register it produces an orphan bundle nobody can activate.
+      - name: Require release configuration
+        run: |
+          set -uo pipefail
+          fail=0
+          for name in OTA_INTERNAL_URL OTA_SERVICE_TOKEN CDN_BASE_URL S3_ENDPOINT S3_BUCKET AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY VITE_API_URL; do
+            if [ -z "${!name:-}" ]; then
+              echo "::error::$name is not set"
+              fail=1
+            fi
+          done
+          exit "$fail"
+
+      - name: Build, upload and register the bundle
+        run: |
+          set -o pipefail
+          pnpm ota:publish | tee "$RUNNER_TEMP/ota-publish.log"
+
+      - name: Record the checksum in the run summary
+        run: |
+          set -euo pipefail
+          result="$(grep '^OTA_PUBLISH_RESULT=' "$RUNNER_TEMP/ota-publish.log" | tail -1 | sed 's/^OTA_PUBLISH_RESULT=//')"
+          test -n "$result"
+          {
+            echo '### OTA bundle'
+            echo ""
+            echo '```json'
+            echo "$result" | python3 -m json.tool
+            echo '```'
+            echo ""
+            echo 'The bundle is registered **inactive**. Activate it in the admin console after QA.'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ota-bundle
+          path: .artifacts/ota/*.zip
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Generate release notes
+        run: |
+          set -euo pipefail
+          bundle="$(find .artifacts/ota -name '*.zip' -print -quit)"
+          test -n "$bundle"
+          RELEASE_BUNDLE="$bundle" bash scripts/release-notes.sh "$GITHUB_REF_NAME" CHANGELOG_ENTRY.md
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
+        with:
+          body_path: CHANGELOG_ENTRY.md
+          files: .artifacts/ota/*.zip
+          draft: false
+          prerelease: false
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

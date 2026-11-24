@@ -10,6 +10,7 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -51,6 +52,13 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # fail the build rather than only annotating: a leaked key must block
           GITLEAKS_ENABLE_UPLOAD_ARTIFACT: "false"
+
+      # gitleaks covers history; this local gate covers the release-specific
+      # material (signing properties, Firebase configs, bundled PEM files) that
+      # a generic scanner does not know is secret in this repo. Both caught
+      # different leaks, so neither is redundant.
+      - name: predeploy secret scan
+        run: bash scripts/predeploy/secret-scan.sh
 
       - name: high-confidence secret patterns in tracked files
         run: |
@@ -186,6 +194,12 @@ jobs:
       # the mistakes produced valid JavaScript and only failed on execution.
       - name: apply and verify migrations
         run: bash scripts/migrate-check.sh
+
+      # Applying migrations proves they execute; this proves new ones follow the
+      # timestamped .sql convention the version-control prompt requires and that
+      # each has a down section. Legacy NNN_*.cjs files are grandfathered.
+      - name: new migrations follow the versioning convention
+        run: bash scripts/migration-naming-check.sh
 
       # `pnpm dev` runs `pnpm -r --parallel dev`, which silently skips any service
       # without a `dev` script. All 14 shipped `start` only, so the documented way

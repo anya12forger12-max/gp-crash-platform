@@ -115,6 +115,20 @@ Unresolved ambiguities and intentional deviations from the specs, recorded per A
   The theme is persisted to `localStorage["gp.theme"]` because the pre-paint
   bootstrap cannot read Redux.
 
+- **OTA publishing registers INACTIVE and uses the host's S3 client.** `scripts/ota-publish.ts`
+  builds the SPA, zips `dist`, computes the digest the client will verify, then
+  POSTs `/internal/bundles` without `active`. 09_DEPLOYMENT.md §9 says activation
+  follows QA, so a publisher that activated on upload would remove the only
+  human gate on what players receive. Uploading is delegated to
+  `OTA_UPLOAD_COMMAND` (CI uses the preinstalled AWS CLI): a second SigV4
+  implementation inside this repo would be another place to hold credentials,
+  and local MinIO needs the same command with a different endpoint.
+- **Release notes are generated per tag family.** `apk-release.yml` owns `v*` and
+  `apk-v*` (APK + checksum), `ota-publish.yml` owns `web-v*` (zip + checksum).
+  The old `release.yml` created a GitHub Release on `v*` from a flat commit list,
+  racing the APK workflow for the same tag and omitting the checksums the
+  version-control prompt requires; it is removed rather than left to fail.
+
 ## Referral, Payment & History Services
 - **`commission_percent` is a percentage, not a fraction**: `commissionFor()` computes `stake × percent / 100`. Multiplying by the raw stored percent paid **100× the intended commission** (100 staked at 5% returned 500). Caught by a second assertion in the ladder test; the guard `not.toBe("500.00000000")` now pins it. `new Decimal("abc")` *throws* rather than yielding NaN, so a typo in `REFERRAL_TIER_PERCENTS` is caught and treated as `0.00` instead of crashing the service at boot.
 - **Referral chain is a pure function, shared by HTTP and the event bus**: `buildChain()` maps tier 1 to the code owner, then walks up existing relations to `REFERRAL_MAX_TIERS`, inheriting each ancestor's *frozen* rate so a payout never changes as the chain grows. `attachReferral()` is called by both the internal route and the `user.registered` consumer — a signup must never be blocked by this service being briefly unavailable, so the consumer reacts to the event instead of being called inline.

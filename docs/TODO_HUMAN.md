@@ -82,6 +82,13 @@ being blocked on missing values once the decisions are made.
   rail are wanted: processor account, PCI-DSS posture (tokenisation at
   the processor; card data never touches this platform), 3DS/SCA,
   chargeback handling (ROADMAP §3).
+- [ ] **E6 — OTA publishing credentials** for the `web-v*` tag workflow:
+  S3-compatible endpoint/bucket/access key/secret (`S3_ENDPOINT`,
+  `S3_BUCKET`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `S3_REGION`),
+  the public `CDN_BASE_URL`, the OTA service's internal URL and
+  `OTA_SERVICE_TOKEN`, and the production `RELEASE_API_URL` /
+  `RELEASE_WS_URL` used when building the bundle. Without these the
+  publish job fails before uploading an orphan zip.
 
 ## F. Env placeholders (to add when a service is built)
 

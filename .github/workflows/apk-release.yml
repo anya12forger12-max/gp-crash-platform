@@ -8,6 +8,7 @@ on:
   push:
     tags:
       - "v*.*.*"
+      - "apk-v*.*.*"
   workflow_dispatch:
 
 permissions:
@@ -21,8 +22,14 @@ jobs:
   apk:
     name: signed APK
     runs-on: ubuntu-latest
+    # Only this job writes the release; every other workflow job keeps read.
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          # Structured notes need the full history since the previous tag.
+          fetch-depth: 0
 
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
@@ -76,3 +83,20 @@ jobs:
             apps/mobile/android/app/build/outputs/apk/release/app-release.apk.sha256
           if-no-files-found: error
           retention-days: 90
+
+      - name: Generate release notes
+        env:
+          RELEASE_APK: apps/mobile/android/app/build/outputs/apk/release/app-release.apk
+        run: bash scripts/release-notes.sh "$GITHUB_REF_NAME" CHANGELOG_ENTRY.md
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
+        with:
+          body_path: CHANGELOG_ENTRY.md
+          files: |
+            apps/mobile/android/app/build/outputs/apk/release/app-release.apk
+            apps/mobile/android/app/build/outputs/apk/release/app-release.apk.sha256
+          draft: false
+          prerelease: false
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
