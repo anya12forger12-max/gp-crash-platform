@@ -8,6 +8,8 @@ import { buildGameEngineService } from "../../services/game-engine/src/app.js";
 import { buildGinRummyService } from "../../services/gin-rummy/src/app.js";
 import { buildLeaderboardService } from "../../services/leaderboard/src/app.js";
 import { buildPictionaryService } from "../../services/pictionary/src/app.js";
+import { mintAccessToken } from "../../services/auth/src/tokens.js";
+import { signScoreEvent } from "../../services/leaderboard/src/score-event.js";
 
 /**
  * The six game services forked in from great-gatsby, against a real database.
@@ -45,6 +47,7 @@ if (!BASE_IT_URL) {
 }
 
 const SECRET = "integration-access-secret-0123456789abcdef";
+const SERVICE_TOKEN = "integration-service-token-0123456789";
 
 /** the same throwaway database, with a different schema selected */
 const forSchema = (schema: string): string =>
@@ -53,6 +56,7 @@ const forSchema = (schema: string): string =>
 const baseEnv = {
   REDIS_URL: process.env.IT_REDIS_URL ?? "redis://localhost:6379",
   JWT_ACCESS_SECRET: SECRET,
+  SERVICE_TOKEN,
   LOG_LEVEL: "silent",
   CORS_ORIGIN: "http://localhost:5173",
   REALTIME_URL: "http://localhost:3010",
@@ -64,9 +68,9 @@ afterAll(async () => {
   for (const app of apps) await app.close();
 });
 
-/** A signed player token for the service's own JWT plugin. */
-async function playerToken(app: FastifyInstance, userId: string): Promise<string> {
-  return app.jwt.sign({ userId, username: `player_${userId.slice(0, 6)}` });
+/** The same access token Auth mints: account id in `sub`, not a forged `userId`. */
+async function playerToken(_app: FastifyInstance, userId: string): Promise<string> {
+  return mintAccessToken(SECRET, userId, "player", null, 15 * 60 * 1000);
 }
 
 describe("chat service", () => {
@@ -287,15 +291,31 @@ describe("leaderboard service", () => {
     apps.push(app);
   });
 
-  it("publishes a score and reads it back on the public board", async () => {
+  it("accepts a signed game result and reads it back on the public board", async () => {
     const userId = randomUUID();
-    const token = await playerToken(app, userId);
+    const unsigned = {
+      type: "score.submitted" as const,
+      eventId: randomUUID(),
+      user_id: userId,
+      username: `player_${userId.slice(0, 6)}`,
+      game_type: "crash",
+      score: 4200,
+      result: { game: "crash", betId: randomUUID(), status: "cashed_out" as const, score: 4200, userId },
+    };
+
+    const rejected = await app.inject({
+      method: "POST",
+      url: "/v1/leaderboard/scores",
+      headers: { authorization: `Bearer ${await playerToken(app, userId)}` },
+      payload: unsigned,
+    });
+    expect(rejected.statusCode).toBe(401);
 
     const submitted = await app.inject({
       method: "POST",
       url: "/v1/leaderboard/scores",
-      headers: { authorization: `Bearer ${token}` },
-      payload: { game_type: "crash", score: 4200 },
+      headers: { "x-service-token": SERVICE_TOKEN },
+      payload: { ...unsigned, signature: signScoreEvent(unsigned, SERVICE_TOKEN) },
     });
     expect(submitted.statusCode).toBe(201);
 

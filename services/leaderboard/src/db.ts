@@ -47,6 +47,29 @@ export async function createLeaderboardEntry(
   return result.rows[0] as LeaderboardEntry;
 }
 
+/**
+ * Keep the best score per player and game, not one row per submission.
+ *
+ * The `WHERE` in the conflict clause makes a stale or replayed event a no-op
+ * (null row) instead of overwriting a better result. Requires the unique
+ * constraint added by the accompanying migration.
+ */
+export async function upsertBestScore(
+  pool: pg.Pool,
+  input: CreateLeaderboardEntryInput,
+): Promise<LeaderboardEntry | null> {
+  const result = await pool.query(
+    `INSERT INTO leaderboard_entries (user_id, username, game_type, score)
+     VALUES ($1, $2, $3, $4)
+     ON CONFLICT (user_id, game_type) DO UPDATE
+       SET username = EXCLUDED.username, score = EXCLUDED.score
+       WHERE EXCLUDED.score > leaderboard_entries.score
+     RETURNING id, user_id, username, game_type, score, created_at`,
+    [input.user_id, input.username, input.game_type, input.score],
+  );
+  return (result.rows[0] as LeaderboardEntry | undefined) ?? null;
+}
+
 export async function getLeaderboard(
   pool: pg.Pool,
   gameType: string,

@@ -1,10 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import Fastify, { type FastifyInstance } from "fastify";
+import Fastify, { type FastifyInstance, type FastifyRequest } from "fastify";
 import cors from "@fastify/cors";
 import jwt from "@fastify/jwt";
 
 import { type ChatEnv } from "./env.js";
+import { accessIdentity, ACCESS_TOKEN_VERIFY_OPTIONS, type AccessIdentity } from "./identity.js";
 import { getPool, closePool, createMessage, listMessages, createRoom, listRooms } from "./db.js";
 
 /**
@@ -28,10 +29,9 @@ const CreateRoomSchema = z.object({
   name: z.string().min(1).max(64),
 });
 
-type JWTPayload = {
-  userId: string;
-  username: string;
-};
+type RequestWithIdentity = FastifyRequest & { player?: AccessIdentity };
+
+const playerOf = (req: FastifyRequest): AccessIdentity => (req as RequestWithIdentity).player!;
 
 export async function buildChatService(env: ChatEnv): Promise<FastifyInstance> {
   const app = Fastify({ logger: { level: env.LOG_LEVEL } });
@@ -40,6 +40,7 @@ export async function buildChatService(env: ChatEnv): Promise<FastifyInstance> {
   await app.register(jwt, {
     secret: env.JWT_ACCESS_SECRET,
     sign: { expiresIn: Math.floor(900) },
+    verify: ACCESS_TOKEN_VERIFY_OPTIONS,
   });
 
   // Auth middleware
@@ -62,7 +63,17 @@ export async function buildChatService(env: ChatEnv): Promise<FastifyInstance> {
     if (!token) {
       return reply.code(401).send({ error: "UNAUTHORIZED", message: "missing bearer token" });
     }
-    await app.jwt.verify<JWTPayload>(token);
+    try {
+      // fast-jwt's verify<T> requires an object/string payload type; `unknown`
+      // does not satisfy that constraint even though accessIdentity narrows it.
+      const identity = accessIdentity(await app.jwt.verify<Record<string, unknown>>(token));
+      if (!identity) {
+        return reply.code(401).send({ error: "UNAUTHORIZED", message: "invalid access token" });
+      }
+      (req as RequestWithIdentity).player = identity;
+    } catch {
+      return reply.code(401).send({ error: "UNAUTHORIZED", message: "invalid or expired token" });
+    }
   });
 
   // ---------- list rooms ----------
@@ -101,20 +112,14 @@ export async function buildChatService(env: ChatEnv): Promise<FastifyInstance> {
     }
     const { room, content } = parsed.data;
 
-    // Get user from JWT (already verified by onRequest hook)
-    const authHeader = req.headers.authorization;
-    if (!authHeader) {
-      return reply.code(401).send({ error: "UNAUTHORIZED", message: "missing bearer token" });
-    }
-    const token = authHeader.replace("Bearer ", "");
-    const decoded = await app.jwt.verify<JWTPayload>(token);
-
+    // Identity comes from the verified `sub` claim, never from the body.
+    const player = playerOf(req);
     const pool = getPool(env.DATABASE_URL);
     const message = await createMessage(pool, {
       id: randomUUID(),
       room,
-      user_id: decoded.userId,
-      username: decoded.username,
+      user_id: player.userId,
+      username: player.username,
       content,
     });
 

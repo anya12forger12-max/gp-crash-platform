@@ -1,10 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import Fastify, { type FastifyInstance } from "fastify";
+import Fastify, { type FastifyInstance, type FastifyRequest } from "fastify";
 import cors from "@fastify/cors";
 import jwt from "@fastify/jwt";
 
 import { type PictionaryEnv } from "./env.js";
+import { accessIdentity, ACCESS_TOKEN_VERIFY_OPTIONS, type AccessIdentity } from "./identity.js";
 import {
   getPool,
   closePool,
@@ -14,6 +15,7 @@ import {
   submitGuess,
   getGuessesForRound,
   getRandomWord,
+  type PictionaryRound,
 } from "./db.js";
 
 /**
@@ -37,10 +39,20 @@ const SubmitGuessSchema = z.object({
   guess: z.string().min(1).max(100),
 });
 
-type JWTPayload = {
-  userId: string;
-  username: string;
-};
+type RequestWithIdentity = FastifyRequest & { player?: AccessIdentity };
+
+const playerOf = (req: FastifyRequest): AccessIdentity => (req as RequestWithIdentity).player!;
+
+/**
+ * The word is a drawing secret: only the drawer may see it while the round is
+ * live. Once the round ends it is public, so both guesses and reveal frames can
+ * show it without leaking a still-active answer.
+ */
+function visibleRound(round: PictionaryRound, viewerId: string): PictionaryRound | Omit<PictionaryRound, "word"> {
+  if (round.status === "ended" || round.drawer_id === viewerId) return round;
+  const { word: _word, ...rest } = round;
+  return rest;
+}
 
 export async function buildPictionaryService(env: PictionaryEnv): Promise<FastifyInstance> {
   const app = Fastify({ logger: { level: env.LOG_LEVEL } });
@@ -49,6 +61,7 @@ export async function buildPictionaryService(env: PictionaryEnv): Promise<Fastif
   await app.register(jwt, {
     secret: env.JWT_ACCESS_SECRET,
     sign: { expiresIn: Math.floor(900) },
+    verify: ACCESS_TOKEN_VERIFY_OPTIONS,
   });
 
   // Auth middleware
@@ -62,7 +75,11 @@ export async function buildPictionaryService(env: PictionaryEnv): Promise<Fastif
       if (!token) {
         return reply.code(401).send({ error: "UNAUTHORIZED", message: "missing bearer token" });
       }
-      await app.jwt.verify<JWTPayload>(token);
+      const identity = accessIdentity(await app.jwt.verify<Record<string, unknown>>(token));
+      if (!identity) {
+        return reply.code(401).send({ error: "UNAUTHORIZED", message: "invalid access token" });
+      }
+      (req as RequestWithIdentity).player = identity;
     } catch {
       return reply.code(401).send({ error: "UNAUTHORIZED", message: "invalid or expired token" });
     }
@@ -75,20 +92,14 @@ export async function buildPictionaryService(env: PictionaryEnv): Promise<Fastif
       return reply.code(400).send({ error: "VALIDATION_ERROR", message: parsed.error.flatten() });
     }
 
-    const authHeader = req.headers.authorization;
-    if (!authHeader) {
-      return reply.code(401).send({ error: "UNAUTHORIZED", message: "missing bearer token" });
-    }
-    const token = authHeader.replace("Bearer ", "");
-    const decoded = await app.jwt.verify<JWTPayload>(token);
-
+    const player = playerOf(req);
     const pool = getPool(env.DATABASE_URL);
     const word = await getRandomWord(pool);
     const round = await createRound(pool, {
       id: randomUUID(),
       session_id: parsed.data.session_id,
       word: word.word,
-      drawer_id: decoded.userId,
+      drawer_id: player.userId,
     });
 
     return reply.code(201).send({ round, word: word.word });
@@ -97,13 +108,14 @@ export async function buildPictionaryService(env: PictionaryEnv): Promise<Fastif
   // ---------- get round ----------
   app.get("/v1/pictionary/rounds/:id", async (req, reply) => {
     const { id } = req.params as { id: string };
+    const player = playerOf(req);
     const pool = getPool(env.DATABASE_URL);
     const round = await getRound(pool, id);
     if (!round) {
       return reply.code(404).send({ error: "ROUND_NOT_FOUND", message: "round not found" });
     }
     const guesses = await getGuessesForRound(pool, id);
-    return reply.send({ round, guesses });
+    return reply.send({ round: visibleRound(round, player.userId), guesses });
   });
 
   // ---------- submit guess ----------
@@ -114,13 +126,7 @@ export async function buildPictionaryService(env: PictionaryEnv): Promise<Fastif
     }
     const { id: roundId } = req.params as { id: string };
 
-    const authHeader = req.headers.authorization;
-    if (!authHeader) {
-      return reply.code(401).send({ error: "UNAUTHORIZED", message: "missing bearer token" });
-    }
-    const token = authHeader.replace("Bearer ", "");
-    const decoded = await app.jwt.verify<JWTPayload>(token);
-
+    const player = playerOf(req);
     const pool = getPool(env.DATABASE_URL);
     const round = await getRound(pool, roundId);
     if (!round) {
@@ -134,17 +140,19 @@ export async function buildPictionaryService(env: PictionaryEnv): Promise<Fastif
     const guess = await submitGuess(pool, {
       id: randomUUID(),
       round_id: roundId,
-      user_id: decoded.userId,
-      username: decoded.username,
+      user_id: player.userId,
+      username: player.username,
       guess: parsed.data.guess,
       correct,
     });
 
     if (correct) {
-      await endRound(pool, roundId, decoded.userId);
+      await endRound(pool, roundId, player.userId);
     }
 
-    return reply.send({ guess, correct, word: round.word });
+    // A wrong guess must not disclose the answer. On a correct guess the round
+    // has just ended, so revealing the word is the normal post-round show.
+    return reply.send({ guess, correct, ...(correct ? { word: round.word } : {}) });
   });
 
   // ---- health and readiness ----

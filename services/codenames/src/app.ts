@@ -1,10 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import Fastify, { type FastifyInstance } from "fastify";
+import Fastify, { type FastifyInstance, type FastifyRequest } from "fastify";
 import cors from "@fastify/cors";
 import jwt from "@fastify/jwt";
 
 import { type CodenamesEnv } from "./env.js";
+import { accessIdentity, ACCESS_TOKEN_VERIFY_OPTIONS, type AccessIdentity } from "./identity.js";
 import {
   getPool,
   closePool,
@@ -37,10 +38,9 @@ const SubmitClueSchema = z.object({
   number: z.coerce.number().int().min(1).max(100),
 });
 
-type JWTPayload = {
-  userId: string;
-  username: string;
-};
+type RequestWithIdentity = FastifyRequest & { player?: AccessIdentity };
+
+const playerOf = (req: FastifyRequest): AccessIdentity => (req as RequestWithIdentity).player!;
 
 export async function buildCodenamesService(env: CodenamesEnv): Promise<FastifyInstance> {
   const app = Fastify({ logger: { level: env.LOG_LEVEL } });
@@ -49,6 +49,7 @@ export async function buildCodenamesService(env: CodenamesEnv): Promise<FastifyI
   await app.register(jwt, {
     secret: env.JWT_ACCESS_SECRET,
     sign: { expiresIn: Math.floor(900) },
+    verify: ACCESS_TOKEN_VERIFY_OPTIONS,
   });
 
   // Auth middleware
@@ -62,7 +63,11 @@ export async function buildCodenamesService(env: CodenamesEnv): Promise<FastifyI
       if (!token) {
         return reply.code(401).send({ error: "UNAUTHORIZED", message: "missing bearer token" });
       }
-      await app.jwt.verify<JWTPayload>(token);
+      const identity = accessIdentity(await app.jwt.verify<Record<string, unknown>>(token));
+      if (!identity) {
+        return reply.code(401).send({ error: "UNAUTHORIZED", message: "invalid access token" });
+      }
+      (req as RequestWithIdentity).player = identity;
     } catch {
       return reply.code(401).send({ error: "UNAUTHORIZED", message: "invalid or expired token" });
     }
@@ -75,18 +80,12 @@ export async function buildCodenamesService(env: CodenamesEnv): Promise<FastifyI
       return reply.code(400).send({ error: "VALIDATION_ERROR", message: parsed.error.flatten() });
     }
 
-    const authHeader = req.headers.authorization;
-    if (!authHeader) {
-      return reply.code(401).send({ error: "UNAUTHORIZED", message: "missing bearer token" });
-    }
-    const token = authHeader.replace("Bearer ", "");
-    const decoded = await app.jwt.verify<JWTPayload>(token);
-
+    const player = playerOf(req);
     const pool = getPool(env.DATABASE_URL);
     const game = await createGame(pool, {
       id: randomUUID(),
       session_id: parsed.data.session_id,
-      host_id: decoded.userId,
+      host_id: player.userId,
     });
 
     return reply.code(201).send({ game });
@@ -112,13 +111,7 @@ export async function buildCodenamesService(env: CodenamesEnv): Promise<FastifyI
     }
     const { id: gameId } = req.params as { id: string };
 
-    const authHeader = req.headers.authorization;
-    if (!authHeader) {
-      return reply.code(401).send({ error: "UNAUTHORIZED", message: "missing bearer token" });
-    }
-    const token = authHeader.replace("Bearer ", "");
-    const decoded = await app.jwt.verify<JWTPayload>(token);
-
+    const player = playerOf(req);
     const pool = getPool(env.DATABASE_URL);
     const game = await getGame(pool, gameId);
     if (!game) {
@@ -131,7 +124,7 @@ export async function buildCodenamesService(env: CodenamesEnv): Promise<FastifyI
     const clue = await submitClue(pool, {
       id: randomUUID(),
       game_id: gameId,
-      spymaster_id: decoded.userId,
+      spymaster_id: player.userId,
       word: parsed.data.word,
       number: parsed.data.number,
     });
@@ -147,7 +140,17 @@ export async function buildCodenamesService(env: CodenamesEnv): Promise<FastifyI
       return reply.code(400).send({ error: "VALIDATION_ERROR", message: body.error.flatten() });
     }
 
+    const player = playerOf(req);
     const pool = getPool(env.DATABASE_URL);
+    const game = await getGame(pool, id);
+    if (!game) {
+      return reply.code(404).send({ error: "GAME_NOT_FOUND", message: "game not found" });
+    }
+    // Lifecycle transitions are the host's call: an authenticated player who
+    // merely guessed a word must not be able to end or reopen the game.
+    if (game.host_id !== player.userId) {
+      return reply.code(403).send({ error: "FORBIDDEN", message: "only the host may change game status" });
+    }
     await setGameStatus(pool, id, body.data.status);
     return reply.send({ ok: true });
   });

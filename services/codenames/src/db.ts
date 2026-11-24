@@ -21,6 +21,7 @@ export async function closePool(): Promise<void> {
 export type CodenamesGame = {
   id: string;
   session_id: string;
+  host_id: string;
   red_team_words: string[];
   blue_team_words: string[];
   neutral_words: string[];
@@ -41,7 +42,7 @@ export async function createGame(pool: pg.Pool, input: CreateGameInput): Promise
   const result = await pool.query(
     `INSERT INTO codenames_games (id, session_id, host_id)
      VALUES ($1, $2, $3)
-     RETURNING id, session_id, red_team_words, blue_team_words, neutral_words, assassin_word, status, current_team, created_at, ended_at`,
+     RETURNING id, session_id, host_id, red_team_words, blue_team_words, neutral_words, assassin_word, status, current_team, created_at, ended_at`,
     [input.id, input.session_id, input.host_id],
   );
   return result.rows[0] as CodenamesGame;
@@ -49,7 +50,7 @@ export async function createGame(pool: pg.Pool, input: CreateGameInput): Promise
 
 export async function getGame(pool: pg.Pool, id: string): Promise<CodenamesGame | null> {
   const result = await pool.query(
-    `SELECT id, session_id, red_team_words, blue_team_words, neutral_words, assassin_word, status, current_team, created_at, ended_at
+    `SELECT id, session_id, host_id, red_team_words, blue_team_words, neutral_words, assassin_word, status, current_team, created_at, ended_at
      FROM codenames_games WHERE id = $1`,
     [id],
   );
