@@ -22,6 +22,22 @@ import { sessionEstablished, errorRaised } from "../../app/store.js";
 import { consumeReferral, pendingReferral } from "../referral/referral-capture.js";
 import { endpoints } from "../../api/client.js";
 
+/**
+ * `RequireAuth` parks the route a visitor tried to reach in router state as
+ * `from`. Sign-in used to ignore it, so every landing-page game CTA bounced
+ * through /login and then dropped the player on / instead of the game. Only
+ * accept an internal absolute path: router state is client-controlled and must
+ * never become an off-site navigation target.
+ */
+function postAuthDestination(state: unknown): string {
+  const from = (state as { from?: unknown } | null)?.from;
+  if (typeof from !== "string" || !from.startsWith("/") || from.startsWith("//") || from.includes("\\")) {
+    return "/";
+  }
+  if (from === "/login" || from === "/register") return "/";
+  return from;
+}
+
 /** Stable per-install device id; the gateway forwards it as X-Device-Id. */
 function deviceId(): string {
   const key = "gp.deviceId";
@@ -127,6 +143,7 @@ export function LoginScreen() {
   const dispatch = useDispatch<AppDispatch>();
   const navigate = useNavigate();
   const location = useLocation();
+  const destination = postAuthDestination(location.state);
   const passwordReset = (location.state as { passwordReset?: boolean } | null)?.passwordReset === true;
   const [login, setLogin] = useState("");
   const [password, setPassword] = useState("");
@@ -154,7 +171,7 @@ export function LoginScreen() {
           refreshToken: res.tokens.refreshToken,
         }),
       );
-      navigate("/");
+      navigate(destination, { replace: true });
     } catch (e) {
       const message = e instanceof Error ? e.message : "Could not sign in";
       setError(message);
@@ -172,7 +189,11 @@ export function LoginScreen() {
       footer={
         <>
           New here?{" "}
-          <Link to="/register" className="font-bold text-[var(--primary)] hover:underline">
+          <Link
+            to="/register"
+            state={destination === "/" ? undefined : { from: destination }}
+            className="font-bold text-[var(--primary)] hover:underline"
+          >
             Create an account <ArrowRight size={13} className="inline" />
           </Link>
         </>
@@ -241,6 +262,8 @@ export function LoginScreen() {
 export function RegisterScreen() {
   const dispatch = useDispatch<AppDispatch>();
   const navigate = useNavigate();
+  const location = useLocation();
+  const destination = postAuthDestination(location.state);
   const [username, setUsername] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -294,7 +317,7 @@ export function RegisterScreen() {
           refreshToken: res.tokens.refreshToken,
         }),
       );
-      navigate("/");
+      navigate(destination, { replace: true });
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not create the account");
     } finally {
@@ -309,7 +332,11 @@ export function RegisterScreen() {
       footer={
         <>
           Already have an account?{" "}
-          <Link to="/login" className="font-bold text-[var(--primary)] hover:underline">
+          <Link
+            to="/login"
+            state={destination === "/" ? undefined : { from: destination }}
+            className="font-bold text-[var(--primary)] hover:underline"
+          >
             Sign in
           </Link>
         </>
