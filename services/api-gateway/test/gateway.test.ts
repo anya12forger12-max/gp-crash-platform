@@ -585,6 +585,20 @@ describe("api-gateway", () => {
     await app.close();
   });
 
+  it("routes /v1/leaderboard/top-wins to the history service", async () => {
+    const proxy = fakeUpstream({ body: JSON.stringify({ success: true, data: { period: "day", entries: [] } }) });
+    const app = await buildGateway({ responsibleGaming: async () => ({ allowed: true }), env, redis: new Redis(), proxy });
+    const res = await app.inject({
+      method: "GET",
+      url: "/v1/leaderboard/top-wins?period=month",
+      headers: { authorization: `Bearer ${playerToken}` },
+    });
+    expect(res.statusCode).toBe(200);
+    const calls = (proxy as ReturnType<typeof vi.fn>).mock.calls as [string, RequestInit][];
+    expect(calls[0]?.[0]).toContain("http://history:3005/v1/leaderboard/top-wins?period=month");
+    await app.close();
+  });
+
   it("returns 429 with Retry-After when the rate limit is exceeded", async () => {
     const proxy = fakeUpstream({});
     const app = await buildGateway({ responsibleGaming: async () => ({ allowed: true }), env: { ...env, RATE_LIMIT_MAX_REQUESTS: 2 },

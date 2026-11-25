@@ -80,6 +80,27 @@ export class FakeHistoryRepository implements HistoryRepository {
       }));
   }
 
+  async topWins(from: Date, to: Date, limit: number) {
+    return this.bets
+      .filter(
+        (b) =>
+          b.status === "cashed_out" &&
+          Number(b.payout) > 0 &&
+          b.settledAt !== null &&
+          b.settledAt >= from.toISOString() &&
+          b.settledAt < to.toISOString(),
+      )
+      .sort((a, b) => new Decimal(b.payout).comparedTo(new Decimal(a.payout)) || b.settledAt!.localeCompare(a.settledAt!))
+      .slice(0, limit)
+      .map((b) => ({
+        username: b.username,
+        amount: b.amount,
+        multiplier: b.multiplier,
+        payout: b.payout,
+        settledAt: b.settledAt!,
+      }));
+  }
+
   async recentForUser(userId: string, limit: number): Promise<BetHistoryRow[]> {
     return this.bets
       .filter((b) => b.userId === userId)

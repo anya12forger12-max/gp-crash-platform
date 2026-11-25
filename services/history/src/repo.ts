@@ -62,6 +62,12 @@ export interface HistoryRepository {
   listBets(filter: BetFilter): Promise<BetHistoryRow[]>;
   countBets(filter: Omit<BetFilter, "limit" | "offset">): Promise<number>;
   leaderboard(from: Date, to: Date, limit: number): Promise<Array<{ userId: string; username: string | null; totalPayout: string; bestMultiplier: string | null }>>;
+  /** Individual settled wins for the legacy Top feed; never returns a user id. */
+  topWins(
+    from: Date,
+    to: Date,
+    limit: number,
+  ): Promise<Array<{ username: string | null; amount: string; multiplier: string | null; payout: string; settledAt: string }>>;
   leaderboardCategorised(
     from: Date,
     to: Date,
@@ -324,6 +330,38 @@ export class PgHistoryRepository implements HistoryRepository {
           AND settled_at <  $2
         GROUP BY user_id
         ORDER BY sum(payout) DESC
+        LIMIT $3`,
+      [from.toISOString(), to.toISOString(), limit],
+    );
+    return res.rows;
+  }
+
+  async topWins(
+    from: Date,
+    to: Date,
+    limit: number,
+  ): Promise<Array<{ username: string | null; amount: string; multiplier: string | null; payout: string; settledAt: string }>> {
+    // A feed of single wins, not a per-player aggregate. Gross payout ranks it
+    // the same way the legacy day/month/year feed did; user ids are never read
+    // so the route cannot leak an identity through a future response change.
+    const res = await this.pool.query<{
+      username: string | null;
+      amount: string;
+      multiplier: string | null;
+      payout: string;
+      settledAt: string;
+    }>(
+      `SELECT username,
+              amount::text AS amount,
+              multiplier::text AS multiplier,
+              payout::text AS payout,
+              to_char(settled_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS "settledAt"
+         FROM bet_history
+        WHERE status = 'cashed_out'
+          AND payout > 0
+          AND settled_at >= $1
+          AND settled_at <  $2
+        ORDER BY payout DESC, settled_at DESC, bet_id DESC
         LIMIT $3`,
       [from.toISOString(), to.toISOString(), limit],
     );

@@ -45,6 +45,10 @@ const stopConsuming = await bus.subscribe(
       multiplier: p.multiplier ?? null,
       payout: p.payout ?? "0",
       status: p.status,
+      // The event carries no settlement timestamp of its own; the bus envelope
+      // does. Without this every leaderboard/top-wins window filters out live
+      // rows because their settled_at is NULL.
+      settledAt: envelope.publishedAt,
     });
   },
   ["bet.settled"],

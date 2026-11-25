@@ -574,6 +574,17 @@ export const endpoints = {
       period: string;
       entries: Array<{ rank: number; userId: string; username: string; totalPayout: string; bestMultiplier: string }>;
     }>(`/v1/leaderboard?period=${period}`),
+  /**
+   * Legacy Aviator Top tab: individual settled wins over a rolling day/month/
+   * year. Distinct from `leaderboard`, which ranks players by total payout.
+   */
+  topWins: (period: "day" | "month" | "year" = "day") =>
+    api<{
+      period: string;
+      from: string;
+      to: string;
+      entries: Array<{ username: string; amount: string; multiplier: string; win: string; settledAt: string }>;
+    }>(`/v1/leaderboard/top-wins?period=${period}`),
   vipStatus: () =>
     api<{
       tier: { id: number; name: string; level: number; rakebackPercent?: string };

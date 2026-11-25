@@ -11,6 +11,7 @@ import { sessionReducer, roundSnapshot, roundCrashed } from "../src/app/store.js
 import { feedReducer } from "../src/realtime/feed-slice.js";
 import { chatReducer } from "../src/realtime/chat-slice.js";
 import type { BetResult } from "../src/realtime/RealtimeProvider.js";
+import { endpoints } from "../src/api/client.js";
 
 /**
  * The crash screen, betting for real.
@@ -65,7 +66,14 @@ vi.mock("../src/realtime/socket.js", async () => {
   const actual = await vi.importActual<typeof import("../src/realtime/socket.js")>(
     "../src/realtime/socket.js",
   );
-  return { ...actual, realtimeSocket: () => null, newIdempotencyKey: () => "bet-test-key-0001" };
+  // Two panels must never share a key: the first call still returns the value
+  // the older single-bet tests assert, later calls are distinct.
+  let testKeyCounter = 1;
+  return {
+    ...actual,
+    realtimeSocket: () => null,
+    newIdempotencyKey: () => `bet-test-key-${String(testKeyCounter++).padStart(4, "0")}`,
+  };
 });
 
 function renderScreen() {
@@ -96,7 +104,10 @@ beforeEach(() => {
   api.cashout.mockResolvedValue({ ok: true });
 });
 
-afterEach(() => cleanup());
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 
 describe("placing a real bet", () => {
   it("sends the stake to the server as the exact string typed", async () => {
@@ -258,5 +269,96 @@ describe("placing a real bet", () => {
     renderScreen();
     expect(await screen.findByTestId("offline")).toBeTruthy();
     expect((screen.getByTestId("place-bet") as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("opens the in-game rules without leaving the table", async () => {
+    renderScreen();
+    fireEvent.click(screen.getByTestId("game-guide-open"));
+    expect(await screen.findByRole("dialog", { name: /how to play crash/i })).toBeTruthy();
+    fireEvent.click(screen.getByTestId("guide-close-action"));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: /how to play crash/i })).toBeNull());
+  });
+
+  it("runs two independent stakes with distinct keys and cash-outs", async () => {
+    api.placeBet
+      .mockResolvedValueOnce({ ok: true, betId: "bet-1" } as BetResult)
+      .mockResolvedValueOnce({ ok: true, betId: "bet-2" } as BetResult);
+    const store = configureStore({ reducer: { session: sessionReducer, feed: feedReducer, chat: chatReducer } });
+    store.dispatch(roundSnapshot({ roundId: "round-1", status: "waiting", serverSeedHash: "a".repeat(64) }));
+    const value: RealtimeApi = {
+      connected: true,
+      placeBet: api.placeBet as unknown as RealtimeApi["placeBet"],
+      cashout: api.cashout as unknown as RealtimeApi["cashout"],
+      cancel: api.cancel as unknown as RealtimeApi["cancel"],
+    };
+    render(
+      <Provider store={store}>
+        <RealtimeContext.Provider value={value}>
+          <MemoryRouter>
+            <CrashScreen />
+          </MemoryRouter>
+        </RealtimeContext.Provider>
+      </Provider>,
+    );
+
+    fireEvent.click(screen.getByTestId("place-bet"));
+    expect(await screen.findByText(/Stake placed: 10/i)).toBeTruthy();
+    fireEvent.click(screen.getByRole("switch", { name: /add second stake/i }));
+    fireEvent.click(await screen.findByTestId("place-second-bet"));
+    expect(await screen.findByText(/Second stake: 10/i)).toBeTruthy();
+
+    expect(api.placeBet).toHaveBeenCalledTimes(2);
+    const keys = api.placeBet.mock.calls.map((call) => call[0].idempotencyKey);
+    expect(new Set(keys).size).toBe(2);
+
+    act(() => {
+      store.dispatch(roundSnapshot({ roundId: "round-1", status: "running", startedAt: Date.now() }));
+    });
+    fireEvent.click(await screen.findByTestId("cash-out-second"));
+    await waitFor(() => expect(api.cashout).toHaveBeenCalledWith("bet-2"));
+    fireEvent.click(await screen.findByTestId("cash-out"));
+    await waitFor(() => expect(api.cashout).toHaveBeenCalledWith("bet-1"));
+  });
+
+  it("runs Auto Play on waiting rounds and stops on a cash-decrease condition", async () => {
+    vi.spyOn(endpoints, "balance")
+      // mount, start, then the first settled round
+      .mockResolvedValueOnce({ balance: "100", currency: "INR" } as never)
+      .mockResolvedValueOnce({ balance: "100", currency: "INR" } as never)
+      .mockResolvedValueOnce({ balance: "94", currency: "INR" } as never);
+    const store = configureStore({ reducer: { session: sessionReducer, feed: feedReducer, chat: chatReducer } });
+    store.dispatch(roundSnapshot({ roundId: "round-1", status: "waiting", serverSeedHash: "a".repeat(64) }));
+    const value: RealtimeApi = {
+      connected: true,
+      placeBet: api.placeBet as unknown as RealtimeApi["placeBet"],
+      cashout: api.cashout as unknown as RealtimeApi["cashout"],
+      cancel: api.cancel as unknown as RealtimeApi["cancel"],
+    };
+    render(
+      <Provider store={store}>
+        <RealtimeContext.Provider value={value}>
+          <MemoryRouter>
+            <CrashScreen />
+          </MemoryRouter>
+        </RealtimeContext.Provider>
+      </Provider>,
+    );
+
+    fireEvent.click(screen.getByRole("switch", { name: /cash decreases/i }));
+    fireEvent.change(screen.getByTestId("autoplay-stop-loss-input"), { target: { value: "5" } });
+    fireEvent.click(screen.getByTestId("autoplay-start"));
+    await waitFor(() => expect(screen.getByTestId("autoplay-remaining").textContent).toMatch(/10 left/));
+    await waitFor(() => expect(api.placeBet).toHaveBeenCalledTimes(1));
+
+    act(() => {
+      store.dispatch(roundCrashed({ roundId: "round-1", crashPoint: 1.5 }));
+    });
+    act(() => {
+      store.dispatch(roundSnapshot({ roundId: "round-2", status: "waiting", serverSeedHash: "b".repeat(64) }));
+    });
+    expect(await screen.findByTestId("autoplay-notice").catch(() => null)).toBeTruthy();
+    expect(screen.getByTestId("autoplay-notice").textContent).toMatch(/cash decreased/i);
+    expect(screen.queryByTestId("autoplay-remaining")).toBeNull();
+    expect(api.placeBet).toHaveBeenCalledTimes(1);
   });
 });

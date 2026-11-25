@@ -172,6 +172,7 @@ History Service — Leaderboard
 | Method | Endpoint | Purpose |  |
 |---|---|---|---|
 | GET | /v1/leaderboard?period=daily | weekly | Top 50 winners (masked username, total payout, best multiplier) |
+| GET | /v1/leaderboard/top-wins?period=day | month | year | Top 50 individual settled wins in a rolling 1/30/365-day window (masked username, amount, multiplier, gross win, settledAt). Closed enum: an unknown period is `400 VALIDATION_ERROR`. No `userId` is returned. Distinct from the aggregated leaderboard above. |
 Internal Aggregation Endpoints (for Admin user detail + dashboard)
 | Service | Endpoint | Returns |
 |---|---|---|
