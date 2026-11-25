@@ -519,7 +519,7 @@ export const endpoints = {
     if (cursor) q.set("cursor", cursor);
     return api<{ items: WalletTransaction[]; nextCursor: string | null }>(`/v1/wallet/transactions?${q}`);
   },
-  updateProfile: (body: { username?: string; name?: string; phone?: string; address?: string; avatarUrl?: string }) =>
+  updateProfile: (body: { username?: string; name?: string; phone?: string; address?: string; avatarUrl?: string | null }) =>
     api<{ profile: UserProfile | null }>("/v1/user/profile", { method: "PATCH", body }),
   historyBets: (params: { game?: string; status?: string; from?: string; to?: string; limit?: number; offset?: number } = {}) => {
     const q = new URLSearchParams();
@@ -557,6 +557,42 @@ export const endpoints = {
       // rows with `isSelf` from the gateway-injected x-user-id.
       entries: Array<{ rank: number; username: string; totalPayout: string; bestMultiplier: string; isSelf?: boolean }>;
     }>(`/v1/leaderboard?period=${period}`),
+  tournaments: (status?: string, limit = 50) => {
+    const q = new URLSearchParams({ limit: String(limit) });
+    if (status) q.set("status", status);
+    return api<{
+      items: Array<{
+        id: string; code: string; name: string; entryFee: string; prizePool: string;
+        maxEntries: number; startsAt: string; endsAt: string; status: string; createdAt: string;
+      }>;
+    }>(`/v1/tournaments?${q}`);
+  },
+  tournament: (code: string) =>
+    api<{ tournament: {
+      id: string; code: string; name: string; entryFee: string; prizePool: string;
+      maxEntries: number; startsAt: string; endsAt: string; status: string; createdAt: string;
+    } }>(`/v1/tournaments/${encodeURIComponent(code)}`),
+  tournamentStandings: (code: string, limit = 100) =>
+    api<{ tournament: string; standings: Array<{ userId: string; username: string | null; winnings: string; bestMultiplier: string; rank?: number }> }>(
+      `/v1/tournaments/${encodeURIComponent(code)}/standings?limit=${limit}`,
+    ),
+  enterTournament: (code: string, fee?: string) =>
+    api<{ entered: boolean; tournament: string; entryId: string; fee: string; prizePool: string; entries: number }>(
+      `/v1/tournaments/${encodeURIComponent(code)}/enter`,
+      { method: "POST", body: fee ? { fee } : {} },
+    ),
+  chatRooms: () => api<{ rooms: Array<{ id: string; name: string; created_at: string }> }>("/v1/chat/rooms"),
+  createChatRoom: (name: string) =>
+    api<{ room: { id: string; name: string; created_at: string } }>("/v1/chat/rooms", { method: "POST", body: { name } }),
+  chatMessages: (room: string, limit = 50) =>
+    api<{ messages: Array<{ id: string; room: string; user_id: string; username: string; content: string; created_at: string }> }>(
+      `/v1/chat/rooms/${encodeURIComponent(room)}/messages?limit=${limit}`,
+    ),
+  sendChatMessage: (room: string, content: string) =>
+    api<{ message: { id: string; room: string; user_id: string; username: string; content: string; created_at: string } }>(
+      `/v1/chat/rooms/${encodeURIComponent(room)}/messages`,
+      { method: "POST", body: { room, content } },
+    ),
   vipStatus: () =>
     api<{
       tier: { id: number; name: string; level: number; rakebackPercent?: string };

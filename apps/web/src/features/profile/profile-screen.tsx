@@ -29,16 +29,22 @@ export function ProfileScreen() {
   const [error, setError] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
   const [username, setUsername] = useState("");
+  const [avatarUrl, setAvatarUrl] = useState("");
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
+  const [summary, setSummary] = useState<{ totalWagered: string; totalPayout: string; net: string } | null>(null);
 
   useEffect(() => {
     endpoints.profile()
       .then((r) => {
         setProfile(r.profile);
         setUsername(r.profile.username);
+        setAvatarUrl(r.profile.avatarUrl ?? "");
       })
       .catch((e) => setError(e instanceof Error ? e.message : "Could not load profile"));
+    endpoints.historyBets({ limit: 1 })
+      .then((r) => setSummary(r.summary))
+      .catch(() => undefined);
   }, []);
 
   if (error) return <ErrorState message={error} onRetry={() => window.location.reload()} />;
@@ -48,8 +54,13 @@ export function ProfileScreen() {
     <div className="flex flex-col gap-4 p-3">
       <SectionTitle>Profile</SectionTitle>
       <Card className="flex flex-col items-center gap-3 p-4">
-        <Avatar name={profile.username} size={64} />
+        {profile.avatarUrl ? (
+          <img src={profile.avatarUrl} alt="" className="h-16 w-16 rounded-full border border-[var(--border)] object-cover" />
+        ) : (
+          <Avatar name={profile.username} size={64} />
+        )}
         <p className="text-[var(--text-lg)] font-bold">{profile.username}</p>
+        <p className="text-xs text-[var(--text-muted)]">Neo-2077 identity card</p>
         <Badge tone="warning">{user?.vipTier ?? "Bronze"} VIP</Badge>
       </Card>
 
@@ -58,12 +69,20 @@ export function ProfileScreen() {
         <Row label="Email" value={profile.email ?? "—"} />
         <Row label="Phone" value={profile.phone ?? "—"} />
         <Row label="Member since" value={profile.createdAt ? new Date(profile.createdAt).toLocaleDateString() : "—"} />
+        {summary ? (
+          <>
+            <Row label="Lifetime wagered" value={summary.totalWagered} />
+            <Row label="Lifetime payout" value={summary.totalPayout} />
+            <Row label="Net" value={summary.net} />
+          </>
+        ) : null}
       </Card>
 
       <Card className="flex flex-col gap-3 p-4">
         {editing ? (
           <>
             <Input label="Username" value={username} onChange={(e) => setUsername(e.target.value)} />
+            <Input label="Avatar URL" value={avatarUrl} onChange={(e) => setAvatarUrl(e.target.value)} />
             <div className="flex gap-2">
               <Button
                 className="flex-1"
@@ -72,7 +91,7 @@ export function ProfileScreen() {
                 onClick={async () => {
                   setSaving(true);
                   try {
-                    const r = await endpoints.updateProfile({ username: username.trim() });
+                    const r = await endpoints.updateProfile({ username: username.trim(), avatarUrl: avatarUrl.trim() || null });
                     if (r.profile) {
                       setProfile(r.profile);
                       setUsername(r.profile.username);

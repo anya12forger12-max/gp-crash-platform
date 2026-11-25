@@ -23,6 +23,10 @@ const LeaderboardScreen = lazy(() => import("../features/leaderboard/leaderboard
 const SettingsScreen = lazy(() => import("../features/settings/settings-screen.js").then(m => ({ default: m.SettingsScreen })));
 const ReferralScreen = lazy(() => import("../features/referral/referral-screen.js").then(m => ({ default: m.ReferralScreen })));
 const FairnessScreen = lazy(() => import("../features/fairness/fairness-screen.js").then(m => ({ default: m.FairnessScreen })));
+const SocialHubScreen = lazy(() => import("../features/social/social-hub-screen.js").then(m => ({ default: m.SocialHubScreen })));
+const RoomsScreen = lazy(() => import("../features/social/rooms-screen.js").then(m => ({ default: m.RoomsScreen })));
+const ChatRoomScreen = lazy(() => import("../features/social/chat-room-screen.js").then(m => ({ default: m.ChatRoomScreen })));
+const TournamentsScreen = lazy(() => import("../features/social/tournaments-screen.js").then(m => ({ default: m.TournamentsScreen })));
 const ResponsibleGamingScreen = lazy(() => import("../features/responsible-gaming/responsible-gaming-screen.js").then(m => ({ default: m.ResponsibleGamingScreen })));
 
 const RouletteScreen = lazy(() => import("../features/roulette/roulette-screen.js").then(m => ({ default: m.RouletteScreen })));
@@ -98,6 +102,10 @@ export function AppRouter() {
                     <Route path="/vip" element={<VipScreen />} />
                     <Route path="/referral" element={<ReferralScreen />} />
                     <Route path="/leaderboard" element={<LeaderboardScreen />} />
+                    <Route path="/social" element={<SocialHubScreen />} />
+                    <Route path="/rooms" element={<RoomsScreen />} />
+                    <Route path="/chat/:roomId" element={<ChatRoomScreen />} />
+                    <Route path="/tournaments" element={<TournamentsScreen />} />
                     <Route path="/wallet/deposit/crypto" element={<CryptoDepositScreen />} />
                     <Route path="/wallet/deposit/fiat" element={<FiatDepositScreen />} />
                     <Route path="/wallet/withdraw" element={<WithdrawScreen />} />

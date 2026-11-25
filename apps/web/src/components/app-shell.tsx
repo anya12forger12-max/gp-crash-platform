@@ -20,6 +20,9 @@ const NAV = [
 
 const DRAWER_LINKS = [
   { to: "/profile", label: "Profile", icon: UserIcon },
+  { to: "/social", label: "Social Hub", icon: UserIcon },
+  { to: "/rooms", label: "Rooms", icon: UserIcon },
+  { to: "/tournaments", label: "Tournaments", icon: UserIcon },
   { to: "/wallet", label: "Wallet & Transactions", icon: WalletIcon },
   { to: "/history", label: "Bet History", icon: History },
   { to: "/fairness", label: "Provably Fair", icon: UserIcon },
