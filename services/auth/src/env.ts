@@ -12,6 +12,14 @@ export const authEnvSchema = baseEnvSchema.extend({
   TRUSTED_PROXY_IPS: z.string().default(DEFAULT_TRUSTED_PROXIES),
   /** HMAC key for password-reset OTP hashes; production must set this. */
   OTP_HMAC_SECRET: z.string().min(16).optional(),
+  /**
+   * Optional dedicated key for signed email-verification links. Falls back to
+   * OTP_HMAC_SECRET so a deployment that already configured reset OTPs does
+   * not need a second secret to enable onboarding verification.
+   */
+  EMAIL_VERIFICATION_SECRET: z.string().min(16).optional(),
+  /** Public SPA origin used to build the verification link in the email. */
+  EMAIL_VERIFICATION_BASE_URL: z.string().url().optional(),
 }).refine((env) => env.NODE_ENV !== "production" || Boolean(env.OTP_HMAC_SECRET), {
   path: ["OTP_HMAC_SECRET"],
   message: "OTP_HMAC_SECRET is required in production",

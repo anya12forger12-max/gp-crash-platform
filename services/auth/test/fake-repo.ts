@@ -19,9 +19,11 @@ export class FakeAuthRepository implements AuthRepository {
     return this.users.find((u) => u.id === id) ?? null;
   }
 
-  async createUser(input: { id: string; username: string; email: string | null; phone: string | null; passwordHash: string; language: string; theme: string }): Promise<AuthUserRow> {
+  async createUser(input: { id: string; fullName?: string | null; username: string; email: string | null; phone: string | null; passwordHash: string; language: string; theme: string }): Promise<AuthUserRow> {
     const row: AuthUserRow = {
       id: input.id,
+      fullName: input.fullName ?? null,
+      emailVerifiedAt: null,
       username: input.username,
       email: input.email,
       phone: input.phone,
@@ -43,6 +45,14 @@ export class FakeAuthRepository implements AuthRepository {
   async updatePassword(userId: string, passwordHash: string): Promise<void> {
     const u = this.users.find((x) => x.id === userId);
     if (u) { u.passwordHash = passwordHash; u.updatedAt = now(); }
+  }
+
+  async markEmailVerified(userId: string, email: string): Promise<AuthUserRow | null> {
+    const u = this.users.find((x) => x.id === userId && x.email === email);
+    if (!u) return null;
+    u.emailVerifiedAt = now();
+    u.updatedAt = now();
+    return u;
   }
 
   async updateProfile(userId: string, patch: { username?: string; avatarUrl?: string | null }): Promise<AuthUserRow | null> {

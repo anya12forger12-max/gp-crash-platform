@@ -28,6 +28,8 @@ import {
   ShieldCheck,
   Sparkles,
   TrendingUp,
+  Bell,
+  UserRound,
 } from "lucide-react";
 import { LeaderboardScreen } from "../leaderboard/leaderboard-screen.js";
 import type { RootState, AppDispatch } from "../../app/store.js";
@@ -39,6 +41,13 @@ interface Game {
   name: string;
   enabled: boolean;
   online?: number;
+}
+
+interface RecentGame {
+  code: string;
+  name: string;
+  at: string;
+  payout: string;
 }
 
 const ART: Record<string, { emoji: string; gradient: string; tag: string }> = {
@@ -62,42 +71,86 @@ export function HomeScreen() {
   const dispatch = useDispatch<AppDispatch>();
   const { balance, currency, user, online } = useSelector((s: RootState) => s.session);
   const feedWins = useSelector((s: RootState) => s.feed.wins);
+  const notifications = useSelector((s: RootState) => s.notification.items);
+  const unreadCount = useSelector((s: RootState) => s.notification.unreadCount);
   const crashStatus = useSelector((s: RootState) => s.session.crash.status);
   const crashNextIn = useSelector((s: RootState) => s.session.crash.nextRoundIn);
   const navigate = useNavigate();
+  const displayName = user?.fullName?.trim() || user?.username || "Player";
   const [games, setGames] = useState<Game[] | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [stats, setStats] = useState<{ betsToday: number; biggestWin: string } | null>(null);
-  const [vipStatus, setVipStatus] = useState<{ tier: { name: string }; percentToNext: number } | null>(null);
+  const [stats, setStats] = useState<{
+    betsToday: number;
+    biggestWin: string;
+    recentGames: RecentGame[];
+  } | null>(null);
+  const [vipStatus, setVipStatus] = useState<{
+    tier: { name: string };
+    nextTier: { name: string } | null;
+    percentToNext: number;
+    rakebackAccrued: string;
+    loyaltyCoins: string;
+  } | null>(null);
 
   useEffect(() => {
     let stop = false;
     const load = async () => {
       try {
-        const [g, b, vip] = await Promise.all([
+        const [g, b, vip, recentBets] = await Promise.all([
           endpoints.games(),
           endpoints.balance(),
           endpoints.vipStatus().catch(() => null),
+          // Recent games must not be limited to "today": a player returning
+          // after a few days still sees the last games they actually played.
+          endpoints.historyBets({ limit: 100 }).catch(() => null),
         ]);
         if (stop) return;
         // the game service answers the shared list envelope `{ items: [...] }`;
         // reading it as an array crashed the lobby on its first render
         setGames(g.items);
         dispatch(balanceUpdated(b.balance));
-        if (vip) setVipStatus({ tier: { name: vip.tier.name }, percentToNext: vip.percentToNext });
+        if (vip) {
+          setVipStatus({
+            tier: { name: vip.tier.name },
+            nextTier: vip.nextTier ? { name: vip.nextTier.name } : null,
+            percentToNext: vip.percentToNext,
+            rakebackAccrued: vip.rakebackAccrued,
+            loyaltyCoins: vip.loyaltyCoins,
+          });
+        }
         // the lobby's "Bets today" / "Biggest win" figures come from the player's
         // own bet history for the current local window -- never a made-up zero
         const from = new Date();
         from.setHours(0, 0, 0, 0);
         const to = new Date();
         const mine = await endpoints
-          .historyBets({ from: from.toISOString(), to: to.toISOString(), limit: 200 })
+          .historyBets({ from: from.toISOString(), to: to.toISOString(), limit: 100 })
           .catch(() => null);
-        if (stop || !mine) return;
+        if (stop) return;
+        if (!mine) return; // the panel reports unavailable; it never invents activity
+
         const todays = mine.items.filter((bet) => new Date(bet.placedAt) >= from);
+        const gameNames = new Map(g.items.map((game) => [game.code, game.name]));
+        const seen = new Set<string>();
+        const recentGames = (recentBets?.items ?? mine.items)
+          .slice()
+          .sort((left, right) => Date.parse(right.placedAt) - Date.parse(left.placedAt))
+          .filter((bet) => {
+            if (seen.has(bet.game)) return false;
+            seen.add(bet.game);
+            return true;
+          })
+          .slice(0, 3)
+          .map((bet) => ({
+            code: bet.game,
+            name: gameNames.get(bet.game) ?? bet.game,
+            at: bet.placedAt,
+            payout: bet.payout,
+          }));
         setStats({
           betsToday: todays.length,
           biggestWin: todays.reduce((best, bet) => (Number(bet.payout) > Number(best) ? bet.payout : best), "0"),
+          recentGames,
         });
       } catch (e) {
         if (!stop) setError(e instanceof Error ? e.message : "Could not load the lobby");
@@ -112,13 +165,23 @@ export function HomeScreen() {
   return (
     <div className="flex flex-col gap-5 p-3 sm:p-4">
       {/* greeting */}
-      <div className="flex items-center gap-3 animate-fade-up">
-        <Avatar name={user?.username ?? "Player"} size={44} />
+      <div className="flex flex-wrap items-center gap-3 animate-fade-up">
+        <Avatar name={displayName} size={44} />
         <div className="min-w-0 flex-1">
           <p className="text-[var(--text-xs)] font-semibold text-[var(--text-muted)]">{greeting()},</p>
-          <p className="truncate font-display text-[var(--text-lg)] font-extrabold">{user?.username ?? "Player"}</p>
+          <p className="truncate font-display text-[var(--text-lg)] font-extrabold">{displayName}</p>
         </div>
-        {online ? <Badge tone="success" pulse>Live</Badge> : <Badge tone="warning">Offline</Badge>}
+        <div className="flex flex-wrap items-center gap-2">
+          {user?.emailVerifiedAt ? <Badge tone="success">Verified</Badge> : null}
+          {online ? <Badge tone="success" pulse>Live</Badge> : <Badge tone="warning">Offline</Badge>}
+          <button
+            type="button"
+            onClick={() => navigate("/profile")}
+            className="flex min-h-11 items-center gap-1.5 rounded-xl border border-[var(--hairline)] bg-[var(--glass)] px-3 text-[var(--text-xs)] font-bold text-[var(--text-muted)] transition-colors hover:text-[var(--cyan)]"
+          >
+            <UserRound size={13} /> Profile
+          </button>
+        </div>
       </div>
 
       {/* balance hero */}
@@ -131,12 +194,12 @@ export function HomeScreen() {
         <div className="relative flex flex-wrap items-start justify-between gap-3">
           <div>
             <p className="flex items-center gap-1.5 text-[var(--text-xs)] font-bold uppercase tracking-[0.18em] text-[var(--text-muted)]">
-              <ShieldCheck size={13} className="text-[var(--success)]" /> Total balance
+              <ShieldCheck size={13} className="text-[var(--success)]" /> Demo credits
             </p>
             <div className="mt-2">
               <Money value={balance} currency={currency} size="xl" sign="none" className="font-display !text-[var(--text-3xl)] font-extrabold" />
             </div>
-            <p className="mt-1 text-[var(--text-xs)] text-[var(--text-muted)]">Canonical to 8 decimals · no rounding</p>
+            <p className="mt-1 text-[var(--text-xs)] text-[var(--text-muted)]">Playable balance · canonical to 8 decimals · no rounding</p>
           </div>
           <span aria-hidden className="grid h-12 w-12 place-items-center rounded-2xl bg-[var(--glass)] text-[var(--warning)] ring-1 ring-[var(--hairline)]">
             <TrendingUp size={22} />
@@ -168,6 +231,55 @@ export function HomeScreen() {
           />
         </div>
       ) : null}
+
+      {/* recent games */}
+      <section className="animate-fade-up" style={{ animationDelay: "120ms" }}>
+        <SectionTitle
+          eyebrow="Your activity"
+          action={
+            <button
+              type="button"
+              onClick={() => navigate("/history")}
+              className="flex items-center gap-1 text-[var(--text-xs)] font-bold text-[var(--cyan)] hover:underline"
+            >
+              History <ArrowUpRight size={13} />
+            </button>
+          }
+        >
+          Recent games
+        </SectionTitle>
+        <Card className="p-4">
+          {!stats ? (
+            <p className="text-[var(--text-sm)] text-[var(--text-muted)]">
+              Recent games are unavailable right now.
+            </p>
+          ) : stats.recentGames.length === 0 ? (
+            <div className="flex items-center gap-3 text-[var(--text-sm)] text-[var(--text-muted)]">
+              <span aria-hidden className="grid h-10 w-10 place-items-center rounded-xl bg-[var(--surface-2)]">
+                <History size={18} />
+              </span>
+              No games yet — your last plays appear here.
+            </div>
+          ) : (
+            <ul className="flex flex-col divide-y divide-[var(--border)]">
+              {stats.recentGames.map((game) => (
+                <li key={game.code} className="flex items-center gap-3 py-2 first:pt-0 last:pb-0">
+                  <span aria-hidden className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-[var(--surface-2)] text-xl">
+                    {ART[game.code]?.emoji ?? "🎲"}
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-[var(--text-sm)] font-bold">{game.name}</p>
+                    <p className="text-[var(--text-xs)] text-[var(--text-muted)]">
+                      {new Date(game.at).toLocaleString()}
+                    </p>
+                  </div>
+                  <Money value={game.payout} size="sm" sign="none" />
+                </li>
+              ))}
+            </ul>
+          )}
+        </Card>
+      </section>
 
       {/* featured game */}
       <section className="animate-fade-up" style={{ animationDelay: "140ms" }}>
@@ -284,6 +396,48 @@ export function HomeScreen() {
         </div>
       </section>
 
+      {/* notifications */}
+      <section className="animate-fade-up" style={{ animationDelay: "240ms" }}>
+        <SectionTitle
+          eyebrow="Activity"
+          action={unreadCount > 0 ? <Badge tone="warning">{unreadCount} new</Badge> : null}
+        >
+          Notifications
+        </SectionTitle>
+        <Card className="p-4">
+          {notifications.length === 0 ? (
+            <div className="flex items-center gap-3 text-[var(--text-sm)] text-[var(--text-muted)]">
+              <span aria-hidden className="grid h-10 w-10 place-items-center rounded-xl bg-[var(--surface-2)]">
+                <Bell size={18} />
+              </span>
+              No notifications yet — game and wallet updates appear here.
+            </div>
+          ) : (
+            <ul className="flex flex-col divide-y divide-[var(--border)]">
+              {notifications.slice(0, 3).map((n) => (
+                <li key={n.id} className="flex items-start gap-3 py-2 first:pt-0">
+                  <span aria-hidden className="mt-0.5 grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-[var(--surface-2)] text-[var(--cyan)]">
+                    <Bell size={14} />
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-[var(--text-sm)] font-bold">{n.title}</p>
+                    <p className="truncate text-[var(--text-xs)] text-[var(--text-muted)]">{n.body}</p>
+                  </div>
+                  {!n.read ? <span aria-label="Unread" className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-[var(--cyan)]" /> : null}
+                </li>
+              ))}
+            </ul>
+          )}
+          <button
+            type="button"
+            onClick={() => navigate("/notifications")}
+            className="mt-3 flex min-h-11 items-center gap-1 text-[var(--text-xs)] font-bold text-[var(--cyan)] hover:underline"
+          >
+            View all notifications <ArrowUpRight size={13} />
+          </button>
+        </Card>
+      </section>
+
       {/* live wins */}
       <section className="animate-fade-up" style={{ animationDelay: "260ms" }}>
         <SectionTitle eyebrow="From the floor" action={<Badge tone="live" pulse>Live</Badge>}>
@@ -312,9 +466,9 @@ export function HomeScreen() {
         )}
       </section>
 
-      {/* vip */}
+      {/* rewards */}
       <section className="animate-fade-up" style={{ animationDelay: "300ms" }}>
-        <SectionTitle eyebrow="Loyalty">Your progress</SectionTitle>
+        <SectionTitle eyebrow="Loyalty">Rewards</SectionTitle>
         <Card className="p-4">
           <div className="flex items-center justify-between text-[var(--text-sm)]">
             <span className="flex items-center gap-2 text-[var(--text-muted)]">
@@ -323,9 +477,26 @@ export function HomeScreen() {
             <span className="font-display font-bold text-[var(--warning)]">{vipStatus?.tier.name ?? user?.vipTier ?? "Bronze"}</span>
           </div>
           {vipStatus ? (
-            <div className="mt-3">
-              <ProgressBar percent={vipStatus.percentToNext} label="Progress to next VIP tier" />
-            </div>
+            <>
+              <div className="mt-3">
+                <ProgressBar percent={vipStatus.percentToNext} label="Progress to next VIP tier" />
+              </div>
+              <p className="mt-2 text-[var(--text-xs)] text-[var(--text-muted)]">
+                {vipStatus.nextTier ? `Next tier: ${vipStatus.nextTier.name}` : "Top tier reached"}
+              </p>
+              <div className="mt-3 grid grid-cols-2 gap-2">
+                <Stat
+                  icon="💰"
+                  label="Rakeback accrued"
+                  value={<Money value={vipStatus.rakebackAccrued} size="sm" sign="none" />}
+                />
+                <Stat
+                  icon="🪙"
+                  label="Loyalty coins"
+                  value={<span className="tabular-nums">{vipStatus.loyaltyCoins}</span>}
+                />
+              </div>
+            </>
           ) : (
             <p className="mt-3 text-[var(--text-xs)] text-[var(--text-muted)]">
               Tier progress is available after your first wager.

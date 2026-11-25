@@ -264,3 +264,51 @@
     radial-gradient(ellipse at 20% 80%, rgba(0,245,255,.12), transparent 35%),
     linear-gradient(180deg, #0a0614 0%, #07070d 45%, #050509 100%);
 }
+
+/* ---- Premium authentication atmosphere ---- */
+.auth-panel {
+  position: relative;
+  background:
+    radial-gradient(120% 70% at 0% 0%, rgba(139,53,255,.16), transparent 62%),
+    linear-gradient(150deg, rgba(13,13,20,.94), rgba(8,8,14,.97));
+  border-color: rgba(255,255,255,.075);
+}
+.auth-panel::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  border-radius: inherit;
+  background: linear-gradient(115deg, rgba(0,245,255,.07), transparent 28%, transparent 72%, rgba(255,0,168,.06));
+}
+.auth-panel > * { position: relative; }
+
+.auth-particle {
+  position: absolute;
+  width: 3px;
+  height: 3px;
+  border-radius: 999px;
+  background: var(--cyan);
+  box-shadow: 0 0 12px 2px rgba(0,245,255,.55);
+  opacity: .35;
+  animation: authFloat 15s ease-in-out infinite;
+}
+.auth-rain { animation: authRain 1.6s linear infinite; }
+.auth-fog { animation: authFog 18s ease-in-out infinite alternate; }
+
+@keyframes authFloat {
+  0%, 100% { transform: translate3d(0,0,0); opacity: .2; }
+  50% { transform: translate3d(14px,-26px,0); opacity: .55; }
+}
+@keyframes authRain {
+  from { transform: translateY(-26px); }
+  to { transform: translateY(26px); }
+}
+@keyframes authFog {
+  from { transform: translate3d(-8%,0,0); opacity: .55; }
+  to { transform: translate3d(8%,14px,0); opacity: .9; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .auth-particle, .auth-rain, .auth-fog { animation: none !important; }
+}

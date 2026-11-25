@@ -79,9 +79,13 @@ afterEach(() => {
 describe("register screen against the auth contract", () => {
   it("sends appVersion and stores the nested token pair", async () => {
     renderScreen(<RegisterScreen />);
+    fireEvent.change(screen.getByLabelText(/full name/i), { target: { value: "Contract Player" } });
     fireEvent.change(screen.getByLabelText(/username/i), { target: { value: "contractuser" } });
+    fireEvent.change(screen.getByLabelText(/email address/i), { target: { value: "contract@example.test" } });
     fireEvent.change(screen.getByLabelText(/^password/i), { target: { value: "live-verify-pass1" } });
-    fireEvent.click(screen.getByRole("button", { name: /sign up/i }));
+    fireEvent.change(screen.getByLabelText("Confirm password"), { target: { value: "live-verify-pass1" } });
+    fireEvent.click(screen.getByRole("checkbox", { name: /agree to the terms/i }));
+    fireEvent.click(screen.getByRole("button", { name: /create account/i }));
 
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
 
@@ -89,6 +93,8 @@ describe("register screen against the auth contract", () => {
     // the 400: without this field the service refuses the payload
     expect(typeof body.appVersion).toBe("string");
     expect((body.appVersion as string).length).toBeGreaterThan(0);
+    expect(body.fullName).toBe("Contract Player");
+    expect(body.email).toBe("contract@example.test");
     expect(String(fetchMock.mock.calls[0]?.[0])).toContain("/v1/auth/register");
 
     await waitFor(() => expect(store.getState().session.status).toBe("authenticated"));
@@ -103,7 +109,7 @@ describe("register screen against the auth contract", () => {
 describe("login screen against the auth contract", () => {
   it("sends appVersion and stores the nested token pair", async () => {
     renderScreen(<LoginScreen />);
-    fireEvent.change(screen.getByLabelText(/email, phone or username/i), {
+    fireEvent.change(screen.getByLabelText(/email address/i), {
       target: { value: "contractuser" },
     });
     fireEvent.change(screen.getByLabelText(/^password/i), { target: { value: "live-verify-pass1" } });
@@ -172,7 +178,7 @@ describe("logout against the auth contract", () => {
 describe("forgot-password screen against the auth contract", () => {
   it("requests an OTP, then submits it with the new password", async () => {
     renderScreen(<ForgotPasswordScreen />);
-    fireEvent.change(screen.getByLabelText(/email, phone or username/i), {
+    fireEvent.change(screen.getByLabelText(/email address/i), {
       target: { value: "player@example.test" },
     });
     fireEvent.click(screen.getByRole("button", { name: /send reset code/i }));
@@ -182,7 +188,7 @@ describe("forgot-password screen against the auth contract", () => {
     expect(sentBody()).toEqual({ login: "player@example.test" });
 
     fireEvent.change(await screen.findByLabelText(/6-digit code/i), { target: { value: "123456" } });
-    fireEvent.change(screen.getByLabelText(/new password/i), { target: { value: "new-secure-pass" } });
+    fireEvent.change(screen.getByLabelText("New password"), { target: { value: "new-secure-pass" } });
     fireEvent.click(screen.getByRole("button", { name: /reset password/i }));
 
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));

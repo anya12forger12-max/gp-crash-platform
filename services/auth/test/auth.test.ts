@@ -5,7 +5,7 @@ import jwt from "jsonwebtoken";
 import { createHash } from "node:crypto";
 import { hashRefreshToken, mintAccessToken, refreshTokenMatches } from "../src/tokens.js";
 import { authEnvSchema, type AuthEnv } from "../src/env.js";
-import { buildAuthService } from "../src/app.js";
+import { buildAuthService, type VerificationSender } from "../src/app.js";
 import { computeTOTP } from "../src/totp.js";
 import { FakeAuthRepository } from "./fake-repo.js";
 
@@ -38,7 +38,7 @@ describe("auth-service", () => {
     otpCodes = [];
   });
 
-  const buildApp = () =>
+  const buildApp = (sendVerification?: VerificationSender) =>
     buildAuthService({
       env,
       repo,
@@ -48,6 +48,7 @@ describe("auth-service", () => {
         return { streamKey: "events:" + type, id: "1" };
       },
       sendOtp,
+      sendVerification,
     });
 
   const registerBody = {
@@ -538,6 +539,84 @@ describe("auth-service", () => {
     expect(res.statusCode).toBe(400);
     expect(res.json().error.code).toBe("VALIDATION_ERROR");
     await app.close();
+  });
+
+  describe("email verification handoff", () => {
+    const delivered: Array<{ userId: string; email: string; link: string }> = [];
+    const deliver: VerificationSender = async (userId, email, link) => {
+      delivered.push({ userId, email, link });
+    };
+
+    async function registerAndRequest() {
+      const app = await buildApp(deliver);
+      const registered = await app.inject({ method: "POST", url: "/v1/auth/register", payload: registerBody });
+      expect(registered.statusCode).toBe(201);
+      const resent = await app.inject({
+        method: "POST",
+        url: "/v1/auth/verification/resend",
+        payload: { email: "alice@example.com" },
+      });
+      expect(resent.statusCode).toBe(200);
+      return app;
+    }
+
+    it("delivers a real signed link and only then records verification", async () => {
+      delivered.length = 0;
+      const app = await registerAndRequest();
+      expect(delivered).toHaveLength(1);
+      expect(repo.users[0]!.emailVerifiedAt).toBeNull();
+
+      const token = new URL(delivered[0]!.link, "https://example.test").searchParams.get("token") ?? "";
+      const verified = await app.inject({
+        method: "POST",
+        url: "/v1/auth/verification/verify",
+        payload: { token },
+      });
+      expect(verified.statusCode).toBe(200);
+      expect(verified.json().data.user.emailVerifiedAt).toBeTruthy();
+      expect(repo.users[0]!.emailVerifiedAt).toBeTruthy();
+      await app.close();
+    });
+
+    it("refuses a tampered token and a link for an address that has changed", async () => {
+      delivered.length = 0;
+      const app = await registerAndRequest();
+      const token = new URL(delivered[0]!.link, "https://example.test").searchParams.get("token") ?? "";
+      const [payload, signature] = token.split(".");
+      const tampered = `${payload}.${signature === "x" ? "y" : "x"}`;
+
+      const badSignature = await app.inject({
+        method: "POST",
+        url: "/v1/auth/verification/verify",
+        payload: { token: tampered },
+      });
+      expect(badSignature.statusCode).toBe(400);
+
+      repo.users[0]!.email = "changed@example.com";
+      const stale = await app.inject({
+        method: "POST",
+        url: "/v1/auth/verification/verify",
+        payload: { token },
+      });
+      expect(stale.statusCode).toBe(400);
+      expect(repo.users[0]!.emailVerifiedAt).toBeNull();
+      await app.close();
+    });
+
+    it("reports 503 instead of claiming a send when no provider is configured", async () => {
+      delivered.length = 0;
+      const app = await buildApp();
+      await app.inject({ method: "POST", url: "/v1/auth/register", payload: registerBody });
+      const res = await app.inject({
+        method: "POST",
+        url: "/v1/auth/verification/resend",
+        payload: { email: "alice@example.com" },
+      });
+      expect(res.statusCode).toBe(503);
+      expect(res.json().error.code).toBe("SERVICE_UNAVAILABLE");
+      expect(delivered).toHaveLength(0);
+      await app.close();
+    });
   });
 });
 describe("refresh token comparison", () => {

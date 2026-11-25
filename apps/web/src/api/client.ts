@@ -501,7 +501,14 @@ export interface SupportTicketDetail {
  * from the guess.
  */
 interface AuthSessionPayload {
-  user: { id: string; username: string; email?: string | null; role: string };
+  user: {
+    id: string;
+    fullName?: string | null;
+    emailVerifiedAt?: string | null;
+    username: string;
+    email?: string | null;
+    role: string;
+  };
   tokens: { accessToken: string; refreshToken: string };
 }
 
@@ -513,6 +520,7 @@ export const endpoints = {
   login: (body: { login: string; password: string; deviceId: string; appVersion: string }) =>
     api<AuthSessionPayload>("/v1/auth/login", { method: "POST", body, anonymous: true }),
   register: (body: {
+    fullName?: string;
     username: string;
     email?: string;
     password: string;
@@ -521,7 +529,19 @@ export const endpoints = {
     referralCode?: string;
   }) => api<AuthSessionPayload>("/v1/auth/register", { method: "POST", body, anonymous: true }),
   // the service answers `{ user }` (app.ts:287), not a bare user object
-  me: () => api<{ user: { id: string; username: string; email?: string | null; role: string } }>("/v1/auth/me"),
+  me: () => api<{ user: AuthSessionPayload["user"] }>("/v1/auth/me"),
+  resendVerification: (email: string) =>
+    api<{ ok: boolean }>("/v1/auth/verification/resend", {
+      method: "POST",
+      body: { email },
+      anonymous: true,
+    }),
+  verifyEmail: (token: string) =>
+    api<{ user: AuthSessionPayload["user"] }>("/v1/auth/verification/verify", {
+      method: "POST",
+      body: { token },
+      anonymous: true,
+    }),
   forgotPassword: (login: string) =>
     api<{ ok: boolean }>("/v1/auth/password/forgot", { method: "POST", body: { login }, anonymous: true }),
   resetPassword: (body: { login: string; otp: string; newPassword: string }) =>

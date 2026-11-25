@@ -4,6 +4,8 @@ export type UserStatus = "active" | "suspended" | "deleted" | "dormant";
 
 export interface AuthUserRow {
   id: string;
+  fullName: string | null;
+  emailVerifiedAt: string | null;
   username: string;
   email: string | null;
   phone: string | null;
@@ -61,6 +63,7 @@ export interface AuthRepository {
   findById(id: string): Promise<AuthUserRow | null>;
   createUser(input: {
     id: string;
+    fullName?: string | null;
     username: string;
     email: string | null;
     phone: string | null;
@@ -69,6 +72,8 @@ export interface AuthRepository {
     theme: string;
   }): Promise<AuthUserRow>;
   updatePassword(userId: string, passwordHash: string): Promise<void>;
+  /** Bind the verified address at write time: a token for an old email must not verify a new one. */
+  markEmailVerified(userId: string, email: string): Promise<AuthUserRow | null>;
   updateProfile(userId: string, patch: { username?: string; avatarUrl?: string | null }): Promise<AuthUserRow | null>;
   updateSettings(userId: string, patch: { language?: string; theme?: string }): Promise<AuthUserRow | null>;
   updateStatus(userId: string, status: UserStatus): Promise<void>;
@@ -133,11 +138,13 @@ export interface AuthRepository {
   isResetLockedOut(id: string, max: number): Promise<boolean>;
 }
 
-const ROW_USER = "id, username, email, phone, password_hash, status, role, language, theme, avatar_url, last_activity_at, dormant_at, created_at, updated_at";
+const ROW_USER = "id, full_name, email_verified_at, username, email, phone, password_hash, status, role, language, theme, avatar_url, last_activity_at, dormant_at, created_at, updated_at";
 
 function rowToUser(r: Record<string, unknown>): AuthUserRow {
   return {
     id: String(r.id),
+    fullName: r.full_name == null ? null : String(r.full_name),
+    emailVerifiedAt: r.email_verified_at == null ? null : new Date(r.email_verified_at as string).toISOString(),
     username: String(r.username),
     email: r.email == null ? null : String(r.email),
     phone: r.phone == null ? null : String(r.phone),
@@ -201,18 +208,29 @@ export class PgAuthRepository implements AuthRepository {
     return r ? rowToUser(r) : null;
   }
 
-  async createUser(input: { id: string; username: string; email: string | null; phone: string | null; passwordHash: string; language: string; theme: string }): Promise<AuthUserRow> {
+  async createUser(input: { id: string; fullName?: string | null; username: string; email: string | null; phone: string | null; passwordHash: string; language: string; theme: string }): Promise<AuthUserRow> {
     const res = await this.pool.query(
-      `INSERT INTO users (id, username, email, phone, password_hash, status, role, language, theme, avatar_url, created_at, updated_at)
-       VALUES ($1,$2,$3,$4,$5,'active','player',$6,$7,NULL,now(),now())
+      `INSERT INTO users (id, full_name, username, email, phone, password_hash, status, role, language, theme, avatar_url, created_at, updated_at)
+       VALUES ($1,$2,$3,$4,$5,$6,'active','player',$7,$8,NULL,now(),now())
        RETURNING ${ROW_USER}`,
-      [input.id, input.username, input.email, input.phone, input.passwordHash, input.language, input.theme],
+      [input.id, input.fullName ?? null, input.username, input.email, input.phone, input.passwordHash, input.language, input.theme],
     );
     return rowToUser(res.rows[0] as Record<string, unknown>);
   }
 
   async updatePassword(userId: string, passwordHash: string): Promise<void> {
     await this.pool.query("UPDATE users SET password_hash = $1, updated_at = now() WHERE id = $2", [passwordHash, userId]);
+  }
+
+  async markEmailVerified(userId: string, email: string): Promise<AuthUserRow | null> {
+    // The email predicate is part of the write: a stale link signed for an
+    // earlier address cannot verify the account after it changes email.
+    const res = await this.pool.query(
+      `UPDATE users SET email_verified_at = now(), updated_at = now()
+       WHERE id = $1 AND email = $2 RETURNING ${ROW_USER}`,
+      [userId, email],
+    );
+    return res.rows[0] ? rowToUser(res.rows[0] as Record<string, unknown>) : null;
   }
 
   async updateProfile(userId: string, patch: { username?: string; avatarUrl?: string | null }): Promise<AuthUserRow | null> {

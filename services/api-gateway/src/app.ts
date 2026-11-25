@@ -30,6 +30,10 @@ const PUBLIC_PATHS = new Set<string>([
   "/v1/auth/register",
   "/v1/auth/login",
   "/v1/auth/refresh",
+  // Phase 6 onboarding verification: both routes carry a signed token or an
+  // email address, never a bearer session.
+  "/v1/auth/verification/resend",
+  "/v1/auth/verification/verify",
   "/v1/app/version",
   "/v1/payments/webhook/crypto",
   "/v1/payments/webhook/fiat",
@@ -62,6 +66,8 @@ const RATE_LIMITED_PUBLIC_PATHS = new Set<string>([
   "/v1/auth/register",
   "/v1/auth/login",
   "/v1/auth/refresh",
+  "/v1/auth/verification/resend",
+  "/v1/auth/verification/verify",
   "/v1/admin/auth/login",
 ]);
 

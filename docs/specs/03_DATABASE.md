@@ -10,6 +10,8 @@ PostgreSQL Tables
 Auth Service
 users (
   id UUID PK,
+  full_name VARCHAR(80) NULL, -- real name from onboarding; username stays public
+  email_verified_at TIMESTAMPTZ NULL, -- set only after a signed link is redeemed
   username VARCHAR UNIQUE,
   email VARCHAR UNIQUE NULL,
   phone VARCHAR UNIQUE NULL,

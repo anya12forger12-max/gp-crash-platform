@@ -26,7 +26,7 @@ Route /v1/* to the correct internal service:
 | /v1/promotions | Promotions Service |
 | /v1/admin | Admin & Risk Service |
 Validate JWT on authenticated routes; inject X-User-Id and X-Device-Id headers downstream
-Public routes (no JWT): /v1/auth/register, /v1/auth/login, /v1/auth/refresh, /v1/app/version, /v1/payments/webhook/*
+Public routes (no JWT): /v1/auth/register, /v1/auth/login, /v1/auth/refresh, /v1/auth/verification/resend, /v1/auth/verification/verify, /v1/app/version, /v1/payments/webhook/*
 Admin routes validate admin JWT with role claim
 Rate limiting per user **and** source IP using Redis key `ratelimit:{userId}:{ip}` (or `ratelimit:{ip}` when anonymous), with a fixed TTL window. Failed authentications are counted in a separate per-IP bucket so invalid-token floods cannot bypass budgets keyed on a verified user.
 Attach request ID to every request for tracing
@@ -35,9 +35,11 @@ Endpoints by Service
 Auth Service — Public Endpoints
 | Method | Endpoint | Purpose |
 |---|---|---|
-| POST | /v1/auth/register | { username, email?/phone?, password, deviceId, appVersion, referralCode? } |
+| POST | /v1/auth/register | { fullName?, username, email?/phone?, password, deviceId, appVersion, referralCode? } |
 | POST | /v1/auth/login | { login, password, deviceId, appVersion } → access + refresh token |
 | POST | /v1/auth/refresh | { refreshToken } → new token pair |
+| POST | /v1/auth/verification/resend | { email } → 200 only when a configured email adapter accepted the signed link; 503 otherwise |
+| POST | /v1/auth/verification/verify | { token } → { user } with emailVerifiedAt set |
 | POST | /v1/auth/logout | Revoke current session |
 | GET | /v1/auth/me | Current user |
 | GET | /v1/user/profile | Profile info |

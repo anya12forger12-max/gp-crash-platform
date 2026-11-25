@@ -52,7 +52,7 @@ afterEach(() => {
 describe("post-auth destination", () => {
   it("returns a login visitor to the game they originally tried to open", async () => {
     renderAt("/login", { from: "/crash" }, <LoginScreen />);
-    fireEvent.change(screen.getByLabelText(/email, phone or username/i), {
+    fireEvent.change(screen.getByLabelText(/email address/i), {
       target: { value: "redirectuser" },
     });
     fireEvent.change(screen.getByLabelText(/^password/i), { target: { value: "pass-12345" } });
@@ -63,16 +63,20 @@ describe("post-auth destination", () => {
 
   it("returns a newly registered visitor to the game they originally tried to open", async () => {
     renderAt("/register", { from: "/poker" }, <RegisterScreen />);
+    fireEvent.change(screen.getByLabelText(/full name/i), { target: { value: "Redirect Player" } });
     fireEvent.change(screen.getByLabelText(/username/i), { target: { value: "redirectuser" } });
+    fireEvent.change(screen.getByLabelText(/email address/i), { target: { value: "redirect@example.test" } });
     fireEvent.change(screen.getByLabelText(/^password/i), { target: { value: "pass-12345" } });
-    fireEvent.click(screen.getByRole("button", { name: /sign up/i }));
+    fireEvent.change(screen.getByLabelText("Confirm password"), { target: { value: "pass-12345" } });
+    fireEvent.click(screen.getByRole("checkbox", { name: /agree to the terms/i }));
+    fireEvent.click(screen.getByRole("button", { name: /create account/i }));
 
     await waitFor(() => expect(screen.getByTestId("location").textContent).toBe("/poker"));
   });
 
   it("refuses a protocol-relative redirect supplied in router state", async () => {
     renderAt("/login", { from: "//evil.test" }, <LoginScreen />);
-    fireEvent.change(screen.getByLabelText(/email, phone or username/i), {
+    fireEvent.change(screen.getByLabelText(/email address/i), {
       target: { value: "redirectuser" },
     });
     fireEvent.change(screen.getByLabelText(/^password/i), { target: { value: "pass-12345" } });

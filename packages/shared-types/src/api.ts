@@ -35,6 +35,10 @@ export const paginationQuerySchema = z.object({
 
 // ---------- Auth ----------
 export const registerBodySchema = z.object({
+  // Optional so older clients (and the Android build) keep working, but the
+  // web sign-up flow always sends it: the profile is addressed by a real name,
+  // not only by a public username.
+  fullName: z.string().trim().min(2).max(80).optional(),
   username: z.string().min(3).max(20).regex(/^[a-zA-Z0-9_]+$/, "alphanumeric + underscore only"),
   email: z.string().email().optional(),
   phone: z.string().min(7).max(20).optional(),
@@ -67,10 +71,19 @@ export const changePasswordBodySchema = z.object({
   newPassword: z.string().min(8).max(128),
 });
 
+// Explicit Phase 6 addition: the premium onboarding flow exposes an email
+// verification state. These live beside the existing recovery schemas so the
+// gateway-facing contract stays in one executable place.
+export const verificationResendBodySchema = z.object({ email: z.string().email() });
+export const verificationConfirmBodySchema = z.object({ token: z.string().min(10) });
+
 export interface UserPublic {
   id: string;
+  fullName: string | null;
   username: string;
   email: string | null;
+  /** null until a signed verification link is redeemed; older rows omit it. */
+  emailVerifiedAt?: string | null;
   phone: string | null;
   status: string;
   role: string;

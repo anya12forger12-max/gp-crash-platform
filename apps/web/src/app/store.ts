@@ -19,6 +19,10 @@ import notificationSlice, {
  */
 export interface User {
   id: string;
+  /** Real name from onboarding; older accounts may not have one. */
+  fullName?: string | null;
+  /** Set only after a signed verification link is redeemed. */
+  emailVerifiedAt?: string | null;
   username: string;
   email?: string;
   phone?: string;
@@ -92,10 +96,27 @@ function clearLegacyBrowserTokens(): void {
 }
 clearLegacyBrowserTokens();
 
+/**
+ * "Remember this device" only controls the native Keychain/Keystore copy.
+ * Browser tokens stay memory-only regardless of the checkbox: localStorage is
+ * script-readable and persisting a 30-day refresh token there would turn any
+ * XSS into a durable account takeover. Defaulting to `true` preserves the
+ * existing APK behaviour for callers that never set the preference.
+ */
+let rememberNativeSession = true;
+
+export function setRememberNativeSession(remember: boolean): void {
+  rememberNativeSession = remember;
+}
+
 function persistTokens(tokens: StoredTokens): void {
   // Native only. Fire-and-forget: the in-memory value is authoritative; Preferences
   // is just there for the next launch. Web tokens are deliberately never written.
   if (!isNative()) return;
+  if (!rememberNativeSession) {
+    clearStoredTokens();
+    return;
+  }
   void storageSet(TOKENS_KEY, JSON.stringify(tokens)).catch(() => {
     // a failed Preferences write must not break the session that is in memory
   });

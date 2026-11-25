@@ -1,5 +1,6 @@
 import { registerErrorHandler } from "@gp/config";
 import Fastify, { type FastifyInstance, type FastifyReply } from "fastify";
+import { createHmac, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import type { Redis } from "ioredis";
 import {
@@ -10,6 +11,8 @@ import {
   refreshBodySchema,
   registerBodySchema,
   resetPasswordBodySchema,
+  verificationConfirmBodySchema,
+  verificationResendBodySchema,
   type UserPublic,
   type TokenPair,
   type AuthSessionInfo,
@@ -34,6 +37,9 @@ import {
 
 const RESET_OTP_MAX_ATTEMPTS = 5;
 const RESET_OTP_TTL_MS = 10 * 60 * 1000;
+const VERIFICATION_TTL_MS = 24 * 60 * 60 * 1000;
+const VERIFICATION_RESEND_MAX = 5;
+const VERIFICATION_RESEND_WINDOW_MS = 15 * 60 * 1000;
 
 /**
  * The shared login contract predates login-time MFA. Extend it locally rather
@@ -47,6 +53,8 @@ const loginWithTotpBodySchema = loginBodySchema.extend({
 
 export type PublishEvent = (type: InternalEventType, payload: Record<string, unknown>) => Promise<unknown>;
 export type OtpSender = (userId: string, code: string) => Promise<void>;
+/** Injection point for the deployment's real email provider (never a fake send). */
+export type VerificationSender = (userId: string, email: string, link: string) => Promise<void>;
 
 export interface AuthBuildOptions {
   env: AuthEnv;
@@ -56,11 +64,15 @@ export interface AuthBuildOptions {
   publish?: PublishEvent;
   /** OTP delivery adapter (console/mock for local per 05_SERVICE_LOGIC.md). */
   sendOtp?: OtpSender;
+  /** Verification delivery adapter. Without it the route reports 503, not success. */
+  sendVerification?: VerificationSender;
 }
 
 function toUserPublic(row: AuthUserRow): UserPublic {
   return {
     id: row.id,
+    fullName: row.fullName,
+    emailVerifiedAt: row.emailVerifiedAt,
     username: row.username,
     email: row.email,
     phone: row.phone,
@@ -85,7 +97,7 @@ function toSessionInfo(row: AuthSessionRow): AuthSessionInfo {
 }
 
 export async function buildAuthService(opts: AuthBuildOptions): Promise<FastifyInstance> {
-  const { env, repo, redis, sendOtp } = opts;
+  const { env, repo, redis, sendOtp, sendVerification } = opts;
   const publish: PublishEvent = opts.publish ?? (async (type, payload) => new EventBus(env.REDIS_URL).publish(type, payload));
   // Use the same trusted-proxy policy as the gateway so device/login records
   // carry the player's canonical IP, never the gateway's internal address.
@@ -100,6 +112,54 @@ export async function buildAuthService(opts: AuthBuildOptions): Promise<FastifyI
   const otpSend: OtpSender = sendOtp ?? (async (userId, _code) => {
     app.log.info({ event: "auth_otp_sent", userId }, "auth otp sent");
   });
+
+  /**
+   * Signed, single-purpose verification links. No verification row is stored:
+   * the signature binds the user id, the exact address and an expiry, so an old
+   * link cannot verify a different account or a changed address.
+   */
+  const verificationSecret = env.EMAIL_VERIFICATION_SECRET ?? env.OTP_HMAC_SECRET ?? "dev-only-verification-key";
+  const signVerification = (payload: string): string =>
+    createHmac("sha256", verificationSecret).update(payload).digest("base64url");
+  const issueVerificationToken = (user: AuthUserRow): string => {
+    const payload = Buffer.from(
+      JSON.stringify({ sub: user.id, email: user.email, exp: Date.now() + VERIFICATION_TTL_MS }),
+    ).toString("base64url");
+    return `${payload}.${signVerification(payload)}`;
+  };
+  const readVerificationToken = (token: string): { sub: string; email: string; exp: number } | null => {
+    const [payload, signature] = token.split(".");
+    if (!payload || !signature) return null;
+    const expected = signVerification(payload);
+    const actualBytes = Buffer.from(signature);
+    const expectedBytes = Buffer.from(expected);
+    if (actualBytes.length !== expectedBytes.length || !timingSafeEqual(actualBytes, expectedBytes)) return null;
+    try {
+      const claims = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as Record<string, unknown>;
+      if (
+        typeof claims.sub !== "string" ||
+        typeof claims.email !== "string" ||
+        typeof claims.exp !== "number" ||
+        !Number.isFinite(claims.exp)
+      ) return null;
+      return { sub: claims.sub, email: claims.email, exp: claims.exp };
+    } catch {
+      return null;
+    }
+  };
+  const verificationLink = (token: string): string => {
+    const query = `token=${encodeURIComponent(token)}`;
+    const base = env.EMAIL_VERIFICATION_BASE_URL?.replace(/\/$/, "");
+    return base ? `${base}/verify?${query}` : `/verify?${query}`;
+  };
+  const verificationResendKey = (email: string): string => `verification:resend:${email.toLowerCase()}`;
+  const claimVerificationResend = async (email: string): Promise<boolean> => {
+    const key = verificationResendKey(email);
+    const count = await redis.incr(key);
+    if (count === 1) await redis.pexpire(key, VERIFICATION_RESEND_WINDOW_MS);
+    return count <= VERIFICATION_RESEND_MAX;
+  };
+
   const sessionKey = (sid: string): string => `session:${sid}`;
   const mfaAttemptKey = (userId: string): string => `mfa:attempts:${userId}`;
   const MFA_MAX_ATTEMPTS = 5;
@@ -214,6 +274,7 @@ export async function buildAuthService(opts: AuthBuildOptions): Promise<FastifyI
 
     const user = await repo.createUser({
       id: newUuid(),
+      fullName: body.fullName ?? null,
       username: body.username,
       email: body.email ?? null,
       phone: body.phone ?? null,
@@ -505,6 +566,53 @@ export async function buildAuthService(opts: AuthBuildOptions): Promise<FastifyI
     await revokeAllUserSessions(user.id);
     await publish("session.revoked", { userId: user.id });
     return reply.code(200).send(publicSend(req, { ok: true }));
+  });
+
+  // ---------- Email verification (Phase 6 addition) ----------
+  app.post("/v1/auth/verification/resend", async (req, reply) => {
+    const parsed = verificationResendBodySchema.safeParse(req.body);
+    if (!parsed.success) {
+      return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "invalid payload");
+    }
+    const email = parsed.data.email.trim().toLowerCase();
+    if (!(await claimVerificationResend(email))) {
+      reply.header("retry-after", String(Math.ceil(VERIFICATION_RESEND_WINDOW_MS / 1000)));
+      return deny(reply, 429, ERROR_CODES.RATE_LIMITED, "too many verification requests");
+    }
+    const user = await repo.findByLogin(email);
+    if (!user || !user.email || user.email.toLowerCase() !== email || user.status !== "active") {
+      return deny(reply, 404, ERROR_CODES.NOT_FOUND, "no active account for that email address");
+    }
+    if (!sendVerification) {
+      // A deployed provider is mandatory before this route may claim success.
+      return deny(reply, 503, ERROR_CODES.SERVICE_UNAVAILABLE, "email verification is not configured for this deployment");
+    }
+    try {
+      await sendVerification(user.id, user.email, verificationLink(issueVerificationToken(user)));
+    } catch {
+      return deny(reply, 503, ERROR_CODES.SERVICE_UNAVAILABLE, "verification email could not be delivered");
+    }
+    return reply.code(200).send(publicSend(req, { ok: true }));
+  });
+
+  app.post("/v1/auth/verification/verify", async (req, reply) => {
+    const parsed = verificationConfirmBodySchema.safeParse(req.body);
+    if (!parsed.success) {
+      return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "invalid payload");
+    }
+    const claims = readVerificationToken(parsed.data.token);
+    if (!claims || claims.exp <= Date.now()) {
+      return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "invalid or expired verification link");
+    }
+    const user = await repo.findById(claims.sub);
+    if (!user || !user.email || user.email.toLowerCase() !== claims.email.toLowerCase() || user.status !== "active") {
+      return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "invalid or expired verification link");
+    }
+    const verified = await repo.markEmailVerified(user.id, user.email);
+    if (!verified) {
+      return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "invalid or expired verification link");
+    }
+    return reply.code(200).send(publicSend(req, { user: toUserPublic(verified) }));
   });
 
   // ---------- User profile ----------

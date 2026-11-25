@@ -836,3 +836,33 @@ did not touch `infra/**`, `scripts/**`, `services/payment`, `apps/win2x/**` or
   `webContentsDebuggingEnabled: true`, `androidScheme: http`). It is now the
   hardened release config, and a release-gate test compares the generated file
   with the safe source defaults so a stray `apk:debug` sync fails CI.
+- **Phase 6 adds an explicit auth experience beyond `06_FRONTEND.md`.** The
+  user's Phase 6 brief asks for a verification screen that the numbered spec's
+  route table does not list. The screen is added at `/verify` because the brief
+  is authoritative for this task; the deviation is recorded here rather than
+  silently widening the spec. The cinematic city is an inline SVG/CSS plate
+  (skyline, rain, fog, particles, holographic signage) rather than a generated
+  bitmap: it stays sharp on WebView displays, adds no download weight, and the
+  image service was unavailable during this pass.
+- **Email verification uses the auth service, not a frontend flag.** The new
+  `/v1/auth/verification/resend` and `/v1/auth/verification/verify` routes are
+  signed with the existing OTP HMAC key (or a dedicated
+  `EMAIL_VERIFICATION_SECRET`) and bind user id, exact email and 24-hour expiry.
+  Delivery is injected through `sendVerification`; with no provider configured
+  the service answers 503 and the UI shows the error. A success message is only
+  rendered after the real endpoint accepts the request.
+- **OAuth stays visibly unavailable.** No Google or Apple provider credentials
+  or server-side callback exist in this deployment. The Google control is
+  disabled with an explanatory note and Apple is omitted; neither claims to
+  have authenticated anyone. Enabling either requires provider credentials, a
+  callback route and a server-side token exchange before the button is enabled.
+- **"Remember me" controls only the native Keychain/Keystore copy.** Checking it
+  does not write browser tokens to `localStorage`; the web session remains
+  memory-only as in the earlier security decision. Sign-up always remembers on
+  native so the existing APK launch behaviour is unchanged.
+- **Full name is optional on the shared contract, required in the web form.**
+  Older clients and the Android build keep working because `fullName` is
+  nullable on `registerBodySchema` and in the `users` migration. The premium
+  web onboarding asks for it, validates it, and shows it in the lobby greeting;
+  accounts created before the migration keep their public username as the
+  display name.

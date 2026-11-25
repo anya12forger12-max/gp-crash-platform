@@ -4,7 +4,7 @@ import { useSelector } from "react-redux";
 import { Spinner } from "@gp/ui";
 import type { RootState } from "./store.js";
 import { AppShell } from "../components/app-shell.js";
-import { LoginScreen, RegisterScreen, ForgotPasswordScreen } from "../features/auth/auth-screens.js";
+import { LoginScreen, RegisterScreen, ForgotPasswordScreen, VerifyEmailScreen } from "../features/auth/auth-screens.js";
 import { SplashScreen } from "../features/auth/splash-screen.js";
 import { PublicHome } from "../features/landing/landing-screen.js";
 import { CrashScreen } from "../features/crash/crash-screen.js";
@@ -60,6 +60,7 @@ export function AppRouter() {
         <Route path="/login" element={<LoginScreen />} />
         <Route path="/register" element={<RegisterScreen />} />
         <Route path="/forgot" element={<ForgotPasswordScreen />} />
+        <Route path="/verify" element={<VerifyEmailScreen />} />
         <Route path="/" element={<PublicHome />} />
         {/* Informational pages must be reachable before sign-in. The old landing
             links pointed at auth-gated routes and bounced to /login. */}

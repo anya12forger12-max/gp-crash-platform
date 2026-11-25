@@ -26,6 +26,8 @@ components:
       type: object
       properties:
         id: { type: string, format: uuid }
+        fullName: { type: string, nullable: true, maxLength: 80 }
+        emailVerifiedAt: { type: string, nullable: true, format: date-time }
         username: { type: string, maxLength: 20 }
         email: { type: string, nullable: true, format: email }
         phone: { type: string, nullable: true }
@@ -64,6 +66,7 @@ components:
       type: object
       required: [username, password, deviceId, appVersion]
       properties:
+        fullName: { type: string, minLength: 2, maxLength: 80 }
         username: { type: string, minLength: 3, maxLength: 20 }
         email: { type: string, format: email }
         phone: { type: string, minLength: 7, maxLength: 20 }
@@ -102,6 +105,16 @@ components:
       properties:
         currentPassword: { type: string }
         newPassword: { type: string, minLength: 8, maxLength: 128 }
+    VerificationResendBody:
+      type: object
+      required: [email]
+      properties:
+        email: { type: string, format: email }
+    VerificationConfirmBody:
+      type: object
+      required: [token]
+      properties:
+        token: { type: string, minLength: 10 }
     AuthResponse:
       type: object
       properties:
@@ -326,6 +339,47 @@ paths:
         '400': { description: VALIDATION_ERROR }
         '401': { description: UNAUTHORIZED }
         '422': { description: INVALID_CREDENTIALS — current password mismatch }
+
+  /auth/verification/resend:
+    post:
+      tags: [auth]
+      summary: Send a signed verification link (requires a configured email adapter)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/VerificationResendBody' }
+      responses:
+        '200': { description: Email accepted by the delivery adapter }
+        '400': { description: VALIDATION_ERROR }
+        '404': { description: NOT_FOUND — no active account for that email }
+        '429': { description: RATE_LIMITED }
+        '503': { description: SERVICE_UNAVAILABLE — no provider configured or delivery failed }
+
+  /auth/verification/verify:
+    post:
+      tags: [auth]
+      summary: Redeem a signed verification token
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/VerificationConfirmBody' }
+      responses:
+        '200':
+          description: Verified user
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  request_id: { type: string }
+                  success: { type: boolean, example: true }
+                  data:
+                    type: object
+                    properties:
+                      user: { $ref: '#/components/schemas/User' }
+        '400': { description: VALIDATION_ERROR — invalid or expired link }
 
   /user/profile:
     get:
