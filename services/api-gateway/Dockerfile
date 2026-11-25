@@ -5,7 +5,9 @@ ENV NODE_OPTIONS=--dns-result-order=ipv4first
 WORKDIR /app
 COPY pnpm-lock.yaml package.json pnpm-workspace.yaml tsconfig.base.json ./
 COPY packages ./packages
-COPY services/api-gateway ./services/api-gateway
+# `/docs` consolidates every service's openapi.yaml, so the build needs all of
+# them even though only the gateway itself is installed and compiled here.
+COPY services ./services
 RUN corepack enable && pnpm install --frozen-lockfile --filter @gp/api-gateway...
 # build THIS service. The previous images ran `pnpm --filter <other> build`, so
 # the artifact this container starts was never produced inside it.
