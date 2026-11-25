@@ -1,14 +1,60 @@
-import { useEffect, type ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 
-/** Allow the overlay to be dismissed with Escape, respecting keyboard users. */
-function useEscape(onClose: () => void): void {
+const FOCUSABLE =
+  'a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])';
+
+/**
+ * Keyboard behaviour for `aria-modal` overlays: Escape closes them, Tab stays
+ * inside, focus starts on the first control and returns to the opener on close.
+ * The listener is installed only while open and reads the callback through a
+ * ref so a parent re-render cannot steal focus mid-interaction.
+ */
+export function useDialogFocus(open: boolean, onClose: () => void) {
+  const ref = useRef<HTMLDivElement>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
   useEffect(() => {
-    const h = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+    if (!open) return;
+    const node = ref.current;
+    const previous = document.activeElement as HTMLElement | null;
+    const items = () =>
+      Array.from(node?.querySelectorAll<HTMLElement>(FOCUSABLE) ?? []).filter(
+        (el) => el.getClientRects().length > 0,
+      );
+    (items()[0] ?? node)?.focus();
+
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        onCloseRef.current();
+        return;
+      }
+      if (e.key !== "Tab" || !node) return;
+      const focusables = items();
+      if (focusables.length === 0) {
+        e.preventDefault();
+        node.focus();
+        return;
+      }
+      const first = focusables[0]!;
+      const last = focusables[focusables.length - 1]!;
+      if (e.shiftKey && (document.activeElement === first || document.activeElement === node)) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault();
+        first.focus();
+      }
     };
-    window.addEventListener("keydown", h);
-    return () => window.removeEventListener("keydown", h);
-  }, [onClose]);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      previous?.focus?.();
+    };
+  }, [open]);
+
+  return ref;
 }
 
 export function IconButton({
@@ -188,13 +234,21 @@ export function Sheet({
   title?: string;
   children: ReactNode;
 }) {
-  useEscape(onClose);
+  const focusRef = useDialogFocus(open, onClose);
   if (!open) return null;
   return (
-    <div className="fixed inset-0 z-50" role="dialog" aria-modal="true" aria-label={title ?? "Sheet"}>
+    <div
+      ref={focusRef}
+      tabIndex={-1}
+      className="fixed inset-0 z-50"
+      role="dialog"
+      aria-modal="true"
+      aria-label={title ?? "Sheet"}
+    >
       <button
         type="button"
         aria-label="Close"
+        tabIndex={-1}
         onClick={onClose}
         className="absolute inset-0 bg-black/60"
       />
@@ -234,13 +288,21 @@ export function Dialog({
   children: ReactNode;
   actions?: ReactNode;
 }) {
-  useEscape(onClose);
+  const focusRef = useDialogFocus(open, onClose);
   if (!open) return null;
   return (
-    <div className="fixed inset-0 z-50 grid place-items-center p-4" role="dialog" aria-modal="true" aria-label={title}>
+    <div
+      ref={focusRef}
+      tabIndex={-1}
+      className="fixed inset-0 z-50 grid place-items-center p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-label={title}
+    >
       <button
         type="button"
         aria-label="Close"
+        tabIndex={-1}
         onClick={onClose}
         className="absolute inset-0 bg-black/60"
       />

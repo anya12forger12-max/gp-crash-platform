@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { useDispatch, useSelector } from "react-redux";
-import { Badge, Button, EmptyState, SectionTitle } from "@gp/ui";
+import { Badge, Button, EmptyState, SectionTitle, useDialogFocus } from "@gp/ui";
 import { X } from "lucide-react";
 import { notificationReadAll, type AppNotification, type RootState } from "../app/store.js";
 
@@ -12,6 +12,7 @@ import { notificationReadAll, type AppNotification, type RootState } from "../ap
 export function NotificationPanel({ open, onClose }: { open: boolean; onClose: () => void }) {
   const dispatch = useDispatch();
   const navigate = useNavigate();
+  const focusRef = useDialogFocus(open, onClose);
   const notifications = useSelector((s: RootState) => s.notification.items);
   const unreadCount = useSelector((s: RootState) => s.notification.unreadCount);
 
@@ -56,6 +57,8 @@ export function NotificationPanel({ open, onClose }: { open: boolean; onClose: (
 
   return (
     <div
+      ref={focusRef}
+      tabIndex={-1}
       id="notification-panel"
       role="dialog"
       aria-modal="true"
@@ -67,6 +70,7 @@ export function NotificationPanel({ open, onClose }: { open: boolean; onClose: (
       <button
         type="button"
         aria-label="Close notifications"
+        tabIndex={-1}
         onClick={onClose}
         className="absolute inset-0 bg-black/60"
       />
