@@ -58,8 +58,9 @@ mock-crypto-provider and mock-fiat-provider for webhook testing
 Commands:
 cp .env.example .env
 pnpm install
-pnpm dev            # docker compose up + migrations + seed
-pnpm seed           # games, vip tiers, platform_config defaults, one admin
+pnpm dev            # docker compose up + migrations
+pnpm seed           # applies migrations, then verifies games/vip_tiers/platform_config;
+                    # the superadmin is seeded by admin-risk at startup from SEED_ADMIN_*
 Android emulator reaches the backend at http://10.0.2.2:8080.
 5. Production Deployment Options
 Option A — Docker Compose on VPS (simpler)
@@ -167,9 +168,12 @@ Smoke test: /health on every service, one login + balance call
 Auto-rollback to previous image tag if smoke test fails
 ota.yml — on tag web-v*
 Build apps/web with production env
-Zip dist, compute SHA-256
+Zip dist, compute SHA-256 via `pnpm ota:publish --dry-run`
 1. Upload to `s3://<bucket>/bundles/<version>.zip`
 Register via OTA internal endpoint (inactive), then activate after QA
+`pnpm ota:publish` does all four steps; pass `--activate` only after QA.
+It reads `OTA_URL`, a transient `OTA_SERVICE_TOKEN`, and S3 credentials from
+the environment. Never place the token in the repo or in the bundle manifest.
 android.yml — on tag apk-v*
 Build web, npx cap sync android
 Decode keystore from secret, ./gradlew assembleRelease bundleRelease
