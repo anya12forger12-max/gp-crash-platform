@@ -30,6 +30,7 @@ import {
   TrendingUp,
 } from "lucide-react";
 import { LeaderboardScreen } from "../leaderboard/leaderboard-screen.js";
+import { TopWinsPanel } from "../crash/top-wins-panel.js";
 import type { RootState, AppDispatch } from "../../app/store.js";
 import { balanceUpdated } from "../../app/store.js";
 import { endpoints } from "../../api/client.js";
@@ -310,6 +311,16 @@ export function HomeScreen() {
             ))}
           </div>
         )}
+      </section>
+
+      {/* Aviator Top tab: a REST feed of the biggest single wins */}
+      <section className="animate-fade-up" style={{ animationDelay: "280ms" }}>
+        <SectionTitle eyebrow="Aviator Top" action={<Badge tone="warning">Day / Month / Year</Badge>}>
+          Top wins
+        </SectionTitle>
+        <Card className="shadow-md">
+          <TopWinsPanel />
+        </Card>
       </section>
 
       {/* vip */}

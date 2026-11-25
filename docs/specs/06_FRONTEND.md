@@ -135,6 +135,7 @@ Games grid from GET /v1/games (card: artwork, name, "Live" badge with online cou
 Live Wins horizontal ticker (latest 20 from feed)
 VIP progress mini-card (tier, % to next)
 Leaderboard preview (top 5 today)
+Top wins preview (Aviator parity): Day / Month / Year chips over `GET /v1/leaderboard/top-wins`; rows show masked name, multiplier, payout and timestamp from the settled server result. This is a feed of single wins, not the aggregated leaderboard.
 Wallet & Transactions
 Header balance card
 Tabs: Deposit | Withdraw | Transactions
@@ -209,6 +210,9 @@ Main button, full width, 56px tall; states:
 Optimistic UI is not allowed for money: show the result only after the ack arrives
 Haptic feedback on bet accepted and cash out (Capacitor Haptics)
 Keep the last amount and auto cash-out value in local preferences
+Second stake (Aviator parity): an opt-in "Add second stake" switch reveals an independent panel with its own AmountInput ("Second wager"), auto cash-out, queue/cancel and cash-out controls. Both stakes are placed with fresh idempotency keys in the same round; each acked `betId` drives its own panel. The primary panel's labels, text and test ids stay unchanged.
+Auto Play (Aviator parity): 10/20/50/100 rounds with at least one stop condition (cash decrease, cash increase, single win). Thresholds are validated as canonical 8dp money strings; the run places the primary stake once per waiting round, compares the authoritative balance to a start-of-run snapshot with decimal.js, and stops on a threshold, refusal, disconnect or manual stop.
+The crash HUD carries a `? Rules` button opening an in-game tutorial/rules dialog. It explains two stakes, auto cash-out, Auto Play, recent crash points and provably fair verification without promising a payout.
 Tabs Panel
 All Bets: header with the count of players and the total staked this round; virtualized rows: masked name, bet, multiplier (when cashed out), payout; the current user's row is highlighted and pinned on top; max 200 rows
 Live Wins: virtualized rows: masked name, game, multiplier chip, payout; new rows animate in from the top

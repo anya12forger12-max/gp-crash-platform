@@ -778,3 +778,38 @@ Three go/no-go decisions resolved:
   separated value into an explicit allowlist. The referenced
   `docs/specs/00_shared_contracts.md` does not exist in this tree;
   `docs/00_MASTER_INSTRUCTIONS.md` plus specs 02/04 were used instead.
+
+## Aviator-only feature parity (approved spec amendment)
+- **Scope**: The request to complete the Aviator-only gaps is treated as an
+  approved amendment to 06_FRONTEND/02_API, not as legacy-client work. The four
+  ported gaps are: a second concurrent stake panel, Auto Play with stop
+  conditions, a Day/Month/Year Top wins feed, and an in-game rules/tutorial
+  dialog. These are implemented in `apps/web`; `apps/aviator-crash` remains the
+  compatibility client only.
+- **Dual stake needs no backend change**: The canonical `/ws` path and Game
+  service already key every bet by `betId`, dedupe only by
+  `(idempotencyKey, userId)`, and have no `(userId, roundId)` unique constraint.
+  The web screen now mints a fresh `newIdempotencyKey()` per panel/attempt and
+  maps each acked `betId` back to its own panel. No `slot` field is sent or
+  stored; f/s remain client-local labels. Existing single-bet labels, text and
+  test ids are untouched, and the second panel is opt-in behind a switch.
+- **Auto Play is client-side orchestration**: It repeats the primary stake once
+  per waiting round and validates thresholds as canonical 8dp money strings
+  before starting. Stop conditions compare the authoritative REST balance to a
+  snapshot taken at start; decimal.js (via `toDecimal`) does all money math. A
+  malformed or unacknowledged bet stops the run. No server-side bot is added.
+- **Top wins is a new canonical route, not the legacy raw feed**:
+  `GET /v1/leaderboard/top-wins?period=day|month|year` returns individual
+  settled payouts, deliberately distinct from the aggregated `/v1/leaderboard`
+  ranking. The periods are rolling 1/30/365 whole UTC days, mirroring the
+  legacy `/api/get-{day,month,year}-history` windows and the existing rolling
+  weekly board; they are not calendar month/year. Unknown periods are a 400,
+  never a silent fall back to "today". Usernames are masked and no `userId` is
+  returned.
+- **Settlement timestamps are now persisted**: the History consumer copies the
+  EventBus envelope's `publishedAt` into `settledAt`. Without it, rows written
+  by the live consumer had a NULL `settled_at` and every window-filtered board
+  was empty in production even though seeded tests passed.
+- **Rules dialog**: The canonical SPA had no header menu, so the legacy tutorial
+  is reachable from a `? Rules` button inside the crash HUD. The copy states the
+  server-authoritative contract and makes no payout promise.

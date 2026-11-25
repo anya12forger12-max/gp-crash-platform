@@ -166,6 +166,21 @@ describe("the client reads what the services actually answer", () => {
     expect(board.entries).toEqual([]);
     expect(board.period).toBe("daily");
   });
+
+  it("sends the requested period to the Aviator top-wins feed", async () => {
+    answer({
+      period: "month",
+      from: "2026-10-26T00:00:00.000Z",
+      to: "2026-11-25T00:00:00.000Z",
+      entries: [{ username: "a***e", amount: "10", multiplier: "9.90", win: "99", settledAt: "2026-11-24T12:00:00.000Z" }],
+    });
+
+    const feed = await endpoints.topWins("month");
+
+    expect(fetchMock.mock.calls[0]![0]).toContain("/v1/leaderboard/top-wins?period=month");
+    expect(feed.period).toBe("month");
+    expect(feed.entries[0]).toMatchObject({ username: "a***e", win: "99" });
+  });
 });
 
 describe("a 2xx without the API envelope fails at the client, not in a screen", () => {
