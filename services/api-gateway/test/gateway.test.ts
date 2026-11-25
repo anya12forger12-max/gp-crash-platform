@@ -599,6 +599,21 @@ describe("api-gateway", () => {
     await app.close();
   });
 
+  it("forwards a Top wins validation error unchanged", async () => {
+    const proxy = fakeUpstream({ status: 400, body: JSON.stringify({ success: false, error: { code: "VALIDATION_ERROR", message: "period must be day, month or year" } }) });
+    const app = await buildGateway({ responsibleGaming: async () => ({ allowed: true }), env, redis: new Redis(), proxy });
+    const res = await app.inject({
+      method: "GET",
+      url: "/v1/leaderboard/top-wins?period=century",
+      headers: { authorization: `Bearer ${playerToken}` },
+    });
+    expect(res.statusCode).toBe(400);
+    expect(res.json().error.code).toBe("VALIDATION_ERROR");
+    const calls = (proxy as ReturnType<typeof vi.fn>).mock.calls as [string, RequestInit][];
+    expect(calls[0]?.[0]).toContain("period=century");
+    await app.close();
+  });
+
   it("returns 429 with Retry-After when the rate limit is exceeded", async () => {
     const proxy = fakeUpstream({});
     const app = await buildGateway({ responsibleGaming: async () => ({ allowed: true }), env: { ...env, RATE_LIMIT_MAX_REQUESTS: 2 },

@@ -470,6 +470,20 @@ describe("placing a real bet", () => {
     expect(api.placeBet).toHaveBeenCalledTimes(1);
   });
 
+  it("reuses the idempotency key after an ambiguous timeout", async () => {
+    api.placeBet
+      .mockResolvedValueOnce({ ok: false, reason: "the server did not answer in time; nothing was confirmed" } as BetResult)
+      .mockResolvedValueOnce({ ok: true, betId: "bet-1" } as BetResult);
+    renderScreen();
+    fireEvent.click(screen.getByTestId("place-bet"));
+    expect((await screen.findByTestId("bet-error")).textContent).toMatch(/did not answer in time/i);
+
+    fireEvent.click(screen.getByTestId("place-bet"));
+    await waitFor(() => expect(api.placeBet).toHaveBeenCalledTimes(2));
+    const keys = api.placeBet.mock.calls.map((call) => call[0].idempotencyKey);
+    expect(keys[0]).toBe(keys[1]);
+  });
+
   it("multiplies money with decimal.js and validates auto cash-out before placing", async () => {
     renderScreen();
     const amount = screen.getByLabelText(/stake|amount/i, { selector: "input" }) as HTMLInputElement;

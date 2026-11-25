@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { useBetting } from "../../realtime/RealtimeProvider.js";
+import { useBetting, type BetResult } from "../../realtime/RealtimeProvider.js";
 import { realtimeSocket } from "../../realtime/socket.js";
 import { newIdempotencyKey } from "../../realtime/socket.js";
 import { useDispatch, useSelector } from "react-redux";
@@ -196,6 +196,13 @@ export function CrashScreen() {
   } | null>(null);
   /** Only the run's own settlement is allowed to satisfy "stop on single win". */
   const autoplayBetIdRef = useRef<string | null>(null);
+  /**
+   * A missing acknowledgement is not a refusal: the server may have accepted
+   * the stake and lost the answer. Keep the same key for that panel+round until
+   * the server gives a definitive answer, or a retry would double-spend.
+   */
+  const primaryKeyRef = useRef<{ roundId: string; key: string } | null>(null);
+  const secondKeyRef = useRef<{ roundId: string; key: string } | null>(null);
   const feed = useSelector((s: RootState) => s.feed);
   const feedStatus = feed.status;
 
@@ -244,6 +251,8 @@ export function CrashScreen() {
   const connectedRef = useRef(betting.connected);
   connectedRef.current = betting.connected;
   const balance = useSelector((s: RootState) => s.session.balance);
+  const balanceRef = useRef(balance);
+  balanceRef.current = balance;
 
   /**
    * Aviator's second stake. It is opt-in: the original single-stake panel keeps
@@ -325,6 +334,23 @@ export function CrashScreen() {
     return current.roundId === roundId && current.status !== "crashed";
   }
 
+  type KeySlot = { current: { roundId: string; key: string } | null };
+  function betKey(slot: KeySlot, roundId: string): string {
+    if (slot.current?.roundId !== roundId) slot.current = { roundId, key: newIdempotencyKey() };
+    return slot.current.key;
+  }
+  function isUnconfirmed(result: BetResult): boolean {
+    return (
+      !result.ok &&
+      (result.reason === "not connected" ||
+        result.reason?.includes("did not answer in time") === true)
+    );
+  }
+  function resolveBetKey(slot: KeySlot, result: BetResult): void {
+    if (result.ok || !isUnconfirmed(result)) slot.current = null;
+    else void refreshBalance();
+  }
+
   // poll the current round so the screen is correct even before the socket lands
   useEffect(() => {
     let stop = false;
@@ -334,9 +360,12 @@ export function CrashScreen() {
      * held funds. Load the authoritative REST balance once on mount; later
      * updates still arrive from the socket and remain authoritative.
      */
+    const balanceAtStart = balanceRef.current;
     void endpoints.balance()
       .then((b) => {
-        if (!stop) dispatch(balanceUpdated(b.balance));
+        // A socket balance event that landed while this request was in flight
+        // is fresher than the REST snapshot; do not clobber it.
+        if (!stop && balanceRef.current === balanceAtStart) dispatch(balanceUpdated(b.balance));
       })
       .catch(() => {
         // offline or gateway down: the socket will supply the next balance
@@ -499,9 +528,10 @@ export function CrashScreen() {
         const result = await betting.placeBet({
           roundId, amount: amount.trim(),
           ...(autoCashout && autoAt.trim() ? { autoCashout: autoAt.trim() } : {}),
-          idempotencyKey: newIdempotencyKey(),
+          idempotencyKey: betKey(primaryKeyRef, roundId),
         });
         setPlacing(false);
+        resolveBetKey(primaryKeyRef, result);
         if (result.ok && roundStillOpen(roundId)) {
           setOpenBet({ betId: result.betId, amount: amount.trim(), roundId });
         } else if (result.ok) {
@@ -538,9 +568,10 @@ export function CrashScreen() {
         roundId,
         amount: plan.amount.trim(),
         ...(plan.autoCashout && plan.autoAt.trim() ? { autoCashout: plan.autoAt.trim() } : {}),
-        idempotencyKey: newIdempotencyKey(),
+        idempotencyKey: betKey(primaryKeyRef, roundId),
       });
       setPlacing(false);
+      resolveBetKey(primaryKeyRef, result);
       if (run !== autoplayRunRef.current) return;
       if (!result.ok) {
         stopAutoplay(`Auto Play stopped: ${refusalMessage(result.reason, result.code)}`);
@@ -580,9 +611,10 @@ export function CrashScreen() {
           roundId,
           amount: secondAmount.trim(),
           ...(secondAutoCashout && secondAutoAt.trim() ? { autoCashout: secondAutoAt.trim() } : {}),
-          idempotencyKey: newIdempotencyKey(),
+          idempotencyKey: betKey(secondKeyRef, roundId),
         });
         setSecondPlacing(false);
+        resolveBetKey(secondKeyRef, result);
         if (result.ok && roundStillOpen(roundId)) {
           setSecondBet({ betId: result.betId, amount: secondAmount.trim(), roundId });
         } else if (result.ok) {
@@ -600,11 +632,12 @@ export function CrashScreen() {
    * Place a real bet.
    *
    * The amount is sent as the exact string the player typed rather than through
-   * `Number(...)`, and an idempotency key is minted per attempt so a double-tap or a
-   * reconnect-retry cannot become two bets. The button's outcome is decided entirely
-   * by the server's acknowledgement: on a rejection the reason and code are shown
-   * rather than a local guess, and a timeout says the bet was *not confirmed* rather
-   * than pretending it went through.
+   * `Number(...)`, and the idempotency key is held for the whole panel+round until
+   * the server answers definitively: a double-tap, a reconnect or an ambiguous
+   * timeout cannot become two bets. The outcome is decided entirely by the server's
+   * acknowledgement: on a refusal the reason and code are shown rather than a local
+   * guess, and a timeout says the bet was *not confirmed* rather than pretending it
+   * went through.
    */
   async function place(): Promise<void> {
     setPlacing(true);
@@ -626,9 +659,10 @@ export function CrashScreen() {
       roundId,
       amount: amount.trim(),
       ...(autoCashout && autoAt.trim() ? { autoCashout: autoAt.trim() } : {}),
-      idempotencyKey: newIdempotencyKey(),
+      idempotencyKey: betKey(primaryKeyRef, roundId),
     });
     setPlacing(false);
+    resolveBetKey(primaryKeyRef, result);
     if (result.ok && roundStillOpen(roundId)) {
       setOpenBet({ betId: result.betId, amount: amount.trim(), roundId });
       return;
@@ -730,9 +764,10 @@ export function CrashScreen() {
       roundId,
       amount: secondAmount.trim(),
       ...(secondAutoCashout && secondAutoAt.trim() ? { autoCashout: secondAutoAt.trim() } : {}),
-      idempotencyKey: newIdempotencyKey(),
+      idempotencyKey: betKey(secondKeyRef, roundId),
     });
     setSecondPlacing(false);
+    resolveBetKey(secondKeyRef, result);
     if (result.ok && roundStillOpen(roundId)) {
       setSecondBet({ betId: result.betId, amount: secondAmount.trim(), roundId });
       return;

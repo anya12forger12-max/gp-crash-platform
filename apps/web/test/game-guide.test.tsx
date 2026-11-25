@@ -24,4 +24,25 @@ describe("crash game guide", () => {
     const { container } = render(<GameGuide open={false} onClose={() => {}} />);
     expect(container.firstChild).toBeNull();
   });
+
+  it("closes on Escape, restores focus and unlocks scroll", () => {
+    const onClose = vi.fn();
+    const trigger = document.createElement("button");
+    trigger.textContent = "open";
+    document.body.appendChild(trigger);
+    trigger.focus();
+    expect(document.activeElement).toBe(trigger);
+
+    const { rerender } = render(<GameGuide open onClose={onClose} />);
+    expect(document.body.style.overflow).toBe("hidden");
+
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(onClose).toHaveBeenCalledOnce();
+
+    rerender(<GameGuide open={false} onClose={onClose} />);
+    expect(document.body.style.overflow).toBe("");
+    expect(document.activeElement).toBe(trigger);
+
+    document.body.removeChild(trigger);
+  });
 });
