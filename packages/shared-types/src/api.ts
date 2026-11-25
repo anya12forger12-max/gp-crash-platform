@@ -251,6 +251,33 @@ export interface BetHistoryEntry {
   seeds?: { clientSeed: string; nonce: number; serverSeedHash: string } | null;
 }
 
+/**
+ * A *feed* of individual settled wins, as the legacy Aviator Top tab had.
+ * This is deliberately distinct from the aggregated `/v1/leaderboard`: that
+ * ranks players by total payout, while this answers "who won the most on one
+ * bet in this period". Window names match the legacy day/month/year tabs and
+ * are rolling windows (1/30/365 days), not calendar periods.
+ */
+export const topWinsPeriodSchema = z.enum(["day", "month", "year"]);
+export type TopWinsPeriod = z.infer<typeof topWinsPeriodSchema>;
+
+export interface TopWinEntry {
+  /** Already masked by the service; no raw username or user id crosses the wire. */
+  username: string;
+  amount: Money;
+  multiplier: Money;
+  /** Gross payout, matching the legacy `betAmount * cashoutAt` figure. */
+  win: Money;
+  settledAt: string;
+}
+
+export interface TopWinsResponse {
+  period: TopWinsPeriod;
+  from: string;
+  to: string;
+  entries: TopWinEntry[];
+}
+
 // ---------- Vip ----------
 export interface VipTier {
   id: number;
