@@ -75,10 +75,12 @@ describe("history rules", () => {
     expect(year.to.toISOString()).toBe("2026-03-16T00:00:00.000Z");
   });
 
-  it("maps top wins to masked public rows without exposing an id", () => {
+  it("maps already-ranked top wins to masked public rows without exposing an id", () => {
     const rows = [
-      { username: "alice", amount: "10", multiplier: "2.00", payout: "20", settledAt: "2026-03-15T10:00:00.000Z" },
+      // The SQL applied the LIMIT and the payout/settled/bet tie break already;
+      // the formatter must not silently reorder or truncate that result.
       { username: "bob", amount: "10", multiplier: "9.00", payout: "90", settledAt: "2026-03-15T11:00:00.000Z" },
+      { username: "alice", amount: "10", multiplier: "2.00", payout: "20", settledAt: "2026-03-15T10:00:00.000Z" },
     ];
     const out = toTopWins(rows, { mask: true });
     expect(out.map((row) => row.win)).toEqual(["90", "20"]);
@@ -203,11 +205,19 @@ describe("history service HTTP", () => {
 
   it("serves the legacy Top feed with day/month/year windows and masked names", async () => {
     const app = await build();
-    const daysAgo = (n: number) => iso(new Date(today.getTime() - n * 24 * 60 * 60 * 1000));
+    // Seed from the window the service itself reports, so a request near
+    // midnight cannot move the rows out from under the fixture.
+    const probe = await app.inject({ method: "GET", url: "/v1/leaderboard/top-wins?period=day" });
+    const window = probe.json().data as { from: string; to: string };
+    const start = Date.parse(window.from);
+    const inDay = iso(new Date(start + 60_000));
+    const daysAgo = (n: number) => iso(new Date(start - n * 24 * 60 * 60 * 1000 + 60_000));
+
     await repo.seed({ userId: "user-1", username: "alice", amount: "10", payout: "500", status: "cashed_out", multiplier: "50.00", settledAt: daysAgo(100) });
-    await repo.seed({ userId: "user-2", username: "bob", amount: "10", payout: "99", status: "cashed_out", multiplier: "9.90", settledAt: iso(today) });
+    await repo.seed({ userId: "user-2", username: "bob", amount: "10", payout: "99", status: "cashed_out", multiplier: "9.90", settledAt: inDay });
     await repo.seed({ userId: "user-3", username: "carol", amount: "10", payout: "20", status: "cashed_out", multiplier: "2.00", settledAt: daysAgo(10) });
-    await repo.seed({ userId: "user-4", username: "dave", amount: "10", payout: "0", status: "lost", settledAt: iso(today) });
+    await repo.seed({ userId: "user-5", username: "roulette", amount: "10", payout: "1000", status: "cashed_out", multiplier: "100.00", settledAt: inDay, game: "roulette" });
+    await repo.seed({ userId: "user-4", username: "dave", amount: "10", payout: "0", status: "lost", settledAt: inDay });
 
     const day = await app.inject({ method: "GET", url: "/v1/leaderboard/top-wins?period=day" });
     expect(day.statusCode).toBe(200);
@@ -215,6 +225,8 @@ describe("history service HTTP", () => {
     expect(day.json().data.entries).toHaveLength(1);
     expect(day.json().data.entries[0]).toMatchObject({ username: "b*b", win: "99", amount: "10", multiplier: "9.90" });
     expect(JSON.stringify(day.json())).not.toContain("bob");
+    // a bigger roulette payout must not displace the Aviator feed
+    expect(JSON.stringify(day.json())).not.toContain("1000");
 
     const month = await app.inject({ method: "GET", url: "/v1/leaderboard/top-wins?period=month" });
     expect(month.json().data.entries.map((e: { win: string }) => e.win)).toEqual(["99", "20"]);
@@ -224,6 +236,27 @@ describe("history service HTTP", () => {
     const bad = await app.inject({ method: "GET", url: "/v1/leaderboard/top-wins?period=century" });
     expect(bad.statusCode).toBe(400);
     expect(bad.json().error.code).toBe("VALIDATION_ERROR");
+    await app.close();
+  });
+
+  it("rejects a malformed Top wins limit instead of passing it to Postgres", async () => {
+    const app = await build();
+    for (const query of ["limit=0", "limit=2.5", "limit=101", "limit=abc", "limit="]) {
+      const res = await app.inject({ method: "GET", url: `/v1/leaderboard/top-wins?${query}` });
+      expect(res.statusCode, query).toBe(400);
+      expect(res.json().error.code).toBe("VALIDATION_ERROR");
+    }
+    expect((await app.inject({ method: "GET", url: "/v1/leaderboard/top-wins?limit=2" })).statusCode).toBe(200);
+    await app.close();
+  });
+
+  it("always masks Top wins names even when another board opted out", async () => {
+    const app = await buildHistoryService({ env: { ...env, LEADERBOARD_MASK: false }, repo });
+    await repo.seed({ userId: "user-2", username: "bob", amount: "10", payout: "99", status: "cashed_out", multiplier: "9.90", settledAt: iso(today) });
+    const res = await app.inject({ method: "GET", url: "/v1/leaderboard/top-wins" });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().data.entries[0].username).toBe("b*b");
+    expect(JSON.stringify(res.json())).not.toContain("bob");
     await app.close();
   });
 

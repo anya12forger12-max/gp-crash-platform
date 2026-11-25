@@ -80,17 +80,22 @@ export class FakeHistoryRepository implements HistoryRepository {
       }));
   }
 
-  async topWins(from: Date, to: Date, limit: number) {
+  async topWins(from: Date, to: Date, limit: number, game: string) {
     return this.bets
       .filter(
         (b) =>
           b.status === "cashed_out" &&
           Number(b.payout) > 0 &&
+          b.game === game &&
           b.settledAt !== null &&
           b.settledAt >= from.toISOString() &&
           b.settledAt < to.toISOString(),
       )
-      .sort((a, b) => new Decimal(b.payout).comparedTo(new Decimal(a.payout)) || b.settledAt!.localeCompare(a.settledAt!))
+      .sort((a, b) =>
+        new Decimal(b.payout).comparedTo(new Decimal(a.payout)) ||
+        b.settledAt!.localeCompare(a.settledAt!) ||
+        b.betId.localeCompare(a.betId),
+      )
       .slice(0, limit)
       .map((b) => ({
         username: b.username,
@@ -119,13 +124,14 @@ export class FakeHistoryRepository implements HistoryRepository {
     multiplier?: string;
     settledAt?: string;
     placedAt?: string;
+    game?: string;
   }): Promise<BetHistoryRow> {
     const row = await this.record({
       betId: randomUUID(),
       userId: input.userId,
       username: input.username ?? null,
       roundId: randomUUID(),
-      game: "crash",
+      game: input.game ?? "crash",
       amount: input.amount,
       multiplier: input.multiplier ?? null,
       payout: input.payout,

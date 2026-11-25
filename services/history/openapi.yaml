@@ -182,9 +182,10 @@ paths:
       summary: Legacy Top feed of individual wins
       description: |
         Rolling day (1 day), month (30 days) and year (365 days) windows ending
-        tomorrow 00:00 UTC. This is a feed of single settled payouts, not the
-        per-player aggregate returned by /v1/leaderboard. Names are masked and
-        user ids are never returned.
+        tomorrow 00:00 UTC. This is a feed of single settled crash payouts, not
+        the per-player aggregate returned by /v1/leaderboard. Wins from other
+        games are excluded. Names are always masked, independently of the
+        LEADERBOARD_MASK setting, and user ids are never returned.
       operationId: topWins
       parameters:
         - in: query

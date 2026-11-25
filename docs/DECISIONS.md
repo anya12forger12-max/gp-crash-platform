@@ -804,8 +804,11 @@ Three go/no-go decisions resolved:
   ranking. The periods are rolling 1/30/365 whole UTC days, mirroring the
   legacy `/api/get-{day,month,year}-history` windows and the existing rolling
   weekly board; they are not calendar month/year. Unknown periods are a 400,
-  never a silent fall back to "today". Usernames are masked and no `userId` is
-  returned.
+  never a silent fall back to "today". Only settled crash wins count, so a
+  roulette or poker payout cannot displace the Aviator feed. Usernames are
+  always masked (the `LEADERBOARD_MASK` opt-out applies only to the aggregated
+  board) and no `userId` is returned. The `limit` parameter is a closed
+  1–100 integer, also rejected with a 400 when malformed.
 - **Settlement timestamps are now persisted**: the History consumer copies the
   EventBus envelope's `publishedAt` into `settledAt`. Without it, rows written
   by the live consumer had a NULL `settled_at` and every window-filtered board

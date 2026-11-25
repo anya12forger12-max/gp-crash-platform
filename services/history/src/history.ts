@@ -153,10 +153,9 @@ export function topWinsWindow(period: TopWinsPeriod, now: Date): { from: Date; t
 }
 
 /**
- * Map already-filtered top-win rows into the public feed. Ordering belongs to
- * the query (so the LIMIT is applied to the right rows); this function only
- * masks identities and formats fields. Sorting here is a defensive fallback for
- * fake repositories used in tests.
+ * Format already-filtered, already-ordered top-win rows into the public feed.
+ * Re-sorting here would discard the query's `payout, settled_at, bet_id` tie
+ * break and could throw on a malformed row after SQL had already ranked it.
  */
 export function toTopWins(
   rows: Array<{
@@ -166,23 +165,16 @@ export function toTopWins(
     payout: string;
     settledAt: string;
   }>,
-  options: { mask?: boolean; limit?: number } = {},
+  options: { mask?: boolean } = {},
 ): TopWinEntry[] {
   const mask = options.mask ?? true;
-  return [...rows]
-    .sort((a, b) => {
-      const byPayout = new Decimal(b.payout).comparedTo(new Decimal(a.payout));
-      if (byPayout !== 0) return byPayout;
-      return b.settledAt.localeCompare(a.settledAt);
-    })
-    .slice(0, options.limit ?? 50)
-    .map((r) => ({
-      username: mask ? maskUsername(r.username) : (r.username ?? "***"),
-      amount: r.amount,
-      multiplier: r.multiplier ?? "0.00",
-      win: r.payout,
-      settledAt: r.settledAt,
-    }));
+  return rows.map((r) => ({
+    username: mask ? maskUsername(r.username) : (r.username ?? "***"),
+    amount: r.amount,
+    multiplier: r.multiplier ?? "0.00",
+    win: r.payout,
+    settledAt: r.settledAt,
+  }));
 }
 
 /** Net result across a set of bets: sum(payout) - sum(amount). */

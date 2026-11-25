@@ -5,7 +5,7 @@ import { randomUUID } from "node:crypto";
 import { PgHistoryRepository } from "../../services/history/src/repo.js";
 import { historyEnvSchema, type HistoryEnv } from "../../services/history/src/env.js";
 import { buildHistoryService } from "../../services/history/src/app.js";
-import { LEADERBOARD_CATEGORIES } from "../../services/history/src/repo.js";
+import { LEADERBOARD_CATEGORIES, TOP_WINS_GAME } from "../../services/history/src/repo.js";
 
 /**
  * The history service's SQL, against a real database.
@@ -70,6 +70,7 @@ async function place(
   payout: string,
   at: string,
   multiplier: string,
+  game = TOP_WINS_GAME,
 ): Promise<void> {
   seq += 1;
   await repo.record({
@@ -79,7 +80,7 @@ async function place(
     userId,
     username: userId.slice(0, 4),
     roundId: ids.round[seq] ?? (ids.round[seq] = randomUUID()),
-    game: "crash",
+    game,
     amount: "10.00000000",
     multiplier: multiplier === "0" ? null : multiplier,
     payout,
@@ -272,5 +273,49 @@ describe("the categorised leaderboard, executed by Postgres", () => {
     });
     const { rows } = await poolFor("history").query("SELECT count(*)::int AS n FROM bet_history");
     expect(rows[0]?.n).toBe(2);
+  });
+});
+
+describe("top wins, executed by Postgres", () => {
+  it("filters by game and half-open window, keeps ms precision and breaks ties by bet id", async () => {
+    const winFrom = new Date("2026-06-01T00:00:00.000Z");
+    const winTo = new Date("2026-06-02T00:00:00.000Z");
+    const inside = "2026-06-01T00:00:00.123Z";
+    // Fixed ids make the SQL's bet_id DESC tie break observable in the feed.
+    ids.bet[1] = "00000000-0000-4000-8000-000000000001";
+    ids.bet[2] = "00000000-0000-4000-8000-000000000002";
+    await place(ALPHA, "cashed_out", "100.00000000", inside, "10.0");
+    await place(BETA, "cashed_out", "100.00000000", inside, "10.0");
+    await place(GAMMA, "cashed_out", "1000.00000000", inside, "100.0", "roulette");
+    await place(GAMMA, "cashed_out", "500.00000000", "2026-05-31T23:59:59.999Z", "50.0");
+    await place(GAMMA, "cashed_out", "500.00000000", "2026-06-02T00:00:00.000Z", "50.0");
+    await place(ALPHA, "lost", "0.00000000", inside, "0");
+
+    const rows = await repo.topWins(winFrom, winTo, 10, TOP_WINS_GAME);
+    expect(rows.map((r) => r.payout)).toEqual(["100.00000000", "100.00000000"]);
+    // equal payout and timestamp: the higher bet id wins, deterministically
+    expect(rows.map((r) => r.username)).toEqual(["bbbb", "aaaa"]);
+    expect(rows[0]?.settledAt).toBe("2026-06-01T00:00:00.123Z");
+  });
+
+  it("publishes only masked crash wins over HTTP, even with masking disabled", async () => {
+    const unmasked = await buildHistoryService({ env: { ...env, LEADERBOARD_MASK: false }, repo });
+    const now = new Date().toISOString();
+    await place(ALPHA, "cashed_out", "50.00000000", now, "5.0");
+    await place(BETA, "cashed_out", "1000.00000000", now, "100.0", "roulette");
+
+    const res = await unmasked.inject({ method: "GET", url: "/v1/leaderboard/top-wins?period=day" });
+    expect(res.statusCode).toBe(200);
+    const body = res.json();
+    expect(body.data.entries).toHaveLength(1);
+    expect(body.data.entries[0].username).toBe("a**a");
+    expect(JSON.stringify(body)).not.toContain(ALPHA);
+    expect(JSON.stringify(body)).not.toContain("1000");
+    expect(JSON.stringify(body)).not.toContain("userId");
+
+    const bad = await unmasked.inject({ method: "GET", url: "/v1/leaderboard/top-wins?limit=2.5" });
+    expect(bad.statusCode).toBe(400);
+    expect(bad.json().error.code).toBe("VALIDATION_ERROR");
+    await unmasked.close();
   });
 });

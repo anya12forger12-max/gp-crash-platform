@@ -7,12 +7,14 @@ import {
   type ApiErrorResponse,
   type ApiSuccessResponse,
   serviceTokenOk,
+  topWinsLimitSchema,
   topWinsPeriodSchema,
   type TopWinsResponse,
 } from "@gp/shared-types";
 import type { HistoryEnv } from "./env.js";
 import {
   LEADERBOARD_CATEGORIES,
+  TOP_WINS_GAME,
   type HistoryRepository,
   type BetHistoryRow,
   type LeaderboardCategory,
@@ -206,14 +208,20 @@ export async function buildHistoryService(deps: HistoryAppDeps): Promise<Fastify
       return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "period must be day, month or year");
     }
     const period = parsed.data;
+    const limited = topWinsLimitSchema.safeParse(q.limit);
+    if (!limited.success) {
+      return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "limit must be an integer between 1 and 100");
+    }
+    const limit = limited.data;
     const { from, to } = topWinsWindow(period, new Date());
-    const limit = Math.min(100, Math.max(1, Number(q.limit ?? 50) || 50));
-    const rows = await repo.topWins(from, to, limit);
+    const rows = await repo.topWins(from, to, limit, TOP_WINS_GAME);
     const response: TopWinsResponse = {
       period,
       from: from.toISOString(),
       to: to.toISOString(),
-      entries: toTopWins(rows, { mask: env.LEADERBOARD_MASK, limit }),
+      // Masking is part of this route's contract, not a deployment toggle:
+      // the aggregated leaderboard may opt out, this public feed may not.
+      entries: toTopWins(rows, { mask: true }),
     };
     return reply.code(200).send(success(response, reqId(req)));
   });

@@ -256,10 +256,15 @@ export interface BetHistoryEntry {
  * This is deliberately distinct from the aggregated `/v1/leaderboard`: that
  * ranks players by total payout, while this answers "who won the most on one
  * bet in this period". Window names match the legacy day/month/year tabs and
- * are rolling windows (1/30/365 days), not calendar periods.
+ * are rolling windows (1/30/365 whole UTC days ending tomorrow 00:00),
+ * not calendar months or years. Only crash bets feed this panel.
  */
 export const topWinsPeriodSchema = z.enum(["day", "month", "year"]);
 export type TopWinsPeriod = z.infer<typeof topWinsPeriodSchema>;
+
+/** `?limit=` is documented as a closed integer range; refuse anything else. */
+export const topWinsLimitSchema = z.coerce.number().int().min(1).max(100).default(50);
+export type TopWinsLimit = z.infer<typeof topWinsLimitSchema>;
 
 export interface TopWinEntry {
   /** Already masked by the service; no raw username or user id crosses the wire. */
