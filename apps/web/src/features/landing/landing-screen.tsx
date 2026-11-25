@@ -1,11 +1,11 @@
-import { lazy, Suspense, useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useSelector } from "react-redux";
 import { motion, useReducedMotion } from "framer-motion";
 import {
   ArrowRight, Sparkles, Shield, Zap, Crown, Star, Gem, Diamond, Play, Menu, X,
   Trophy, Gift, Flame, Users, Wallet, ChevronRight, Gamepad2, Dice5, Spade, Club,
-  Heart, CircleDot, Coins, Rocket, BadgeCheck
+  CircleDot, Coins, Rocket, BadgeCheck
 } from "lucide-react";
 import { AppShell } from "../../components/app-shell.js";
 import { SplashScreen } from "../auth/splash-screen.js";
