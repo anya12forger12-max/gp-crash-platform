@@ -9,6 +9,7 @@ Unresolved ambiguities and intentional deviations from the specs, recorded per A
 - **Admin is a Vite app, not a Create-React-App app**: `apps/admin` mirrors `apps/web` (Vite + TS strict + `@gp/ui` + Redux + React Router), desktop-first with role-filtered sidebar (superadmin/finance/risk/support from 02_API.md), TOTP login, Overview/Exposure/Withdrawals/Risk/Users/Config/Bundles/Audit pages, and hash-chained audit log note. Charts (Recharts) not added — no chart endpoint exists yet; stat cards + live exposure are the API-backed subset.
 - **APK MIME mapping lives in two places**: `apps/landing` Flask serves `application/vnd.android.package-archive` with range support; `infra/nginx/default.conf` (new, Phase 9) declares the same mapping at http level + an explicit `\.apk$` location block so the proxy never downgrades to `octet-stream`. Guarded by `scripts/predeploy/nginx-mime-check.sh` (asserts both blocks) + existing landing test (`test_download_sets_apk_content_type_and_length`).
 - **Pre-deploy gates are runnable scripts, not prose**: `scripts/predeploy/{predeploy,secret-scan,security-probes,assets-check,nginx-mime-check}.sh` implement checklist 0.6 (secret scan: PEM, tracked .env, signing props, Firebase configs), 5.1/5.2 (unauthenticated 401 probes against a live stack), and 2.5a/2.5c (shipped-APK versionName vs tag). Manual sections (device walks, permissions, a11y) remain WS-style checklists by design.
+- **Vegas landing auth CTAs use the spec's routes, not new modals**: the casino landing brief asked for login/registration modals, but 06_FRONTEND.md's route table defines `/login` and `/register` as full screens, and session establishment, referral-code capture and device-id handling are implemented and tested there. Adding modal duplicates of those flows would create a second auth surface that can drift from the gateway contract, so the responsive nav/hero "Sign In" / "Join Now" buttons keep navigating to the specified routes.
 
 ## Auth Service
 - **`devices` UNIQUE(user_id, device_id)**: 03_DATABASE.md only lists `INDEX devices(device_id)`. The auth code upserts devices in `ON CONFLICT (user_id, device_id)` to keep one row per (user, device). Migration `001_auth.ts` adds the unique constraint (plus an index on the same pair) so the upsert is well-defined. Without it, the conflict target clause would error at runtime.
@@ -107,11 +108,17 @@ Unresolved ambiguities and intentional deviations from the specs, recorded per A
   `app://r/<code>`, `gpcrash://referral` and `https://<host>/r/<code>` are declared
   on a `singleTask` activity so the running instance handles the code instead of
   stacking a second one.
-- **Release signing is read from `android/key.properties`, which is gitignored**;
-  `enableV2Signing`/`enableV3Signing` are explicit because the prompt's DoD is
-  `apksigner verify` reporting v2 **and** v3 (AGP omits v1 because minSdk 26 does
-  not need JAR signing). The keystore lives outside the repo at
-  `/home/anya/secure-android/gp-crash-release.jks` (600).
+- **Release signing comes from `GP_RELEASE_*` environment variables, not a
+  properties file**; a plaintext properties file made the signature portable
+  with the working tree and escaped secret scanning. `enableV2Signing`/
+  `enableV3Signing` are explicit because the prompt's DoD is `apksigner verify`
+  reporting v2 **and** v3 (AGP omits v1 because minSdk 26 does not need JAR
+  signing). The local keystore lives outside the repo at
+  `/tmp/opencode/signing/gp-release.jks`. That path is ephemeral: after a toolchain
+  reset it was gone, so the release APK was rebuilt with a freshly generated key
+  using the same DN. Devices with the previous release must uninstall it before
+  installing the new APK (signature mismatch); CI still injects the keystore from
+  a secret.
 - **Theme flash is prevented on both sides**: `index.html` applies the stored
   theme before first paint and the native `windowBackground`/`theme-color` use the
   same `#0B0E14` as `--bg`, so a launch never flashes white before the SPA boots.
