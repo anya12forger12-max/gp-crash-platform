@@ -1,12 +1,12 @@
 Deployment
 Part of the OpenCode build docs. Read 00_MASTER_INSTRUCTIONS.md first. Everything needed to run the platform locally, on staging, and in production, plus CI/CD, security, monitoring, backups, and APK distribution.
 
-> Current state: this is the target design. The runnable local stack is
-> `infra/docker-compose.stack.yml` (21 services plus Postgres and Redis) and the
-> executable deployment commands are `pnpm migrate`, `pnpm seed` and
-> `pnpm ota:publish`. The production compose file, Kubernetes manifests and the
-> `deploy.yml` / `ota.yml` / `android.yml` workflows listed under Deliverables
-> are planned, not present in the repository. Do not treat them as deployed.
+> Current state: the runnable local stack is `infra/docker-compose.stack.yml`
+> (21 services plus Postgres and Redis). Production deployment is generated as
+> `infra/docker-compose.prod.yml` and driven by `.github/workflows/deploy.yml`;
+> OTA and Android releases use `ota.yml` and `android.yml`. These workflows are
+> inert until their secrets are configured. The Kubernetes manifests listed
+> under Deliverables are still a target design, not present in the repository.
 1. Environments
 | Env | Purpose | Where | Data |
 |---|---|---|---|
@@ -171,24 +171,32 @@ pnpm -r lint && pnpm -r typecheck && pnpm -r test
 Spin up Postgres + Redis services, run integration tests
 Build Docker images (no push on PRs)
 deploy.yml — on push to main (staging) and tag v* (production)
-Build and push images tagged with git SHA
-Run migrations job
-Deploy (SSH + compose pull/up, or kubectl apply / helm upgrade)
-Smoke test: /health on every service, one login + balance call
-Auto-rollback to previous image tag if smoke test fails
+Preflight skips the workflow unless DEPLOY_HOST, DEPLOY_USER, DEPLOY_SSH_KEY,
+DEPLOY_PATH and DATABASE_URL are configured as secrets
+Build and push one image per service, tagged with the git SHA
+Run `pnpm migrate` against the target database
+SSH deploy: `docker compose --env-file .env -f infra/docker-compose.prod.yml pull && up -d`
+Smoke test: no unhealthy containers and `/v1/health` on api-gateway
+Auto-rollback to the previously recorded image tag if smoke test fails
 ota.yml — on tag web-v*
 Build apps/web with production env
-Zip dist, compute SHA-256 via `pnpm ota:publish --dry-run`
-1. Upload to `s3://<bucket>/bundles/<version>.zip`
-Register via OTA internal endpoint (inactive), then activate after QA
-`pnpm ota:publish` does all four steps; pass `--activate` only after QA.
-It reads `OTA_URL`, a transient `OTA_SERVICE_TOKEN`, and S3 credentials from
-the environment. Never place the token in the repo or in the bundle manifest.
+`pnpm ota:publish` zips dist, computes SHA-256, uploads to S3/R2 or a mounted
+directory and registers the bundle inactive; pass `--activate` only after QA.
+It reads `OTA_URL`, a transient `OTA_SERVICE_TOKEN`, and OTA_S3_* credentials
+from the environment. Never place the token in the repo or in the bundle manifest.
 android.yml — on tag apk-v*
-Build web, npx cap sync android
-Decode keystore from secret, ./gradlew assembleRelease bundleRelease
-apksigner verify
-Upload APK + AAB as artifacts and to object storage
+Build web with HTTPS `VITE_API_URL`, `pnpm --filter @gp/mobile apk:release`
+Decode the release keystore from `ANDROID_KEYSTORE_BASE64`, sign the APK with
+apksigner, verify it and upload the signed artifact. No keystore is committed.
+Required GitHub secrets/variables (none are needed for CI or local development):
+
+| Name | Used by | Purpose |
+|---|---|---|
+| DEPLOY_HOST, DEPLOY_USER, DEPLOY_SSH_KEY, DEPLOY_PATH | deploy.yml | SSH target and checkout directory |
+| DATABASE_URL | deploy.yml | migration connection; same DB the stack uses |
+| OTA_URL, OTA_SERVICE_TOKEN, OTA_S3_* | ota.yml | OTA registration and bundle upload |
+| OTA_BUNDLE_DIR, OTA_S3_REGION | ota.yml | optional local upload target / S3 region |
+| ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD, VITE_API_URL | android.yml | signed release build |
 10. Zero-Downtime & Rollback
 Rolling updates: maxUnavailable: 0, maxSurge: 1
 Realtime gateway: on SIGTERM stop accepting new sockets, emit server:reconnect, drain for 30s; clients reconnect to another node

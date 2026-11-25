@@ -53,8 +53,10 @@ for svc, port in sorted(port_of.items()):
         problems.append(f"{svc}: {key} points at {got}, service runs on {port}{note}")
 
 # a service URL pointing at a port no service owns is the same bug in reverse
+# Imported/optional endpoints are not core services and have their own ports.
+EXTERNAL_URL_KEYS = {"WIN2X_APP_URL", "SUPPORT_URL"}
 for key, port in sorted(urls.items()):
-    if key.endswith("_BASE_URL"):
+    if key.endswith("_BASE_URL") or key in EXTERNAL_URL_KEYS:
         continue
     svc = key[:-4].lower().replace("_", "-")
     if svc.startswith("vite"):

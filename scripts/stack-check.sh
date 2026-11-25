@@ -85,3 +85,66 @@ if [ "$status" -ne 0 ]; then
   exit 1
 fi
 echo "stack check passed ($(grep -c '^  [a-z-]*:$' infra/docker-compose.stack.yml) blocks, every service has a healthcheck)"
+
+python3 - <<'PY'
+import pathlib, sys, yaml
+
+stack = yaml.safe_load(pathlib.Path("infra/docker-compose.stack.yml").read_text())
+prod_file = pathlib.Path("infra/docker-compose.prod.yml")
+if not prod_file.is_file():
+    print("  infra/docker-compose.prod.yml is missing", file=sys.stderr)
+    sys.exit(1)
+prod = yaml.safe_load(prod_file.read_text())
+services = prod.get("services") or {}
+problems = []
+
+if set(services) != set(stack["services"]):
+    problems.append("production compose does not cover every stack service")
+
+for name, svc in services.items():
+    if "build" in svc:
+        problems.append(f"{name}: production image is built on the host instead of pulled")
+    if name not in ("postgres", "redis", "mysql") and ":${IMAGE_TAG" not in str(svc.get("image", "")):
+        problems.append(f"{name}: image is not tag-driven")
+    if name != "aviator-bot" and "healthcheck" not in svc:
+        problems.append(f"{name}: production healthcheck missing")
+    if "deploy" not in svc or "limits" not in (svc.get("deploy", {}).get("resources") or {}):
+        problems.append(f"{name}: no resource limits")
+    for port in svc.get("ports") or []:
+        if not str(port).startswith("127.0.0.1:"):
+            problems.append(f"{name}: port {port} is not bound to loopback")
+    for key, value in (svc.get("environment") or {}).items():
+        if key in {
+            "SERVICE_TOKEN", "JWT_ACCESS_SECRET", "JWT_REFRESH_SECRET", "ADMIN_JWT_SECRET",
+            "OTP_HMAC_SECRET", "SEED_ADMIN_PASSWORD", "SEED_ADMIN_EMAIL", "APP_KEY",
+            "CRYPTO_WEBHOOK_SECRET", "FIAT_WEBHOOK_SECRET", "POSTGRES_PASSWORD",
+            "MYSQL_ROOT_PASSWORD", "MYSQL_PASSWORD", "DB_PASSWORD",
+        } and not str(value).startswith("${"):
+            problems.append(f"{name}: {key} is baked into the production compose file")
+        if key in {
+            "CORS_ORIGIN", "CDN_BASE_URL", "SUPPORT_URL",
+            "CRYPTO_PROVIDER_BASE_URL", "FIAT_PROVIDER_BASE_URL",
+        } and not str(value).startswith("${"):
+            problems.append(f"{name}: {key} still points at a local placeholder")
+
+for p in problems:
+    print(f"  {p}")
+sys.exit(1 if problems else 0)
+PY
+status=$?
+if [ "$status" -ne 0 ]; then
+  echo "stack check FAILED: production compose is not deployment-safe"
+  exit 1
+fi
+
+# Compose must resolve the generated file with the documented example values.
+# WIN2X_APP_KEY is intentionally required: a Laravel app with an empty key is
+# not a deployable app, even though a parser would accept it.
+TMP_ENV="$(mktemp)"
+trap 'rm -f "$TMP_ENV"' EXIT
+grep -v '^WIN2X_APP_KEY=' .env.example > "$TMP_ENV"
+# An empty app key is exactly what production must reject, but a config parse
+# check needs a syntactically valid stand-in.
+printf 'WIN2X_APP_KEY=base64:example-key-for-config-check\n' >> "$TMP_ENV"
+docker compose --env-file "$TMP_ENV" -f infra/docker-compose.prod.yml config --quiet
+echo "stack check passed: local and production compose files are consistent"
