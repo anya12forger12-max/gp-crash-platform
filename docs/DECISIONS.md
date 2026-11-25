@@ -675,6 +675,17 @@ Three go/no-go decisions resolved:
   exist"). Recorded because the symptom reads as a broken service and the cause
   is a missing migration: the migrations were applied, and the same class of
   gap is what `scripts/migrate-check.sh` exists to catch in CI.
+- **A missing gateway `RESPONSIBLE_GAMING_URL` reads like a service outage**: the
+  gateway refuses authenticated money/play routes with `RG_UNAVAILABLE` /
+  "responsible gaming enforcement is not configured" when the URL is unset,
+  which is the intended fail-closed behaviour, not a code defect. After wiring
+  it to port 3012 the checks still failed until the `wallet` schema was
+  migrated: `/v1/internal/check` reads `wallet.wallet_transactions` and
+  `wallet.wallets`, so a local stack needs the auth, responsible_gaming and
+  wallet schemas before any decision can be returned. Verified end to end:
+  verified user reads -> 200, unverified bet -> 403 `AGE_UNVERIFIED`, cooling-off
+  bet -> 403 `COOLING_OFF`. The gateway and RG `.env.example` files now carry
+  the correct URL and search path so a fresh local run does not rediscover this.
 - **Age attestation is operator-side by design**: betting routes refuse an
   unattested account with 403 `AGE_UNVERIFIED`, and no vendor is wired, so the
   walkthrough records the attestation through `POST /v1/internal/attestation`
