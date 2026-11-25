@@ -1,5 +1,12 @@
 Deployment
 Part of the OpenCode build docs. Read 00_MASTER_INSTRUCTIONS.md first. Everything needed to run the platform locally, on staging, and in production, plus CI/CD, security, monitoring, backups, and APK distribution.
+
+> Current state: this is the target design. The runnable local stack is
+> `infra/docker-compose.stack.yml` (21 services plus Postgres and Redis) and the
+> executable deployment commands are `pnpm migrate`, `pnpm seed` and
+> `pnpm ota:publish`. The production compose file, Kubernetes manifests and the
+> `deploy.yml` / `ota.yml` / `android.yml` workflows listed under Deliverables
+> are planned, not present in the repository. Do not treat them as deployed.
 1. Environments
 | Env | Purpose | Where | Data |
 |---|---|---|---|
@@ -58,7 +65,8 @@ mock-crypto-provider and mock-fiat-provider for webhook testing
 Commands:
 cp .env.example .env
 pnpm install
-pnpm dev            # docker compose up + migrations
+pnpm dev            # starts Postgres/Redis and all services in dev mode
+pnpm migrate        # applies every service migration (run once after infra is up)
 pnpm seed           # applies migrations, then verifies games/vip_tiers/platform_config;
                     # the superadmin is seeded by admin-risk at startup from SEED_ADMIN_*
 Android emulator reaches the backend at http://10.0.2.2:8080.
@@ -141,9 +149,11 @@ Document every variable in docs/ENV.md. Minimum set:
 | CRYPTO_PROVIDER_API_KEY / _WEBHOOK_SECRET | payment | from provider |
 | FIAT_PROVIDER_API_KEY / _WEBHOOK_SECRET | payment | from provider |
 | DEPOSIT_CONFIRMATIONS | payment | 3 |
-| S3_ENDPOINT, S3_BUCKET, S3_KEY, S3_SECRET | ota | bundle storage |
+| OTA_S3_ENDPOINT, OTA_S3_BUCKET, OTA_S3_ACCESS_KEY_ID, OTA_S3_SECRET_ACCESS_KEY, OTA_S3_REGION | ota:publish | bundle storage (SigV4; R2/S3-compatible) |
+| OTA_BUNDLE_DIR | ota:publish | local bundle directory instead of object storage |
+| OTA_SERVICE_TOKEN | ota:publish | transient internal token; never commit it |
 | CDN_BASE_URL | ota | https://cdn.<domain> |
-| VITE_API_URL, VITE_WS_URL | web (build time) | https://api.<domain>, wss://ws.<domain> |
+| VITE_API_URL, VITE_REALTIME_URL, VITE_REALTIME_PATH | web (build time) | https://api.<domain>, wss://ws.<domain>, /ws |
 Rules: secrets never in git; production secrets in CI secrets + server env files (chmod 600) or Kubernetes Secrets / a secrets manager. Each service gets its own DB user with access only to its schema.
 8. Database Operations
 Connection pooling: PgBouncer in transaction mode in front of Postgres

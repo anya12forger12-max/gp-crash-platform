@@ -4,8 +4,10 @@
  *
  * Both `pnpm seed` and `pnpm ota:publish` were advertised in the runbook while
  * their scripts did not exist. Lint, tests and builds all stayed green because
- * nothing parsed package.json scripts as paths. This check is deliberately
- * static and needs no services or credentials.
+ * nothing parsed package.json scripts as paths. `.env.example` also drifted
+ * away from both the local Postgres credentials and the OTA publisher's variable
+ * names, so copying it produced a stack that could not migrate or publish.
+ * This check is deliberately static and needs no services or credentials.
  */
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
@@ -46,13 +48,66 @@ export function findMissingScripts(root = ROOT) {
   return issues;
 }
 
+/** Read KEY=VALUE lines from an env example without executing or expanding them. */
+function readEnvExample(file) {
+  const values = new Map();
+  for (const line of readFileSync(file, "utf8").split(/\r?\n/)) {
+    const match = /^\s*([A-Za-z_][A-Za-z0-9_]*)=(.*)$/.exec(line);
+    if (match) values.set(match[1], match[2].trim());
+  }
+  return values;
+}
+
+export function findEnvExampleIssues(root = ROOT) {
+  const issues = [];
+  const envFile = path.join(root, ".env.example");
+  const composeFile = path.join(root, "infra/docker-compose.yml");
+  if (!existsSync(envFile) || !existsSync(composeFile)) {
+    return [`.env.example and infra/docker-compose.yml must both exist`];
+  }
+
+  const env = readEnvExample(envFile);
+  const compose = readFileSync(composeFile, "utf8");
+  const composeValue = (key) => new RegExp(`^\\s*${key}:\\s*(\\S+)\\s*$`, "m").exec(compose)?.[1];
+  const [user, password, database] = ["POSTGRES_USER", "POSTGRES_PASSWORD", "POSTGRES_DB"].map(composeValue);
+  let databaseUrl;
+  try {
+    databaseUrl = new URL(env.get("DATABASE_URL") ?? "");
+  } catch {
+    issues.push(".env.example DATABASE_URL is not a valid URL");
+  }
+  if (databaseUrl && (user || password || database)) {
+    if (databaseUrl.username !== user || databaseUrl.password !== password || databaseUrl.pathname !== `/${database}`) {
+      issues.push(".env.example DATABASE_URL does not match infra/docker-compose.yml Postgres credentials");
+    }
+  }
+
+  const requiredForOta = [
+    "OTA_S3_ENDPOINT",
+    "OTA_S3_BUCKET",
+    "OTA_S3_ACCESS_KEY_ID",
+    "OTA_S3_SECRET_ACCESS_KEY",
+    "OTA_S3_REGION",
+  ];
+  for (const key of requiredForOta) {
+    if (!env.has(key)) issues.push(`.env.example is missing ${key} (used by pnpm ota:publish)`);
+  }
+  for (const key of ["S3_ENDPOINT", "S3_BUCKET", "S3_KEY", "S3_SECRET", "VITE_WS_URL"]) {
+    if (env.has(key)) issues.push(`.env.example still has obsolete ${key}`);
+  }
+  for (const key of ["VITE_REALTIME_URL", "VITE_REALTIME_PATH"]) {
+    if (!env.has(key)) issues.push(`.env.example is missing ${key} (used by apps/web)`);
+  }
+  return issues;
+}
+
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isMain) {
-  const issues = findMissingScripts();
+  const issues = [...findMissingScripts(), ...findEnvExampleIssues()];
   if (issues.length) {
     for (const item of issues) console.error(`deploy-readiness issue: ${item}`);
     process.exitCode = 1;
   } else {
-    console.log("deploy-readiness: every scripted local file exists and Compose v2 is used");
+    console.log("deploy-readiness: script paths, Compose v2 and .env.example are consistent");
   }
 }

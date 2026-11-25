@@ -3,8 +3,9 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 
-import { findMissingScripts } from "./deploy-readiness-check.mjs";
+import { findEnvExampleIssues, findMissingScripts } from "./deploy-readiness-check.mjs";
 
 test("package scripts must point at files that exist and use Compose v2", () => {
   const root = mkdtempSync(path.join(tmpdir(), "gp-deploy-check-"));
@@ -30,4 +31,50 @@ test("package scripts must point at files that exist and use Compose v2", () => 
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test(".env.example matches local Postgres and the real OTA/web variables", () => {
+  const root = mkdtempSync(path.join(tmpdir(), "gp-env-check-"));
+  try {
+    mkdirSync(path.join(root, "infra"));
+    writeFileSync(
+      path.join(root, "infra/docker-compose.yml"),
+      "services:\n  postgres:\n    environment:\n      POSTGRES_USER: gp\n      POSTGRES_PASSWORD: gp_dev_password\n      POSTGRES_DB: gp\n",
+    );
+    writeFileSync(
+      path.join(root, ".env.example"),
+      [
+        "DATABASE_URL=postgres://gp:gp_dev_password@localhost:5432/gp",
+        "OTA_S3_ENDPOINT=http://localhost:9000",
+        "OTA_S3_BUCKET=bundles",
+        "OTA_S3_ACCESS_KEY_ID=gp",
+        "OTA_S3_SECRET_ACCESS_KEY=gp_dev_password",
+        "OTA_S3_REGION=us-east-1",
+        "VITE_REALTIME_URL=http://localhost:8080",
+        "VITE_REALTIME_PATH=/ws",
+      ].join("\n"),
+    );
+    assert.deepEqual(findEnvExampleIssues(root), []);
+
+    writeFileSync(
+      path.join(root, ".env.example"),
+      [
+        "DATABASE_URL=postgres://gaming:gaming@localhost:5432/gaming",
+        "S3_ENDPOINT=http://localhost:9000",
+        "VITE_WS_URL=ws://localhost:3004",
+      ].join("\n"),
+    );
+    const issues = findEnvExampleIssues(root);
+    assert.ok(issues.some((issue) => issue.includes("DATABASE_URL does not match")));
+    assert.ok(issues.some((issue) => issue.includes("obsolete S3_ENDPOINT")));
+    assert.ok(issues.some((issue) => issue.includes("missing OTA_S3_ENDPOINT")));
+    assert.ok(issues.some((issue) => issue.includes("obsolete VITE_WS_URL")));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("the committed .env.example is consistent with the committed setup", () => {
+  const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+  assert.deepEqual(findEnvExampleIssues(root), []);
 });
