@@ -87,6 +87,25 @@ function RoundSparkline({ values }: { values: number[] }) {
  * is the authority on why a bet was refused and duplicating that wording here would be
  * a second place for it to drift.
  */
+/**
+ * Auto cash-out is a server-side multiplier, so it must be a canonical money
+ * string when sent. While the player is typing we allow partial input; the
+ * check runs only when a stake is actually placed.
+ */
+function autoCashoutError(value: string): string | null {
+  const at = value.trim();
+  if (!at) return "Enter an auto cash-out multiplier.";
+  try {
+    const multiplier = toDecimal(at);
+    if (multiplier.lte(1) || multiplier.gt(1000)) {
+      return "Auto cash-out must be greater than 1 and at most 1000.";
+    }
+  } catch {
+    return "Enter a valid auto cash-out multiplier.";
+  }
+  return null;
+}
+
 function refusalMessage(reason: string | undefined, code: string | undefined): string {
   switch (code) {
     case "SELF_EXCLUDED":
@@ -152,6 +171,7 @@ export function CrashScreen() {
   const [guideOpen, setGuideOpen] = useState(false);
   const [autoplay, setAutoplay] = useState<AutoPlayConfig>(DEFAULT_AUTOPLAY);
   const [autoplayRemaining, setAutoplayRemaining] = useState<number | null>(null);
+  const [autoplayStarting, setAutoplayStarting] = useState(false);
   const [autoplayNotice, setAutoplayNotice] = useState<string | null>(null);
   /** Refs keep the socket/ticker callbacks off the React dependency treadmill. */
   const autoplayRoundRef = useRef<string | null>(null);
@@ -164,6 +184,18 @@ export function CrashScreen() {
   autoplayConfigRef.current = autoplay;
   const autoplayActiveRef = useRef<number | null>(autoplayRemaining);
   autoplayActiveRef.current = autoplayRemaining;
+  /** A run token makes every async answer check that it still belongs to the run. */
+  const autoplayRunRef = useRef(0);
+  const autoplayStartingRef = useRef(false);
+  /** The stake and stop rules are frozen at start; typing mid-run cannot change them. */
+  const autoplayPlanRef = useRef<{
+    config: AutoPlayConfig;
+    amount: string;
+    autoCashout: boolean;
+    autoAt: string;
+  } | null>(null);
+  /** Only the run's own settlement is allowed to satisfy "stop on single win". */
+  const autoplayBetIdRef = useRef<string | null>(null);
   const feed = useSelector((s: RootState) => s.feed);
   const feedStatus = feed.status;
 
@@ -209,6 +241,8 @@ export function CrashScreen() {
   /** "Bet next round" while running queues an intent fired on the next WAITING. */
   const [queued, setQueued] = useState(false);
   const betting = useBetting();
+  const connectedRef = useRef(betting.connected);
+  connectedRef.current = betting.connected;
   const balance = useSelector((s: RootState) => s.session.balance);
 
   /**
@@ -275,6 +309,22 @@ export function CrashScreen() {
   crashRef.current = crash;
   const elapsedRef = useRef(0);
 
+  /** Re-read the authoritative balance after an ambiguous or late acknowledgement. */
+  async function refreshBalance(): Promise<void> {
+    try {
+      const answer = await endpoints.balance();
+      dispatch(balanceUpdated(answer.balance));
+    } catch {
+      // Offline: the last known balance is better than showing nothing.
+    }
+  }
+
+  /** A late ack must not paint a bet onto a round that has already ended. */
+  function roundStillOpen(roundId: string): boolean {
+    const current = crashRef.current;
+    return current.roundId === roundId && current.status !== "crashed";
+  }
+
   // poll the current round so the screen is correct even before the socket lands
   useEffect(() => {
     let stop = false;
@@ -334,35 +384,33 @@ export function CrashScreen() {
     const socket = realtimeSocket();
     if (!socket) return;
     const onCashed = (payload: { betId: string; payout: string; balance: string }) => {
-      // The same event now has to find the right panel. `bet:rejected` carries no
-      // bet id, but `bet:cashed_out` does, so the two slots are told apart by the
-      // id the server acknowledged rather than by a client-invented slot field.
+      // The frame is addressed to the user, not to a slot, so it must be routed
+      // by the exact bet id the server acknowledged. Treating an unknown id as
+      // the primary bet once cleared an unrelated live stake on a failed second
+      // cash-out and let a foreign payout stop Auto Play.
       if (payload.betId === secondBetRef.current?.betId) {
         setSecondSettled(payload.payout);
         setSecondBet(null);
-      } else if (payload.betId === openBetRef.current?.betId || !openBetRef.current) {
+      } else if (payload.betId === openBetRef.current?.betId) {
         setSettled({ betId: payload.betId, payout: payload.payout });
         setOpenBet(null);
-        autoplayLastWinRef.current = payload.payout;
+        if (payload.betId === autoplayBetIdRef.current) {
+          autoplayLastWinRef.current = payload.payout;
+        }
       }
       dispatch(balanceUpdated(payload.balance));
       // a real device gets a success buzz the instant the wallet pays out
       void hapticNotification("success");
     };
-    const onRejected = () => {
-      setOpenBet(null);
-      // The socket speaks for every bet on the table; only an active run owns
-      // this refusal. A manual stake rejection must not stop a run that is not
-      // happening and must not leave a stale notice on screen.
-      if (autoplayActiveRef.current !== null) {
-        stopAutoplay("Auto Play stopped because a bet was refused.");
-      }
-    };
+    /**
+     * `bet:rejected` has no bet id and is emitted for every refusal on the
+     * user's socket -- a second stake, a cash-out, a cancel, a rate limit. The
+     * per-call acknowledgement already reports each of those to the panel that
+     * sent it, so mutating global state here would discard a live bet.
+     */
     socket.on("bet:cashed_out", onCashed);
-    socket.on("bet:rejected", onRejected);
     return () => {
       socket.off("bet:cashed_out", onCashed);
-      socket.off("bet:rejected", onRejected);
     };
   }, [dispatch]);
 
@@ -390,33 +438,33 @@ export function CrashScreen() {
     autoplayCountedRef.current = crash.roundId;
     autoplayEvaluatingRef.current = true;
     const next = Math.max(0, autoplayRemaining - 1);
-    const config = autoplayConfigRef.current;
+    const run = autoplayRunRef.current;
+    const plan = autoplayPlanRef.current ?? { config: autoplayConfigRef.current, amount, autoCashout, autoAt };
+    const settle = (cash: string) => {
+      if (run !== autoplayRunRef.current) return;
+      const reason = autoplayStopReason(
+        plan.config,
+        autoplayStartCashRef.current,
+        cash,
+        autoplayLastWinRef.current,
+      );
+      if (reason) stopAutoplay(`Auto Play stopped: ${reason}.`);
+      else if (next === 0) stopAutoplay(`Auto Play finished ${plan.config.rounds} rounds.`);
+      else setAutoplayRemaining(next);
+    };
     void endpoints.balance()
       .then((answer) => {
-        const reason = autoplayStopReason(config, autoplayStartCashRef.current, answer.balance, autoplayLastWinRef.current);
-        if (reason) {
-          stopAutoplay(`Auto Play stopped: ${reason}.`);
-        } else if (next === 0) {
-          stopAutoplay(`Auto Play finished ${config.rounds} rounds.`);
-        } else {
-          setAutoplayRemaining(next);
-        }
+        dispatch(balanceUpdated(answer.balance));
+        settle(answer.balance);
       })
       .catch(() => {
         // Offline: the last authoritative balance is better than none.
-        const reason = autoplayStopReason(config, autoplayStartCashRef.current, balance, autoplayLastWinRef.current);
-        if (reason) {
-          stopAutoplay(`Auto Play stopped: ${reason}.`);
-        } else if (next === 0) {
-          stopAutoplay(`Auto Play finished ${config.rounds} rounds.`);
-        } else {
-          setAutoplayRemaining(next);
-        }
+        settle(balance);
       })
       .finally(() => {
-        autoplayEvaluatingRef.current = false;
+        if (run === autoplayRunRef.current) autoplayEvaluatingRef.current = false;
       });
-  }, [crash.status, crash.roundId, openBet, secondBet, autoplayRemaining, balance]);
+  }, [crash.status, crash.roundId, openBet, secondBet, autoplayRemaining, balance, dispatch, amount, autoCashout, autoAt]);
 
   const running = crash.status === "running";
   const waiting = crash.status === "waiting";
@@ -442,14 +490,26 @@ export function CrashScreen() {
       void (async () => {
         setPlacing(true);
         const roundId = crash.roundId;
+        const multiplierError = autoCashout ? autoCashoutError(autoAt) : null;
+        if (multiplierError) {
+          setPlacing(false);
+          setBetError(multiplierError);
+          return;
+        }
         const result = await betting.placeBet({
           roundId, amount: amount.trim(),
           ...(autoCashout && autoAt.trim() ? { autoCashout: autoAt.trim() } : {}),
           idempotencyKey: newIdempotencyKey(),
         });
         setPlacing(false);
-        if (result.ok) setOpenBet({ betId: result.betId, amount: amount.trim(), roundId });
-        else setBetError(refusalMessage(result.reason, result.code));
+        if (result.ok && roundStillOpen(roundId)) {
+          setOpenBet({ betId: result.betId, amount: amount.trim(), roundId });
+        } else if (result.ok) {
+          setBetError("Your stake was accepted after the round ended. Check your balance before betting again.");
+          void refreshBalance();
+        } else {
+          setBetError(refusalMessage(result.reason, result.code));
+        }
       })();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -460,22 +520,42 @@ export function CrashScreen() {
     if (autoplayRemaining === null || autoplayRemaining <= 0) return;
     if (!waiting || !crash.roundId || !betting.connected) return;
     if (autoplayEvaluatingRef.current || autoplayRoundRef.current === crash.roundId || queued || openBet || placing) return;
-    autoplayRoundRef.current = crash.roundId;
+    const plan = autoplayPlanRef.current;
+    if (!plan) return;
+    const multiplierError = plan.autoCashout ? autoCashoutError(plan.autoAt) : null;
+    if (multiplierError) {
+      stopAutoplay(`Auto Play stopped: ${multiplierError}`);
+      return;
+    }
+    const roundId = crash.roundId;
+    const run = autoplayRunRef.current;
+    autoplayRoundRef.current = roundId;
+    autoplayLastWinRef.current = "0";
+    autoplayBetIdRef.current = null;
     void (async () => {
       setPlacing(true);
       const result = await betting.placeBet({
-        roundId: crash.roundId!,
-        amount: amount.trim(),
-        ...(autoCashout && autoAt.trim() ? { autoCashout: autoAt.trim() } : {}),
+        roundId,
+        amount: plan.amount.trim(),
+        ...(plan.autoCashout && plan.autoAt.trim() ? { autoCashout: plan.autoAt.trim() } : {}),
         idempotencyKey: newIdempotencyKey(),
       });
       setPlacing(false);
+      if (run !== autoplayRunRef.current) return;
       if (!result.ok) {
         stopAutoplay(`Auto Play stopped: ${refusalMessage(result.reason, result.code)}`);
+        return;
+      }
+      if (roundStillOpen(roundId)) {
+        autoplayBetIdRef.current = result.betId;
+        setOpenBet({ betId: result.betId, amount: plan.amount.trim(), roundId });
+      } else {
+        setBetError("Your stake was accepted after the round ended. Check your balance before betting again.");
+        void refreshBalance();
       }
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [waiting, crash.roundId, betting.connected, queued, openBet, placing, autoplayRemaining, amount, autoCashout, autoAt]);
+  }, [waiting, crash.roundId, betting.connected, queued, openBet, placing, autoplayRemaining]);
 
   useEffect(() => {
     if (betting.connected || autoplayRemaining === null) return;
@@ -489,15 +569,28 @@ export function CrashScreen() {
       setSecondQueued(false);
       void (async () => {
         setSecondPlacing(true);
+        const roundId = crash.roundId;
+        const multiplierError = secondAutoCashout ? autoCashoutError(secondAutoAt) : null;
+        if (multiplierError) {
+          setSecondPlacing(false);
+          setSecondBetError(multiplierError);
+          return;
+        }
         const result = await betting.placeBet({
-          roundId: crash.roundId,
+          roundId,
           amount: secondAmount.trim(),
           ...(secondAutoCashout && secondAutoAt.trim() ? { autoCashout: secondAutoAt.trim() } : {}),
           idempotencyKey: newIdempotencyKey(),
         });
         setSecondPlacing(false);
-        if (result.ok) setSecondBet({ betId: result.betId, amount: secondAmount.trim(), roundId: crash.roundId });
-        else setSecondBetError(refusalMessage(result.reason, result.code));
+        if (result.ok && roundStillOpen(roundId)) {
+          setSecondBet({ betId: result.betId, amount: secondAmount.trim(), roundId });
+        } else if (result.ok) {
+          setSecondBetError("Your stake was accepted after the round ended. Check your balance before betting again.");
+          void refreshBalance();
+        } else {
+          setSecondBetError(refusalMessage(result.reason, result.code));
+        }
       })();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -523,6 +616,12 @@ export function CrashScreen() {
       setPlacing(false);
       return;
     }
+    const multiplierError = autoCashout ? autoCashoutError(autoAt) : null;
+    if (multiplierError) {
+      setBetError(multiplierError);
+      setPlacing(false);
+      return;
+    }
     const result = await betting.placeBet({
       roundId,
       amount: amount.trim(),
@@ -530,11 +629,15 @@ export function CrashScreen() {
       idempotencyKey: newIdempotencyKey(),
     });
     setPlacing(false);
-    if (result.ok) {
+    if (result.ok && roundStillOpen(roundId)) {
       setOpenBet({ betId: result.betId, amount: amount.trim(), roundId });
       return;
     }
-    setOpenBet(null);
+    if (result.ok) {
+      setBetError("Your stake was accepted after the round ended. Check your balance before betting again.");
+      void refreshBalance();
+      return;
+    }
     setBetError(refusalMessage(result.reason, result.code));
   }
 
@@ -547,31 +650,63 @@ export function CrashScreen() {
   }
 
   function stopAutoplay(message?: string): void {
+    autoplayRunRef.current += 1;
+    autoplayStartingRef.current = false;
+    setAutoplayStarting(false);
     autoplayActiveRef.current = null;
     setAutoplayRemaining(null);
     autoplayRoundRef.current = null;
     autoplayCountedRef.current = null;
     autoplayEvaluatingRef.current = false;
+    autoplayPlanRef.current = null;
+    autoplayBetIdRef.current = null;
     if (message) setAutoplayNotice(message);
   }
 
   function startAutoplay(): void {
+    if (autoplayStartingRef.current || autoplayRemaining !== null) return;
+    autoplayStartingRef.current = true;
+    setAutoplayStarting(true);
+    autoplayRunRef.current += 1;
+    const run = autoplayRunRef.current;
     setAutoplayNotice(null);
     setQueued(false);
     autoplayRoundRef.current = null;
     autoplayCountedRef.current = null;
     autoplayEvaluatingRef.current = false;
     autoplayLastWinRef.current = "0";
+    autoplayBetIdRef.current = null;
+    autoplayPlanRef.current = {
+      config: { ...autoplay },
+      amount: amount.trim(),
+      autoCashout,
+      autoAt,
+    };
     // Snapshot the authoritative balance; the stop conditions compare against
-    // it, not against the optimistic number on screen.
+    // it, not against the optimistic number on screen. A failed snapshot must
+    // not turn a stale `0` in the store into an immediate "cash increased" stop.
     void endpoints.balance()
       .then((answer) => {
+        if (run !== autoplayRunRef.current) return;
+        if (!connectedRef.current) {
+          stopAutoplay("Auto Play stopped because the live connection was lost.");
+          return;
+        }
         autoplayStartCashRef.current = answer.balance;
+        dispatch(balanceUpdated(answer.balance));
         setAutoplayRemaining(autoplay.rounds);
       })
       .catch(() => {
-        autoplayStartCashRef.current = balance;
-        setAutoplayRemaining(autoplay.rounds);
+        if (run !== autoplayRunRef.current) return;
+        autoplayStartingRef.current = false;
+        setAutoplayStarting(false);
+        setAutoplayNotice("Auto Play could not read your balance. Try starting again.");
+      })
+      .finally(() => {
+        if (run === autoplayRunRef.current) {
+          autoplayStartingRef.current = false;
+          setAutoplayStarting(false);
+        }
       });
   }
 
@@ -585,6 +720,12 @@ export function CrashScreen() {
       setSecondPlacing(false);
       return;
     }
+    const multiplierError = secondAutoCashout ? autoCashoutError(secondAutoAt) : null;
+    if (multiplierError) {
+      setSecondBetError(multiplierError);
+      setSecondPlacing(false);
+      return;
+    }
     const result = await betting.placeBet({
       roundId,
       amount: secondAmount.trim(),
@@ -592,11 +733,15 @@ export function CrashScreen() {
       idempotencyKey: newIdempotencyKey(),
     });
     setSecondPlacing(false);
-    if (result.ok) {
+    if (result.ok && roundStillOpen(roundId)) {
       setSecondBet({ betId: result.betId, amount: secondAmount.trim(), roundId });
       return;
     }
-    setSecondBet(null);
+    if (result.ok) {
+      setSecondBetError("Your stake was accepted after the round ended. Check your balance before betting again.");
+      void refreshBalance();
+      return;
+    }
     setSecondBetError(refusalMessage(result.reason, result.code));
   }
 
@@ -671,7 +816,7 @@ export function CrashScreen() {
               onClick={() => setGuideOpen(true)}
               aria-label="How to play Crash"
               data-testid="game-guide-open"
-              className="glass min-h-9 rounded-[var(--radius-chip)] px-3 text-[var(--text-xs)] font-bold text-[var(--text)] transition-colors hover:border-[var(--primary)]"
+              className="glass min-h-11 min-w-11 rounded-[var(--radius-chip)] px-3 text-[var(--text-xs)] font-bold text-[var(--text)] transition-colors hover:border-[var(--primary)]"
             >
               ? Rules
             </button>
@@ -738,9 +883,18 @@ export function CrashScreen() {
               key={mult}
               className="flex-1"
               onClick={() => {
-                const cur = Number(amount || "0");
-                if (Number.isFinite(cur) && cur > 0) {
-                  setAmount(String(Number((cur * mult).toFixed(8))));
+                try {
+                  const cur = toDecimal(amount || "0");
+                  if (cur.gt(0)) {
+                    // Decimal.toString() would emit "2e-8" for tiny stakes,
+                    // which the money grammar rejects. Fixed 8dp first, then
+                    // trim padding so ordinary amounts stay readable.
+                    setAmount(
+                      cur.times(mult).toFixed(8).replace(/(\.\d*?)0+$/, "$1").replace(/\.$/, ""),
+                    );
+                  }
+                } catch {
+                  // An invalid amount stays invalid; the input owns that message.
                 }
               }}
             >
@@ -761,11 +915,9 @@ export function CrashScreen() {
               inputMode="decimal"
               value={autoAt}
               onChange={(e) => {
-                const v = e.target.value.replace(/[^\d.]/g, "");
-                // clamp: auto cash-out must be > 1.00 and <= 1000.00
-                const n = Number(v);
-                if (Number.isFinite(n) && (n < 1.01 || n > 1000)) return;
-                setAutoAt(v);
+                // Allow partial input while typing; the full >1 and <=1000
+                // validation runs when the stake is placed.
+                setAutoAt(e.target.value.replace(/[^\d.]/g, ""));
               }}
               aria-label="Auto cash-out multiplier"
               className="tabular-nums h-11 flex-1 rounded-[var(--radius-input)] border border-[var(--border)] bg-[var(--surface-2)] px-3 text-[var(--text-base)] font-bold"
@@ -822,7 +974,12 @@ export function CrashScreen() {
             <p className="text-[var(--text-sm)] font-semibold text-[var(--text)]">Second stake</p>
             <p className="text-[var(--text-xs)] text-[var(--text-muted)]">Run two independent stakes in one round.</p>
           </div>
-          <Switch value={secondEnabled} onChange={setSecondEnabled} label="Add second stake" />
+          <Switch
+            value={secondEnabled}
+            onChange={setSecondEnabled}
+            label="Add second stake"
+            disabled={Boolean(secondBet || secondQueued || secondPlacing)}
+          />
         </div>
       </Card>
 
@@ -848,10 +1005,7 @@ export function CrashScreen() {
                 inputMode="decimal"
                 value={secondAutoAt}
                 onChange={(e) => {
-                  const v = e.target.value.replace(/[^\d.]/g, "");
-                  const n = Number(v);
-                  if (Number.isFinite(n) && (n < 1.01 || n > 1000)) return;
-                  setSecondAutoAt(v);
+                  setSecondAutoAt(e.target.value.replace(/[^\d.]/g, ""));
                 }}
                 aria-label="Second auto cash-out multiplier"
                 className="tabular-nums h-11 flex-1 rounded-[var(--radius-input)] border border-[var(--border)] bg-[var(--surface-2)] px-3 text-[var(--text-base)] font-bold"
@@ -924,6 +1078,7 @@ export function CrashScreen() {
         onStart={startAutoplay}
         onStop={() => stopAutoplay("Auto Play stopped.")}
         disabled={!betting.connected || placing}
+        starting={autoplayStarting}
       />
       {autoplayNotice ? (
         <p role="status" data-testid="autoplay-notice" className="rounded-[var(--radius-input)] border border-[var(--border)] bg-[var(--surface-2)] p-3 text-[var(--text-sm)] text-[var(--text-muted)]">

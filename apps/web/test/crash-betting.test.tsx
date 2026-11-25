@@ -35,6 +35,22 @@ const api = vi.hoisted(() => ({
   cancel: vi.fn(),
 }));
 
+/** The user-room socket is per-tab; capture handlers so settlement frames can be replayed. */
+const socketMock = vi.hoisted(() => {
+  const handlers = new Map<string, Array<(payload: never) => void>>();
+  return {
+    on: (event: string, fn: (payload: never) => void) => {
+      handlers.set(event, [...(handlers.get(event) ?? []), fn]);
+    },
+    off: (event: string, fn: (payload: never) => void) => {
+      handlers.set(event, (handlers.get(event) ?? []).filter((h) => h !== fn));
+    },
+    emit: (event: string, payload: never) => {
+      for (const fn of handlers.get(event) ?? []) fn(payload);
+    },
+  };
+});
+
 /**
  * PixiJS is stubbed because it needs a WebGL context that jsdom does not provide, and
  * because it is not what this file is about: the money path, the refusal messages and
@@ -71,7 +87,7 @@ vi.mock("../src/realtime/socket.js", async () => {
   let testKeyCounter = 1;
   return {
     ...actual,
-    realtimeSocket: () => null,
+    realtimeSocket: () => socketMock,
     newIdempotencyKey: () => `bet-test-key-${String(testKeyCounter++).padStart(4, "0")}`,
   };
 });
@@ -360,5 +376,118 @@ describe("placing a real bet", () => {
     expect(screen.getByTestId("autoplay-notice").textContent).toMatch(/cash decreased/i);
     expect(screen.queryByTestId("autoplay-remaining")).toBeNull();
     expect(api.placeBet).toHaveBeenCalledTimes(1);
+  });
+
+  it("routes a cash-out frame by bet id so a second stake cannot clear the primary", async () => {
+    api.placeBet
+      .mockResolvedValueOnce({ ok: true, betId: "bet-1" } as BetResult)
+      .mockResolvedValueOnce({ ok: true, betId: "bet-2" } as BetResult);
+    const store = configureStore({ reducer: { session: sessionReducer, feed: feedReducer, chat: chatReducer } });
+    store.dispatch(roundSnapshot({ roundId: "round-1", status: "waiting", serverSeedHash: "a".repeat(64) }));
+    const value: RealtimeApi = {
+      connected: true,
+      placeBet: api.placeBet as unknown as RealtimeApi["placeBet"],
+      cashout: api.cashout as unknown as RealtimeApi["cashout"],
+      cancel: api.cancel as unknown as RealtimeApi["cancel"],
+    };
+    render(
+      <Provider store={store}>
+        <RealtimeContext.Provider value={value}>
+          <MemoryRouter>
+            <CrashScreen />
+          </MemoryRouter>
+        </RealtimeContext.Provider>
+      </Provider>,
+    );
+    fireEvent.click(screen.getByTestId("place-bet"));
+    await screen.findByText(/Stake placed: 10/i);
+    fireEvent.click(screen.getByRole("switch", { name: /add second stake/i }));
+    fireEvent.click(await screen.findByTestId("place-second-bet"));
+    await screen.findByText(/Second stake: 10/i);
+    act(() => {
+      store.dispatch(roundSnapshot({ roundId: "round-1", status: "running", startedAt: Date.now() }));
+    });
+
+    act(() => {
+      socketMock.emit("bet:cashed_out", { betId: "bet-2", payout: "20", balance: "120" } as never);
+    });
+    expect((await screen.findByTestId("settled-second")).textContent).toMatch(/20/);
+    // The frame carries a bet id, not a slot: an unrelated payout must not
+    // discard the still-live primary stake or its cash-out button.
+    expect(screen.getByText(/Stake placed: 10/i)).toBeTruthy();
+    expect(screen.getByTestId("cash-out")).toBeTruthy();
+
+    act(() => {
+      socketMock.emit("bet:rejected", { reason: "second stake refused", code: "VALIDATION_ERROR" } as never);
+    });
+    expect(screen.getByText(/Stake placed: 10/i)).toBeTruthy();
+  });
+
+  it("keeps the Auto Play stake visible and refuses to restart after an explicit stop", async () => {
+    let finishBalance: ((value: unknown) => void) | undefined;
+    const pendingBalance = new Promise((resolve) => {
+      finishBalance = resolve;
+    });
+    vi.spyOn(endpoints, "balance")
+      .mockResolvedValueOnce({ balance: "100", currency: "INR" } as never)
+      .mockResolvedValueOnce({ balance: "100", currency: "INR" } as never)
+      .mockReturnValueOnce(pendingBalance as never);
+    const store = configureStore({ reducer: { session: sessionReducer, feed: feedReducer, chat: chatReducer } });
+    store.dispatch(roundSnapshot({ roundId: "round-1", status: "waiting", serverSeedHash: "a".repeat(64) }));
+    const value: RealtimeApi = {
+      connected: true,
+      placeBet: api.placeBet as unknown as RealtimeApi["placeBet"],
+      cashout: api.cashout as unknown as RealtimeApi["cashout"],
+      cancel: api.cancel as unknown as RealtimeApi["cancel"],
+    };
+    render(
+      <Provider store={store}>
+        <RealtimeContext.Provider value={value}>
+          <MemoryRouter>
+            <CrashScreen />
+          </MemoryRouter>
+        </RealtimeContext.Provider>
+      </Provider>,
+    );
+
+    fireEvent.click(screen.getByRole("switch", { name: /cash decreases/i }));
+    fireEvent.change(screen.getByTestId("autoplay-stop-loss-input"), { target: { value: "5" } });
+    fireEvent.click(screen.getByTestId("autoplay-start"));
+    await waitFor(() => expect(screen.getByTestId("autoplay-remaining").textContent).toMatch(/10 left/));
+    await waitFor(() => expect(api.placeBet).toHaveBeenCalledTimes(1));
+    // Auto Play uses the same primary panel; the bet is visible and cashable.
+    expect(await screen.findByText(/Stake placed: 10/i)).toBeTruthy();
+
+    act(() => {
+      store.dispatch(roundCrashed({ roundId: "round-1", crashPoint: 1.5 }));
+    });
+    fireEvent.click(screen.getByTestId("autoplay-stop"));
+    await act(async () => {
+      finishBalance?.({ balance: "94", currency: "INR" });
+      await pendingBalance;
+    });
+    expect(screen.queryByTestId("autoplay-remaining")).toBeNull();
+    expect(api.placeBet).toHaveBeenCalledTimes(1);
+  });
+
+  it("multiplies money with decimal.js and validates auto cash-out before placing", async () => {
+    renderScreen();
+    const amount = screen.getByLabelText(/stake|amount/i, { selector: "input" }) as HTMLInputElement;
+    fireEvent.change(amount, { target: { value: "0.00000001" } });
+    fireEvent.click(screen.getByText("2×"));
+    expect(amount.value).toBe("0.00000002");
+
+    fireEvent.change(amount, { target: { value: "10" } });
+    fireEvent.click(screen.getByRole("switch", { name: /auto cash-out/i }));
+    const at = screen.getByLabelText(/auto cash-out multiplier/i) as HTMLInputElement;
+    fireEvent.change(at, { target: { value: "1.2.3" } });
+    fireEvent.click(screen.getByTestId("place-bet"));
+    expect((await screen.findByTestId("bet-error")).textContent).toMatch(/valid auto cash-out/i);
+    expect(api.placeBet).not.toHaveBeenCalled();
+
+    fireEvent.change(at, { target: { value: "1.5" } });
+    fireEvent.click(screen.getByTestId("place-bet"));
+    await waitFor(() => expect(api.placeBet).toHaveBeenCalledTimes(1));
+    expect(api.placeBet.mock.calls[0]![0].autoCashout).toBe("1.5");
   });
 });

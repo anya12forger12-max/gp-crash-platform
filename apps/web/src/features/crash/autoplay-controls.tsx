@@ -22,6 +22,7 @@ function StopField({
   label,
   value,
   enabled,
+  locked,
   onEnabled,
   onValue,
   testId,
@@ -29,6 +30,7 @@ function StopField({
   label: string;
   value: string;
   enabled: boolean;
+  locked: boolean;
   onEnabled: (next: boolean) => void;
   onValue: (next: string) => void;
   testId: string;
@@ -36,15 +38,15 @@ function StopField({
   return (
     <div className="flex items-center gap-2">
       <span className="min-w-0 flex-1 text-[var(--text-sm)] text-[var(--text)]">{label}</span>
-      <Switch value={enabled} onChange={onEnabled} label={label} />
+      <Switch value={enabled} onChange={onEnabled} label={label} disabled={locked} />
       <input
         aria-label={label}
         data-testid={`${testId}-input`}
         inputMode="decimal"
-        disabled={!enabled}
+        disabled={!enabled || locked}
         value={value}
         onChange={(event) => onValue(event.target.value.replace(/[^\d.]/g, ""))}
-        className="tabular-nums h-10 w-24 rounded-[var(--radius-input)] border border-[var(--border)] bg-[var(--surface-2)] px-2 text-right font-bold disabled:opacity-50"
+        className="tabular-nums h-11 w-24 rounded-[var(--radius-input)] border border-[var(--border)] bg-[var(--surface-2)] px-2 text-right font-bold disabled:opacity-50"
       />
     </div>
   );
@@ -63,6 +65,7 @@ export function AutoPlayControls({
   onStart,
   onStop,
   disabled,
+  starting,
 }: {
   config: AutoPlayConfig;
   onChange: (next: AutoPlayConfig) => void;
@@ -70,9 +73,11 @@ export function AutoPlayControls({
   onStart: () => void;
   onStop: () => void;
   disabled?: boolean;
+  starting?: boolean;
 }) {
   const [error, setError] = useState<string | null>(null);
   const active = remaining !== null;
+  const locked = active || starting === true;
 
   function start() {
     const thresholds = [
@@ -114,10 +119,10 @@ export function AutoPlayControls({
           <Chip
             key={rounds}
             active={config.rounds === rounds}
-            aria-disabled={active || disabled}
-            className={active || disabled ? "cursor-not-allowed opacity-50" : ""}
+            aria-disabled={locked || disabled}
+            className={locked || disabled ? "cursor-not-allowed opacity-50" : ""}
             onClick={() => {
-              if (!active && !disabled) onChange({ ...config, rounds });
+              if (!locked && !disabled) onChange({ ...config, rounds });
             }}
             data-testid={`autoplay-rounds-${rounds}`}
           >
@@ -130,6 +135,7 @@ export function AutoPlayControls({
         label="Stop if cash decreases by"
         value={config.stopOnLoss ?? ""}
         enabled={config.stopOnLoss !== null}
+        locked={locked}
         onEnabled={(enabled) => onChange({ ...config, stopOnLoss: enabled ? config.stopOnLoss ?? "10" : null })}
         onValue={(value) => onChange({ ...config, stopOnLoss: value })}
         testId="autoplay-stop-loss"
@@ -138,6 +144,7 @@ export function AutoPlayControls({
         label="Stop if cash increases by"
         value={config.stopOnGain ?? ""}
         enabled={config.stopOnGain !== null}
+        locked={locked}
         onEnabled={(enabled) => onChange({ ...config, stopOnGain: enabled ? config.stopOnGain ?? "50" : null })}
         onValue={(value) => onChange({ ...config, stopOnGain: value })}
         testId="autoplay-stop-gain"
@@ -146,6 +153,7 @@ export function AutoPlayControls({
         label="Stop if single win exceeds"
         value={config.stopOnSingleWin ?? ""}
         enabled={config.stopOnSingleWin !== null}
+        locked={locked}
         onEnabled={(enabled) =>
           onChange({ ...config, stopOnSingleWin: enabled ? config.stopOnSingleWin ?? "100" : null })
         }
@@ -164,7 +172,7 @@ export function AutoPlayControls({
           Stop Auto Play
         </Button>
       ) : (
-        <Button fullWidth disabled={disabled} onClick={start} data-testid="autoplay-start">
+        <Button fullWidth disabled={disabled || starting} onClick={start} data-testid="autoplay-start">
           Start Auto Play
         </Button>
       )}

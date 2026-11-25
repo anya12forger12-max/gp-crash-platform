@@ -169,10 +169,12 @@ export function Switch({
   value,
   onChange,
   label,
+  disabled,
 }: {
   value: boolean;
   onChange: (v: boolean) => void;
   label: string;
+  disabled?: boolean;
 }) {
   return (
     <button
@@ -180,8 +182,9 @@ export function Switch({
       role="switch"
       aria-checked={value}
       aria-label={label}
+      disabled={disabled}
       onClick={() => onChange(!value)}
-      className="relative h-7 w-12 shrink-0 rounded-full border border-[var(--hairline)] transition-all duration-press"
+      className="relative h-7 w-12 shrink-0 rounded-full border border-[var(--hairline)] transition-all duration-press disabled:cursor-not-allowed disabled:opacity-50"
       style={{
         background: value
           ? "var(--grad-success)"
