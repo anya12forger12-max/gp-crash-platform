@@ -12,6 +12,7 @@ on:
       - "tools/aviator-bot/**"
       - "scripts/compose-generate.sh"
       - "infra/docker-compose.stack.yml"
+      - "infra/docker-compose.prod.yml"
       - ".github/workflows/imported-extensions.yml"
   pull_request:
     paths:
@@ -20,6 +21,7 @@ on:
       - "tools/aviator-bot/**"
       - "scripts/compose-generate.sh"
       - "infra/docker-compose.stack.yml"
+      - "infra/docker-compose.prod.yml"
       - ".github/workflows/imported-extensions.yml"
   workflow_dispatch:
 
@@ -86,7 +88,7 @@ jobs:
       - name: Generated stack is current
         run: |
           bash scripts/compose-generate.sh
-          git diff --exit-code -- infra/docker-compose.stack.yml
+          git diff --exit-code -- infra/docker-compose.stack.yml infra/docker-compose.prod.yml
       - name: Stack config parses and extension contexts exist
         run: |
           docker compose -f infra/docker-compose.stack.yml config --quiet

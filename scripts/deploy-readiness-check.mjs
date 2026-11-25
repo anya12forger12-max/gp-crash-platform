@@ -98,16 +98,42 @@ export function findEnvExampleIssues(root = ROOT) {
   for (const key of ["VITE_REALTIME_URL", "VITE_REALTIME_PATH"]) {
     if (!env.has(key)) issues.push(`.env.example is missing ${key} (used by apps/web)`);
   }
+  for (const key of ["POSTGRES_USER", "POSTGRES_PASSWORD", "POSTGRES_DB"]) {
+    if (!env.has(key)) issues.push(`.env.example is missing ${key} (used by the production compose file)`);
+  }
+  return issues;
+}
+
+/** Keep the documented deployment surface present and wired to real commands. */
+export function findDeployArtifactIssues(root = ROOT) {
+  const issues = [];
+  const required = {
+    "infra/docker-compose.prod.yml": ["127.0.0.1:8080:8080", "IMAGE_TAG"],
+    ".github/workflows/deploy.yml": ["pnpm migrate", "docker-compose.prod.yml", "Rollback on failed smoke test"],
+    ".github/workflows/ota.yml": ["pnpm ota:publish", "OTA_SERVICE_TOKEN"],
+    ".github/workflows/android.yml": ["verify --verbose", "ANDROID_KEYSTORE_BASE64"],
+  };
+  for (const [file, needles] of Object.entries(required)) {
+    const full = path.join(root, file);
+    if (!existsSync(full)) {
+      issues.push(`${file} is missing`);
+      continue;
+    }
+    const content = readFileSync(full, "utf8");
+    for (const needle of needles) {
+      if (!content.includes(needle)) issues.push(`${file} does not contain ${needle}`);
+    }
+  }
   return issues;
 }
 
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isMain) {
-  const issues = [...findMissingScripts(), ...findEnvExampleIssues()];
+  const issues = [...findMissingScripts(), ...findEnvExampleIssues(), ...findDeployArtifactIssues()];
   if (issues.length) {
     for (const item of issues) console.error(`deploy-readiness issue: ${item}`);
     process.exitCode = 1;
   } else {
-    console.log("deploy-readiness: script paths, Compose v2 and .env.example are consistent");
+    console.log("deploy-readiness: scripts, env, compose and workflows are consistent");
   }
 }

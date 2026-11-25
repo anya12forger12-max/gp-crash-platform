@@ -1,0 +1,124 @@
+name: OTA publish
+
+# Registration is inactive by default: a bad bundle must never reach every
+# client unattended. Set the activate input (or rerun the job manually) only
+# after QA has verified the downloaded bundle.
+on:
+  push:
+    tags: ["web-v*.*.*"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Bundle version (defaults to web-v* tag or apps/web/package.json)
+        required: false
+        type: string
+      activate:
+        description: Activate the bundle immediately
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ota-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  preflight:
+    name: preflight
+    runs-on: ubuntu-latest
+    outputs:
+      enabled: ${{ steps.meta.outputs.enabled }}
+      version: ${{ steps.meta.outputs.version }}
+      activate: ${{ steps.meta.outputs.activate }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Resolve version and check credentials
+        id: meta
+        env:
+          OTA_URL: ${{ secrets.OTA_URL }}
+          OTA_SERVICE_TOKEN: ${{ secrets.OTA_SERVICE_TOKEN }}
+          OTA_S3_ENDPOINT: ${{ secrets.OTA_S3_ENDPOINT }}
+          OTA_S3_BUCKET: ${{ secrets.OTA_S3_BUCKET }}
+          OTA_S3_ACCESS_KEY_ID: ${{ secrets.OTA_S3_ACCESS_KEY_ID }}
+          OTA_S3_SECRET_ACCESS_KEY: ${{ secrets.OTA_S3_SECRET_ACCESS_KEY }}
+          OTA_BUNDLE_DIR: ${{ vars.OTA_BUNDLE_DIR }}
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_ACTIVATE: ${{ inputs.activate }}
+        run: |
+          set -euo pipefail
+          version="${INPUT_VERSION:-}"
+          if [ -z "$version" ] && [[ "$GITHUB_REF" == refs/tags/web-v* ]]; then
+            version="${GITHUB_REF_NAME#web-v}"
+          fi
+          if [ -z "$version" ]; then
+            version="$(node -p "require('./apps/web/package.json').version")"
+          fi
+          if [[ ! "$version" =~ ^[0-9A-Za-z._-]+$ ]]; then
+            echo "invalid bundle version: $version" >&2
+            exit 1
+          fi
+          activate="${INPUT_ACTIVATE:-false}"
+
+          configured=false
+          if [ -n "${OTA_URL:-}" ] && [ -n "${OTA_SERVICE_TOKEN:-}" ] && \
+             { [ -n "${OTA_BUNDLE_DIR:-}" ] || \
+               { [ -n "${OTA_S3_ENDPOINT:-}" ] && [ -n "${OTA_S3_BUCKET:-}" ] && \
+                 [ -n "${OTA_S3_ACCESS_KEY_ID:-}" ] && [ -n "${OTA_S3_SECRET_ACCESS_KEY:-}" ]; }; }; then
+            configured=true
+          fi
+          echo "configured=$configured" >&2
+          if [ "$configured" != true ]; then
+            echo "OTA_URL / OTA_SERVICE_TOKEN / upload target are not configured; skipping publish."
+          fi
+          {
+            echo "enabled=$configured"
+            echo "version=$version"
+            echo "activate=$activate"
+          } >> "$GITHUB_OUTPUT"
+          echo "bundle version: $version (activate=$activate)"
+
+  publish:
+    name: publish bundle
+    needs: preflight
+    if: needs.preflight.outputs.enabled == 'true'
+    runs-on: ubuntu-latest
+    env:
+      OTA_URL: ${{ secrets.OTA_URL }}
+      OTA_SERVICE_TOKEN: ${{ secrets.OTA_SERVICE_TOKEN }}
+      OTA_S3_ENDPOINT: ${{ secrets.OTA_S3_ENDPOINT }}
+      OTA_S3_BUCKET: ${{ secrets.OTA_S3_BUCKET }}
+      OTA_S3_ACCESS_KEY_ID: ${{ secrets.OTA_S3_ACCESS_KEY_ID }}
+      OTA_S3_SECRET_ACCESS_KEY: ${{ secrets.OTA_S3_SECRET_ACCESS_KEY }}
+      OTA_S3_REGION: ${{ vars.OTA_S3_REGION }}
+      OTA_BUNDLE_DIR: ${{ vars.OTA_BUNDLE_DIR }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+
+      - name: Build, checksum, upload and register
+        env:
+          BUNDLE_VERSION: ${{ needs.preflight.outputs.version }}
+          ACTIVATE: ${{ needs.preflight.outputs.activate }}
+        run: |
+          set -euo pipefail
+          args=(--version "$BUNDLE_VERSION")
+          if [ "$ACTIVATE" = true ]; then
+            args+=(--activate)
+          fi
+          pnpm ota:publish "${args[@]}"
+
+      - name: Upload manifest
+        uses: actions/upload-artifact@v4
+        with:
+          name: ota-manifest-${{ needs.preflight.outputs.version }}
+          path: bundles/web-*.zip.json
+          if-no-files-found: error

@@ -5,7 +5,7 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { findEnvExampleIssues, findMissingScripts } from "./deploy-readiness-check.mjs";
+import { findDeployArtifactIssues, findEnvExampleIssues, findMissingScripts } from "./deploy-readiness-check.mjs";
 
 test("package scripts must point at files that exist and use Compose v2", () => {
   const root = mkdtempSync(path.join(tmpdir(), "gp-deploy-check-"));
@@ -45,6 +45,9 @@ test(".env.example matches local Postgres and the real OTA/web variables", () =>
       path.join(root, ".env.example"),
       [
         "DATABASE_URL=postgres://gp:gp_dev_password@localhost:5432/gp",
+        "POSTGRES_USER=gp",
+        "POSTGRES_PASSWORD=gp_dev_password",
+        "POSTGRES_DB=gp",
         "OTA_S3_ENDPOINT=http://localhost:9000",
         "OTA_S3_BUCKET=bundles",
         "OTA_S3_ACCESS_KEY_ID=gp",
@@ -77,4 +80,18 @@ test(".env.example matches local Postgres and the real OTA/web variables", () =>
 test("the committed .env.example is consistent with the committed setup", () => {
   const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
   assert.deepEqual(findEnvExampleIssues(root), []);
+});
+
+test("production deploy artifacts exist and are wired to real commands", () => {
+  const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+  assert.deepEqual(findDeployArtifactIssues(root), []);
+
+  const empty = mkdtempSync(path.join(tmpdir(), "gp-artifacts-check-"));
+  try {
+    const issues = findDeployArtifactIssues(empty);
+    assert.ok(issues.length >= 4);
+    assert.ok(issues.every((issue) => issue.includes("is missing")));
+  } finally {
+    rmSync(empty, { recursive: true, force: true });
+  }
 });

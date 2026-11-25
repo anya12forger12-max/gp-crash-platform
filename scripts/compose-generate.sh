@@ -18,6 +18,8 @@ cd "$ROOT"
 python3 - <<'PY'
 import json, pathlib, re
 
+import yaml
+
 port_of, url = {}, {}
 for df in sorted(pathlib.Path("services").glob("*/Dockerfile")):
     m = re.search(r"ENV PORT=(\d+)", df.read_text())
@@ -323,6 +325,129 @@ lines += [EXTENSIONS]
 lines += ["volumes:", "  pgdata:", "  win2x-mysql:", ""]
 pathlib.Path("infra/docker-compose.stack.yml").write_text("\n".join(lines))
 print(f"wrote infra/docker-compose.stack.yml with {len(port_of)} core services + 3 extensions")
+
+# A production companion, derived from the same generated graph. The local stack
+# deliberately bakes in development secrets and publishes every service port; a
+# deployment must pull pre-built images, take secrets from the environment, bind
+# only the public entrypoints to loopback and cap container resources. Keeping it
+# in this generator means a new service cannot be missing from production.
+prod = yaml.safe_load("\n".join(lines))
+SECRET_KEYS = {
+    "SERVICE_TOKEN", "JWT_ACCESS_SECRET", "JWT_REFRESH_SECRET", "ADMIN_JWT_SECRET",
+    "OTP_HMAC_SECRET", "SEED_ADMIN_PASSWORD", "SEED_ADMIN_EMAIL",
+    "PROTOCOL_API_KEY", "PROTOCOL_API_SECRET",
+}
+OPTIONAL_SECRET_KEYS = {
+    "CRYPTO_PROVIDER_API_KEY", "CRYPTO_PROVIDER_WEBHOOK_SECRET",
+    "FIAT_PROVIDER_API_KEY", "FIAT_PROVIDER_WEBHOOK_SECRET",
+}
+# Service env names that differ from the documented .env.example names.
+RENAMED_ENV = {
+    "CRYPTO_WEBHOOK_SECRET": "CRYPTO_PROVIDER_WEBHOOK_SECRET",
+    "FIAT_WEBHOOK_SECRET": "FIAT_PROVIDER_WEBHOOK_SECRET",
+}
+# Local-stack placeholders that must never survive into a production compose file.
+REQUIRED_ENV = {
+    "CDN_BASE_URL", "CORS_ORIGIN", "SUPPORT_URL",
+    "CRYPTO_PROVIDER_BASE_URL", "FIAT_PROVIDER_BASE_URL",
+}
+LOOPBACK_PORTS = {"api-gateway", "aviator-crash", "win2x"}
+LIMITS = {
+    "postgres": ("2.0", "2G"), "mysql": ("1.0", "1G"), "redis": ("0.5", "512M"),
+    "api-gateway": ("1.0", "1G"), "realtime": ("1.0", "1G"), "game": ("1.0", "1G"),
+}
+INFRA_IMAGES = {"postgres", "redis", "mysql"}
+for name, service in prod["services"].items():
+    service.pop("build", None)
+    if name not in INFRA_IMAGES:
+        service["image"] = (
+            "${REGISTRY:-ghcr.io/anya12forger12-max/gp-crash-platform}/"
+            f"{name}:${{IMAGE_TAG:-latest}}"
+        )
+    if name == "aviator-bot":
+        # A tool that drives an external site, not a public API. Deploy it only
+        # when explicitly requested with --profile tools.
+        service["profiles"] = ["tools"]
+        service["restart"] = "no"
+    service.pop("ports", None)
+    if name in LOOPBACK_PORTS:
+        published = "8080:8080" if name == "api-gateway" else ("4000:80" if name == "aviator-crash" else "8100:80")
+        service["ports"] = [f"127.0.0.1:{published}"]
+    service["restart"] = "unless-stopped" if name != "aviator-bot" else "no"
+    cpu, memory = LIMITS.get(name, ("0.5", "512M"))
+    service["deploy"] = {
+        "resources": {
+            "limits": {"cpus": cpu, "memory": memory},
+            "reservations": {"memory": "128M"},
+        }
+    }
+    service["logging"] = {
+        "driver": "json-file",
+        "options": {"max-size": "10m", "max-file": "3"},
+    }
+    env = service.get("environment") or {}
+    for key, value in list(env.items()):
+        text = str(value)
+        if name == "postgres" and key in ("POSTGRES_USER", "POSTGRES_PASSWORD", "POSTGRES_DB"):
+            env[key] = "${" + key + (":-gp}" if key == "POSTGRES_DB" else ":?required}")
+        elif name == "mysql" and key.startswith("MYSQL_"):
+            source = {
+                "MYSQL_ROOT_PASSWORD": "WIN2X_DB_ROOT_PASSWORD",
+                "MYSQL_DATABASE": "WIN2X_DB_NAME",
+                "MYSQL_USER": "WIN2X_DB_USER",
+                "MYSQL_PASSWORD": "WIN2X_DB_PASSWORD",
+            }[key]
+            env[key] = "${" + source + ":?required}"
+        elif name == "win2x" and key == "APP_ENV":
+            env[key] = "production"
+        elif name == "win2x" and key == "APP_DEBUG":
+            env[key] = "false"
+        elif name == "win2x" and key in ("APP_KEY", "APP_URL"):
+            env[key] = "${WIN2X_" + ("APP_KEY" if key == "APP_KEY" else "APP_URL") + ":?required}"
+        elif name == "win2x" and key in ("DB_DATABASE", "DB_USERNAME", "DB_PASSWORD"):
+            source = {
+                "DB_DATABASE": "WIN2X_DB_NAME",
+                "DB_USERNAME": "WIN2X_DB_USER",
+                "DB_PASSWORD": "WIN2X_DB_PASSWORD",
+            }[key]
+            env[key] = "${" + source + ":?required}"
+        elif key in RENAMED_ENV:
+            env[key] = "${" + RENAMED_ENV[key] + ":-}"
+        elif key in SECRET_KEYS:
+            env[key] = "${" + key + ":?required}"
+        elif key in OPTIONAL_SECRET_KEYS:
+            env[key] = "${" + key + ":-}"
+        elif key in REQUIRED_ENV:
+            env[key] = "${" + key + ":?required}"
+        elif key == "DATABASE_URL":
+            env[key] = re.sub(
+                r"postgres://gp:gp_dev_password@postgres:5432/gp",
+                "postgres://${POSTGRES_USER:?required}:${POSTGRES_PASSWORD:?required}@postgres:5432/${POSTGRES_DB:-gp}",
+                text,
+            )
+        elif key == "REDIS_URL":
+            env[key] = "redis://redis:6379"
+    if env:
+        service["environment"] = env
+
+prod_header = """# GENERATED by scripts/compose-generate.sh -- do not hand-edit.
+#
+# Production deployment of the same services as infra/docker-compose.stack.yml.
+# Images are pulled (never built on the host), secrets come from the environment,
+# databases and internal services are not published, and only the three public
+# entrypoints bind to 127.0.0.1 for a host reverse proxy.
+#
+# Usage:
+#   set -a; . ./.env; set +a
+#   docker compose --env-file .env -f infra/docker-compose.prod.yml pull
+#   docker compose --env-file .env -f infra/docker-compose.prod.yml up -d
+#
+# REGISTRY and IMAGE_TAG select the pushed image tag; every :?required variable
+# must be present or Compose fails before starting anything.
+"""
+prod_path = pathlib.Path("infra/docker-compose.prod.yml")
+prod_path.write_text(prod_header + "\n" + yaml.safe_dump(prod, sort_keys=False, default_flow_style=False))
+print(f"wrote infra/docker-compose.prod.yml with {len(prod['services'])} services")
 PY
 
 python3 -c "
