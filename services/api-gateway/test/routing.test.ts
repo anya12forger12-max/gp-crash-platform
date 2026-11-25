@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import jwt from "jsonwebtoken";
 import Redis from "ioredis-mock";
+import type RedisClient from "ioredis";
 import { gatewayEnvSchema } from "../src/env.js";
 import { buildGateway } from "../src/app.js";
 
@@ -49,8 +50,8 @@ const playerToken = jwt.sign(
   { algorithm: "HS256", issuer: "gp-auth" },
 );
 
-function liveRedis(): Redis {
-  const redis = new Redis();
+function liveRedis(): RedisClient {
+  const redis = new Redis() as unknown as RedisClient;
   void redis.set(`session:${TEST_SID}`, "user-123");
   return redis;
 }

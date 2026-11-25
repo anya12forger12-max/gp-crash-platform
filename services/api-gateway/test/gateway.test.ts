@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import jwt from "jsonwebtoken";
 import Redis from "ioredis-mock";
+import type RedisClient from "ioredis";
 import { LEGACY_VIEW_TOKEN_TYPE } from "@gp/shared-types";
 import { gatewayEnvSchema } from "../src/env.js";
 import { buildGateway, socketUpgradeRateLimit } from "../src/app.js";
@@ -33,8 +34,8 @@ const playerToken = jwt.sign(
 );
 
 /** Access tokens now require a live session marker; seed the one every test uses. */
-function liveRedis(): Redis {
-  const redis = new Redis();
+function liveRedis(): RedisClient {
+  const redis = new Redis() as unknown as RedisClient;
   void redis.set(`session:${TEST_SID}`, "user-123");
   return redis;
 }
