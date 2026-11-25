@@ -115,10 +115,11 @@ function clearStoredTokens(): void {
 type ThemeChoice = AuthState["theme"];
 
 function readStoredTheme(): ThemeChoice {
-  // guard: this module is also imported by node-env tests
-  if (typeof localStorage === "undefined") return "dark";
+  // Keep the store in step with index.html's pre-paint bootstrap: a fresh
+  // install resolves to cyberpunk in both, so hydration never flashes dark.
+  if (typeof localStorage === "undefined") return "cyberpunk";
   const raw = localStorage.getItem(THEME_KEY);
-  return raw === "light" || raw === "system" || raw === "dark" || raw === "aviator" || raw === "cyberpunk" ? raw : "dark";
+  return raw === "light" || raw === "system" || raw === "dark" || raw === "aviator" || raw === "cyberpunk" ? raw : "cyberpunk";
 }
 
 function persistTheme(theme: ThemeChoice): void {

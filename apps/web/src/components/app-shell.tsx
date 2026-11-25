@@ -62,7 +62,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   }, [theme]);
 
   return (
-    <div className="flex h-full flex-col bg-[var(--bg)]">
+    <div className="gp-app-shell flex h-full flex-col bg-[var(--bg)]">
       <header className="gp-topbar safe-top sticky top-0 z-30 border-b border-[var(--border)] bg-[var(--surface)]">
         <div className="flex h-[var(--topbar-h)] items-center gap-2 px-3">
           <button

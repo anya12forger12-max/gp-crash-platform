@@ -80,7 +80,7 @@ export function HomeScreen() {
     <div className="gp-enter flex flex-col gap-4 p-3">
       {/* hero balance */}
       <Card
-        className="gp-aurora gp-sheen gp-panel relative overflow-hidden p-4"
+        className="cp-card gp-aurora gp-sheen gp-panel relative overflow-hidden p-4"
         style={{ background: "linear-gradient(135deg, color-mix(in srgb, var(--primary) 22%, var(--surface)), var(--surface))" }}
       >
         <div aria-hidden className="gp-logo pointer-events-none absolute -right-6 -top-6 text-8xl opacity-15">
@@ -93,7 +93,7 @@ export function HomeScreen() {
           <Money value={balance} currency={currency} size="xl" sign="none" />
         </div>
         <div className="mt-3 flex gap-2">
-          <Button variant="success" onClick={() => navigate("/wallet/deposit/crypto")} className="gp-glow-success flex-1">
+          <Button variant="success" onClick={() => navigate("/wallet/deposit/crypto")} className="cp-btn gp-glow-success flex-1">
             <Gift size={16} /> Deposit
           </Button>
           <Button variant="ghost" onClick={() => navigate("/wallet/withdraw")} className="flex-1">
@@ -111,7 +111,7 @@ export function HomeScreen() {
 
       <section>
         <SectionTitle action={online ? <Badge tone="live" pulse>Live</Badge> : <Badge tone="warning">Offline</Badge>}>
-          Games
+          <span className="cp-glitch">Games</span>
         </SectionTitle>
         {error ? (
           <ErrorState message={error} onRetry={() => window.location.reload()} />

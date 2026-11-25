@@ -48,8 +48,8 @@ export function VipScreen() {
 
   return (
     <div className="flex flex-col gap-4 p-3">
-      <SectionTitle>VIP Club</SectionTitle>
-      <Card className="flex flex-col gap-3 p-4">
+      <SectionTitle><span className="cp-glitch">VIP Club</span></SectionTitle>
+      <Card className="cp-card flex flex-col gap-3 p-4">
         <div className="flex items-center gap-3">
           <span className="grid h-12 w-12 place-items-center rounded-xl text-2xl" style={{ background: "linear-gradient(135deg, var(--warning), var(--primary))" }}>👑</span>
           <div>

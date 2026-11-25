@@ -19,6 +19,8 @@ function AmbientLayer() {
     <>
       <div className="cp-ambient-layer">
         <div className="cp-grid" aria-hidden="true" />
+        <div className="cp-scanlines" aria-hidden="true" />
+        <div className="cp-noise" aria-hidden="true" />
         <div className="cp-streak" style={{ top: -20, left: 0, width: '45%', height: '30vh', backgroundSize: '45vw 1px', animation: 'cp-streak-scroll 32s linear infinite' }} aria-hidden="true" />
         <div className="cp-streak" style={{ top: 40, right: 0, width: '45%', height: '28vh', animation: 'cp-streak-scroll 38s linear infinite 2s' }} aria-hidden="true" />
         <div className="cp-orb cp-orb-1" aria-hidden="true" />

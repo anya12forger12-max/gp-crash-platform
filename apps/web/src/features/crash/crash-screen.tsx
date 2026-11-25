@@ -337,7 +337,7 @@ export function CrashScreen() {
       </div>
 
       {/* canvas */}
-      <div className="gp-stage relative overflow-hidden rounded-[var(--radius-card)] border border-[var(--border)] bg-[var(--surface)]"
+      <div className="cp-card gp-stage relative overflow-hidden rounded-[var(--radius-card)] border border-[var(--border)] bg-[var(--surface)]"
         style={{ height: "42vh", minHeight: 220 }}>
         <canvas ref={canvasRef} className="block h-full w-full" />
         <div className="pointer-events-none absolute left-3 top-3 flex items-center gap-2">
@@ -418,7 +418,7 @@ export function CrashScreen() {
               Cancel bet
             </Button>
           ) : (
-            <Button variant="success" size="lg" fullWidth loading={cancelling} onClick={() => void cashOut()} data-testid="cash-out" className="gp-glow-success">
+            <Button variant="success" size="lg" fullWidth loading={cancelling} onClick={() => void cashOut()} data-testid="cash-out" className="gp-glow-success cp-btn">
               💰 Cash out {running ? `@ ${crash.multiplier.toFixed(2)}×` : "this bet"}
             </Button>
           )

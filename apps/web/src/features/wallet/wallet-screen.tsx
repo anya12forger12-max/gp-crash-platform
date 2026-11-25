@@ -45,7 +45,7 @@ export function WalletScreen() {
   return (
     <div className="flex flex-col gap-4 p-3">
       <Card
-        className="p-4"
+        className="cp-card p-4"
         style={{ background: "linear-gradient(135deg, color-mix(in srgb, var(--success) 18%, var(--surface)), var(--surface))" }}
       >
         <p className="text-[var(--text-xs)] font-semibold uppercase tracking-widest text-[var(--text-muted)]">
@@ -108,7 +108,7 @@ export function WalletScreen() {
 
       {tab === "transactions" ? (
         <section>
-          <SectionTitle>History</SectionTitle>
+          <SectionTitle><span className="cp-glitch">History</span></SectionTitle>
           <div className="no-scrollbar mb-3 flex gap-2 overflow-x-auto">
             {FILTERS.map((f) => (
               <Chip key={f.id} active={filter === f.id} onClick={() => setFilter(f.id)}>

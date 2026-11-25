@@ -80,6 +80,39 @@
   z-index: 0;
 }
 
+/* Content paints above the ambience; the shell itself is transparent only in
+   cyberpunk so its neon grid and orbs are actually visible. Other themes keep
+   their original opaque surface. */
+.gp-app-shell {
+  position: relative;
+  z-index: 1;
+}
+[data-theme="cyberpunk"] .gp-app-shell {
+  background: transparent;
+}
+
+/* Fine CRT scanlines + film grain: the last layer of the neon city look. Both
+   are static and very low opacity so text and controls stay readable. */
+.cp-scanlines {
+  position: absolute;
+  inset: 0;
+  background: repeating-linear-gradient(
+    0deg,
+    color-mix(in srgb, var(--cp-cyan) 7%, transparent) 0px,
+    transparent 1px,
+    transparent 3px
+  );
+  opacity: 0.35;
+}
+
+.cp-noise {
+  position: absolute;
+  inset: 0;
+  opacity: 0.05;
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 160 160' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  background-size: 160px 160px;
+}
+
 .cp-grid {
   background-image:
     repeating-linear-gradient(
