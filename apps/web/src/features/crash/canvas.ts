@@ -37,12 +37,17 @@ const COLORS = {
   area: 0xe5383b,
   plane: 0xf8fafc,
   text: 0xe8ecf2,
+  status: 0x9aa4b2,
   danger: 0xef4444,
   success: 0x22c55e,
 } as const;
 
+type Palette = { [K in keyof typeof COLORS]: number };
+
 export class CrashRenderer {
   private app: Application | null = null;
+  private palette: Palette = { ...COLORS };
+  private themeObserver: MutationObserver | null = null;
   private root = new Container();
   private bg = new Graphics();
   private grid = new Graphics();
@@ -56,18 +61,57 @@ export class CrashRenderer {
       fontFamily: "Inter, system-ui, sans-serif",
       fontSize: 56,
       fontWeight: "800",
-      fill: COLORS.text,
+      fill: this.palette.text,
     }),
   });
   private status = new Text({
     text: "",
-    style: new TextStyle({ fontFamily: "Inter, system-ui, sans-serif", fontSize: 15, fill: 0x9aa4b2 }),
+    style: new TextStyle({
+      fontFamily: "Inter, system-ui, sans-serif",
+      fontSize: 15,
+      fill: this.palette.status,
+    }),
   });
   private crashFlash = 0;
   private flyAway = 0;
   private cashoutLabels: Array<{ text: Text; born: number; x: number; y: number }> = [];
 
+  /**
+   * The canvas cannot consume CSS colours directly, so mirror the semantic
+   * tokens into Pixi numbers. Gameplay values (the multiplier and the crash
+   * point) are untouched; only chrome follows the selected theme.
+   */
+  private readPalette(): void {
+    const style = getComputedStyle(document.documentElement);
+    const read = (name: string, fallback: number) =>
+      parseCssColor(style.getPropertyValue(name)) ?? fallback;
+    this.palette = {
+      bgTop: read("--bg", COLORS.bgTop),
+      bgBottom: read("--surface", COLORS.bgBottom),
+      grid: read("--text", COLORS.grid),
+      gridAlpha: COLORS.gridAlpha,
+      axis: read("--text", COLORS.axis),
+      axisAlpha: COLORS.axisAlpha,
+      curve: read("--primary", COLORS.curve),
+      area: read("--primary", COLORS.area),
+      plane: read("--on-primary", COLORS.plane),
+      text: read("--text", COLORS.text),
+      status: read("--text-muted", COLORS.status),
+      danger: read("--danger", COLORS.danger),
+      success: read("--success", COLORS.success),
+    };
+  }
+
   async mount(canvas: HTMLCanvasElement): Promise<void> {
+    this.readPalette();
+    // The theme can be changed from Settings without remounting the canvas.
+    if (typeof MutationObserver !== "undefined") {
+      this.themeObserver = new MutationObserver(() => this.readPalette());
+      this.themeObserver.observe(document.documentElement, {
+        attributes: true,
+        attributeFilter: ["data-theme"],
+      });
+    }
     // Pixi's shader compiler can throw an uncaught error on software WebGL
     // renderers (notably SwiftShader in headless browsers). The round data is
     // server-driven, so skipping only the animation keeps the game playable.
@@ -91,13 +135,13 @@ export class CrashRenderer {
       .lineTo(20, 0)
       .lineTo(6, 5)
       .closePath()
-      .fill({ color: COLORS.plane })
+      .fill({ color: this.palette.plane })
       .moveTo(2, 0)
       .lineTo(-8, -9)
       .lineTo(-2, 0)
       .lineTo(-8, 9)
       .closePath()
-      .fill({ color: COLORS.plane, alpha: 0.75 });
+      .fill({ color: this.palette.plane, alpha: 0.75 });
     this.plane.addChild(this.planeBody);
 
     this.label.anchor.set(0.5);
@@ -133,7 +177,7 @@ export class CrashRenderer {
     const steps = 8;
     for (let i = 0; i < steps; i++) {
       const t = i / (steps - 1);
-      const c = mix(COLORS.bgTop, COLORS.bgBottom, t);
+      const c = mix(this.palette.bgTop, this.palette.bgBottom, t);
       this.bg.rect(0, (h / steps) * i, w, h / steps + 1).fill({ color: c, alpha: 0.85 });
     }
 
@@ -151,7 +195,7 @@ export class CrashRenderer {
     for (let m = 0; m <= maxMult; m += niceStep(maxMult / 3)) {
       this.grid.moveTo(padL, y(m)).lineTo(padL + plotW, y(m));
     }
-    this.grid.stroke({ width: 1, color: COLORS.grid, alpha: COLORS.gridAlpha });
+    this.grid.stroke({ width: 1, color: this.palette.grid, alpha: this.palette.gridAlpha });
 
     // ---- curve + filled area ----
     // The curve is exponential (crash games grow fast), sampled from the
@@ -172,7 +216,7 @@ export class CrashRenderer {
     }
 
     const crashed = state.phase === "crashed";
-    const strokeColor = crashed ? COLORS.danger : COLORS.curve;
+    const strokeColor = crashed ? this.palette.danger : this.palette.curve;
 
     this.area.clear();
     this.curve.clear();
@@ -225,13 +269,13 @@ export class CrashRenderer {
     this.label.y = padT + plotH * 0.42;
     if (crashed) {
       this.label.text = `💥 ${state.multiplier.toFixed(2)}×`;
-      this.label.style.fill = COLORS.danger;
+      this.label.style.fill = this.palette.danger;
     } else if (state.phase === "waiting") {
       this.label.text = state.nextRoundIn !== undefined ? `${Math.max(0, state.nextRoundIn).toFixed(1)}s` : "—";
-      this.label.style.fill = COLORS.text;
+      this.label.style.fill = this.palette.text;
     } else {
       this.label.text = `${state.multiplier.toFixed(2)}×`;
-      this.label.style.fill = COLORS.text;
+      this.label.style.fill = this.palette.text;
     }
 
     // ---- status line + draining countdown bar ----
@@ -239,16 +283,17 @@ export class CrashRenderer {
     this.status.y = padT + plotH + 4;
     if (state.phase === "waiting") {
       this.status.text = "Next round";
+      this.status.style.fill = this.palette.status;
       const remain = Math.max(0, Math.min(1, (state.nextRoundIn ?? 0) / 5));
       const barW = plotW * remain;
       this.area.clear();
-      this.area.rect(padL, padT + plotH + 12, barW, 4).fill({ color: COLORS.curve, alpha: 0.9 });
+      this.area.rect(padL, padT + plotH + 12, barW, 4).fill({ color: this.palette.curve, alpha: 0.9 });
     } else if (crashed) {
       this.status.text = "Flew away!";
-      this.status.style.fill = COLORS.danger;
+      this.status.style.fill = this.palette.danger;
     } else {
       this.status.text = state.seedHash ? `seed ${state.seedHash.slice(0, 10)}…` : "In flight";
-      this.status.style.fill = COLORS.text;
+      this.status.style.fill = this.palette.text;
     }
   }
 
@@ -260,7 +305,7 @@ export class CrashRenderer {
     const h = app.renderer.height / app.renderer.resolution;
     const label = new Text({
       text: `+${payout} @ ${multiplier.toFixed(2)}×`,
-      style: new TextStyle({ fontFamily: "Inter, system-ui, sans-serif", fontSize: 16, fontWeight: "700", fill: COLORS.success }),
+      style: new TextStyle({ fontFamily: "Inter, system-ui, sans-serif", fontSize: 16, fontWeight: "700", fill: this.palette.success }),
     });
     label.anchor.set(0.5);
     label.x = 34 + (atElapsed / Math.max(0.1, maxElapsed)) * (w - 50);
@@ -284,6 +329,8 @@ export class CrashRenderer {
   }
 
   destroy(): void {
+    this.themeObserver?.disconnect();
+    this.themeObserver = null;
     this.app?.destroy(true, { children: true });
     this.app = null;
   }
@@ -303,6 +350,28 @@ function hasHardwareWebGL(): boolean {
   const renderer = String(gl.getParameter(debug?.UNMASKED_RENDERER_WEBGL ?? gl.RENDERER) ?? "");
   gl.getExtension("WEBGL_lose_context")?.loseContext();
   return !/swiftshader|llvmpipe|softpipe|software rasterizer|mesa offscreen/i.test(renderer);
+}
+
+/** Pixi needs numeric colours; support the hex tokens and rgb()/rgba() aliases. */
+function parseCssColor(value: string): number | null {
+  const v = value.trim();
+  const hex = /^#([\da-f]{3}|[\da-f]{6})$/i.exec(v);
+  if (hex) {
+    const digits = hex[1]!;
+    const full =
+      digits.length === 3
+        ? digits
+            .split("")
+            .map((c) => c + c)
+            .join("")
+        : digits;
+    return parseInt(full, 16);
+  }
+  const rgb = /^rgba?\(\s*(\d+)[\s,]+(\d+)[\s,]+(\d+)/i.exec(v);
+  if (rgb) {
+    return (Number(rgb[1]) << 16) | (Number(rgb[2]) << 8) | Number(rgb[3]);
+  }
+  return null;
 }
 
 function mix(a: number, b: number, t: number): number {
