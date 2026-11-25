@@ -312,3 +312,190 @@
 @media (prefers-reduced-motion: reduce) {
   .auth-particle, .auth-rain, .auth-fog { animation: none !important; }
 }
+
+/* ---- Cinematic interface (Phase 13) ----
+ * Original animated SVG plates are the shipped experience. Optional licensed
+ * footage layers on top only once it can actually paint, so a missing file can
+ * never produce a broken player or a layout jump.
+ */
+.cine-scene {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  isolation: isolate;
+  background: #04050a;
+}
+.cine-scene__art,
+.cine-scene__video {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.cine-scene__art { object-fit: cover; }
+.cine-scene__video {
+  object-fit: cover;
+  opacity: 0;
+  transition: opacity 600ms var(--ease);
+}
+.cine-scene__video.is-ready { opacity: 1; }
+
+.cine-controls {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  z-index: 2;
+  display: flex;
+  gap: 6px;
+  padding: 5px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(6, 7, 14, 0.72);
+  backdrop-filter: blur(12px);
+}
+.cine-controls button {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 999px;
+  color: var(--text);
+  transition: background 150ms var(--ease), color 150ms var(--ease);
+}
+.cine-controls button:hover { background: rgba(0, 245, 255, 0.16); color: var(--cyan); }
+.cine-controls button:focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
+
+.cine-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+.cine-backdrop__scene { position: absolute; inset: 0; opacity: 0.17; }
+.cine-backdrop__veil {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(90% 70% at 50% 30%, transparent 20%, color-mix(in srgb, var(--bg) 88%, transparent) 100%),
+    linear-gradient(180deg, color-mix(in srgb, var(--bg) 55%, transparent), var(--bg));
+}
+
+.cine-sound-control {
+  display: inline-flex;
+  min-height: 36px;
+  align-items: center;
+  gap: 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(6, 7, 14, 0.55);
+  padding: 0 14px;
+  color: var(--text);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  backdrop-filter: blur(12px);
+  transition: border-color 150ms var(--ease), color 150ms var(--ease), box-shadow 150ms var(--ease);
+}
+.cine-sound-control:hover { border-color: var(--cyan); color: var(--cyan); box-shadow: 0 0 18px rgba(0, 245, 255, 0.18); }
+.cine-sound-control[aria-pressed="true"] { color: var(--cyan); border-color: rgba(0, 245, 255, 0.5); }
+.cine-sound-control--compact { width: 36px; justify-content: center; padding: 0; }
+
+.cine-art { display: block; }
+.cine-art .cine-drift,
+.cine-art .cine-orbit,
+.cine-art .cine-rain,
+.cine-art .cine-scan,
+.cine-art .cine-pulse { transform-box: fill-box; transform-origin: center; }
+.cine-art .cine-drift { animation: cineDrift 18s ease-in-out infinite alternate; }
+.cine-art .cine-pulse { animation: cinePulse 3.6s ease-in-out infinite; }
+.cine-art .cine-orbit { animation: cineOrbit 30s linear infinite; }
+.cine-art .cine-scan { animation: cineScan 9s linear infinite; }
+.cine-art .cine-rain { animation: cineRain 1.4s linear infinite; }
+
+@keyframes cineDrift {
+  from { transform: translate3d(-10px, 6px, 0); }
+  to { transform: translate3d(14px, -10px, 0); }
+}
+@keyframes cinePulse {
+  0%, 100% { opacity: 0.4; }
+  50% { opacity: 1; }
+}
+@keyframes cineOrbit {
+  to { transform: rotate(360deg); }
+}
+@keyframes cineScan {
+  from { transform: translateY(-26px); }
+  to { transform: translateY(26px); }
+}
+@keyframes cineRain {
+  from { transform: translate(-8px, -44px); }
+  to { transform: translate(8px, 44px); }
+}
+
+/* Fixed aspect ratio reserves the hero stage before paint (no layout shift). */
+.cine-feature-stage {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  overflow: hidden;
+  border-radius: inherit;
+}
+@media (min-width: 1024px) {
+  .cine-feature-stage { aspect-ratio: 4 / 3; }
+}
+
+.cine-feature-dots { display: flex; align-items: center; gap: 8px; }
+.cine-feature-dots button {
+  min-width: var(--tap-min);
+  min-height: 36px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  padding: 0 12px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  transition: color 150ms var(--ease), border-color 150ms var(--ease), box-shadow 150ms var(--ease);
+}
+.cine-feature-dots button[aria-pressed="true"] {
+  color: var(--cyan);
+  border-color: rgba(0, 245, 255, 0.55);
+  box-shadow: 0 0 18px rgba(0, 245, 255, 0.16);
+}
+
+/* Hover/focus preview for game artwork. */
+.cine-preview {
+  position: relative;
+  overflow: hidden;
+  border-radius: inherit;
+}
+.cine-preview__still { transition: transform 500ms var(--ease), opacity 300ms var(--ease); }
+.cine-preview__hover {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  transform: scale(1.04);
+  transition: opacity 300ms var(--ease), transform 600ms var(--ease);
+}
+.cine-preview:hover .cine-preview__still,
+.cine-preview:focus-within .cine-preview__still { transform: scale(1.05); opacity: 0.35; }
+.cine-preview:hover .cine-preview__hover,
+.cine-preview:focus-within .cine-preview__hover { opacity: 1; transform: scale(1); }
+
+.cine-reveal { will-change: opacity, transform; }
+
+@media (prefers-reduced-motion: reduce) {
+  .cine-art .cine-drift,
+  .cine-art .cine-pulse,
+  .cine-art .cine-orbit,
+  .cine-art .cine-scan,
+  .cine-art .cine-rain { animation: none !important; }
+  .cine-scene__video,
+  .cine-preview__still,
+  .cine-preview__hover { transition: none !important; }
+}

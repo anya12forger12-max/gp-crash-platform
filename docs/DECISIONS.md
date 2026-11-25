@@ -866,3 +866,20 @@ did not touch `infra/**`, `scripts/**`, `services/payment`, `apps/win2x/**` or
   web onboarding asks for it, validates it, and shows it in the lobby greeting;
   accounts created before the migration keep their public username as the
   display name.
+- **Phase 13 ships original animated SVG/CSS plates, not invented media.**
+  The repository has no licensed MP4/WebM footage or audio files, so ten
+  distinct scenes (Vegas, lobby, crash, slots, roulette, blackjack, poker, VIP,
+  rewards and promotions) are drawn inline and animate with CSS. `CinematicScene`
+  accepts optional `sources`/`poster` props for real media later; it never
+  points at a guessed path, always paints the SVG fallback, and keeps footage
+  muted, lazy and paused when off-screen or when the tab is hidden. Sound is
+  generated through Web Audio only after the visitor explicitly enables it.
+- **Cinematic navigation stays inside the existing shell.** Page crossfades are
+  keyed by `location.pathname` in `AppShell`, and a single `sceneForPath` map
+  drives authenticated backdrops. This avoids restructuring the router or
+  touching each gameplay screen while keeping transitions consistent.
+- **The Aviator product identity is preserved in signed-in surfaces.** The
+  campaign copy on the landing/auth screens is `NEONVEGAS CASINO 2077`, but
+  the shell, i18n, legal documents and native bridge still say `Aviator`.
+  Renaming the product would change legal text and shared strings, so this pass
+  keeps the existing identity and treats NeonVegas as the cinematic brand layer.

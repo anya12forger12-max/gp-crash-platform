@@ -1,7 +1,9 @@
-import { NavLink, useNavigate } from "react-router-dom";
+import { NavLink, useLocation, useNavigate } from "react-router-dom";
 import { useDispatch, useSelector } from "react-redux";
 import { useEffect, useRef, useState } from "react";
+import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { Money, OfflineBanner, Badge, Avatar, useEscape, useFocusTrap, useScrollLock } from "@gp/ui";
+import { CinematicBackdrop, SoundscapeControl, sceneForPath, useCinematicSound } from "./cinematic/index.js";
 import {
   Home,
   Plane,
@@ -72,6 +74,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   useFocusTrap(drawerRef, drawerOpen);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const navigate = useNavigate();
+  const location = useLocation();
+  const reduce = useReducedMotion();
+  const scene = sceneForPath(location.pathname);
+  const { playCue } = useCinematicSound();
+
+  // A soft confirmation when the atmosphere is enabled; a no-op when muted.
+  useEffect(() => {
+    playCue("navigate");
+  }, [location.pathname, playCue]);
 
   // connectivity drives the offline banner and disables money actions
   useEffect(() => {
@@ -112,6 +123,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         <span className="aurora-orb left-[-10%] top-[8%] h-64 w-64 bg-[var(--primary)]" />
         <span className="aurora-orb bottom-[6%] right-[-12%] h-72 w-72 bg-[var(--accent-2)]" />
       </div>
+      <CinematicBackdrop scene={scene} />
 
       <a
         href="#main-content"
@@ -120,7 +132,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         Skip to content
       </a>
 
-      <header className="safe-top glass sticky top-0 z-[var(--z-header)] border-b">
+      <header className="safe-top glass sticky top-0 z-[var(--z-header)] border-b border-white/10 bg-[color-mix(in_srgb,var(--surface)_58%,transparent)] backdrop-blur-2xl">
         <div className="mx-auto flex h-[var(--topbar-h)] w-full max-w-5xl items-center gap-2 px-3">
           <button
             type="button"
@@ -162,6 +174,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             Deposit
           </button>
 
+          <SoundscapeControl compact />
           <NotificationBell onOpen={() => setNotificationsOpen(true)} expanded={notificationsOpen} />
         </div>
         <OfflineBanner online={online} />
@@ -171,7 +184,17 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         id="main-content"
         className="relative z-10 mx-auto w-full max-w-5xl flex-1 overflow-y-auto pb-[calc(var(--bottomnav-h)+env(safe-area-inset-bottom,0px)+16px)]"
       >
-        {children}
+        <AnimatePresence mode="wait" initial={false}>
+          <motion.div
+            key={location.pathname}
+            initial={reduce ? false : { opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={reduce ? undefined : { opacity: 0, y: -8 }}
+            transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
+          >
+            {children}
+          </motion.div>
+        </AnimatePresence>
       </main>
 
       <nav

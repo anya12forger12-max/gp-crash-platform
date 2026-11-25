@@ -32,6 +32,7 @@ import {
   UserRound,
 } from "lucide-react";
 import { LeaderboardScreen } from "../leaderboard/leaderboard-screen.js";
+import { CinematicScene, Reveal, sceneForGame, type CinematicSceneKey } from "../../components/cinematic/index.js";
 import type { RootState, AppDispatch } from "../../app/store.js";
 import { balanceUpdated } from "../../app/store.js";
 import { endpoints } from "../../api/client.js";
@@ -59,6 +60,23 @@ const ART: Record<string, { emoji: string; gradient: string; tag: string }> = {
   slot: { emoji: "🎰", gradient: "linear-gradient(135deg, #22c55e, #3b82f6)", tag: "Slots" },
   slots: { emoji: "🎰", gradient: "linear-gradient(135deg, #22c55e, #3b82f6)", tag: "Slots" },
 };
+
+/** Streaming-style shelves: each row is its own original animated world. */
+const LOBBY_ROWS: Array<{ scene: CinematicSceneKey; title: string; eyebrow: string; tint: string }> = [
+  { scene: "crash", title: "Featured Experiences", eyebrow: "Now playing", tint: "#FF1744" },
+  { scene: "slots", title: "Neon Slots", eyebrow: "Fast spins", tint: "#FF00A8" },
+  { scene: "roulette", title: "Roulette Arena", eyebrow: "The wheel", tint: "#00F5FF" },
+  { scene: "blackjack", title: "Blackjack Lounge", eyebrow: "Beat the dealer", tint: "#8B35FF" },
+  { scene: "poker", title: "Poker District", eyebrow: "Read the table", tint: "#FFD700" },
+  { scene: "vip", title: "Exclusive VIP Experiences", eyebrow: "Members only", tint: "#FFD700" },
+  { scene: "lobby", title: "More on the floor", eyebrow: "Explore", tint: "#00F5FF" },
+];
+
+function sceneForLobbyGame(code: string): CinematicSceneKey {
+  // Mines is an arcade release in this catalogue; it belongs with the reels.
+  if (code.toLowerCase() === "mines") return "slots";
+  return sceneForGame(code);
+}
 
 const greeting = () => {
   const h = new Date().getHours();
@@ -281,42 +299,47 @@ export function HomeScreen() {
         </Card>
       </section>
 
-      {/* featured game */}
+      {/* featured experience — a cinematic poster with camera-like hover lighting */}
       <section className="animate-fade-up" style={{ animationDelay: "140ms" }}>
         <SectionTitle eyebrow="Featured">Play the original</SectionTitle>
         <button
           type="button"
           onClick={() => navigate("/crash")}
-          className="group relative w-full overflow-hidden rounded-[var(--radius-xl)] border border-[var(--hairline)] p-5 text-left shadow-md transition-all duration-press hover:-translate-y-1 hover:shadow-lg"
-          style={{ background: "linear-gradient(120deg, color-mix(in srgb, var(--primary) 42%, var(--surface)), var(--surface) 70%)" }}
+          className="group relative w-full overflow-hidden rounded-[var(--radius-xl)] border border-[var(--hairline)] text-left shadow-md transition-all duration-press hover:-translate-y-1 hover:shadow-lg"
         >
-          <div aria-hidden className="pointer-events-none absolute -right-6 -top-10 text-[140px] leading-none opacity-10">🚀</div>
-          <div className="relative flex items-center justify-between gap-3">
-            <div>
-              <Badge tone="live" pulse className="mb-3">
-                {crashStatus === "running" ? "Round live" : "Next round soon"}
-              </Badge>
-              <h3 className="font-display text-[var(--text-2xl)] font-extrabold leading-tight">Aviator Crash</h3>
-              <p className="mt-1 max-w-xs text-[var(--text-sm)] text-[var(--text-muted)]">
-                Ride the curve, set an auto cash-out, and beat the plane.
-              </p>
-            </div>
-            <span aria-hidden className="grid h-14 w-14 shrink-0 place-items-center rounded-2xl bg-brand text-white shadow-glow transition-transform group-hover:scale-110">
-              <Rocket size={26} />
-            </span>
+          <div className="absolute inset-0" aria-hidden>
+            <CinematicScene scene="crash" decorative />
+            <div className="absolute inset-0 bg-[linear-gradient(90deg,rgba(7,7,13,.96),rgba(7,7,13,.66)_52%,rgba(7,7,13,.24))]" />
+            <div className="absolute inset-0 opacity-0 transition-opacity duration-300 group-hover:opacity-100 group-focus-within:opacity-100" style={{ background: "radial-gradient(circle at 80% 45%, rgba(255,23,68,.38), transparent 62%)" }} />
           </div>
-          <div className="relative mt-5 flex items-center justify-between">
-            <span className="text-[var(--text-xs)] font-semibold text-[var(--text-muted)]">
-              {crashStatus === "running" ? "Betting open now" : crashNextIn ? `Next round in ${crashNextIn.toFixed(1)}s` : "Queue your next stake"}
-            </span>
-            <span className="flex items-center gap-1 font-display text-[var(--text-sm)] font-bold text-[var(--primary)]">
-              Play now <ArrowUpRight size={16} />
-            </span>
+          <div className="relative p-5">
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <Badge tone="live" pulse className="mb-3">
+                  {crashStatus === "running" ? "Round live" : "Next round soon"}
+                </Badge>
+                <h3 className="font-display text-[var(--text-2xl)] font-extrabold leading-tight">Aviator Crash</h3>
+                <p className="mt-1 max-w-xs text-[var(--text-sm)] text-[var(--text-muted)]">
+                  Ride the curve, set an auto cash-out, and beat the plane.
+                </p>
+              </div>
+              <span aria-hidden className="grid h-14 w-14 shrink-0 place-items-center rounded-2xl bg-brand text-white shadow-glow transition-transform group-hover:scale-110">
+                <Rocket size={26} />
+              </span>
+            </div>
+            <div className="mt-5 flex items-center justify-between">
+              <span className="text-[var(--text-xs)] font-semibold text-[var(--text-muted)]">
+                {crashStatus === "running" ? "Betting open now" : crashNextIn ? `Next round in ${crashNextIn.toFixed(1)}s` : "Queue your next stake"}
+              </span>
+              <span className="flex items-center gap-1 font-display text-[var(--text-sm)] font-bold text-[var(--primary)]">
+                Play now <ArrowUpRight size={16} />
+              </span>
+            </div>
           </div>
         </button>
       </section>
 
-      {/* games */}
+      {/* games — streaming-lobby shelves, each with its own moving artwork */}
       <section className="animate-fade-up" style={{ animationDelay: "180ms" }}>
         <SectionTitle eyebrow="The floor" action={online ? <Badge tone="live" pulse>Live</Badge> : <Badge tone="warning">Offline</Badge>}>
           Games
@@ -330,43 +353,74 @@ export function HomeScreen() {
             ))}
           </div>
         ) : (
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-            {games.map((g) => {
-              const art = ART[g.code] ?? { emoji: "🎲", gradient: "linear-gradient(135deg, var(--info), var(--mult-mid))", tag: "Game" };
-              const live = g.enabled;
+          <div className="flex flex-col gap-6">
+            {LOBBY_ROWS.map((row) => {
+              const inRow = games.filter((g) => sceneForLobbyGame(g.code) === row.scene);
+              // VIP is always available: it is backed by the real VIP status
+              // endpoint, not by an invented game. Other empty shelves stay hidden.
+              if (row.scene !== "vip" && inRow.length === 0) return null;
               return (
-                <button
-                  key={g.code}
-                  type="button"
-                  disabled={!live}
-                  onClick={() => navigate(g.code === "crash" ? "/crash" : `/games/${g.code}`)}
-                  className="group relative overflow-hidden rounded-[var(--radius-card)] border border-[var(--hairline)] bg-[var(--surface)] p-3 text-left shadow-sm transition-all duration-press hover:-translate-y-1 hover:border-[color-mix(in_srgb,var(--primary)_50%,transparent)] hover:shadow-md active:scale-[0.98] disabled:opacity-50"
-                >
-                  <div
-                    className="relative mb-3 grid h-20 place-items-center overflow-hidden rounded-lg"
-                    style={{ background: art.gradient }}
-                    aria-hidden
-                  >
-                    <span className="absolute -bottom-6 -right-4 text-7xl opacity-20">{art.emoji}</span>
-                    <span className="relative text-4xl drop-shadow-lg transition-transform group-hover:scale-110">{art.emoji}</span>
-                    <span className="absolute left-2 top-2 rounded-full bg-black/30 px-2 py-0.5 text-[9px] font-bold uppercase tracking-wider text-white backdrop-blur-sm">
-                      {art.tag}
-                    </span>
+                <Reveal key={row.scene}>
+                  <div className="mb-2 flex items-baseline justify-between gap-2">
+                    <h3 className="font-display text-[var(--text-base)] font-extrabold tracking-wide">{row.title}</h3>
+                    <span className="text-[10px] font-bold uppercase tracking-[0.2em] text-[var(--text-muted)]">{row.eyebrow}</span>
                   </div>
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="truncate font-display text-[var(--text-base)] font-bold text-[var(--text)]">{g.name}</span>
-                    {live ? (
-                      <span className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-[color-mix(in_srgb,var(--success)_18%,transparent)] text-[var(--success)]">
-                        <Zap size={14} fill="currentColor" />
-                      </span>
-                    ) : (
-                      <span className="text-[10px] font-semibold text-[var(--text-muted)]">Soon</span>
-                    )}
+                  <div className="no-scrollbar -mx-1 flex gap-3 overflow-x-auto px-1 pb-2">
+                    {row.scene === "vip" ? (
+                      <button
+                        type="button"
+                        onClick={() => navigate("/vip")}
+                        className="group relative w-40 shrink-0 overflow-hidden rounded-[var(--radius-card)] border border-[var(--hairline)] bg-[var(--surface)] text-left shadow-sm transition-all duration-press hover:-translate-y-1 hover:border-[color-mix(in_srgb,var(--warning)_55%,transparent)] hover:shadow-md"
+                      >
+                        <div className="relative h-24 overflow-hidden" aria-hidden>
+                          <CinematicScene scene="vip" decorative />
+                          <div className="absolute inset-0 opacity-0 transition-opacity duration-300 group-hover:opacity-100" style={{ background: "radial-gradient(circle at 50% 100%, rgba(255,215,0,.4), transparent 70%)" }} />
+                        </div>
+                        <div className="p-3">
+                          <p className="truncate font-display text-[var(--text-base)] font-bold">VIP Lounge</p>
+                          <p className="mt-1 text-[var(--text-xs)] font-semibold text-[var(--text-muted)]">Exclusive access</p>
+                        </div>
+                      </button>
+                    ) : null}
+                    {inRow.map((g) => {
+                      const live = g.enabled;
+                      return (
+                        <button
+                          key={g.code}
+                          type="button"
+                          disabled={!live}
+                          onClick={() => navigate(g.code === "crash" ? "/crash" : `/games/${g.code}`)}
+                          className="group relative w-40 shrink-0 overflow-hidden rounded-[var(--radius-card)] border border-[var(--hairline)] bg-[var(--surface)] text-left shadow-sm transition-all duration-press hover:-translate-y-1 hover:border-[color-mix(in_srgb,var(--primary)_50%,transparent)] hover:shadow-md active:scale-[0.98] disabled:opacity-50"
+                        >
+                          <div className="cine-preview relative h-24 overflow-hidden" aria-hidden>
+                            <div className="absolute inset-0">
+                              <CinematicScene scene={row.scene} decorative />
+                            </div>
+                            <div
+                              className="absolute inset-0 opacity-0 transition-opacity duration-300 group-hover:opacity-100 group-focus-within:opacity-100"
+                              style={{ background: `radial-gradient(circle at 50% 100%, ${row.tint}66, transparent 70%)` }}
+                            />
+                          </div>
+                          <div className="p-3">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="truncate font-display text-[var(--text-base)] font-bold text-[var(--text)]">{g.name}</span>
+                              {live ? (
+                                <span className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-[color-mix(in_srgb,var(--success)_18%,transparent)] text-[var(--success)]">
+                                  <Zap size={14} fill="currentColor" />
+                                </span>
+                              ) : (
+                                <span className="text-[10px] font-semibold text-[var(--text-muted)]">Soon</span>
+                              )}
+                            </div>
+                            <span className="mt-1 block text-[var(--text-xs)] font-semibold text-[var(--text-muted)]">
+                              {live ? "Play now" : "Coming soon"}
+                            </span>
+                          </div>
+                        </button>
+                      );
+                    })}
                   </div>
-                  <span className="mt-1 block text-[var(--text-xs)] font-semibold text-[var(--text-muted)]">
-                    {live ? "Play now" : "Coming soon"}
-                  </span>
-                </button>
+                </Reveal>
               );
             })}
           </div>

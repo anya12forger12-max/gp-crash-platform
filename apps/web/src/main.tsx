@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import { AppProviders } from "./app/providers.js";
 import { AppRouter } from "./app/router.js";
 import { ErrorBoundary } from "./components/error-boundary.js";
+import { CinematicSoundProvider } from "./components/cinematic/index.js";
 import { bindApi } from "./api/client.js";
 import { initReferralCapture } from "./features/referral/referral-capture.js";
 import { store } from "./app/store.js";
@@ -26,7 +27,9 @@ createRoot(el).render(
   <StrictMode>
     <ErrorBoundary>
       <AppProviders>
-        <AppRouter />
+        <CinematicSoundProvider>
+          <AppRouter />
+        </CinematicSoundProvider>
       </AppProviders>
     </ErrorBoundary>
   </StrictMode>,

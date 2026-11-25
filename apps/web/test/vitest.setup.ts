@@ -45,3 +45,31 @@ for (const key of ["localStorage", "sessionStorage"] as const) {
     });
   }
 }
+
+/**
+ * jsdom has no IntersectionObserver, but framer-motion's `whileInView`
+ * (used by cinematic scroll reveals) mounts an observer in a layout effect.
+ * Without a harmless stand-in the effect throws and tears down the whole
+ * component tree. Tests assert content, not viewport animation, so a no-op
+ * observer is sufficient here.
+ */
+class NoopIntersectionObserver implements IntersectionObserver {
+  readonly root = null;
+  readonly rootMargin = "";
+  readonly thresholds: ReadonlyArray<number> = [];
+
+  observe(): void {}
+  unobserve(): void {}
+  disconnect(): void {}
+  takeRecords(): IntersectionObserverEntry[] {
+    return [];
+  }
+}
+
+if (!globalThis.IntersectionObserver) {
+  Object.defineProperty(globalThis, "IntersectionObserver", {
+    value: NoopIntersectionObserver,
+    configurable: true,
+    writable: true,
+  });
+}
