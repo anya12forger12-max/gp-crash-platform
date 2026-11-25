@@ -78,6 +78,14 @@
   inset: 0;
   pointer-events: none;
   z-index: 0;
+  /* This layer is rendered once at boot, but its neon rules use --cp-* tokens
+     that only exist in cyberpunk. Without scoping, other themes still got the
+     theme-independent film grain (and a grid made of invalid colours). */
+  display: none;
+}
+
+[data-theme="cyberpunk"] .cp-ambient-layer {
+  display: block;
 }
 
 /* Content paints above the ambience; the shell itself is transparent only in
@@ -161,7 +169,9 @@
   animation: cp-streak-scroll 22s linear infinite;
 }
 
-.cp-streak:nth-child(2) {
+/* The second streak sits next to the first; child 2 is the scanline layer, so
+   :nth-child(2) never matched and the purple streak never rendered. */
+.cp-streak + .cp-streak {
   background: linear-gradient(90deg, transparent 0%, color-mix(in srgb, var(--cp-purple) 100%, transparent) 40%, color-mix(in srgb, var(--cp-purple) 60%, transparent) 60%, transparent 100%);
   animation-duration: 30s;
 }
