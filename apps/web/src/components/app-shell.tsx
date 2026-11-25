@@ -24,11 +24,14 @@ import {
   Compass,
   Coins,
   ChevronRight,
+  Search,
+  Sparkles,
 } from "lucide-react";
 import type { RootState, AppDispatch } from "../app/store.js";
 import { connectivityChanged, themeChanged } from "../app/store.js";
 import { NotificationBell } from "./notification-bell.js";
 import { NotificationPanel } from "./notification-panel.js";
+import { CommandPalette } from "./command-palette.js";
 import { setStatusBarStyle } from "../lib/native-bridge.js";
 import { logoutSession } from "../lib/logout.js";
 
@@ -41,6 +44,10 @@ const NAV = [
 ] as const;
 
 const DRAWER_LINKS = [
+  { to: "/command", label: "AI Command Center", icon: Sparkles },
+  { to: "/discover", label: "Discover games", icon: Compass },
+  { to: "/rewards", label: "Rewards", icon: Gift },
+  { to: "/promotions", label: "Promotions", icon: Trophy },
   { to: "/profile", label: "Profile", icon: UserIcon },
   { to: "/wallet", label: "Wallet & transactions", icon: WalletIcon },
   { to: "/history", label: "Bet history", icon: History },
@@ -71,7 +78,20 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   useScrollLock(drawerOpen);
   useFocusTrap(drawerRef, drawerOpen);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [commandOpen, setCommandOpen] = useState(false);
   const navigate = useNavigate();
+
+  // The command bar is reachable from anywhere in the authenticated app.
+  useEffect(() => {
+    const onShortcut = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        setCommandOpen((open) => !open);
+      }
+    };
+    window.addEventListener("keydown", onShortcut);
+    return () => window.removeEventListener("keydown", onShortcut);
+  }, []);
 
   // connectivity drives the offline banner and disables money actions
   useEffect(() => {
@@ -142,7 +162,19 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <span className="hidden sm:inline">Aviator<span className="text-[var(--accent)]">.</span></span>
           </button>
 
-          <div className="flex-1" />
+          <button
+            type="button"
+            onClick={() => setCommandOpen(true)}
+            aria-label="Open command bar"
+            aria-keyshortcuts="Control+K Meta+K"
+            className="glass flex h-11 min-w-0 flex-1 items-center gap-2 rounded-[var(--radius-chip)] px-3 text-left text-[var(--text-muted)] transition-colors hover:border-[var(--primary)] sm:max-w-xs"
+          >
+            <Search size={16} className="shrink-0" aria-hidden />
+            <span className="truncate text-[var(--text-sm)]">Search or run a command…</span>
+            <kbd className="ml-auto hidden shrink-0 rounded border border-[var(--hairline)] px-1.5 py-0.5 text-[10px] font-bold sm:block">⌘K</kbd>
+          </button>
+
+          <div className="hidden flex-1 sm:block" />
 
           <button
             type="button"
@@ -289,6 +321,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       ) : null}
 
       <NotificationPanel open={notificationsOpen} onClose={() => setNotificationsOpen(false)} />
+      <CommandPalette open={commandOpen} onClose={() => setCommandOpen(false)} />
     </div>
   );
 }

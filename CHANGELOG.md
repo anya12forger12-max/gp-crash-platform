@@ -7,6 +7,22 @@ versioning rules in `docs/OPENCODE_VERSION_CONTROL_PROMPT.md`.
 ## [Unreleased]
 
 ### 🚀 Features
+- **Phase 18 — AI-inspired command center.** Global Ctrl/Cmd+K command bar with
+  deterministic phrase matching, autocomplete and keyboard navigation; only
+  statically registered in-app routes are ever opened. A personal dashboard
+  (`/command`) with holographic panels, animated numbers, activity timelines,
+  VIP progress and game statistics built exclusively from the authenticated
+  player's own records and existing REST endpoints. New `/discover`,
+  `/favorites`, `/rewards` and `/promotions` screens add searchable game
+  discovery, saved favorites, server-reported reward progress and a read-only
+  promotions catalogue. Balance, bonuses and activity are clearly labelled demo
+  credits / simulated data; failed requests show honest empty states.
+- **Richer notification center.** Category filters, relative timestamps,
+  read/unread state, working local category preferences, safe in-app links and
+  a shared list used by both the bell panel and `/notifications`.
+- **Local player preferences.** Favorites, muted notification categories and
+  recent commands persist through the existing Capacitor Preferences/localStorage
+  bridge with validation on every read; no new REST endpoint or push registration.
 - **Crash game platform** — provably-fair crash engine (HMAC-SHA256 seeds, one
   crash point per round), single-currency wallet with idempotent movements.
 - **Admin & Risk service** — admin JWT + TOTP, per-endpoint RBAC, and a

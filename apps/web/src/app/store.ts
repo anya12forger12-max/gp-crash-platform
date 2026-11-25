@@ -1,4 +1,4 @@
-import { configureStore, createSlice, type PayloadAction } from "@reduxjs/toolkit";
+import { configureStore, createSlice, type Middleware, type PayloadAction } from "@reduxjs/toolkit";
 import { isNative, storageGet, storageRemove, storageSet } from "../lib/native-bridge.js";
 import { feedReducer } from "../realtime/feed-slice.js";
 import { chatReducer } from "../realtime/chat-slice.js";
@@ -11,6 +11,12 @@ import notificationSlice, {
   type AppNotification,
   type NotificationState,
 } from "../realtime/notification-slice.js";
+import {
+  preferencesReducer,
+  preferencesHydrated,
+  parseStoredPreferences,
+  type PreferencesState,
+} from "./preferences-slice.js";
 
 /**
  * Session + wallet + connection state (06_FRONTEND.md Part 2). Tokens live in
@@ -289,6 +295,7 @@ export const {
 
 export const sessionReducer = slice.reducer;
 export const notificationReducer = notificationSlice;
+export { feedReducer, chatReducer, preferencesReducer };
 export type { AppNotification, NotificationState };
 export {
   notificationAdded,
@@ -296,6 +303,102 @@ export {
   notificationReadAll,
   notificationCleared,
   notificationReplaced,
+};
+export {
+  favoriteToggled,
+  categoryMuteToggled,
+  commandUsed,
+  preferencesReset,
+  preferencesHydrated,
+  NOTIFICATION_CATEGORIES,
+} from "./preferences-slice.js";
+export type { PreferencesState, NotificationCategory } from "./preferences-slice.js";
+
+/**
+ * Local persistence for player-owned state only.
+ *
+ * The high-frequency feed/chat slices are deliberately excluded: writing to
+ * native storage on every socket tick would be wasteful and could rehydrate a
+ * stale snapshot over a live round. Only real user choices (favorites,
+ * notification preferences, recent commands) and notifications actually
+ * received by this client are written.
+ */
+const PREFERENCES_KEY = "gp.preferences";
+const NOTIFICATIONS_KEY = "gp.notifications";
+
+function readStoredJson(key: string): string | null {
+  if (typeof localStorage === "undefined") return null;
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function parseStoredNotifications(raw: string | null): AppNotification[] | null {
+  if (!raw) return null;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return null;
+    return parsed.filter((item): item is AppNotification =>
+      Boolean(item) &&
+      typeof item === "object" &&
+      typeof (item as AppNotification).id === "string" &&
+      typeof (item as AppNotification).type === "string" &&
+      typeof (item as AppNotification).title === "string" &&
+      typeof (item as AppNotification).body === "string" &&
+      typeof (item as AppNotification).at === "number" &&
+      typeof (item as AppNotification).read === "boolean",
+    ).slice(0, 200);
+  } catch {
+    return null;
+  }
+}
+
+/** Rehydrate browser state synchronously so the first render is already correct. */
+const storedPreferences = parseStoredPreferences(readStoredJson(PREFERENCES_KEY));
+const storedNotifications = parseStoredNotifications(readStoredJson(NOTIFICATIONS_KEY));
+
+/** Async rehydration for the APK, where Capacitor Preferences is authoritative. */
+export async function hydrateClientState(): Promise<void> {
+  const [prefsRaw, notesRaw] = await Promise.all([
+    storageGet(PREFERENCES_KEY),
+    storageGet(NOTIFICATIONS_KEY),
+  ]);
+  const prefs = parseStoredPreferences(prefsRaw);
+  if (prefs) store.dispatch(preferencesHydrated(prefs));
+  const notes = parseStoredNotifications(notesRaw);
+  if (notes) store.dispatch(notificationReplaced(notes));
+}
+
+/** State shape the persistence middleware needs, declared before the store. */
+interface PersistedSlices {
+  preferences: PreferencesState;
+  notification: NotificationState;
+}
+
+/** Persist only after the slices we own actually changed. */
+const persistLocalState: Middleware = (api) => (next) => (action) => {
+  const result = next(action);
+  const type = typeof action === "object" && action !== null && "type" in action
+    ? String((action as { type: unknown }).type)
+    : "";
+  const state = api.getState() as PersistedSlices;
+  if (type.startsWith("preferences/")) {
+    const prefs = state.preferences;
+    void storageSet(PREFERENCES_KEY, JSON.stringify(prefs));
+    if (typeof localStorage !== "undefined") {
+      try { localStorage.setItem(PREFERENCES_KEY, JSON.stringify(prefs)); } catch { /* private mode */ }
+    }
+  }
+  if (type.startsWith("notification/")) {
+    const notes = state.notification.items;
+    void storageSet(NOTIFICATIONS_KEY, JSON.stringify(notes));
+    if (typeof localStorage !== "undefined") {
+      try { localStorage.setItem(NOTIFICATIONS_KEY, JSON.stringify(notes)); } catch { /* private mode */ }
+    }
+  }
+  return result;
 };
 
 /** Single store. Kept here (not in a component) so tests can import state freely. */
@@ -305,10 +408,17 @@ export const store = configureStore({
     feed: feedReducer,
     chat: chatReducer,
     notification: notificationReducer,
+    preferences: preferencesReducer,
   },
+  middleware: (getDefaultMiddleware) => getDefaultMiddleware().concat(persistLocalState),
 });
 
 export type RootState = ReturnType<typeof store.getState>;
 export type AppDispatch = typeof store.dispatch;
+
+// Browser hydration goes through the same validated actions as the native
+// bridge, so persisted garbage can never enter the store unfiltered.
+if (storedPreferences) store.dispatch(preferencesHydrated(storedPreferences));
+if (storedNotifications) store.dispatch(notificationReplaced(storedNotifications));
 
 export default slice.reducer;

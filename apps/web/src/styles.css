@@ -257,6 +257,48 @@
 .animate-float-y { animation: floatY 6s ease-in-out infinite; }
 .animate-pulse-glow { animation: pulseGlow 3s ease-in-out infinite; }
 .animate-marquee { animation: marquee 28s linear infinite; }
+/* ---- Holographic command-center surfaces (Phase 18) ----
+ * Thin glass layers and a slow scan line. Nothing here can fabricate data:
+ * the values rendered inside these panels always come from the store or API.
+ */
+.holo-panel {
+  background:
+    linear-gradient(150deg, color-mix(in srgb, var(--primary) 8%, transparent), transparent 42%),
+    linear-gradient(135deg, var(--glass-strong), var(--glass));
+  backdrop-filter: blur(18px) saturate(135%);
+  -webkit-backdrop-filter: blur(18px) saturate(135%);
+  box-shadow: var(--shadow-sm), inset 0 1px 0 rgba(255,255,255,.06);
+}
+.holo-panel::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  border-radius: inherit;
+  box-shadow: inset 0 0 24px color-mix(in srgb, var(--holo-accent, var(--primary)) 12%, transparent);
+}
+.holo-scan {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  opacity: .45;
+  background: linear-gradient(180deg, transparent 0%, color-mix(in srgb, var(--holo-accent, var(--primary)) 16%, transparent) 50%, transparent 100%);
+  background-size: 100% 200%;
+  animation: holo-sweep 6s linear infinite;
+}
+@keyframes holo-sweep {
+  from { background-position: 0 -100%; }
+  to { background-position: 0 100%; }
+}
+@keyframes fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .holo-scan { animation: none; opacity: .12; }
+}
+
 .bg-cyber-city {
   background:
     radial-gradient(ellipse at top, rgba(139,53,255,.22), transparent 45%),

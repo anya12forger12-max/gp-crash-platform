@@ -113,10 +113,13 @@ describe("a mandatory update, on the splash screen", () => {
     await waitFor(() => expect(api.appVersion).toHaveBeenCalled());
 
     const [current, native] = api.appVersion.mock.calls[0]!;
-    // `0.1.0` is what apps/web/package.json says. Asserting against the manifest is
-    // the point: the literal used to be "1.0.0", so any future bump is covered too.
-    expect(current).toBe("0.1.0");
-    expect(native).toBe("0.1.0");
+    // Vitest injects VITE_APP_VERSION from apps/web/package.json (see
+    // vitest.config.ts), so this assertion tracks the manifest on every bump.
+    // The point is that the client reports the manifest, not a hardcoded
+    // "1.0.0" or a stale literal.
+    const expected = import.meta.env.VITE_APP_VERSION;
+    expect(current).toBe(expected);
+    expect(native).toBe(expected);
     expect(current).not.toBe("1.0.0");
   });
 

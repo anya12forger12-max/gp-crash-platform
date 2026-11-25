@@ -37,6 +37,12 @@ const LegalDisclaimerScreen = lazy(() => import("../features/legal/legal-disclai
 const IntellectualPropertyPolicyScreen = lazy(() => import("../features/legal/intellectual-property-screen.js").then(m => ({ default: m.IntellectualPropertyPolicyScreen })));
 const AgeVerificationPolicyScreen = lazy(() => import("../features/legal/age-verification-policy-screen.js").then(m => ({ default: m.AgeVerificationPolicyScreen })));
 
+/** Phase 18: authenticated command center, discovery and rewards surfaces. */
+const CommandCenterScreen = lazy(() => import("../features/command/command-center-screen.js").then(m => ({ default: m.CommandCenterScreen })));
+const DiscoverScreen = lazy(() => import("../features/discover/discover-screen.js").then(m => ({ default: m.DiscoverScreen })));
+const RewardsScreen = lazy(() => import("../features/rewards/rewards-screen.js").then(m => ({ default: m.RewardsScreen })));
+const PromotionsScreen = lazy(() => import("../features/promotions/promotions-screen.js").then(m => ({ default: m.PromotionsScreen })));
+
 const NotReady = () => (
   <div className="grid min-h-[60vh] place-items-center text-[var(--text-muted)]">
     <Spinner size={28} />
@@ -100,6 +106,11 @@ export function AppRouter() {
                     <Route path="/slot" element={<SlotScreen />} />
                     <Route path="/games/slot" element={<SlotScreen />} />
                     <Route path="/notifications" element={<NotificationsScreen />} />
+                    <Route path="/command" element={<CommandCenterScreen />} />
+                    <Route path="/discover" element={<DiscoverScreen />} />
+                    <Route path="/favorites" element={<DiscoverScreen favoritesOnly />} />
+                    <Route path="/rewards" element={<RewardsScreen />} />
+                    <Route path="/promotions" element={<PromotionsScreen />} />
                     <Route path="/wallet" element={<WalletScreen />} />
                     <Route path="/history" element={<HistoryScreen />} />
                     <Route path="/history/:betId" element={<HistoryDetailScreen />} />

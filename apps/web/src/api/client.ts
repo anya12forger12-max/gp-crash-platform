@@ -194,6 +194,55 @@ export interface WalletTransaction {
   referenceId?: string;
 }
 
+/** Catalogue entry returned by GET /v1/promotions (services/promotions). */
+export interface PromotionItem {
+  id: string;
+  code: string;
+  type: "deposit_bonus" | "free_bet" | "cashback";
+  title: string;
+  description: string;
+  /** 8-decimal string: never a JS float. */
+  bonusAmount: string;
+  wageringRequirement: number;
+  maxClaims: number;
+  claimsCount: number;
+  startsAt: string;
+  expiresAt: string;
+  active: boolean;
+  claimed?: boolean;
+}
+
+export interface PromotionClaim {
+  id: string;
+  promotionId: string;
+  userId: string;
+  claimedAt: string;
+  bonusAmount: string;
+  wageringProgress: string;
+  wageringTarget: string;
+  status: "active" | "completed" | "expired";
+}
+
+/** Mirrors services/rewards/src/eligibility.ts (no client-side eligibility logic). */
+export interface RewardDefinition {
+  code: string;
+  name: string;
+  description: string;
+  kind: string;
+  metric: string;
+  target: string;
+  amount?: string;
+  repeatable: boolean;
+  active: boolean;
+}
+
+export interface RewardProgressItem {
+  reward: RewardDefinition;
+  reached: boolean;
+  status: "claimable" | "locked";
+  reason: string | null;
+}
+
 export interface CrashRoundSnapshot {
   roundId: string;
   status: "waiting" | "running" | "crashed";
@@ -604,6 +653,10 @@ export const endpoints = {
       `/v1/payments?limit=${limit}&offset=${offset}`,
     ),
   games: () => api<{ items: Array<{ code: string; name: string; enabled: boolean }> }>("/v1/games"),
+  promotions: () => api<{ items: PromotionItem[] }>("/v1/promotions"),
+  promotionClaims: () => api<{ items: PromotionClaim[] }>("/v1/promotions/claims"),
+  rewards: () => api<{ monetaryEnabled: boolean; items: RewardDefinition[] }>("/v1/rewards"),
+  rewardProgress: () => api<{ items: RewardProgressItem[] }>("/v1/rewards/progress"),
   crashCurrent: () => api<{ state: CrashRoundState }>("/v1/games/crash/current"),
   crashRounds: (limit = 20) =>
     api<{

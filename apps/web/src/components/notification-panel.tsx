@@ -1,6 +1,8 @@
 import { useRef } from "react";
+import { useNavigate } from "react-router-dom";
+import { useReducedMotion } from "framer-motion";
 import { SectionTitle, useEscape, useFocusTrap, useScrollLock } from "@gp/ui";
-import { X } from "lucide-react";
+import { ArrowRight, X } from "lucide-react";
 import { NotificationList } from "./notification-list.js";
 import type { AppNotification } from "../app/store.js";
 
@@ -10,6 +12,8 @@ import type { AppNotification } from "../app/store.js";
  */
 export function NotificationPanel({ open, onClose }: { open: boolean; onClose: () => void }) {
   const ref = useRef<HTMLDivElement>(null);
+  const navigate = useNavigate();
+  const reduced = useReducedMotion();
   useEscape(onClose, open);
   useScrollLock(open);
   useFocusTrap(ref, open);
@@ -31,11 +35,22 @@ export function NotificationPanel({ open, onClose }: { open: boolean; onClose: (
       />
       <div
         ref={ref}
-        className="fixed inset-y-0 right-0 z-50 flex w-full max-w-md flex-col border-l border-[var(--border)] bg-[var(--surface)] shadow-xl"
-        style={{ animation: "sheet-in var(--dur-sheet) var(--ease)" }}
+        className="fixed inset-y-0 right-0 z-50 flex holo-panel w-full max-w-md flex-col border-l border-[var(--border)] shadow-xl"
+        style={{ animation: reduced ? undefined : "sheet-in var(--dur-sheet) var(--ease)" }}
       >
         <div className="safe-top flex items-center justify-between border-b border-[var(--border)] p-4">
           <div id="notification-panel-heading"><SectionTitle>Notifications</SectionTitle></div>
+          <button
+            type="button"
+            aria-label="Open full notification center"
+            onClick={() => {
+              onClose();
+              navigate("/notifications");
+            }}
+            className="mr-1 grid h-10 w-10 place-items-center rounded-[var(--radius-input)] text-[var(--text-muted)] hover:bg-[var(--surface-2)]"
+          >
+            <ArrowRight size={18} />
+          </button>
           <button
             type="button"
             aria-label="Close panel"
