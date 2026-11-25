@@ -29,6 +29,7 @@
     "@gp/shared-types": "workspace:*",
     "@gp/ui": "workspace:*",
     "@reduxjs/toolkit": "2.2.7",
+    "framer-motion": "11.11.17",
     "lucide-react": "0.441.0",
     "pixi.js": "8.5.2",
     "qrcode": "^1.5.4",
