@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { useNavigate } from "react-router-dom";
 import { useDispatch, useSelector } from "react-redux";
 import { Badge, Button, EmptyState, SectionTitle } from "@gp/ui";
 import { X } from "lucide-react";
@@ -10,8 +11,17 @@ import { notificationReadAll, type AppNotification, type RootState } from "../ap
  */
 export function NotificationPanel({ open, onClose }: { open: boolean; onClose: () => void }) {
   const dispatch = useDispatch();
+  const navigate = useNavigate();
   const notifications = useSelector((s: RootState) => s.notification.items);
   const unreadCount = useSelector((s: RootState) => s.notification.unreadCount);
+
+  const followLink = (link?: string) => {
+    if (!link) return;
+    // Notification links are internal paths; reject protocol-relative or
+    // absolute URLs so a crafted notification cannot navigate off-app.
+    if (!link.startsWith("/") || link.startsWith("//")) return;
+    navigate(link);
+  };
 
   useEffect(() => {
     if (!open) return;
@@ -49,7 +59,7 @@ export function NotificationPanel({ open, onClose }: { open: boolean; onClose: (
       id="notification-panel"
       role="dialog"
       aria-modal="true"
-      aria-labelledby="notification-panel-heading"
+      aria-label="Notifications"
       className={`
         fixed inset-0 z-50 ${open ? "flex" : "hidden"}
       `}
@@ -87,7 +97,7 @@ export function NotificationPanel({ open, onClose }: { open: boolean; onClose: (
                   type="button"
                   onClick={() => {
                     dispatch({ type: "notification/read", payload: { id: n.id } });
-                    if (n.link) window.location.assign(n.link);
+                    followLink(n.link);
                     onClose();
                   }}
                   className={`

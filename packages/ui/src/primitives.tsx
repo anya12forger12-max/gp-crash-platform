@@ -14,8 +14,10 @@ export function Card({
         className,
       ].join(" ")}
       style={{
-        borderColor: "color-mix(in srgb, var(--cp-cyan) 20%, transparent)",
-        boxShadow: "0 0 12px color-mix(in srgb, var(--cp-cyan) 10%, transparent)",
+        // --cp-cyan only exists in the cyberpunk theme; using it here made the
+        // border invalid and the shadow disappear in dark/light/aviator.
+        borderColor: "var(--border)",
+        boxShadow: "var(--shadow-panel)",
       }}
       {...rest}
     >

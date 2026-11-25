@@ -12,6 +12,10 @@
   --border: #262f3f;
   --text: #e8ecf2;
   --text-muted: #8a94a6;
+  /* Aliases used by individual screens. Declaring them once here keeps them
+     valid in every theme; --text-secondary resolves to each theme's muted ink. */
+  --text-secondary: var(--text-muted);
+  --on-primary: #EAFBFF;
 
   --primary: #e5383b;
   --success: #22c55e;

@@ -1,28 +1,28 @@
-import { useCallback } from "react";
-import { useDispatch, useSelector } from "react-redux";
+import { useSelector } from "react-redux";
 import { Badge } from "@gp/ui";
 import { Bell } from "lucide-react";
-import { notificationReadAll, type RootState } from "../app/store.js";
+import type { RootState } from "../app/store.js";
 
 /**
  * Notification bell — lives in the app shell header. Shows unread count badge
  * and opens the notification panel.
  */
-export function NotificationBell() {
-  const dispatch = useDispatch();
+export function NotificationBell({
+  open,
+  onOpen,
+}: {
+  open: boolean;
+  onOpen: () => void;
+}) {
   const unreadCount = useSelector((s: RootState) => s.notification.unreadCount);
-
-  const markAllRead = useCallback(() => {
-    dispatch(notificationReadAll());
-  }, [dispatch]);
 
   return (
     <button
       type="button"
       aria-label="Notifications"
       aria-controls="notification-panel"
-      aria-expanded="false"
-      onClick={markAllRead}
+      aria-expanded={open}
+      onClick={onOpen}
       className="relative flex h-11 w-11 items-center justify-center rounded-[var(--radius-input)] text-[var(--text)] hover:bg-[var(--surface-2)]"
     >
       <Bell size={20} />

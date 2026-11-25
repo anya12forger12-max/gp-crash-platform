@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { Money, OfflineBanner, Badge } from "@gp/ui";
 import { Home, Plane, Wallet as WalletIcon, History, Menu as MenuIcon, LogOut, User as UserIcon, Disc, Spade, Bell } from "lucide-react";
 import type { RootState, AppDispatch } from "../app/store.js";
-import { connectivityChanged, sessionCleared, themeChanged } from "../app/store.js";
+import { connectivityChanged, sessionCleared } from "../app/store.js";
 import { NotificationBell } from "./notification-bell.js";
 import { NotificationPanel } from "./notification-panel.js";
 
@@ -51,14 +51,32 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     };
   }, [dispatch]);
 
+  // Keep <html data-theme> and the browser chrome in sync from anywhere in the
+  // app. The Settings-only useTheme() hook stops listening once you navigate
+  // away, which left a "system" theme stuck after an OS preference change and
+  // never updated the Android status-bar colour.
   useEffect(() => {
-    const resolved =
-      theme === "system"
-        ? window.matchMedia("(prefers-color-scheme: light)").matches
-          ? "light"
-          : "dark"
-        : theme;
-    document.documentElement.dataset.theme = resolved;
+    const media = window.matchMedia("(prefers-color-scheme: light)");
+    const apply = () => {
+      const resolved =
+        theme === "system" ? (media.matches ? "light" : "dark") : theme;
+      document.documentElement.dataset.theme = resolved;
+      const meta = document.querySelector('meta[name="theme-color"]');
+      meta?.setAttribute(
+        "content",
+        resolved === "light"
+          ? "#F5F7FA"
+          : resolved === "aviator"
+            ? "#0A192F"
+            : resolved === "cyberpunk"
+              ? "#050510"
+              : "#0B0E14",
+      );
+    };
+    apply();
+    if (theme !== "system") return;
+    media.addEventListener("change", apply);
+    return () => media.removeEventListener("change", apply);
   }, [theme]);
 
   return (
@@ -108,7 +126,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             Deposit
           </button>
 
-          <NotificationBell />
+          <NotificationBell
+            open={notificationsOpen}
+            onOpen={() => setNotificationsOpen(true)}
+          />
         </div>
         <OfflineBanner online={online} />
       </header>
@@ -185,11 +206,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               ))}
               <button
                 type="button"
-                onClick={() => dispatch(themeChanged(theme === "dark" ? "light" : "dark"))}
+                onClick={() => {
+                  setDrawerOpen(false);
+                  navigate("/settings");
+                }}
                 className="flex min-h-[var(--tap-min)] w-full items-center gap-3 rounded-[var(--radius-input)] px-3 text-[var(--text-base)] font-semibold hover:bg-[var(--surface-2)]"
               >
-                <span aria-hidden>{theme === "dark" ? "🌙" : "☀️"}</span>
-                {theme === "dark" ? "Dark" : "Light"} theme
+                <span aria-hidden>🎨</span>
+                Theme
               </button>
             </nav>
 
