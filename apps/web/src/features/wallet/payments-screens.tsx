@@ -73,9 +73,22 @@ export function FiatDepositScreen() {
     setError(null);
     try {
       const r = await endpoints.depositFiat({ amount, provider });
+      // Only open the provider host the API is contractually allowed to
+      // return. A tampered response must not become a javascript:/phishing
+      // navigation; `noopener,noreferrer` keeps the opener and referrer out of
+      // the new tab either way. Validate before recording a payment so an
+      // invalid link isn't shown as a completed checkout.
+      let target: URL;
+      try {
+        target = new URL(r.redirectUrl);
+      } catch {
+        throw new Error("Invalid checkout link");
+      }
+      if (target.protocol !== "https:" || !/^pay\.[a-z0-9-]+\.example$/i.test(target.hostname)) {
+        throw new Error("Invalid checkout link");
+      }
       setPaymentId(r.paymentId);
-      // in-app browser outside the APK; new tab inside it during dev
-      window.open(r.redirectUrl, "_blank");
+      window.open(target.href, "_blank", "noopener,noreferrer");
     } catch (e) { setError(e instanceof Error ? e.message : "Could not create deposit"); }
     finally { setBusy(false); }
   };

@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useSelector } from "react-redux";
 import { motion, useReducedMotion } from "framer-motion";
@@ -16,29 +16,30 @@ const HomeScreen = lazy(() => import("../lobby/home-screen.js").then((m) => ({ d
 const NAV = [
   { label: "HOME", href: "#home" },
   { label: "GAMES", href: "#games" },
-  { label: "LIVE CASINO", href: "#promotions" },
   { label: "REWARDS", href: "#promotions" },
   { label: "VIP CLUB", href: "#vip" },
-  { label: "ABOUT", href: "#about" },
+  { label: "ABOUT / HOW IT WORKS", href: "#about" },
 ];
 
+/** `route` is present only for games this build can actually open. */
 const GAMES = [
-  { title: "CYBER SLOTS", desc: "Neon reels, holographic jackpots, and pulse-pounding spins in a futuristic arcade lounge.", icon: Gamepad2, color: "#FF00A8", tag: "HOT" },
-  { title: "NEON ROULETTE", desc: "A glowing wheel of fortune with cinematic spins and electric cyberpunk energy.", icon: CircleDot, color: "#00F5FF", tag: "LIVE" },
-  { title: "BLACKJACK 2077", desc: "High-stakes strategy under neon lights where every decision feels legendary.", icon: Spade, color: "#8B35FF", tag: "CLASSIC" },
-  { title: "DIGITAL POKER", desc: "Read the table, own the bluff, and dominate the elite digital poker room.", icon: Club, color: "#FFD700", tag: "VIP" },
+  { title: "CYBER SLOTS", desc: "Neon reels, holographic jackpots, and pulse-pounding spins in a futuristic arcade lounge.", icon: Gamepad2, color: "#FF00A8", tag: "HOT", route: "/games/slot" },
+  { title: "NEON ROULETTE", desc: "A glowing wheel of fortune with cinematic spins and electric cyberpunk energy.", icon: CircleDot, color: "#00F5FF", tag: "LIVE", route: "/games/roulette" },
+  { title: "BLACKJACK 2077", desc: "High-stakes strategy under neon lights where every decision feels legendary.", icon: Spade, color: "#8B35FF", tag: "CLASSIC", route: "/games/blackjack" },
+  { title: "DIGITAL POKER", desc: "Read the table, own the bluff, and dominate the elite digital poker room.", icon: Club, color: "#FFD700", tag: "VIP", route: "/games/poker" },
   { title: "HOLOGRAM BACCARAT", desc: "Elegant, fast, and futuristic — baccarat reimagined for Night City.", icon: Diamond, color: "#FF1744", tag: "NEW" },
   { title: "JACKPOT ARENA", desc: "Chase massive simulated jackpots in a high-voltage arena of luck.", icon: Trophy, color: "#FF00A8", tag: "JACKPOT" },
   { title: "LUCKY WHEEL", desc: "Spin the luminous wheel and trigger daily cyber rewards and bonus credits.", icon: Coins, color: "#00F5FF", tag: "DAILY" },
 ];
 
+/** Demo-only calls to action; each one does what its label says. */
 const PROMOS = [
-  { title: "FIRST CONTACT BONUS", body: "Start with 5,000 demo credits and explore the Neon City in style.", cta: "CLAIM DEMO BONUS", accent: "#FF00A8", icon: Rocket },
-  { title: "DAILY CYBER REWARDS", body: "Log in daily to collect simulated rewards, streak boosts, and surprise drops.", cta: "COLLECT REWARD", accent: "#00F5FF", icon: Gift },
-  { title: "NEON JACKPOT", body: "Watch the holographic jackpot climb every second in the main arena.", cta: "VIEW JACKPOT", accent: "#FFD700", icon: Trophy },
-  { title: "VIP NIGHT CITY", body: "Unlock elite lounges, premium visuals, and exclusive demo privileges.", cta: "JOIN VIP", accent: "#8B35FF", icon: Crown },
-  { title: "LUCKY SPIN PROTOCOL", body: "One spin. Endless neon possibilities. Try your luck on the protocol wheel.", cta: "SPIN NOW", accent: "#FF1744", icon: Flame },
-];
+  { title: "FIRST CONTACT BONUS", body: "Start with 5,000 demo credits and claim 500 more to explore Neon City.", cta: "CLAIM +500 DEMO", action: "claim", accent: "#FF00A8", icon: Rocket },
+  { title: "DAILY CYBER REWARDS", body: "Daily streaks and surprise drops are part of the full demo lobby.", cta: "COMING SOON", action: "soon", accent: "#00F5FF", icon: Gift },
+  { title: "NEON JACKPOT", body: "Watch the simulated jackpot tick in the main arena.", cta: "VIEW JACKPOT", action: "jackpot", accent: "#FFD700", icon: Trophy },
+  { title: "VIP NIGHT CITY", body: "Explore elite lounges, premium visuals, and simulated VIP privileges.", cta: "VIEW VIP", action: "vip", accent: "#8B35FF", icon: Crown },
+  { title: "LUCKY SPIN PROTOCOL", body: "One spin. Endless neon possibilities. Try the demo slots.", cta: "OPEN SLOTS", action: "slots", accent: "#FF1744", icon: Flame },
+] as const;
 
 const TIERS = [
   { name: "SILVER CLASS", price: "Entry Elite", perks: ["Priority demo tables", "Weekly neon drops", "Silver badge"], color: "#C0C7D1", icon: Star },
@@ -75,8 +76,8 @@ function JackpotCounter() {
     return () => clearInterval(id);
   }, []);
   return (
-    <div className="glass-panel neon-border rounded-2xl px-5 py-4 sm:px-6">
-      <p className="text-[11px] font-bold uppercase tracking-[0.28em] text-[#00F5FF]">Live Demo Jackpot</p>
+    <div id="jackpot" className="glass-panel neon-border rounded-2xl px-5 py-4 sm:px-6">
+      <p className="text-[11px] font-bold uppercase tracking-[0.28em] text-[#00F5FF]">Simulated Jackpot · Illustrative</p>
       <p className="mt-1 font-display text-3xl font-extrabold tabular-nums text-[#FFD700] sm:text-4xl">
         ${base.toLocaleString()}<span className="text-[#FF00A8]">.00</span>
       </p>
@@ -109,21 +110,50 @@ export function LandingScreen() {
   const reduce = useReducedMotion();
   const [menuOpen, setMenuOpen] = useState(false);
   const [demoCredits, setDemoCredits] = useState(5000);
-  const [toast, setToast] = useState<string | null>(null);
+  const [toast, setToast] = useState("");
+  const toastTimer = useRef<number | null>(null);
   const players = useCountUp(24891, true);
 
-  const notify = (msg: string) => { setToast(msg); window.setTimeout(() => setToast(null), 2400); };
-  const claimDemo = () => { setDemoCredits((c) => c + 500); notify("+500 demo credits added. Simulated only."); };
+  useEffect(() => () => {
+    if (toastTimer.current !== null) window.clearTimeout(toastTimer.current);
+  }, []);
+
+  // One timer, replaced on every message: rapid clicks cannot clear a newer
+  // toast early, and the live region stays mounted for screen readers.
+  const notify = (msg: string) => {
+    setToast(msg);
+    if (toastTimer.current !== null) window.clearTimeout(toastTimer.current);
+    toastTimer.current = window.setTimeout(() => {
+      setToast("");
+      toastTimer.current = null;
+    }, 2400);
+  };
+  const claimDemo = () => {
+    setDemoCredits((c) => c + 500);
+    notify("+500 demo credits added. Simulated only.");
+  };
+  const scrollTo = (id: string) => document.getElementById(id)?.scrollIntoView({ behavior: reduce ? "auto" : "smooth" });
+  const promoAction = (action: (typeof PROMOS)[number]["action"]) => {
+    switch (action) {
+      case "claim": claimDemo(); break;
+      case "jackpot": scrollTo("jackpot"); break;
+      case "vip": scrollTo("vip"); break;
+      case "slots": navigate("/games/slot"); break;
+      default: notify("Daily rewards are not available in this demo yet."); break;
+    }
+  };
 
   const fadeUp = { hidden: { opacity: 0, y: reduce ? 0 : 24 }, show: { opacity: 1, y: 0, transition: { duration: 0.55 } } };
 
   return (
-    <div className="min-h-full bg-[#07070D] text-white">
-      {toast && (
-        <div className="fixed right-4 top-4 z-[70] glass-panel neon-border-cyan rounded-xl px-4 py-3 text-sm font-semibold text-[#00F5FF] shadow-lg">
-          {toast}
-        </div>
-      )}
+    <div data-theme="dark" className="min-h-full bg-[#07070D] text-white">
+      <div role="status" aria-live="polite" aria-atomic="true" className="pointer-events-none fixed inset-x-4 top-4 z-[70] flex justify-end">
+        {toast ? (
+          <div className="glass-panel neon-border-cyan rounded-xl px-4 py-3 text-sm font-semibold text-[#00F5FF] shadow-lg">
+            {toast}
+          </div>
+        ) : null}
+      </div>
 
       {/* NAV */}
       <header className="fixed inset-x-0 top-0 z-50 border-b border-white/10 bg-[#07070D]/65 backdrop-blur-xl">
@@ -151,12 +181,18 @@ export function LandingScreen() {
             <button onClick={() => navigate("/login")} className="rounded-xl px-4 py-2 text-sm font-bold text-white/85 hover:text-white">LOGIN</button>
             <NeonButton onClick={() => navigate("/register")} className="!px-4 !py-2">SIGN UP</NeonButton>
           </div>
-          <button className="lg:hidden glass-panel rounded-lg p-2" onClick={() => setMenuOpen((v) => !v)} aria-label="Toggle menu">
+          <button
+            className="lg:hidden glass-panel rounded-lg p-2"
+            onClick={() => setMenuOpen((v) => !v)}
+            aria-label="Toggle menu"
+            aria-expanded={menuOpen}
+            aria-controls="landing-mobile-menu"
+          >
             {menuOpen ? <X size={20} /> : <Menu size={20} />}
           </button>
         </div>
         {menuOpen && (
-          <div className="glass-panel mx-4 mb-4 grid gap-2 rounded-2xl p-4 lg:hidden">
+          <div id="landing-mobile-menu" className="glass-panel mx-4 mb-4 grid gap-2 rounded-2xl p-4 lg:hidden">
             {NAV.map((item) => <a key={item.label} href={item.href} onClick={() => setMenuOpen(false)} className="rounded-lg px-3 py-2 text-sm font-bold tracking-wider hover:bg-white/5">{item.label}</a>)}
             <div className="mt-2 grid grid-cols-2 gap-2">
               <button onClick={() => navigate("/login")} className="glass-panel rounded-xl px-4 py-2 text-sm font-bold">LOGIN</button>
@@ -205,13 +241,13 @@ export function LandingScreen() {
               Welcome to the city where neon never fades and every moment feels legendary.
             </p>
             <div className="mt-8 flex flex-col gap-4 sm:flex-row">
-              <NeonButton onClick={() => navigate("/register")} className="sm:min-w-[220px]">ENTER THE CASINO <ArrowRight size={17} /></NeonButton>
+              <NeonButton onClick={() => navigate("/register")} className="sm:min-w-[220px]">CREATE DEMO ACCOUNT <ArrowRight size={17} /></NeonButton>
               <NeonButton variant="ghost" href="#games" className="sm:min-w-[220px]">EXPLORE THE GAMES <ChevronRight size={17} /></NeonButton>
             </div>
             <div className="mt-8 flex flex-wrap items-center gap-4 text-xs font-semibold text-white/70">
               <span className="flex items-center gap-2"><Shield size={15} className="text-[#00F5FF]" /> Simulated demo credits</span>
               <span className="flex items-center gap-2"><BadgeCheck size={15} className="text-[#22C55E]" /> No real-money gambling</span>
-              <span className="flex items-center gap-2"><Users size={15} className="text-[#FFD700]" /> {players.toLocaleString()} players online</span>
+              <span className="flex items-center gap-2"><Users size={15} className="text-[#FFD700]" /> {players.toLocaleString()} simulated players (illustrative)</span>
             </div>
             <div className="mt-10 max-w-md"><JackpotCounter /></div>
           </motion.div>
@@ -222,13 +258,13 @@ export function LandingScreen() {
               <div className="relative">
                 <div className="flex items-center justify-between">
                   <div>
-                    <p className="text-[11px] font-bold uppercase tracking-[0.25em] text-[#FFD700]">Night City Console</p>
+                    <p className="text-[11px] font-bold uppercase tracking-[0.25em] text-[#FFD700]">Illustrative Console</p>
                     <h3 className="mt-1 font-display text-2xl font-bold">Neon Control Deck</h3>
                   </div>
                   <span className="rounded-full border border-[#22C55E]/40 bg-[#22C55E]/10 px-3 py-1 text-[11px] font-bold text-[#22C55E]">DEMO MODE</span>
                 </div>
                 <div className="mt-6 grid gap-4 sm:grid-cols-2">
-                  {[{ l: "Demo Balance", v: `${demoCredits.toLocaleString()} CR`, c: "#FFD700" }, { l: "Luck Index", v: "97.4%", c: "#00F5FF" }, { l: "Active Tables", v: "128", c: "#FF00A8" }, { l: "VIP Status", v: "GOLD CLASS", c: "#8B35FF" }].map((s) => (
+                  {[{ l: "Demo Balance", v: `${demoCredits.toLocaleString()} CR`, c: "#FFD700" }, { l: "Luck Index (sample)", v: "97.4%", c: "#00F5FF" }, { l: "Active Tables (sample)", v: "128", c: "#FF00A8" }, { l: "VIP Status (preview)", v: "GOLD CLASS", c: "#8B35FF" }].map((s) => (
                     <div key={s.l} className="rounded-2xl border border-white/10 bg-black/20 p-4">
                       <p className="text-[11px] uppercase tracking-[0.2em] text-white/55">{s.l}</p>
                       <p className="mt-2 font-display text-xl font-bold" style={{ color: s.c }}>{s.v}</p>
@@ -236,8 +272,15 @@ export function LandingScreen() {
                   ))}
                 </div>
                 <div className="mt-6 rounded-2xl border border-[#00F5FF]/20 bg-black/25 p-4">
-                  <div className="flex items-center justify-between text-xs text-white/60"><span>Neon Energy</span><span className="text-[#00F5FF]">SYNCED</span></div>
-                  <div className="mt-3 h-3 overflow-hidden rounded-full bg-white/10"><motion.div className="h-full rounded-full bg-[linear-gradient(90deg,#FF00A8,#8B35FF,#00F5FF)]" initial={{ width: "20%" }} animate={{ width: "86%" }} transition={{ duration: 1.6, ease: "easeOut" }} /></div>
+                  <div className="flex items-center justify-between text-xs text-white/60"><span>Neon Energy (illustrative)</span><span className="text-[#00F5FF]">SYNCED</span></div>
+                  <div className="mt-3 h-3 overflow-hidden rounded-full bg-white/10">
+                    <motion.div
+                      className="h-full rounded-full bg-[linear-gradient(90deg,#FF00A8,#8B35FF,#00F5FF)]"
+                      initial={reduce ? false : { width: "20%" }}
+                      animate={{ width: "86%" }}
+                      transition={{ duration: reduce ? 0 : 1.6, ease: "easeOut" }}
+                    />
+                  </div>
                 </div>
                 <div className="mt-6 flex flex-wrap gap-3">
                   <NeonButton onClick={claimDemo} className="!px-4 !py-2.5 !text-xs"><Gift size={15} /> CLAIM DEMO CREDITS</NeonButton>
@@ -270,8 +313,17 @@ export function LandingScreen() {
                   <p className="mt-3 min-h-[72px] text-sm leading-relaxed text-[var(--text-muted)]">{game.desc}</p>
                   <div className="mt-5 flex items-center justify-between">
                     <div className="flex gap-1">{[0,1,2,3,4].map((s) => <span key={s} className="h-1.5 w-6 rounded-full" style={{ background: s < 4 ? game.color : 'rgba(255,255,255,.12)' }} />)}</div>
-                    <button onClick={() => { notify(`${game.title} demo loaded. Simulated credits only.`); claimDemo(); }} className="inline-flex items-center gap-2 rounded-xl border px-4 py-2 text-xs font-bold tracking-wider transition hover:text-black" style={{ borderColor: `${game.color}66`, color: game.color }} onMouseEnter={(e) => { e.currentTarget.style.background = game.color; e.currentTarget.style.color = '#07070D'; }} onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent'; e.currentTarget.style.color = game.color; }}>
-                      <Play size={14} /> PLAY DEMO
+                    <button
+                      onClick={() => {
+                        if (game.route) navigate(game.route);
+                        else notify(`${game.title} is a visual preview in this demo. Simulated credits only.`);
+                      }}
+                      className="inline-flex items-center gap-2 rounded-xl border px-4 py-2 text-xs font-bold tracking-wider transition hover:text-black"
+                      style={{ borderColor: `${game.color}66`, color: game.color }}
+                      onMouseEnter={(e) => { e.currentTarget.style.background = game.color; e.currentTarget.style.color = '#07070D'; }}
+                      onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent'; e.currentTarget.style.color = game.color; }}
+                    >
+                      <Play size={14} /> {game.route ? "PLAY DEMO" : "PREVIEW"}
                     </button>
                   </div>
                 </div>
@@ -297,7 +349,7 @@ export function LandingScreen() {
                     <p className="text-[11px] font-bold tracking-[0.28em]" style={{ color: promo.accent }}>LIMITED PROTOCOL</p>
                     <h3 className="mt-2 font-display text-2xl font-extrabold">{promo.title}</h3>
                     <p className="mt-3 text-sm leading-relaxed text-[var(--text-muted)]">{promo.body}</p>
-                    <button onClick={() => { claimDemo(); notify(`${promo.title} activated (demo).`); }} className="mt-5 inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-bold tracking-wider text-[#07070D] transition hover:-translate-y-0.5" style={{ background: promo.accent, boxShadow: `0 0 24px ${promo.accent}44` }}>
+                    <button onClick={() => promoAction(promo.action)} className="mt-5 inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-bold tracking-wider text-[#07070D] transition hover:-translate-y-0.5" style={{ background: promo.accent, boxShadow: `0 0 24px ${promo.accent}44` }}>
                       {promo.cta} <ArrowRight size={14} />
                     </button>
                   </div>

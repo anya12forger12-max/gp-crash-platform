@@ -56,6 +56,9 @@ export interface WalletRepoResult {
 export interface WalletRepository {
   createWallet(userId: string): Promise<WalletRow>;
   findWalletByUser(userId: string): Promise<WalletRow | null>;
+  /** Close a wallet on account erasure. Returns false when no wallet exists. */
+  closeWallet(userId: string): Promise<boolean>;
+  isWalletClosed(userId: string): Promise<boolean>;
   /** Atomically apply a debit or credit. `signed` is negative for debit, positive for credit. */
   applyMovement(input: WalletMovementInput, signed: Money): Promise<WalletMovementResult>;
   /**
@@ -134,6 +137,25 @@ export class PgWalletRepository implements WalletRepository {
       [userId],
     );
     return res.rows[0] ? rowToWallet(res.rows[0] as Record<string, unknown>) : null;
+  }
+
+  async closeWallet(userId: string): Promise<boolean> {
+    const res = await this.pool.query(
+      `UPDATE wallets SET closed_at = now(), updated_at = now()
+       WHERE user_id = $1 AND closed_at IS NULL RETURNING id`,
+      [userId],
+    );
+    if (res.rowCount) return true;
+    const exists = await this.pool.query(`SELECT 1 FROM wallets WHERE user_id = $1`, [userId]);
+    return Boolean(exists.rowCount);
+  }
+
+  async isWalletClosed(userId: string): Promise<boolean> {
+    const res = await this.pool.query(
+      `SELECT 1 FROM wallets WHERE user_id = $1 AND closed_at IS NOT NULL`,
+      [userId],
+    );
+    return Boolean(res.rowCount);
   }
 
   async getTransactionByIdempotencyKey(key: string): Promise<WalletTxRow | null> {

@@ -58,6 +58,62 @@ export async function serverLogout(): Promise<void> {
   }
 }
 
+/**
+ * Cryptographically strong identifier. `getRandomValues` is available even in
+ * non-secure WebViews, unlike `randomUUID`; there is deliberately no
+ * `Math.random` fallback because predictable device ids defeat abuse
+ * clustering and make idempotency keys guessable.
+ */
+export function secureRandomId(bytes = 16): string {
+  if (typeof crypto === "undefined" || typeof crypto.getRandomValues !== "function") {
+    throw new Error("secure randomness is unavailable in this browser");
+  }
+  const buf = new Uint8Array(bytes);
+  crypto.getRandomValues(buf);
+  return Array.from(buf, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+/**
+ * Best-effort browser fingerprint for risk clustering on the backend. It is
+ * telemetry, not authentication: a stable digest of ambient device signals,
+ * never a secret. Hashed so raw renderer/screen details do not leave the
+ * device. Computation is cached because reading WebGL/canvas is expensive.
+ */
+let fingerprint: Promise<string> | null = null;
+function deviceFingerprint(): Promise<string> {
+  if (fingerprint) return fingerprint;
+  fingerprint = (async () => {
+    let renderer = "";
+    if (typeof WebGLRenderingContext !== "undefined") {
+      try {
+        const gl = document.createElement("canvas").getContext("webgl");
+        const ext = gl?.getExtension("WEBGL_debug_renderer_info");
+        renderer = ext ? String(gl?.getParameter(ext.UNMASKED_RENDERER_WEBGL)) : "";
+      } catch {
+        // headless/Privacy modes deny WebGL; the remaining signals still help
+      }
+    }
+    const nav = globalThis.navigator;
+    const signals = [
+      renderer,
+      `${globalThis.screen?.width ?? 0}x${globalThis.screen?.height ?? 0}x${globalThis.screen?.colorDepth ?? 0}`,
+      nav?.language ?? "",
+      Intl.DateTimeFormat().resolvedOptions().timeZone,
+      String((nav as { hardwareConcurrency?: number } | undefined)?.hardwareConcurrency ?? 0),
+      String((nav as { deviceMemory?: number } | undefined)?.deviceMemory ?? 0),
+    ].join("|");
+    if (globalThis.crypto?.subtle) {
+      const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(signals));
+      return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
+    }
+    // Deterministic fallback for WebViews without SubtleCrypto.
+    let hash = 2166136261;
+    for (let i = 0; i < signals.length; i++) hash = Math.imul(hash ^ signals.charCodeAt(i), 16777619);
+    return (hash >>> 0).toString(16).padStart(8, "0");
+  })();
+  return fingerprint;
+}
+
 export interface RequestOptions {
   method?: "GET" | "POST" | "PATCH" | "PUT" | "DELETE";
   body?: unknown;
@@ -110,6 +166,7 @@ export async function api<T>(path: string, opts: RequestOptions = {}): Promise<T
       // must not claim a JSON body; sending one made every logout answer 400.
       ...(hasBody ? { "content-type": "application/json" } : {}),
       ...(token ? { authorization: `Bearer ${token}` } : {}),
+      "x-device-fingerprint": await deviceFingerprint(),
     },
     body: hasBody ? JSON.stringify(opts.body) : undefined,
     signal: opts.signal ?? controller.signal,
@@ -514,7 +571,7 @@ export const endpoints = {
   // the spec (02_API.md:37-38). Omitting it made both routes answer 400
   // VALIDATION_ERROR, so the web sign-in/sign-up forms could never succeed --
   // found driving the real screen in a browser.
-  login: (body: { login: string; password: string; deviceId: string; appVersion: string }) =>
+  login: (body: { login: string; password: string; deviceId: string; appVersion: string; code?: string }) =>
     api<AuthSessionPayload>("/v1/auth/login", { method: "POST", body, anonymous: true }),
   register: (body: {
     username: string;

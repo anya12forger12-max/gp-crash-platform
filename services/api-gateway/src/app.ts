@@ -1,4 +1,4 @@
-import { canonicalClientIp, parseTrustedProxies, registerErrorHandler, fetchWithTimeout } from "@gp/config";
+import { canonicalClientIp, parseTrustedProxies, registerErrorHandler, fetchWithTimeout, CircuitBreaker } from "@gp/config";
 import { randomUUID } from "node:crypto";
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
 import cors, { type FastifyCorsOptions } from "@fastify/cors";
@@ -229,13 +229,31 @@ function deny(
   return reply.code(status).send(body);
 }
 
+/**
+ * One breaker per upstream origin: a dead auth service must not stop the
+ * gateway from serving wallet traffic. Injected proxies in tests bypass this
+ * (they are the unit under test), but every real outbound call is protected.
+ */
+const upstreamBreakers = new Map<string, CircuitBreaker>();
+function breakerFor(url: string, kind: string): CircuitBreaker {
+  const key = `${new URL(url).origin}:${kind}`;
+  let breaker = upstreamBreakers.get(key);
+  if (!breaker) {
+    breaker = new CircuitBreaker(5, 10_000);
+    upstreamBreakers.set(key, breaker);
+  }
+  return breaker;
+}
+
 /** Outbound fetch-based proxy (overridable in tests via opts.proxy). */
 async function defaultProxy(
   url: string,
   init: RequestInit,
 ): Promise<{ status: number; headers: Headers; body: string }> {
-  const res = await fetchWithTimeout(url, { ...init, timeoutMs: 2000 });
-  return { status: res.status, headers: res.headers, body: await res.text() };
+  return breakerFor(url, "api").call(async () => {
+    const res = await fetchWithTimeout(url, { ...init, timeoutMs: 2000 });
+    return { status: res.status, headers: res.headers, body: await res.text() };
+  });
 }
 
 type ProxyResult = { status: number; headers: Headers; body: string };
@@ -276,8 +294,10 @@ function buildAviatorPollingUrl(realtimeUrl: string, reqUrl: string): string {
 
 /** Socket.IO long polls stay open for seconds; the generic 2s API budget is too tight. */
 async function defaultSocketProxy(url: string, init: RequestInit): Promise<ProxyResult> {
-  const res = await fetchWithTimeout(url, { ...init, timeoutMs: 30_000 });
-  return { status: res.status, headers: res.headers, body: await res.text() };
+  return breakerFor(url, "socket").call(async () => {
+    const res = await fetchWithTimeout(url, { ...init, timeoutMs: 30_000 });
+    return { status: res.status, headers: res.headers, body: await res.text() };
+  });
 }
 
 export interface GatewayBuildOptions {
@@ -696,6 +716,13 @@ export async function buildGateway(opts: GatewayBuildOptions): Promise<FastifyIn
       if (req.gateway && !isAdminPath) {
         headers["x-user-id"] = req.gateway.userId;
         headers["x-device-id"] = req.gateway.deviceId ?? "";
+        // Best-effort browser fingerprint from the SPA, forwarded verbatim only
+        // when it is a fixed-length digest: downstream risk checks cluster on
+        // it, but it must never become a second token-carrying header.
+        const fingerprint = req.headers["x-device-fingerprint"];
+        if (typeof fingerprint === "string" && /^[a-f0-9]{8,64}$/i.test(fingerprint)) {
+          headers["x-device-fingerprint"] = fingerprint;
+        }
         // Auth's `/v1/auth/logout` revokes only this session when the id is
         // present; without it it fell back to revoking every session of the
         // player, so signing out one device signed out all of them.

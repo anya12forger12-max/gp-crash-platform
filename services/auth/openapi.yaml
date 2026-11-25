@@ -79,6 +79,10 @@ components:
         password: { type: string }
         deviceId: { type: string, minLength: 8, maxLength: 128 }
         appVersion: { type: string, minLength: 1, maxLength: 32 }
+        code:
+          type: string
+          pattern: '^\d{6}$'
+          description: TOTP code; required on the second attempt when MFA is enabled
     RefreshBody:
       type: object
       required: [refreshToken]
@@ -177,6 +181,7 @@ paths:
         '400': { description: VALIDATION_ERROR }
         '401': { description: INVALID_CREDENTIALS }
         '403': { description: ACCOUNT_SUSPENDED }
+        '422': { description: 'MFA_REQUIRED when the account has TOTP enabled and no code was sent; INVALID_OTP for a wrong or replayed code' }
         '429': { description: RATE_LIMITED }
 
   /auth/refresh:

@@ -16,7 +16,7 @@
  */
 
 import { io, type Socket } from "socket.io-client";
-import type { PokerTableSnapshot } from "../api/client.js";
+import { secureRandomId, type PokerTableSnapshot } from "../api/client.js";
 import type { AppDispatch, RootState } from "../app/store.js";
 import {
   balanceUpdated,
@@ -148,14 +148,15 @@ export function connectRealtime(opts: RealtimeOptions): RealtimeConnection {
   const token = getState().session.accessToken;
   // created with `autoConnect: false` so handlers can be attached first
   const socket = factory(opts.url, {
-    // BOTH auth and query carry the token, and the reason is the gateway.
-    // socket.io transmits `auth` as a payload frame *after* the 101 upgrade, so
-    // a proxy that must authenticate before dialling upstream (to avoid opening
-    // a connection for an unauthenticated client) cannot see it there. The
-    // query string is visible pre-upgrade. Sending both means the same bundle
-    // works direct-to-realtime and through the gateway.
+    // The gateway authenticates the upgrade BEFORE dialling upstream, and
+    // Socket.IO's `auth` frame only arrives after the 101. The old client put
+    // the raw JWT in the query string, so it ended up in browser history,
+    // proxy access logs and referral headers. Browsers can set a WebSocket
+    // subprotocol, which is a handshake header (never part of the URL) and the
+    // gateway already accepts `bearer.<jwt>` there. `auth` is kept for direct
+    // connections to realtime and for sockets opened by native clients.
     auth: { token },
-    query: { token },
+    ...(token ? { protocols: [`bearer.${token}`] } : {}),
     path: realtimeConfig.path,
     transports: ["websocket"],
     autoConnect: false,
@@ -397,9 +398,5 @@ export function realtimeSocket(): RealtimeSocket | null {
 
 /** A fresh idempotency key per bet attempt, so a retry cannot double-place. */
 export function newIdempotencyKey(): string {
-  const rand =
-    typeof crypto !== "undefined" && "randomUUID" in crypto
-      ? crypto.randomUUID()
-      : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
-  return `bet-${rand}`;
+  return `bet-${secureRandomId(16)}`;
 }

@@ -207,7 +207,8 @@ Error Codes (use exactly these)
 | 422 | ROUND_CRASHED | Cash-out after crash |
 | 422 | BET_LIMIT | Outside min/max bet |
 | 422 | WITHDRAWAL_LIMIT | Outside min/max withdrawal |
-| 422 | INVALID_OTP | Wrong/expired OTP |
+| 422 | INVALID_OTP | Wrong/expired/replayed OTP |
+| 422 | MFA_REQUIRED | Account has TOTP enabled; resubmit login with a `code` |
 | 429 | RATE_LIMITED | Too many requests (include retryAfter) |
 | 503 | SERVICE_UNAVAILABLE | Downstream unavailable |
 Deliverables

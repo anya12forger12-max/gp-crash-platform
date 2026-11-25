@@ -326,7 +326,11 @@ describe("end-to-end through the gateway", () => {
    * a listener attached after `connect` misses it. This is the same ordering
    * constraint the web client is built to respect.
    */
-  function connectSocket(opts: { query?: Record<string, string>; auth?: Record<string, string> }): Promise<{
+  function connectSocket(opts: {
+    query?: Record<string, string>;
+    auth?: Record<string, string>;
+    protocols?: string[];
+  }): Promise<{
     socket: ClientSocket;
     hello: Promise<{ userId: string }>;
   }> {
@@ -355,6 +359,16 @@ describe("end-to-end through the gateway", () => {
     // while the upstream service reads the handshake payload
     const { socket } = await connectSocket({ query: { token: t }, auth: { token: t } });
     expect(socket.connected).toBe(true);
+  });
+
+  it("authenticates a subprotocol-only handshake without putting the JWT in the URL", async () => {
+    // This is how the browser client connects. `auth` alone arrives after the
+    // 101 and cannot be used by the gateway; a subprotocol is a handshake
+    // header, so it stays out of access logs while remaining pre-upgrade.
+    const t = token("u1");
+    const { socket, hello } = await connectSocket({ protocols: [`bearer.${t}`], auth: { token: t } });
+    expect(socket.connected).toBe(true);
+    expect((await hello).userId).toBe("u1");
   });
 
   it("delivers the upstream greeting through the proxy", async () => {

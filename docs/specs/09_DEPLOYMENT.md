@@ -101,9 +101,14 @@ server {
     proxy_pass http://api_gateway;
     proxy_set_header Host $host;
     proxy_set_header X-Real-IP $remote_addr;
-    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    # Overwrite, don't append: a client-supplied XFF must not become the
+    # leftmost hop used for admin binding, audit IPs or socket rate limits.
+    proxy_set_header X-Forwarded-For $remote_addr;
     proxy_set_header X-Forwarded-Proto https;
   }
+
+  # Operator surface: never public. Replace with the real VPN/office CIDRs.
+  location /v1/admin/ { deny all; }
 }
 
 server {
@@ -117,6 +122,7 @@ server {
     proxy_set_header Upgrade $http_upgrade;
     proxy_set_header Connection $connection_upgrade;
     proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $remote_addr;
     proxy_read_timeout 3600s;
     proxy_send_timeout 3600s;
   }

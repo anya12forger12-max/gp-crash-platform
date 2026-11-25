@@ -2151,7 +2151,9 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
       roundId: current?.roundId ?? null,
       status: current?.status ?? "idle",
       multiplier: current?.multiplier ?? null,
-      crashPoint: current?.crashPoint ?? null,
+      // The outcome is not risk input: only the live multiplier and exposure
+      // are. Keep the secret out of an internal response that several operators
+      // and downstream jobs can read.
       totalExposure: exposure,
     });
   });

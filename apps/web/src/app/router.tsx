@@ -6,6 +6,7 @@ import type { RootState } from "./store.js";
 import { AppShell } from "../components/app-shell.js";
 import { LoginScreen, RegisterScreen, ForgotPasswordScreen } from "../features/auth/auth-screens.js";
 import { SplashScreen } from "../features/auth/splash-screen.js";
+import { UpdateGate } from "../features/auth/update-gate.js";
 import { PublicHome } from "../features/landing/landing-screen.js";
 import { CrashScreen } from "../features/crash/crash-screen.js";
 
@@ -56,6 +57,11 @@ function RequireAuth({ children }: { children: ReactNode }) {
 export function AppRouter() {
   return (
     <BrowserRouter>
+      {/* Every entry point -- /login, /register, legal pages, deep links --
+          passes the same mandatory-update decision. Keeping the gate inside
+          the splash let a deep link to /login establish a session on a build
+          the OTA service had marked mandatory. */}
+      <UpdateGate>
       <Routes>
         <Route path="/login" element={<LoginScreen />} />
         <Route path="/register" element={<RegisterScreen />} />
@@ -124,6 +130,7 @@ export function AppRouter() {
           }
         />
       </Routes>
+      </UpdateGate>
     </BrowserRouter>
   );
 }

@@ -50,6 +50,8 @@ export const loginBodySchema = z.object({
   password: z.string().min(1),
   deviceId: z.string().min(8).max(128),
   appVersion: z.string().min(1).max(32),
+  /** TOTP code for accounts with MFA enabled; required by the MFA challenge. */
+  code: z.string().regex(/^\d{6}$/).optional(),
 });
 export type LoginBody = z.infer<typeof loginBodySchema>;
 

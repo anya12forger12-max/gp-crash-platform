@@ -24,9 +24,9 @@
   --info: #00f5ff;
 
   /* crash multiplier ranges — fixed for gameplay readability */
-  --mult-low: #00f5ff;
-  --mult-mid: #8b35ff;
-  --mult-high: #ff00a8;
+  --mult-low: #3b82f6;
+  --mult-mid: #a855f7;
+  --mult-high: #ec4899;
 
   /* ---- type scale: 12 / 14 / 16 / 20 / 24 / 32 / 40 / 56 ---- */
   --text-xs: 12px;

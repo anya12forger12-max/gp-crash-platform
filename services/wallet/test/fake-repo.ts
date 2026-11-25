@@ -31,6 +31,19 @@ export class FakeWalletRepository implements WalletRepository {
     return this.wallets.find((w) => w.userId === userId) ?? null;
   }
 
+  closedUserIds = new Set<string>();
+
+  async closeWallet(userId: string): Promise<boolean> {
+    const wallet = await this.findWalletByUser(userId);
+    if (!wallet) return false;
+    this.closedUserIds.add(userId);
+    return true;
+  }
+
+  async isWalletClosed(userId: string): Promise<boolean> {
+    return this.closedUserIds.has(userId);
+  }
+
   /**
    * Written by the ledger stand-in, because the real `postMovement` writes the
    * transaction row inside the same transaction as the journal. A stand-in that

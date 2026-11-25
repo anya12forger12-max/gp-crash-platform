@@ -35,10 +35,10 @@ re-verified against the current tree; gaps that have since been closed are marke
 | 1 | Admin RBAC matrix per endpoint | OK — `requireRole` on every route, gateway authenticates, service authorises |
 | 2 | MFA/TOTP on admin login | OK — RFC 6238, ±1 window, in-repo implementation |
 | 3 | Session security (short expiry, client binding) | OK — 15-min HS256 token bound to `SHA256(ip\0ua)`; verified end-to-end through the gateway. Refresh now rotates only while the session is live and the owner active (`7dec2da`) |
-| 4 | Network isolation (VPN / nginx allowlist) | N/A at app layer — documented as a reverse-proxy control |
+| 4 | Network isolation (VPN / nginx allowlist) | **FIXED** — admin host on `admin.example.com` with CIDR map + `deny all`; admin API refused on the public host |
 | 5 | Hash-chained audit log | OK — `admin.audit_logs`, global chain, verified 0 broken links on a live container |
 | 6 | Gateway rate limits: public 10/min, gameplay 60/min, admin 120/min | **FIXED** — gameplay has its own `:play` counter and 60/min budget (`29b32a2`) |
-| 7 | Circuit breakers on inter-service calls (2s timeout, 50% threshold) | **FIXED** — `CircuitBreaker` plus `fetchWithTimeout` in `packages/config/src/http-client.ts` |
+| 7 | Circuit breakers on inter-service calls (2s timeout, 50% threshold) | **FIXED** — `CircuitBreaker` + `fetchWithTimeout` in `packages/config/src/http-client.ts`, wired into the gateway's real proxy paths per upstream origin |
 | 8 | Graceful degradation of secondary services | OK — unbuilt peers degrade to 503/502; dashboard nulls |
 | 9 | Dual-control approval for large withdrawals | **FIXED** — first approval moves the payment to `awaiting_second_approval` and requires a different approver |
 | 10 | Withdrawal risk scoring / velocity | **FIXED** — see Financial prompt §D |
@@ -98,7 +98,7 @@ findings, not a new set of open items.
 |---|---|---|
 | Payment | Webhooks trusted client-declared amounts, crossed deposit/withdrawal directions, regressed `confirmed → pending`, and were marked processed before the wallet credit | **FIXED** `f6f524d` — provider-confirmed amounts, direction/currency/dedupe guards, processed-after-credit |
 | Payment | Withdrawal was `completed` before any provider payout, with no stable retry key | **FIXED** `f6f524d` — debit → `payout:<id>` → completed; reversal on failure; `approved` rows resume after a crash. Admin uses the spec's `/approve`/`/reject` routes |
-| Auth | Reset OTP HMAC key was a literal in source | **FIXED** `20e8c8e` — required `OTP_HASH_KEY` env |
+| Auth | Reset OTP HMAC key was a literal in source | **FIXED** `20e8c8e` — required `OTP_HMAC_SECRET` env |
 | Auth | MFA could be enrolled by a hijacked session; recovery left the old TOTP secret attached | **FIXED** `90bb37c` — password step-up; reset/closure clear MFA |
 | Auth | Refresh could mint tokens after a suspension landed; non-active accounts still passed header-based auth; a racing refresh could re-add a revoked Redis key | **FIXED** `7dec2da` — conditional DB rotate, revocation tombstones, status checks |
 | Auth | Reset revealed unknown accounts; forgot only rate-limited known logins; local error envelopes had an empty `request_id` and string `details` | **FIXED** `5c27c02` |

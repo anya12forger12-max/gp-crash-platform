@@ -706,6 +706,8 @@ describe("game-service routes", () => {
     expect(res.statusCode).toBe(200);
     expect(res.json().data.status).toBe("running");
     expect(res.json().data.totalExposure).toBe("0");
+    // the secret outcome is not needed for risk decisions; never fan it out
+    expect(res.json().data.crashPoint).toBeUndefined();
     await app.close();
   });
 });

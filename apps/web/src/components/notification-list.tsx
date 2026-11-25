@@ -33,10 +33,18 @@ export function NotificationList({ onNavigate }: { onNavigate?: () => void }) {
     dispatch(notificationRead({ id: n.id }));
     onNavigate?.();
     if (!n.link) return;
-    // Links emitted by the platform are in-app routes. A full page load here
-    // re-ran the splash and version check on every notification tap.
-    if (/^https?:\/\//i.test(n.link)) window.location.assign(n.link);
-    else navigate(n.link);
+    // Notification links are in-app routes. Resolve them against our own
+    // origin and refuse off-site destinations: a notification whose link was
+    // replaced with an external URL must not become an open redirect. A
+    // client-side navigate also avoids re-running splash/version checks.
+    let target: URL;
+    try {
+      target = new URL(n.link, globalThis.location?.origin ?? "http://localhost");
+    } catch {
+      return;
+    }
+    if (target.origin !== globalThis.location?.origin) return;
+    navigate(`${target.pathname}${target.search}${target.hash}`);
   };
 
   return (

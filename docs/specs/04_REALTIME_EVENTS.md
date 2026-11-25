@@ -6,7 +6,7 @@ Part of the OpenCode build docs. Read `00_MASTER_INSTRUCTIONS.md` first. The Web
 
 ### Connection
 
-- `wss://<host>/ws?token=<JWT>` — validate JWT on handshake, bind socket to `userId`
+- `wss://<host>/ws` with the access JWT in the `Sec-WebSocket-Protocol` header as `bearer.<JWT>` — the gateway validates it on handshake and binds the socket to `userId`. Legacy `?token=` clients remain accepted during rollout; never emit a live JWT in a URL from the app.
 - Socket.io with Redis adapter for horizontal scaling
 - Rooms: `game:crash` (all players), `user:{userId}` (private)
 - Heartbeat/ping every 25s; disconnect stale sockets
