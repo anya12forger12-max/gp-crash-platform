@@ -75,7 +75,7 @@ export function LoginScreen() {
           ✈️
         </div>
         <h1 className="text-[var(--text-2xl)] font-extrabold">
-          GP<span style={{ color: "var(--primary)" }}>CRASH</span>
+          Avi<span style={{ color: "var(--primary)" }}>ator</span>
         </h1>
         <p className="text-[var(--text-sm)] text-[var(--text-muted)]">Play smart. Cash out before it flies.</p>
       </div>

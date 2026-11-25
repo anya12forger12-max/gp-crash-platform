@@ -178,7 +178,7 @@ export function SplashScreen() {
       </div>
       <div className="text-center">
         <h1 className="text-[var(--text-2xl)] font-extrabold">
-          GP<span style={{ color: "var(--primary)" }}>CRASH</span>
+          Avi<span style={{ color: "var(--primary)" }}>ator</span>
         </h1>
         <p className="mt-1 text-[var(--text-sm)] text-[var(--text-muted)]">
           {error ?? (checking ? "Checking for updates…" : "Ready")}

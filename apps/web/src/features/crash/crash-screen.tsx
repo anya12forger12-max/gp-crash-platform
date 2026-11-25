@@ -104,6 +104,8 @@ export function CrashScreen() {
   const [cancelling, setCancelling] = useState(false);
   const [betError, setBetError] = useState<string | null>(null);
   const [settled, setSettled] = useState<{ payout: string; betId: string } | null>(null);
+  /** WebGL can fail to initialise on locked-down/headless devices; keep the game usable. */
+  const [canvasFailed, setCanvasFailed] = useState(false);
   /** "Bet next round" while running queues an intent fired on the next WAITING. */
   const [queued, setQueued] = useState(false);
   const betting = useBetting();
@@ -137,6 +139,10 @@ export function CrashScreen() {
         });
         renderer.tickEffects(performance.now());
       });
+    }).catch(() => {
+      // Pixi can reject shader compilation on software-rendered WebGL. Rounds,
+      // betting and history are server-driven, so only the animation is lost.
+      if (!disposed) setCanvasFailed(true);
     });
     return () => {
       disposed = true;
@@ -340,6 +346,11 @@ export function CrashScreen() {
       <div className="cp-card gp-stage relative overflow-hidden rounded-[var(--radius-card)] border border-[var(--border)] bg-[var(--surface)]"
         style={{ height: "42vh", minHeight: 220 }}>
         <canvas ref={canvasRef} className="block h-full w-full" />
+        {canvasFailed ? (
+          <div className="absolute inset-0 grid place-items-center px-6 text-center text-[var(--text-sm)] text-[var(--text-muted)]">
+            Animation unavailable on this device. Rounds and betting still work.
+          </div>
+        ) : null}
         <div className="pointer-events-none absolute left-3 top-3 flex items-center gap-2">
           <Badge tone={running ? "live" : "neutral"} pulse={running}>
             {running ? "LIVE" : crash.status === "crashed" ? "CRASHED" : "WAITING"}

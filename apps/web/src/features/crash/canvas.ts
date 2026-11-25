@@ -68,6 +68,10 @@ export class CrashRenderer {
   private cashoutLabels: Array<{ text: Text; born: number; x: number; y: number }> = [];
 
   async mount(canvas: HTMLCanvasElement): Promise<void> {
+    // Pixi's shader compiler can throw an uncaught error on software WebGL
+    // renderers (notably SwiftShader in headless browsers). The round data is
+    // server-driven, so skipping only the animation keeps the game playable.
+    if (!hasHardwareWebGL()) throw new Error("Hardware WebGL is unavailable");
     const app = new Application();
     await app.init({
       canvas,
@@ -283,6 +287,22 @@ export class CrashRenderer {
     this.app?.destroy(true, { children: true });
     this.app = null;
   }
+}
+
+/** Pixi v8 needs a real WebGL2 renderer; software drivers can throw while compiling shaders. */
+function hasHardwareWebGL(): boolean {
+  const probe = document.createElement("canvas");
+  let gl: WebGL2RenderingContext | null = null;
+  try {
+    gl = probe.getContext("webgl2");
+  } catch {
+    return false;
+  }
+  if (!gl) return false;
+  const debug = gl.getExtension("WEBGL_debug_renderer_info");
+  const renderer = String(gl.getParameter(debug?.UNMASKED_RENDERER_WEBGL ?? gl.RENDERER) ?? "");
+  gl.getExtension("WEBGL_lose_context")?.loseContext();
+  return !/swiftshader|llvmpipe|softpipe|software rasterizer|mesa offscreen/i.test(renderer);
 }
 
 function mix(a: number, b: number, t: number): number {
