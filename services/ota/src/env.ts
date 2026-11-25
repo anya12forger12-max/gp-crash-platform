@@ -13,7 +13,6 @@ export const otaEnvSchema = z.object({
   SERVICE_TOKEN: z.string().min(16),
   CDN_BASE_URL: z.string().url(),
   /**
-<<<<<<< HEAD
    * Direct APK download URL returned to clients whose native shell is too old
    * to run a published bundle. Empty disables the download link in tests; a
    * real deployment must set an HTTPS URL or blocked players have no upgrade
@@ -30,14 +29,13 @@ export const otaEnvSchema = z.object({
         return false;
       }
     }, "APK_DOWNLOAD_URL must use HTTPS"),
-=======
+  /**
    * PEM-encoded EC P-256 private key used to sign the public version notice.
    * The matching SPKI public key is pinned into the web/native asset at build
    * time (VITE_OTA_PUBLIC_KEY). There is no default: a service without a key
    * cannot start, and a client without the pinned key refuses every update.
    */
   OTA_SIGNING_PRIVATE_KEY: z.string().min(1),
->>>>>>> 7ad1caa (chore: consolidate security and platform fixes across services and extensions)
   /** Refuse to register a bundle whose checksum is not 64 hex chars. */
   REQUIRE_BUNDLE_CHECKSUM: z
     .enum(["true", "false"])
