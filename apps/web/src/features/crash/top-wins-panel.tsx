@@ -16,6 +16,7 @@ export function TopWinsPanel() {
   const [period, setPeriod] = useState<Period>("day");
   const [rows, setRows] = useState<Win[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [reload, setReload] = useState(0);
 
   useEffect(() => {
     let live = true;
@@ -31,7 +32,7 @@ export function TopWinsPanel() {
     return () => {
       live = false;
     };
-  }, [period]);
+  }, [period, reload]);
 
   return (
     <div className="flex flex-col gap-3 p-3" data-testid="top-wins-panel">
@@ -50,15 +51,17 @@ export function TopWinsPanel() {
       </div>
 
       {error ? (
-        <ErrorState message={error} onRetry={() => setPeriod(period)} />
+        <ErrorState message={error} onRetry={() => setReload((n) => n + 1)} />
       ) : !rows ? (
         <div className="flex flex-col gap-2">{[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-12" />)}</div>
       ) : rows.length === 0 ? (
         <EmptyState icon="🏆" title="No wins yet" message="Settled wins will appear here." />
       ) : (
         <ul className="flex flex-col divide-y divide-[var(--border)]" data-testid="top-wins-list">
-          {rows.map((row) => (
-            <li key={`${row.settledAt}-${row.username}-${row.win}`} className="flex items-center gap-3 py-2">
+          {rows.map((row, index) => (
+            // Timestamps are second-precision and handles are masked, so two
+            // identical wins in the same second need the row index as a tie-break.
+            <li key={`${row.settledAt}-${row.username}-${row.win}-${index}`} className="flex items-center gap-3 py-2">
               <span className="min-w-0 flex-1 truncate text-[var(--text-sm)]">{row.username}</span>
               <Multiplier value={Number(row.multiplier)} size="sm" />
               <Money value={row.win} size="sm" />

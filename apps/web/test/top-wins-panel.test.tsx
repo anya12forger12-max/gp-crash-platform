@@ -46,4 +46,21 @@ describe("Aviator Top wins feed", () => {
     fireEvent.click(screen.getByTestId("top-wins-year"));
     await waitFor(() => expect(endpoints.topWins).toHaveBeenCalledWith("year"));
   });
+
+  it("retries a failed load without changing the period", async () => {
+    vi.spyOn(endpoints, "topWins")
+      .mockRejectedValueOnce(new Error("network down"))
+      .mockResolvedValueOnce({
+        period: "day",
+        from: "2026-11-24T00:00:00.000Z",
+        to: "2026-11-25T00:00:00.000Z",
+        entries: [entry],
+      });
+    render(<TopWinsPanel />);
+
+    fireEvent.click(await screen.findByRole("button", { name: /retry/i }));
+    expect(await screen.findByTestId("top-wins-list")).toBeTruthy();
+    expect(endpoints.topWins).toHaveBeenCalledTimes(2);
+    expect(endpoints.topWins).toHaveBeenLastCalledWith("day");
+  });
 });
