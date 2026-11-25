@@ -120,9 +120,9 @@ export function LoginScreen() {
           <Link to="/register" className="font-semibold text-[var(--info)]">
             Create account
           </Link>
-          <Link to="/support" className="text-[var(--text-muted)]">
-            Need help?
-          </Link>
+          {/* No /support route exists; keep the row from navigating to the
+              catch-all redirect that silently drops users on the home page. */}
+          <span className="text-[var(--text-muted)]">18+ only</span>
         </div>
       </Card>
 

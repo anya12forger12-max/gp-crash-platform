@@ -71,12 +71,12 @@ export function LandingScreen() {
             <Link to="/legal/disclaimer" className="text-[var(--text-xs)] text-[var(--casino-ink-soft)] hover:text-[var(--casino-gold-bright)]">
               Disclaimer
             </Link>
-            <a href="/responsible-gaming" className="text-[var(--text-xs)] text-[var(--casino-ink-soft)] hover:text-[var(--casino-gold-bright)]">
+            <Link to="/responsible-gaming" className="text-[var(--text-xs)] text-[var(--casino-ink-soft)] hover:text-[var(--casino-gold-bright)]">
               Play responsibly
-            </a>
-            <a href="/fairness" className="text-[var(--text-xs)] text-[var(--casino-ink-soft)] hover:text-[var(--casino-gold-bright)]">
+            </Link>
+            <Link to="/fairness" className="text-[var(--text-xs)] text-[var(--casino-ink-soft)] hover:text-[var(--casino-gold-bright)]">
               Provably fair
-            </a>
+            </Link>
           </div>
         </div>
       </footer>

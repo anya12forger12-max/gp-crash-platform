@@ -102,6 +102,10 @@ export function CrashScreen() {
   const [openBet, setOpenBet] = useState<{ betId: string; amount: string; roundId: string } | null>(null);
   const [placing, setPlacing] = useState(false);
   const [cancelling, setCancelling] = useState(false);
+  const [cashingOut, setCashingOut] = useState(false);
+  // Ref guard rather than state alone: two taps in the same event loop would
+  // both see a stale `cashingOut` value and send duplicate cash-out requests.
+  const cashingOutRef = useRef(false);
   const [betError, setBetError] = useState<string | null>(null);
   const [settled, setSettled] = useState<{ payout: string; betId: string } | null>(null);
   /** WebGL can fail to initialise on locked-down/headless devices; keep the game usable. */
@@ -318,10 +322,18 @@ export function CrashScreen() {
   }
 
   async function cashOut(): Promise<void> {
-    if (!openBet) return;
-    const result = await betting.cashout(openBet.betId);
-    if (!result.ok) {
-      setBetError(refusalMessage(result.reason ?? "the cash out was refused", undefined));
+    if (!openBet || cashingOutRef.current) return;
+    cashingOutRef.current = true;
+    setCashingOut(true);
+    try {
+      const result = await betting.cashout(openBet.betId);
+      if (!result.ok) {
+        setBetError(refusalMessage(result.reason ?? "the cash out was refused", undefined));
+      }
+    } finally {
+      // A rejected request must not leave cash-out permanently disabled.
+      cashingOutRef.current = false;
+      setCashingOut(false);
     }
   }
 
@@ -429,7 +441,7 @@ export function CrashScreen() {
               Cancel bet
             </Button>
           ) : (
-            <Button variant="success" size="lg" fullWidth loading={cancelling} onClick={() => void cashOut()} data-testid="cash-out" className="gp-glow-success cp-btn">
+            <Button variant="success" size="lg" fullWidth loading={cashingOut} disabled={cashingOut} onClick={() => void cashOut()} data-testid="cash-out" className="gp-glow-success cp-btn">
               💰 Cash out {running ? `@ ${crash.multiplier.toFixed(2)}×` : "this bet"}
             </Button>
           )

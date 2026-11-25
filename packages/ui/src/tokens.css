@@ -340,9 +340,8 @@
   --danger: #FF00A8;
   --info: #0066FF;
 
-  --mult-low: #39FF14;
-  --mult-mid: #A020F0;
-  --mult-high: #FF00A8;
+  /* Multiplier hues stay identical in every theme per 06_FRONTEND.md so a
+     player reads the same risk signal regardless of the selected theme. */
 
   /* neon chrome */
   --cp-cyan: #00F5FF;
