@@ -9,7 +9,7 @@ export function Card({
 }: HTMLAttributes<HTMLDivElement> & { children?: ReactNode }) {
   return (
     <div
-      className={`panel relative overflow-hidden rounded-[var(--radius-card)] ${className}`}
+      className={`luxury-card relative overflow-hidden rounded-[var(--radius-card)] ${className}`}
       {...rest}
     >
       {children}
@@ -44,7 +44,7 @@ export function SectionTitle({
 
 /* ---------- badges & chips ---------- */
 
-export type BadgeTone = "neutral" | "success" | "warning" | "danger" | "info" | "live";
+export type BadgeTone = "neutral" | "success" | "warning" | "danger" | "info" | "live" | "casino";
 
 const BADGE_TONES: Record<BadgeTone, string> = {
   neutral: "bg-[color-mix(in_srgb,var(--text)_8%,transparent)] text-[var(--text-muted)] border-[var(--hairline)]",
@@ -56,6 +56,8 @@ const BADGE_TONES: Record<BadgeTone, string> = {
     "bg-[color-mix(in_srgb,var(--danger)_16%,transparent)] text-[var(--danger)] border-[color-mix(in_srgb,var(--danger)_28%,transparent)]",
   info: "bg-[color-mix(in_srgb,var(--info)_16%,transparent)] text-[var(--info)] border-[color-mix(in_srgb,var(--info)_28%,transparent)]",
   live: "bg-[color-mix(in_srgb,var(--danger)_18%,transparent)] text-[var(--danger)] border-[color-mix(in_srgb,var(--danger)_32%,transparent)]",
+  casino:
+    "badge-casino",
 };
 
 export function Badge({

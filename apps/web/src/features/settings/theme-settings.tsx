@@ -3,28 +3,29 @@ import { useDispatch, useSelector } from "react-redux";
 import { Card, SectionTitle } from "@gp/ui";
 import type { AppDispatch, RootState } from "../../app/store.js";
 import { themeChanged } from "../../app/store.js";
-import { Moon, Sun, Monitor, Plane } from "lucide-react";
+import { Moon, Sun, Monitor, Plane, Crown } from "lucide-react";
 
-type Theme = "dark" | "light" | "system" | "aviator";
+type Theme = "dark" | "light" | "system" | "aviator" | "casino";
 
 const OPTIONS: Array<{ id: Theme; label: string; icon: typeof Moon }> = [
   { id: "dark", label: "Dark", icon: Moon },
   { id: "light", label: "Light", icon: Sun },
   { id: "system", label: "System", icon: Monitor },
   { id: "aviator", label: "Aviator", icon: Plane },
+  { id: "casino", label: "Casino", icon: Crown },
 ];
 
 /** Applies the theme to <html data-theme> and keeps the browser chrome in sync. */
 export interface ThemeController {
   theme: Theme;
-  resolved: "dark" | "light" | "aviator";
+  resolved: "dark" | "light" | "aviator" | "casino";
   set: (next: Theme) => void;
 }
 
 export function useTheme(): ThemeController {
   const dispatch = useDispatch<AppDispatch>();
   const theme = useSelector((s: RootState) => s.session.theme);
-  const [resolved, setResolved] = useState<"dark" | "light" | "aviator">("dark");
+  const [resolved, setResolved] = useState<"dark" | "light" | "aviator" | "casino">("casino");
 
   useEffect(() => {
     const media = window.matchMedia("(prefers-color-scheme: light)");
@@ -35,7 +36,7 @@ export function useTheme(): ThemeController {
       // keep the Android status bar / browser chrome matching the theme, so a
       // light theme doesn't leave a dark strip at the top of the WebView
       const meta = document.querySelector('meta[name="theme-color"]');
-      meta?.setAttribute("content", next === "light" ? "#F5F7FA" : next === "aviator" ? "#07162D" : "#0B0E14");
+      meta?.setAttribute("content", next === "light" ? "#F5F7FA" : next === "aviator" ? "#07162D" : next === "casino" ? "#080808" : "#0B0E14");
     };
     apply();
     if (theme !== "system") return;

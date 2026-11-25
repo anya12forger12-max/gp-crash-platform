@@ -58,7 +58,8 @@ const DRAWER_LINKS = [
 const THEME_CYCLE = {
   dark: { next: "light", label: "Light theme", icon: Sun },
   light: { next: "aviator", label: "Aviator theme", icon: Compass },
-  aviator: { next: "dark", label: "Dark theme", icon: Moon },
+  aviator: { next: "casino", label: "Casino theme", icon: Crown },
+  casino: { next: "dark", label: "Dark theme", icon: Moon },
   system: { next: "dark", label: "Dark theme", icon: Moon },
 } as const;
 
@@ -91,7 +92,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       const resolved = theme === "system" ? (media.matches ? "light" : "dark") : theme;
       document.documentElement.dataset.theme = resolved;
       document.querySelector('meta[name="theme-color"]')
-        ?.setAttribute("content", resolved === "light" ? "#F5F7FA" : resolved === "aviator" ? "#07162D" : "#0B0E14");
+        ?.setAttribute("content", resolved === "light" ? "#F5F7FA" : resolved === "aviator" ? "#07162D" : resolved === "casino" ? "#080808" : "#0B0E14");
       // keep the Android status bar in the same palette as the app
       void setStatusBarStyle(resolved === "light" ? "dark" : "light");
     };
@@ -107,10 +108,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const themeAction = THEME_CYCLE[theme];
 
   return (
-    <div className="relative flex h-full flex-col bg-transparent">
+    <div className="relative flex h-full flex-col bg-[var(--casino-bg)]">
       <div className="app-atmosphere" aria-hidden>
-        <span className="aurora-orb left-[-10%] top-[8%] h-64 w-64 bg-[var(--primary)]" />
-        <span className="aurora-orb bottom-[6%] right-[-12%] h-72 w-72 bg-[var(--accent-2)]" />
+        <span className="aurora-orb left-[-10%] top-[8%] h-64 w-64 bg-[var(--casino-gold)]" />
+        <span className="aurora-orb bottom-[6%] right-[-12%] h-72 w-72 bg-[var(--casino-neon-red)]" />
       </div>
 
       <a
@@ -136,10 +137,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             onClick={() => navigate("/")}
             className="flex items-center gap-2 font-display text-[var(--text-lg)] font-extrabold tracking-tight"
           >
-            <span aria-hidden className="grid h-9 w-9 place-items-center rounded-xl bg-brand text-white shadow-glow">
+            <span aria-hidden className="grid h-9 w-9 place-items-center rounded-xl bg-[var(--casino-gold)] text-[var(--casino-bg)] shadow-[var(--shadow-gold)]">
               <Plane size={18} strokeWidth={2.2} />
             </span>
-            <span className="hidden sm:inline">Aviator<span className="text-[var(--accent)]">.</span></span>
+            <span className="hidden sm:inline">Aviator<span className="text-[var(--casino-neon-red)]">.</span></span>
           </button>
 
           <div className="flex-1" />
@@ -253,12 +254,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   className={({ isActive }) =>
                     `flex min-h-[var(--tap-min)] items-center gap-3 rounded-[var(--radius-input)] px-3 text-[var(--text-sm)] font-semibold transition-colors ${
                       isActive
-                        ? "bg-[color-mix(in_srgb,var(--primary)_16%,transparent)] text-[var(--primary)]"
-                        : "text-[var(--text)] hover:bg-[var(--surface-2)]"
+                        ? "bg-[var(--casino-gold)] text-[var(--casino-bg)] shadow-[var(--shadow-gold)]"
+                        : "text-[var(--text-muted)] hover:bg-[var(--surface-2)]"
                     }`
                   }
                 >
-                  <Icon size={18} className="shrink-0 text-[var(--text-muted)]" />
+                  <Icon size={18} className="shrink-0" />
                   <span className="flex-1">{label}</span>
                   <ChevronRight size={14} className="text-[color-mix(in_srgb,var(--text-muted)_60%,transparent)]" />
                 </NavLink>

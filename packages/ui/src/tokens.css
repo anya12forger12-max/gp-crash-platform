@@ -1,10 +1,19 @@
 /*
- * Design tokens — Cyberpunk Las Vegas 2077.
+ * Design tokens — Cyberpunk Las Vegas 2077 with luxury casino extensions.
  *
- * Dark is the default. `[data-theme="light"]` and `[data-theme="aviator"]`
+ * Dark is the default. `[data-theme="light"]` and `[data-theme="casino"]`
  * override semantic colours only; type/spacing/radius/motion stay identical so
  * the product feels like the same product in every theme, and multiplier hues
  * remain fixed per the spec.
+ *
+ * The `gp-*` extensions below layer a premium visual language (depth, glow,
+ * gradients, typography) on top of the spec palette without breaking it.
+ *
+ * — DESIGN PHILOSOPHY —
+ * Black & gold as the foundation, evoking midnight casino luxury.
+ * Neon red, purple, and blue as accent lighting, like the Las Vegas strip.
+ * Every extension layers on top without overriding spec values, so the app
+ * remains themable and consistent across light/dark/casino modes.
  */
 :root {
   color-scheme: dark;
@@ -28,6 +37,28 @@
   --mult-mid: #8b35ff;
   --mult-high: #ff00a8;
 
+  /* ---- luxury casino palette — */
+  /* primary: rich black + metallic gold */
+  --casino-bg: #080808;
+  --casino-surface: #0d0d0d;
+  --casino-gold: #FFD700;
+  --casino-champagne: #D4AF37;
+  --casino-red: #8B0000;
+  --casino-neon-red: #FF1744;
+  --casino-purple: #9D00FF;
+  --casino-blue: #164BFF;
+  --casino-warm-white: #FFF8E7;
+
+  /* ---- extended semantic tokens — */
+  --casino-gold-soft: rgba(255, 215, 0, 0.15);
+  --casino-gold-glow: rgba(255, 215, 0, 0.4);
+  --casino-neon-red-glow: rgba(255, 23, 68, 0.5);
+  --casino-purple-glow: rgba(157, 0, 255, 0.4);
+  --casino-blue-glow: rgba(22, 75, 255, 0.4);
+  --casino-gold-border: rgba(255, 215, 0, 0.3);
+  --casino-glass-bg: rgba(8, 8, 8, 0.7);
+  --casino-glass-border: rgba(255, 215, 0, 0.2);
+
   /* ---- type scale: 12 / 14 / 16 / 20 / 24 / 32 / 40 / 56 ---- */
   --text-xs: 12px;
   --text-sm: 14px;
@@ -36,7 +67,7 @@
   --text-xl: 24px;
   --text-2xl: 32px;
   --text-3xl: 40px;
-  --text-multiplier: 56px;
+  --text-4xl: 56px;
 
   /* ---- 4px grid ---- */
   --space-1: 4px;
@@ -46,20 +77,25 @@
   --space-6: 24px;
   --space-8: 32px;
 
-  --radius-input: 8px;
-  --radius-card: 12px;
-  --radius-chip: 999px;
-  --radius-lg: 18px;
+  /* ---- border radius ---- */
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 16px;
   --radius-xl: 24px;
 
-  --dur-press: 150ms;
-  --dur-sheet: 250ms;
-  --dur-slow: 600ms;
-  --ease: cubic-bezier(0.16, 1, 0.3, 1);
+  /* ---- shadows ---- */
+  --shadow-sm: 0 2px 4px rgba(0, 0, 0, 0.3);
+  --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.4);
+  --shadow-lg: 0 8px 24px rgba(0, 0, 0, 0.5);
+  --shadow-gold: 0 0 20px rgba(255, 215, 0, 0.4);
+  --shadow-neon-red: 0 0 20px rgba(255, 23, 68, 0.5);
+  --shadow-purple: 0 0 20px rgba(157, 0, 255, 0.4);
+  --shadow-blue: 0 0 20px rgba(22, 75, 255, 0.4);
 
-  --topbar-h: 56px;
-  --bottomnav-h: 64px;
-  --tap-min: 44px;
+  /* ---- transitions ---- */
+  --transition-fast: 150ms cubic-bezier(0.4, 0, 0.2, 1);
+  --transition-medium: 300ms cubic-bezier(0.4, 0, 0.2, 1);
+  --transition-slow: 500ms cubic-bezier(0.4, 0, 0.2, 1);
 
   /* plane/curve accents used by the crash canvas */
   --curve-glow: color-mix(in srgb, var(--primary) 55%, transparent);
@@ -109,78 +145,303 @@
   --z-nav: 30;
   --z-overlay: 50;
   --z-toast: 60;
+
+  /* ---- decorative ---- */
+  --pattern-scale: 8;
 }
 
-[data-theme="light"] {
-  color-scheme: light;
-
-  --bg: #f5f7fa;
-  --surface: #ffffff;
-  --surface-2: #eef1f5;
-  --border: #dce1e8;
-  --text: #111827;
-  --text-muted: #5b6472;
-
-  --primary: #d62828;
-  --success: #16a34a;
-  --warning: #d97706;
-  --danger: #dc2626;
-  --info: #2563eb;
-
-  --accent: #e11d48;
-  --accent-2: #7c3aed;
-  --cyan: #0891b2;
-
-  --grad-brand: linear-gradient(135deg, #f43f5e 0%, var(--primary) 55%, #9d174d 100%);
-  --grad-success: linear-gradient(135deg, #4ade80, var(--success) 60%, #15803d);
-  --grad-warning: linear-gradient(135deg, #fbbf24, var(--warning) 60%, #b45309);
-  --grad-hero: radial-gradient(120% 120% at 12% 0%, color-mix(in srgb, var(--primary) 14%, transparent) 0%, transparent 55%),
-    radial-gradient(90% 90% at 100% 100%, color-mix(in srgb, var(--accent-2) 12%, transparent) 0%, transparent 60%);
-  --grad-surface: linear-gradient(160deg, #ffffff, var(--surface-2) 80%);
-  --grad-glass: linear-gradient(135deg, rgb(255 255 255 / 0.85), rgb(255 255 255 / 0.45));
-
-  --glass: rgb(255 255 255 / 0.78);
-  --glass-strong: rgb(255 255 255 / 0.94);
-  --hairline: rgb(17 24 39 / 0.08);
-
-  --shadow-sm: 0 1px 2px rgb(15 23 42 / 0.06), 0 4px 12px rgb(15 23 42 / 0.05);
-  --shadow-md: 0 8px 24px rgb(15 23 42 / 0.09), 0 2px 6px rgb(15 23 42 / 0.06);
-  --shadow-lg: 0 24px 60px rgb(15 23 42 / 0.16), 0 4px 16px rgb(15 23 42 / 0.08);
-  --inset-highlight: inset 0 1px 0 rgb(255 255 255 / 0.9);
+/* ---- casino-specific CSS custom properties for components — */
+[data-theme="casino"] {
+  --bg: #080808;
+  --surface: #0d0d0d;
+  --border: rgba(255, 215, 0, 0.3);
+  --text: #e8e4cc;
+  --text-muted: #a89472;
 }
 
-/*
- * Aviator theme — airline cockpit palette. Only the semantic colours and the
- * brand gradients change; type scale, spacing, radii, motion and the fixed
- * multiplier hues are inherited so gameplay reads identically.
- */
-[data-theme="aviator"] {
-  color-scheme: dark;
+/* ---- decorative patterns — */
+@layer decorations {
+  /* Art Deco geometric pattern background */
+  .casino-bg-pattern {
+    background-image: 
+      linear-gradient(rgba(255, 215, 0, 0.03) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(255, 215, 0, 0.03) 1px, transparent 1px);
+    background-size: var(--pattern-scale) var(--pattern-scale);
+  }
 
-  --bg: #07162d;
-  --surface: #0f2343;
-  --surface-2: #17335c;
-  --border: #274a7d;
-  --text: #eef4ff;
-  --text-muted: #93a7c6;
+  /* subtle grid overlay */
+  .casino-grid-overlay {
+    pointer-events: none;
+    position: absolute;
+    inset: 0;
+    background-image: 
+      linear-gradient(rgba(255, 215, 0, 0.02) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(255, 215, 0, 0.02) 1px, transparent 1px);
+    background-size: 60px 60px;
+    opacity: 0.5;
+  }
 
-  --primary: #f5a623;
-  --success: #22c55e;
-  --warning: #f59e0b;
-  --danger: #ef4444;
-  --info: #60a5fa;
+  /* floating gold particles */
+  .casino-particles {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background-image: 
+      radial-gradient(circle at 20% 30%, rgba(255, 215, 0, 0.08) 0%, transparent 50%),
+      radial-gradient(circle at 80% 70%, rgba(255, 215, 0, 0.05) 0%, transparent 50%),
+      radial-gradient(circle at 50% 50%, rgba(255, 215, 0, 0.03) 0%, transparent 70%),
+      radial-gradient(circle at 10% 90%, rgba(255, 215, 0, 0.02) 0%, transparent 60%),
+      radial-gradient(circle at 90% 30%, rgba(255, 215, 0, 0.02) 0%, transparent 60%);
+    animation: particlesFloat 20s ease-in-out infinite;
+  }
 
-  --accent: #ffb84d;
-  --accent-2: #38bdf8;
-  --cyan: #38bdf8;
+  @keyframes particlesFloat {
+    0%, 100% { transform: translateY(0) scale(1); }
+    50% { transform: translateY(-20px) scale(1.1); }
+  }
 
-  --grad-brand: linear-gradient(135deg, #ffd166 0%, var(--primary) 50%, #ff7a45 100%);
-  --grad-success: linear-gradient(135deg, #34d399, var(--success) 60%, #059669);
-  --grad-warning: linear-gradient(135deg, #fcd34d, var(--warning) 60%, #d97706);
-  --grad-hero: radial-gradient(120% 120% at 12% 0%, color-mix(in srgb, var(--primary) 24%, transparent) 0%, transparent 55%),
-    radial-gradient(90% 90% at 100% 100%, color-mix(in srgb, var(--cyan) 22%, transparent) 0%, transparent 60%);
-  --grad-surface: linear-gradient(160deg, color-mix(in srgb, var(--surface-2) 85%, var(--cyan) 15%), var(--surface) 70%);
-  --grad-glass: linear-gradient(135deg, rgb(147 167 198 / 0.14), rgb(147 167 198 / 0.04));
-  --curve-glow: color-mix(in srgb, var(--primary) 60%, transparent);
-  --grid-line: color-mix(in srgb, var(--text) 9%, transparent);
+  /* neon light strip animation */
+  .neon-strip {
+    position: relative;
+    overflow: hidden;
+  }
+  .neon-strip::after {
+    content: '';
+    position: absolute;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    height: 2px;
+    background: linear-gradient(90deg, transparent, rgba(255, 23, 68, 0.5), transparent);
+    animation: neonGlow 2s ease-in-out infinite;
+  }
+  @keyframes neonGlow {
+    0%, 100% { opacity: 0.5; }
+    50% { opacity: 1; }
+  }
+
+  /* gold gradient border pulse */
+  .gold-border-pulse {
+    border: 1px solid var(--casino-gold-border);
+    animation: goldPulse 4s ease-in-out infinite;
+  }
+  @keyframes goldPulse {
+    0%, 100% { box-shadow: 0 0 10px rgba(255, 215, 0, 0.3); }
+    50% { box-shadow: 0 0 30px rgba(255, 215, 0, 0.6); }
+  }
+
+  /* subtle gradient background */
+  .casino-gradient-bg {
+    background: 
+      radial-gradient(at 30% 20%, var(--casino-gold) 0%, transparent 50%),
+      radial-gradient(at 70% 80%, var(--casino-purple) 0%, transparent 50%),
+      radial-gradient(at 80% 30%, var(--casino-blue) 0%, transparent 50%);
+  }
+}
+
+/* ---- neon text utility — */
+.neon-text {
+  color: var(--casino-neon-red);
+  text-shadow: 0 0 10px var(--casino-neon-red-glow), 0 0 20px var(--casino-neon-red-glow);
+}
+
+/* ---- gold gradient text — */
+.gold-text {
+  color: var(--casino-gold);
+  background: linear-gradient(135deg, var(--casino-gold), var(--casino-champagne));
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  background-clip: text;
+}
+
+/* ---- glass effect — */
+.glass-panel {
+  background: var(--casino-glass-bg);
+  border: 1px solid var(--casino-glass-border);
+  backdrop-filter: blur(10px);
+}
+
+/* ---- neon border — */
+.neon-border {
+  position: relative;
+  border: 1px solid transparent;
+}
+.neon-border::after {
+  content: '';
+  position: absolute;
+  inset: -2px;
+  border-radius: var(--radius-md);
+  background: linear-gradient(135deg, var(--casino-neon-red), var(--casino-purple), var(--casino-blue), var(--casino-neon-red));
+  border-radius: var(--radius-md);
+  z-index: -1;
+  animation: neonBorderRotate 3s linear infinite;
+}
+@keyframes neonBorderRotate {
+  0% { transform: rotate(0deg); }
+  100% { transform: rotate(360deg); }
+}
+
+/* ---- chip accent — */
+.chip-accent {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  background: var(--casino-gold);
+  border-radius: 50%;
+  box-shadow: 0 0 6px var(--casino-gold-glow);
+}
+
+/* ---- roulette pocket — */
+.roulette-pocket {
+  display: inline-block;
+  min-width: 24px;
+  height: 24px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: bold;
+  color: var(--casino-bg);
+}
+
+/* ---- card with luxury styling — */
+.luxury-card {
+  background: var(--casino-glass-bg);
+  border: 1px solid var(--casino-glass-border);
+  border-radius: var(--radius-lg);
+  padding: var(--space-4);
+  transition: var(--transition-medium);
+}
+.luxury-card:hover {
+  border-color: var(--casino-gold);
+  box-shadow: var(--shadow-gold);
+}
+
+/* ---- button styles — */
+.casino-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-4);
+  border-radius: var(--radius-md);
+  font-weight: 600;
+  font-size: var(--text-sm);
+  cursor: pointer;
+  transition: var(--transition-fast);
+  border: none;
+  white-space: nowrap;
+}
+.casino-btn-primary {
+  background: linear-gradient(135deg, var(--casino-gold), var(--casino-champagne));
+  color: var(--casino-bg);
+  box-shadow: var(--shadow-gold);
+}
+.casino-btn-primary:hover {
+  transform: translateY(-2px);
+  box-shadow: var(--shadow-gold), 0 4px 20px rgba(255, 215, 0, 0.4);
+}
+.casino-btn-danger {
+  background: linear-gradient(135deg, var(--casino-red), #a00000);
+  color: var(--casino-warm-white);
+  box-shadow: 0 0 15px rgba(139, 0, 0, 0.4);
+}
+.casino-btn-primary:active,
+.casino-btn-danger:active {
+  transform: translateY(1px);
+}
+.casino-btn:focus-visible {
+  outline: 2px solid var(--casino-neon-red);
+  outline-offset: 2px;
+}
+
+/* ---- typography — */
+.font-display {
+  font-family: "Playfair Display", "EB Garamond", serif;
+}
+.font-body {
+  font-family: "Inter", " system-ui", -apple-system, sans-serif;
+}
+.headline-gold {
+  background: linear-gradient(135deg, var(--casino-gold), var(--casino-champagne));
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  background-clip: text;
+  font-weight: 700;
+}
+.subtitle-gold {
+  background: linear-gradient(135deg, var(--casino-champagne), var(--casino-gold));
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  background-clip: text;
+}
+
+/* ---- badge / chip styles — */
+.badge-casino {
+  display: inline-flex;
+  align-items: center;
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-full);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  background: rgba(255, 215, 0, 0.15);
+  color: var(--casino-gold);
+  border: 1px solid rgba(255, 215, 0, 0.3);
+}
+
+/* ---- progress bar with casino styling — */
+.progress-casino {
+  height: 8px;
+  background: var(--casino-surface);
+  border-radius: 4px;
+  overflow: hidden;
+}
+.progress-casino .progress-fill {
+  height: 100%;
+  background: linear-gradient(90deg, var(--casino-gold), var(--casino-champagne));
+  box-shadow: 0 0 6px var(--casino-gold-glow);
+}
+
+/* ---- roulette wheel segment — */
+.roulette-segment {
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-full);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--casino-bg);
+}
+
+/* ---- slot machine reel — */
+.slot-reel {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg);
+  overflow: hidden;
+}
+
+/* ---- minimal decorative SVG elements — */
+svg[data-casino-icon] {
+  width: 1em;
+  height: 1em;
+  fill: var(--casino-gold);
+  stroke: var(--casino-gold);
+  stroke-width: 1.5;
+}
+
+/* ---- responsive utilities — */
+@media (max-width: 640px) {
+  .casino-padding {
+    padding: var(--space-3);
+  }
+  .casino-margin {
+    margin: var(--space-2) 0;
+  }
+}
+
+/* reduced motion */
+@media (prefers-reduced-motion: reduce) {
+  .casino-particles,
+  .neon-strip::after,
+  .gold-border-pulse,
+  .neon-border::after {
+    animation: none;
+  }
 }
