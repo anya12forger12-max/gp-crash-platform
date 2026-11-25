@@ -50,7 +50,7 @@ export function VipsSection({ onJoinClub }: { onJoinClub: () => void }) {
           <button
             type="button"
             className="gp-lift mt-8 inline-flex min-h-12 items-center gap-2 rounded-[var(--radius-card)] px-8 font-bold text-[var(--text-base)] text-white"
-            style={{ background: "linear-gradient(135deg, #fff3cf 0%, var(--casino-gold) 45%, #c98f0e 100%)", boxShadow: "0 12px 36px color-mix(in srgb, var(--casino-gold) 42%, transparent)" }}
+            style={{ background: "linear-gradient(135deg, var(--casino-gold-bright) 0%, var(--casino-gold) 45%, var(--casino-gold-deep) 100%)", boxShadow: "0 12px 36px color-mix(in srgb, var(--casino-gold) 42%, transparent)" }}
             onClick={onJoinClub}
           >
             <Crown size={18} /> Join the Club

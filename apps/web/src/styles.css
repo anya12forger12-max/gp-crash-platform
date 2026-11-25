@@ -27,6 +27,22 @@
     --casino-neon-glow: 0 0 26px color-mix(in srgb, var(--casino-gold) 42%, transparent);
   }
 
+  /* The landing layer is additive, but it must not drag a Vegas gold/red
+     palette into the cyberpunk theme. Remap its accents onto the same neon
+     tokens the rest of the app uses; gameplay/multiplier tokens stay untouched. */
+  [data-theme="cyberpunk"] {
+    --casino-velvet: #050510;
+    --casino-ink: #EAFBFF;
+    --casino-ink-soft: color-mix(in srgb, #EAFBFF 62%, #0066FF);
+    --casino-gold: #00F5FF;
+    --casino-gold-bright: #EAFBFF;
+    --casino-gold-deep: #0066FF;
+    --casino-red: #FF00A8;
+    --casino-red-deep: #A020F0;
+    --casino-purple: #A020F0;
+    --casino-neon-glow: 0 0 26px color-mix(in srgb, #00F5FF 42%, transparent);
+  }
+
   html {
     scroll-behavior: smooth;
   }
@@ -309,7 +325,13 @@
 
 /* Gold-gradient headline text with a slow shine sweep. */
 .casino-gold-text {
-  background-image: linear-gradient(92deg, #8a5a06 0%, #ffe08a 20%, var(--casino-gold) 42%, var(--casino-gold-deep) 60%, #ffe08a 80%, #8a5a06 100%);
+  background-image: linear-gradient(92deg,
+    color-mix(in srgb, var(--casino-gold-deep) 55%, var(--casino-velvet)) 0%,
+    var(--casino-gold-bright) 20%,
+    var(--casino-gold) 42%,
+    var(--casino-gold-deep) 60%,
+    var(--casino-gold-bright) 80%,
+    color-mix(in srgb, var(--casino-gold-deep) 55%, var(--casino-velvet)) 100%);
   background-size: 200% auto;
   -webkit-background-clip: text;
   background-clip: text;
@@ -320,7 +342,9 @@
 
 /* Glassmorphism panel for the jackpot readout and promo rails. */
 .casino-glass {
-  background: linear-gradient(160deg, rgba(24, 29, 42, 0.72), rgba(11, 8, 20, 0.78));
+  background: linear-gradient(160deg,
+    color-mix(in srgb, var(--surface) 72%, transparent),
+    color-mix(in srgb, var(--bg) 78%, transparent));
   border: 1px solid color-mix(in srgb, var(--casino-gold) 32%, transparent);
   -webkit-backdrop-filter: blur(14px) saturate(140%);
   backdrop-filter: blur(14px) saturate(140%);
@@ -358,7 +382,7 @@
 /* Gold neon glow for the primary stage CTA. */
 .gp-glow-gold {
   box-shadow: 0 10px 34px color-mix(in srgb, var(--casino-gold) 40%, transparent),
-              inset 0 1px 0 color-mix(in srgb, #ffffff 60%, transparent);
+              inset 0 1px 0 color-mix(in srgb, #EAFBFF 60%, transparent);
 }
 
 /* The demo toast slides in over the glass stage. */

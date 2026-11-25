@@ -58,7 +58,7 @@ export function CasinoNav() {
             size="sm"
             className="hidden md:inline-flex"
             onClick={() => goAuth("/register")}
-            style={{ background: "linear-gradient(135deg, #fff3cf 0%, var(--casino-gold) 45%, #c98f0e 100%)", color: "#241a04" }}
+            style={{ background: "linear-gradient(135deg, var(--casino-gold-bright) 0%, var(--casino-gold) 45%, var(--casino-gold-deep) 100%)", color: "var(--casino-velvet)" }}
           >
             <Crown size={14} /> Join Now
           </Button>
@@ -95,7 +95,7 @@ export function CasinoNav() {
             <Button
               className="h-12"
               onClick={() => goAuth("/register")}
-              style={{ background: "linear-gradient(135deg, #fff3cf 0%, var(--casino-gold) 45%, #c98f0e 100%)", color: "#241a04" }}
+              style={{ background: "linear-gradient(135deg, var(--casino-gold-bright) 0%, var(--casino-gold) 45%, var(--casino-gold-deep) 100%)", color: "var(--casino-velvet)" }}
             >
               <Crown size={16} /> Join Now
             </Button>

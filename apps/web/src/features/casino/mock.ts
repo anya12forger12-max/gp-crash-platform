@@ -59,7 +59,7 @@ export const CASINO_GAMES: readonly CasinoGame[] = [
     emoji: "♦️",
     tagline: "Private rooms, high roller tables",
     description: "Mini and standard tables for high-roller play in velvet rooms.",
-    gradient: "linear-gradient(135deg, var(--casino-purple) 0%, #1e1b4b 100%)",
+    gradient: "linear-gradient(135deg, var(--casino-purple) 0%, var(--casino-velvet) 100%)",
     rtp: "98.8%",
   },
   {
@@ -89,7 +89,7 @@ export const PROMOS: readonly CasinoPromo[] = [
     body: "Claim 1,000 fictional demo credits plus a free spin on your first visit.",
     tag: "New player",
     emoji: "🎁",
-    gradient: "linear-gradient(135deg, #ffe08a 0%, #f5c453 45%, #c98f0e 100%)",
+    gradient: "linear-gradient(135deg, var(--casino-gold-bright) 0%, var(--casino-gold) 45%, var(--casino-gold-deep) 100%)",
   },
   {
     id: "daily",
@@ -97,7 +97,7 @@ export const PROMOS: readonly CasinoPromo[] = [
     body: "A fresh neon pack every local midnight. Streaks unlock bigger multipliers.",
     tag: "Every day",
     emoji: "🌅",
-    gradient: "linear-gradient(135deg, #ff8fa3 0%, #c81e2e 100%)",
+    gradient: "linear-gradient(135deg, color-mix(in srgb, var(--casino-red) 60%, var(--casino-ink)) 0%, var(--casino-red-deep) 100%)",
   },
   {
     id: "vip",
@@ -105,7 +105,7 @@ export const PROMOS: readonly CasinoPromo[] = [
     body: "Gold-tier perks: priority tables, private rooms and dedicated host.",
     tag: "Loyalty",
     emoji: "👑",
-    gradient: "linear-gradient(135deg, #ffe08a 0%, #a855f7 100%)",
+    gradient: "linear-gradient(135deg, var(--casino-gold-bright) 0%, var(--casino-purple) 100%)",
   },
   {
     id: "lucky",
@@ -113,7 +113,7 @@ export const PROMOS: readonly CasinoPromo[] = [
     body: "One free spin daily on the wheel — every spin buys a second chance.",
     tag: "Free play",
     emoji: "🎡",
-    gradient: "linear-gradient(135deg, #22d3ee 0%, #3b82f6 100%)",
+    gradient: "linear-gradient(135deg, var(--casino-gold) 0%, var(--info) 100%)",
   },
   {
     id: "neon",
@@ -121,7 +121,7 @@ export const PROMOS: readonly CasinoPromo[] = [
     body: "Weekend-only double gold multipliers across every table in the house.",
     tag: "Limited time",
     emoji: "✨",
-    gradient: "linear-gradient(135deg, #f472b6 0%, #7c3aed 100%)",
+    gradient: "linear-gradient(135deg, var(--casino-red) 0%, var(--casino-purple) 100%)",
   },
 ];
 
@@ -140,7 +140,7 @@ export const VIP_TIERS: readonly VipTier[] = [
     emoji: "🥈",
     price: "$25 / month",
     headline: "The regular floor",
-    color: "#c0c0d0",
+    color: "var(--casino-ink-soft)",
     benefits: ["Weekly cashback", "Standard tournaments"],
   },
   {
@@ -148,7 +148,7 @@ export const VIP_TIERS: readonly VipTier[] = [
     emoji: "🥇",
     price: "$99 / month",
     headline: "The gold card",
-    color: "#f5c453",
+    color: "var(--casino-gold)",
     benefits: ["Monthly rakeback", "Private rooms", "Dedicated host"],
   },
   {
@@ -156,7 +156,7 @@ export const VIP_TIERS: readonly VipTier[] = [
     emoji: "💠",
     price: "$299 / month",
     headline: "Platinum tier",
-    color: "#c4b5fd",
+    color: "var(--casino-purple)",
     benefits: ["Weekly rakeback", "High roller tables", "Luxury suite"],
   },
   {
@@ -164,7 +164,7 @@ export const VIP_TIERS: readonly VipTier[] = [
     emoji: "💎",
     price: "$999 / month",
     headline: "The penthouse",
-    color: "#7dd3fc",
+    color: "var(--casino-gold)",
     benefits: ["Unlimited rakeback", "Penthouse suite", "Concierge service"],
   },
 ];

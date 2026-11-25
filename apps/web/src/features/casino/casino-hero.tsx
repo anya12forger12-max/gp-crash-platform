@@ -91,8 +91,8 @@ export function CasinoHero({ onExploreGames, onJoinClub }: { onExploreGames: () 
             onClick={onExploreGames}
             className="h-14 rounded-[var(--radius-card)] px-8 uppercase tracking-[0.2em]"
             style={{
-              background: "linear-gradient(135deg, #fff3cf 0%, var(--casino-gold) 45%, #c98f0e 100%)",
-              color: "#241a04",
+              background: "linear-gradient(135deg, var(--casino-gold-bright) 0%, var(--casino-gold) 45%, var(--casino-gold-deep) 100%)",
+              color: "var(--casino-velvet)",
               boxShadow: "0 12px 36px color-mix(in srgb, var(--casino-gold) 42%, transparent)",
             }}
           >
