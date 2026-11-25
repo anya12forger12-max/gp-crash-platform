@@ -2,6 +2,12 @@ FROM composer:2 AS vendor
 
 WORKDIR /app
 COPY composer.json composer.lock ./
+# The optimized autoloader scans the classmap directories declared in
+# composer.json. Copying only the manifests left `database/seeds` absent and
+# made every image build fail before Laravel was even unpacked into the final
+# stage; copy the two source trees the autoloader needs here.
+COPY app ./app
+COPY database ./database
 RUN composer install \
       --no-interaction \
       --no-scripts \
