@@ -791,4 +791,13 @@ Three go/no-go decisions resolved:
   operator cannot recompute a valid digest from a leaked source constant any
   more.
 
+- **The admin edge allowlist starts empty.** The original RFC1918 placeholders
+  in `infra/nginx/default.conf` were broader than any operator identity and
+  would silently allow any host on the private network to reach the admin
+  surface. With the real VPN/office CIDRs not supplied, the safest choice is to
+  default every address to denied and require an explicit deployment-time
+  allowlist entry. This is a deliberate fail-closed deviation from a convenient
+  local default: no wildcard is present, and adding ranges is an operator
+  decision, not a code default.
+
 
