@@ -3,11 +3,12 @@
 Real-money crash game platform: 12 Fastify microservices, a React web client, a
 Capacitor Android shell, and a red-team detection harness.
 
-**Status: partial implementation — not deployable.** Several declared services
-have no source code (currently: `chat`, `codenames`, `game-engine`, `gin-rummy`,
-`leaderboard`, `pictionary` — only `node_modules/` present). It is **not** licensed to operate,
-and it has not been through the regulatory work that real-money gaming requires.
-See [Licensing and compliance](#licensing-and-compliance) — that section is not
+**Status: deployable as a local stack, not licensed for real-money operation.**
+All declared services have source code and `docker compose -f
+infra/docker-compose.stack.yml up -d --build` brings the whole platform up after
+`pnpm migrate`. It is **not** licensed to operate, and it has not been through
+the regulatory work that real-money gaming requires. See
+[Licensing and compliance](#licensing-and-compliance) — that section is not
 boilerplate, and it is the reason this README does not claim the platform is
 production-ready.
 

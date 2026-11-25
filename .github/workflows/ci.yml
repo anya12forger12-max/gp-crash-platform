@@ -100,6 +100,14 @@ jobs:
       - name: typecheck
         run: pnpm -r typecheck
 
+      # `pnpm seed` and `pnpm ota:publish` were documented deployment commands
+      # whose files did not exist, and neither lint nor tests noticed. Keep the
+      # deploy surface executable and the OTA zip/checksum contract checked.
+      - name: deployment commands resolve and produce a verified bundle
+        run: |
+          node scripts/deploy-readiness-check.mjs
+          node --test scripts/ota-publish.test.mjs scripts/deploy-readiness-check.test.mjs
+
   dependencies:
     name: dependencies
     runs-on: ubuntu-latest

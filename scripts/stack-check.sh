@@ -8,7 +8,7 @@
 # What this asserts, without needing to boot 14 containers on every commit:
 #
 #   * it parses, and declares every service that has a Dockerfile
-#   * every service has a healthcheck, so `docker-compose ps` can report readiness
+#   * every service has a healthcheck, so `docker compose ps` can report readiness
 #     rather than leaving an operator to guess when the stack is up
 #   * every service's DATABASE_URL selects the schema that service's own migrate
 #     script declares -- `responsible-gaming` owns `responsible_gaming`, not
