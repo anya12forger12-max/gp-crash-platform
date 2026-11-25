@@ -95,9 +95,10 @@ describe("legacy Aviator REST compatibility", () => {
     const { app, proxy } = await appWith(undefined, undefined);
     try {
       const res = await app.inject({ method: "GET", url: "/api/internal/bets/place" });
-      // Unknown /api paths are not public, so the auth hook stops them with 401;
-      // either way nothing reaches an upstream service.
-      expect([401, 404]).toContain(res.statusCode);
+      // The fixed compatibility surface answers 404 for everything it does not
+      // map, instead of bouncing anonymous scanners through the player auth hook.
+      expect(res.statusCode).toBe(404);
+      expect(res.json().error.code).toBe("NOT_FOUND");
       expect(proxy).not.toHaveBeenCalled();
     } finally {
       await app.close();

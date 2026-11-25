@@ -26,7 +26,8 @@ Route /v1/* to the correct internal service:
 | /v1/promotions | Promotions Service |
 | /v1/admin | Admin & Risk Service |
 Validate JWT on authenticated routes; inject X-User-Id and X-Device-Id headers downstream
-Public routes (no JWT): /v1/auth/register, /v1/auth/login, /v1/auth/refresh, /v1/app/version, /v1/payments/webhook/*
+Public routes (no JWT): /v1/auth/register, /v1/auth/login, /v1/auth/refresh, /v1/auth/password/forgot, /v1/auth/password/reset, /v1/app/version, /v1/payments/webhook/*
+The gateway forwards provider signature headers and the exact request bytes to `/v1/payments/webhook/*` so Payment can verify the HMAC over what the provider sent.
 Admin routes validate admin JWT with role claim
 Rate limiting per user **and** source IP using Redis key `ratelimit:{userId}:{ip}` (or `ratelimit:{ip}` when anonymous), with a fixed TTL window. Failed authentications are counted in a separate per-IP bucket so invalid-token floods cannot bypass budgets keyed on a verified user.
 Attach request ID to every request for tracing

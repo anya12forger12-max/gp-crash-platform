@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
-import { ApiError, bindApi, endpoints } from "../src/api/client.js";
+import { ApiError, bindApi, endpoints, uuidV4 } from "../src/api/client.js";
 
 /**
  * The client half of the API contract, checked against bodies copied from the
@@ -238,5 +238,28 @@ describe("an expired access token is refreshed, not logged out", () => {
     ]);
     expect(fetchMock.mock.calls).toHaveLength(3);
     expect(fetchMock.mock.calls[2][1].headers.authorization).toBe("Bearer fresh");
+  });
+});
+
+describe("the idempotency contract on the wire", () => {
+  it("generates UUIDv4-shaped keys from CSPRNG bytes", () => {
+    expect(uuidV4()).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+  });
+
+  it("promotes a body key to the Idempotency-Key header on money routes", async () => {
+    answer({ paymentId: "p-1", status: "pending", requiresApproval: true });
+    const key = uuidV4();
+    await endpoints.createWithdrawal({ amount: "10", destination: { address: "wallet-1" }, idempotencyKey: key });
+    const init = fetchMock.mock.calls[0]?.[1] as RequestInit;
+    expect((init.headers as Record<string, string>)["idempotency-key"]).toBe(key);
+  });
+
+  it("creates a key when a money-route caller did not pass one", async () => {
+    answer({ paymentId: "p-2", address: "TAddress", qrData: "qr", requiredConfirmations: 1, expiresInSeconds: 600 });
+    await endpoints.depositCrypto({ coin: "USDT", network: "TRC20" });
+    const init = fetchMock.mock.calls[0]?.[1] as RequestInit;
+    expect((init.headers as Record<string, string>)["idempotency-key"]).toMatch(
+      /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+    );
   });
 });

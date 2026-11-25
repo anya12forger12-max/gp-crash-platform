@@ -1,5 +1,8 @@
 import { canonicalClientIp, parseTrustedProxies, registerErrorHandler, fetchWithTimeout, CircuitBreaker } from "@gp/config";
 import { randomUUID } from "node:crypto";
+import { Readable } from "node:stream";
+import { fileURLToPath } from "node:url";
+import { parse as parseYaml } from "yaml";
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
 import cors, { type FastifyCorsOptions } from "@fastify/cors";
 import helmet from "@fastify/helmet";
@@ -23,6 +26,8 @@ import {
 declare module "fastify" {
   interface FastifyRequest {
     gateway?: GatewayContext;
+    /** Exact provider bytes for HMAC-authenticated payment webhooks. */
+    rawBody?: string;
   }
 }
 
@@ -30,7 +35,13 @@ const PUBLIC_PATHS = new Set<string>([
   "/v1/auth/register",
   "/v1/auth/login",
   "/v1/auth/refresh",
+  // Password recovery is explicitly unauthenticated (02_API.md L166-167 and
+  // 06_FRONTEND.md): a logged-out player cannot present a bearer token here.
+  "/v1/auth/password/forgot",
+  "/v1/auth/password/reset",
   "/v1/app/version",
+  // REST DoD #4: API documentation is a public developer surface.
+  "/docs",
   "/v1/payments/webhook/crypto",
   "/v1/payments/webhook/fiat",
   // Admin login mints the admin JWT from email+password+TOTP (no bearer yet).
@@ -62,6 +73,10 @@ const RATE_LIMITED_PUBLIC_PATHS = new Set<string>([
   "/v1/auth/register",
   "/v1/auth/login",
   "/v1/auth/refresh",
+  // OTP guessing is credential guessing too: keep recovery on the same tight
+  // per-IP budget as login while leaving the routes anonymous.
+  "/v1/auth/password/forgot",
+  "/v1/auth/password/reset",
   "/v1/admin/auth/login",
 ]);
 
@@ -131,7 +146,17 @@ function matchOrigin(cfg: CorsConfig) {
 function isPublic(path: string): boolean {
   // Socket.IO may append a namespace/engine segment after the mount point;
   // the auth hook must not turn those polling calls into 401s.
-  return PUBLIC_PATHS.has(path) || path === "/socket.io" || path.startsWith("/socket.io/");
+  if (path === "/socket.io" || path.startsWith("/socket.io/")) return true;
+  /**
+   * `/api/*` is a fixed four-path compatibility surface, not a wildcard proxy.
+   * Three history reads are anonymous; `my-info` is bound to the JWT subject.
+   * Every other path is public *to the auth hook* so the route handler can
+   * answer its deliberate 404 instead of an unrelated 401. The allowlist in
+   * `aviatorApiTarget()` remains the only thing that decides what is mapped.
+   */
+  if (path === "/api/my-info") return false;
+  if (path === "/api" || path.startsWith("/api/")) return true;
+  return PUBLIC_PATHS.has(path);
 }
 
 function extractBearer(authorization: string | undefined): string | null {
@@ -227,6 +252,76 @@ function deny(
     },
   };
   return reply.code(status).send(body);
+}
+
+interface OpenApiDoc {
+  openapi?: string;
+  info?: Record<string, unknown>;
+  servers?: unknown[];
+  paths?: Record<string, Record<string, unknown>>;
+  components?: Record<string, Record<string, unknown>>;
+  tags?: Array<{ name: string; [key: string]: unknown }>;
+}
+
+let openApiJson: Promise<Record<string, unknown>> | null = null;
+
+/**
+ * REST DoD #4 wants one OpenAPI JSON document at `:8080/docs`. The per-service
+ * YAML files are the source of truth; merge them here instead of maintaining a
+ * second hand-written contract that would drift the moment a service changes.
+ * Paths merge by method so two services cannot silently overwrite each other's
+ * operations on a shared path.
+ */
+async function consolidatedOpenApi(): Promise<Record<string, unknown>> {
+  if (openApiJson) return openApiJson;
+  openApiJson = (async () => {
+    const { readdir, readFile } = await import("node:fs/promises");
+    const { join } = await import("node:path");
+    // Resolve from this module, not process.cwd(): tests run from the package
+    // directory while the container runs from the workspace root.
+    const root = fileURLToPath(new URL("../../..", import.meta.url));
+    const merged: Required<Pick<OpenApiDoc, "openapi" | "info" | "servers" | "paths" | "components" | "tags">> = {
+      openapi: "3.0.3",
+      info: {
+        title: "GP Platform API",
+        version: "0.1.0",
+        description: "Consolidated gateway and service API surface. Individual service specs remain authoritative for implementation details.",
+      },
+      servers: [{ url: "http://localhost:8080" }],
+      paths: {},
+      components: {},
+      tags: [],
+    };
+    const entries = await readdir(join(root, "services"), { withFileTypes: true });
+    for (const entry of entries) {
+      if (!entry.isDirectory()) continue;
+      let text: string;
+      try {
+        text = await readFile(join(root, "services", entry.name, "openapi.yaml"), "utf-8");
+      } catch {
+        continue;
+      }
+      const spec = parseYaml(text) as OpenApiDoc | null;
+      if (!spec || typeof spec !== "object") continue;
+      for (const [path, operations] of Object.entries(spec.paths ?? {})) {
+        merged.paths[path] = { ...(merged.paths[path] ?? {}), ...operations };
+      }
+      for (const [section, values] of Object.entries(spec.components ?? {})) {
+        if (!values || typeof values !== "object") continue;
+        merged.components[section] = { ...(merged.components[section] ?? {}), ...values };
+      }
+      for (const tag of spec.tags ?? []) {
+        if (tag && typeof tag.name === "string" && !merged.tags.some((t) => t.name === tag.name)) {
+          merged.tags.push(tag);
+        }
+      }
+    }
+    return merged as unknown as Record<string, unknown>;
+  })().catch((err: unknown) => {
+    openApiJson = null;
+    throw err;
+  });
+  return openApiJson;
 }
 
 /**
@@ -368,6 +463,29 @@ export async function buildGateway(opts: GatewayBuildOptions): Promise<FastifyIn
     trustProxy: env.TRUSTED_PROXY_IPS,
   });
   registerErrorHandler(app);
+
+  /**
+   * Payment providers sign the exact bytes they sent. Parsing and re-serialising
+   * the body here changes whitespace, key order and non-ASCII escaping, so the
+   * downstream HMAC check fails for legitimate callbacks and deposits are never
+   * credited. Capture the raw bytes on the webhook paths only, then hand a copy
+   * of the same stream back to Fastify's normal JSON parser.
+   */
+  app.addHook("preParsing", async (req, _reply, payload) => {
+    if (!req.url?.startsWith("/v1/payments/webhook/")) return payload;
+    if (!payload) return payload;
+    const chunks: Buffer[] = [];
+    if (typeof payload === "string") {
+      chunks.push(Buffer.from(payload, "utf8"));
+    } else if (Buffer.isBuffer(payload)) {
+      chunks.push(payload);
+    } else {
+      for await (const chunk of payload as AsyncIterable<Buffer>) chunks.push(Buffer.from(chunk));
+    }
+    const raw = Buffer.concat(chunks);
+    req.rawBody = raw.toString("utf8");
+    return Readable.from([raw]);
+  });
 
   // Baseline response headers. This is a JSON API that fronts every other
   // service, so it is the one place that has to get these right on behalf of all
@@ -578,17 +696,14 @@ export async function buildGateway(opts: GatewayBuildOptions): Promise<FastifyIn
   app.get("/ready", healthHandler);
   app.get("/v1/health", healthHandler);
 
-  // Consolidated OpenAPI spec (REST DoD #4). Serves the gateway's own spec;
-  // upstream specs live in each service's openapi.yaml and are linked here.
+  // Consolidated OpenAPI spec (REST DoD #4): JSON, public, and assembled from
+  // the service specs rather than duplicated by hand.
   app.get("/docs", async (_req, reply) => {
-    const { readFile } = await import("node:fs/promises");
-    const { join } = await import("node:path");
     try {
-      const spec = await readFile(join(process.cwd(), "openapi.yaml"), "utf-8");
-      reply.header("content-type", "application/yaml");
-      return reply.code(200).send(spec);
+      const spec = await consolidatedOpenApi();
+      return reply.header("content-type", "application/json; charset=utf-8").code(200).send(spec);
     } catch {
-      return reply.code(404).send({ error: { code: "NOT_FOUND", message: "OpenAPI spec not found" } });
+      return deny(reply, 503, ERROR_CODES.SERVICE_UNAVAILABLE, "OpenAPI spec unavailable");
     }
   });
 
@@ -710,6 +825,15 @@ export async function buildGateway(opts: GatewayBuildOptions): Promise<FastifyIn
       if (typeof idempotencyKey === "string" && idempotencyKey.length > 0) {
         headers["idempotency-key"] = idempotencyKey;
       }
+      // Provider webhooks authenticate with an HMAC in these headers. A strict
+      // whitelist is correct for normal traffic, but dropping them here meant
+      // Payment could never verify a single callback through the gateway.
+      if (path.startsWith("/v1/payments/webhook/")) {
+        for (const name of ["x-signature", "x-provider-signature"]) {
+          const value = req.headers[name];
+          if (typeof value === "string") headers[name] = value;
+        }
+      }
       // Player identity headers are only meaningful for player-scoped upstreams;
       // admin-risk derives its own identity from the admin JWT and must receive
       // the bearer token untouched so its ip/user-agent binding check still holds.
@@ -744,7 +868,14 @@ export async function buildGateway(opts: GatewayBuildOptions): Promise<FastifyIn
       if (typeof userAgent === "string" && userAgent.length > 0) {
         headers["user-agent"] = userAgent;
       }
-      const body = req.body === undefined ? undefined : JSON.stringify(req.body);
+      // Webhook signatures cover the provider's exact bytes, so forward the
+      // captured original instead of our re-serialisation of the parsed JSON.
+      const isWebhook = path.startsWith("/v1/payments/webhook/");
+      const body = isWebhook && req.rawBody !== undefined
+        ? req.rawBody
+        : req.body === undefined
+          ? undefined
+          : JSON.stringify(req.body);
       try {
         const res = await proxy(target.toString(), {
           method: req.method,

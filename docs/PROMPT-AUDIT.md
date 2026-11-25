@@ -107,6 +107,16 @@ findings, not a new set of open items.
 | Gateway | Query strings were dropped on proxying; socket peer IP was spoofable via a forwarded header; limiter failures failed open | **FIXED** `76024a4` |
 | OTA / migrations | Blocked native updates lacked an APK URL; new migrations had no enforced naming convention | **FIXED** `6124854`, documented deviation in `DECISIONS.md` |
 
+### Gaming-app API sweep (2026-11-25)
+
+| Area | Finding | Status |
+|---|---|---|
+| Gateway → Payment | Webhook signature headers were dropped and the body was re-serialised before proxying, so every provider callback failed HMAC verification and deposits were never credited | **FIXED** — `x-signature`/`x-provider-signature` forwarded and exact bytes preserved on `/v1/payments/webhook/*` |
+| Gateway → Auth | Password forgot/reset were treated as authenticated even though the SPA sends them anonymously | **FIXED** — both routes public and kept on the tight per-IP OTP budget |
+| Gateway | Unknown `/api/*` paths answered 401 from the auth hook instead of the fixed-surface 404 | **FIXED** — all `/api/*` except `my-info` public to the allowlist, which remains the sole route authority |
+| Gateway | `/docs` needed a bearer token and returned YAML, while REST DoD #4 requires public JSON | **FIXED** — consolidated service OpenAPI JSON, assembled from each `openapi.yaml` |
+| Web client | Money routes put idempotency keys only in bodies, and socket bets used a non-UUID `bet-…` prefix | **FIXED** — `Idempotency-Key` header promoted from the body, keys are CSPRNG UUIDv4 |
+
 ---
 
 ## Remaining work

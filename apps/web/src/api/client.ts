@@ -74,6 +74,17 @@ export function secureRandomId(bytes = 16): string {
 }
 
 /**
+ * The REST contract requires `Idempotency-Key: <UUIDv4>` (REST prompt §1).
+ * Derive the version/variant nibbles from CSPRNG bytes rather than adding a
+ * second randomness source: the key stays unpredictable and schema-valid.
+ */
+export function uuidV4(): string {
+  const h = secureRandomId(16);
+  const variant = ((parseInt(h[16] ?? "0", 16) & 0x3) | 0x8).toString(16);
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-${variant}${h.slice(17, 20)}-${h.slice(20)}`;
+}
+
+/**
  * Best-effort browser fingerprint for risk clustering on the backend. It is
  * telemetry, not authentication: a stable digest of ambient device signals,
  * never a secret. Hashed so raw renderer/screen details do not leave the
@@ -158,6 +169,10 @@ export async function api<T>(path: string, opts: RequestOptions = {}): Promise<T
   const timeoutId = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
 
   const hasBody = opts.body !== undefined;
+  const bodyRecord = hasBody && typeof opts.body === "object" && opts.body !== null && !Array.isArray(opts.body)
+    ? opts.body as Record<string, unknown>
+    : undefined;
+  const idempotencyKey = bodyRecord?.idempotencyKey;
   const res = await fetch(`${BASE}${path}`, {
     method: opts.method ?? "GET",
     headers: {
@@ -166,6 +181,10 @@ export async function api<T>(path: string, opts: RequestOptions = {}): Promise<T
       // must not claim a JSON body; sending one made every logout answer 400.
       ...(hasBody ? { "content-type": "application/json" } : {}),
       ...(token ? { authorization: `Bearer ${token}` } : {}),
+      // Balance-changing endpoints already carry the key in the body for the
+      // services that accept it there. Promote the same value to the contract
+      // header so strict upstreams can dedupe without a second code path.
+      ...(typeof idempotencyKey === "string" ? { "idempotency-key": idempotencyKey } : {}),
       "x-device-fingerprint": await deviceFingerprint(),
     },
     body: hasBody ? JSON.stringify(opts.body) : undefined,
@@ -644,12 +663,18 @@ export const endpoints = {
   depositCrypto: (body: { coin: string; network: string; idempotencyKey?: string }) =>
     api<{ paymentId: string; address: string; qrData: string; requiredConfirmations: number; expiresInSeconds: number }>(
       "/v1/payments/deposit/crypto",
-      { method: "POST", body },
+      { method: "POST", body: { ...body, idempotencyKey: body.idempotencyKey ?? uuidV4() } },
     ),
   depositFiat: (body: { amount: string; currency?: string; provider?: string; idempotencyKey?: string }) =>
-    api<{ paymentId: string; redirectUrl: string }>("/v1/payments/deposit/fiat", { method: "POST", body }),
+    api<{ paymentId: string; redirectUrl: string }>("/v1/payments/deposit/fiat", {
+      method: "POST",
+      body: { ...body, idempotencyKey: body.idempotencyKey ?? uuidV4() },
+    }),
   createWithdrawal: (body: { method?: string; amount: string; currency?: string; destination: Record<string, unknown>; idempotencyKey?: string }) =>
-    api<{ paymentId: string; status: string; requiresApproval: boolean }>("/v1/payments/withdraw", { method: "POST", body }),
+    api<{ paymentId: string; status: string; requiresApproval: boolean }>("/v1/payments/withdraw", {
+      method: "POST",
+      body: { ...body, idempotencyKey: body.idempotencyKey ?? uuidV4() },
+    }),
   paymentStatus: (id: string) =>
     api<{
       id: string; direction: string; method: string; currency: string; amount: string;

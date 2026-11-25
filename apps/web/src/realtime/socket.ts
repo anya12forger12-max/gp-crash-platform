@@ -16,7 +16,7 @@
  */
 
 import { io, type Socket } from "socket.io-client";
-import { secureRandomId, type PokerTableSnapshot } from "../api/client.js";
+import { uuidV4, type PokerTableSnapshot } from "../api/client.js";
 import type { AppDispatch, RootState } from "../app/store.js";
 import {
   balanceUpdated,
@@ -396,7 +396,7 @@ export function realtimeSocket(): RealtimeSocket | null {
   return activeSocket;
 }
 
-/** A fresh idempotency key per bet attempt, so a retry cannot double-place. */
+/** A fresh UUIDv4 per bet attempt, so a retry cannot double-place. */
 export function newIdempotencyKey(): string {
-  return `bet-${secureRandomId(16)}`;
+  return uuidV4();
 }
