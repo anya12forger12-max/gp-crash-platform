@@ -156,7 +156,14 @@ export function HistoryDetailScreen() {
         <Row label="Placed" value={<TimeAgo at={bet.placedAt} />} />
       </Card>
       {bet.roundId ? (
-        <Button fullWidth onClick={() => navigate(`/fairness/verify/${bet.roundId}`)}>
+        <Button
+          fullWidth
+          onClick={() =>
+            navigate(`/fairness/verify/${encodeURIComponent(bet.roundId)}`, {
+              state: bet.serverSeedHash ? { commitment: bet.serverSeedHash } : undefined,
+            })
+          }
+        >
           Verify this round
         </Button>
       ) : null}

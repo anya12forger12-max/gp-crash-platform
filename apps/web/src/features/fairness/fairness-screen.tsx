@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useLocation, useParams } from "react-router-dom";
 import { Card } from "@gp/ui";
 
 import { endpoints } from "../../api/client.js";
@@ -22,8 +23,14 @@ import { verifyServerSeed } from "./verify.js";
  * whether the operator is honest proves nothing.
  */
 export function FairnessScreen() {
+  const { roundId } = useParams();
+  const location = useLocation();
+  // The history detail screen already knows the round's published commitment.
+  // Hand it over so "Verify this round" opens the verifier prefilled instead
+  // of dropping the user on a blank form.
+  const prefilled = (location.state as { commitment?: string } | null)?.commitment;
   const [seed, setSeed] = useState("");
-  const [commitment, setCommitment] = useState("");
+  const [commitment, setCommitment] = useState(prefilled ?? "");
   const [result, setResult] = useState<{ ok: boolean; computed?: string; problem?: string } | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -69,6 +76,12 @@ export function FairnessScreen() {
         the seed afterwards without the digest changing. When the round ends the seed is revealed, and
         you can check the two agree. The digest is computed in your browser.
       </p>
+      {roundId ? (
+        <p className="mt-2 text-xs text-[var(--text-muted)]">
+          Verifying round <code className="font-mono">{roundId}</code>. Enter that round&rsquo;s revealed
+          server seed below.
+        </p>
+      ) : null}
 
       <Card className="mt-4 p-4">
         <h2 className="text-sm font-semibold text-[var(--text-2xl)]">1. Record the published commitment</h2>
