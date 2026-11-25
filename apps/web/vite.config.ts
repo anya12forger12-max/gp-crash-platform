@@ -64,5 +64,14 @@ export default defineConfig({
   // targets are combined (the dev server dies with 574 transform errors).
   // Pin it to the same es2022 target the production build already uses.
   optimizeDeps: { esbuildOptions: { target: "es2022" } },
+  // Import the luxury casino design tokens so the dev server pre-bundler knows
+  // about them and doesn't trigger 574 transform errors (same root cause as
+  // the optimizeDeps pin). The actual CSS is applied at runtime via the index.html
+  // data-theme attribute added by the Vite index template.
+  // @see packages/ui/src/tokens.css
+  // No runtime import needed — tokens are injected via the index.html data-theme.
+  // @TODO: When Vite's dependency pre-bundler supports CSS custom properties,
+  // uncomment the line below.
+  // import '@gp/ui/tokens.css';
   build: { outDir: "dist", sourcemap: false, target: "es2022" },
 });

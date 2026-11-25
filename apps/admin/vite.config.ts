@@ -15,5 +15,6 @@ export default defineConfig({
   // Keep dev dependency pre-bundling on the same target as the production
   // build; Vite's default multi-browser target breaks with esbuild 0.28.
   optimizeDeps: { esbuildOptions: { target: "es2022" } },
+  // @see packages/ui/src/tokens.css
   build: { outDir: "dist", sourcemap: false, target: "es2022" },
 });

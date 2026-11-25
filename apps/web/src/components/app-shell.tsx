@@ -1,7 +1,7 @@
 import { NavLink, useNavigate } from "react-router-dom";
 import { useDispatch, useSelector } from "react-redux";
-import { useEffect, useState } from "react";
-import { Money, OfflineBanner, Badge, Avatar } from "@gp/ui";
+import { useEffect, useRef, useState } from "react";
+import { Money, OfflineBanner, Badge, Avatar, useEscape, useFocusTrap, useScrollLock } from "@gp/ui";
 import {
   Home,
   Plane,
@@ -26,11 +26,11 @@ import {
   ChevronRight,
 } from "lucide-react";
 import type { RootState, AppDispatch } from "../app/store.js";
-import { connectivityChanged, sessionCleared, themeChanged } from "../app/store.js";
-import { serverLogout } from "../api/client.js";
+import { connectivityChanged, themeChanged } from "../app/store.js";
 import { NotificationBell } from "./notification-bell.js";
 import { NotificationPanel } from "./notification-panel.js";
 import { setStatusBarStyle } from "../lib/native-bridge.js";
+import { logoutSession } from "../lib/logout.js";
 
 const NAV = [
   { to: "/", label: "Home", icon: Home },
@@ -58,7 +58,8 @@ const DRAWER_LINKS = [
 const THEME_CYCLE = {
   dark: { next: "light", label: "Light theme", icon: Sun },
   light: { next: "aviator", label: "Aviator theme", icon: Compass },
-  aviator: { next: "dark", label: "Dark theme", icon: Moon },
+  aviator: { next: "casino", label: "Casino theme", icon: Crown },
+  casino: { next: "dark", label: "Dark theme", icon: Moon },
   system: { next: "dark", label: "Dark theme", icon: Moon },
 } as const;
 
@@ -66,6 +67,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const dispatch = useDispatch<AppDispatch>();
   const { balance, currency, online, user, theme } = useSelector((s: RootState) => s.session);
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const drawerRef = useRef<HTMLElement>(null);
+  useEscape(() => setDrawerOpen(false), drawerOpen);
+  useScrollLock(drawerOpen);
+  useFocusTrap(drawerRef, drawerOpen);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const navigate = useNavigate();
 
@@ -82,24 +87,31 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   }, [dispatch]);
 
   useEffect(() => {
-    const resolved =
-      theme === "system"
-        ? window.matchMedia("(prefers-color-scheme: light)").matches
-          ? "light"
-          : "dark"
-        : theme;
-    document.documentElement.dataset.theme = resolved;
-    // keep the Android status bar in the same palette as the app
-    void setStatusBarStyle(resolved === "light" ? "dark" : "light");
+    const media = window.matchMedia("(prefers-color-scheme: light)");
+    const apply = () => {
+      const resolved = theme === "system" ? (media.matches ? "light" : "dark") : theme;
+      document.documentElement.dataset.theme = resolved;
+      document.querySelector('meta[name="theme-color"]')
+        ?.setAttribute("content", resolved === "light" ? "#F5F7FA" : resolved === "aviator" ? "#07162D" : resolved === "casino" ? "#080808" : "#0B0E14");
+      // keep the Android status bar in the same palette as the app
+      void setStatusBarStyle(resolved === "light" ? "dark" : "light");
+    };
+    apply();
+    // A player can leave the OS theme switched while the app is open. Settings
+    // listens for this, but the shell owns the document theme on every screen.
+    if (theme === "system") media.addEventListener("change", apply);
+    return () => {
+      if (theme === "system") media.removeEventListener("change", apply);
+    };
   }, [theme]);
 
   const themeAction = THEME_CYCLE[theme];
 
   return (
-    <div className="relative flex h-full flex-col bg-transparent">
+    <div className="relative flex h-full flex-col bg-[var(--casino-bg)]">
       <div className="app-atmosphere" aria-hidden>
-        <span className="aurora-orb left-[-10%] top-[8%] h-64 w-64 bg-[var(--primary)]" />
-        <span className="aurora-orb bottom-[6%] right-[-12%] h-72 w-72 bg-[var(--accent-2)]" />
+        <span className="aurora-orb left-[-10%] top-[8%] h-64 w-64 bg-[var(--casino-gold)]" />
+        <span className="aurora-orb bottom-[6%] right-[-12%] h-72 w-72 bg-[var(--casino-neon-red)]" />
       </div>
 
       <a
@@ -125,10 +137,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             onClick={() => navigate("/")}
             className="flex items-center gap-2 font-display text-[var(--text-lg)] font-extrabold tracking-tight"
           >
-            <span aria-hidden className="grid h-9 w-9 place-items-center rounded-xl bg-brand text-white shadow-glow">
+            <span aria-hidden className="grid h-9 w-9 place-items-center rounded-xl bg-[var(--casino-gold)] text-[var(--casino-bg)] shadow-[var(--shadow-gold)]">
               <Plane size={18} strokeWidth={2.2} />
             </span>
-            <span className="hidden sm:inline">Aviator<span className="text-[var(--accent)]">.</span></span>
+            <span className="hidden sm:inline">Aviator<span className="text-[var(--casino-neon-red)]">.</span></span>
           </button>
 
           <div className="flex-1" />
@@ -211,6 +223,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             className="absolute inset-0 animate-fade-in bg-black/65 backdrop-blur-sm"
           />
           <aside
+            ref={drawerRef}
             role="dialog"
             aria-modal="true"
             aria-label="Navigation menu"
@@ -241,12 +254,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   className={({ isActive }) =>
                     `flex min-h-[var(--tap-min)] items-center gap-3 rounded-[var(--radius-input)] px-3 text-[var(--text-sm)] font-semibold transition-colors ${
                       isActive
-                        ? "bg-[color-mix(in_srgb,var(--primary)_16%,transparent)] text-[var(--primary)]"
-                        : "text-[var(--text)] hover:bg-[var(--surface-2)]"
+                        ? "bg-[var(--casino-gold)] text-[var(--casino-bg)] shadow-[var(--shadow-gold)]"
+                        : "text-[var(--text-muted)] hover:bg-[var(--surface-2)]"
                     }`
                   }
                 >
-                  <Icon size={18} className="shrink-0 text-[var(--text-muted)]" />
+                  <Icon size={18} className="shrink-0" />
                   <span className="flex-1">{label}</span>
                   <ChevronRight size={14} className="text-[color-mix(in_srgb,var(--text-muted)_60%,transparent)]" />
                 </NavLink>
@@ -263,11 +276,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
             <button
               type="button"
-              onClick={async () => {
-                await serverLogout();
-                dispatch(sessionCleared());
+              onClick={() => {
                 setDrawerOpen(false);
-                navigate("/login");
+                void logoutSession(dispatch).finally(() => navigate("/login"));
               }}
               className="safe-bottom flex min-h-[var(--tap-min)] items-center gap-3 border-t border-[var(--hairline)] px-4 text-[var(--text-base)] font-bold text-[var(--danger)]"
             >

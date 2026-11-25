@@ -1,6 +1,6 @@
 import type { ButtonHTMLAttributes, ReactNode } from "react";
 
-export type ButtonVariant = "primary" | "success" | "warning" | "ghost" | "danger";
+export type ButtonVariant = "primary" | "success" | "warning" | "ghost" | "danger" | "casino-primary" | "casino-danger";
 export type ButtonSize = "sm" | "md" | "lg";
 
 const VARIANTS: Record<ButtonVariant, string> = {
@@ -14,6 +14,10 @@ const VARIANTS: Record<ButtonVariant, string> = {
     "bg-[var(--danger)] text-white hover:brightness-110 hover:-translate-y-0.5 active:brightness-95 active:translate-y-0",
   ghost:
     "glass text-[var(--text)] hover:border-[color-mix(in_srgb,var(--primary)_45%,transparent)] hover:text-white active:translate-y-0",
+  "casino-primary":
+    "bg-[var(--casino-gold)] text-[var(--casino-bg)] shadow-[var(--shadow-gold)] hover:-translate-y-0.5 hover:shadow-[0_0_28px_rgba(255,215,0,0.6)]",
+  "casino-danger":
+    "bg-[var(--casino-red)] text-[var(--casino-warm-white)] shadow-[0_0_15px_rgba(139,0,0,0.4)] hover:-translate-y-0.5 hover:shadow-[0_4px_20px_rgba(139,0,0,0.6)]",
 };
 
 const SIZES: Record<ButtonSize, string> = {
