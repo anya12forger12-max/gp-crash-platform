@@ -44,6 +44,9 @@ services:
       DB_PASSWORD: ${WIN2X_DB_PASSWORD:-win2x}
       REDIS_HOST: ${REDIS_HOST:-redis}
       REDIS_PORT: ${REDIS_PORT:-6379}
+      # Constant-time service token for /api/* control endpoints. When empty,
+      # the middleware falls back to the legacy same-host IP check.
+      GAME_SERVICE_TOKEN: ${WIN2X_GAME_SERVICE_TOKEN:-}
 
 volumes:
   win2x-mysql:
