@@ -1,11 +1,12 @@
-import { lazy, Suspense, useEffect, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { lazy, Suspense, useState } from "react";
+import { Link } from "react-router-dom";
 import { useSelector } from "react-redux";
 import { motion, useReducedMotion } from "framer-motion";
+import { useEscape } from "@gp/ui";
 import {
   ArrowRight, Sparkles, Shield, Zap, Crown, Star, Gem, Diamond, Play, Menu, X,
-  Trophy, Gift, Flame, Users, Wallet, ChevronRight, Gamepad2, Dice5, Spade, Club,
-  CircleDot, Coins, Rocket, BadgeCheck
+  Trophy, Gift, Users, Wallet, ChevronRight, Gamepad2, Dice5, Spade, Club,
+  CircleDot, Coins, BadgeCheck,
 } from "lucide-react";
 import { AppShell } from "../../components/app-shell.js";
 import { SplashScreen } from "../auth/splash-screen.js";
@@ -16,165 +17,166 @@ const HomeScreen = lazy(() => import("../lobby/home-screen.js").then((m) => ({ d
 const NAV = [
   { label: "HOME", href: "#home" },
   { label: "GAMES", href: "#games" },
-  { label: "LIVE CASINO", href: "#promotions" },
   { label: "REWARDS", href: "#promotions" },
   { label: "VIP CLUB", href: "#vip" },
   { label: "ABOUT", href: "#about" },
-];
+] as const;
 
+/** Only real routes are playable. Unreleased games stay visible but cannot be clicked. */
 const GAMES = [
-  { title: "CYBER SLOTS", desc: "Neon reels, holographic jackpots, and pulse-pounding spins in a futuristic arcade lounge.", icon: Gamepad2, color: "#FF00A8", tag: "HOT" },
-  { title: "NEON ROULETTE", desc: "A glowing wheel of fortune with cinematic spins and electric cyberpunk energy.", icon: CircleDot, color: "#00F5FF", tag: "LIVE" },
-  { title: "BLACKJACK 2077", desc: "High-stakes strategy under neon lights where every decision feels legendary.", icon: Spade, color: "#8B35FF", tag: "CLASSIC" },
-  { title: "DIGITAL POKER", desc: "Read the table, own the bluff, and dominate the elite digital poker room.", icon: Club, color: "#FFD700", tag: "VIP" },
-  { title: "HOLOGRAM BACCARAT", desc: "Elegant, fast, and futuristic — baccarat reimagined for Night City.", icon: Diamond, color: "#FF1744", tag: "NEW" },
-  { title: "JACKPOT ARENA", desc: "Chase massive simulated jackpots in a high-voltage arena of luck.", icon: Trophy, color: "#FF00A8", tag: "JACKPOT" },
-  { title: "LUCKY WHEEL", desc: "Spin the luminous wheel and trigger daily cyber rewards and bonus credits.", icon: Coins, color: "#00F5FF", tag: "DAILY" },
-];
+  { title: "CYBER SLOTS", desc: "Neon reels and fast spins in a futuristic arcade lounge.", icon: Gamepad2, color: "#FF00A8", tag: "POPULAR", to: "/slot" },
+  { title: "NEON ROULETTE", desc: "A glowing wheel of fortune with cinematic spins.", icon: CircleDot, color: "#00F5FF", tag: "LIVE", to: "/roulette" },
+  { title: "BLACKJACK 2077", desc: "High-stakes strategy under neon lights.", icon: Spade, color: "#8B35FF", tag: "CLASSIC", to: "/blackjack" },
+  { title: "DIGITAL POKER", desc: "Read the table, own the bluff, and play the long game.", icon: Club, color: "#FFD700", tag: "TABLE", to: "/poker" },
+  { title: "CRASH", desc: "Watch the multiplier climb and cash out before it flies.", icon: Dice5, color: "#FF1744", tag: "SIGNATURE", to: "/crash" },
+  { title: "BACCARAT", desc: "Fast, elegant rounds in a holographic salon.", icon: Diamond, color: "#00F5FF", tag: "SOON" },
+  { title: "LUCKY WHEEL", desc: "Daily spins and bonus drops in the rewards district.", icon: Coins, color: "#FF00A8", tag: "SOON" },
+] as const;
 
 const PROMOS = [
-  { title: "FIRST CONTACT BONUS", body: "Start with 5,000 demo credits and explore the Neon City in style.", cta: "CLAIM DEMO BONUS", accent: "#FF00A8", icon: Rocket },
-  { title: "DAILY CYBER REWARDS", body: "Log in daily to collect simulated rewards, streak boosts, and surprise drops.", cta: "COLLECT REWARD", accent: "#00F5FF", icon: Gift },
-  { title: "NEON JACKPOT", body: "Watch the holographic jackpot climb every second in the main arena.", cta: "VIEW JACKPOT", accent: "#FFD700", icon: Trophy },
-  { title: "VIP NIGHT CITY", body: "Unlock elite lounges, premium visuals, and exclusive demo privileges.", cta: "JOIN VIP", accent: "#8B35FF", icon: Crown },
-  { title: "LUCKY SPIN PROTOCOL", body: "One spin. Endless neon possibilities. Try your luck on the protocol wheel.", cta: "SPIN NOW", accent: "#FF1744", icon: Flame },
-];
+  { title: "WELCOME BONUS", body: "Start with a bonus when you create your account and explore the lobby.", accent: "#FF00A8", icon: Gift },
+  { title: "DAILY REWARDS", body: "Come back every day for loyalty rewards, streak boosts and surprise drops.", accent: "#00F5FF", icon: Star },
+  { title: "RAFFLE & LEADERBOARD", body: "Climb the standings and compete for seasonal prizes in the arena.", accent: "#FFD700", icon: Trophy },
+  { title: "VIP & RAKEBACK", body: "Level up with every wager and unlock rakeback plus loyalty coins.", accent: "#8B35FF", icon: Crown },
+  { title: "REFER & EARN", body: "Invite friends and earn rewards when they join the action.", accent: "#FF1744", icon: Users },
+] as const;
 
 const TIERS = [
-  { name: "SILVER CLASS", price: "Entry Elite", perks: ["Priority demo tables", "Weekly neon drops", "Silver badge"], color: "#C0C7D1", icon: Star },
-  { name: "GOLD CLASS", price: "Luxury Access", perks: ["Enhanced rewards", "Gold lounge visuals", "Exclusive events"], color: "#FFD700", icon: Crown },
-  { name: "PLATINUM CLASS", price: "High Roller", perks: ["Platinum multipliers", "Personal host avatar", "Early game access"], color: "#B388FF", icon: Gem },
-  { name: "DIAMOND ELITE", price: "Night City Legend", perks: ["Diamond aura", "All-access VIP", "Legendary status"], color: "#00F5FF", icon: Diamond },
-];
+  { name: "SILVER CLASS", label: "Entry Elite", perks: ["Priority tables", "Weekly drops", "Silver badge"], color: "#C0C7D1", icon: Star },
+  { name: "GOLD CLASS", label: "Luxury Access", perks: ["Enhanced rewards", "Gold lounge", "Exclusive events"], color: "#FFD700", icon: Crown },
+  { name: "PLATINUM CLASS", label: "High Roller", perks: ["Platinum multipliers", "Personal host", "Early access"], color: "#B388FF", icon: Gem },
+  { name: "DIAMOND ELITE", label: "Night City Legend", perks: ["Diamond aura", "All-access VIP", "Legendary status"], color: "#00F5FF", icon: Diamond },
+] as const;
 
-function useCountUp(target: number, active = true) {
-  const [value, setValue] = useState(0);
-  const reduce = useReducedMotion();
-  useEffect(() => {
-    if (!active) return;
-    if (reduce) { setValue(target); return; }
-    let frame = 0;
-    const start = performance.now();
-    const dur = 1800;
-    const tick = (now: number) => {
-      const p = Math.min(1, (now - start) / dur);
-      const eased = 1 - Math.pow(1 - p, 3);
-      setValue(Math.floor(eased * target));
-      if (p < 1) frame = requestAnimationFrame(tick);
-    };
-    frame = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(frame);
-  }, [target, active, reduce]);
-  return value;
-}
+type NeonButtonProps = {
+  children: React.ReactNode;
+  variant?: "primary" | "ghost";
+  className?: string;
+  to?: string;
+  href?: string;
+  onClick?: () => void;
+};
 
-function JackpotCounter() {
-  const [base, setBase] = useState(12_847_293);
-  useEffect(() => {
-    const id = setInterval(() => setBase((b) => b + Math.floor(Math.random() * 37) + 3), 1200);
-    return () => clearInterval(id);
-  }, []);
-  return (
-    <div className="glass-panel neon-border rounded-2xl px-5 py-4 sm:px-6">
-      <p className="text-[11px] font-bold uppercase tracking-[0.28em] text-[#00F5FF]">Live Demo Jackpot</p>
-      <p className="mt-1 font-display text-3xl font-extrabold tabular-nums text-[#FFD700] sm:text-4xl">
-        ${base.toLocaleString()}<span className="text-[#FF00A8]">.00</span>
-      </p>
-      <p className="mt-1 text-xs text-[var(--text-muted)]">Simulated credits only • No real-money value</p>
-    </div>
-  );
-}
-
-function NeonButton({ children, variant = "primary", onClick, href, className = "" }: { children: React.ReactNode; variant?: "primary" | "ghost"; onClick?: () => void; href?: string; className?: string }) {
-  const base = "inline-flex items-center justify-center gap-2 rounded-xl px-6 py-3 font-display text-sm font-bold tracking-wide transition-all duration-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#00F5FF]";
+function NeonButton({ children, variant = "primary", className = "", to, href, onClick }: NeonButtonProps) {
+  const base = "inline-flex min-h-[var(--tap-min)] items-center justify-center gap-2 rounded-xl px-6 py-3 font-display text-sm font-bold tracking-wide transition-all duration-200 hover:-translate-y-0.5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--cyan)]";
   const styles = variant === "primary"
-    ? "bg-[linear-gradient(135deg,#FF00A8,#8B35FF)] text-white shadow-[0_0_24px_rgba(255,0,168,.35)] hover:shadow-[0_0_36px_rgba(255,0,168,.55)] hover:-translate-y-0.5"
-    : "glass-panel text-white hover:border-[#00F5FF]/60 hover:shadow-[0_0_24px_rgba(0,245,255,.2)] hover:-translate-y-0.5";
-  if (href) return <a href={href} className={`${base} ${styles} ${className}`}>{children}</a>;
-  return <button type="button" onClick={onClick} className={`${base} ${styles} ${className}`}>{children}</button>;
+    ? "bg-[var(--grad-brand)] text-white shadow-[0_0_24px_rgba(255,0,168,.35)] hover:shadow-[0_0_36px_rgba(255,0,168,.55)]"
+    : "glass-panel text-[var(--text)] hover:border-[color-mix(in_srgb,var(--cyan)_60%,transparent)] hover:shadow-[0_0_24px_rgba(0,245,255,.2)]";
+  const classes = `${base} ${styles} ${className}`;
+  if (to) return <Link to={to} className={classes}>{children}</Link>;
+  if (href) return <a href={href} className={classes}>{children}</a>;
+  return <button type="button" onClick={onClick} className={classes}>{children}</button>;
 }
 
-function SectionHeading({ eyebrow, title, body, align = "center" }: { eyebrow: string; title: string; body: string; align?: "center" | "left" }) {
+function SectionHeading({ eyebrow, title, body }: { eyebrow: string; title: string; body: string }) {
   return (
-    <div className={align === "center" ? "mx-auto max-w-3xl text-center" : "max-w-3xl"}>
-      <p className="text-[11px] font-bold uppercase tracking-[0.32em] text-[#00F5FF]">{eyebrow}</p>
-      <h2 className="mt-3 font-display text-3xl font-extrabold tracking-tight text-white sm:text-5xl">{title}</h2>
+    <div className="mx-auto max-w-3xl text-center">
+      <p className="text-[11px] font-bold uppercase tracking-[0.32em] text-[var(--cyan)]">{eyebrow}</p>
+      <h2 className="mt-3 font-display text-3xl font-extrabold tracking-tight text-[var(--text)] sm:text-5xl">{title}</h2>
       <p className="mt-4 text-base leading-relaxed text-[var(--text-muted)] sm:text-lg">{body}</p>
     </div>
   );
 }
 
-export function LandingScreen() {
-  const navigate = useNavigate();
-  const reduce = useReducedMotion();
-  const [menuOpen, setMenuOpen] = useState(false);
-  const [demoCredits, setDemoCredits] = useState(5000);
-  const [toast, setToast] = useState<string | null>(null);
-  const players = useCountUp(24891, true);
+/** Honest, token-driven reassurance panel in place of fabricated live counters. */
+function AssurancePanel() {
+  const facts = [
+    { label: "Round fairness", value: "SHA-256 commitment", color: "var(--cyan)", icon: Shield },
+    { label: "Payouts", value: "Instant on cash-out", color: "var(--success)", icon: Zap },
+    { label: "Precision", value: "8 decimals", color: "var(--primary)", icon: BadgeCheck },
+    { label: "Eligibility", value: "18+ only", color: "var(--warning)", icon: Wallet },
+  ];
+  return (
+    <div className="glass-panel neon-border rounded-2xl px-5 py-4 sm:px-6">
+      <p className="text-[11px] font-bold uppercase tracking-[0.28em] text-[var(--cyan)]">Built on trust</p>
+      <div className="mt-3 grid gap-3 sm:grid-cols-2">
+        {facts.map((fact) => (
+          <div key={fact.label} className="flex items-start gap-3">
+            <fact.icon size={18} className="mt-0.5 shrink-0" style={{ color: fact.color }} aria-hidden />
+            <div>
+              <p className="text-xs text-[var(--text-muted)]">{fact.label}</p>
+              <p className="font-display text-sm font-bold text-[var(--text)]">{fact.value}</p>
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
 
-  const notify = (msg: string) => { setToast(msg); window.setTimeout(() => setToast(null), 2400); };
-  const claimDemo = () => { setDemoCredits((c) => c + 500); notify("+500 demo credits added. Simulated only."); };
+export function LandingScreen() {
+  const [menuOpen, setMenuOpen] = useState(false);
+  const reduce = useReducedMotion();
+  useEscape(() => setMenuOpen(false), menuOpen);
 
   const fadeUp = { hidden: { opacity: 0, y: reduce ? 0 : 24 }, show: { opacity: 1, y: 0, transition: { duration: 0.55 } } };
 
   return (
-    <div className="min-h-full bg-[#07070D] text-white">
-      {toast && (
-        <div className="fixed right-4 top-4 z-[70] glass-panel neon-border-cyan rounded-xl px-4 py-3 text-sm font-semibold text-[#00F5FF] shadow-lg">
-          {toast}
-        </div>
-      )}
+    <div className="min-h-full bg-[var(--bg)] text-[var(--text)]">
+      <a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[80] focus:rounded-lg focus:bg-[var(--surface-2)] focus:px-4 focus:py-2 focus:font-bold focus:text-[var(--text)]">
+        Skip to content
+      </a>
 
       {/* NAV */}
-      <header className="fixed inset-x-0 top-0 z-50 border-b border-white/10 bg-[#07070D]/65 backdrop-blur-xl">
+      <header className="fixed inset-x-0 top-0 z-50 border-b border-[var(--border)] bg-[color-mix(in_srgb,var(--bg)_70%,transparent)] backdrop-blur-xl">
         <div className="mx-auto flex max-w-7xl items-center justify-between px-4 py-3 sm:px-6">
-          <a href="#home" className="flex items-center gap-3">
-            <span className="relative grid h-10 w-10 place-items-center rounded-xl bg-[linear-gradient(135deg,#FF00A8,#8B35FF)] shadow-[0_0_24px_rgba(255,0,168,.45)]">
+          <a href="#home" aria-label="Home" className="flex items-center gap-3 rounded-lg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--cyan)]">
+            <span aria-hidden className="relative grid h-10 w-10 place-items-center rounded-xl bg-[var(--grad-brand)] shadow-[0_0_24px_rgba(255,0,168,.45)]">
               <Dice5 size={20} />
               <span className="absolute inset-0 rounded-xl ring-1 ring-white/30" />
             </span>
-            <div className="leading-none">
-              <div className="font-display text-lg font-extrabold tracking-[0.08em]">NEON<span className="text-[#FFD700]">VEGAS</span></div>
-              <div className="text-[10px] tracking-[0.28em] text-[#00F5FF]">CASINO 2077</div>
-            </div>
+            <span className="leading-none">
+              <span className="block font-display text-lg font-extrabold tracking-[0.08em]">NEON<span className="text-[var(--warning)]">VEGAS</span></span>
+              <span className="block text-[10px] tracking-[0.28em] text-[var(--cyan)]">CASINO 2077</span>
+            </span>
           </a>
-          <nav className="hidden items-center gap-6 lg:flex">
+          <nav aria-label="Primary" className="hidden items-center gap-6 lg:flex">
             {NAV.map((item) => (
-              <a key={item.label} href={item.href} className="group relative text-xs font-bold tracking-[0.2em] text-white/80 hover:text-white">
+              <a key={item.label} href={item.href} className="group relative rounded text-xs font-bold tracking-[0.2em] text-[var(--text-muted)] hover:text-[var(--text)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[var(--cyan)]">
                 {item.label}
-                <span className="absolute -bottom-2 left-0 h-[2px] w-0 bg-[linear-gradient(90deg,#FF00A8,#00F5FF)] transition-all duration-300 group-hover:w-full" />
+                <span className="absolute -bottom-2 left-0 h-[2px] w-0 bg-[var(--grad-brand)] transition-all duration-300 group-hover:w-full group-focus-visible:w-full" />
               </a>
             ))}
           </nav>
           <div className="hidden items-center gap-3 lg:flex">
-            <div className="glass-panel rounded-xl px-3 py-2 text-xs font-bold text-[#FFD700]"><Wallet size={14} className="mr-1 inline" />{demoCredits.toLocaleString()} DEMO</div>
-            <button onClick={() => navigate("/login")} className="rounded-xl px-4 py-2 text-sm font-bold text-white/85 hover:text-white">LOGIN</button>
-            <NeonButton onClick={() => navigate("/register")} className="!px-4 !py-2">SIGN UP</NeonButton>
+            <span className="glass-panel rounded-xl px-3 py-2 text-xs font-bold text-[var(--warning)]"><Wallet size={14} className="mr-1 inline" aria-hidden /> SECURE PLAY</span>
+            <NeonButton to="/login" variant="ghost" className="!px-4 !py-2">LOGIN</NeonButton>
+            <NeonButton to="/register" className="!px-4 !py-2">SIGN UP</NeonButton>
           </div>
-          <button className="lg:hidden glass-panel rounded-lg p-2" onClick={() => setMenuOpen((v) => !v)} aria-label="Toggle menu">
-            {menuOpen ? <X size={20} /> : <Menu size={20} />}
+          <button
+            type="button"
+            className="min-h-[var(--tap-min)] min-w-[var(--tap-min)] rounded-lg border border-[var(--border)] p-2 lg:hidden"
+            onClick={() => setMenuOpen((v) => !v)}
+            aria-label={menuOpen ? "Close navigation menu" : "Open navigation menu"}
+            aria-expanded={menuOpen}
+            aria-controls="landing-nav"
+          >
+            {menuOpen ? <X size={20} aria-hidden /> : <Menu size={20} aria-hidden />}
           </button>
         </div>
         {menuOpen && (
-          <div className="glass-panel mx-4 mb-4 grid gap-2 rounded-2xl p-4 lg:hidden">
-            {NAV.map((item) => <a key={item.label} href={item.href} onClick={() => setMenuOpen(false)} className="rounded-lg px-3 py-2 text-sm font-bold tracking-wider hover:bg-white/5">{item.label}</a>)}
+          <nav id="landing-nav" aria-label="Mobile" className="glass-panel mx-4 mb-4 grid gap-2 rounded-2xl p-4 lg:hidden">
+            {NAV.map((item) => (
+              <a key={item.label} href={item.href} onClick={() => setMenuOpen(false)} className="rounded-lg px-3 py-2 text-sm font-bold tracking-wider text-[var(--text)] hover:bg-[var(--surface-2)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--cyan)]">
+                {item.label}
+              </a>
+            ))}
             <div className="mt-2 grid grid-cols-2 gap-2">
-              <button onClick={() => navigate("/login")} className="glass-panel rounded-xl px-4 py-2 text-sm font-bold">LOGIN</button>
-              <NeonButton onClick={() => navigate("/register")} className="!px-4 !py-2">SIGN UP</NeonButton>
+              <NeonButton to="/login" variant="ghost" className="!px-4 !py-2">LOGIN</NeonButton>
+              <NeonButton to="/register" className="!px-4 !py-2">SIGN UP</NeonButton>
             </div>
-          </div>
+          </nav>
         )}
       </header>
 
       {/* HERO */}
       <section id="home" className="relative overflow-hidden bg-cyber-city pt-28 sm:pt-32">
-        <div className="absolute inset-0 cyber-grid opacity-40" />
-        <div className="scanlines absolute inset-0" />
+        <div className="absolute inset-0 cyber-grid opacity-40" aria-hidden />
+        <div className="scanlines absolute inset-0" aria-hidden />
         <div aria-hidden className="pointer-events-none absolute inset-0">
-          <div className="absolute -left-20 top-20 h-72 w-72 rounded-full bg-[#FF00A8]/20 blur-[120px] animate-pulse-glow" />
-          <div className="absolute right-0 top-0 h-96 w-96 rounded-full bg-[#8B35FF]/25 blur-[130px]" />
-          <div className="absolute bottom-0 left-1/3 h-72 w-72 rounded-full bg-[#00F5FF]/15 blur-[120px] animate-pulse-glow" />
-          {/* skyline silhouette */}
+          <div className="absolute -left-20 top-20 h-72 w-72 rounded-full bg-[var(--primary)]/20 blur-[120px] animate-pulse-glow" />
+          <div className="absolute right-0 top-0 h-96 w-96 rounded-full bg-[var(--accent-2)]/25 blur-[130px]" />
+          <div className="absolute bottom-0 left-1/3 h-72 w-72 rounded-full bg-[var(--cyan)]/15 blur-[120px] animate-pulse-glow" />
           <svg className="absolute inset-x-0 bottom-0 h-[38%] w-full opacity-70" viewBox="0 0 1440 320" preserveAspectRatio="none">
             <defs>
               <linearGradient id="skyG" x1="0" x2="0" y1="0" y2="1">
@@ -187,61 +189,73 @@ export function LandingScreen() {
               {Array.from({ length: 30 }).map((_, i) => <line key={i} x1={i * 48} y1="0" x2={i * 48} y2="320" />)}
             </g>
           </svg>
-          {/* flying vehicles */}
-          <motion.div className="absolute left-[10%] top-[24%] h-[2px] w-24 bg-gradient-to-r from-transparent via-[#FF00A8] to-transparent" animate={reduce ? {} : { x: [0, 180, 0], opacity: [0.2, 1, 0.2] }} transition={{ duration: 8, repeat: Infinity }} />
-          <motion.div className="absolute right-[15%] top-[34%] h-[2px] w-20 bg-gradient-to-r from-transparent via-[#00F5FF] to-transparent" animate={reduce ? {} : { x: [0, -140, 0], opacity: [0.2, 1, 0.2] }} transition={{ duration: 7, repeat: Infinity, delay: 1 }} />
+          <motion.div className="absolute left-[10%] top-[24%] h-[2px] w-24 bg-gradient-to-r from-transparent via-[var(--primary)] to-transparent" animate={reduce ? {} : { x: [0, 180, 0], opacity: [0.2, 1, 0.2] }} transition={{ duration: 8, repeat: Infinity }} />
+          <motion.div className="absolute right-[15%] top-[34%] h-[2px] w-20 bg-gradient-to-r from-transparent via-[var(--cyan)] to-transparent" animate={reduce ? {} : { x: [0, -140, 0], opacity: [0.2, 1, 0.2] }} transition={{ duration: 7, repeat: Infinity, delay: 1 }} />
         </div>
 
-        <div className="relative mx-auto grid max-w-7xl gap-12 px-4 pb-20 sm:px-6 lg:grid-cols-[1.05fr_.95fr] lg:pb-28 lg:pt-8">
+        <div id="main" className="relative mx-auto grid max-w-7xl gap-12 px-4 pb-20 sm:px-6 lg:grid-cols-[1.05fr_.95fr] lg:pb-28 lg:pt-8">
           <motion.div variants={fadeUp} initial="hidden" animate="show" className="max-w-3xl">
-            <div className="inline-flex items-center gap-2 rounded-full border border-[#FF00A8]/40 bg-[#FF00A8]/10 px-4 py-2 text-[11px] font-bold uppercase tracking-[0.25em] text-[#FF00A8]">
-              <Sparkles size={14} /> Futuristic Las Vegas District
-            </div>
+            <span className="inline-flex items-center gap-2 rounded-full border border-[color-mix(in_srgb,var(--primary)_40%,transparent)] bg-[color-mix(in_srgb,var(--primary)_10%,transparent)] px-4 py-2 text-[11px] font-bold uppercase tracking-[0.25em] text-[var(--primary)]">
+              <Sparkles size={14} aria-hidden /> A new kind of crash game
+            </span>
             <h1 className="mt-6 font-display text-5xl font-extrabold leading-[0.95] tracking-tight sm:text-7xl">
-              <span className="block text-white">THE FUTURE</span>
-              <span className="block bg-[linear-gradient(135deg,#FF00A8_0%,#8B35FF_45%,#00F5FF_100%)] bg-clip-text text-transparent neon-text-pink">OF LUCK.</span>
+              <span className="block text-[var(--text)]">THE FUTURE</span>
+              <span className="block bg-[linear-gradient(135deg,var(--primary)_0%,var(--accent-2)_45%,var(--cyan)_100%)] bg-clip-text text-transparent neon-text-pink">OF LUCK.</span>
             </h1>
-            <p className="mt-6 max-w-2xl text-lg leading-relaxed text-white/75 sm:text-xl">
-              Welcome to the city where neon never fades and every moment feels legendary.
+            <p className="mt-6 max-w-2xl text-lg leading-relaxed text-[var(--text-muted)] sm:text-xl">
+              Place your stake, watch the multiplier climb, and cash out before the plane flies. Fair by design, paid instantly, built for the phone in your hand.
             </p>
             <div className="mt-8 flex flex-col gap-4 sm:flex-row">
-              <NeonButton onClick={() => navigate("/register")} className="sm:min-w-[220px]">ENTER THE CASINO <ArrowRight size={17} /></NeonButton>
-              <NeonButton variant="ghost" href="#games" className="sm:min-w-[220px]">EXPLORE THE GAMES <ChevronRight size={17} /></NeonButton>
+              <NeonButton to="/register" className="sm:min-w-[220px]">CREATE ACCOUNT <ArrowRight size={17} aria-hidden /></NeonButton>
+              <NeonButton to="/crash" variant="ghost" className="sm:min-w-[220px]">EXPLORE CRASH <ChevronRight size={17} aria-hidden /></NeonButton>
             </div>
-            <div className="mt-8 flex flex-wrap items-center gap-4 text-xs font-semibold text-white/70">
-              <span className="flex items-center gap-2"><Shield size={15} className="text-[#00F5FF]" /> Simulated demo credits</span>
-              <span className="flex items-center gap-2"><BadgeCheck size={15} className="text-[#22C55E]" /> No real-money gambling</span>
-              <span className="flex items-center gap-2"><Users size={15} className="text-[#FFD700]" /> {players.toLocaleString()} players online</span>
+            <div className="mt-8 flex flex-wrap items-center gap-4 text-xs font-semibold text-[var(--text-muted)]">
+              <span className="flex items-center gap-2"><Shield size={15} className="text-[var(--cyan)]" aria-hidden /> Provably fair rounds</span>
+              <span className="flex items-center gap-2"><Zap size={15} className="text-[var(--success)]" aria-hidden /> Instant cash-out</span>
+              <span className="flex items-center gap-2"><BadgeCheck size={15} className="text-[var(--warning)]" aria-hidden /> 18+ only</span>
             </div>
-            <div className="mt-10 max-w-md"><JackpotCounter /></div>
+            <div className="mt-10 max-w-md"><AssurancePanel /></div>
           </motion.div>
 
           <motion.div initial={{ opacity: 0, scale: reduce ? 1 : 0.96 }} animate={{ opacity: 1, scale: 1 }} transition={{ duration: 0.7, delay: 0.15 }} className="relative">
             <div className="glass-panel neon-border relative overflow-hidden rounded-[28px] p-6 sm:p-8">
-              <div className="absolute inset-0 bg-[radial-gradient(circle_at_top,_rgba(255,0,168,.18),_transparent_55%),radial-gradient(circle_at_bottom_right,_rgba(0,245,255,.12),_transparent_45%)]" />
+              <div className="absolute inset-0 bg-[radial-gradient(circle_at_top,_rgba(255,0,168,.18),_transparent_55%),radial-gradient(circle_at_bottom_right,_rgba(0,245,255,.12),_transparent_45%)]" aria-hidden />
               <div className="relative">
-                <div className="flex items-center justify-between">
+                <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
-                    <p className="text-[11px] font-bold uppercase tracking-[0.25em] text-[#FFD700]">Night City Console</p>
-                    <h3 className="mt-1 font-display text-2xl font-bold">Neon Control Deck</h3>
+                    <p className="text-[11px] font-bold uppercase tracking-[0.25em] text-[var(--warning)]">The lobby</p>
+                    <h2 className="mt-1 font-display text-2xl font-bold text-[var(--text)]">Neon Control Deck</h2>
                   </div>
-                  <span className="rounded-full border border-[#22C55E]/40 bg-[#22C55E]/10 px-3 py-1 text-[11px] font-bold text-[#22C55E]">DEMO MODE</span>
+                  <span className="rounded-full border border-[color-mix(in_srgb,var(--success)_40%,transparent)] bg-[color-mix(in_srgb,var(--success)_10%,transparent)] px-3 py-1 text-[11px] font-bold text-[var(--success)]">READY TO PLAY</span>
                 </div>
+                <p className="mt-4 text-sm leading-relaxed text-[var(--text-muted)]">
+                  One account, one wallet, every game. Deposits are credited to 8 decimals and every stake carries an idempotency key.
+                </p>
                 <div className="mt-6 grid gap-4 sm:grid-cols-2">
-                  {[{ l: "Demo Balance", v: `${demoCredits.toLocaleString()} CR`, c: "#FFD700" }, { l: "Luck Index", v: "97.4%", c: "#00F5FF" }, { l: "Active Tables", v: "128", c: "#FF00A8" }, { l: "VIP Status", v: "GOLD CLASS", c: "#8B35FF" }].map((s) => (
-                    <div key={s.l} className="rounded-2xl border border-white/10 bg-black/20 p-4">
-                      <p className="text-[11px] uppercase tracking-[0.2em] text-white/55">{s.l}</p>
-                      <p className="mt-2 font-display text-xl font-bold" style={{ color: s.c }}>{s.v}</p>
+                  {[
+                    { label: "Fairness", value: "Verifiable", color: "var(--cyan)" },
+                    { label: "Settlement", value: "Instant", color: "var(--success)" },
+                    { label: "Balance", value: "8 decimals", color: "var(--warning)" },
+                    { label: "Access", value: "18+", color: "var(--primary)" },
+                  ].map((stat) => (
+                    <div key={stat.label} className="rounded-2xl border border-[var(--border)] bg-[var(--surface-2)]/40 p-4">
+                      <p className="text-[11px] uppercase tracking-[0.2em] text-[var(--text-muted)]">{stat.label}</p>
+                      <p className="mt-2 font-display text-xl font-bold" style={{ color: stat.color }}>{stat.value}</p>
                     </div>
                   ))}
                 </div>
-                <div className="mt-6 rounded-2xl border border-[#00F5FF]/20 bg-black/25 p-4">
-                  <div className="flex items-center justify-between text-xs text-white/60"><span>Neon Energy</span><span className="text-[#00F5FF]">SYNCED</span></div>
-                  <div className="mt-3 h-3 overflow-hidden rounded-full bg-white/10"><motion.div className="h-full rounded-full bg-[linear-gradient(90deg,#FF00A8,#8B35FF,#00F5FF)]" initial={{ width: "20%" }} animate={{ width: "86%" }} transition={{ duration: 1.6, ease: "easeOut" }} /></div>
+                <div className="mt-6 rounded-2xl border border-[color-mix(in_srgb,var(--cyan)_20%,transparent)] bg-[var(--surface-2)]/30 p-4">
+                  <div className="flex items-start gap-3">
+                    <Shield size={18} className="mt-0.5 shrink-0 text-[var(--cyan)]" aria-hidden />
+                    <div>
+                      <p className="text-xs font-bold text-[var(--text)]">Every stake is accountable</p>
+                      <p className="mt-1 text-xs leading-relaxed text-[var(--text-muted)]">Idempotency keys and server-side settlement keep each wager traceable from bet to payout.</p>
+                    </div>
+                  </div>
                 </div>
                 <div className="mt-6 flex flex-wrap gap-3">
-                  <NeonButton onClick={claimDemo} className="!px-4 !py-2.5 !text-xs"><Gift size={15} /> CLAIM DEMO CREDITS</NeonButton>
-                  <NeonButton variant="ghost" href="#games" className="!px-4 !py-2.5 !text-xs"><Play size={15} /> PLAY DEMO</NeonButton>
+                  <NeonButton to="/register" className="!px-4 !py-2.5 !text-xs">CREATE ACCOUNT</NeonButton>
+                  <NeonButton to="/crash" variant="ghost" className="!px-4 !py-2.5 !text-xs"><Play size={15} aria-hidden /> PLAY CRASH</NeonButton>
                 </div>
               </div>
             </div>
@@ -251,28 +265,32 @@ export function LandingScreen() {
 
       {/* GAMES */}
       <section id="games" className="relative py-20 sm:py-28">
-        <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,_rgba(139,53,255,.12),_transparent_60%)]" />
+        <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,_rgba(139,53,255,.12),_transparent_60%)]" aria-hidden />
         <div className="relative mx-auto max-w-7xl px-4 sm:px-6">
-          <SectionHeading eyebrow="Gaming Lobby" title="Choose Your Arena" body="Step into immersive, futuristic game rooms built like neon arcade machines. Every game below is a fictional demo experience with simulated credits only." />
+          <SectionHeading eyebrow="Gaming lobby" title="Choose Your Arena" body="Step into immersive game rooms built like neon arcade machines. Every live game below is available as soon as you sign in." />
           <div className="mt-12 grid gap-5 sm:grid-cols-2 xl:grid-cols-3">
             {GAMES.map((game, i) => (
               <motion.article key={game.title} initial={{ opacity: 0, y: reduce ? 0 : 24 }} whileInView={{ opacity: 1, y: 0 }} viewport={{ once: true, margin: "-40px" }} transition={{ duration: 0.45, delay: i * 0.05 }} whileHover={reduce ? {} : { y: -6 }} className="group glass-panel relative overflow-hidden rounded-3xl p-6">
-                <div className="absolute inset-0 opacity-0 transition-opacity duration-300 group-hover:opacity-100" style={{ background: `radial-gradient(circle at top, ${game.color}22, transparent 55%)` }} />
-                <div className="absolute inset-x-0 top-0 h-px" style={{ background: `linear-gradient(90deg,transparent,${game.color},transparent)` }} />
+                <div className="absolute inset-0 opacity-0 transition-opacity duration-300 group-hover:opacity-100" style={{ background: `radial-gradient(circle at top, ${game.color}22, transparent 55%)` }} aria-hidden />
+                <div className="absolute inset-x-0 top-0 h-px" style={{ background: `linear-gradient(90deg,transparent,${game.color},transparent)` }} aria-hidden />
                 <div className="relative">
                   <div className="flex items-start justify-between gap-4">
-                    <div className="grid h-14 w-14 place-items-center rounded-2xl border border-white/10 bg-black/30 shadow-[0_0_24px_rgba(0,0,0,.25)]" style={{ color: game.color, boxShadow: `0 0 24px ${game.color}30` }}>
-                      <game.icon size={28} />
+                    <div className="grid h-14 w-14 place-items-center rounded-2xl border border-[var(--border)] bg-[var(--surface-2)]" style={{ color: game.color, boxShadow: `0 0 24px ${game.color}30` }}>
+                      <game.icon size={28} aria-hidden />
                     </div>
                     <span className="rounded-full border px-3 py-1 text-[10px] font-bold tracking-[0.2em]" style={{ borderColor: `${game.color}55`, color: game.color, background: `${game.color}12` }}>{game.tag}</span>
                   </div>
-                  <h3 className="mt-5 font-display text-xl font-extrabold tracking-tight text-white">{game.title}</h3>
-                  <p className="mt-3 min-h-[72px] text-sm leading-relaxed text-[var(--text-muted)]">{game.desc}</p>
-                  <div className="mt-5 flex items-center justify-between">
-                    <div className="flex gap-1">{[0,1,2,3,4].map((s) => <span key={s} className="h-1.5 w-6 rounded-full" style={{ background: s < 4 ? game.color : 'rgba(255,255,255,.12)' }} />)}</div>
-                    <button onClick={() => { notify(`${game.title} demo loaded. Simulated credits only.`); claimDemo(); }} className="inline-flex items-center gap-2 rounded-xl border px-4 py-2 text-xs font-bold tracking-wider transition hover:text-black" style={{ borderColor: `${game.color}66`, color: game.color }} onMouseEnter={(e) => { e.currentTarget.style.background = game.color; e.currentTarget.style.color = '#07070D'; }} onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent'; e.currentTarget.style.color = game.color; }}>
-                      <Play size={14} /> PLAY DEMO
-                    </button>
+                  <h3 className="mt-5 font-display text-xl font-extrabold tracking-tight text-[var(--text)]">{game.title}</h3>
+                  <p className="mt-3 min-h-[48px] text-sm leading-relaxed text-[var(--text-muted)]">{game.desc}</p>
+                  <div className="mt-5 flex items-center justify-between gap-3">
+                    <div className="flex gap-1" aria-hidden>{[0, 1, 2, 3, 4].map((s) => <span key={s} className="h-1.5 w-6 rounded-full" style={{ background: s < 4 ? game.color : "var(--surface-2)" }} />)}</div>
+                    {"to" in game && game.to ? (
+                      <NeonButton to={game.to} variant="ghost" className="!px-4 !py-2 !text-xs" >
+                        <Play size={14} aria-hidden /> PLAY <span className="sr-only">{game.title}</span>
+                      </NeonButton>
+                    ) : (
+                      <span className="rounded-xl border border-[var(--border)] px-4 py-2 text-xs font-bold tracking-wider text-[var(--text-muted)]" aria-disabled="true">COMING SOON</span>
+                    )}
                   </div>
                 </div>
               </motion.article>
@@ -281,25 +299,25 @@ export function LandingScreen() {
         </div>
       </section>
 
-      {/* PROMOTIONS */}
+      {/* REWARDS */}
       <section id="promotions" className="relative overflow-hidden py-20 sm:py-28">
-        <div className="absolute inset-0 bg-[linear-gradient(180deg,rgba(25,13,46,.25),transparent_30%,transparent_70%,rgba(25,13,46,.25))]" />
+        <div className="absolute inset-0 bg-[linear-gradient(180deg,rgba(25,13,46,.25),transparent_30%,transparent_70%,rgba(25,13,46,.25))]" aria-hidden />
         <div className="relative mx-auto max-w-7xl px-4 sm:px-6">
-          <SectionHeading eyebrow="Cyberpunk Promotions" title="Holographic Rewards" body="Digital promotions designed like neon posters from a futuristic casino district. All rewards are demo-only and carry no real-money value." />
+          <SectionHeading eyebrow="Cyberpunk rewards" title="Holographic Rewards" body="Loyalty, rakeback, referrals and seasonal competitions — all tied to your account, not to a demo balance." />
           <div className="mt-12 grid gap-5 lg:grid-cols-2">
             {PROMOS.map((promo, i) => (
               <motion.div key={promo.title} initial={{ opacity: 0, x: reduce ? 0 : (i % 2 === 0 ? -20 : 20) }} whileInView={{ opacity: 1, x: 0 }} viewport={{ once: true }} transition={{ duration: 0.45 }} className="glass-panel group relative overflow-hidden rounded-3xl p-6 sm:p-7">
-                <div className="absolute -right-12 -top-12 h-36 w-36 rounded-full blur-3xl transition-opacity group-hover:opacity-100 opacity-60" style={{ background: promo.accent }} />
-                <div className="absolute inset-0 border border-white/5 rounded-3xl" />
+                <div className="absolute -right-12 -top-12 h-36 w-36 rounded-full opacity-60 blur-3xl transition-opacity group-hover:opacity-100" style={{ background: promo.accent }} aria-hidden />
+                <div className="absolute inset-0 rounded-3xl border border-white/5" aria-hidden />
                 <div className="relative flex flex-col gap-5 sm:flex-row sm:items-start">
-                  <div className="grid h-14 w-14 shrink-0 place-items-center rounded-2xl" style={{ background: `${promo.accent}18`, color: promo.accent, boxShadow: `0 0 24px ${promo.accent}22` }}><promo.icon size={28} /></div>
+                  <div className="grid h-14 w-14 shrink-0 place-items-center rounded-2xl" style={{ background: `${promo.accent}18`, color: promo.accent, boxShadow: `0 0 24px ${promo.accent}22` }}>
+                    <promo.icon size={28} aria-hidden />
+                  </div>
                   <div className="flex-1">
-                    <p className="text-[11px] font-bold tracking-[0.28em]" style={{ color: promo.accent }}>LIMITED PROTOCOL</p>
-                    <h3 className="mt-2 font-display text-2xl font-extrabold">{promo.title}</h3>
+                    <p className="text-[11px] font-bold tracking-[0.28em]" style={{ color: promo.accent }}>ACCOUNT BENEFIT</p>
+                    <h3 className="mt-2 font-display text-2xl font-extrabold text-[var(--text)]">{promo.title}</h3>
                     <p className="mt-3 text-sm leading-relaxed text-[var(--text-muted)]">{promo.body}</p>
-                    <button onClick={() => { claimDemo(); notify(`${promo.title} activated (demo).`); }} className="mt-5 inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-bold tracking-wider text-[#07070D] transition hover:-translate-y-0.5" style={{ background: promo.accent, boxShadow: `0 0 24px ${promo.accent}44` }}>
-                      {promo.cta} <ArrowRight size={14} />
-                    </button>
+                    <NeonButton to="/register" variant="ghost" className="mt-5 !px-4 !py-2.5 !text-xs">SIGN UP TO EXPLORE <ArrowRight size={14} aria-hidden /></NeonButton>
                   </div>
                 </div>
               </motion.div>
@@ -310,24 +328,24 @@ export function LandingScreen() {
 
       {/* VIP */}
       <section id="vip" className="relative py-20 sm:py-28">
-        <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_top,_rgba(255,215,0,.08),_transparent_45%),radial-gradient(ellipse_at_bottom,_rgba(139,53,255,.12),_transparent_50%)]" />
+        <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_top,_rgba(255,215,0,.08),_transparent_45%),radial-gradient(ellipse_at_bottom,_rgba(139,53,255,.12),_transparent_50%)]" aria-hidden />
         <div className="relative mx-auto max-w-7xl px-4 sm:px-6">
-          <SectionHeading eyebrow="The Elite District" title="VIP CLUB" body="An exclusive futuristic membership area for Night City legends. Premium aesthetics, elite status, and simulated VIP privileges." />
+          <SectionHeading eyebrow="The elite district" title="VIP CLUB" body="Level up with every wager, unlock rakeback and collect loyalty coins. See your current tier after sign-in." />
           <div className="mt-12 grid gap-5 md:grid-cols-2 xl:grid-cols-4">
             {TIERS.map((tier, i) => (
               <motion.div key={tier.name} initial={{ opacity: 0, y: reduce ? 0 : 24 }} whileInView={{ opacity: 1, y: 0 }} viewport={{ once: true }} transition={{ duration: 0.45, delay: i * 0.06 }} className="glass-panel group relative overflow-hidden rounded-3xl p-6">
-                <div className="absolute inset-x-0 top-0 h-1" style={{ background: `linear-gradient(90deg,transparent,${tier.color},transparent)` }} />
-                <div className="grid h-14 w-14 place-items-center rounded-2xl bg-black/25" style={{ color: tier.color, boxShadow: `0 0 30px ${tier.color}22` }}><tier.icon size={28} /></div>
+                <div className="absolute inset-x-0 top-0 h-1" style={{ background: `linear-gradient(90deg,transparent,${tier.color},transparent)` }} aria-hidden />
+                <div className="grid h-14 w-14 place-items-center rounded-2xl bg-[var(--surface-2)]" style={{ color: tier.color, boxShadow: `0 0 30px ${tier.color}22` }}>
+                  <tier.icon size={28} aria-hidden />
+                </div>
                 <h3 className="mt-5 font-display text-lg font-extrabold tracking-wide" style={{ color: tier.color }}>{tier.name}</h3>
-                <p className="mt-1 text-sm text-white/60">{tier.price}</p>
+                <p className="mt-1 text-sm text-[var(--text-muted)]">{tier.label}</p>
                 <ul className="mt-5 space-y-3">
                   {tier.perks.map((perk) => (
-                    <li key={perk} className="flex items-start gap-2 text-sm text-[var(--text-muted)]"><span className="mt-1 h-1.5 w-1.5 rounded-full" style={{ background: tier.color }} />{perk}</li>
+                    <li key={perk} className="flex items-start gap-2 text-sm text-[var(--text-muted)]"><span className="mt-1 h-1.5 w-1.5 rounded-full" style={{ background: tier.color }} aria-hidden />{perk}</li>
                   ))}
                 </ul>
-                <button onClick={() => notify(`${tier.name} preview unlocked (demo).`)} className="mt-6 w-full rounded-xl border px-4 py-2.5 text-xs font-bold tracking-wider transition hover:-translate-y-0.5" style={{ borderColor: `${tier.color}55`, color: tier.color }}>
-                  VIEW TIER
-                </button>
+                <NeonButton to="/vip" variant="ghost" className="mt-6 w-full !px-4 !py-2.5 !text-xs">VIEW VIP <span className="sr-only">{tier.name}</span></NeonButton>
               </motion.div>
             ))}
           </div>
@@ -336,27 +354,32 @@ export function LandingScreen() {
 
       {/* ABOUT / FOOTER CTA */}
       <section id="about" className="relative overflow-hidden py-20 sm:py-24">
-        <div className="absolute inset-0 bg-[linear-gradient(135deg,rgba(255,0,168,.12),rgba(7,7,13,.2),rgba(0,245,255,.1))]" />
+        <div className="absolute inset-0 bg-[linear-gradient(135deg,rgba(255,0,168,.12),rgba(7,7,13,.2),rgba(0,245,255,.1))]" aria-hidden />
         <div className="relative mx-auto max-w-7xl px-4 sm:px-6">
           <div className="glass-panel neon-border overflow-hidden rounded-[32px] p-8 sm:p-12">
             <div className="grid gap-10 lg:grid-cols-[1.1fr_.9fr] lg:items-center">
               <div>
-                <p className="text-[11px] font-bold uppercase tracking-[0.32em] text-[#FFD700]">The Experience</p>
-                <h2 className="mt-3 font-display text-3xl font-extrabold sm:text-5xl">A luxurious, dark, immersive, high-tech casino city.</h2>
+                <p className="text-[11px] font-bold uppercase tracking-[0.32em] text-[var(--warning)]">The experience</p>
+                <h2 className="mt-3 font-display text-3xl font-extrabold text-[var(--text)] sm:text-5xl">A luxurious, dark, immersive, high-tech casino city.</h2>
                 <p className="mt-5 max-w-2xl text-base leading-relaxed text-[var(--text-muted)]">
-                  NeonVegas combines the glamour of Las Vegas with the atmosphere of Cyberpunk 2077. Explore futuristic game rooms, holographic rewards, and elite VIP districts — all in a premium demo experience with simulated credits only.
+                  NeonVegas pairs the glamour of Las Vegas with the atmosphere of Cyberpunk 2077: provably fair rounds, instant settlement, and a wallet that keeps 8 decimal places of precision.
                 </p>
                 <div className="mt-7 flex flex-wrap gap-3">
-                  <NeonButton onClick={() => navigate("/register")}>CREATE ACCOUNT <ArrowRight size={16} /></NeonButton>
-                  <NeonButton variant="ghost" onClick={() => navigate("/login")}>SIGN IN</NeonButton>
+                  <NeonButton to="/register">CREATE ACCOUNT <ArrowRight size={16} aria-hidden /></NeonButton>
+                  <NeonButton to="/login" variant="ghost">SIGN IN</NeonButton>
                 </div>
               </div>
               <div className="grid gap-4 sm:grid-cols-2">
-                {[{ i: Shield, t: "Demo Only", d: "Fictional games and simulated credits. No real-money gambling." }, { i: Zap, t: "Instant Feel", d: "Smooth animations, responsive UI, and cinematic interactions." }, { i: Trophy, t: "Premium Design", d: "Luxury Vegas glamor meets dark cyberpunk energy." }, { i: Wallet, t: "Ready to Play", d: "Jump into the Neon City with one click." }].map((f) => (
-                  <div key={f.t} className="rounded-2xl border border-white/10 bg-black/20 p-4">
-                    <f.i size={20} style={{ color: "#00F5FF" }} />
-                    <div className="mt-3 font-display font-bold">{f.t}</div>
-                    <div className="mt-1 text-sm text-[var(--text-muted)]">{f.d}</div>
+                {[
+                  { icon: Shield, title: "Provably fair", body: "Every round commits its seed before it starts." },
+                  { icon: Zap, title: "Instant feel", body: "Smooth animations and immediate cash-outs." },
+                  { icon: Trophy, title: "Premium design", body: "Luxury Vegas glamour meets dark cyberpunk energy." },
+                  { icon: Wallet, title: "One wallet", body: "Deposits, withdrawals and balances in one place." },
+                ].map((fact) => (
+                  <div key={fact.title} className="rounded-2xl border border-[var(--border)] bg-[var(--surface-2)]/40 p-4">
+                    <fact.icon size={20} className="text-[var(--cyan)]" aria-hidden />
+                    <p className="mt-3 font-display font-bold text-[var(--text)]">{fact.title}</p>
+                    <p className="mt-1 text-sm text-[var(--text-muted)]">{fact.body}</p>
                   </div>
                 ))}
               </div>
@@ -365,19 +388,20 @@ export function LandingScreen() {
         </div>
       </section>
 
-      <footer className="border-t border-white/10 px-4 py-8 sm:px-6">
+      <footer className="border-t border-[var(--border)] px-4 py-8 sm:px-6">
         <div className="mx-auto flex max-w-7xl flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div>
-            <div className="font-display text-lg font-extrabold tracking-[0.08em]">NEON<span className="text-[#FFD700]">VEGAS</span></div>
-            <div className="mt-1 text-xs text-[var(--text-muted)]">© 2077 NeonVegas Demo. Fictional experience. No real-money gambling, deposits, withdrawals, or payment processing.</div>
+            <p className="font-display text-lg font-extrabold tracking-[0.08em]">NEON<span className="text-[var(--warning)]">VEGAS</span></p>
+            <p className="mt-1 text-xs text-[var(--text-muted)]">© {new Date().getFullYear()} Rudra Gaming. Play responsibly. 18+ only.</p>
           </div>
-          <div className="flex flex-wrap gap-4 text-xs font-semibold text-white/65">
-            <a href="#games" className="hover:text-[#00F5FF]">Games</a>
-            <a href="#promotions" className="hover:text-[#00F5FF]">Rewards</a>
-            <a href="#vip" className="hover:text-[#00F5FF]">VIP</a>
-            <Link to="/legal/terms" className="hover:text-[#00F5FF]">Terms</Link>
-            <Link to="/legal/privacy" className="hover:text-[#00F5FF]">Privacy</Link>
-          </div>
+          <nav aria-label="Footer" className="flex flex-wrap gap-4 text-xs font-semibold text-[var(--text-muted)]">
+            <a href="#games" className="rounded hover:text-[var(--cyan)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--cyan)]">Games</a>
+            <a href="#promotions" className="rounded hover:text-[var(--cyan)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--cyan)]">Rewards</a>
+            <a href="#vip" className="rounded hover:text-[var(--cyan)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--cyan)]">VIP</a>
+            <Link to="/legal/terms" className="rounded hover:text-[var(--cyan)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--cyan)]">Terms</Link>
+            <Link to="/legal/privacy" className="rounded hover:text-[var(--cyan)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--cyan)]">Privacy</Link>
+            <Link to="/legal/age-verification" className="rounded hover:text-[var(--cyan)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--cyan)]">Play responsibly</Link>
+          </nav>
         </div>
       </footer>
     </div>
@@ -386,7 +410,7 @@ export function LandingScreen() {
 
 /**
  * Keeps the existing behavior: authenticated sessions go to the real app home;
- * anonymous visitors see the new Cyberpunk Vegas landing.
+ * anonymous visitors see the Cyberpunk Vegas landing.
  */
 export function PublicHome() {
   const status = useSelector((s: RootState) => s.session.status);
