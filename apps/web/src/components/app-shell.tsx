@@ -35,7 +35,8 @@ import { connectivityChanged, themeChanged } from "../app/store.js";
 import { NotificationBell } from "./notification-bell.js";
 import { NotificationPanel } from "./notification-panel.js";
 import { CommandPalette } from "./command-palette.js";
-import { setStatusBarStyle } from "../lib/native-bridge.js";
+import { exitApp, onBackButton, setStatusBarStyle } from "../lib/native-bridge.js";
+import { DOUBLE_BACK_WINDOW_MS, resolveBackAction } from "../lib/back-button.js";
 import { logoutSession } from "../lib/logout.js";
 import { ART, SceneBackdrop, type Artwork } from "./visual-system.js";
 
@@ -123,6 +124,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   useFocusTrap(drawerRef, drawerOpen);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [commandOpen, setCommandOpen] = useState(false);
+  const [exitPrompt, setExitPrompt] = useState(false);
+  const lastHomeBackRef = useRef(0);
+  const exitPromptTimerRef = useRef<number | null>(null);
   const navigate = useNavigate();
 
   // The command bar is reachable from anywhere in the authenticated app.
@@ -136,6 +140,72 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     window.addEventListener("keydown", onShortcut);
     return () => window.removeEventListener("keydown", onShortcut);
   }, []);
+
+  // Android hardware back: topmost sheet, then history, then a confirmed exit.
+  useEffect(() => {
+    let cancelled = false;
+    let remove: (() => void) | undefined;
+    void onBackButton(() => {
+      const historyIndex = (window.history.state as { idx?: number } | null)?.idx ?? 0;
+      const { action, lastHomePressAt } = resolveBackAction(
+        {
+          commandOpen,
+          notificationsOpen,
+          drawerOpen,
+          path: location.pathname,
+          historyIndex,
+        },
+        Date.now(),
+        lastHomeBackRef.current,
+      );
+      lastHomeBackRef.current = lastHomePressAt;
+
+      switch (action) {
+        case "close-command":
+          setCommandOpen(false);
+          break;
+        case "close-notifications":
+          setNotificationsOpen(false);
+          break;
+        case "close-drawer":
+          setDrawerOpen(false);
+          break;
+        case "back":
+          navigate(-1);
+          break;
+        case "home":
+          navigate("/", { replace: true });
+          break;
+        case "exit-confirm":
+          setExitPrompt(true);
+          if (exitPromptTimerRef.current !== null) window.clearTimeout(exitPromptTimerRef.current);
+          exitPromptTimerRef.current = window.setTimeout(() => {
+            setExitPrompt(false);
+            lastHomeBackRef.current = 0;
+            exitPromptTimerRef.current = null;
+          }, DOUBLE_BACK_WINDOW_MS);
+          break;
+        case "exit":
+          setExitPrompt(false);
+          void exitApp();
+          break;
+      }
+    }).then((unregister) => {
+      // The listener can resolve after a route change; never leak it.
+      if (cancelled) unregister();
+      else remove = unregister;
+    });
+    return () => {
+      cancelled = true;
+      remove?.();
+      if (exitPromptTimerRef.current !== null) window.clearTimeout(exitPromptTimerRef.current);
+    };
+  }, [commandOpen, notificationsOpen, drawerOpen, location.pathname, navigate]);
+
+  useEffect(() => {
+    setExitPrompt(false);
+    lastHomeBackRef.current = 0;
+  }, [location.pathname]);
 
   useEffect(() => {
     const on = () => dispatch(connectivityChanged(true));
@@ -383,6 +453,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
       <NotificationPanel open={notificationsOpen} onClose={() => setNotificationsOpen(false)} />
       <CommandPalette open={commandOpen} onClose={() => setCommandOpen(false)} />
+
+      {exitPrompt ? (
+        <div
+          role="status"
+          className="glass-float fixed inset-x-0 bottom-[calc(var(--bottomnav-h)+env(safe-area-inset-bottom,0px)+16px)] z-[var(--z-toast)] mx-auto w-fit max-w-[calc(100%-2rem)] px-4 py-3 text-center text-[var(--text-sm)] font-semibold text-[var(--text)]"
+        >
+          Press back again to exit NeonVegas
+        </div>
+      ) : null}
     </div>
   );
 }

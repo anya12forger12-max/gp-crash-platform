@@ -245,3 +245,30 @@ export async function onAppResume(cb: () => void): Promise<() => void> {
   });
   return () => document.removeEventListener("visibilitychange", handler);
 }
+
+/**
+ * Android hardware back button. There is deliberately no browser fallback:
+ * desktop and WebView browsers own their own back gesture, and doubling it
+ * would navigate away from a sheet before the SPA could close it.
+ */
+export async function onBackButton(cb: () => void): Promise<() => void> {
+  if (!isNative()) return () => {};
+  try {
+    const { App } = await import("@capacitor/app");
+    const handle = await App.addListener("backButton", cb);
+    return () => handle.remove();
+  } catch {
+    return () => {};
+  }
+}
+
+/** Finishing the "press again to exit" confirmation is native-only. */
+export async function exitApp(): Promise<void> {
+  if (!isNative()) return;
+  try {
+    const { App } = await import("@capacitor/app");
+    await App.exitApp();
+  } catch {
+    // A host without the exit hook must simply stay on the current screen.
+  }
+}
