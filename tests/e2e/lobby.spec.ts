@@ -28,6 +28,6 @@ test('a signed-in player can reach the game shell and return to the lobby', asyn
   await expect(page.getByRole('button', { name: 'Notifications' })).toBeVisible();
 
   await page.getByRole('link', { name: 'Home' }).click();
-  await expect(page).toHaveURL(/\/$/);
-  await expect(page.getByRole('heading', { name: 'The Floor' })).toBeVisible();
+  await expect(page).toHaveURL(/\/lobby$/);
+  await expect(page.getByText('Total balance')).toBeVisible();
 });

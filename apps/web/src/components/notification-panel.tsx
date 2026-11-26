@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useDispatch, useSelector } from "react-redux";
 import { Badge, Button, EmptyState, SectionTitle, useDialogFocus } from "@gp/ui";
@@ -44,10 +44,8 @@ export function NotificationPanel({ open, onClose }: { open: boolean; onClose: (
     navigate(link);
   };
 
-  useEffect(() => {
-    if (!open) return;
-    dispatch(notificationReadAll());
-  }, [open, dispatch]);
+  // Unread state is snapshotted while the panel is open; only the explicit
+  // "Mark all as read" action (or tapping a notification) clears it.
 
   const typeIcon = (type: string) => {
     switch (type) {

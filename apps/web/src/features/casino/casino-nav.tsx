@@ -1,6 +1,6 @@
-import { useState, type MouseEvent } from "react";
+import { useEffect, useState, type MouseEvent } from "react";
 import { useNavigate } from "react-router-dom";
-import { Button, scrollToId, useActiveSection } from "@gp/ui";
+import { Button, scrollToId, useActiveSection, useDialogFocus } from "@gp/ui";
 import { Crown, Menu, X } from "lucide-react";
 
 const LINKS = [
@@ -19,6 +19,16 @@ export function CasinoNav() {
   const [open, setOpen] = useState(false);
   const navigate = useNavigate();
   const active = useActiveSection(LINKS.map(({ href }) => href.slice(1)));
+  const drawerRef = useDialogFocus<HTMLDivElement>(open, () => setOpen(false));
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open]);
 
   const goAuth = (path: string) => {
     setOpen(false);
@@ -86,6 +96,7 @@ export function CasinoNav() {
             className="gp-pressable gp-focus-ring flex h-11 w-11 items-center justify-center rounded-[var(--radius-input)] text-[var(--casino-ink)] md:hidden"
             aria-label={open ? "Close menu" : "Open menu"}
             aria-expanded={open}
+            aria-controls="casino-mobile-menu"
             onClick={() => setOpen((v) => !v)}
           >
             {open ? <X size={22} /> : <Menu size={22} />}
@@ -94,32 +105,49 @@ export function CasinoNav() {
       </div>
 
       {open ? (
-        <div className="gp-enter border-t border-[color-mix(in_srgb,var(--casino-gold)_26%,transparent)] bg-[rgba(10,6,22,0.96)] px-3 pb-4 pt-2 md:hidden">
-          <nav className="flex flex-col gap-1" aria-label="Casino floor mobile">
-            {LINKS.map(({ href, label }) => (
-              <a
-                key={href}
-                href={href}
-                onClick={(event) => goSection(event, href)}
-                aria-current={active === href.slice(1) ? "location" : undefined}
-                className="gp-pressable gp-focus-ring min-h-12 flex items-center rounded-[var(--radius-input)] px-3 text-[var(--text-base)] font-semibold text-[var(--casino-ink)] hover:bg-white/5"
+        <div className="fixed inset-0 z-50 md:hidden">
+          <button
+            type="button"
+            aria-label="Close menu"
+            tabIndex={-1}
+            onClick={() => setOpen(false)}
+            className="gp-backdrop absolute inset-0 bg-black/60"
+          />
+          <div
+            ref={drawerRef}
+            id="casino-mobile-menu"
+            tabIndex={-1}
+            role="dialog"
+            aria-modal="true"
+            aria-label="Casino menu"
+            className="gp-enter relative border-t border-[color-mix(in_srgb,var(--casino-gold)_26%,transparent)] bg-[rgba(10,6,22,0.98)] px-3 pb-4 pt-2"
+          >
+            <nav className="flex flex-col gap-1" aria-label="Casino floor mobile">
+              {LINKS.map(({ href, label }) => (
+                <a
+                  key={href}
+                  href={href}
+                  onClick={(event) => goSection(event, href)}
+                  aria-current={active === href.slice(1) ? "location" : undefined}
+                  className="gp-pressable gp-focus-ring min-h-12 flex items-center rounded-[var(--radius-input)] px-3 text-[var(--text-base)] font-semibold text-[var(--casino-ink)] hover:bg-white/5"
+                >
+                  {label}
+                </a>
+              ))}
+            </nav>
+            <div className="mt-3 flex flex-col gap-2">
+              <Button variant="ghost" className="h-12" onClick={() => goAuth("/login")}>
+                Sign In
+              </Button>
+              <Button
+                magnetic
+                className="h-12"
+                onClick={() => goAuth("/register")}
+                style={{ background: "linear-gradient(135deg, var(--casino-gold-bright) 0%, var(--casino-gold) 45%, var(--casino-gold-deep) 100%)", color: "var(--casino-velvet)" }}
               >
-                {label}
-              </a>
-            ))}
-          </nav>
-          <div className="mt-3 flex flex-col gap-2">
-            <Button variant="ghost" className="h-12" onClick={() => goAuth("/login")}>
-              Sign In
-            </Button>
-            <Button
-              magnetic
-              className="h-12"
-              onClick={() => goAuth("/register")}
-              style={{ background: "linear-gradient(135deg, var(--casino-gold-bright) 0%, var(--casino-gold) 45%, var(--casino-gold-deep) 100%)", color: "var(--casino-velvet)" }}
-            >
-              <Crown size={16} /> Join Now
-            </Button>
+                <Crown size={16} /> Join Now
+              </Button>
+            </div>
           </div>
         </div>
       ) : null}

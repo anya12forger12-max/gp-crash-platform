@@ -45,6 +45,18 @@ test('a protected route redirects an anonymous visitor to login', async ({ page 
   await expect(page.getByRole('button', { name: 'Sign in' })).toBeVisible();
 });
 
+test('signing in returns to the originally requested route', async ({ page }) => {
+  await page.goto('/wallet');
+  await expect(page).toHaveURL(/\/login$/);
+
+  await page.getByLabel('Email, phone or username').fill(DEMO_USER.username);
+  await page.getByLabel(/^Password/).fill(DEMO_PASSWORD);
+  await page.getByRole('button', { name: 'Sign in' }).click();
+
+  await expect(page).toHaveURL(/\/wallet$/);
+  await expect(page.getByText('Available')).toBeVisible();
+});
+
 test('a restored session can open the protected app shell', async ({ page }) => {
   await page.goto('/login');
   await page.getByLabel('Email, phone or username').fill(DEMO_USER.username);

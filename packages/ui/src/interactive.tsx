@@ -208,11 +208,13 @@ export function Select({
   value,
   onChange,
   options,
+  disabled = false,
 }: {
   label?: string;
   value: string;
   onChange: (v: string) => void;
   options: Array<{ value: string; label: string }>;
+  disabled?: boolean;
 }) {
   return (
     <label className="flex flex-col gap-1">
@@ -223,8 +225,9 @@ export function Select({
       ) : null}
       <select
         value={value}
+        disabled={disabled}
         onChange={(e) => onChange(e.target.value)}
-        className="gp-input h-12 w-full rounded-[var(--radius-input)] border border-[var(--border)] bg-[var(--surface-2)] px-3 text-[var(--text-base)] text-[var(--text)]"
+        className="gp-input h-12 w-full rounded-[var(--radius-input)] border border-[var(--border)] bg-[var(--surface-2)] px-3 text-[var(--text-base)] text-[var(--text)] disabled:opacity-60"
       >
         {options.map((o) => (
           <option key={o.value} value={o.value}>

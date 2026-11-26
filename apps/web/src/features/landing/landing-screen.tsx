@@ -36,8 +36,11 @@ export function LandingScreen() {
   }, []);
 
   const joinClub = () => {
-    showToast("The Club opens after sign-up in this demo build — no real-money commitment required.");
-    navigate("/register");
+    // The landing screen unmounts on navigation, so pass the demo disclaimer
+    // through router state for the register screen to render.
+    navigate("/register", {
+      state: { notice: "The Club opens after sign-up in this demo build — no real-money commitment required." },
+    });
   };
 
   return (
@@ -71,10 +74,12 @@ export function LandingScreen() {
             <Link to="/legal/refund-cancellation" className="gp-focus-ring gp-pressable inline-flex min-h-11 items-center text-[var(--text-xs)] text-[var(--casino-ink-soft)] hover:text-[var(--casino-gold-bright)]">
               Refund &amp; Cancellation
             </Link>
-            <Link to="/responsible-gaming" className="gp-focus-ring gp-pressable inline-flex min-h-11 items-center text-[var(--text-xs)] text-[var(--casino-ink-soft)] hover:text-[var(--casino-gold-bright)]">
+            {/* Both surfaces require a session per 06_FRONTEND.md. Point public
+                visitors at the public legal copy instead of the auth gate. */}
+            <Link to="/legal/disclaimer" className="gp-focus-ring gp-pressable inline-flex min-h-11 items-center text-[var(--text-xs)] text-[var(--casino-ink-soft)] hover:text-[var(--casino-gold-bright)]">
               Play responsibly
             </Link>
-            <Link to="/fairness" className="gp-focus-ring gp-pressable inline-flex min-h-11 items-center text-[var(--text-xs)] text-[var(--casino-ink-soft)] hover:text-[var(--casino-gold-bright)]">
+            <Link to="/legal/disclaimer" className="gp-focus-ring gp-pressable inline-flex min-h-11 items-center text-[var(--text-xs)] text-[var(--casino-ink-soft)] hover:text-[var(--casino-gold-bright)]">
               Provably fair
             </Link>
           </div>

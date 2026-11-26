@@ -20,10 +20,10 @@ test('a normal player is denied admin APIs and admin UI routes', async ({ page }
   expect(probe.status).toBe(403);
   expect(probe.code).toBe('FORBIDDEN');
 
-  // Unknown player routes fall through to the public lobby, not an admin shell.
+  // Unknown player routes fall through to the authenticated game lobby, not an admin shell.
   await page.goto('/admin/config');
-  await expect(page).toHaveURL(/\/$/);
-  await expect(page.getByRole('heading', { name: 'The Floor' })).toBeVisible();
+  await expect(page).toHaveURL(/\/lobby$/);
+  await expect(page.getByText('Total balance')).toBeVisible();
 
   // The only admin call is the deliberate probe above.
   expect(calls.filter((call) => call.includes('/v1/admin/'))).toHaveLength(1);

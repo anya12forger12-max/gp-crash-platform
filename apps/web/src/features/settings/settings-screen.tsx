@@ -25,12 +25,17 @@ export function SettingsScreen() {
   const [confirmLogout, setConfirmLogout] = useState(false);
   const [copied, setCopied] = useState(false);
   const [gatewayUrl, setGatewayUrl] = useState(getApiBase());
-  const [gatewayError, setGatewayError] = useState(false);
+  const [gatewayError, setGatewayError] = useState<string | null>(null);
   const [customCursor, setCustomCursorState] = useState(getCursorEnabled);
 
   const saveGateway = async () => {
-    if (!(await saveApiBase(gatewayUrl))) {
-      setGatewayError(true);
+    try {
+      if (!(await saveApiBase(gatewayUrl))) {
+        setGatewayError("Enter a full http:// or https:// address.");
+        return;
+      }
+    } catch {
+      setGatewayError("Could not save the gateway address on this device. Check storage permissions and try again.");
       return;
     }
     // A reload re-runs boot, which applies the saved URL to REST and realtime.
@@ -119,7 +124,7 @@ export function SettingsScreen() {
           value={gatewayUrl}
           onChange={(e) => {
             setGatewayUrl(e.target.value);
-            setGatewayError(false);
+            setGatewayError(null);
           }}
           placeholder="https://192.168.1.42:8443"
           onKeyDown={(e) => {
@@ -127,7 +132,7 @@ export function SettingsScreen() {
           }}
         />
         {gatewayError ? (
-          <InlineMessage tone="error">Enter a full http:// or https:// address.</InlineMessage>
+          <InlineMessage tone="error">{gatewayError}</InlineMessage>
         ) : null}
         <Button variant="primary" className="min-h-11" onClick={() => void saveGateway()}>
           Save and reconnect

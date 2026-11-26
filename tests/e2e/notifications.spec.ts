@@ -13,7 +13,7 @@ test('notification bell opens the panel and the drawer opens the full page', asy
   await panel.getByRole('button', { name: 'Close panel' }).click();
 
   await page.getByRole('button', { name: 'Open menu' }).click();
-  await expect(page.getByRole('complementary', { name: 'Main menu' })).toBeVisible();
+  await expect(page.getByRole('dialog', { name: 'Main menu' })).toBeVisible();
   await page.getByRole('link', { name: 'Notifications' }).click();
 
   await expect(page).toHaveURL(/\/notifications$/);

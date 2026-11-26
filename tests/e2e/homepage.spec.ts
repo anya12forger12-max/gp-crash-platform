@@ -31,3 +31,12 @@ test('demo games are playable without touching money APIs', async ({ page }) => 
   // Demo play is client-side only: no payment, bet, withdrawal or ledger write.
   expect(calls.filter(isMoneyMutation)).toEqual([]);
 });
+
+test('Join the Club carries the demo disclaimer to sign-up', async ({ page }) => {
+  await page.goto('/');
+
+  await page.getByRole('button', { name: /join the club/i }).first().click();
+
+  await expect(page).toHaveURL(/\/register$/);
+  await expect(page.getByText(/no real-money commitment required/i)).toBeVisible();
+});

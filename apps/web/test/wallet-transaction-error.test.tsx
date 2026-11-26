@@ -19,9 +19,13 @@ vi.mock("../src/api/client.js", async () => {
   const actual = await vi.importActual<typeof import("../src/api/client.js")>(
     "../src/api/client.js",
   );
-  return { ...actual, endpoints: { ...actual.endpoints, transactions: vi.fn() } };
+  return {
+    ...actual,
+    endpoints: { ...actual.endpoints, balance: vi.fn(), transactions: vi.fn() },
+  };
 });
 
+const balance = endpoints.balance as unknown as ReturnType<typeof vi.fn>;
 const transactions = endpoints.transactions as unknown as ReturnType<typeof vi.fn>;
 
 function renderPage() {
@@ -44,6 +48,8 @@ function renderPage() {
 
 beforeEach(() => {
   transactions.mockReset();
+  balance.mockReset();
+  balance.mockResolvedValue({ balance: "1000.00000000", currency: "USD" });
 });
 
 afterEach(cleanup);
@@ -78,5 +84,14 @@ describe("wallet transaction failures", () => {
     await waitFor(() => expect(screen.getByText("demo credit")).toBeTruthy());
     expect(screen.queryByRole("alert")).toBeNull();
     expect(transactions).toHaveBeenCalledTimes(2);
+  });
+
+  it("refreshes the spendable balance when the wallet opens", async () => {
+    balance.mockResolvedValueOnce({ balance: "2500.00000000", currency: "USD" });
+    renderPage();
+
+    await waitFor(() => expect(balance).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(screen.getByText(/2,500\.00000000/)).toBeTruthy());
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 });

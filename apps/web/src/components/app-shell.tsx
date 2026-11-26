@@ -12,7 +12,9 @@ import { NotificationPanel } from "./notification-panel.js";
 // overflowing on a 360 px screen. Blackjack and poker stay one tap away through
 // the home screen and the rooms drawer.
 const NAV = [
-  { to: "/", label: "Home", icon: Home },
+  // The public Vegas landing stays at `/` for everyone; signed-in players use
+  // the dedicated lobby so the bottom-bar Home tab never shows Sign In CTAs.
+  { to: "/lobby", label: "Home", icon: Home },
   { to: "/crash", label: "Crash", icon: Plane },
   { to: "/roulette", label: "Roulette", icon: Disc },
   { to: "/wallet", label: "Wallet", icon: WalletIcon },
@@ -151,7 +153,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <NavLink
               key={to}
               to={to}
-              end={to === "/"}
+              end
               className={({ isActive }) =>
                 `gp-nav-indicator gp-pressable gp-focus-ring flex min-h-[var(--tap-min)] flex-col items-center justify-center gap-0.5 text-[var(--text-xs)] font-semibold ${
                   isActive ? "text-[var(--primary)]" : "text-[var(--text-muted)]"
@@ -185,6 +187,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <aside
             ref={drawerRef}
             tabIndex={-1}
+            role="dialog"
+            aria-modal="true"
             aria-label="Main menu"
             className="gp-panel absolute inset-y-0 left-0 flex w-[82%] max-w-xs flex-col border-r border-[var(--border)] bg-[var(--surface)]"
             style={{ animation: "drawer-in var(--dur-sheet) var(--ease)" }}
