@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach } from "vitest";
 import { randomUUID } from "node:crypto";
 import TypeRedis from "ioredis";
 import RedisMock from "ioredis-mock";
-import { CrashRoundEngine, type RoundEngineConfig, ROUND_BETS_KEY, ROUND_EXPOSURE_KEY, ROUND_CURRENT_KEY } from "../src/engine.js";
+import { CrashRoundEngine, type RoundEngineConfig, ROUND_BETS_KEY, ROUND_EXPOSURE_KEY, ROUND_CURRENT_KEY, LEADER_LOCK_KEY } from "../src/engine.js";
 import { FakeGameRepository } from "./fake-repo.js";
 import { FakeWalletClient } from "./fake-wallet.js";
 import { computeCrashPoint, crashToMoney, multiplierAtElapsedMs, serverSeedHash } from "@gp/shared-types";
@@ -44,6 +44,7 @@ class Harness {
   redis = new RedisMock() as unknown as TypeRedis;
   wallet = new FakeWalletClient();
   published: Array<{ type: string; payload: Record<string, unknown> }> = [];
+  logs: string[] = [];
   engine: CrashRoundEngine | null = null;
 
   async reset() {
@@ -52,6 +53,7 @@ class Harness {
     await this.redis.flushall();
     this.wallet = new FakeWalletClient();
     this.published = [];
+    this.logs = [];
     this.engine = null;
   }
 
@@ -70,6 +72,7 @@ class Harness {
         return { streamKey: "events:" + type, id: "1" };
       },
       now: () => base + t,
+      log: (msg) => { this.logs.push(msg); },
       sleep: async (ms) => {
         if (ms === config.bettingWindowMs && opts.bets.length > 0) {
           const roundId = engine.currentRound?.roundId;
@@ -459,5 +462,68 @@ describe("crash settlement durability", () => {
     expect(await engine.reconcileInterruptedRounds()).toBe(true);
     expect(wallet.balances.get(USER_ID)).toBe("120");
     expect(wallet.ledger.filter((e) => e.type === "payout")).toHaveLength(1);
+  });
+});
+
+describe("crash engine leader lock ownership", () => {
+  let h: Harness;
+
+  beforeEach(async () => {
+    h = new Harness();
+    await h.reset();
+  });
+
+  type LockInternals = { awaitLeadership(): Promise<boolean>; renewLock(): Promise<void> };
+  const internals = (engine: CrashRoundEngine): LockInternals => engine as unknown as LockInternals;
+
+  it("stops renewing when another replica owns the lock, without touching its value", async () => {
+    const engine = h.makeEngine({ bets: [] });
+    expect(await internals(engine).awaitLeadership()).toBe(true);
+
+    // The old leader's lease expired and a new replica acquired the key.
+    await h.redis.del(LEADER_LOCK_KEY);
+    await h.redis.set(LEADER_LOCK_KEY, "new-owner", "EX", 30, "NX");
+    await internals(engine).renewLock();
+
+    expect(engine.isLeader).toBe(false);
+    expect(await h.redis.get(LEADER_LOCK_KEY)).toBe("new-owner");
+    expect(h.logs.some((line) => line.includes("lost leader lock"))).toBe(true);
+  });
+
+  it("stops renewing when the renewal call fails", async () => {
+    const engine = h.makeEngine({ bets: [] });
+    expect(await internals(engine).awaitLeadership()).toBe(true);
+    const owned = await h.redis.get(LEADER_LOCK_KEY);
+    (h.redis as unknown as { eval: () => Promise<never> }).eval = async () => {
+      throw new Error("redis down");
+    };
+
+    await internals(engine).renewLock();
+
+    expect(engine.isLeader).toBe(false);
+    expect(await h.redis.get(LEADER_LOCK_KEY)).toBe(owned);
+    expect(h.logs.some((line) => line.includes("renewal failed") && line.includes("redis down"))).toBe(true);
+  });
+
+  it("does not release a lock another replica now owns", async () => {
+    const engine = h.makeEngine({ bets: [] });
+    expect(await internals(engine).awaitLeadership()).toBe(true);
+
+    await h.redis.del(LEADER_LOCK_KEY);
+    await h.redis.set(LEADER_LOCK_KEY, "new-owner", "EX", 30, "NX");
+    await engine.stop();
+
+    expect(engine.isLeader).toBe(false);
+    expect(await h.redis.get(LEADER_LOCK_KEY)).toBe("new-owner");
+  });
+
+  it("releases its own lock on stop", async () => {
+    const engine = h.makeEngine({ bets: [] });
+    expect(await internals(engine).awaitLeadership()).toBe(true);
+    expect(await h.redis.get(LEADER_LOCK_KEY)).not.toBeNull();
+
+    await engine.stop();
+
+    expect(await h.redis.get(LEADER_LOCK_KEY)).toBeNull();
   });
 });

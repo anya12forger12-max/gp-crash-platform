@@ -58,6 +58,28 @@ const ROUND_CURRENT_KEY = "round:current:crash";
 const ROUND_BETS_KEY = (roundId: string) => `round:${roundId}:bets`;
 const ROUND_EXPOSURE_KEY = (roundId: string) => `round:${roundId}:exposure`;
 const LEADER_LOCK_KEY = "lock:round-leader";
+const LEADER_LOCK_TTL_SECONDS = 30;
+const LEADER_LOCK_RENEW_INTERVAL_MS = 10_000;
+
+/**
+ * Renew only while the value we acquired is still stored. A GET followed by a
+ * SET from Node could hand a lock that expired between the two commands back to
+ * its old owner, and would extend a lock another replica had already taken.
+ */
+const LEADER_LOCK_RENEW = `
+if redis.call('get', KEYS[1]) == ARGV[1] then
+  return redis.call('expire', KEYS[1], ARGV[2])
+end
+return 0
+`;
+
+/** Release only our own lock; a stale leader must never delete a new owner's key. */
+const LEADER_LOCK_RELEASE = `
+if redis.call('get', KEYS[1]) == ARGV[1] then
+  return redis.call('del', KEYS[1])
+end
+return 0
+`;
 
 function iso(ms: number): string {
   return new Date(ms).toISOString();
@@ -145,8 +167,11 @@ export class CrashRoundEngine {
 
   async stop(): Promise<void> {
     this.stopped = true;
+    this.leader = false;
     if (this.leaderLockValue) {
-      await this.redis.del(LEADER_LOCK_KEY).catch(() => undefined);
+      await this.redis
+        .eval(LEADER_LOCK_RELEASE, 1, LEADER_LOCK_KEY, this.leaderLockValue)
+        .catch(() => undefined);
       this.leaderLockValue = null;
     }
   }
@@ -173,13 +198,17 @@ export class CrashRoundEngine {
   private async awaitLeadership(): Promise<boolean> {
     if (this.leader) return true;
     const value = monoidUlid();
-    const ok = await this.redis.set(LEADER_LOCK_KEY, value, "EX", 30, "NX");
+    const ok = await this.redis.set(LEADER_LOCK_KEY, value, "EX", LEADER_LOCK_TTL_SECONDS, "NX");
     if (ok) {
       this.leader = true;
       this.leaderLockValue = value;
       this.log("acquired leader lock");
       // keep the lock alive while rounds advance
-      void this.renewLock();
+      void this.renewLock().catch((err: unknown) => {
+        this.leader = false;
+        this.leaderLockValue = null;
+        this.log(`leader lock renewal failed: ${err instanceof Error ? err.message : String(err)}; stopping renewals`);
+      });
     } else {
       this.leader = false;
     }
@@ -188,16 +217,29 @@ export class CrashRoundEngine {
 
   private async renewLock(): Promise<void> {
     while (this.leader && !this.stopped) {
-      await this.sleep(10000);
-      if (this.leaderLockValue) {
-        const got = await this.redis.get(LEADER_LOCK_KEY);
-        if (got === this.leaderLockValue) {
-          await this.redis.set(LEADER_LOCK_KEY, this.leaderLockValue, "EX", 30);
-        } else {
+      await this.sleep(LEADER_LOCK_RENEW_INTERVAL_MS);
+      if (!this.leader || !this.leaderLockValue) return;
+      try {
+        // Atomic check-and-extend: a stale leader cannot revive a lock that
+        // expired and was acquired by another replica.
+        const renewed = await this.redis.eval(
+          LEADER_LOCK_RENEW,
+          1,
+          LEADER_LOCK_KEY,
+          this.leaderLockValue,
+          LEADER_LOCK_TTL_SECONDS,
+        );
+        if (Number(renewed) !== 1) {
           this.leader = false;
           this.leaderLockValue = null;
+          this.log("lost leader lock; stopping renewals");
           return;
         }
+      } catch (err) {
+        this.leader = false;
+        this.leaderLockValue = null;
+        this.log(`leader lock renewal failed: ${err instanceof Error ? err.message : String(err)}; stopping renewals`);
+        return;
       }
     }
   }
