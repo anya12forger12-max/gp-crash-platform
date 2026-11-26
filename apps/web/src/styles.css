@@ -183,6 +183,126 @@
     box-shadow: var(--shadow-md), inset 0 1px 0 color-mix(in srgb, var(--text) 9%, transparent);
   }
 
+  /*
+   * Game rooms share one surface language. The accent is set per room through
+   * `--game-accent`; every colour still comes from a token so light, aviator
+   * and high-contrast themes keep the same geometry with their own palette.
+   */
+  .game-panel {
+    position: relative;
+    border: 1px solid var(--hairline);
+    border-radius: var(--radius-card);
+    background: var(--grad-surface);
+    box-shadow: var(--shadow-md), var(--inset-highlight);
+  }
+  .game-panel::before {
+    content: "";
+    position: absolute;
+    inset-inline: 12%;
+    top: 0;
+    height: 1px;
+    pointer-events: none;
+    background: linear-gradient(90deg, transparent, var(--game-accent, var(--cyan)), transparent);
+    opacity: 0.9;
+  }
+
+  .game-notice {
+    border: 1px solid color-mix(in srgb, var(--danger) 30%, transparent);
+    border-radius: var(--radius-input);
+    background: color-mix(in srgb, var(--danger) 10%, transparent);
+    padding: var(--space-3);
+    font-size: var(--text-sm);
+    color: var(--danger);
+  }
+
+  .game-result {
+    border: 1px solid var(--hairline);
+    border-radius: var(--radius-card);
+    background: color-mix(in srgb, var(--surface) 50%, transparent);
+    padding: var(--space-4);
+    transition: border-color var(--dur-sheet) var(--ease), background var(--dur-sheet) var(--ease), box-shadow var(--dur-sheet) var(--ease);
+  }
+  .game-result--success {
+    border-color: color-mix(in srgb, var(--success) 30%, transparent);
+    background: color-mix(in srgb, var(--success) 5%, transparent);
+    box-shadow: var(--shadow-glow-success);
+  }
+  .game-result--warning {
+    border-color: color-mix(in srgb, var(--warning) 30%, transparent);
+    background: color-mix(in srgb, var(--warning) 5%, transparent);
+  }
+
+  .game-wager-cell {
+    display: grid;
+    min-height: var(--tap-min);
+    place-items: center;
+    border: 1px solid var(--hairline);
+    border-radius: var(--radius-input);
+    background: color-mix(in srgb, var(--text) 5%, transparent);
+    font-size: var(--text-xs);
+    font-weight: 700;
+    color: var(--text);
+    transition: border-color var(--dur-press) var(--ease), background var(--dur-press) var(--ease), box-shadow var(--dur-press) var(--ease);
+  }
+  .game-wager-cell:hover {
+    border-color: color-mix(in srgb, var(--text) 24%, transparent);
+  }
+  .game-wager-cell--selected {
+    border-color: var(--cyan);
+    background: color-mix(in srgb, var(--cyan) 18%, transparent);
+    box-shadow: 0 0 14px color-mix(in srgb, var(--cyan) 25%, transparent);
+    color: var(--cyan);
+  }
+  .game-wager-cell--red:not(.game-wager-cell--selected) {
+    border-color: color-mix(in srgb, var(--danger) 30%, transparent);
+    background: color-mix(in srgb, var(--danger) 10%, transparent);
+  }
+  .game-wager-cell--green:not(.game-wager-cell--selected) {
+    border-color: color-mix(in srgb, var(--success) 30%, transparent);
+    background: color-mix(in srgb, var(--success) 12%, transparent);
+  }
+
+  .game-draw-chip {
+    display: grid;
+    width: 56px;
+    height: 56px;
+    place-items: center;
+    border: 1px solid var(--hairline);
+    border-radius: var(--radius-chip);
+    font-size: var(--text-xl);
+    font-weight: 700;
+    color: var(--text);
+  }
+  .game-draw-chip--win {
+    border-color: color-mix(in srgb, var(--success) 30%, transparent);
+    box-shadow: 0 0 30px color-mix(in srgb, var(--success) 30%, transparent);
+  }
+
+  .game-playing-card {
+    display: flex;
+    width: 56px;
+    height: 80px;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    border: 2px solid color-mix(in srgb, var(--card-ink) 18%, transparent);
+    border-radius: var(--radius-input);
+    background: var(--card-face);
+    box-shadow: var(--shadow-sm);
+    font-size: var(--text-lg);
+    font-weight: 700;
+    transition: transform var(--dur-press) var(--ease);
+  }
+  .game-playing-card:hover {
+    transform: translateY(-2px);
+  }
+  .game-playing-card--hidden {
+    display: grid;
+    border-color: color-mix(in srgb, var(--purple) 30%, transparent);
+    background: linear-gradient(135deg, color-mix(in srgb, var(--purple) 16%, var(--bg)), var(--bg));
+    box-shadow: 0 4px 20px color-mix(in srgb, var(--purple) 20%, transparent), inset 0 0 20px color-mix(in srgb, var(--purple) 5%, transparent);
+  }
+
   .gradient-text {
     background: var(--grad-brand);
     -webkit-background-clip: text;

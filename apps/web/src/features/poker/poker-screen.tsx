@@ -1,8 +1,7 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type CSSProperties } from "react";
 import { Link } from "react-router-dom";
 import { useDispatch, useSelector } from "react-redux";
 import { Badge, Button, Card, Money, SectionTitle } from "@gp/ui";
-import { Layers3 } from "lucide-react";
 
 import {
   ApiError,
@@ -11,6 +10,7 @@ import {
 } from "../../api/client.js";
 import { balanceUpdated, type AppDispatch, type RootState } from "../../app/store.js";
 import { ART, PageFrame, PageIntro } from "../../components/visual-system.js";
+import { GAME_ACCENT, GameNotice, GamePlayingCard } from "../../components/game-surface.js";
 
 /**
  * Poker: the shared-table screen.
@@ -40,35 +40,17 @@ const RANKS = ["2", "3", "4", "5", "6", "7", "8", "9", "10", "J", "Q", "K", "A"]
 const SUITS = ["♠", "♥", "♦", "♣"];
 
 function HoleCard({ index, testId }: { index: number; testId: string }) {
-  const rank = RANKS[Math.floor(index / 4)] ?? "?";
-  const suit = SUITS[index % 4] ?? "?";
-  const red = suit === "♥" || suit === "♦";
   return (
-    <div
-      data-testid={testId}
-      className="flex h-20 w-14 flex-col items-center justify-center rounded-xl border-2 border-white/20 bg-white text-lg font-bold shadow-lg transition-transform hover:scale-105"
-      style={{ color: red ? "#FF3B5C" : "#07090D" }}
-    >
-      <span className="text-xl">{rank}</span>
-      <span aria-hidden className="text-2xl">{suit}</span>
-    </div>
+    <GamePlayingCard
+      rank={RANKS[Math.floor(index / 4)] ?? "?"}
+      suit={SUITS[index % 4] ?? "?"}
+      testId={testId}
+    />
   );
 }
 
 function BackCard({ testId }: { testId: string }) {
-  return (
-    <div
-      data-testid={testId}
-      aria-label="face-down card"
-      className="grid h-20 w-14 place-items-center rounded-xl border-2 border-[#985BFF]/30 text-2xl shadow-lg"
-      style={{
-        background: "linear-gradient(135deg, #1a1a2e, #0f0f1a)",
-        boxShadow: "0 4px 20px rgba(152, 91, 255, 0.2)",
-      }}
-    >
-      <Layers3 size={26} aria-hidden className="text-[var(--purple)]" />
-    </div>
-  );
+  return <GamePlayingCard rank="" suit="" hidden testId={testId} />;
 }
 
 export function PokerScreen() {
@@ -155,13 +137,13 @@ export function PokerScreen() {
         }
       />
 
-      {error ? (
-        <p role="alert" className="mt-3 text-sm text-[var(--danger)]">
-          {error}
-        </p>
-      ) : null}
+      {error ? <GameNotice>{error}</GameNotice> : null}
 
-      <Card className="mt-4 p-3" data-testid="table">
+      <Card
+        className="game-panel mt-4 p-3"
+        style={{ "--game-accent": GAME_ACCENT.poker } as CSSProperties}
+        data-testid="table"
+      >
         <SectionTitle
           action={
             view ? (

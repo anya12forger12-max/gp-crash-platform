@@ -1,12 +1,19 @@
 import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { useDispatch, useSelector } from "react-redux";
-import { AmountInput, Badge, Button, Card, Money, SectionTitle } from "@gp/ui";
+import { AmountInput, Badge, Button, Money, SectionTitle } from "@gp/ui";
 
 import { ApiError, endpoints, type InstantBetResult } from "../../api/client.js";
 import { newIdempotencyKey } from "../../realtime/socket.js";
 import { balanceUpdated, type AppDispatch, type RootState } from "../../app/store.js";
-import { ART, SceneBackdrop } from "../../components/visual-system.js";
+import { ART, PageFrame, PageIntro } from "../../components/visual-system.js";
+import {
+  GAME_ACCENT,
+  GAME_ACTION_STYLE,
+  GameNotice,
+  GamePanel,
+  GameResultPanel,
+} from "../../components/game-surface.js";
 import { Apple, Bell, Cherry, CircleHelp, Citrus, Grape, LoaderCircle, Skull, Sparkles, Trophy } from "lucide-react";
 
 /**
@@ -68,7 +75,6 @@ export function SlotScreen() {
   const user = useSelector((s: RootState) => s.session.user);
   const currency = useSelector((s: RootState) => s.session.currency);
   const online = useSelector((s: RootState) => s.session.online);
-  const balance = useSelector((s: RootState) => s.session.balance);
 
   const [amount, setAmount] = useState("10");
   const [busy, setBusy] = useState(false);
@@ -120,49 +126,22 @@ export function SlotScreen() {
   const isWin = status === "won";
 
   return (
-    <div className="relative min-h-screen overflow-hidden bg-[var(--bg)]">
-      <SceneBackdrop artwork={ART.slot} scrim="strong" opacity={0.4} />
-
-      {/* HUD Bar */}
-      <header className="relative z-10 flex items-center justify-between gap-1 border-b border-[var(--hairline)] bg-[color-mix(in_srgb,var(--bg)_80%,transparent)] px-2 py-3 backdrop-blur-xl sm:gap-3 sm:px-4">
-        <div className="flex min-w-0 items-center gap-1 sm:gap-3">
-          <Link
-            to="/"
-            className="flex min-h-11 shrink-0 items-center gap-2 rounded-lg px-2 py-1.5 text-xs text-[var(--text-muted)] transition hover:text-[var(--text)] sm:px-3 sm:text-sm"
-          >
-            ← Lobby
+    <PageFrame>
+      <PageIntro
+        eyebrow="The arcade"
+        title="Reel Slots"
+        artwork={ART.slot}
+        description="Three reels, one server-drawn result. The paytable below is informational; only the service decides the outcome and the payout."
+        actions={
+          <Link to="/fairness" className="min-h-11 rounded-[var(--radius-chip)] border border-[var(--hairline)] bg-[var(--glass)] px-4 py-2 text-[var(--text-sm)] font-bold text-[var(--cyan)]">
+            Provably fair
           </Link>
-          <div className="h-4 w-px bg-[color-mix(in_srgb,var(--text)_10%,transparent)]" />
-          <h1 className="truncate font-display text-sm font-extrabold tracking-tight text-[var(--text)] sm:text-lg">
-            REEL SLOTS
-          </h1>
-          <span className="rounded-full bg-[color-mix(in_srgb,var(--cyan)_10%,transparent)] px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[var(--cyan)]">
-            Demo
-          </span>
-        </div>
-        <div className="flex shrink-0 items-center gap-1 sm:gap-4">
-          <div className="flex items-center gap-1 rounded-lg border border-[var(--hairline)] bg-[color-mix(in_srgb,var(--text)_5%,transparent)] px-2 py-1.5 sm:gap-2 sm:px-3">
-            <span className="hidden text-xs text-[var(--text-muted)] sm:inline">Balance</span>
-            <Money value={balance} currency={currency} size="sm" sign="none" className="font-bold text-[var(--gold)]" />
-          </div>
-          <Link
-            to="/fairness"
-            className="hidden text-xs text-[var(--text-muted)] transition hover:text-[var(--cyan)] sm:inline"
-          >
-            Fair
-          </Link>
-        </div>
-      </header>
+        }
+      />
 
-      {/* Main Game Area */}
-      <main className="relative z-10 flex flex-col items-center gap-6 px-4 py-8">
-        {/* Slot Machine */}
-        <div className="w-full max-w-md">
-          {/* Machine frame */}
-          <div className="relative overflow-hidden rounded-3xl border border-[var(--hairline)] bg-[var(--surface)] p-6 shadow-2xl">
-            <div className="absolute inset-0 bg-gradient-to-b from-[color-mix(in_srgb,var(--cyan)_5%,transparent)] to-transparent" />
-            <div className="absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-[var(--cyan)] to-transparent" />
-
+      {/* Slot Machine */}
+      <div className="mx-auto w-full max-w-md">
+        <GamePanel accent={GAME_ACCENT.slot} className="p-6">
             <SectionTitle>Reels</SectionTitle>
 
             {/* Reels */}
@@ -178,15 +157,15 @@ export function SlotScreen() {
                       spinning
                         ? "border-[color-mix(in_srgb,var(--cyan)_50%,transparent)] bg-[color-mix(in_srgb,var(--cyan)_10%,transparent)] animate-pulse"
                         : isWin && drawn?.[reel] === 7
-                          ? "border-[var(--gold)] bg-[color-mix(in_srgb,var(--gold)_20%,transparent)] shadow-[0_0_30px_rgba(216,181,106,0.3)]"
+                          ? "border-[var(--gold)] bg-[color-mix(in_srgb,var(--gold)_20%,transparent)] shadow-[0_0_30px_color-mix(in_srgb,var(--gold)_30%,transparent)]"
                           : "border-[var(--hairline)] bg-[var(--bg)]"
                     }`}
                     style={{
                       background:
                         drawn?.[reel] != null && drawn[reel] === 7
-                          ? "linear-gradient(135deg, rgba(216,181,106,0.2), rgba(216,181,106,0.05))"
+                          ? "linear-gradient(135deg, color-mix(in srgb, var(--gold) 20%, transparent), color-mix(in srgb, var(--gold) 5%, transparent))"
                           : drawn?.[reel] != null
-                            ? "linear-gradient(135deg, rgba(0,229,255,0.1), rgba(0,229,255,0.02))"
+                            ? "linear-gradient(135deg, color-mix(in srgb, var(--cyan) 10%, transparent), color-mix(in srgb, var(--cyan) 2%, transparent))"
                             : undefined,
                     }}
                   >
@@ -207,12 +186,12 @@ export function SlotScreen() {
 
             {/* Machine base */}
             <div className="mt-4 h-1 rounded-full bg-gradient-to-r from-transparent via-[color-mix(in_srgb,var(--cyan)_30%,transparent)] to-transparent" />
-          </div>
-        </div>
+        </GamePanel>
+      </div>
 
-        {/* Controls */}
-        <div className="w-full max-w-md">
-          <Card className="border-[var(--hairline)] bg-[color-mix(in_srgb,var(--surface)_80%,transparent)] p-4 backdrop-blur-xl">
+      {/* Controls */}
+      <div className="mx-auto w-full max-w-md">
+        <GamePanel accent={GAME_ACCENT.slot} className="p-4">
             <AmountInput value={amount} onChange={setAmount} min="1" currency={currency} disabled={busy} />
             <p className="mt-2 text-sm text-[var(--text-muted)]" data-testid="stake">
               Stake {amount} {currency}
@@ -223,10 +202,7 @@ export function SlotScreen() {
               loading={busy}
               disabled={!amountValid || !online}
               data-testid="spin"
-              style={{
-                background: "linear-gradient(135deg, var(--pink), var(--purple))",
-                boxShadow: "0 0 30px rgba(255, 45, 170, 0.3)",
-              }}
+              style={GAME_ACTION_STYLE}
             >
               {busy ? "Spinning…" : "SPIN"}
             </Button>
@@ -235,97 +211,81 @@ export function SlotScreen() {
                 You are offline. A spin needs the server, because the server draws the reels.
               </p>
             ) : null}
-          </Card>
-        </div>
+        </GamePanel>
+      </div>
 
-        {/* Error */}
-        {error ? (
-          <div className="w-full max-w-md rounded-xl border border-[color-mix(in_srgb,var(--danger)_30%,transparent)] bg-[color-mix(in_srgb,var(--danger)_10%,transparent)] p-3 text-sm text-[var(--danger)]" role="alert">
-            {error}
-          </div>
-        ) : null}
+      {error ? <GameNotice className="mx-auto w-full max-w-md">{error}</GameNotice> : null}
 
-        {/* Result */}
-        {result ? (
-          <div
-            className={`w-full max-w-md rounded-2xl border p-4 transition-all duration-500 ${
-              isWin
-                ? "border-[color-mix(in_srgb,var(--success)_30%,transparent)] bg-[color-mix(in_srgb,var(--success)_5%,transparent)] shadow-[0_0_40px_rgba(34,197,94,0.15)]"
-                : "border-[var(--hairline)] bg-[color-mix(in_srgb,var(--surface)_50%,transparent)]"
-            }`}
-            data-testid="result"
-          >
-            <div className="flex items-center justify-between">
-              <SectionTitle action={
-                <Badge tone={isWin ? "success" : "neutral"}>
-                  {isWin ? "You won" : "No win"}
-                </Badge>
-              }>
-                Result
-              </SectionTitle>
+      {result ? (
+        <GameResultPanel tone={isWin ? "success" : "neutral"} className="mx-auto w-full max-w-md" data-testid="result">
+          <SectionTitle action={
+            <Badge tone={isWin ? "success" : "neutral"}>
+              {isWin ? "You won" : "No win"}
+            </Badge>
+          }>
+            Result
+          </SectionTitle>
+          <div className="mt-3 flex items-center gap-4">
+            <div
+              className={`grid h-14 w-14 place-items-center rounded-2xl text-3xl ${
+                isWin ? "bg-[color-mix(in_srgb,var(--success)_10%,transparent)] ring-2 ring-[color-mix(in_srgb,var(--success)_30%,transparent)]" : "bg-[color-mix(in_srgb,var(--text)_5%,transparent)]"
+              }`}
+              data-testid="first-symbol"
+            >
+              {drawn?.[0] != null ? <SlotGlyph index={drawn[0]} size={30} /> : <CircleHelp size={28} className="opacity-40" aria-hidden />}
             </div>
-            <div className="mt-3 flex items-center gap-4">
-              <div
-                className={`grid h-14 w-14 place-items-center rounded-2xl text-3xl ${
-                  isWin ? "bg-[color-mix(in_srgb,var(--success)_10%,transparent)] ring-2 ring-[color-mix(in_srgb,var(--success)_30%,transparent)]" : "bg-[color-mix(in_srgb,var(--text)_5%,transparent)]"
-                }`}
-                data-testid="first-symbol"
-              >
-                {drawn?.[0] != null ? <SlotGlyph index={drawn[0]} size={30} /> : <CircleHelp size={28} className="opacity-40" aria-hidden />}
-              </div>
-              <div className="flex-1">
-                <p className="font-semibold text-[var(--text)]">
-                  {drawn != null ? "Three reels spun" : "Spin"}
-                </p>
-                <p className="text-sm text-[var(--text-muted)]">
-                  {isWin ? (
-                    <>
-                      Paid <Money value={payout} currency={currency} /> at{" "}
-                      <span className="font-bold text-[var(--success)]">{Number(multiplier).toFixed(2)}×</span>
-                    </>
-                  ) : (
-                    <>Stake lost — the reels didn't line up.</>
-                  )}
-                </p>
-              </div>
-              {isWin && (
-                <Trophy size={30} className="animate-bounce text-[var(--success)]" aria-hidden />
-              )}
-            </div>
-            {status === "won" && !result.payoutDelivered ? (
-              <p role="alert" className="mt-3 text-sm text-[var(--danger)]">
-                The win was recorded but the payout did not reach your wallet yet. It is logged for
-                reconciliation — contact support if the balance does not update.
+            <div className="flex-1">
+              <p className="font-semibold text-[var(--text)]">
+                {drawn != null ? "Three reels spun" : "Spin"}
               </p>
-            ) : null}
-          </div>
-        ) : null}
-
-        {/* Paytable */}
-        <div className="w-full max-w-md">
-          <Card className="border-[var(--hairline)] bg-[color-mix(in_srgb,var(--surface)_50%,transparent)] p-4">
-            <SectionTitle>Paytable</SectionTitle>
-            <div className="mt-3 grid grid-cols-2 gap-2">
-              {PAYTABLE.map((row) => (
-                  <div
-                    key={row.label}
-                    aria-label={`${row.label}: ${row.multiplier}`}
-                    className="flex min-h-11 items-center justify-between gap-2 rounded-[var(--radius-input)] bg-[color-mix(in_srgb,var(--text)_6%,transparent)] px-3 py-2 text-[var(--text-xs)]"
-                  >
-                    {row.indices ? (
-                      <span className="flex items-center gap-1.5">
-                        {row.indices.map((index, i) => <SlotGlyph key={i} index={index} size={17} />)}
-                      </span>
-                    ) : (
-                      <span className="text-[var(--text-muted)]">{row.label}</span>
-                    )}
-                    <span className="font-bold text-[var(--gold)]">{row.multiplier}</span>
-                  </div>
-              ))}
+              <p className="text-sm text-[var(--text-muted)]">
+                {isWin ? (
+                  <>
+                    Paid <Money value={payout} currency={currency} /> at{" "}
+                    <span className="font-bold text-[var(--success)]">{Number(multiplier).toFixed(2)}×</span>
+                  </>
+                ) : (
+                  <>Stake lost — the reels didn't line up.</>
+                )}
+              </p>
             </div>
-          </Card>
-        </div>
-      </main>
-    </div>
+            {isWin && (
+              <Trophy size={30} className="animate-bounce text-[var(--success)]" aria-hidden />
+            )}
+          </div>
+          {status === "won" && !result.payoutDelivered ? (
+            <p role="alert" className="mt-3 text-sm text-[var(--danger)]">
+              The win was recorded but the payout did not reach your wallet yet. It is logged for
+              reconciliation — contact support if the balance does not update.
+            </p>
+          ) : null}
+        </GameResultPanel>
+      ) : null}
+
+      {/* Paytable */}
+      <div className="mx-auto w-full max-w-md">
+        <GamePanel accent={GAME_ACCENT.slot} className="p-4">
+          <SectionTitle>Paytable</SectionTitle>
+          <div className="mt-3 grid grid-cols-2 gap-2">
+            {PAYTABLE.map((row) => (
+              <div
+                key={row.label}
+                aria-label={`${row.label}: ${row.multiplier}`}
+                className="flex min-h-11 items-center justify-between gap-2 rounded-[var(--radius-input)] bg-[color-mix(in_srgb,var(--text)_6%,transparent)] px-3 py-2 text-[var(--text-xs)]"
+              >
+                {row.indices ? (
+                  <span className="flex items-center gap-1.5">
+                    {row.indices.map((index, i) => <SlotGlyph key={i} index={index} size={17} />)}
+                  </span>
+                ) : (
+                  <span className="text-[var(--text-muted)]">{row.label}</span>
+                )}
+                <span className="font-bold text-[var(--gold)]">{row.multiplier}</span>
+              </div>
+            ))}
+          </div>
+        </GamePanel>
+      </div>
+    </PageFrame>
   );
 }

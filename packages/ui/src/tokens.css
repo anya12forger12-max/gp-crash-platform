@@ -43,6 +43,14 @@
   --mult-mid: #9b5cff;
   --mult-high: #ff2daa;
 
+  /*
+   * A playing card is a physical white object in every theme. Its ink is fixed
+   * too, so a dark app theme can never turn black suits into invisible text.
+   */
+  --card-face: #f7f8fb;
+  --card-ink: #0b0e14;
+  --card-red: #b31232;
+
   /* ---- type scale ---- */
   --text-xs: 12px;
   --text-sm: 14px;
