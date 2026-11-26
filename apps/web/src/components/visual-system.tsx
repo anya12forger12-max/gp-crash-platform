@@ -5,9 +5,9 @@
  * and a single lit edge per section. Components here are presentation-only —
  * all data and actions remain owned by the screens that use them.
  */
-import type { HTMLAttributes, ReactNode } from "react";
-import { motion, useReducedMotion } from "framer-motion";
+import { useEffect, useRef, useState, type CSSProperties, type HTMLAttributes, type ReactNode } from "react";
 import { AlertTriangle, Inbox, LoaderCircle, Sparkles } from "lucide-react";
+import { useReducedMotion } from "../lib/reduced-motion.js";
 
 export type Artwork = {
   src: string;
@@ -90,7 +90,11 @@ export function SceneBackdrop({
   );
 }
 
-/** Reveal-on-enter wrapper. Reduced motion is handled in CSS and framer-motion. */
+/**
+ * Reveal-on-enter wrapper. The same opacity/translate transition is now driven
+ * by an IntersectionObserver and one CSS rule instead of shipping a motion
+ * engine on every route. Reduced motion is handled in CSS and by the hook.
+ */
 export function Reveal({
   children,
   delay = 0,
@@ -102,16 +106,38 @@ export function Reveal({
   className?: string;
   y?: number;
 }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [visible, setVisible] = useState(false);
   const reduce = useReducedMotion();
+
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || reduce || typeof IntersectionObserver === "undefined") {
+      setVisible(true);
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const entry = entries[0];
+        if (entry?.isIntersecting) {
+          setVisible(true);
+          observer.disconnect();
+        }
+      },
+      { threshold: 0.01, rootMargin: "0px 0px -5% 0px" },
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [reduce]);
+
   return (
-    <motion.div
-      className={className}
-      initial={reduce ? false : { opacity: 0, y }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: reduce ? 0 : 0.5, delay: reduce ? 0 : delay, ease: [0.16, 1, 0.3, 1] }}
+    <div
+      ref={ref}
+      className={`reveal${visible ? " reveal-visible" : ""} ${className}`}
+      style={{ "--reveal-delay": `${delay}s`, "--reveal-y": `${y}px` } as CSSProperties}
     >
       {children}
-    </motion.div>
+    </div>
   );
 }
 

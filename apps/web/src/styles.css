@@ -211,6 +211,31 @@
     color: var(--gold);
   }
 
+  /* IntersectionObserver-driven reveal: same easing and offsets as the old
+     motion-library wrapper, without a per-route animation engine. */
+  .reveal {
+    opacity: 0;
+    transform: translate3d(0, var(--reveal-y, 14px), 0);
+    transition:
+      opacity 0.5s cubic-bezier(0.16, 1, 0.3, 1) var(--reveal-delay, 0s),
+      transform 0.5s cubic-bezier(0.16, 1, 0.3, 1) var(--reveal-delay, 0s);
+    will-change: opacity, transform;
+  }
+
+  .reveal-visible {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .reveal,
+    .reveal-visible {
+      opacity: 1;
+      transform: none;
+      transition: none;
+    }
+  }
+
   /* Hairline rule with a lit leading edge — a quiet brand detail. */
   .lit-rule::before {
     content: "";

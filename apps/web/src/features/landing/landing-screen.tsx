@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useSelector } from "react-redux";
 import {
@@ -88,6 +88,17 @@ function NavButton({
 export function LandingScreen() {
   const navigate = useNavigate();
   const [menuOpen, setMenuOpen] = useState(false);
+
+  // The pre-paint script opts anonymous direct loads into the static hero. If
+  // the player navigates back to the public landing client-side, restore it;
+  // leaving the route must remove it so authenticated screens keep their own
+  // backgrounds.
+  useEffect(() => {
+    document.documentElement.dataset.staticHero = "on";
+    return () => {
+      delete document.documentElement.dataset.staticHero;
+    };
+  }, []);
 
   const openGame = (to: string) => navigate("/register", { state: { from: to } });
 

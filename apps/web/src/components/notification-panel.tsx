@@ -1,6 +1,6 @@
 import { useRef } from "react";
 import { useNavigate } from "react-router-dom";
-import { useReducedMotion } from "framer-motion";
+import { useReducedMotion } from "../lib/reduced-motion.js";
 import { SectionTitle, useEscape, useFocusTrap, useScrollLock } from "@gp/ui";
 import { ArrowRight, X } from "lucide-react";
 import { NotificationList } from "./notification-list.js";

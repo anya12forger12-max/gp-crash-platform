@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react"
 import { useDispatch, useSelector } from "react-redux";
 import { useNavigate } from "react-router-dom";
 import { useEscape, useFocusTrap, useScrollLock } from "@gp/ui";
-import { useReducedMotion } from "framer-motion";
+import { useReducedMotion } from "../lib/reduced-motion.js";
 import { Compass, CornerDownLeft, Gamepad2, Search, Sparkles, UserRound, X } from "lucide-react";
 import type { AppDispatch, RootState } from "../app/store.js";
 import { commandUsed } from "../app/store.js";

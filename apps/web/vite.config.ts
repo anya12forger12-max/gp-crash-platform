@@ -1,7 +1,7 @@
-import { defineConfig } from "vite";
+import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import javascriptObfuscator from "vite-plugin-javascript-obfuscator";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 
 const gateway = process.env.VITE_API_URL ?? "http://localhost:8080";
 
@@ -64,6 +64,55 @@ const pkg = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), 
   version: string;
 };
 
+/**
+ * The generated stylesheet is render-blocking: under simulated throttling it
+ * delayed the pre-painted hero by ~1.5 s. Load it non-blocking at build time,
+ * after the inline hero CSS has already allowed first paint. The same stylesheet
+ * still reaches every route, and dev keeps Vite's normal style HMR.
+ */
+function deferBuildCss(): Plugin {
+  return {
+    name: "defer-build-css",
+    apply: "build",
+    closeBundle() {
+      const outDir = new URL("./dist/", import.meta.url);
+      const htmlPath = new URL("index.html", outDir);
+      const html = readFileSync(htmlPath, "utf8");
+      const link = html.match(/<link rel="stylesheet"[^>]*href="([^"]+)"[^>]*>/);
+      const href = link?.[1];
+      if (!link || !href) return;
+      const deferred = `<link rel="preload" as="style" href="${href}" onload="this.onload=null;this.rel='stylesheet'"><noscript><link rel="stylesheet" href="${href}"></noscript>`;
+      writeFileSync(htmlPath, html.replace(link[0], deferred));
+    },
+  };
+}
+
+/**
+ * Defer evaluation of the app entry by one paint. The pre-painted hero is
+ * already in the HTML, so parsing/executing React before the first frame only
+ * delays FCP/LCP. Modulepreload still fetches the chunks in parallel; the
+ * loader injects the entry after the browser has had a chance to paint.
+ */
+function deferEntryScript(): Plugin {
+  return {
+    name: "defer-entry-script",
+    apply: "build",
+    closeBundle() {
+      const outDir = new URL("./dist/", import.meta.url);
+      const htmlPath = new URL("index.html", outDir);
+      const html = readFileSync(htmlPath, "utf8");
+      const script = html.match(/<script type="module"[^>]*src="([^"]+)"[^>]*><\/script>/);
+      const src = script?.[1];
+      if (!script || !src) return;
+      const loader = `<script>(function(){var s=document.createElement("script");s.type="module";s.src="${src}";function load(){document.body.appendChild(s)}function afterPaint(){requestAnimationFrame(function(){setTimeout(load,0)})}if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",afterPaint,{once:true});else afterPaint()})()</script>`;
+      // Modulepreloads would fetch the deferred runtime before the hero image,
+      // recreating the original discovery delay under simulated throttling.
+      const withoutPreloads = html.replace(/<link rel="modulepreload"[^>]*>/g, "");
+      writeFileSync(htmlPath, withoutPreloads.replace(script[0], loader));
+    },
+  };
+}
+
 export default defineConfig({
   plugins: [
     react(),
@@ -96,6 +145,8 @@ export default defineConfig({
           }),
         ]
       : []),
+    deferBuildCss(),
+    deferEntryScript(),
   ],
   server: {
     host: "0.0.0.0",
@@ -105,8 +156,35 @@ export default defineConfig({
       "/v1": { target: gateway, changeOrigin: true },
     },
   },
+  // The workspace pins esbuild >=0.25 for security. That version no longer
+  // lowers destructuring for Vite's old default dev target, so dev and build
+  // must agree on the modern target the WebView actually ships.
+  esbuild: { target: "es2022" },
+  optimizeDeps: { esbuildOptions: { target: "es2022" } },
   define: {
     "import.meta.env.VITE_APP_VERSION": JSON.stringify(pkg.version),
   },
-  build: { outDir: "dist", sourcemap: false, target: "es2022" },
+  build: {
+    outDir: "dist",
+    sourcemap: false,
+    target: "es2022",
+    rollupOptions: {
+      output: {
+        // Split vendored runtime out of the app entry. This keeps each emitted
+        // chunk below Vite's 500 kB warning without lazy-loading shared runtime
+        // that every route needs.
+        manualChunks(id) {
+          if (!id.includes("node_modules")) return undefined;
+          if (/react-router|@remix-run/.test(id)) return "router";
+          if (/react-dom|[\\/]react[\\/]|scheduler/.test(id)) return "react";
+          if (/@reduxjs\/toolkit|react-redux|[\\/]redux[\\/]|[\\/]immer[\\/]|[\\/]reselect[\\/]|use-sync-external-store/.test(id)) return "state";
+          if (/framer-motion|motion-dom|motion-utils/.test(id)) return "motion";
+          if (/socket\.io|engine\.io/.test(id)) return "realtime";
+          if (/@capacitor/.test(id)) return "capacitor";
+          if (/lucide-react/.test(id)) return "icons";
+          return undefined;
+        },
+      },
+    },
+  },
 });

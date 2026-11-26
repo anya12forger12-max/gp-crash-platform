@@ -12,6 +12,63 @@
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="apple-touch-icon" href="/icon-192.png" />
     <title>NeonVegas — Casino 2077</title>
+    <style>
+      /*
+       * The public hero is painted from HTML before the app bundle is parsed.
+       * It stays as the LCP element while the React landing mounts over it;
+       * the duplicate React <img> is hidden so no later image becomes a second,
+       * slower LCP candidate. Geometry mirrors #experience in landing-screen.
+       */
+      #static-hero { display: none; }
+      html[data-static-hero="on"] #root {
+        position: relative;
+        z-index: 1;
+        background: transparent !important;
+      }
+      html[data-static-hero="on"] #root > div { background: transparent !important; }
+      html[data-static-hero="on"] #static-hero {
+        display: block;
+        position: absolute;
+        top: 0;
+        left: 0;
+        width: 100%;
+        height: 517px;
+        z-index: 0;
+        overflow: hidden;
+        pointer-events: none;
+        background: #07090d;
+      }
+      html[data-static-hero="on"] #static-hero picture,
+      html[data-static-hero="on"] #static-hero img { display: block; width: 100%; height: 100%; }
+      html[data-static-hero="on"] #static-hero img { object-fit: cover; object-position: center; }
+      html[data-static-hero="on"] #static-hero::after {
+        content: "";
+        position: absolute;
+        inset: 0;
+        background:
+          linear-gradient(90deg, #07090d 0%, rgba(7, 9, 13, 0.78) 45%, rgba(7, 9, 13, 0.24) 100%),
+          linear-gradient(0deg, #07090d 0%, transparent 70%);
+      }
+      html[data-static-hero="on"][data-theme="light"] #static-hero { background: #f3f6fc; }
+      html[data-static-hero="on"][data-theme="light"] #static-hero::after {
+        background:
+          linear-gradient(90deg, #f3f6fc 0%, rgba(243, 246, 252, 0.78) 45%, rgba(243, 246, 252, 0.24) 100%),
+          linear-gradient(0deg, #f3f6fc 0%, transparent 70%);
+      }
+      @media (max-width: 640px) {
+        html[data-static-hero="on"] #static-hero { height: 607px; }
+      }
+      html[data-static-hero="on"] #experience img.art-img { visibility: hidden; }
+    </style>
+    <script>
+      // Only the anonymous public landing gets the pre-rendered hero. An
+      // existing session goes straight to the lobby, which has no hero art.
+      (function () {
+        var authed = false;
+        try { authed = !!localStorage.getItem("gp.auth"); } catch (e) {}
+        if (location.pathname === "/" && !authed) document.documentElement.dataset.staticHero = "on";
+      })();
+    </script>
     <script>
       // Apply the theme before first paint so a light-theme user never sees a
       // dark flash (and vice versa) on launch.
@@ -53,6 +110,19 @@
     </script>
   </head>
   <body>
+    <div id="static-hero" aria-hidden="true">
+      <picture>
+        <source media="(max-width: 640px)" srcset="/art/hero-vegas-night-mobile.webp" />
+        <source media="(max-width: 1100px)" srcset="/art/hero-vegas-night-960.webp" />
+        <img
+          src="/art/hero-vegas-night.webp"
+          alt=""
+          loading="eager"
+          decoding="async"
+          fetchpriority="high"
+        />
+      </picture>
+    </div>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

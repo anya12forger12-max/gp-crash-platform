@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import { useReducedMotion } from "framer-motion";
+import { useReducedMotion } from "../lib/reduced-motion.js";
 
 /**
  * Holographic presentation primitives for the command center.
