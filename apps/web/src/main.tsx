@@ -2,6 +2,7 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { AppProviders } from "./app/providers.js";
 import { AppRouter } from "./app/router.js";
+import { CustomCursor } from "@gp/ui";
 import { bindApi } from "./api/client.js";
 import { loadApiBase } from "./api/config.js";
 import { initReferralCapture } from "./features/referral/referral-capture.js";
@@ -46,6 +47,7 @@ void (async () => {
   createRoot(el).render(
     <StrictMode>
       <AmbientLayer />
+      <CustomCursor />
       <AppProviders>
         <AppRouter />
       </AppProviders>

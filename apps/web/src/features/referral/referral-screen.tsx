@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useSelector } from "react-redux";
-import { Button, Card, CopyField, EmptyState, SectionTitle, Skeleton, ErrorState, Stat, Money } from "@gp/ui";
+import { Button, Card, CopyField, EmptyState, SectionTitle, LoadingState, ErrorState, Stat, Money } from "@gp/ui";
 import { Share2, Gift, Users } from "lucide-react";
 import { api, type RootState } from "../helpers.js";
 
@@ -100,7 +100,7 @@ export function ReferralScreen() {
             </div>
           </>
         ) : (
-          <Skeleton className="h-20" />
+          <LoadingState label="Loading referral code…" rows={2} />
         )}
       </Card>
 
@@ -152,7 +152,7 @@ export function ReferralScreen() {
           </Card>
         </>
       ) : (
-        <Skeleton className="h-40" />
+        <LoadingState label="Loading referral stats…" rows={3} />
       )}
 
       <Card className="p-3">

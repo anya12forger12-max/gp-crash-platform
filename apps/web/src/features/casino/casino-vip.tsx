@@ -1,6 +1,39 @@
-import { Badge } from "@gp/ui";
+import { Badge, useTilt } from "@gp/ui";
 import { Crown } from "lucide-react";
 import { VIP_TIERS } from "./mock.js";
+
+type Tier = (typeof VIP_TIERS)[number];
+
+function TierCard({ tier }: { tier: Tier }) {
+  const ref = useTilt<HTMLDivElement>();
+  return (
+    <div
+      ref={ref}
+      className="gp-tilt gp-holo rounded-[var(--radius-card)] border p-4 text-left"
+      style={{
+        background: `linear-gradient(165deg, color-mix(in srgb, ${tier.color} 16%, var(--surface)) 0%, var(--surface) 55%)`,
+        borderColor: `color-mix(in srgb, ${tier.color} 44%, var(--border))`,
+      }}
+    >
+      <div className="flex items-center justify-between">
+        <span className="text-3xl" aria-hidden>
+          {tier.emoji}
+        </span>
+        <Badge tone="warning">{tier.name}</Badge>
+      </div>
+      <h3 className="mt-3 text-[var(--text-lg)] font-bold text-[var(--text)]">{tier.headline}</h3>
+      <p className="mt-1 text-[var(--text-sm)] font-black text-[var(--casino-gold)] tabular-nums">{tier.price}</p>
+      <ul className="mt-3 flex flex-col gap-2">
+        {tier.benefits.map((b) => (
+          <li key={b} className="flex items-start gap-2 text-[var(--text-xs)] text-[var(--text-muted)]">
+            <span aria-hidden className="mt-1 h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: tier.color }} />
+            {b}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
 
 /**
  * VipsSection — the exclusive club: gold and diamond tier cards.
@@ -19,37 +52,13 @@ export function VipsSection({ onJoinClub }: { onJoinClub: () => void }) {
 
           <div className="gp-stagger mt-8 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
             {VIP_TIERS.map((tier) => (
-              <div
-                key={tier.name}
-                className="gp-lift rounded-[var(--radius-card)] border p-4 text-left"
-                style={{
-                  background: `linear-gradient(165deg, color-mix(in srgb, ${tier.color} 16%, var(--surface)) 0%, var(--surface) 55%)`,
-                  borderColor: `color-mix(in srgb, ${tier.color} 44%, var(--border))`,
-                }}
-              >
-                <div className="flex items-center justify-between">
-                  <span className="text-3xl" aria-hidden>
-                    {tier.emoji}
-                  </span>
-                  <Badge tone="warning">{tier.name}</Badge>
-                </div>
-                <h3 className="mt-3 text-[var(--text-lg)] font-bold text-[var(--text)]">{tier.headline}</h3>
-                <p className="mt-1 text-[var(--text-sm)] font-black text-[var(--casino-gold)] tabular-nums">{tier.price}</p>
-                <ul className="mt-3 flex flex-col gap-2">
-                  {tier.benefits.map((b) => (
-                    <li key={b} className="flex items-start gap-2 text-[var(--text-xs)] text-[var(--text-muted)]">
-                      <span aria-hidden className="mt-1 h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: tier.color }} />
-                      {b}
-                    </li>
-                  ))}
-                </ul>
-              </div>
+              <TierCard key={tier.name} tier={tier} />
             ))}
           </div>
 
           <button
             type="button"
-            className="gp-lift mt-8 inline-flex min-h-12 items-center gap-2 rounded-[var(--radius-card)] px-8 font-bold text-[var(--text-base)] text-white"
+            className="gp-pressable gp-focus-ring mt-8 inline-flex min-h-12 items-center gap-2 rounded-[var(--radius-card)] px-8 font-bold text-[var(--text-base)] text-white"
             style={{ background: "linear-gradient(135deg, var(--casino-gold-bright) 0%, var(--casino-gold) 45%, var(--casino-gold-deep) 100%)", boxShadow: "0 12px 36px color-mix(in srgb, var(--casino-gold) 42%, transparent)" }}
             onClick={onJoinClub}
           >

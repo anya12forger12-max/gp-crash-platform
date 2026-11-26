@@ -17,6 +17,7 @@
     "ota:publish": "node --import tsx scripts/ota-publish.ts",
     "migrate:check": "bash scripts/migrate-check.sh",
     "dockerfile:check": "bash scripts/dockerfile-check.sh",
+    "env:validate": "node scripts/validate-env.mjs",
     "check:all": "bash scripts/dockerfile-check.sh && bash scripts/migrate-check.sh && bash scripts/migration-naming-check.sh && bash scripts/service-scripts-check.sh && bash scripts/service-url-check.sh && bash scripts/stack-check.sh && bash scripts/money-route-check.sh && bash scripts/integration-coverage-check.sh && bash scripts/latency-budget-check.sh && bash scripts/integration-test.sh",
     "integration:check": "bash scripts/integration-test.sh"
   },

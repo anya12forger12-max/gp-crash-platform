@@ -1,13 +1,13 @@
 # Privacy Policy
 
-**Effective Date:** [DD/MM/YYYY]  
-**Last Updated:** [DD/MM/YYYY]
+**Effective Date:** 26/11/2026 (demo revision)<br>
+**Last Updated:** 26/11/2026 (demo revision)
 
-**Application Name:** Aviator  
-**Application Owner:** [Legal Name of Individual / Company]  
-**Registered Address:** [Complete Registered Address]  
-**Privacy Contact:** [Official Privacy Email]  
-**Website:** [Official Website URL]
+**Application Name:** Aviator<br>
+**Application Owner:** Aviator Demo Operator<br>
+**Registered Address:** Demo operator, India<br>
+**Privacy Contact:** privacy@example.invalid<br>
+**Website:** https://example.invalid
 
 ---
 
@@ -301,7 +301,7 @@ Users may request account deletion through the following application pathway, on
 
 If this option is unavailable, users may submit a request through:
 
-[Official Privacy Email]
+privacy@example.invalid
 
 Following a verified request:
 
@@ -371,11 +371,11 @@ Users may submit complaints or concerns relating to:
 - Consent withdrawal.
 - Other privacy-related matters.
 
-**Grievance Officer:** [Full Name]  
-**Designation:** [Designation]  
-**Email:** [Official Grievance Email]  
-**Address:** [Registered Address]  
-**Working Hours:** [Business Hours]
+**Grievance Officer:** Aviator Demo Grievance Officer<br>
+**Designation:** Demo Privacy Lead<br>
+**Email:** grievance@example.invalid<br>
+**Address:** Demo operator, India<br>
+**Working Hours:** Mon–Fri 10:00–18:00 IST
 
 Complaints will be addressed within the timelines prescribed by applicable law.
 
@@ -383,16 +383,16 @@ Complaints will be addressed within the timelines prescribed by applicable law.
 
 For privacy-related questions, requests or concerns, contact:
 
-**Application Name:** Aviator  
-**Application Owner:** [Legal Name of Individual / Company]  
-**Privacy Email:** [Official Privacy Email]  
-**Support Email:** [Official Support Email]  
-**Registered Address:** [Complete Registered Address]  
-**Website:** [Official Website URL]
+**Application Name:** Aviator<br>
+**Application Owner:** Aviator Demo Operator<br>
+**Privacy Email:** privacy@example.invalid<br>
+**Support Email:** support@example.invalid<br>
+**Registered Address:** Demo operator, India<br>
+**Website:** https://example.invalid
 
 ---
 
 **END OF PRIVACY POLICY**
 
-**Document Version:** 1.0  
-**Document Status:** Draft — Pending Legal Review
+**Document Version:** 1.0<br>
+**Document Status:** Demo copy — pending legal review

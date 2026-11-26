@@ -1,13 +1,13 @@
 # Terms of Service
 
-**Effective Date:** [DD/MM/YYYY]  
-**Last Updated:** [DD/MM/YYYY]
+**Effective Date:** 26/11/2026 (demo revision)<br>
+**Last Updated:** 26/11/2026 (demo revision)
 
-**Application Name:** Aviator  
-**Application Owner:** [Legal Name of Individual / Company]  
-**Registered Address:** [Complete Registered Address]  
-**Contact Email:** [Official Support Email]  
-**Website:** [Official Website URL]
+**Application Name:** Aviator<br>
+**Application Owner:** Aviator Demo Operator<br>
+**Registered Address:** Demo operator, India<br>
+**Contact Email:** support@example.invalid<br>
+**Website:** https://example.invalid
 
 ---
 
@@ -300,10 +300,10 @@ Users may submit complaints relating to:
 - Privacy concerns.
 - Violations of these Terms.
 
-**Grievance Officer:** [Name / Designation]  
-**Email:** [Grievance Email]  
-**Address:** [Registered Address]  
-**Working Hours:** [Business Hours]
+**Grievance Officer:** Aviator Demo Grievance Officer<br>
+**Email:** grievance@example.invalid<br>
+**Address:** Demo operator, India<br>
+**Working Hours:** Mon–Fri 10:00–18:00 IST
 
 Complaints will be handled within the timelines prescribed by applicable law.
 
@@ -321,15 +321,15 @@ Where additional service-specific terms apply, they will be presented to users s
 
 For questions concerning these Terms, users may contact:
 
-**Application:** Aviator  
-**Company / Owner:** [Legal Name]  
-**Support Email:** [Official Support Email]  
-**Registered Address:** [Complete Address]  
-**Website:** [Official Website URL]
+**Application:** Aviator<br>
+**Company / Owner:** Aviator Demo Operator<br>
+**Support Email:** support@example.invalid<br>
+**Registered Address:** Demo operator, India<br>
+**Website:** https://example.invalid
 
 ---
 
 **END OF TERMS OF SERVICE**
 
-**Document Version:** 1.0  
-**Document Status:** Draft — Pending Legal Review
+**Document Version:** 1.0<br>
+**Document Status:** Demo copy — pending legal review

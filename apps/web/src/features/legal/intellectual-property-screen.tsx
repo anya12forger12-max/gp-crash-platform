@@ -5,8 +5,8 @@ import { Button, Card, SectionTitle } from "@gp/ui";
  * Intellectual Property Policy screen.
  *
  * Displays the IP policy so players can read it from the app.
- * Content is recorded from docs/legal/intellectual-property-policy.md — keep this
- * in sync with that file until a CMS or backend-served legal page replaces it.
+ * Demo copy mirrors docs/legal/intellectual-property-policy.md; update both when
+ * a CMS or backend-served legal page replaces it.
  */
 export function IntellectualPropertyPolicyScreen() {
   const navigate = useNavigate();
@@ -19,11 +19,15 @@ export function IntellectualPropertyPolicyScreen() {
       </div>
       <SectionTitle>Intellectual Property Policy</SectionTitle>
       <p className="mt-2 text-[var(--text-xs)] text-[var(--text-muted)]">
-        Last updated: <span className="font-semibold">[DD/MM/YYYY]</span> —
+        Last updated: <span className="font-semibold">26/11/2026 (demo revision)</span> —
         Document status:{" "}
         <span className="font-semibold text-[var(--warning)]">
-          Draft — Pending Legal Review
+          Demo copy — pending legal review
         </span>
+        <br />
+        Application Owner: Aviator Demo Operator
+        <br />
+        Jurisdiction: India (demo assumption)
       </p>
 
       <Card className="mt-4 p-4 overflow-y-auto max-h-[60vh] border border-[var(--border)] bg-[var(--surface-2)] text-[var(--text-sm)] leading-relaxed">
@@ -143,18 +147,17 @@ export function IntellectualPropertyPolicyScreen() {
           8. Contact
         </h2>
         <p className="mb-2 text-[var(--text)]">
-          Intellectual Property Contact: [Name / Designation]
+          Intellectual Property Contact: Aviator Demo IP Contact
         </p>
         <p className="mb-2 text-[var(--text)]">
-          Email: [IP Contact Email]
+          Email: ip@example.invalid
         </p>
         <p className="mb-2 text-[var(--text)]">
-          Address: [Registered Address]
+          Address: Demo operator, India
         </p>
 
         <p className="mt-4 text-[var(--text-xs)] text-[var(--text-muted)]">
-          This document is a template. Have it reviewed by qualified legal counsel
-          before use in production.
+          Demo copy only. Have qualified legal counsel review it before production use.
         </p>
       </Card>
     </div>

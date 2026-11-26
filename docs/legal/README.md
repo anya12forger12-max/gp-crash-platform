@@ -1,8 +1,10 @@
 # Legal & Compliance
 
-This directory contains template legal documents and a compliance checklist for
-the gaming platform. These are starting points only — have them reviewed by
-qualified legal counsel before use.
+This directory contains legal documents and a compliance checklist for the
+gaming platform. The in-app demo screens use the fake revision date, contact
+addresses and "pending legal review" status shown in the mirrored documents
+below; real operator details, counsel approval and signatures are still
+required. Have the whole set reviewed by qualified legal counsel before use.
 
 ## Contents
 - `articles-of-association.md` — company structure and governance rules
@@ -19,8 +21,9 @@ qualified legal counsel before use.
 - `third-party-services-sdks-register.md` — draft Third-Party Services & SDK Disclosure Register template
 - `master-legal-document-review-tracker.md` — AVIATOR legal master document review & implementation tracker template
 
-The Terms of Service, Privacy Policy and Legal Disclaimer are also served in-app at
-`/legal/terms`, `/legal/privacy` and `/legal/disclaimer` respectively (see
+All six mirrored policies are also served in-app at `/legal/terms`,
+`/legal/privacy`, `/legal/disclaimer`, `/legal/intellectual-property`,
+`/legal/age-verification` and `/legal/refund-cancellation` (see
 `apps/web/src/features/legal/` and the public routes in `apps/web/src/app/router.tsx`).
 - `payment-gateway-compliance.md` — payment gateway licensing and compliance (Item 9 — Financial Regulation)
 - `refund-cancellation-policy.md` — no-refund, no-cancellation policy template
@@ -28,4 +31,4 @@ The Terms of Service, Privacy Policy and Legal Disclaimer are also served in-app
 - `indian-gaming-regulatory-compliance-assessment.md` — Indian gaming regulatory compliance assessment template
 - `user-consent-and-acceptance-policy.md` — user consent and acceptance policy template
 - `age-verification-child-protection-policy.md` — age verification and child protection policy template
-- `legal-disclaimer.md` — legal disclaimer template
+- `legal-disclaimer.md` — legal disclaimer mirrored in-app at `/legal/disclaimer`

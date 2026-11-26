@@ -39,6 +39,7 @@ const PrivacyPolicyScreen = lazy(() => import("../features/legal/privacy-policy-
 const LegalDisclaimerScreen = lazy(() => import("../features/legal/legal-disclaimer-screen.js").then(m => ({ default: m.LegalDisclaimerScreen })));
 const IntellectualPropertyPolicyScreen = lazy(() => import("../features/legal/intellectual-property-screen.js").then(m => ({ default: m.IntellectualPropertyPolicyScreen })));
 const AgeVerificationPolicyScreen = lazy(() => import("../features/legal/age-verification-policy-screen.js").then(m => ({ default: m.AgeVerificationPolicyScreen })));
+const RefundCancellationScreen = lazy(() => import("../features/legal/refund-cancellation-screen.js").then(m => ({ default: m.RefundCancellationPolicyScreen })));
 
 const NotReady = () => (
   <div className="grid min-h-[60vh] place-items-center text-[var(--text-muted)]">
@@ -59,24 +60,27 @@ function RequireAuth({ children }: { children: ReactNode }) {
 export function AppRouter() {
   return (
     <BrowserRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
-      <Routes>
-        <Route path="/login" element={<LoginScreen />} />
-        <Route path="/register" element={<RegisterScreen />} />
-        <Route path="/" element={<PublicHome />} />
-        {/* legal surfaces are public: the landing page and pre-auth gate must be
-            able to show them without tripping the session gate */}
-                <Route path="/legal/terms" element={<TermsOfServiceScreen />} />
-        <Route path="/legal/privacy" element={<PrivacyPolicyScreen />} />
-        <Route path="/legal/disclaimer" element={<LegalDisclaimerScreen />} />
-        <Route path="/legal/intellectual-property" element={<IntellectualPropertyPolicyScreen />} />
-        <Route path="/legal/age-verification" element={<AgeVerificationPolicyScreen />} />
+      {/* One boundary around all routes: lazy legal pages are siblings of the
+          authenticated shell and previously had no Suspense at all. */}
+      <Suspense fallback={<NotReady />}>
+        <Routes>
+          <Route path="/login" element={<LoginScreen />} />
+          <Route path="/register" element={<RegisterScreen />} />
+          <Route path="/" element={<PublicHome />} />
+          {/* Legal surfaces are public: the landing page and pre-auth gate must be
+              able to show them without tripping the session gate. */}
+          <Route path="/legal/terms" element={<TermsOfServiceScreen />} />
+          <Route path="/legal/privacy" element={<PrivacyPolicyScreen />} />
+          <Route path="/legal/disclaimer" element={<LegalDisclaimerScreen />} />
+          <Route path="/legal/intellectual-property" element={<IntellectualPropertyPolicyScreen />} />
+          <Route path="/legal/age-verification" element={<AgeVerificationPolicyScreen />} />
+          <Route path="/legal/refund-cancellation" element={<RefundCancellationScreen />} />
 
-        <Route
-          path="*"
-          element={
-            <RequireAuth>
-              <AppShell>
-                <Suspense fallback={<NotReady />}>
+          <Route
+            path="*"
+            element={
+              <RequireAuth>
+                <AppShell>
                   <Routes>
                     <Route path="/crash" element={<CrashScreen />} />
                     <Route path="/roulette" element={<RouletteScreen />} />
@@ -112,12 +116,12 @@ export function AppRouter() {
                     <Route path="/payments/:id" element={<PaymentStatusScreen />} />
                     <Route path="*" element={<Navigate to="/" replace />} />
                   </Routes>
-                </Suspense>
-              </AppShell>
-            </RequireAuth>
-          }
-        />
-      </Routes>
+                </AppShell>
+              </RequireAuth>
+            }
+          />
+        </Routes>
+      </Suspense>
     </BrowserRouter>
   );
 }

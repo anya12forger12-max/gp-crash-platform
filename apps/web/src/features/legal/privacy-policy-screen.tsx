@@ -5,7 +5,7 @@ import { Button, Card, SectionTitle } from "@gp/ui";
  * Privacy Policy screen.
  *
  * Displays the committed privacy document so players can read it from the app.
- * Content is rendered from docs/legal/privacy-policy.md — keep this in sync
+ * Demo copy mirrored from docs/legal/privacy-policy.md — update both when final legal copy lands
  * with that file until a CMS or backend-served legal page replaces it.
  */
 export function PrivacyPolicyScreen() {
@@ -19,8 +19,8 @@ export function PrivacyPolicyScreen() {
       </div>
       <SectionTitle>Privacy Policy</SectionTitle>
       <p className="mt-2 text-[var(--text-xs)] text-[var(--text-muted)]">
-        Last updated: <span className="font-semibold">[DD/MM/YYYY]</span> —
-        Document status: <span className="font-semibold text-[var(--warning)]">Draft — Pending Legal Review</span>
+        Last updated: <span className="font-semibold">26/11/2026 (demo revision)</span> —
+        Document status: <span className="font-semibold text-[var(--warning)]">Demo copy — pending legal review</span>
       </p>
 
       <Card className="mt-4 p-4 overflow-y-auto max-h-[60vh] border border-[var(--border)] bg-[var(--surface-2)] text-[var(--text-sm)] leading-relaxed">
@@ -203,7 +203,7 @@ export function PrivacyPolicyScreen() {
         <p className="mb-2 text-[var(--text)]">
           Users may request account deletion through the following application pathway, once implemented:
           <strong>Aviator → Settings → Account → Delete Account</strong>. If this option is unavailable, users may
-          submit a request through: [Official Privacy Email]. Following a verified request:
+          submit a request through: privacy@example.invalid. Following a verified request:
         </p>
         <ol className="mb-2 text-[var(--text)] list-disc list-inside">
           <li>The account deletion request will be reviewed.</li>
@@ -256,11 +256,11 @@ export function PrivacyPolicyScreen() {
           other privacy-related matters.
         </p>
         <p className="mb-2 text-[var(--text-sm)] text-[var(--text-muted)]">
-          <strong>Grievance Officer:</strong> [Full Name]<br />
-          <strong>Designation:</strong> [Designation]<br />
-          <strong>Email:</strong> [Official Grievance Email]<br />
-          <strong>Address:</strong> [Registered Address]<br />
-          <strong>Working Hours:</strong> [Business Hours]
+          <strong>Grievance Officer:</strong> Aviator Demo Grievance Officer<br />
+          <strong>Designation:</strong> Demo Privacy Lead<br />
+          <strong>Email:</strong> grievance@example.invalid<br />
+          <strong>Address:</strong> Demo operator, India<br />
+          <strong>Working Hours:</strong> Mon–Fri 10:00–18:00 IST
         </p>
         <p className="mb-2 text-[var(--text)]">
           Complaints will be addressed within the timelines prescribed by applicable law.
@@ -269,18 +269,18 @@ export function PrivacyPolicyScreen() {
         <h2 className="text-[var(--text-base)] font-bold text-[var(--text)] mt-4">18. CONTACT INFORMATION</h2>
         <p className="mb-2 text-[var(--text-sm)] text-[var(--text-muted)]">
           <strong>Application Name:</strong> Aviator<br />
-          <strong>Application Owner:</strong> [Legal Name of Individual / Company]<br />
-          <strong>Privacy Email:</strong> [Official Privacy Email]<br />
-          <strong>Support Email:</strong> [Official Support Email]<br />
-          <strong>Registered Address:</strong> [Complete Registered Address]<br />
-          <strong>Website:</strong> [Official Website URL]
+          <strong>Application Owner:</strong> Aviator Demo Operator<br />
+          <strong>Privacy Email:</strong> privacy@example.invalid<br />
+          <strong>Support Email:</strong> support@example.invalid<br />
+          <strong>Registered Address:</strong> Demo operator, India<br />
+          <strong>Website:</strong> https://example.invalid
         </p>
 
         <p className="mt-4 text-[var(--text-xs)] text-[var(--text-muted)]">
           **END OF PRIVACY POLICY**
         </p>
         <p className="text-[var(--text-xs)] text-[var(--text-muted)]">
-          Document Version: 1.0 — Document Status: Draft — Pending Legal Review
+          Document Version: 1.0 — Document Status: Demo copy — pending legal review
         </p>
       </Card>
     </div>

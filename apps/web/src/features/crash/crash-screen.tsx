@@ -4,7 +4,7 @@ import { useBetting } from "../../realtime/RealtimeProvider.js";
 import { realtimeSocket } from "../../realtime/socket.js";
 import { newIdempotencyKey } from "../../realtime/socket.js";
 import { useDispatch, useSelector } from "react-redux";
-import { Button, AmountInput, Card, Multiplier, Badge, Chip, EmptyState, Switch } from "@gp/ui";
+import { Button, AmountInput, Card, Multiplier, Badge, Chip, EmptyState, InlineMessage, Switch } from "@gp/ui";
 import { ChatPanel } from "../chat/chat-panel.js";
 import { CrashRenderer } from "./canvas.js";
 import type { RootState, AppDispatch } from "../../app/store.js";
@@ -85,6 +85,7 @@ export function CrashScreen() {
   const [amount, setAmount] = useState("10");
   const [autoCashout, setAutoCashout] = useState(false);
   const [autoAt, setAutoAt] = useState("2.00");
+  const [autoAtError, setAutoAtError] = useState<string | null>(null);
 
   /**
    * The player's own open bet.
@@ -376,14 +377,14 @@ export function CrashScreen() {
       </div>
 
       {betError ? (
-        <p role="alert" data-testid="bet-error" className="gp-notice rounded-lg bg-[var(--danger)]/10 p-2 text-sm text-[var(--danger)]">
+        <InlineMessage tone="error" data-testid="bet-error" className="rounded-lg bg-[var(--danger)]/10 p-2">
           {betError}
-        </p>
+        </InlineMessage>
       ) : null}
       {settled ? (
-        <p role="status" data-testid="settled" className="gp-notice rounded-lg bg-[var(--success)]/10 p-2 text-sm text-[var(--success)]">
+        <InlineMessage tone="success" data-testid="settled" className="rounded-lg bg-[var(--success)]/10 p-2">
           Cashed out. The server returned {settled.payout}.
-        </p>
+        </InlineMessage>
       ) : null}
       {!betting.connected ? (
         <p className="rounded-lg bg-[var(--surface-2)] p-2 text-sm text-[var(--text-muted)]" data-testid="offline">
@@ -425,14 +426,22 @@ export function CrashScreen() {
                 const v = e.target.value.replace(/[^\d.]/g, "");
                 // clamp: auto cash-out must be > 1.00 and <= 1000.00
                 const n = Number(v);
-                if (Number.isFinite(n) && (n < 1.01 || n > 1000)) return;
+                if (Number.isFinite(n) && (n < 1.01 || n > 1000)) {
+                  setAutoAtError("Use a multiplier between 1.01× and 1000×.");
+                  return;
+                }
+                setAutoAtError(null);
                 setAutoAt(v);
               }}
               aria-label="Auto cash-out multiplier"
-              className="tabular-nums h-11 flex-1 rounded-[var(--radius-input)] border border-[var(--border)] bg-[var(--surface-2)] px-3 text-[var(--text-base)] font-bold"
+              aria-invalid={autoAtError ? true : undefined}
+              className="gp-input tabular-nums h-11 flex-1 rounded-[var(--radius-input)] border border-[var(--border)] bg-[var(--surface-2)] px-3 text-[var(--text-base)] font-bold"
             />
             <span className="text-[var(--text-sm)] text-[var(--text-muted)]">×</span>
           </div>
+        ) : null}
+        {autoAtError ? (
+          <InlineMessage tone="error" className="text-[var(--text-xs)]">{autoAtError}</InlineMessage>
         ) : null}
 
         {openBet ? (

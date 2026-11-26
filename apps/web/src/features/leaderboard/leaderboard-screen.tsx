@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Card, Chip, EmptyState, ErrorState, Money, Multiplier, Skeleton } from "@gp/ui";
+import { Card, Chip, EmptyState, ErrorState, Money, Multiplier, SkeletonRows } from "@gp/ui";
 import { endpoints } from "../../api/client.js";
 
 type Entry = { rank: number; username: string; totalPayout: string; bestMultiplier: string; isSelf?: boolean };
@@ -29,7 +29,7 @@ export function LeaderboardScreen({ compact = false }: { compact?: boolean }) {
         </div>
       ) : null}
       {!entries ? (
-        <div className="flex flex-col gap-2">{[0, 1, 2, 3, 4].map((i) => <Skeleton key={i} className="h-12" />)}</div>
+        <SkeletonRows count={5} rowClassName="h-12 w-full" />
       ) : rows.length === 0 ? (
         <EmptyState icon="🏆" title="No winners yet" message="Settled wins will appear here." />
       ) : (

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { Badge, Button, Card, EmptyState, SectionTitle, Skeleton } from "@gp/ui";
+import { AsyncState, Badge, Button, Card, InlineMessage, SectionTitle } from "@gp/ui";
 import { endpoints } from "../../api/client.js";
 
 type Tournament = Awaited<ReturnType<typeof endpoints.tournaments>>["items"][number];
@@ -63,14 +63,17 @@ export function SocialHubScreen() {
 
       <div className="mx-auto grid max-w-5xl gap-4 p-4 lg:grid-cols-2">
         <Card className="border border-[#00E5FF]/20 bg-[#10141C] p-4">
-          <SectionTitle action={<Link to="/tournaments" className="text-xs text-[#00E5FF]">View all</Link>}>Featured tournaments</SectionTitle>
-          {tournaments === null ? (
-            <div className="flex flex-col gap-2">{[0, 1, 2].map((i) => <Skeleton key={i} className="h-14" />)}</div>
-          ) : tournaments.length === 0 ? (
-            <EmptyState icon="🏆" title="No tournaments" message="Operators have not published any yet." />
-          ) : (
+          <SectionTitle action={<Link to="/tournaments" className="gp-focus-ring gp-pressable inline-flex min-h-11 items-center text-xs text-[#00E5FF]">View all</Link>}>Featured tournaments</SectionTitle>
+          <AsyncState
+            loading={tournaments === null}
+            empty={(tournaments?.length ?? 0) === 0}
+            emptyIcon="🏆"
+            emptyTitle="No tournaments"
+            emptyMessage="Operators have not published any yet."
+            rows={3}
+          >
             <ul className="flex flex-col gap-2">
-              {tournaments.map((t) => (
+              {(tournaments ?? []).map((t) => (
                 <li key={t.code} className="rounded-xl border border-[#00E5FF]/15 bg-[#07090D]/60 p-3">
                   <div className="flex items-center justify-between gap-2">
                     <div className="min-w-0">
@@ -84,18 +87,21 @@ export function SocialHubScreen() {
                 </li>
               ))}
             </ul>
-          )}
+          </AsyncState>
         </Card>
 
         <Card className="border border-[#9B5CFF]/20 bg-[#10141C] p-4">
-          <SectionTitle action={<Link to="/leaderboard" className="text-xs text-[#9B5CFF]">Full board</Link>}>Weekly leaders</SectionTitle>
-          {leaders === null ? (
-            <div className="flex flex-col gap-2">{[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-10" />)}</div>
-          ) : leaders.length === 0 ? (
-            <EmptyState icon="📊" title="No winners yet" message="Settled wins will appear here." />
-          ) : (
+          <SectionTitle action={<Link to="/leaderboard" className="gp-focus-ring gp-pressable inline-flex min-h-11 items-center text-xs text-[#9B5CFF]">Full board</Link>}>Weekly leaders</SectionTitle>
+          <AsyncState
+            loading={leaders === null}
+            empty={(leaders?.length ?? 0) === 0}
+            emptyIcon="📊"
+            emptyTitle="No winners yet"
+            emptyMessage="Settled wins will appear here."
+            rows={4}
+          >
             <ul className="flex flex-col gap-1">
-              {leaders.map((e) => (
+              {(leaders ?? []).map((e) => (
                 <li key={e.rank} className="flex items-center gap-2 rounded-lg px-2 py-1.5">
                   <span className="w-6 text-center font-bold text-[#D8B56A]">{e.rank}</span>
                   <span className="min-w-0 flex-1 truncate text-sm">{e.username}{e.isSelf ? " (you)" : ""}</span>
@@ -103,11 +109,11 @@ export function SocialHubScreen() {
                 </li>
               ))}
             </ul>
-          )}
+          </AsyncState>
         </Card>
 
         <Card className="border border-[#FF2DAA]/20 bg-[#10141C] p-4">
-          <SectionTitle action={<Link to="/rooms" className="text-xs text-[#FF2DAA]">Open rooms</Link>}>Active rooms</SectionTitle>
+          <SectionTitle action={<Link to="/rooms" className="gp-focus-ring gp-pressable inline-flex min-h-11 items-center text-xs text-[#FF2DAA]">Open rooms</Link>}>Active rooms</SectionTitle>
           <ul className="flex flex-col gap-2">
             <li className="rounded-xl border border-[#FF2DAA]/15 bg-[#07090D]/60 p-3">
               <div className="flex items-center justify-between">
@@ -143,7 +149,7 @@ export function SocialHubScreen() {
 
         <Card className="border border-[#D8B56A]/20 bg-[#10141C] p-4">
           <SectionTitle>Community activity</SectionTitle>
-          {error ? <p role="alert" className="text-sm text-[#FF2DAA]">{error}</p> : null}
+          {error ? <InlineMessage tone="error">{error}</InlineMessage> : null}
           <p className="text-sm text-[#9AA8C7]">
             Real chat, tournament and game events flow through the realtime gateway. Open a room to see live messages.
           </p>

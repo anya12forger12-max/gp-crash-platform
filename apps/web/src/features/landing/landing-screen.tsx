@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
+import { scrollToId } from "@gp/ui";
 import { CasinoNav } from "../casino/casino-nav.js";
 import { CasinoHero } from "../casino/casino-hero.js";
 import { GamesGallery, LiveCasinoTicker, Promotions } from "../casino/casino-arena.js";
@@ -34,10 +35,6 @@ export function LandingScreen() {
     toastTimer.current = window.setTimeout(() => setToast(null), 3000);
   }, []);
 
-  const scrollTo = (id: string) => {
-    document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
-  };
-
   const joinClub = () => {
     showToast("The Club opens after sign-up in this demo build — no real-money commitment required.");
     navigate("/register");
@@ -47,7 +44,7 @@ export function LandingScreen() {
     <div className="min-h-full bg-[var(--casino-velvet)] text-[var(--casino-ink)]">
       <CasinoNav />
 
-      <CasinoHero onExploreGames={() => scrollTo("games")} onJoinClub={joinClub} />
+      <CasinoHero onExploreGames={() => scrollToId("games")} onJoinClub={joinClub} />
 
       <main>
         <LiveCasinoTicker />
@@ -62,19 +59,22 @@ export function LandingScreen() {
         <div className="mx-auto flex max-w-6xl flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <p className="text-[var(--text-xs)] text-[var(--casino-ink-soft)]">Aviator · The City of Lights. Play responsibly. 18+ only.</p>
           <div className="flex flex-wrap gap-4">
-            <Link to="/legal/terms" className="text-[var(--text-xs)] text-[var(--casino-ink-soft)] hover:text-[var(--casino-gold-bright)]">
+            <Link to="/legal/terms" className="gp-focus-ring gp-pressable inline-flex min-h-11 items-center text-[var(--text-xs)] text-[var(--casino-ink-soft)] hover:text-[var(--casino-gold-bright)]">
               Terms of Service
             </Link>
-            <Link to="/legal/privacy" className="text-[var(--text-xs)] text-[var(--casino-ink-soft)] hover:text-[var(--casino-gold-bright)]">
+            <Link to="/legal/privacy" className="gp-focus-ring gp-pressable inline-flex min-h-11 items-center text-[var(--text-xs)] text-[var(--casino-ink-soft)] hover:text-[var(--casino-gold-bright)]">
               Privacy Policy
             </Link>
-            <Link to="/legal/disclaimer" className="text-[var(--text-xs)] text-[var(--casino-ink-soft)] hover:text-[var(--casino-gold-bright)]">
+            <Link to="/legal/disclaimer" className="gp-focus-ring gp-pressable inline-flex min-h-11 items-center text-[var(--text-xs)] text-[var(--casino-ink-soft)] hover:text-[var(--casino-gold-bright)]">
               Disclaimer
             </Link>
-            <Link to="/responsible-gaming" className="text-[var(--text-xs)] text-[var(--casino-ink-soft)] hover:text-[var(--casino-gold-bright)]">
+            <Link to="/legal/refund-cancellation" className="gp-focus-ring gp-pressable inline-flex min-h-11 items-center text-[var(--text-xs)] text-[var(--casino-ink-soft)] hover:text-[var(--casino-gold-bright)]">
+              Refund &amp; Cancellation
+            </Link>
+            <Link to="/responsible-gaming" className="gp-focus-ring gp-pressable inline-flex min-h-11 items-center text-[var(--text-xs)] text-[var(--casino-ink-soft)] hover:text-[var(--casino-gold-bright)]">
               Play responsibly
             </Link>
-            <Link to="/fairness" className="text-[var(--text-xs)] text-[var(--casino-ink-soft)] hover:text-[var(--casino-gold-bright)]">
+            <Link to="/fairness" className="gp-focus-ring gp-pressable inline-flex min-h-11 items-center text-[var(--text-xs)] text-[var(--casino-ink-soft)] hover:text-[var(--casino-gold-bright)]">
               Provably fair
             </Link>
           </div>

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { Button, Card, EmptyState, Skeleton } from "@gp/ui";
+import { AsyncState, Button, Card, InlineMessage } from "@gp/ui";
 import { endpoints } from "../../api/client.js";
 
 type Message = Awaited<ReturnType<typeof endpoints.chatMessages>>["messages"][number];
@@ -56,23 +56,26 @@ export function ChatRoomScreen() {
       <div className="mx-auto max-w-3xl">
         <div className="mb-3 flex items-center justify-between">
           <h1 className="text-xl font-black">Chat room</h1>
-          <Link to="/rooms" className="text-sm text-[#00E5FF]">Rooms</Link>
+          <Link to="/rooms" className="gp-focus-ring gp-pressable inline-flex min-h-11 items-center text-sm text-[#00E5FF]">Rooms</Link>
         </div>
-        {error ? <p role="alert" className="mb-3 text-sm text-[#FF2DAA]">{error}</p> : null}
+        {error ? <InlineMessage tone="error" className="mb-3">{error}</InlineMessage> : null}
         <Card className="border border-[#00E5FF]/20 bg-[#10141C] p-3">
           <div ref={listRef} className="flex max-h-96 flex-col gap-2 overflow-y-auto p-2">
-            {messages === null ? (
-              <div className="flex flex-col gap-2">{[0, 1, 2].map((i) => <Skeleton key={i} className="h-10" />)}</div>
-            ) : messages.length === 0 ? (
-              <EmptyState icon="💬" title="No messages yet" message="Start the conversation." />
-            ) : (
-              messages.map((m) => (
+            <AsyncState
+              loading={messages === null}
+              empty={(messages?.length ?? 0) === 0}
+              emptyIcon="💬"
+              emptyTitle="No messages yet"
+              emptyMessage="Start the conversation."
+              rows={3}
+            >
+              {(messages ?? []).map((m) => (
                 <div key={m.id} className="rounded-lg bg-[#07090D]/60 p-2">
                   <p className="text-xs text-[#9B5CFF]">{m.username} · {new Date(m.created_at).toLocaleTimeString()}</p>
                   <p className="text-sm">{m.content}</p>
                 </div>
-              ))
-            )}
+              ))}
+            </AsyncState>
           </div>
           <div className="mt-3 flex gap-2 border-t border-[#00E5FF]/15 pt-3">
             <input
@@ -81,7 +84,7 @@ export function ChatRoomScreen() {
               onKeyDown={(e) => { if (e.key === "Enter") void send(); }}
               placeholder="Message…"
               aria-label="Chat message"
-              className="h-11 flex-1 rounded-xl border border-[#00E5FF]/30 bg-[#07090D] px-3 text-[#F3F6FC]"
+              className="gp-input h-11 flex-1 rounded-xl border border-[#00E5FF]/30 bg-[#07090D] px-3 text-[#F3F6FC]"
             />
             <Button onClick={() => void send()} loading={busy} disabled={!text.trim()}>Send</Button>
           </div>

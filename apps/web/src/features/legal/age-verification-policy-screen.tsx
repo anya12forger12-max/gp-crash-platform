@@ -6,7 +6,7 @@ import { Button, Card, SectionTitle } from "@gp/ui";
  *
  * Displays the committed age verification and child protection policy so players
  * can read it from the app. Content is recorded from
- * docs/legal/age-verification-child-protection-policy.md — keep this in sync
+ * docs/legal/age-verification-child-protection-policy.md — demo values mirrored in both
  * with that file until a CMS or backend-served legal page replaces it.
  */
 export function AgeVerificationPolicyScreen() {
@@ -20,11 +20,15 @@ export function AgeVerificationPolicyScreen() {
       </div>
       <SectionTitle>Age Verification & Child Protection Policy</SectionTitle>
       <p className="mt-2 text-[var(--text-xs)] text-[var(--text-muted)]">
-        Last updated: <span className="font-semibold">[DD/MM/YYYY]</span> —
+        Last updated: <span className="font-semibold">26/11/2026 (demo revision)</span> —
         Document status:{" "}
         <span className="font-semibold text-[var(--warning)]">
-          Draft — Pending Legal Review
+          Demo copy — pending legal review
         </span>
+        <br />
+        Application Operator: Aviator Demo Operator
+        <br />
+        Jurisdiction: India (demo assumption)
       </p>
 
       <Card className="mt-4 p-4 overflow-y-auto max-h-[60vh] border border-[var(--border)] bg-[var(--surface-2)] text-[var(--text-sm)] leading-relaxed">
@@ -69,7 +73,7 @@ export function AgeVerificationPolicyScreen() {
         </p>
         <p className="mb-2 text-[var(--text)]">
           <strong className="text-[var(--text)]">Approved minimum age:</strong>{" "}
-          [Insert age after legal review]
+          18 (demo assumption; legal review pending)
         </p>
         <p className="mb-2 text-[var(--text)]">
           The approved minimum age must be displayed clearly during registration
@@ -285,24 +289,10 @@ export function AgeVerificationPolicyScreen() {
         <h2 className="text-[var(--text-base)] font-bold text-[var(--text)] mb-2">
           15. APPROVAL RECORD
         </h2>
-        <p className="mb-2 text-[var(--text)]">
-          Prepared By: ______________________________
-        </p>
-        <p className="mb-2 text-[var(--text)]">
-          Legal Reviewer: ___________________________
-        </p>
-        <p className="mb-2 text-[var(--text)]">
-          Professional Details: ______________________
-        </p>
-        <p className="mb-2 text-[var(--text)]">
-          Date: ____________________________________
-        </p>
-        <p className="mb-2 text-[var(--text)]">
-          Signature: ________________________________
-        </p>
+        <p className="mb-2 text-[var(--text)]">Not signed — demo draft pending legal review.</p>
 
         <p className="mt-4 text-[var(--text-xs)] text-[var(--text-muted)]">
-          This document is a draft. The operator must obtain qualified legal
+          Demo draft, not legal advice. The operator must obtain qualified legal
           advice on applicable Indian child-protection, age-assurance, privacy,
           and gaming-related requirements before implementation or release.
         </p>

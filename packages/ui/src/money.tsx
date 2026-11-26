@@ -191,7 +191,7 @@ export function CopyField({ value, label }: { value: string; label?: string }) {
             void navigator.clipboard?.writeText(value);
             setCopied(true);
           }}
-          className="min-h-11 min-w-11 rounded-[var(--radius-input)] bg-[var(--surface)] text-lg"
+          className="gp-pressable gp-focus-ring min-h-11 min-w-11 rounded-[var(--radius-input)] bg-[var(--surface)] text-lg"
         >
           {copied ? "✅" : "📋"}
         </button>

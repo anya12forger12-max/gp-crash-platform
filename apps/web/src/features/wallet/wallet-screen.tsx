@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useSelector } from "react-redux";
-import { Button, Card, Money, Chip, EmptyState, SectionTitle, Badge, MovementAmount, ErrorState, TimeAgo } from "@gp/ui";
+import { Button, Card, Money, Chip, EmptyState, SectionTitle, Badge, MovementAmount, AsyncState, TimeAgo } from "@gp/ui";
 import { Bitcoin, Banknote, ArrowDownToLine, ArrowUpFromLine } from "lucide-react";
 import { endpoints } from "../../api/client.js";
 import type { RootState } from "../../app/store.js";
@@ -117,14 +117,17 @@ export function WalletScreen() {
             ))}
           </div>
           <Card>
-            {txError ? (
-              <ErrorState message={txError} onRetry={() => { setTxError(null); void loadTransactions(); }} />
-            ) : !rows ? (
-              <p className="p-6 text-center text-[var(--text-sm)] text-[var(--text-muted)]">Loading…</p>
-            ) : visibleRows.length === 0 ? (
-              <EmptyState icon="🧾" title="No transactions yet" message="Your deposits, bets and payouts will appear here." />
-            ) : (
-              visibleRows.map((r) => (
+            <AsyncState
+              loading={!rows}
+              error={txError}
+              onRetry={() => { setTxError(null); void loadTransactions(); }}
+              empty={visibleRows.length === 0}
+              emptyIcon="🧾"
+              emptyTitle="No transactions yet"
+              emptyMessage="Your deposits, bets and payouts will appear here."
+              rows={4}
+            >
+              {visibleRows.map((r) => (
                 <div key={r.id} className="flex items-center gap-3 border-b border-[var(--border)] p-3 last:border-0">
                   <span aria-hidden className="text-xl">
                     {r.type.includes("bet") ? "🎲" : r.type.includes("payout") ? "💰" : "⬇️"}
@@ -140,8 +143,8 @@ export function WalletScreen() {
                     </p>
                   </div>
                 </div>
-              ))
-            )}
+              ))}
+            </AsyncState>
           </Card>
         </section>
       ) : null}
@@ -175,7 +178,7 @@ function MethodTile({
       type="button"
       onClick={onClick}
       aria-pressed={active}
-      className="relative overflow-hidden rounded-[var(--radius-card)] border p-3 text-left transition-transform active:scale-[0.98]"
+      className="gp-pressable gp-focus-ring gp-selectable relative overflow-hidden rounded-[var(--radius-card)] border p-3 text-left"
       style={{
         borderColor: active ? "var(--primary)" : "var(--border)",
         background: active ? gradient : "var(--surface-2)",

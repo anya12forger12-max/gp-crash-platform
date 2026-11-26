@@ -1,11 +1,12 @@
 import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { useDispatch, useSelector } from "react-redux";
-import { AmountInput, Badge, Button, Card, Money, SectionTitle } from "@gp/ui";
+import { AmountInput, Badge, Button, Card, InlineMessage, Money, SectionTitle } from "@gp/ui";
 
-import { ApiError, endpoints, type InstantBetResult } from "../../api/client.js";
+import { endpoints, type InstantBetResult } from "../../api/client.js";
 import { newIdempotencyKey } from "../../realtime/socket.js";
 import { balanceUpdated, type AppDispatch, type RootState } from "../../app/store.js";
+import { refusalMessage } from "../helpers.js";
 
 /**
  * Reel Slots: the player room for the casino engine built on the game-engine
@@ -35,12 +36,6 @@ const SYMBOL_LABELS: Record<number, string> = {
   6: "star",
   7: "seven",
 };
-
-/** Server refusals say why; the client should not flatten them into "failed". */
-function refusalMessage(err: unknown): string {
-  if (err instanceof ApiError) return err.message;
-  return err instanceof Error ? err.message : "the spin could not be placed";
-}
 
 export function SlotScreen() {
   const dispatch = useDispatch<AppDispatch>();
@@ -83,7 +78,7 @@ export function SlotScreen() {
       // a win is a credit, and the ledger is the only authority for the balance
       if (res.balance) dispatch(balanceUpdated(res.balance));
     } catch (err) {
-      setError(refusalMessage(err));
+      setError(refusalMessage(err, "the spin could not be placed"));
     } finally {
       setBusy(false);
     }
@@ -103,7 +98,10 @@ export function SlotScreen() {
         >
           Reel Slots
         </h1>
-        <Link to="/fairness" className="text-[var(--text-sm)] font-semibold text-[var(--primary)]">
+        <Link
+          to="/fairness"
+          className="gp-pressable gp-focus-ring inline-flex min-h-11 items-center text-[var(--text-sm)] font-semibold text-[var(--primary)]"
+        >
           Provably fair
         </Link>
       </div>
@@ -115,9 +113,9 @@ export function SlotScreen() {
       </p>
 
       {error ? (
-        <p role="alert" className="mt-3 text-sm text-[var(--danger)]">
+        <InlineMessage tone="error" className="mt-3">
           {error}
-        </p>
+        </InlineMessage>
       ) : null}
 
       <Card className="cp-card mt-4 p-3">
@@ -219,10 +217,10 @@ export function SlotScreen() {
             </div>
           </div>
           {status === "won" && !result.payoutDelivered ? (
-            <p role="alert" className="mt-2 text-sm text-[var(--danger)]">
+            <InlineMessage tone="error" className="mt-2">
               The win was recorded but the payout did not reach your wallet yet. It is logged for
               reconciliation — contact support if the balance does not update.
-            </p>
+            </InlineMessage>
           ) : null}
         </Card>
       ) : null}

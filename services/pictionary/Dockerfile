@@ -30,6 +30,8 @@ COPY --from=builder /app ./
 ENV NODE_ENV=production
 ENV PORT=3021
 
+USER node
+
 EXPOSE 3021
 
 HEALTHCHECK CMD wget -qO- http://127.0.0.1:3021/health || exit 1

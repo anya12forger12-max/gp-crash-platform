@@ -1,11 +1,13 @@
 # Age Verification & Child Protection Policy
 
-**Document Type:** Age Verification & Child Protection Policy  
-**Version:** 1.0 — Draft  
-**Application:** Aviator  
-**Jurisdiction:** India, subject to legal review  
-**Effective Date:** [Insert Date]  
-**Application Operator:** [Insert Legal Entity Name]
+**Document Type:** Age Verification & Child Protection Policy<br>
+**Version:** 1.0<br>
+**Document Status:** Demo copy — pending legal review<br>
+**Application:** Aviator<br>
+**Jurisdiction:** India (demo assumption)<br>
+**Effective Date:** 26/11/2026 (demo revision)<br>
+**Last Updated:** 26/11/2026 (demo revision)<br>
+**Application Operator:** Aviator Demo Operator
 
 ---
 
@@ -37,7 +39,7 @@ This policy applies to:
 
 The application operator must establish a minimum permitted user age after obtaining legal advice.
 
-**Approved minimum age:** [Insert age after legal review]
+**Approved minimum age:** 18 (demo assumption; legal review pending)
 
 The approved minimum age must be displayed clearly during registration and in the Terms of Service.
 
@@ -204,18 +206,10 @@ The operator should:
 
 ## 15. APPROVAL RECORD
 
-Prepared By: ______________________________
-
-Legal Reviewer: ___________________________
-
-Professional Details: ______________________
-
-Date: ____________________________________
-
-Signature: ________________________________
+Not signed — demo draft pending legal review.
 
 ---
 
 **IMPORTANT NOTICE**
 
-This document is a draft. The operator must obtain qualified legal advice on applicable Indian child-protection, age-assurance, privacy, and gaming-related requirements before implementation or release.
+Demo draft, not legal advice. The operator must obtain qualified legal advice on applicable Indian child-protection, age-assurance, privacy, and gaming-related requirements before implementation or release.

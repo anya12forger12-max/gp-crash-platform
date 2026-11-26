@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useNavigate, Link } from "react-router-dom";
 import { useDispatch } from "react-redux";
-import { Button, Card, Input } from "@gp/ui";
+import { Button, Card, InlineMessage, Input } from "@gp/ui";
 import type { AppDispatch } from "../../app/store.js";
 import { sessionEstablished, errorRaised } from "../../app/store.js";
 import { consumeReferral, pendingReferral } from "../referral/referral-capture.js";
@@ -99,7 +99,12 @@ export function LoginScreen() {
               if (e.key === "Enter") void submit();
             }}
             suffix={
-              <button type="button" aria-label={show ? "Hide password" : "Show password"} onClick={() => setShow((v) => !v)}>
+              <button
+                type="button"
+                aria-label={show ? "Hide password" : "Show password"}
+                onClick={() => setShow((v) => !v)}
+                className="gp-pressable gp-focus-ring inline-flex min-h-11 min-w-11 items-center justify-center rounded-[var(--radius-input)]"
+              >
                 {show ? "🙈" : "👁️"}
               </button>
             }
@@ -107,9 +112,9 @@ export function LoginScreen() {
         </div>
 
         {error ? (
-          <p role="alert" className="rounded-[var(--radius-input)] bg-[color-mix(in_srgb,var(--danger)_15%,transparent)] px-3 py-2 text-[var(--text-sm)] font-semibold text-[var(--danger)]">
+          <InlineMessage tone="error" className="rounded-[var(--radius-input)] bg-[color-mix(in_srgb,var(--danger)_15%,transparent)] px-3 py-2">
             {error}
-          </p>
+          </InlineMessage>
         ) : null}
 
         <Button size="lg" fullWidth loading={busy} disabled={!login || !password} onClick={() => void submit()} className="gp-glow-primary">
@@ -117,7 +122,7 @@ export function LoginScreen() {
         </Button>
 
         <div className="flex items-center justify-between text-[var(--text-sm)]">
-          <Link to="/register" className="font-semibold text-[var(--info)]">
+          <Link to="/register" className="gp-focus-ring gp-pressable inline-flex min-h-11 items-center font-semibold text-[var(--info)]">
             Create account
           </Link>
           {/* No /support route exists; keep the row from navigating to the
@@ -223,9 +228,9 @@ export function RegisterScreen() {
         <Input label="Referral code (optional)" value={referral} onChange={(e) => setReferral(e.target.value.toUpperCase())} />
 
         {error ? (
-          <p role="alert" className="rounded-[var(--radius-input)] bg-[color-mix(in_srgb,var(--danger)_15%,transparent)] px-3 py-2 text-[var(--text-sm)] font-semibold text-[var(--danger)]">
+          <InlineMessage tone="error" className="rounded-[var(--radius-input)] bg-[color-mix(in_srgb,var(--danger)_15%,transparent)] px-3 py-2">
             {error}
-          </p>
+          </InlineMessage>
         ) : null}
 
         <Button size="lg" fullWidth loading={busy} disabled={!username || !password} onClick={() => void submit()} className="gp-glow-primary">
@@ -233,7 +238,7 @@ export function RegisterScreen() {
         </Button>
         <p className="text-center text-[var(--text-sm)] text-[var(--text-muted)]">
           Already have an account?{" "}
-          <Link to="/login" className="font-semibold text-[var(--info)]">
+          <Link to="/login" className="gp-focus-ring gp-pressable inline-flex min-h-11 items-center font-semibold text-[var(--info)]">
             Sign in
           </Link>
         </p>

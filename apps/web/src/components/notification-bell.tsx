@@ -23,7 +23,7 @@ export function NotificationBell({
       aria-controls="notification-panel"
       aria-expanded={open}
       onClick={onOpen}
-      className="relative flex h-11 w-11 items-center justify-center rounded-[var(--radius-input)] text-[var(--text)] hover:bg-[var(--surface-2)]"
+      className="gp-pressable gp-focus-ring relative flex h-11 w-11 items-center justify-center rounded-[var(--radius-input)] text-[var(--text)] hover:bg-[var(--surface-2)]"
     >
       <Bell size={20} />
       {unreadCount > 0 ? (

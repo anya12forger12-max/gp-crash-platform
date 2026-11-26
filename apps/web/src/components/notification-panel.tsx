@@ -72,11 +72,10 @@ export function NotificationPanel({ open, onClose }: { open: boolean; onClose: (
         aria-label="Close notifications"
         tabIndex={-1}
         onClick={onClose}
-        className="absolute inset-0 bg-black/60"
+        className="gp-backdrop absolute inset-0 bg-black/60"
       />
       <div
-        className="fixed inset-y-0 right-0 z-50 flex w-full max-w-md flex-col border-l border-[var(--border)] bg-[var(--surface)] shadow-xl"
-        style={{ animation: "sheet-in var(--dur-sheet) var(--ease)" }}
+        className="gp-enter fixed inset-y-0 right-0 z-50 flex w-full max-w-md flex-col border-l border-[var(--border)] bg-[var(--surface)] shadow-xl"
       >
         <div className="safe-top flex items-center justify-between border-b border-[var(--border)] p-4">
           <SectionTitle>Notifications</SectionTitle>
@@ -84,7 +83,7 @@ export function NotificationPanel({ open, onClose }: { open: boolean; onClose: (
             type="button"
             aria-label="Close panel"
             onClick={onClose}
-            className="flex h-10 w-10 items-center justify-center rounded-[var(--radius-input)] text-[var(--text-muted)] hover:bg-[var(--surface-2)]"
+            className="gp-pressable gp-focus-ring flex h-11 w-11 items-center justify-center rounded-[var(--radius-input)] text-[var(--text-muted)] hover:bg-[var(--surface-2)]"
           >
             <X size={18} />
           </button>
@@ -105,7 +104,7 @@ export function NotificationPanel({ open, onClose }: { open: boolean; onClose: (
                     onClose();
                   }}
                   className={`
-                    flex items-start gap-3 rounded-[var(--radius-input)] border p-3 text-left transition-colors
+                    gp-pressable gp-focus-ring flex min-h-11 items-start gap-3 rounded-[var(--radius-input)] border p-3 text-left
                     ${n.read ? "bg-[var(--surface-2)]" : "bg-[color-mix(in_srgb,var(--primary)_8%,transparent)] border-[var(--border)]"}
                   `}
                 >

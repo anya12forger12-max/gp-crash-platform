@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useLocation, useParams } from "react-router-dom";
-import { Card } from "@gp/ui";
+import { Card, InlineMessage } from "@gp/ui";
 
 import { endpoints } from "../../api/client.js";
 import { verifyServerSeed } from "./verify.js";
@@ -91,7 +91,7 @@ export function FairnessScreen() {
         <div className="mt-2 flex flex-wrap gap-2">
           <button
             type="button"
-            className="rounded-lg bg-[var(--primary)] px-3 py-1.5 text-sm font-semibold text-[var(--on-primary)] disabled:opacity-60"
+            className="gp-pressable gp-focus-ring inline-flex min-h-11 items-center rounded-lg bg-[var(--primary)] px-3 text-sm font-semibold text-[var(--on-primary)] disabled:opacity-60"
             onClick={() => void loadCommitment()}
             disabled={busy}
           >
@@ -99,7 +99,7 @@ export function FairnessScreen() {
           </button>
           <button
             type="button"
-            className="rounded-lg border border-[var(--border)] px-3 py-1.5 text-sm disabled:opacity-60"
+            className="gp-pressable gp-focus-ring inline-flex min-h-11 items-center rounded-lg border border-[var(--border)] px-3 text-sm disabled:opacity-60"
             onClick={() => {
               const pasted = prompt("Paste the commitment") ?? "";
               if (pasted.trim()) setCommitment(pasted.trim());
@@ -124,7 +124,7 @@ export function FairnessScreen() {
         <input
           id="revealed-seed"
           data-testid="revealed-seed"
-          className="mt-1 w-full rounded-lg border border-[var(--border)] bg-[var(--surface-2)] px-3 py-2 font-mono text-sm"
+          className="gp-input mt-1 h-11 w-full rounded-lg border border-[var(--border)] bg-[var(--surface-2)] px-3 font-mono text-sm"
           value={seed}
           onChange={(e) => setSeed(e.target.value)}
           placeholder="the seed revealed for that round"
@@ -137,7 +137,7 @@ export function FairnessScreen() {
         <input
           id="expected-commitment"
           data-testid="expected-commitment"
-          className="mt-1 w-full rounded-lg border border-[var(--border)] bg-[var(--surface-2)] px-3 py-2 font-mono text-sm"
+          className="gp-input mt-1 h-11 w-full rounded-lg border border-[var(--border)] bg-[var(--surface-2)] px-3 font-mono text-sm"
           value={commitment}
           onChange={(e) => setCommitment(e.target.value)}
           placeholder="64-character SHA-256 hex"
@@ -146,7 +146,7 @@ export function FairnessScreen() {
         />
         <button
           type="button"
-          className="mt-3 rounded-lg bg-[var(--primary)] px-3 py-1.5 text-sm font-semibold text-[var(--on-primary)] disabled:opacity-60"
+          className="gp-pressable gp-focus-ring mt-3 inline-flex min-h-11 items-center rounded-lg bg-[var(--primary)] px-3 text-sm font-semibold text-[var(--on-primary)] disabled:opacity-60"
           onClick={() => void check()}
           disabled={busy}
         >
@@ -154,15 +154,16 @@ export function FairnessScreen() {
         </button>
 
         {result ? (
-          <p
+          <InlineMessage
             role="status"
             data-testid="verdict"
-            className={`mt-3 text-sm font-semibold ${result.ok ? "text-[var(--success)]" : "text-[var(--danger)]"}`}
+            tone={result.ok ? "success" : "error"}
+            className="mt-3"
           >
             {result.ok
               ? "Verified — this seed produced the commitment published for the round."
               : (result.problem ?? "Not verified — the digest of this seed does not match the published commitment.")}
-          </p>
+          </InlineMessage>
         ) : null}
         {result && result.computed ? (
           <p className="mt-1 break-all font-mono text-xs text-[var(--text-muted)]" data-testid="computed">

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { Button, Card, EmptyState, SectionTitle, Skeleton } from "@gp/ui";
+import { AsyncState, Button, Card, InlineMessage, SectionTitle } from "@gp/ui";
 import { endpoints } from "../../api/client.js";
 
 type ChatRoom = Awaited<ReturnType<typeof endpoints.chatRooms>>["rooms"][number];
@@ -50,10 +50,10 @@ export function RoomsScreen() {
       <div className="mx-auto max-w-4xl">
         <div className="mb-4 flex items-center justify-between">
           <h1 className="text-2xl font-black">Rooms</h1>
-          <Link to="/social" className="text-sm text-[#00E5FF]">Back to hub</Link>
+          <Link to="/social" className="gp-focus-ring gp-pressable inline-flex min-h-11 items-center text-sm text-[#00E5FF]">Back to hub</Link>
         </div>
 
-        {error ? <p role="alert" className="mb-3 text-sm text-[#FF2DAA]">{error}</p> : null}
+        {error ? <InlineMessage tone="error" className="mb-3">{error}</InlineMessage> : null}
 
         <Card className="mb-4 border border-[#FF2DAA]/20 bg-[#10141C] p-4">
           <SectionTitle>Shared tables</SectionTitle>
@@ -80,7 +80,8 @@ export function RoomsScreen() {
               value={newName}
               onChange={(e) => setNewName(e.target.value.slice(0, 64))}
               placeholder="Room name"
-              className="h-11 flex-1 rounded-xl border border-[#00E5FF]/30 bg-[#07090D] px-3 text-[#F3F6FC]"
+              aria-label="Room name"
+              className="gp-input h-11 flex-1 rounded-xl border border-[#00E5FF]/30 bg-[#07090D] px-3 text-[#F3F6FC]"
             />
             <Button onClick={() => void createRoom()} loading={busy} disabled={!newName.trim()}>
               Create
@@ -90,13 +91,16 @@ export function RoomsScreen() {
 
         <Card className="mt-4 border border-[#00E5FF]/20 bg-[#10141C] p-4">
           <SectionTitle>Chat rooms</SectionTitle>
-          {rooms === null ? (
-            <div className="flex flex-col gap-2">{[0, 1, 2].map((i) => <Skeleton key={i} className="h-12" />)}</div>
-          ) : rooms.length === 0 ? (
-            <EmptyState icon="💬" title="No rooms yet" message="Create the first one above." />
-          ) : (
+          <AsyncState
+            loading={rooms === null}
+            empty={(rooms?.length ?? 0) === 0}
+            emptyIcon="💬"
+            emptyTitle="No rooms yet"
+            emptyMessage="Create the first one above."
+            rows={3}
+          >
             <ul className="flex flex-col gap-2">
-              {rooms.map((room) => (
+              {(rooms ?? []).map((room) => (
                 <li key={room.id} className="flex items-center justify-between rounded-xl border border-[#00E5FF]/15 bg-[#07090D]/60 p-3">
                   <div>
                     <p className="font-semibold">{room.name}</p>
@@ -106,7 +110,7 @@ export function RoomsScreen() {
                 </li>
               ))}
             </ul>
-          )}
+          </AsyncState>
         </Card>
       </div>
     </div>

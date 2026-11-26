@@ -1,6 +1,6 @@
-import { useState } from "react";
+import { useState, type MouseEvent } from "react";
 import { useNavigate } from "react-router-dom";
-import { Button } from "@gp/ui";
+import { Button, scrollToId, useActiveSection } from "@gp/ui";
 import { Crown, Menu, X } from "lucide-react";
 
 const LINKS = [
@@ -18,16 +18,28 @@ const LINKS = [
 export function CasinoNav() {
   const [open, setOpen] = useState(false);
   const navigate = useNavigate();
+  const active = useActiveSection(LINKS.map(({ href }) => href.slice(1)));
 
   const goAuth = (path: string) => {
     setOpen(false);
     navigate(path);
   };
 
+  const goSection = (event: MouseEvent<HTMLAnchorElement>, href: string) => {
+    event.preventDefault();
+    setOpen(false);
+    scrollToId(href.slice(1));
+  };
+
   return (
     <header className="sticky top-0 z-40 border-b border-[color-mix(in_srgb,var(--casino-gold)_26%,transparent)] bg-[rgba(10,6,22,0.78)] backdrop-blur-xl">
       <div className="mx-auto flex h-16 max-w-6xl items-center gap-2 px-3">
-        <a href="#top" className="gp-lift flex min-h-11 items-center gap-2">
+        <a
+          href="#top"
+          onClick={(event) => goSection(event, "#top")}
+          aria-current={active === "top" ? "location" : undefined}
+          className="gp-pressable gp-focus-ring flex min-h-11 items-center gap-2"
+        >
           <span
             aria-hidden
             className="casino-neon grid h-10 w-10 place-items-center rounded-xl text-xl"
@@ -43,7 +55,13 @@ export function CasinoNav() {
             <a
               key={href}
               href={href}
-              className="min-h-11 flex items-center rounded-[var(--radius-input)] px-3 text-[var(--text-sm)] font-semibold text-[var(--casino-ink-soft)] transition-colors hover:bg-white/5 hover:text-[var(--casino-gold-bright)]"
+              onClick={(event) => goSection(event, href)}
+              aria-current={active === href.slice(1) ? "location" : undefined}
+              className={`gp-pressable gp-focus-ring min-h-11 flex items-center rounded-[var(--radius-input)] px-3 text-[var(--text-sm)] font-semibold hover:bg-white/5 ${
+                active === href.slice(1)
+                  ? "text-[var(--casino-gold-bright)]"
+                  : "text-[var(--casino-ink-soft)] hover:text-[var(--casino-gold-bright)]"
+              }`}
             >
               {label}
             </a>
@@ -56,6 +74,7 @@ export function CasinoNav() {
           </Button>
           <Button
             size="sm"
+            magnetic
             className="hidden md:inline-flex"
             onClick={() => goAuth("/register")}
             style={{ background: "linear-gradient(135deg, var(--casino-gold-bright) 0%, var(--casino-gold) 45%, var(--casino-gold-deep) 100%)", color: "var(--casino-velvet)" }}
@@ -64,7 +83,7 @@ export function CasinoNav() {
           </Button>
           <button
             type="button"
-            className="gp-lift flex h-11 w-11 items-center justify-center rounded-[var(--radius-input)] text-[var(--casino-ink)] md:hidden"
+            className="gp-pressable gp-focus-ring flex h-11 w-11 items-center justify-center rounded-[var(--radius-input)] text-[var(--casino-ink)] md:hidden"
             aria-label={open ? "Close menu" : "Open menu"}
             aria-expanded={open}
             onClick={() => setOpen((v) => !v)}
@@ -75,14 +94,15 @@ export function CasinoNav() {
       </div>
 
       {open ? (
-        <div className="border-t border-[color-mix(in_srgb,var(--casino-gold)_26%,transparent)] bg-[rgba(10,6,22,0.96)] px-3 pb-4 pt-2 md:hidden">
+        <div className="gp-enter border-t border-[color-mix(in_srgb,var(--casino-gold)_26%,transparent)] bg-[rgba(10,6,22,0.96)] px-3 pb-4 pt-2 md:hidden">
           <nav className="flex flex-col gap-1" aria-label="Casino floor mobile">
             {LINKS.map(({ href, label }) => (
               <a
                 key={href}
                 href={href}
-                onClick={() => setOpen(false)}
-                className="min-h-12 flex items-center rounded-[var(--radius-input)] px-3 text-[var(--text-base)] font-semibold text-[var(--casino-ink)] active:bg-white/5"
+                onClick={(event) => goSection(event, href)}
+                aria-current={active === href.slice(1) ? "location" : undefined}
+                className="gp-pressable gp-focus-ring min-h-12 flex items-center rounded-[var(--radius-input)] px-3 text-[var(--text-base)] font-semibold text-[var(--casino-ink)] hover:bg-white/5"
               >
                 {label}
               </a>
@@ -93,6 +113,7 @@ export function CasinoNav() {
               Sign In
             </Button>
             <Button
+              magnetic
               className="h-12"
               onClick={() => goAuth("/register")}
               style={{ background: "linear-gradient(135deg, var(--casino-gold-bright) 0%, var(--casino-gold) 45%, var(--casino-gold-deep) 100%)", color: "var(--casino-velvet)" }}

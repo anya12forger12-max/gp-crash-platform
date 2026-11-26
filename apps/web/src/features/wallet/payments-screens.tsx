@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { Button, Card, CopyField, ErrorState, SectionTitle, Select, Skeleton } from "@gp/ui";
+import { Button, Card, CopyField, ErrorState, LoadingState, SectionTitle, Select } from "@gp/ui";
 import { endpoints } from "../../api/client.js";
 
 export function CryptoDepositScreen() {
@@ -84,7 +84,7 @@ export function FiatDepositScreen() {
           value={amount}
           onChange={(e) => setAmount(e.target.value.replace(/[^\d.]/g, ""))}
           aria-label="Amount"
-          className="h-12 rounded-[var(--radius-input)] border border-[var(--border)] bg-[var(--surface-2)] px-3"
+          className="gp-input h-12 rounded-[var(--radius-input)] border border-[var(--border)] bg-[var(--surface-2)] px-3"
         />
         <Select label="Provider" value={provider} onChange={setProvider} options={[{ value: "p2p", label: "P2P" }, { value: "upi", label: "UPI" }]} />
         <Button fullWidth size="lg" loading={busy} disabled={!amount || !amountValid} onClick={() => void create()}>
@@ -142,14 +142,14 @@ export function WithdrawScreen() {
           value={amount}
           onChange={(e) => setAmount(e.target.value.replace(/[^\d.]/g, ""))}
           aria-label="Amount"
-          className="h-12 rounded-[var(--radius-input)] border border-[var(--border)] bg-[var(--surface-2)] px-3"
+          className="gp-input h-12 rounded-[var(--radius-input)] border border-[var(--border)] bg-[var(--surface-2)] px-3"
         />
         <input
           value={destination}
           onChange={(e) => setDestination(e.target.value)}
           placeholder="Destination address / account"
           aria-label="Destination"
-          className="h-12 rounded-[var(--radius-input)] border border-[var(--border)] bg-[var(--surface-2)] px-3"
+          className="gp-input h-12 rounded-[var(--radius-input)] border border-[var(--border)] bg-[var(--surface-2)] px-3"
         />
         {!confirming ? (
           <Button fullWidth size="lg" disabled={!amount || !destination.trim() || !amountValid} onClick={() => setConfirming(true)}>
@@ -222,7 +222,7 @@ export function PaymentStatusScreen() {
   }, [id]);
 
   if (error) return <ErrorState message={error} onRetry={() => window.location.reload()} />;
-  if (!payment) return <div className="p-3"><Skeleton className="h-40" /></div>;
+  if (!payment) return <LoadingState label="Loading payment status…" rows={3} />;
 
   return (
     <div className="flex flex-col gap-4 p-3">

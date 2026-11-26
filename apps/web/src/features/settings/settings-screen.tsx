@@ -1,5 +1,15 @@
 import { useDispatch, useSelector } from "react-redux";
-import { Button, Card, Input, SectionTitle, Badge } from "@gp/ui";
+import {
+  Button,
+  Card,
+  InlineMessage,
+  Input,
+  SectionTitle,
+  Badge,
+  Switch,
+  getCursorEnabled,
+  setCursorEnabled,
+} from "@gp/ui";
 import { LogOut, Copy, Check } from "lucide-react";
 import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
@@ -16,6 +26,7 @@ export function SettingsScreen() {
   const [copied, setCopied] = useState(false);
   const [gatewayUrl, setGatewayUrl] = useState(getApiBase());
   const [gatewayError, setGatewayError] = useState(false);
+  const [customCursor, setCustomCursorState] = useState(getCursorEnabled);
 
   const saveGateway = async () => {
     if (!(await saveApiBase(gatewayUrl))) {
@@ -40,7 +51,8 @@ export function SettingsScreen() {
           value={
             <button
               type="button"
-              className="inline-flex min-h-11 items-center gap-2 rounded-[var(--radius-input)] border border-[var(--border)] px-3"
+              aria-label={copied ? "Referral code copied" : "Copy referral code"}
+              className="gp-pressable gp-focus-ring inline-flex min-h-11 items-center gap-2 rounded-[var(--radius-input)] border border-[var(--border)] px-3"
               onClick={() => {
                 const code = (user?.username ?? "").toUpperCase().slice(0, 8);
                 void navigator.clipboard?.writeText(code);
@@ -64,7 +76,7 @@ export function SettingsScreen() {
           {/* a router Link, not an <a href>: a full page load would re-run the splash
               and the session gate, which is a poor thing to do behind a responsible-
               gambling link */}
-          <Link className="underline" to="/responsible-gaming">
+          <Link className="gp-focus-ring gp-pressable inline-flex min-h-11 items-center underline" to="/responsible-gaming">
             Play Responsibly
           </Link>
           : your limits can be tightened at any time, and self-exclusion refuses every bet immediately.
@@ -80,6 +92,20 @@ export function SettingsScreen() {
         <SectionTitle>App</SectionTitle>
         <Row label="Version" value={import.meta.env.VITE_APP_VERSION ?? "1.0.0"} />
         <Row label="Theme" value={theme} />
+        <div className="flex min-h-[var(--tap-min)] items-center justify-between gap-3 border-b border-[var(--border)] pb-2">
+          <span className="text-[var(--text-sm)] text-[var(--text-muted)]">Custom cursor</span>
+          <Switch
+            label="Custom cursor"
+            value={customCursor}
+            onChange={(next) => {
+              setCustomCursorState(next);
+              setCursorEnabled(next);
+            }}
+          />
+        </div>
+        <p className="text-[var(--text-xs)] text-[var(--text-muted)]">
+          Neon cursor on desktop only — automatically off for touch, reduced motion, and in text fields.
+        </p>
       </Card>
 
       <Card className="flex flex-col gap-3 p-3">
@@ -101,9 +127,7 @@ export function SettingsScreen() {
           }}
         />
         {gatewayError ? (
-          <p role="alert" className="text-[var(--text-sm)] font-semibold text-[var(--danger)]">
-            Enter a full http:// or https:// address.
-          </p>
+          <InlineMessage tone="error">Enter a full http:// or https:// address.</InlineMessage>
         ) : null}
         <Button variant="primary" className="min-h-11" onClick={() => void saveGateway()}>
           Save and reconnect
@@ -113,18 +137,26 @@ export function SettingsScreen() {
       <Card className="flex flex-col gap-2 p-3">
         <SectionTitle>Legal</SectionTitle>
         <p className="text-[var(--text-sm)] leading-relaxed text-[var(--text-muted)]">
-          The documents that govern your use of Aviator. These are templates pending legal review — read
-          before playing.
+          Demo copy — pending legal review. Read before playing.
         </p>
         <div className="flex flex-col gap-2">
-          <Link className="text-[var(--text-sm)] font-semibold text-[var(--info)] underline" to="/legal/terms">
+          <Link className="gp-focus-ring gp-pressable inline-flex min-h-11 items-center text-[var(--text-sm)] font-semibold text-[var(--info)] underline" to="/legal/terms">
             Terms of Service
           </Link>
-          <Link className="text-[var(--text-sm)] font-semibold text-[var(--info)] underline" to="/legal/privacy">
+          <Link className="gp-focus-ring gp-pressable inline-flex min-h-11 items-center text-[var(--text-sm)] font-semibold text-[var(--info)] underline" to="/legal/privacy">
             Privacy Policy
           </Link>
-          <Link className="text-[var(--text-sm)] font-semibold text-[var(--info)] underline" to="/legal/disclaimer">
+          <Link className="gp-focus-ring gp-pressable inline-flex min-h-11 items-center text-[var(--text-sm)] font-semibold text-[var(--info)] underline" to="/legal/disclaimer">
             Legal Disclaimer
+          </Link>
+          <Link className="gp-focus-ring gp-pressable inline-flex min-h-11 items-center text-[var(--text-sm)] font-semibold text-[var(--info)] underline" to="/legal/intellectual-property">
+            Intellectual Property
+          </Link>
+          <Link className="gp-focus-ring gp-pressable inline-flex min-h-11 items-center text-[var(--text-sm)] font-semibold text-[var(--info)] underline" to="/legal/age-verification">
+            Age Verification
+          </Link>
+          <Link className="gp-focus-ring gp-pressable inline-flex min-h-11 items-center text-[var(--text-sm)] font-semibold text-[var(--info)] underline" to="/legal/refund-cancellation">
+            Refund &amp; Cancellation
           </Link>
         </div>
       </Card>

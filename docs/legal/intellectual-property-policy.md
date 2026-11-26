@@ -1,7 +1,10 @@
 # Intellectual Property Policy (Aviator)
 
-**Effective Date:** [DD/MM/YYYY]
-**Last Updated:** [DD/MM/YYYY]
+**Effective Date:** 26/11/2026 (demo revision)<br>
+**Last Updated:** 26/11/2026 (demo revision)<br>
+**Document Status:** Demo copy — pending legal review<br>
+**Application Owner:** Aviator Demo Operator<br>
+**Jurisdiction:** India (demo assumption)
 
 ## 1. Introduction
 This policy explains the intellectual property rights associated with Aviator and the procedures for reporting suspected intellectual property violations.
@@ -33,8 +36,9 @@ Rights holders may submit complaints concerning suspected infringement including
 Aviator may review complaints and take appropriate action, including restricting access to disputed material where legally justified. False or abusive complaints may be rejected.
 
 ## 8. Contact
-**Intellectual Property Contact:** [Name / Designation]
-**Email:** [IP Contact Email]
-**Address:** [Registered Address]
+**Intellectual Property Contact:** Aviator Demo IP Contact
+**Email:** ip@example.invalid
+**Address:** Demo operator, India
 
-**Version:** 1.0 – Draft for Legal Review
+**Document Version:** 1.0<br>
+**Document Status:** Demo copy — pending legal review

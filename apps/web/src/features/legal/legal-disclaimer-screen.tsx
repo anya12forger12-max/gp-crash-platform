@@ -7,7 +7,7 @@ import { Button, Card } from "@gp/ui";
  * Mirrors docs/legal/legal-disclaimer.md for in-app reading. The full template
  * (no warranty, liability cap, free-play scope, geographic/age restrictions,
  * third-party services, governing law) is served here from the committed copy —
- * keep this in sync with that file until a CMS or backend-served legal page
+ * demo copy mirrors those values until a CMS or backend-served legal page
  * replaces it.
  */
 
@@ -19,20 +19,20 @@ export function LegalDisclaimerScreen() {
         <Button variant="ghost" size="sm" onClick={() => navigate(-1)}>
           ← Back
         </Button>
-        <span className="text-xs text-[var(--text-muted)]">Document status: Draft — Pending Legal Review</span>
+        <span className="text-xs text-[var(--text-muted)]">Document status: Demo copy — pending legal review</span>
       </div>
 
       <Card className="mt-4 p-4 border border-[var(--border)] bg-[var(--surface-2)] text-[var(--text-sm)] leading-relaxed">
         <h1 className="text-[var(--text-2xl)] font-extrabold tracking-tight text-[var(--text)]">Legal Disclaimer</h1>
         <p className="mt-2 text-[var(--text-xs)] text-[var(--text-muted)]">
-          Version: <strong>1.0</strong>
+          Version: <strong>1.0</strong> · Last updated: <strong>26/11/2026 (demo revision)</strong>
         </p>
 
         <h2 className="mt-6 text-[var(--text-base)] font-bold text-[var(--text)]">Important Notice</h2>
         <p className="mb-2 text-[var(--text)]">
-          This document is a template only. It has not been reviewed by qualified legal counsel and is not suitable
-          for production use without legal review and adaptation to your jurisdiction, business model, and
-          applicable laws. Using this document without legal review may create legal exposure.
+          This is demo legal copy, not legal advice. It has not been reviewed by qualified legal counsel and is
+          not suitable for production use without legal review and adaptation to your jurisdiction, business
+          model, and applicable laws.
         </p>
 
         <h2 className="mt-6 text-[var(--text-base)] font-bold text-[var(--text)]">1. No Warranty</h2>
@@ -80,18 +80,25 @@ export function LegalDisclaimerScreen() {
 
         <h2 className="mt-6 text-[var(--text-base)] font-bold text-[var(--text)]">7. Governing Law</h2>
         <p className="mb-2 text-[var(--text)]">
-          This disclaimer shall be governed by the laws of [Jurisdiction], without regard to its conflict of law
+          This disclaimer shall be governed by the laws of India (demo assumption), without regard to its conflict of law
           principles, subject to applicable mandatory consumer protection legislation.
         </p>
 
         <h2 className="mt-6 text-[var(--text-base)] font-bold text-[var(--text)]">Contact</h2>
         <p className="mb-2 text-[var(--text)]">
-          For questions concerning this disclaimer, contact the grievance officer at{" "}
-          <strong>[Official Contact Email]</strong>.
+          For questions concerning this disclaimer:
+          <br />
+          Application: Aviator
+          <br />
+          Company / Owner: Aviator Demo Operator
+          <br />
+          Contact Email: <strong>support@example.invalid</strong>
+          <br />
+          Registered Address: Demo operator, India
         </p>
 
         <p className="mt-6 text-[var(--text-xs)] text-[var(--text-muted)]">
-          This document is a template. Have it reviewed by qualified legal counsel before use in production.
+          Demo copy only. Have qualified legal counsel review it before production use.
         </p>
       </Card>
     </div>

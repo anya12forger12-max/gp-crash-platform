@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useSelector } from "react-redux";
-import { Button, Card, SectionTitle, Skeleton, ErrorState, Avatar, Input, Badge } from "@gp/ui";
+import { Button, Card, SectionTitle, ErrorState, InlineMessage, LoadingState, Avatar, Input, Badge } from "@gp/ui";
 import type { RootState } from "../../app/store.js";
 import { useNavigate } from "react-router-dom";
 import { endpoints, type UserProfile } from "../../api/client.js";
@@ -48,7 +48,11 @@ export function ProfileScreen() {
   }, []);
 
   if (error) return <ErrorState message={error} onRetry={() => window.location.reload()} />;
-  if (!profile) return <div className="p-3"><Skeleton className="h-40" /></div>;
+  if (!profile) return <LoadingState label="Loading profile…" rows={4} />;
+
+  const savedMessage = saved ? (
+    <InlineMessage tone="success" className="text-center">Saved ✓</InlineMessage>
+  ) : null;
 
   return (
     <div className="flex flex-col gap-4 p-3">
@@ -107,12 +111,12 @@ export function ProfileScreen() {
               </Button>
               <Button variant="ghost" className="flex-1" onClick={() => setEditing(false)}>Cancel</Button>
             </div>
-            {saved ? <p role="status" className="text-center text-[var(--text-sm)] text-[var(--success)]">Saved ✓</p> : null}
+            {savedMessage}
           </>
         ) : (
           <>
             <Button fullWidth variant="ghost" onClick={() => setEditing(true)}>Edit profile</Button>
-            {saved ? <p role="status" className="text-center text-[var(--text-sm)] text-[var(--success)]">Saved ✓</p> : null}
+            {savedMessage}
           </>
         )}
       </Card>

@@ -1,14 +1,11 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { useDispatch, useSelector } from "react-redux";
-import { Badge, Button, Card, Money, SectionTitle } from "@gp/ui";
+import { Badge, Button, Card, InlineMessage, Money, SectionTitle } from "@gp/ui";
 
-import {
-  ApiError,
-  endpoints,
-  type PokerTableData,
-} from "../../api/client.js";
+import { endpoints, type PokerTableData } from "../../api/client.js";
 import { balanceUpdated, type AppDispatch, type RootState } from "../../app/store.js";
+import { refusalMessage } from "../helpers.js";
 
 /**
  * Poker: the shared-table screen.
@@ -26,12 +23,6 @@ import { balanceUpdated, type AppDispatch, type RootState } from "../../app/stor
  * there is no "claim winnings" button: `settled: false` is the service asking
  * for one more read, not a player action.
  */
-
-/** Server refusals say why; the client should not flatten them into "failed". */
-function refusalMessage(err: unknown): string {
-  if (err instanceof ApiError) return err.message;
-  return err instanceof Error ? err.message : "the table could not be read";
-}
 
 /** Card index 0-51 is `rank * 4 + suit` (the service's own encoding). */
 const RANKS = ["2", "3", "4", "5", "6", "7", "8", "9", "10", "J", "Q", "K", "A"];
@@ -97,7 +88,7 @@ export function PokerScreen() {
         if (live) apply(data);
       })
       .catch((err) => {
-        if (live) setError(refusalMessage(err));
+        if (live) setError(refusalMessage(err, "the table could not be read"));
       });
     return () => {
       live = false;
@@ -121,7 +112,7 @@ export function PokerScreen() {
     try {
       apply(await run());
     } catch (err) {
-      setError(refusalMessage(err));
+      setError(refusalMessage(err, "the table could not be read"));
     } finally {
       setBusy(false);
     }
@@ -145,7 +136,10 @@ export function PokerScreen() {
         <h1 id="poker-heading" className="text-xl font-bold text-[var(--text-2xl)]">
           Poker
         </h1>
-        <Link to="/fairness" className="text-[var(--text-sm)] font-semibold text-[var(--primary)]">
+        <Link
+          to="/fairness"
+          className="gp-pressable gp-focus-ring inline-flex min-h-11 items-center text-[var(--text-sm)] font-semibold text-[var(--primary)]"
+        >
           Provably fair
         </Link>
       </div>
@@ -156,9 +150,9 @@ export function PokerScreen() {
       </p>
 
       {error ? (
-        <p role="alert" className="mt-3 text-sm text-[var(--danger)]">
+        <InlineMessage tone="error" className="mt-3">
           {error}
-        </p>
+        </InlineMessage>
       ) : null}
 
       <Card className="mt-4 p-3" data-testid="table">

@@ -1,4 +1,4 @@
-import type { InputHTMLAttributes, ReactNode } from "react";
+import { useId, type InputHTMLAttributes, type ReactNode } from "react";
 
 export interface InputProps extends InputHTMLAttributes<HTMLInputElement> {
   label?: string;
@@ -8,6 +8,7 @@ export interface InputProps extends InputHTMLAttributes<HTMLInputElement> {
 }
 
 export function Input({ label, hint, error, suffix, className = "", ...rest }: InputProps) {
+  const hintId = useId();
   return (
     <label className="flex flex-col gap-1">
       {label ? (
@@ -17,10 +18,11 @@ export function Input({ label, hint, error, suffix, className = "", ...rest }: I
       ) : null}
       <span className="relative flex items-center">
         <input
+          aria-invalid={error ? true : undefined}
+          aria-describedby={error || hint ? hintId : undefined}
           className={[
-            "h-12 w-full rounded-[var(--radius-input)] border bg-[var(--surface-2)] px-3",
+            "gp-input h-12 w-full rounded-[var(--radius-input)] border bg-[var(--surface-2)] px-3",
             "text-[var(--text-base)] text-[var(--text)] placeholder:text-[var(--text-muted)]",
-            "focus:outline focus:outline-2 focus:outline-offset-0 focus:outline-[var(--info)]",
             error ? "border-[var(--danger)]" : "border-[var(--border)]",
             className,
           ].join(" ")}
@@ -29,9 +31,9 @@ export function Input({ label, hint, error, suffix, className = "", ...rest }: I
         {suffix ? <span className="absolute right-3 text-[var(--text-sm)] text-[var(--text-muted)]">{suffix}</span> : null}
       </span>
       {error ? (
-        <span className="text-[var(--text-xs)] font-semibold text-[var(--danger)]">{error}</span>
+        <span id={hintId} role="alert" className="text-[var(--text-xs)] font-semibold text-[var(--danger)]">{error}</span>
       ) : hint ? (
-        <span className="text-[var(--text-xs)] text-[var(--text-muted)]">{hint}</span>
+        <span id={hintId} className="text-[var(--text-xs)] text-[var(--text-muted)]">{hint}</span>
       ) : null}
     </label>
   );
@@ -84,7 +86,7 @@ export function AmountInput({
           aria-label="Decrease amount"
           disabled={disabled}
           onClick={() => bump(0.5)}
-          className="h-12 w-12 shrink-0 rounded-[var(--radius-input)] border border-[var(--border)] bg-[var(--surface-2)] text-[var(--text-lg)] font-bold disabled:opacity-50"
+          className="gp-pressable gp-focus-ring h-12 w-12 shrink-0 rounded-[var(--radius-input)] border border-[var(--border)] bg-[var(--surface-2)] text-[var(--text-lg)] font-bold disabled:opacity-50"
         >
           −
         </button>
@@ -95,7 +97,7 @@ export function AmountInput({
             disabled={disabled}
             value={value}
             onChange={(e) => onChange(e.target.value.replace(/[^\d.]/g, ""))}
-            className="tabular-nums h-12 w-full rounded-[var(--radius-input)] border border-[var(--border)] bg-[var(--surface-2)] px-3 pr-10 text-center text-[var(--text-lg)] font-bold text-[var(--text)]"
+            className="gp-input tabular-nums h-12 w-full rounded-[var(--radius-input)] border border-[var(--border)] bg-[var(--surface-2)] px-3 pr-10 text-center text-[var(--text-lg)] font-bold text-[var(--text)]"
             aria-label="Bet amount"
           />
           <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[var(--text-sm)] text-[var(--text-muted)]">
@@ -107,7 +109,7 @@ export function AmountInput({
           aria-label="Increase amount"
           disabled={disabled}
           onClick={() => bump(2)}
-          className="h-12 w-12 shrink-0 rounded-[var(--radius-input)] border border-[var(--border)] bg-[var(--surface-2)] text-[var(--text-lg)] font-bold disabled:opacity-50"
+          className="gp-pressable gp-focus-ring h-12 w-12 shrink-0 rounded-[var(--radius-input)] border border-[var(--border)] bg-[var(--surface-2)] text-[var(--text-lg)] font-bold disabled:opacity-50"
         >
           +
         </button>
@@ -144,7 +146,7 @@ function QuickButton({
       type="button"
       onClick={onClick}
       disabled={disabled}
-      className="min-h-11 rounded-[var(--radius-input)] border border-[var(--border)] bg-[var(--surface)] text-[var(--text-sm)] font-bold text-[var(--text-muted)] transition-colors hover:text-[var(--text)] disabled:opacity-50"
+      className="gp-pressable gp-focus-ring min-h-11 rounded-[var(--radius-input)] border border-[var(--border)] bg-[var(--surface)] text-[var(--text-sm)] font-bold text-[var(--text-muted)] hover:text-[var(--text)] disabled:opacity-50"
     >
       {children}
     </button>

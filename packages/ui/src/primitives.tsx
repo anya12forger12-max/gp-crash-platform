@@ -1,14 +1,15 @@
-import type { HTMLAttributes, ReactNode } from "react";
+import { forwardRef, type HTMLAttributes, type ReactNode } from "react";
 
 /* ---------- surfaces ---------- */
 
-export function Card({
-  className = "",
-  children,
-  ...rest
-}: HTMLAttributes<HTMLDivElement> & { children?: ReactNode }) {
+/** Ref-forwarding so pointer-enhancement hooks can attach to a shared surface. */
+export const Card = forwardRef<
+  HTMLDivElement,
+  HTMLAttributes<HTMLDivElement> & { children?: ReactNode }
+>(function Card({ className = "", children, ...rest }, ref) {
   return (
     <div
+      ref={ref}
       className={[
         "rounded-[var(--radius-card)] border bg-[var(--surface)]",
         className,
@@ -24,7 +25,7 @@ export function Card({
       {children}
     </div>
   );
-}
+});
 
 export function SectionTitle({ children, action }: { children: ReactNode; action?: ReactNode }) {
   return (
@@ -89,9 +90,8 @@ export function Chip({
       type="button"
       aria-pressed={active}
       className={[
+        "gp-pressable gp-focus-ring gp-selectable",
         "min-h-11 shrink-0 rounded-[var(--radius-chip)] border px-3 text-[var(--text-sm)] font-semibold",
-        "transition-[color,background-color,border-color,transform,filter] duration-[var(--dur-press)] ease-[var(--ease)]",
-        "hover:brightness-110 active:scale-[0.97]",
         active
           ? "border-transparent bg-[var(--primary)] text-white"
           : "border-[var(--border)] bg-[var(--surface-2)] text-[var(--text-muted)]",
@@ -107,7 +107,143 @@ export function Chip({
 /* ---------- states ---------- */
 
 export function Skeleton({ className = "" }: { className?: string }) {
-  return <div className={`animate-pulse rounded-[var(--radius-input)] bg-[var(--surface-2)] ${className}`} />;
+  return <div aria-hidden className={`animate-pulse rounded-[var(--radius-input)] bg-[var(--surface-2)] ${className}`} />;
+}
+
+/** Layout-matched skeleton rows for lists and detail panels. */
+export function SkeletonRows({
+  count = 3,
+  rowClassName = "h-12 w-full",
+  className = "",
+}: {
+  count?: number;
+  rowClassName?: string;
+  className?: string;
+}) {
+  return (
+    <div aria-hidden className={`flex flex-col gap-2 ${className}`}>
+      {Array.from({ length: count }, (_, i) => (
+        <Skeleton key={i} className={rowClassName} />
+      ))}
+    </div>
+  );
+}
+
+/** Theme-aware inline feedback, replacing hard-coded hex alerts in screens. */
+export function InlineMessage({
+  tone = "info",
+  className = "",
+  role,
+  children,
+  ...rest
+}: HTMLAttributes<HTMLParagraphElement> & {
+  tone?: "error" | "success" | "warning" | "info";
+}) {
+  const tones = {
+    error: "text-[var(--danger)]",
+    success: "text-[var(--success)]",
+    warning: "text-[var(--warning)]",
+    info: "text-[var(--info)]",
+  } as const;
+  return (
+    <p
+      role={role ?? (tone === "error" ? "alert" : "status")}
+      className={`gp-notice text-[var(--text-sm)] font-semibold ${tones[tone]} ${className}`}
+      {...rest}
+    >
+      {children}
+    </p>
+  );
+}
+
+/** One label/value line used by history, payments and profile details. */
+export function DetailRow({
+  label,
+  value,
+  className = "",
+}: {
+  label: ReactNode;
+  value: ReactNode;
+  className?: string;
+}) {
+  return (
+    <div className={`flex items-center justify-between gap-3 ${className}`}>
+      <span className="text-[var(--text-sm)] text-[var(--text-muted)]">{label}</span>
+      <span className="text-right text-[var(--text-sm)] font-semibold text-[var(--text)]">{value}</span>
+    </div>
+  );
+}
+
+/** Layout-shaped loading state; never a full-page spinner. */
+export function LoadingState({ label = "Loading…", rows = 3 }: { label?: string; rows?: number }) {
+  return (
+    <div role="status" aria-label={label} className="gp-enter flex flex-col gap-2 p-3">
+      <span className="sr-only">{label}</span>
+      {Array.from({ length: rows }, (_, i) => (
+        <Skeleton key={i} className={i === 0 ? "h-8 w-2/3" : "h-12 w-full"} />
+      ))}
+    </div>
+  );
+}
+
+/**
+ * One gate for the loading / error / empty states every data view needs.
+ * Content renders only when none of those states applies, so screens cannot
+ * accidentally show a stale list behind an error.
+ */
+export function AsyncState({
+  loading = false,
+  error = null,
+  empty = false,
+  onRetry,
+  label,
+  emptyTitle = "Nothing here yet",
+  emptyMessage,
+  emptyIcon,
+  emptyAction,
+  rows,
+  children,
+}: {
+  loading?: boolean;
+  error?: string | null;
+  empty?: boolean;
+  onRetry?: () => void;
+  label?: string;
+  emptyTitle?: string;
+  emptyMessage?: string;
+  emptyIcon?: string;
+  emptyAction?: ReactNode;
+  rows?: number;
+  children: ReactNode;
+}) {
+  if (loading) return <LoadingState label={label} rows={rows} />;
+  if (error) return <ErrorState message={error} onRetry={onRetry} />;
+  if (empty) {
+    return <EmptyState icon={emptyIcon} title={emptyTitle} message={emptyMessage} action={emptyAction} />;
+  }
+  return <>{children}</>;
+}
+
+/** Positive feedback uses the same entrance and aria-live channel as toasts. */
+export function SuccessState({
+  title,
+  message,
+  action,
+  icon = "✓",
+}: {
+  title: string;
+  message?: string;
+  action?: ReactNode;
+  icon?: string;
+}) {
+  return (
+    <div role="status" className="gp-enter flex flex-col items-center gap-2 px-6 py-10 text-center">
+      <div aria-hidden className="text-4xl text-[var(--success)]">{icon}</div>
+      <p className="text-[var(--text-base)] font-semibold text-[var(--text)]">{title}</p>
+      {message ? <p className="max-w-xs text-[var(--text-sm)] text-[var(--text-muted)]">{message}</p> : null}
+      {action ? <div className="mt-2">{action}</div> : null}
+    </div>
+  );
 }
 
 export function EmptyState({
@@ -122,7 +258,7 @@ export function EmptyState({
   action?: ReactNode;
 }) {
   return (
-    <div className="flex flex-col items-center gap-2 px-6 py-10 text-center">
+    <div role="status" className="gp-enter flex flex-col items-center gap-2 px-6 py-10 text-center">
       <div aria-hidden className="text-4xl">
         {icon}
       </div>
@@ -135,16 +271,16 @@ export function EmptyState({
 
 export function ErrorState({ message, onRetry }: { message: string; onRetry?: () => void }) {
   return (
-    <div className="flex flex-col items-center gap-3 px-6 py-10 text-center">
+    <div role="alert" className="gp-enter flex flex-col items-center gap-3 px-6 py-10 text-center">
       <div aria-hidden className="text-4xl">
         ⚠️
       </div>
-      <p className="text-[var(--text-sm)] text-[var(--text-muted)]">{message}</p>
+      <p className="text-[var(--text-sm)] text-[var(--text)]">{message}</p>
       {onRetry ? (
         <button
           type="button"
           onClick={onRetry}
-          className="min-h-11 rounded-[var(--radius-input)] border border-[var(--border)] px-4 text-[var(--text-sm)] font-semibold text-[var(--text)]"
+          className="gp-pressable gp-focus-ring min-h-11 rounded-[var(--radius-input)] border border-[var(--border)] px-4 text-[var(--text-sm)] font-semibold text-[var(--text)]"
         >
           Retry
         </button>

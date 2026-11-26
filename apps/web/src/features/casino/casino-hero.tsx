@@ -88,6 +88,7 @@ export function CasinoHero({ onExploreGames, onJoinClub }: { onExploreGames: () 
         <div className="mt-10 flex flex-col items-center justify-center gap-3 sm:flex-row">
           <Button
             size="lg"
+            magnetic
             onClick={onExploreGames}
             className="h-14 rounded-[var(--radius-card)] px-8 uppercase tracking-[0.2em]"
             style={{
@@ -101,6 +102,7 @@ export function CasinoHero({ onExploreGames, onJoinClub }: { onExploreGames: () 
           <Button
             size="lg"
             variant="ghost"
+            magnetic
             onClick={onJoinClub}
             className="h-14 rounded-[var(--radius-card)] px-8 uppercase tracking-[0.2em]"
             style={{ borderColor: "var(--casino-gold)", color: "var(--casino-gold-bright)", boxShadow: "0 0 26px color-mix(in srgb, var(--casino-gold) 30%, transparent)" }}

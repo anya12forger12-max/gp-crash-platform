@@ -1,7 +1,7 @@
 import { NavLink, useNavigate } from "react-router-dom";
 import { useDispatch, useSelector } from "react-redux";
 import { useEffect, useState } from "react";
-import { Money, OfflineBanner, Badge } from "@gp/ui";
+import { Money, OfflineBanner, Badge, useDialogFocus } from "@gp/ui";
 import { Home, Plane, Wallet as WalletIcon, History, Menu as MenuIcon, LogOut, User as UserIcon, Disc, Bell } from "lucide-react";
 import type { RootState, AppDispatch } from "../app/store.js";
 import { connectivityChanged, sessionCleared } from "../app/store.js";
@@ -42,6 +42,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const navigate = useNavigate();
+  // The drawer is modal when open: keep Tab inside it and restore focus to the
+  // opener on close, matching Dialog/Sheet in the shared UI package.
+  const drawerRef = useDialogFocus<HTMLElement>(drawerOpen, () => setDrawerOpen(false));
 
   // connectivity drives the offline banner and disables money actions
   useEffect(() => {
@@ -91,7 +94,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             type="button"
             aria-label="Open menu"
             onClick={() => setDrawerOpen(true)}
-            className="gp-lift flex h-11 w-11 items-center justify-center rounded-[var(--radius-input)] text-[var(--text)]"
+            className="gp-pressable gp-focus-ring flex h-11 w-11 items-center justify-center rounded-[var(--radius-input)] text-[var(--text)]"
           >
             <MenuIcon size={22} />
           </button>
@@ -99,7 +102,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <button
             type="button"
             onClick={() => navigate("/")}
-            className="flex items-center gap-2 text-[var(--text-lg)] font-extrabold tracking-tight"
+            className="gp-pressable gp-focus-ring flex min-h-11 min-w-11 items-center gap-2 text-[var(--text-lg)] font-extrabold tracking-tight"
           >
             <span
               aria-hidden
@@ -116,7 +119,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <button
             type="button"
             onClick={() => navigate("/wallet")}
-            className="gp-lift flex h-11 items-center gap-2 rounded-[var(--radius-chip)] border border-[var(--border)] bg-[var(--surface-2)] px-3"
+            className="gp-pressable gp-focus-ring flex h-11 items-center gap-2 rounded-[var(--radius-chip)] border border-[var(--border)] bg-[var(--surface-2)] px-3"
           >
             <Money value={balance} currency={currency} size="sm" sign="none" />
           </button>
@@ -124,7 +127,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <button
             type="button"
             onClick={() => navigate("/wallet/deposit/crypto")}
-            className="gp-lift gp-glow-success h-11 rounded-[var(--radius-chip)] px-4 text-[var(--text-sm)] font-bold text-white"
+            className="gp-pressable gp-focus-ring gp-glow-success h-11 rounded-[var(--radius-chip)] px-4 text-[var(--text-sm)] font-bold text-white"
             style={{ background: "var(--success)" }}
           >
             Deposit
@@ -150,7 +153,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               to={to}
               end={to === "/"}
               className={({ isActive }) =>
-                `gp-nav-indicator flex min-h-[var(--tap-min)] flex-col items-center justify-center gap-0.5 text-[var(--text-xs)] font-semibold ${
+                `gp-nav-indicator gp-pressable gp-focus-ring flex min-h-[var(--tap-min)] flex-col items-center justify-center gap-0.5 text-[var(--text-xs)] font-semibold ${
                   isActive ? "text-[var(--primary)]" : "text-[var(--text-muted)]"
                 }`
               }
@@ -162,7 +165,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <button
             type="button"
             onClick={() => setDrawerOpen(true)}
-            className="flex min-h-[var(--tap-min)] flex-col items-center justify-center gap-0.5 text-[var(--text-xs)] font-semibold text-[var(--text-muted)]"
+            className="gp-pressable gp-focus-ring flex min-h-[var(--tap-min)] flex-col items-center justify-center gap-0.5 text-[var(--text-xs)] font-semibold text-[var(--text-muted)]"
           >
             <MenuIcon size={20} />
             Menu
@@ -175,10 +178,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <button
             type="button"
             aria-label="Close menu"
+            tabIndex={-1}
             onClick={() => setDrawerOpen(false)}
             className="gp-backdrop absolute inset-0 bg-black/60"
           />
           <aside
+            ref={drawerRef}
+            tabIndex={-1}
+            aria-label="Main menu"
             className="gp-panel absolute inset-y-0 left-0 flex w-[82%] max-w-xs flex-col border-r border-[var(--border)] bg-[var(--surface)]"
             style={{ animation: "drawer-in var(--dur-sheet) var(--ease)" }}
           >
@@ -202,7 +209,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   key={to}
                   to={to}
                   onClick={() => setDrawerOpen(false)}
-                  className="gp-lift flex min-h-[var(--tap-min)] items-center gap-3 rounded-[var(--radius-input)] px-3 text-[var(--text-base)] font-semibold text-[var(--text)] hover:bg-[var(--surface-2)]"
+                  className="gp-pressable gp-focus-ring gp-selectable flex min-h-[var(--tap-min)] items-center gap-3 rounded-[var(--radius-input)] px-3 text-[var(--text-base)] font-semibold text-[var(--text)] hover:bg-[var(--surface-2)]"
                 >
                   <Icon size={18} className="text-[var(--text-muted)]" />
                   {label}
@@ -214,7 +221,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   setDrawerOpen(false);
                   navigate("/settings");
                 }}
-                className="flex min-h-[var(--tap-min)] w-full items-center gap-3 rounded-[var(--radius-input)] px-3 text-[var(--text-base)] font-semibold hover:bg-[var(--surface-2)]"
+                className="gp-pressable gp-focus-ring flex min-h-[var(--tap-min)] w-full items-center gap-3 rounded-[var(--radius-input)] px-3 text-[var(--text-base)] font-semibold hover:bg-[var(--surface-2)]"
               >
                 <span aria-hidden>🎨</span>
                 Theme
@@ -228,7 +235,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 setDrawerOpen(false);
                 navigate("/login");
               }}
-              className="safe-bottom flex min-h-[var(--tap-min)] items-center gap-3 border-t border-[var(--border)] px-4 text-[var(--text-base)] font-bold text-[var(--danger)]"
+              className="gp-pressable gp-focus-ring safe-bottom flex min-h-[var(--tap-min)] items-center gap-3 border-t border-[var(--border)] px-4 text-[var(--text-base)] font-bold text-[var(--danger)]"
             >
               <LogOut size={18} />
               Logout

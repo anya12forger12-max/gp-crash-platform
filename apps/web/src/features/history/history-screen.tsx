@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
-import { Button, Card, Chip, EmptyState, ErrorState, Money, Multiplier, SectionTitle, Skeleton, Badge, TimeAgo } from "@gp/ui";
+import { AsyncState, Button, Card, Chip, ErrorState, LoadingState, Money, Multiplier, SectionTitle, Badge, TimeAgo } from "@gp/ui";
 import { endpoints } from "../../api/client.js";
 
 type Bet = {
@@ -80,25 +80,22 @@ export function HistoryScreen() {
         </Card>
       ) : null}
 
-      {!bets ? (
-        <div className="flex flex-col gap-2">
-          {[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-16" />)}
-        </div>
-      ) : bets.length === 0 ? (
-        <EmptyState
-          icon="📜"
-          title="No bets yet"
-          message="Your placed bets will appear here with multiplier and payout."
-          action={<Button onClick={() => navigate("/crash")}>Play Crash</Button>}
-        />
-      ) : (
+      <AsyncState
+        loading={!bets}
+        empty={!!bets && bets.length === 0}
+        emptyIcon="📜"
+        emptyTitle="No bets yet"
+        emptyMessage="Your placed bets will appear here with multiplier and payout."
+        emptyAction={<Button onClick={() => navigate("/crash")}>Play Crash</Button>}
+        rows={4}
+      >
         <Card>
-          {bets.map((b) => (
+          {(bets ?? []).map((b) => (
             <button
               key={b.betId}
               type="button"
               onClick={() => navigate(`/history/${b.betId}`)}
-              className="flex w-full items-center gap-3 border-b border-[var(--border)] p-3 text-left last:border-0"
+              className="gp-pressable gp-focus-ring flex w-full items-center gap-3 border-b border-[var(--border)] p-3 text-left last:border-0"
             >
               <div className="min-w-0 flex-1">
                 <p className="truncate text-[var(--text-sm)] font-semibold capitalize">{b.game}</p>
@@ -115,7 +112,7 @@ export function HistoryScreen() {
             </button>
           ))}
         </Card>
-      )}
+      </AsyncState>
 
       {bets && bets.length > 0 ? (
         <Button variant="ghost" fullWidth onClick={() => load(offset, false)}>
@@ -138,7 +135,7 @@ export function HistoryDetailScreen() {
   }, [betId]);
 
   if (error) return <ErrorState message={error} onRetry={() => window.location.reload()} />;
-  if (!bet) return <div className="p-3"><Skeleton className="h-40" /></div>;
+  if (!bet) return <LoadingState label="Loading bet detail…" rows={3} />;
 
   return (
     <div className="flex flex-col gap-4 p-3">

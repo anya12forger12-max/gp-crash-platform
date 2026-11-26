@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Button, Card, SectionTitle, Skeleton, ErrorState, Money, ProgressBar, Badge } from "@gp/ui";
+import { Button, Card, SectionTitle, ErrorState, InlineMessage, LoadingState, Money, ProgressBar, Badge } from "@gp/ui";
 import { endpoints } from "../../api/client.js";
 import { useDispatch } from "react-redux";
 import { balanceUpdated } from "../../app/store.js";
@@ -42,7 +42,7 @@ export function VipScreen() {
   };
 
   if (error) return <ErrorState message={error} onRetry={load} />;
-  if (!status) return <div className="p-3"><Skeleton className="h-40" /></div>;
+  if (!status) return <LoadingState label="Loading VIP status…" rows={4} />;
 
   const hasRakeback = Number(status.rakebackAccrued) > 0;
 
@@ -76,7 +76,7 @@ export function VipScreen() {
           <Button fullWidth size="sm" loading={claiming} disabled={!hasRakeback} onClick={() => void claim()} className="mt-2">
             Claim
           </Button>
-          {claimed ? <p role="status" className="mt-1 text-center text-[var(--text-xs)] text-[var(--success)]">Claimed {claimed} ✓</p> : null}
+          {claimed ? <InlineMessage tone="success" className="mt-1 text-center text-[var(--text-xs)]">Claimed {claimed} ✓</InlineMessage> : null}
         </Card>
         <Card className="p-3">
           <p className="text-[var(--text-xs)] text-[var(--text-muted)]">Loyalty coins</p>

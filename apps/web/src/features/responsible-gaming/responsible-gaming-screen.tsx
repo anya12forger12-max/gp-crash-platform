@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Badge, Button, Card, SectionTitle } from "@gp/ui";
+import { Badge, Button, Card, InlineMessage, SectionTitle } from "@gp/ui";
 
 import { endpoints } from "../../api/client.js";
 
@@ -122,19 +122,19 @@ export function ResponsibleGamingScreen() {
       </p>
 
       {loadError ? (
-        <p role="alert" className="mt-3 rounded-lg bg-[var(--danger)]/10 p-3 text-sm text-[var(--danger)]">
+        <InlineMessage tone="error" className="mt-3">
           {loadError}
-        </p>
+        </InlineMessage>
       ) : null}
       {error ? (
-        <p role="alert" className="mt-3 text-sm text-[var(--danger)]">
+        <InlineMessage tone="error" className="mt-3">
           {error}
-        </p>
+        </InlineMessage>
       ) : null}
       {notice ? (
-        <p role="status" className="mt-3 text-sm text-[var(--success)]">
+        <InlineMessage tone="success" className="mt-3">
           {notice}
-        </p>
+        </InlineMessage>
       ) : null}
 
       {active ? (
@@ -189,7 +189,7 @@ export function ResponsibleGamingScreen() {
             Daily deposit limit
             <input
               data-testid="deposit-limit"
-              className="mt-1 w-full rounded-lg border border-[var(--border)] bg-[var(--surface-2)] px-2 py-1.5 font-mono text-sm"
+              className="gp-input mt-1 h-11 w-full rounded-lg border border-[var(--border)] bg-[var(--surface-2)] px-3 font-mono text-sm"
               value={depositLimit}
               onChange={(e) => setDepositLimit(e.target.value)}
               placeholder="e.g. 50.00000000"
@@ -201,7 +201,7 @@ export function ResponsibleGamingScreen() {
             Weekly loss limit
             <input
               data-testid="loss-limit"
-              className="mt-1 w-full rounded-lg border border-[var(--border)] bg-[var(--surface-2)] px-2 py-1.5 font-mono text-sm"
+              className="gp-input mt-1 h-11 w-full rounded-lg border border-[var(--border)] bg-[var(--surface-2)] px-3 font-mono text-sm"
               value={lossLimit}
               onChange={(e) => setLossLimit(e.target.value)}
               placeholder="e.g. 100.00000000"
@@ -213,7 +213,7 @@ export function ResponsibleGamingScreen() {
             Session length (5–1440 min)
             <input
               data-testid="session-limit"
-              className="mt-1 w-full rounded-lg border border-[var(--border)] bg-[var(--surface-2)] px-2 py-1.5 font-mono text-sm"
+              className="gp-input mt-1 h-11 w-full rounded-lg border border-[var(--border)] bg-[var(--surface-2)] px-3 font-mono text-sm"
               value={sessionMinutes}
               onChange={(e) => setSessionMinutes(e.target.value)}
               placeholder="e.g. 60"

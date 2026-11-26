@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useSelector } from "react-redux";
 import { Send } from "lucide-react";
-import { EmptyState, MaskedName } from "@gp/ui";
+import { EmptyState, InlineMessage, MaskedName } from "@gp/ui";
 import type { RootState } from "../../app/store.js";
 import { realtimeSocket } from "../../realtime/socket.js";
 
@@ -44,14 +44,13 @@ export function ChatPanel() {
     setError(null);
   };
 
-  if (chat.messages.length === 0) {
-    return (
-      <EmptyState icon="💬" title="No messages yet" message="Say hello to the lobby." />
-    );
-  }
-
   return (
     <div className="flex max-h-64 flex-col">
+      {error ? (
+        <InlineMessage tone="error" className="mb-2">
+          {error}
+        </InlineMessage>
+      ) : null}
       <div
         ref={listRef}
         onScroll={() => {
@@ -63,25 +62,24 @@ export function ChatPanel() {
         }}
         className="flex flex-1 flex-col gap-1 overflow-y-auto p-3"
       >
-        {chat.messages.map((m) => (
-          <p key={m.id} className="text-[var(--text-sm)]">
-            <span className="font-semibold text-[var(--info)]"><MaskedName name={m.username} /></span>{" "}
-            <span className="text-[var(--text)]">{m.text}</span>
-          </p>
-        ))}
+        {chat.messages.length === 0 ? (
+          <EmptyState icon="💬" title="No messages yet" message="Say hello to the lobby." />
+        ) : (
+          chat.messages.map((m) => (
+            <p key={m.id} className="text-[var(--text-sm)]">
+              <span className="font-semibold text-[var(--info)]"><MaskedName name={m.username} /></span>{" "}
+              <span className="text-[var(--text)]">{m.text}</span>
+            </p>
+          ))
+        )}
         {newCount > 0 ? (
           <button
             type="button"
             onClick={() => { setNewCount(0); setStuckUp(false); if (listRef.current) listRef.current.scrollTop = listRef.current.scrollHeight; }}
-            className="sticky bottom-0 mx-auto rounded-full bg-[var(--primary)] px-3 py-1 text-[var(--text-xs)] font-bold text-white"
+            className="gp-pressable gp-focus-ring sticky bottom-0 mx-auto inline-flex min-h-11 min-w-11 items-center justify-center rounded-full bg-[var(--primary)] px-3 text-[var(--text-xs)] font-bold text-white"
           >
             {newCount} new
           </button>
-        ) : null}
-        {error ? (
-          <p role="alert" className="sticky bottom-0 mx-auto rounded-lg bg-[var(--danger)]/10 px-3 py-1 text-[var(--text-xs)] text-[var(--danger)] text-center w-full">
-            {error}
-          </p>
         ) : null}
       </div>
       <div className="flex items-center gap-2 border-t border-[var(--border)] p-2">
@@ -91,7 +89,7 @@ export function ChatPanel() {
           onKeyDown={(e) => { if (e.key === "Enter") send(); }}
           placeholder="Message…"
           aria-label="Chat message"
-          className="h-11 flex-1 rounded-[var(--radius-input)] border border-[var(--border)] bg-[var(--surface-2)] px-3"
+          className="gp-input h-11 flex-1 rounded-[var(--radius-input)] border border-[var(--border)] bg-[var(--surface-2)] px-3"
         />
         <span className="text-[var(--text-xs)] text-[var(--text-muted)]">{text.length}/200</span>
         <button
@@ -99,7 +97,7 @@ export function ChatPanel() {
           aria-label="Send"
           disabled={!text.trim()}
           onClick={send}
-          className="flex min-h-11 min-w-11 items-center justify-center rounded-[var(--radius-input)] bg-[var(--primary)] text-white disabled:opacity-50"
+          className="gp-pressable gp-focus-ring flex min-h-11 min-w-11 items-center justify-center rounded-[var(--radius-input)] bg-[var(--primary)] text-white disabled:opacity-50"
         >
           <Send size={18} />
         </button>

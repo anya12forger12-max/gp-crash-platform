@@ -5,7 +5,7 @@ import { Button, Card, SectionTitle } from "@gp/ui";
  * Terms of Service screen.
  *
  * Displays the committed terms document so players can read it from the app.
- * Content is rendered from docs/legal/terms-of-service.md — keep this in sync
+ * Demo copy mirrored from docs/legal/terms-of-service.md — update both when final legal copy lands
  * with that file until a CMS or backend-served legal page replaces it.
  */
 export function TermsOfServiceScreen() {
@@ -19,8 +19,8 @@ export function TermsOfServiceScreen() {
       </div>
       <SectionTitle>Terms of Service</SectionTitle>
       <p className="mt-2 text-[var(--text-xs)] text-[var(--text-muted)]">
-        Last updated: <span className="font-semibold">[DD/MM/YYYY]</span> —
-        Document status: <span className="font-semibold text-[var(--warning)]">Draft — Pending Legal Review</span>
+        Last updated: <span className="font-semibold">26/11/2026 (demo revision)</span> —
+        Document status: <span className="font-semibold text-[var(--warning)]">Demo copy — pending legal review</span>
       </p>
 
       <Card className="mt-4 p-4 overflow-y-auto max-h-[60vh] border border-[var(--border)] bg-[var(--surface-2)] text-[var(--text-sm)] leading-relaxed">
@@ -199,10 +199,10 @@ export function TermsOfServiceScreen() {
           conduct, privacy concerns or violations of these Terms.
         </p>
         <p className="mb-2 text-[var(--text-sm)] text-[var(--text-muted)]">
-          <strong>Grievance Officer:</strong> [Name / Designation]<br />
-          <strong>Email:</strong> [Grievance Email]<br />
-          <strong>Address:</strong> [Registered Address]<br />
-          <strong>Working Hours:</strong> [Business Hours]
+          <strong>Grievance Officer:</strong> Aviator Demo Grievance Officer<br />
+          <strong>Email:</strong> grievance@example.invalid<br />
+          <strong>Address:</strong> Demo operator, India<br />
+          <strong>Working Hours:</strong> Mon–Fri 10:00–18:00 IST
         </p>
         <p className="mb-2 text-[var(--text)]">
           Complaints will be handled within the timelines prescribed by applicable law.
@@ -224,17 +224,17 @@ export function TermsOfServiceScreen() {
         <h2 className="text-[var(--text-base)] font-bold text-[var(--text)] mt-4">23. CONTACT INFORMATION</h2>
         <p className="mb-2 text-[var(--text-sm)] text-[var(--text-muted)]">
           <strong>Application:</strong> Aviator<br />
-          <strong>Company / Owner:</strong> [Legal Name]<br />
-          <strong>Support Email:</strong> [Official Support Email]<br />
-          <strong>Registered Address:</strong> [Complete Address]<br />
-          <strong>Website:</strong> [Official Website URL]
+          <strong>Company / Owner:</strong> Aviator Demo Operator<br />
+          <strong>Support Email:</strong> support@example.invalid<br />
+          <strong>Registered Address:</strong> Demo operator, India<br />
+          <strong>Website:</strong> https://example.invalid
         </p>
 
         <p className="mt-4 text-[var(--text-xs)] text-[var(--text-muted)]">
           **END OF TERMS OF SERVICE**
         </p>
         <p className="text-[var(--text-xs)] text-[var(--text-muted)]">
-          Document Version: 1.0 — Document Status: Draft — Pending Legal Review
+          Document Version: 1.0 — Document Status: Demo copy — pending legal review
         </p>
       </Card>
     </div>

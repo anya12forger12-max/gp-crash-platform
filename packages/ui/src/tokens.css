@@ -138,11 +138,135 @@
 .gp-notice { animation: notice-in var(--dur-sheet) var(--ease) both; }
 .gp-backdrop { animation: fade-in var(--dur-press) var(--ease) both; }
 
+/* Floor anchors need to clear the sticky casino header after scrollToId(). */
+section[id] { scroll-margin-top: 5rem; }
+
+/* ── Unified interaction states ───────────────────────────────────────────
+   Every control opts into the same press / focus / selected vocabulary.
+   Transforms stay on the compositor (no layout or paint-triggering props) and
+   the magnetic + tilt hooks only write the CSS variables consumed here. */
+.gp-focus-ring:focus-visible {
+  outline: 2px solid var(--info);
+  outline-offset: 2px;
+}
+
+.gp-pressable {
+  --gp-scale: 1;
+  transform: translate3d(var(--gp-mx, 0px), var(--gp-my, 0px), 0) scale(var(--gp-scale));
+  transition: transform var(--dur-press) var(--ease),
+              filter var(--dur-press) var(--ease),
+              box-shadow var(--dur-press) var(--ease);
+}
+@media (hover: hover) {
+  .gp-pressable:hover:not(:disabled) {
+    --gp-scale: 1.02;
+    filter: brightness(1.08);
+  }
+}
+.gp-pressable:active:not(:disabled) {
+  --gp-scale: 0.97;
+  filter: brightness(0.96);
+}
+.gp-magnetic { will-change: transform; }
+
+/* Selection is communicated with aria state, never a standalone style class.
+   This keeps chips, tabs, tiles and roulette cells in sync with screen readers. */
+.gp-selectable {
+  transition: box-shadow var(--dur-press) var(--ease),
+              background-color var(--dur-press) var(--ease),
+              border-color var(--dur-press) var(--ease);
+}
+.gp-selectable[aria-pressed="true"],
+.gp-selectable[aria-selected="true"],
+.gp-selectable[aria-current="page"],
+.gp-selectable[aria-current="location"],
+.gp-selectable[aria-current="true"] {
+  box-shadow: inset 0 0 0 2px var(--primary), 0 0 14px color-mix(in srgb, var(--primary) 28%, transparent);
+}
+
+/* 3D cards: desktop pointer only (the hook is a no-op on touch). */
+.gp-tilt {
+  transform: perspective(900px) rotateX(var(--gp-tilt-x, 0deg)) rotateY(var(--gp-tilt-y, 0deg));
+  transform-style: preserve-3d;
+  transition: transform var(--dur-sheet) var(--ease), box-shadow var(--dur-sheet) var(--ease);
+  will-change: transform;
+}
+
+/* Selective holographic sheen for premium surfaces, not gameplay readouts. */
+.gp-holo { position: relative; isolation: isolate; }
+.gp-holo::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  border-radius: inherit;
+  opacity: 0;
+  transform: translateX(-25%);
+  background: linear-gradient(115deg,
+    transparent 32%,
+    color-mix(in srgb, var(--info, #3b82f6) 16%, transparent) 46%,
+    color-mix(in srgb, var(--mult-mid) 14%, transparent) 56%,
+    transparent 70%);
+  transition: opacity var(--dur-press) var(--ease), transform var(--dur-sheet) var(--ease);
+}
+@media (hover: hover) {
+  .gp-holo:hover::after { opacity: 1; transform: translateX(25%); }
+}
+
+/* Futuristic inputs: focus and error states read the same everywhere. */
+.gp-input {
+  transition: border-color var(--dur-press) var(--ease), box-shadow var(--dur-press) var(--ease);
+}
+.gp-input:focus-visible,
+.gp-input:focus {
+  outline: 2px solid var(--info);
+  outline-offset: 0;
+  border-color: var(--info);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--info) 18%, transparent);
+}
+.gp-input[aria-invalid="true"] {
+  border-color: var(--danger);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--danger) 16%, transparent);
+}
+
+/* Custom cursor (desktop only). Text controls keep the native caret cursor. */
+html[data-gp-cursor="on"],
+html[data-gp-cursor="on"] body { cursor: none; }
+html[data-gp-cursor="on"] input,
+html[data-gp-cursor="on"] textarea,
+html[data-gp-cursor="on"] select { cursor: text; }
+.gp-cursor { position: fixed; inset: 0; z-index: 9999; pointer-events: none; --gp-cursor-scale: 1; }
+.gp-cursor[data-active="true"] { --gp-cursor-scale: 1.6; }
+.gp-cursor-dot,
+.gp-cursor-ring { position: absolute; top: 0; left: 0; border-radius: 50%; }
+.gp-cursor-dot {
+  width: 6px;
+  height: 6px;
+  background: var(--cp-cyan, var(--info));
+  box-shadow: 0 0 10px var(--cp-cyan, var(--info));
+}
+.gp-cursor-ring {
+  width: 28px;
+  height: 28px;
+  border: 1px solid color-mix(in srgb, var(--cp-cyan, var(--info)) 65%, transparent);
+  box-shadow: inset 0 0 10px color-mix(in srgb, var(--cp-purple, var(--info)) 22%, transparent);
+  transition: border-color var(--dur-press) var(--ease),
+              background-color var(--dur-press) var(--ease);
+}
+.gp-cursor[data-active="true"] .gp-cursor-ring {
+  border-color: var(--cp-cyan, var(--info));
+  background: color-mix(in srgb, var(--cp-cyan, var(--info)) 10%, transparent);
+}
+
 /* A short stagger reads as one motion, not a queue of independent animations. */
 .gp-stagger > * { animation: rise-in var(--dur-sheet) var(--ease) both; }
 .gp-stagger > *:nth-child(n+2) { animation-delay: 30ms; }
 .gp-stagger > *:nth-child(n+4) { animation-delay: 60ms; }
 .gp-stagger > *:nth-child(n+7) { animation-delay: 90ms; }
+/* A tilt card owns its transform; fading it in keeps the entrance without
+   leaving rise-in's `both` fill mode stuck on `transform: none`. */
+.gp-stagger > .gp-tilt { animation-name: fade-in; }
 
 .gp-aurora { position: relative; isolation: isolate; }
 .gp-aurora::before {
@@ -242,6 +366,16 @@
     transform: none !important;
     filter: none !important;
   }
+  .gp-pressable,
+  .gp-pressable:hover,
+  .gp-pressable:active,
+  .gp-tilt,
+  .gp-holo::after {
+    transform: none !important;
+    transition: none !important;
+  }
+  .gp-holo:hover::after { opacity: 0; }
+  .gp-cursor { display: none; }
 }
 
 [data-theme="light"] {

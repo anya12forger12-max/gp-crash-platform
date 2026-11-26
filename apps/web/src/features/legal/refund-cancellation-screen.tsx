@@ -6,7 +6,7 @@ import { Button, Card, SectionTitle } from "@gp/ui";
  *
  * Displays the committed refund and cancellation policy so players can read
  * it from the app. Content is recorded from docs/legal/refund-cancellation-policy.md
- * — keep this in sync with that file until a CMS or backend-served legal page
+ * — demo values are mirrored there until a CMS or backend-served legal page
  * replaces it.
  */
 export function RefundCancellationPolicyScreen() {
@@ -20,9 +20,9 @@ export function RefundCancellationPolicyScreen() {
       </div>
       <SectionTitle>Refund & Cancellation Policy</SectionTitle>
       <p className="mt-2 text-[var(--text-xs)] text-[var(--text-muted)]">
-        Last updated: <span className="font-semibold">[DD/MM/YYYY]</span> —
+        Last updated: <span className="font-semibold">26/11/2026 (demo revision)</span> —
         Document status:{" "}
-        <span className="font-semibold text-[var(--warning)]">Draft — Pending Legal Review</span>
+        <span className="font-semibold text-[var(--warning)]">Demo copy — pending legal review</span>
       </p>
 
       <Card className="mt-4 p-4 overflow-y-auto max-h-[60vh] border border-[var(--border)] bg-[var(--surface-2)] text-[var(--text-sm)] leading-relaxed">
@@ -84,7 +84,7 @@ export function RefundCancellationPolicyScreen() {
         </ul>
 
         <h2 className="text-[var(--text-base)] font-bold text-[var(--text)] mb-2">
-          3. Deposits
+          4. Deposits
         </h2>
         <p className="mb-2 text-[var(--text)]">
           All deposits made to your Account are final. Once deposited, funds may
@@ -95,7 +95,7 @@ export function RefundCancellationPolicyScreen() {
         </p>
 
         <h2 className="text-[var(--text-base)] font-bold text-[var(--text)] mb-2">
-          4. Withdrawals
+          5. Withdrawals
         </h2>
         <p className="mb-2 text-[var(--text)]">
           Withdrawals, where available, are processed subject to the terms set
@@ -106,7 +106,7 @@ export function RefundCancellationPolicyScreen() {
         </p>
 
         <h2 className="text-[var(--text-base)] font-bold text-[var(--text)] mb-2">
-          5. No Chargebacks
+          6. No Chargebacks
         </h2>
         <p className="mb-2 text-[var(--text)]">
           You agree not to initiate any chargeback, reversal, or other reversal
@@ -121,7 +121,7 @@ export function RefundCancellationPolicyScreen() {
         </ul>
 
         <h2 className="text-[var(--text-base)] font-bold text-[var(--text)] mb-2">
-          6. Service Interruptions
+          7. Service Interruptions
         </h2>
         <p className="mb-2 text-[var(--text)]">
           The Company is not responsible for refunds or compensation due to:
@@ -135,29 +135,29 @@ export function RefundCancellationPolicyScreen() {
         </ul>
 
         <h2 className="text-[var(--text-base)] font-bold text-[var(--text)] mb-2">
-          7. Jurisdiction
+          8. Jurisdiction
         </h2>
         <p className="mb-2 text-[var(--text)]">
           This Refund & Cancellation Policy is governed by the laws of{" "}
-          [Jurisdiction], without regard to its conflict of law principles,
+          India (demo assumption), without regard to its conflict of law principles,
           subject to applicable mandatory consumer protection legislation.
         </p>
 
         <h2 className="text-[var(--text-base)] font-bold text-[var(--text)] mb-2">
-          8. Contact
+          9. Contact
         </h2>
         <p className="mb-2 text-[var(--text)]">
           For questions concerning this Refund &amp; Cancellation Policy:
         </p>
         <p className="mb-2 text-[var(--text)]">
           Application: Aviator<br />
-          Company / Owner: [Legal Name]<br />
-          Contact Email: [Official Contact Email]<br />
-          Registered Address: [Complete Registered Address]
+          Company / Owner: Aviator Demo Operator<br />
+          Contact Email: support@example.invalid<br />
+          Registered Address: Demo operator, India
         </p>
 
         <h2 className="text-[var(--text-base)] font-bold text-[var(--text)] mb-2">
-          9. Changes to This Policy
+          10. Changes to This Policy
         </h2>
         <p className="mb-2 text-[var(--text)]">
           The Company may update this Refund & Cancellation Policy from time to
@@ -167,7 +167,7 @@ export function RefundCancellationPolicyScreen() {
         </p>
 
         <h2 className="text-[var(--text-base)] font-bold text-[var(--text)] mb-2">
-          10. Disclaimer of Reliance
+          11. Disclaimer of Reliance
         </h2>
         <p className="mb-2 text-[var(--text)]">
           You acknowledge that you have read this Refund & Cancellation Policy,
@@ -177,8 +177,7 @@ export function RefundCancellationPolicyScreen() {
         </p>
 
         <p className="mt-4 text-[var(--text-xs)] text-[var(--text-muted)]">
-          This document is a template. Have it reviewed by qualified legal
-          counsel before use in production.
+          Demo copy only. Have qualified legal counsel review it before production use.
         </p>
       </Card>
     </div>

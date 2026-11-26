@@ -15,8 +15,8 @@ const FOCUSABLE = [
  * The listener is installed only while open and reads the callback through a
  * ref so a parent re-render cannot steal focus mid-interaction.
  */
-export function useDialogFocus(open: boolean, onClose: () => void) {
-  const ref = useRef<HTMLDivElement>(null);
+export function useDialogFocus<T extends HTMLElement = HTMLDivElement>(open: boolean, onClose: () => void) {
+  const ref = useRef<T>(null);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
 
@@ -67,17 +67,20 @@ export function IconButton({
   children,
   onClick,
   label,
+  disabled = false,
 }: {
   children: ReactNode;
   onClick: () => void;
   label: string;
+  disabled?: boolean;
 }) {
   return (
     <button
       type="button"
       aria-label={label}
       onClick={onClick}
-      className="flex min-h-11 min-w-11 items-center justify-center rounded-[var(--radius-input)] border border-[var(--border)] bg-[var(--surface-2)] text-[var(--text)] transition-[transform,background-color] duration-[var(--dur-press)] ease-[var(--ease)] hover:bg-[var(--surface)] active:scale-[0.95]"
+      disabled={disabled}
+      className="gp-pressable gp-focus-ring flex min-h-11 min-w-11 items-center justify-center rounded-[var(--radius-input)] border border-[var(--border)] bg-[var(--surface-2)] text-[var(--text)] hover:bg-[var(--surface)] disabled:opacity-50"
     >
       {children}
     </button>
@@ -155,8 +158,8 @@ export function Tabs({
           aria-selected={active === t.id}
           onClick={() => onChange(t.id)}
           className={[
+            "gp-pressable gp-focus-ring gp-selectable",
             "min-h-11 flex-1 rounded-[var(--radius-chip)] border px-3 text-[var(--text-sm)] font-semibold",
-            "transition-[color,background-color,border-color,transform] duration-[var(--dur-press)] ease-[var(--ease)] active:scale-[0.97]",
             active === t.id
               ? "border-transparent bg-[var(--primary)] text-white"
               : "border-[var(--border)] bg-[var(--surface-2)] text-[var(--text-muted)]",
@@ -185,13 +188,17 @@ export function Switch({
       aria-checked={value}
       aria-label={label}
       onClick={() => onChange(!value)}
-      className="relative h-7 w-12 shrink-0 rounded-full transition-[background-color,box-shadow] duration-[var(--dur-press)] ease-[var(--ease)]"
-      style={{ background: value ? "var(--success)" : "var(--surface-2)", boxShadow: value ? "0 0 12px color-mix(in srgb, var(--success) 35%, transparent)" : undefined }}
+      className="gp-pressable gp-focus-ring relative flex min-h-11 min-w-11 shrink-0 items-center justify-center"
     >
       <span
-        className="absolute top-1 h-5 w-5 rounded-full bg-white transition-[left,transform] duration-[var(--dur-press)] ease-[var(--ease)]"
-        style={{ left: value ? 24 : 4 }}
-      />
+        className="relative h-7 w-12 rounded-full transition-[background-color,box-shadow] duration-[var(--dur-press)] ease-[var(--ease)]"
+        style={{ background: value ? "var(--success)" : "var(--surface-2)", boxShadow: value ? "0 0 12px color-mix(in srgb, var(--success) 35%, transparent)" : undefined }}
+      >
+        <span
+          className="absolute top-1 h-5 w-5 rounded-full bg-white transition-[left,transform] duration-[var(--dur-press)] ease-[var(--ease)]"
+          style={{ left: value ? 24 : 4 }}
+        />
+      </span>
     </button>
   );
 }
@@ -217,7 +224,7 @@ export function Select({
       <select
         value={value}
         onChange={(e) => onChange(e.target.value)}
-        className="h-12 w-full rounded-[var(--radius-input)] border border-[var(--border)] bg-[var(--surface-2)] px-3 text-[var(--text-base)] text-[var(--text)] focus:outline focus:outline-2 focus:outline-[var(--info)]"
+        className="gp-input h-12 w-full rounded-[var(--radius-input)] border border-[var(--border)] bg-[var(--surface-2)] px-3 text-[var(--text-base)] text-[var(--text)]"
       >
         {options.map((o) => (
           <option key={o.value} value={o.value}>
@@ -256,11 +263,10 @@ export function Sheet({
         aria-label="Close"
         tabIndex={-1}
         onClick={onClose}
-        className="absolute inset-0 bg-black/60"
+        className="gp-backdrop absolute inset-0 bg-black/60"
       />
       <div
-        className="safe-bottom absolute inset-x-0 bottom-0 max-h-[85vh] overflow-y-auto rounded-t-3xl border-t border-[var(--border)] bg-[var(--surface)] p-4"
-        style={{ animation: "sheet-in var(--dur-sheet) var(--ease)" }}
+        className="gp-enter safe-bottom absolute inset-x-0 bottom-0 max-h-[85vh] overflow-y-auto rounded-t-3xl border-t border-[var(--border)] bg-[var(--surface)] p-4"
       >
         {title ? (
           <div className="mb-3 flex items-center justify-between">
@@ -269,7 +275,7 @@ export function Sheet({
               type="button"
               aria-label="Close sheet"
               onClick={onClose}
-              className="flex min-h-11 min-w-11 items-center justify-center rounded-[var(--radius-input)] border border-[var(--border)]"
+              className="gp-pressable gp-focus-ring flex min-h-11 min-w-11 items-center justify-center rounded-[var(--radius-input)] border border-[var(--border)]"
             >
               ✕
             </button>
@@ -310,11 +316,10 @@ export function Dialog({
         aria-label="Close"
         tabIndex={-1}
         onClick={onClose}
-        className="absolute inset-0 bg-black/60"
+        className="gp-backdrop absolute inset-0 bg-black/60"
       />
       <div
-        className="relative w-full max-w-md rounded-[var(--radius-card)] border border-[var(--border)] bg-[var(--surface)] p-4"
-        style={{ animation: "sheet-in var(--dur-sheet) var(--ease)" }}
+        className="gp-enter relative w-full max-w-md rounded-[var(--radius-card)] border border-[var(--border)] bg-[var(--surface)] p-4"
       >
         <h2 className="mb-2 text-[var(--text-lg)] font-bold text-[var(--text)]">{title}</h2>
         {children}
@@ -352,7 +357,7 @@ export function ConfirmDialog({
             type="button"
             onClick={onClose}
             disabled={loading}
-            className="min-h-11 flex-1 rounded-[var(--radius-input)] border border-[var(--border)] px-3 font-semibold disabled:opacity-50"
+            className="gp-pressable gp-focus-ring min-h-11 flex-1 rounded-[var(--radius-input)] border border-[var(--border)] px-3 font-semibold disabled:opacity-50"
           >
             Cancel
           </button>
@@ -360,7 +365,7 @@ export function ConfirmDialog({
             type="button"
             onClick={onConfirm}
             disabled={loading}
-            className="min-h-11 flex-1 rounded-[var(--radius-input)] bg-[var(--primary)] px-3 font-semibold text-white disabled:opacity-50"
+            className="gp-pressable gp-focus-ring min-h-11 flex-1 rounded-[var(--radius-input)] bg-[var(--primary)] px-3 font-semibold text-white disabled:opacity-50"
           >
             {loading ? "Working…" : confirmLabel}
           </button>

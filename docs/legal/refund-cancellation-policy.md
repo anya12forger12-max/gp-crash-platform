@@ -1,17 +1,17 @@
 # Refund & Cancellation Policy
 
-**Document Version:** 1.0  
-**Document Status:** Draft — Pending Legal Review  
-**Application:** Aviator  
-**Application Owner:** [Legal Name of Individual / Company]  
-**Effective Date:** [DD/MM/YYYY]  
-**Last Updated:** [DD/MM/YYYY]
+**Document Version:** 1.0<br>
+**Document Status:** Demo copy — pending legal review<br>
+**Application:** Aviator<br>
+**Application Owner:** Aviator Demo Operator<br>
+**Effective Date:** 26/11/2026 (demo revision)<br>
+**Last Updated:** 26/11/2026 (demo revision)
 
 ---
 
 ## IMPORTANT NOTICE
 
-This document is a **template only**. It has not been reviewed by qualified legal counsel and is not suitable for production use without legal review and adaptation to your jurisdiction, business model, and applicable laws. Using this document without legal review may create legal exposure.
+This is **demo legal copy**, not legal advice. It has not been reviewed by qualified legal counsel and is not suitable for production use without legal review and adaptation to your jurisdiction, business model, and applicable laws.
 
 ---
 
@@ -92,7 +92,7 @@ The Company is not responsible for refunds or compensation due to:
 
 ## 8. Jurisdiction
 
-This Refund & Cancellation Policy is governed by the laws of [Jurisdiction], without regard to its conflict of law principles, subject to applicable mandatory consumer protection legislation.
+This Refund & Cancellation Policy is governed by the laws of India (demo assumption), without regard to its conflict of law principles, subject to applicable mandatory consumer protection legislation.
 
 ---
 
@@ -100,10 +100,10 @@ This Refund & Cancellation Policy is governed by the laws of [Jurisdiction], wit
 
 For questions concerning this Refund & Cancellation Policy:
 
-**Application:** Aviator  
-**Company / Owner:** [Legal Name]  
-**Contact Email:** [Official Contact Email]  
-**Registered Address:** [Complete Registered Address]
+**Application:** Aviator<br>
+**Company / Owner:** Aviator Demo Operator<br>
+**Contact Email:** support@example.invalid<br>
+**Registered Address:** Demo operator, India
 
 ---
 
@@ -119,4 +119,4 @@ You acknowledge that you have read this Refund & Cancellation Policy, understand
 
 ---
 
-**This document is a template. Have it reviewed by qualified legal counsel before use in production.**
+**Demo copy only. Have qualified legal counsel review it before production use.**

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useDispatch, useSelector } from "react-redux";
-import { Button, Card, Money, Stat, Badge, SectionTitle, Skeleton, ErrorState, Multiplier, MaskedName, ProgressBar, Chip } from "@gp/ui";
+import { AsyncState, Button, Card, Money, Stat, Badge, SectionTitle, Multiplier, MaskedName, ProgressBar, Chip } from "@gp/ui";
 import { Rocket, Wallet, Gift, Trophy, Zap, History, Radio, CalendarClock } from "lucide-react";
 import { LeaderboardScreen } from "../leaderboard/leaderboard-screen.js";
 import type { RootState, AppDispatch } from "../../app/store.js";
@@ -113,17 +113,14 @@ export function HomeScreen() {
         <SectionTitle action={online ? <Badge tone="live" pulse>Live</Badge> : <Badge tone="warning">Offline</Badge>}>
           <span className="cp-glitch">Games</span>
         </SectionTitle>
-        {error ? (
-          <ErrorState message={error} onRetry={() => window.location.reload()} />
-        ) : !games ? (
-          <div className="grid grid-cols-2 gap-3">
-            {[0, 1, 2, 3].map((i) => (
-              <Skeleton key={i} className="h-28" />
-            ))}
-          </div>
-        ) : (
+        <AsyncState
+          loading={!games}
+          error={error}
+          onRetry={() => window.location.reload()}
+          rows={4}
+        >
           <div className="gp-stagger grid grid-cols-2 gap-3">
-            {games.map((g) => {
+            {(games ?? []).map((g) => {
               const art = ART[g.code] ?? { emoji: "🎲", gradient: "linear-gradient(135deg, var(--info), var(--mult-mid))" };
               const live = g.enabled;
               return (
@@ -132,7 +129,7 @@ export function HomeScreen() {
                   type="button"
                   disabled={!live}
                   onClick={() => navigate(g.code === "crash" ? "/crash" : `/games/${g.code}`)}
-                  className="gp-lift group relative overflow-hidden rounded-[var(--radius-card)] border border-[var(--border)] p-3 text-left transition-transform active:scale-[0.98] disabled:opacity-50"
+                  className="gp-lift gp-pressable gp-focus-ring group relative overflow-hidden rounded-[var(--radius-card)] border border-[var(--border)] p-3 text-left disabled:opacity-50"
                 >
                   <div className="absolute inset-0 opacity-25" style={{ background: art.gradient }} aria-hidden />
                   <div className="relative flex flex-col gap-1">
@@ -152,7 +149,7 @@ export function HomeScreen() {
               );
             })}
           </div>
-        )}
+        </AsyncState>
       </section>
 
       <section>
@@ -161,7 +158,7 @@ export function HomeScreen() {
           <button
             type="button"
             onClick={() => navigate("/crash")}
-            className="gp-lift flex min-h-16 flex-col items-center justify-center gap-1 rounded-[var(--radius-card)] border border-[var(--border)] bg-[var(--surface)] p-2 text-[var(--text-sm)] font-semibold"
+            className="gp-lift gp-pressable gp-focus-ring flex min-h-16 flex-col items-center justify-center gap-1 rounded-[var(--radius-card)] border border-[var(--border)] bg-[var(--surface)] p-2 text-[var(--text-sm)] font-semibold"
           >
             <Radio size={18} className="text-[var(--success)]" /> Live Now
             <span className="text-[var(--text-xs)] text-[var(--text-muted)]">{crashStatus === "running" ? "LIVE" : "Waiting"}</span>
@@ -169,7 +166,7 @@ export function HomeScreen() {
           <button
             type="button"
             onClick={() => navigate("/crash")}
-            className="gp-lift flex min-h-16 flex-col items-center justify-center gap-1 rounded-[var(--radius-card)] border border-[var(--border)] bg-[var(--surface)] p-2 text-[var(--text-sm)] font-semibold"
+            className="gp-lift gp-pressable gp-focus-ring flex min-h-16 flex-col items-center justify-center gap-1 rounded-[var(--radius-card)] border border-[var(--border)] bg-[var(--surface)] p-2 text-[var(--text-sm)] font-semibold"
           >
             <CalendarClock size={18} className="text-[var(--info)]" /> Upcoming
             <span className="text-[var(--text-xs)] text-[var(--text-muted)]">{crashNextIn ? `${crashNextIn.toFixed(1)}s` : "Next round"}</span>
@@ -177,7 +174,7 @@ export function HomeScreen() {
           <button
             type="button"
             onClick={() => navigate("/history")}
-            className="gp-lift flex min-h-16 flex-col items-center justify-center gap-1 rounded-[var(--radius-card)] border border-[var(--border)] bg-[var(--surface)] p-2 text-[var(--text-sm)] font-semibold"
+            className="gp-lift gp-pressable gp-focus-ring flex min-h-16 flex-col items-center justify-center gap-1 rounded-[var(--radius-card)] border border-[var(--border)] bg-[var(--surface)] p-2 text-[var(--text-sm)] font-semibold"
           >
             <History size={18} className="text-[var(--warning)]" /> Bet History
           </button>
@@ -224,7 +221,7 @@ export function HomeScreen() {
       <button
         type="button"
         onClick={() => navigate("/crash")}
-        className="gp-lift gp-glow-primary flex min-h-[var(--tap-min)] items-center justify-center gap-2 rounded-[var(--radius-card)] text-[var(--text-base)] font-bold text-white"
+        className="gp-lift gp-pressable gp-focus-ring gp-glow-primary flex min-h-[var(--tap-min)] items-center justify-center gap-2 rounded-[var(--radius-card)] text-[var(--text-base)] font-bold text-white"
         style={{ background: "linear-gradient(135deg, var(--primary), var(--mult-high))" }}
       >
         <Rocket size={18} /> Play Crash

@@ -1,23 +1,21 @@
 import type { ButtonHTMLAttributes, ReactNode } from "react";
+import { useMagnetic } from "./motion.js";
 
 export type ButtonVariant = "primary" | "success" | "warning" | "ghost" | "danger";
 export type ButtonSize = "sm" | "md" | "lg";
 
 const VARIANTS: Record<ButtonVariant, string> = {
-  primary:
-    "bg-[var(--primary)] text-white hover:brightness-110 active:brightness-95 " +
-    "ring-1 ring-inset ring-white/10",
+  primary: "bg-[var(--primary)] text-white ring-1 ring-inset ring-white/10",
   success:
-    "bg-[var(--success)] text-[#04220f] hover:brightness-110 active:brightness-95 " +
+    "bg-[var(--success)] text-[#04220f] " +
     "shadow-[0_0_16px_color-mix(in_srgb,var(--success)_50%,transparent)]",
   warning:
-    "bg-[var(--warning)] text-[#2a1a00] hover:brightness-110 active:brightness-95 " +
+    "bg-[var(--warning)] text-[#2a1a00] " +
     "shadow-[0_0_16px_color-mix(in_srgb,var(--warning)_50%,transparent)]",
   danger:
-    "bg-[var(--danger)] text-white hover:brightness-110 active:brightness-95 " +
+    "bg-[var(--danger)] text-white " +
     "shadow-[0_0_16px_color-mix(in_srgb,var(--danger)_45%,transparent)]",
-  ghost:
-    "bg-transparent text-[var(--text)] border border-[var(--border)] hover:bg-[var(--surface-2)]",
+  ghost: "bg-transparent text-[var(--text)] border border-[var(--border)] hover:bg-[var(--surface-2)]",
 };
 
 const SIZES: Record<ButtonSize, string> = {
@@ -32,6 +30,8 @@ export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   size?: ButtonSize;
   loading?: boolean;
   fullWidth?: boolean;
+  /** Desktop magnet; automatically disabled on touch and reduced motion. */
+  magnetic?: boolean;
   children?: ReactNode;
 }
 
@@ -40,22 +40,24 @@ export function Button({
   size = "md",
   loading = false,
   fullWidth = false,
+  magnetic = false,
   disabled,
   className = "",
   children,
   ...rest
 }: ButtonProps) {
+  const magneticRef = useMagnetic<HTMLButtonElement>(magnetic);
   return (
     <button
+      ref={magneticRef}
       type="button"
       // disabled while loading so a slow request can never be double-submitted
       disabled={disabled || loading}
       aria-busy={loading || undefined}
       className={[
         "inline-flex items-center justify-center gap-2 font-semibold select-none",
-        "transition-[filter,transform] duration-[var(--dur-press)] ease-[var(--ease)]",
-        "active:scale-[0.98] disabled:opacity-50 disabled:pointer-events-none",
-        "focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--info)]",
+        "gp-pressable gp-focus-ring disabled:opacity-50 disabled:pointer-events-none",
+        magnetic ? "gp-magnetic" : "",
         VARIANTS[variant],
         SIZES[size],
         fullWidth ? "w-full" : "",

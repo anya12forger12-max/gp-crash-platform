@@ -1,10 +1,9 @@
 import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { useDispatch, useSelector } from "react-redux";
-import { AmountInput, Badge, Button, Card, Money, SectionTitle } from "@gp/ui";
+import { AmountInput, Badge, Button, Card, InlineMessage, Money, SectionTitle } from "@gp/ui";
 
 import {
-  ApiError,
   endpoints,
   isHiddenCard,
   type BlackjackCard,
@@ -13,6 +12,7 @@ import {
 } from "../../api/client.js";
 import { newIdempotencyKey } from "../../realtime/socket.js";
 import { balanceUpdated, type AppDispatch, type RootState } from "../../app/store.js";
+import { refusalMessage } from "../helpers.js";
 
 /**
  * Blackjack: the first multi-step player room.
@@ -29,12 +29,6 @@ import { balanceUpdated, type AppDispatch, type RootState } from "../../app/stor
  * times out after the wallet was debited can be retried without staking the
  * player twice. A new hand gets a new key.
  */
-
-/** Server refusals say why; the client should not flatten them into "failed". */
-function refusalMessage(err: unknown): string {
-  if (err instanceof ApiError) return err.message;
-  return err instanceof Error ? err.message : "the hand could not be played";
-}
 
 function PlayingCard({ card, testId }: { card: BlackjackCard; testId: string }) {
   if (isHiddenCard(card)) {
@@ -116,7 +110,7 @@ export function BlackjackScreen() {
     } catch (err) {
       // the key is intentionally not regenerated: if the debit landed but the
       // response was lost, the retry must replay the same hand, not deal another
-      setError(refusalMessage(err));
+      setError(refusalMessage(err, "the hand could not be played"));
     } finally {
       setBusy(false);
     }
@@ -139,7 +133,7 @@ export function BlackjackScreen() {
         dispatch(balanceUpdated(res.balance));
       }
     } catch (err) {
-      setError(refusalMessage(err));
+      setError(refusalMessage(err, "the hand could not be played"));
     } finally {
       setBusy(false);
     }
@@ -160,7 +154,10 @@ export function BlackjackScreen() {
         <h1 id="blackjack-heading" className="text-xl font-bold text-[var(--text-2xl)]">
           Blackjack
         </h1>
-        <Link to="/fairness" className="text-[var(--text-sm)] font-semibold text-[var(--primary)]">
+        <Link
+          to="/fairness"
+          className="gp-pressable gp-focus-ring inline-flex min-h-11 items-center text-[var(--text-sm)] font-semibold text-[var(--primary)]"
+        >
           Provably fair
         </Link>
       </div>
@@ -170,9 +167,9 @@ export function BlackjackScreen() {
       </p>
 
       {error ? (
-        <p role="alert" className="mt-3 text-sm text-[var(--danger)]">
+        <InlineMessage tone="error" className="mt-3">
           {error}
-        </p>
+        </InlineMessage>
       ) : null}
 
       <Card className="mt-4 p-3" data-testid="table">
@@ -305,10 +302,10 @@ export function BlackjackScreen() {
             </p>
           ) : null}
           {(result === "won" || result === "push") && !payoutDelivered ? (
-            <p role="alert" className="mt-2 text-sm text-[var(--danger)]">
+            <InlineMessage tone="error" className="mt-2">
               The outcome was recorded but the payout did not reach your wallet yet. It is logged for
               reconciliation — contact support if the balance does not update.
-            </p>
+            </InlineMessage>
           ) : null}
         </Card>
       ) : null}

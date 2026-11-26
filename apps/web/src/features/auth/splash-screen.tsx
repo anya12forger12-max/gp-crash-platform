@@ -144,7 +144,7 @@ export function SplashScreen() {
         </p>
         {canDownload ? (
           <a
-            className="inline-flex min-h-11 items-center justify-center rounded-lg px-5 text-sm font-semibold text-white"
+            className="gp-pressable gp-focus-ring inline-flex min-h-11 items-center justify-center rounded-lg px-5 text-sm font-semibold text-white"
             style={{ background: "var(--primary)" }}
             href={blocked.apkUrl}
             target="_blank"

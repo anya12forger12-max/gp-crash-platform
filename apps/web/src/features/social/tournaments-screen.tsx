@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { useSelector } from "react-redux";
-import { Badge, Button, Card, EmptyState, Money, SectionTitle, Skeleton } from "@gp/ui";
+import { AsyncState, Badge, Button, Card, InlineMessage, LoadingState, Money, SectionTitle } from "@gp/ui";
 import type { RootState } from "../../app/store.js";
 import { endpoints } from "../../api/client.js";
 
@@ -72,7 +72,7 @@ export function TournamentsScreen() {
       <div className="mx-auto max-w-5xl">
         <div className="mb-4 flex items-center justify-between">
           <h1 className="text-2xl font-black">Tournaments</h1>
-          <Link to="/social" className="text-sm text-[#00E5FF]">Back to hub</Link>
+          <Link to="/social" className="gp-focus-ring gp-pressable inline-flex min-h-11 items-center text-sm text-[#00E5FF]">Back to hub</Link>
         </div>
 
         <div className="mb-4 flex gap-2">
@@ -87,31 +87,36 @@ export function TournamentsScreen() {
               key={f.label}
               type="button"
               onClick={() => setStatus(f.value)}
-              className={`rounded-full px-3 py-1 text-xs font-semibold ${status === f.value ? "bg-[#00E5FF] text-[#07090D]" : "border border-[#00E5FF]/30 text-[#9AA8C7]"}`}
+              aria-pressed={status === f.value}
+              className={`gp-pressable gp-focus-ring gp-selectable min-h-11 min-w-11 rounded-full px-3 py-1 text-xs font-semibold ${status === f.value ? "bg-[#00E5FF] text-[#07090D]" : "border border-[#00E5FF]/30 text-[#9AA8C7]"}`}
             >
               {f.label}
             </button>
           ))}
         </div>
 
-        {error ? <p role="alert" className="mb-3 text-sm text-[#FF2DAA]">{error}</p> : null}
-        {notice ? <p role="status" className="mb-3 text-sm text-[#39FF14]">{notice}</p> : null}
+        {error ? <InlineMessage tone="error" className="mb-3">{error}</InlineMessage> : null}
+        {notice ? <InlineMessage tone="success" className="mb-3">{notice}</InlineMessage> : null}
 
         <div className="grid gap-4 lg:grid-cols-[1fr_1.2fr]">
           <Card className="border border-[#00E5FF]/20 bg-[#10141C] p-3">
             <SectionTitle>Tournament list</SectionTitle>
-            {items === null ? (
-              <div className="flex flex-col gap-2">{[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-14" />)}</div>
-            ) : items.length === 0 ? (
-              <EmptyState icon="🏆" title="No tournaments" message="No tournaments match this filter." />
-            ) : (
+            <AsyncState
+              loading={items === null}
+              empty={(items?.length ?? 0) === 0}
+              emptyIcon="🏆"
+              emptyTitle="No tournaments"
+              emptyMessage="No tournaments match this filter."
+              rows={4}
+            >
               <ul className="flex flex-col gap-2">
-                {items.map((t) => (
+                {(items ?? []).map((t) => (
                   <li key={t.code}>
                     <button
                       type="button"
                       onClick={() => setSelected(t.code)}
-                      className={`w-full rounded-xl border p-3 text-left ${selected === t.code ? "border-[#00E5FF] bg-[#00E5FF]/10" : "border-[#00E5FF]/15 bg-[#07090D]/60"}`}
+                      aria-pressed={selected === t.code}
+                      className={`gp-pressable gp-focus-ring gp-selectable w-full rounded-xl border p-3 text-left ${selected === t.code ? "border-[#00E5FF] bg-[#00E5FF]/10" : "border-[#00E5FF]/15 bg-[#07090D]/60"}`}
                     >
                       <div className="flex items-center justify-between gap-2">
                         <p className="font-semibold">{t.name}</p>
@@ -124,13 +129,13 @@ export function TournamentsScreen() {
                   </li>
                 ))}
               </ul>
-            )}
+            </AsyncState>
           </Card>
 
           <Card className="border border-[#9B5CFF]/20 bg-[#10141C] p-4">
             <SectionTitle>Details</SectionTitle>
             {!detail ? (
-              <Skeleton className="h-40" />
+              <LoadingState label="Loading tournament details…" rows={3} />
             ) : (
               <>
                 <h2 className="text-xl font-bold">{detail.name}</h2>
@@ -157,13 +162,16 @@ export function TournamentsScreen() {
 
                 <div className="mt-5">
                   <SectionTitle>Standings</SectionTitle>
-                  {standings === null ? (
-                    <Skeleton className="h-24" />
-                  ) : standings.length === 0 ? (
-                    <EmptyState icon="📋" title="No standings" message="No entries yet." />
-                  ) : (
+                  <AsyncState
+                    loading={standings === null}
+                    empty={(standings?.length ?? 0) === 0}
+                    emptyIcon="📋"
+                    emptyTitle="No standings"
+                    emptyMessage="No entries yet."
+                    rows={2}
+                  >
                     <ul className="flex flex-col gap-1">
-                      {standings.map((s, i) => (
+                      {(standings ?? []).map((s, i) => (
                         <li key={s.userId} className="flex items-center gap-2 rounded-lg px-2 py-1.5">
                           <span className="w-6 text-center font-bold text-[#D8B56A]">{i + 1}</span>
                           <span className="min-w-0 flex-1 truncate text-sm">{s.username ?? s.userId.slice(0, 8)}</span>
@@ -172,7 +180,7 @@ export function TournamentsScreen() {
                         </li>
                       ))}
                     </ul>
-                  )}
+                  </AsyncState>
                 </div>
               </>
             )}
