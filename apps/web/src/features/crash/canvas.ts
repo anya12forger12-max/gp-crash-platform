@@ -26,20 +26,67 @@ export interface CrashViewState {
   elapsed: number;
 }
 
-const COLORS = {
-  bgTop: 0x0b0e14,
-  bgBottom: 0x141923,
-  grid: 0xffffff,
+/**
+ * Pixi needs numeric colours, CSS tokens are hex strings. The renderer reads
+ * the live theme once at mount and whenever the theme changes, so the crash
+ * surface follows dark, light and cockpit palettes like every React screen.
+ */
+type Palette = {
+  bgTop: number;
+  bgBottom: number;
+  grid: number;
+  gridAlpha: number;
+  axis: number;
+  axisAlpha: number;
+  curve: number;
+  area: number;
+  plane: number;
+  text: number;
+  muted: number;
+  danger: number;
+  success: number;
+};
+
+let palette: Palette = {
+  bgTop: 0x07090d,
+  bgBottom: 0x10141c,
+  grid: 0xf3f6fc,
   gridAlpha: 0.06,
-  axis: 0xffffff,
+  axis: 0xf3f6fc,
   axisAlpha: 0.18,
-  curve: 0xe5383b,
-  area: 0xe5383b,
-  plane: 0xf8fafc,
-  text: 0xe8ecf2,
-  danger: 0xef4444,
-  success: 0x22c55e,
-} as const;
+  curve: 0xff2daa,
+  area: 0xff2daa,
+  plane: 0xf3f6fc,
+  text: 0xf3f6fc,
+  muted: 0xa5afbf,
+  danger: 0xff3b5c,
+  success: 0x2bd98c,
+};
+
+function hexToken(value: string, fallback: number): number {
+  const match = value.trim().match(/^#([0-9a-f]{6})$/i);
+  return match ? Number.parseInt(match[1]!, 16) : fallback;
+}
+
+function readThemePalette(): void {
+  if (typeof document === "undefined") return;
+  const css = getComputedStyle(document.documentElement);
+  const color = (name: string, fallback: number) => hexToken(css.getPropertyValue(name), fallback);
+  palette = {
+    ...palette,
+    bgTop: color("--bg", palette.bgTop),
+    bgBottom: color("--surface", palette.bgBottom),
+    grid: color("--text", palette.grid),
+    axis: color("--text", palette.axis),
+    curve: color("--primary", palette.curve),
+    area: color("--primary", palette.area),
+    plane: color("--text", palette.plane),
+    text: color("--text", palette.text),
+    muted: color("--text-muted", palette.muted),
+    danger: color("--danger", palette.danger),
+    success: color("--success", palette.success),
+  };
+}
 
 export class CrashRenderer {
   private app: Application | null = null;
@@ -56,16 +103,23 @@ export class CrashRenderer {
       fontFamily: "Inter, system-ui, sans-serif",
       fontSize: 56,
       fontWeight: "800",
-      fill: COLORS.text,
+      fill: palette.text,
     }),
   });
   private status = new Text({
     text: "",
-    style: new TextStyle({ fontFamily: "Inter, system-ui, sans-serif", fontSize: 15, fill: 0x9aa4b2 }),
+    style: new TextStyle({ fontFamily: "Inter, system-ui, sans-serif", fontSize: 15, fill: palette.muted }),
   });
   private crashFlash = 0;
   private flyAway = 0;
+  private themeObserver: MutationObserver | null = null;
   private cashoutLabels: Array<{ text: Text; born: number; x: number; y: number }> = [];
+
+  private applyPalette(): void {
+    readThemePalette();
+    this.label.style.fill = palette.text;
+    this.status.style.fill = palette.muted;
+  }
 
   async mount(canvas: HTMLCanvasElement): Promise<void> {
     const app = new Application();
@@ -87,13 +141,13 @@ export class CrashRenderer {
       .lineTo(20, 0)
       .lineTo(6, 5)
       .closePath()
-      .fill({ color: COLORS.plane })
+      .fill({ color: palette.plane })
       .moveTo(2, 0)
       .lineTo(-8, -9)
       .lineTo(-2, 0)
       .lineTo(-8, 9)
       .closePath()
-      .fill({ color: COLORS.plane, alpha: 0.75 });
+      .fill({ color: palette.plane, alpha: 0.75 });
     this.plane.addChild(this.planeBody);
 
     this.label.anchor.set(0.5);
@@ -101,6 +155,14 @@ export class CrashRenderer {
 
     this.root.addChild(this.bg, this.grid, this.area, this.curve, this.plane, this.label, this.status);
     app.stage.addChild(this.root);
+    this.applyPalette();
+    if (typeof MutationObserver !== "undefined") {
+      this.themeObserver = new MutationObserver(() => this.applyPalette());
+      this.themeObserver.observe(document.documentElement, {
+        attributes: true,
+        attributeFilter: ["data-theme"],
+      });
+    }
   }
 
   /** Subscribe to the ticker. Call once; the callback runs per frame. */
@@ -129,7 +191,7 @@ export class CrashRenderer {
     const steps = 8;
     for (let i = 0; i < steps; i++) {
       const t = i / (steps - 1);
-      const c = mix(COLORS.bgTop, COLORS.bgBottom, t);
+      const c = mix(palette.bgTop, palette.bgBottom, t);
       this.bg.rect(0, (h / steps) * i, w, h / steps + 1).fill({ color: c, alpha: 0.85 });
     }
 
@@ -147,7 +209,7 @@ export class CrashRenderer {
     for (let m = 0; m <= maxMult; m += niceStep(maxMult / 3)) {
       this.grid.moveTo(padL, y(m)).lineTo(padL + plotW, y(m));
     }
-    this.grid.stroke({ width: 1, color: COLORS.grid, alpha: COLORS.gridAlpha });
+    this.grid.stroke({ width: 1, color: palette.grid, alpha: palette.gridAlpha });
 
     // ---- curve + filled area ----
     // The curve is exponential (crash games grow fast), sampled from the
@@ -168,7 +230,7 @@ export class CrashRenderer {
     }
 
     const crashed = state.phase === "crashed";
-    const strokeColor = crashed ? COLORS.danger : COLORS.curve;
+    const strokeColor = crashed ? palette.danger : palette.curve;
 
     this.area.clear();
     this.curve.clear();
@@ -221,13 +283,13 @@ export class CrashRenderer {
     this.label.y = padT + plotH * 0.42;
     if (crashed) {
       this.label.text = `💥 ${state.multiplier.toFixed(2)}×`;
-      this.label.style.fill = COLORS.danger;
+      this.label.style.fill = palette.danger;
     } else if (state.phase === "waiting") {
       this.label.text = state.nextRoundIn !== undefined ? `${Math.max(0, state.nextRoundIn).toFixed(1)}s` : "—";
-      this.label.style.fill = COLORS.text;
+      this.label.style.fill = palette.text;
     } else {
       this.label.text = `${state.multiplier.toFixed(2)}×`;
-      this.label.style.fill = COLORS.text;
+      this.label.style.fill = palette.text;
     }
 
     // ---- status line + draining countdown bar ----
@@ -238,13 +300,13 @@ export class CrashRenderer {
       const remain = Math.max(0, Math.min(1, (state.nextRoundIn ?? 0) / 5));
       const barW = plotW * remain;
       this.area.clear();
-      this.area.rect(padL, padT + plotH + 12, barW, 4).fill({ color: COLORS.curve, alpha: 0.9 });
+      this.area.rect(padL, padT + plotH + 12, barW, 4).fill({ color: palette.curve, alpha: 0.9 });
     } else if (crashed) {
       this.status.text = "Flew away!";
-      this.status.style.fill = COLORS.danger;
+      this.status.style.fill = palette.danger;
     } else {
       this.status.text = state.seedHash ? `seed ${state.seedHash.slice(0, 10)}…` : "In flight";
-      this.status.style.fill = COLORS.text;
+      this.status.style.fill = palette.text;
     }
   }
 
@@ -256,7 +318,7 @@ export class CrashRenderer {
     const h = app.renderer.height / app.renderer.resolution;
     const label = new Text({
       text: `+${payout} @ ${multiplier.toFixed(2)}×`,
-      style: new TextStyle({ fontFamily: "Inter, system-ui, sans-serif", fontSize: 16, fontWeight: "700", fill: COLORS.success }),
+      style: new TextStyle({ fontFamily: "Inter, system-ui, sans-serif", fontSize: 16, fontWeight: "700", fill: palette.success }),
     });
     label.anchor.set(0.5);
     label.x = 34 + (atElapsed / Math.max(0.1, maxElapsed)) * (w - 50);
@@ -280,6 +342,8 @@ export class CrashRenderer {
   }
 
   destroy(): void {
+    this.themeObserver?.disconnect();
+    this.themeObserver = null;
     this.app?.destroy(true, { children: true });
     this.app = null;
   }
