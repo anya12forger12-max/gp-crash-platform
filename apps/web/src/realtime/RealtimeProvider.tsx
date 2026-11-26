@@ -33,8 +33,21 @@ export type BetResult =
   | { ok: true; betId: string }
   | { ok: false; reason: string; code?: string };
 
+/** Server-initiated outcomes a betting screen must render verbatim. */
+export interface BetOutcomeHandlers {
+  onCashedOut?: (p: { betId: string; payout: string; balance: string }) => void;
+  onRejected?: (p: { reason: string; code?: string }) => void;
+}
+
 export interface RealtimeApi {
   connected: boolean;
+  /**
+   * Increments whenever the underlying socket is replaced. A screen that
+   * attaches its own listeners can use this as an effect dependency; screens
+   * should normally use `subscribeOutcomes`, which reattaches for them.
+   */
+  connectionId?: number;
+  subscribeOutcomes?: (handlers: BetOutcomeHandlers) => () => void;
   placeBet(input: {
     roundId: string;
     amount: string;
@@ -65,6 +78,40 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
   const accessToken = useSelector((s: RootState) => s.session.accessToken);
   const connRef = useRef<RealtimeConnection | null>(null);
   const tokenRef = useRef<string | null>(null);
+  const [connectionId, setConnectionId] = useState(0);
+  const outcomeHandlers = useRef(new Set<BetOutcomeHandlers>());
+  const relayRef = useRef<{
+    socket: RealtimeConnection["socket"];
+    onCashed: (p: { betId: string; payout: string; balance: string }) => void;
+    onRejected: (p: { reason: string; code?: string }) => void;
+  } | null>(null);
+
+  /**
+   * The provider owns the socket, so it also owns the outcome listeners. The
+   * crash screen used to grab `realtimeSocket()` once on mount: when the socket
+   * was replaced (token refresh, reconnect, session switch), its handlers were
+   * left on the old socket and cashes-outs/rejections were silently missed.
+   */
+  const detachOutcomeRelay = useCallback(() => {
+    const relay = relayRef.current;
+    if (!relay) return;
+    relay.socket.off("bet:cashed_out", relay.onCashed);
+    relay.socket.off("bet:rejected", relay.onRejected);
+    relayRef.current = null;
+  }, []);
+
+  const attachOutcomeRelay = useCallback((conn: RealtimeConnection) => {
+    detachOutcomeRelay();
+    const onCashed = (p: { betId: string; payout: string; balance: string }) => {
+      for (const handler of outcomeHandlers.current) handler.onCashedOut?.(p);
+    };
+    const onRejected = (p: { reason: string; code?: string }) => {
+      for (const handler of outcomeHandlers.current) handler.onRejected?.(p);
+    };
+    conn.socket.on("bet:cashed_out", onCashed);
+    conn.socket.on("bet:rejected", onRejected);
+    relayRef.current = { socket: conn.socket, onCashed, onRejected };
+  }, [detachOutcomeRelay]);
 
   useEffect(() => {
     const action = decideRealtime({
@@ -77,6 +124,7 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
     if (action.kind === "none") return;
 
     if (action.kind === "close" || action.kind === "reopen") {
+      detachOutcomeRelay();
       connRef.current?.close();
       connRef.current = null;
       tokenRef.current = null;
@@ -90,15 +138,20 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
         getState: () => store.getState(),
         dispatch,
       });
+      attachOutcomeRelay(connRef.current);
       tokenRef.current = accessToken;
+      setConnectionId((id) => id + 1);
     }
 
     // `status`/`accessToken` are the inputs to the decision above; the effect
     // reruns exactly when the decision can change
-  }, [status, accessToken, store, dispatch]);
+  }, [status, accessToken, store, dispatch, attachOutcomeRelay, detachOutcomeRelay]);
 
   // close on unmount, independent of the effect's cleanup ordering
-  useEffect(() => () => connRef.current?.close(), []);
+  useEffect(() => () => {
+    detachOutcomeRelay();
+    connRef.current?.close();
+  }, [detachOutcomeRelay]);
 
   // mirrors the connection so the UI can refuse to offer a bet it cannot place. Poll
   // free: the effect below is the only thing that may open or close the socket.
@@ -157,14 +210,23 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
     [],
   );
 
+  const subscribeOutcomes = useCallback((handlers: BetOutcomeHandlers) => {
+    outcomeHandlers.current.add(handlers);
+    return () => {
+      outcomeHandlers.current.delete(handlers);
+    };
+  }, []);
+
   const api = useMemo<RealtimeApi>(
     () => ({
       connected,
+      connectionId,
+      subscribeOutcomes,
       placeBet: (input) => emitWithAck<BetResult>("bet:place", input),
       cashout: (betId) => emitWithAck("bet:cashout", { betId }),
       cancel: (betId) => emitWithAck("bet:cancel", { betId }),
     }),
-    [connected, emitWithAck],
+    [connected, connectionId, subscribeOutcomes, emitWithAck],
   );
 
   return <RealtimeContext.Provider value={api}>{children}</RealtimeContext.Provider>;

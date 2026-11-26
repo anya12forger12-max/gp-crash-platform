@@ -55,22 +55,43 @@ export async function getNetworkStatus(): Promise<{ connected: boolean; connecti
 }
 
 export function onNetworkChange(cb: (status: { connected: boolean }) => void): () => void {
+  // The native listener is added asynchronously. Without a disposed flag a
+  // cleanup that runs before the dynamic import resolves removes nothing, and
+  // the listener is then attached to a component that no longer exists.
+  let disposed = false;
+  const handler = () => {
+    if (!disposed) cb({ connected: navigator.onLine });
+  };
   if (!isNative()) {
-    const handler = () => cb({ connected: navigator.onLine });
     window.addEventListener("online", handler);
     window.addEventListener("offline", handler);
     return () => {
+      disposed = true;
       window.removeEventListener("online", handler);
       window.removeEventListener("offline", handler);
     };
   }
   let remove: (() => void) | null = null;
-  (async () => {
-    const { Network } = await import("@capacitor/network");
-    const handle = await Network.addListener("networkStatusChange", (s) => cb({ connected: s.connected }));
-    remove = () => handle.remove();
+  void (async () => {
+    try {
+      const { Network } = await import("@capacitor/network");
+      const handle = await Network.addListener("networkStatusChange", (s) => {
+        if (!disposed) cb({ connected: s.connected });
+      });
+      if (disposed) {
+        handle.remove();
+        return;
+      }
+      remove = () => handle.remove();
+    } catch {
+      // no listener was registered, so there is nothing to clean up
+    }
   })();
-  return () => remove?.();
+  return () => {
+    disposed = true;
+    remove?.();
+    remove = null;
+  };
 }
 
 // 3. Clipboard
@@ -233,15 +254,41 @@ export async function shareContent(title: string, text: string, url?: string): P
 }
 
 // 12. App lifecycle
-export async function onAppResume(cb: () => void): Promise<() => void> {
-  if (isNative()) {
-    const { App } = await import("@capacitor/app");
-    const handle = await App.addListener("resume", cb);
-    return () => handle.remove();
+export function onAppResume(cb: () => void): () => void {
+  // One named listener on both branches. The old web branch added an anonymous
+  // function and then tried to remove a different one, so every mount leaked a
+  // visibilitychange listener (and called cb after unmount).
+  let disposed = false;
+  const handler = () => {
+    if (!disposed) cb();
+  };
+  if (!isNative()) {
+    const visible = () => {
+      if (document.visibilityState === "visible") handler();
+    };
+    document.addEventListener("visibilitychange", visible);
+    return () => {
+      disposed = true;
+      document.removeEventListener("visibilitychange", visible);
+    };
   }
-  const handler = () => cb();
-  document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible") cb();
-  });
-  return () => document.removeEventListener("visibilitychange", handler);
+  let remove: (() => void) | null = null;
+  void (async () => {
+    try {
+      const { App } = await import("@capacitor/app");
+      const handle = await App.addListener("resume", handler);
+      if (disposed) {
+        handle.remove();
+        return;
+      }
+      remove = () => handle.remove();
+    } catch {
+      // no listener was registered
+    }
+  })();
+  return () => {
+    disposed = true;
+    remove?.();
+    remove = null;
+  };
 }

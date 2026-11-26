@@ -235,6 +235,9 @@ importers:
       '@capacitor/network':
         specifier: 6.0.3
         version: 6.0.3(@capacitor/core@6.2.3)
+      '@capgo/capacitor-updater':
+        specifier: 6.53.0
+        version: 6.53.0(@capacitor/core@6.2.3)
     devDependencies:
       '@capacitor/cli':
         specifier: 6.2.3
@@ -284,6 +287,9 @@ importers:
       '@capacitor/toast':
         specifier: '6'
         version: 6.0.4(@capacitor/core@6.2.0)
+      '@capgo/capacitor-updater':
+        specifier: 6.53.0
+        version: 6.53.0(@capacitor/core@6.2.0)
       '@gp/shared-types':
         specifier: workspace:*
         version: link:../../packages/shared-types
@@ -2396,6 +2402,11 @@ packages:
 
   '@capacitor/toast@6.0.4':
     resolution: {integrity: sha512-eSU9TsYlpZ/Sg3OS18r/VfoTuq4uIIJNdiRQxDUxHVi5UHUoXoGAgL+fmTMMUqsF3ICu/BkXGZphm9gRCE3/ag==}
+    peerDependencies:
+      '@capacitor/core': ^6.0.0
+
+  '@capgo/capacitor-updater@6.53.0':
+    resolution: {integrity: sha512-SrlgpKHPLcNtLtx5EaAox4gTPU/7+oBPSqm0XXzkTs3EwXTIaawkKqwofGP0Sli1sBecsOYtr2jUC8B3nnCfww==}
     peerDependencies:
       '@capacitor/core': ^6.0.0
 
@@ -11261,6 +11272,14 @@ snapshots:
   '@capacitor/toast@6.0.4(@capacitor/core@6.2.0)':
     dependencies:
       '@capacitor/core': 6.2.0
+
+  '@capgo/capacitor-updater@6.53.0(@capacitor/core@6.2.0)':
+    dependencies:
+      '@capacitor/core': 6.2.0
+
+  '@capgo/capacitor-updater@6.53.0(@capacitor/core@6.2.3)':
+    dependencies:
+      '@capacitor/core': 6.2.3
 
   '@csstools/color-helpers@5.1.0': {}
 

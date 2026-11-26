@@ -13,6 +13,7 @@ dependencies {
     implementation project(':capacitor-clipboard')
     implementation project(':capacitor-device')
     implementation project(':capacitor-network')
+    implementation project(':capgo-capacitor-updater')
 
 }
 

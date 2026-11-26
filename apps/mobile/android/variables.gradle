@@ -1,6 +1,9 @@
 ext {
     minSdkVersion = 26
-    compileSdkVersion = 34
+    // Capgo's WorkManager 2.10.x dependency declares compileSdk 35 metadata.
+    // targetSdk stays 34 so runtime behaviour is unchanged; only the compile
+    // classpath is raised. AGP 8.2.1 supports this with a warning.
+    compileSdkVersion = 35
     targetSdkVersion = 34
     androidxActivityVersion = '1.8.0'
     androidxAppCompatVersion = '1.6.1'

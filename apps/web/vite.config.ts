@@ -1,6 +1,5 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
-import javascriptObfuscator from "vite-plugin-javascript-obfuscator";
 import { readFileSync } from "node:fs";
 
 const gateway = process.env.VITE_API_URL ?? "http://localhost:8080";
@@ -18,32 +17,10 @@ const pkg = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), 
 };
 
 export default defineConfig({
-  plugins: [
-    react(),
-    ...(process.env.VITEST !== "true"
-      ? [
-          javascriptObfuscator({
-            apply: "build",
-            options: {
-              compact: true,
-              controlFlowFlattening: false,
-              deadCodeInjection: false,
-              debugProtection: false,
-              disableConsoleOutput: true,
-              identifierNamesGenerator: "hexadecimal",
-              log: false,
-              renameGlobals: false,
-              rotateStringArray: true,
-              selfDefending: false,
-              splitStrings: false,
-              stringArray: true,
-              stringArrayEncoding: ["base64"],
-              stringArrayThreshold: 0.75,
-            },
-          }),
-        ]
-      : []),
-  ],
+  // No source transformer here: the previous javascript-obfuscator rewrote
+  // dynamic `import()` specifiers and silently dropped the lazy route chunks.
+  // Vite's own code splitting must stay authoritative (06_FRONTEND.md:121).
+  plugins: [react()],
   server: {
     host: "0.0.0.0",
     port: 5173,

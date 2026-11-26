@@ -13,3 +13,6 @@ project(':capacitor-device').projectDir = new File('../../../node_modules/.pnpm/
 
 include ':capacitor-network'
 project(':capacitor-network').projectDir = new File('../../../node_modules/.pnpm/@capacitor+network@6.0.3_@capacitor+core@6.2.3/node_modules/@capacitor/network/android')
+
+include ':capgo-capacitor-updater'
+project(':capgo-capacitor-updater').projectDir = new File('../../../node_modules/.pnpm/@capgo+capacitor-updater@6.53.0_@capacitor+core@6.2.3/node_modules/@capgo/capacitor-updater/android')

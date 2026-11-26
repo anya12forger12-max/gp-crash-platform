@@ -15,11 +15,19 @@ export function SettingsScreen() {
   const [confirmLogout, setConfirmLogout] = useState(false);
   const [copied, setCopied] = useState(false);
   const [gatewayUrl, setGatewayUrl] = useState(getApiBase());
-  const [gatewayError, setGatewayError] = useState(false);
+  const [gatewayError, setGatewayError] = useState<string | null>(null);
 
   const saveGateway = async () => {
-    if (!(await saveApiBase(gatewayUrl))) {
-      setGatewayError(true);
+    try {
+      if (!(await saveApiBase(gatewayUrl))) {
+        setGatewayError("Enter a full https:// address. Plain http:// is only allowed for local debug gateways.");
+        return;
+      }
+    } catch (e) {
+      // Preferences can reject (locked-down WebView / full storage). Since this
+      // runs from onClick/onKeyDown through void, an uncaught rejection would
+      // leave the button looking dead with no visible reason.
+      setGatewayError(e instanceof Error ? `Could not save the gateway: ${e.message}` : "Could not save the gateway.");
       return;
     }
     // A reload re-runs boot, which applies the saved URL to REST and realtime.
@@ -93,7 +101,7 @@ export function SettingsScreen() {
           value={gatewayUrl}
           onChange={(e) => {
             setGatewayUrl(e.target.value);
-            setGatewayError(false);
+            setGatewayError(null);
           }}
           placeholder="https://192.168.1.42:8443"
           onKeyDown={(e) => {
@@ -102,7 +110,7 @@ export function SettingsScreen() {
         />
         {gatewayError ? (
           <p role="alert" className="text-[var(--text-sm)] font-semibold text-[var(--danger)]">
-            Enter a full http:// or https:// address.
+            {gatewayError}
           </p>
         ) : null}
         <Button variant="primary" className="min-h-11" onClick={() => void saveGateway()}>

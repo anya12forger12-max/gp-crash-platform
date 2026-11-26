@@ -5,6 +5,7 @@ import { AppRouter } from "./app/router.js";
 import { bindApi } from "./api/client.js";
 import { loadApiBase } from "./api/config.js";
 import { initReferralCapture } from "./features/referral/referral-capture.js";
+import { notifyOtaReady, otaEventReporter, startOtaResumeCheck } from "./native/ota.js";
 import { store } from "./app/store.js";
 // tokens first so component styles can reference the custom properties
 import "@gp/ui/tokens.css";
@@ -51,4 +52,10 @@ void (async () => {
       </AppProviders>
     </StrictMode>,
   );
+
+  // OTA health latch: Capgo rolls back a bundle that does not call
+  // notifyAppReady() within 10s. Tell it only after the SPA has had a frame to
+  // boot, and re-check for updates whenever the APK resumes.
+  requestAnimationFrame(() => void notifyOtaReady());
+  startOtaResumeCheck(otaEventReporter((action) => store.dispatch(action as never)));
 })();
