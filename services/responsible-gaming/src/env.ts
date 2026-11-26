@@ -14,6 +14,12 @@ export const responsibleGamingEnvSchema = z.object({
   DATABASE_URL: z.string().min(1).url(),
   REDIS_URL: z.string().min(1).url(),
   SERVICE_TOKEN: z.string().min(16),
+  /**
+   * Auth is called on its internal logout-all route when an exclusion is
+   * created: the decision cache alone cannot close sockets that are already
+   * open, and Auth is the owner of session liveness and session.revoked.
+   */
+  AUTH_URL: z.string().url().default("http://localhost:3001"),
   /** refuse all play for accounts that have not completed age attestation */
   REQUIRE_AGE_ATTESTATION: z.coerce.boolean().default(true),
   /**

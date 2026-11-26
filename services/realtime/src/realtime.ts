@@ -51,6 +51,8 @@ export const SERVER_EVENTS = {
   hello: "connection:ready",
   chatMessage: "chat:message",
   chatSnapshot: "chat:snapshot",
+  /** Auth publishes `session.revoked`; the app uses this frame to force logout. */
+  sessionRevoked: "session:revoked",
   // In-app notifications: the player-facing twin of the domain frames above.
   // The web client subscribes to these (`notification:*`) to surface what
   // happened to *this* player; the domain frames above carry the same fact to
@@ -850,6 +852,17 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
               at: now(),
             });
             break;
+          case "session.revoked": {
+            // Auth has already revoked the sessions: notify every live socket
+            // first so the client can show a logout, then close them all. The
+            // room covers canonical and legacy sockets on every instance via
+            // the Redis adapter.
+            const userId = String(p.userId ?? "");
+            if (!userId) break;
+            io.to(`user:${userId}`).emit(SERVER_EVENTS.sessionRevoked, {});
+            io.to(`user:${userId}`).disconnectSockets(true);
+            break;
+          }
           case "poker.table":
             // spectator shape only: a room frame reaches every member equally,
             // so it can never carry anyone's hole cards
@@ -867,7 +880,7 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
             break;
         }
       },
-      ["round.waiting", "round.started", "round.crashed", "bet.placed", "bet.settled", "wallet.updated", "poker.table", "poker.hand"],
+      ["round.waiting", "round.started", "round.crashed", "bet.placed", "bet.settled", "wallet.updated", "session.revoked", "poker.table", "poker.hand"],
       {
         group: eventGroup,
         consumer: `realtime-${now()}`,
@@ -879,7 +892,7 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
          * measured at 25.2s end-to-end against a real Redis by
          * tests/integration/poker-socket.test.ts, which is a poker frame
          * arriving after the turn it decides. 250ms bounds one full cycle of
-         * all eight streams at ~2s, for 32 idle XREADGROUPs/s against Redis.
+         * all nine streams at ~2.25s, for 36 idle XREADGROUPs/s against Redis.
          * Chat and round.tick ride Pub/Sub channels and never see this path;
          * services with one or two streams keep the default, where a full
          * cycle costs one or two blocks.

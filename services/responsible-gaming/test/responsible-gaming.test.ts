@@ -230,12 +230,18 @@ describe("caching", () => {
 
 describe("http surface", () => {
   let repo: FakeResponsibleGamingRepository;
-  let build: () => ReturnType<typeof buildResponsibleGamingService>;
+  let build: (fetchImpl?: typeof fetch) => ReturnType<typeof buildResponsibleGamingService>;
+
+  const okFetch = (async () =>
+    new Response(JSON.stringify({ success: true, data: { ok: true } }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    })) as unknown as typeof fetch;
 
   beforeEach(() => {
     repo = new FakeResponsibleGamingRepository();
-    build = () =>
-      buildResponsibleGamingService({ env, repo, now: () => NOW });
+    build = (fetchImpl = okFetch) =>
+      buildResponsibleGamingService({ env, repo, now: () => NOW, fetchImpl });
   });
 
   const uuid = () => randomUUID();
@@ -250,6 +256,52 @@ describe("http surface", () => {
     expect(body.type).toBe("self_exclusion");
     expect(body.endsAt).toBeNull();
     expect(body.setBy).toBe("player");
+    await app.close();
+  });
+
+  it("revokes Auth sessions after creating an exclusion and still denies reads", async () => {
+    // Caching stops future checks, but a socket already open survives it. Auth
+    // owns session liveness and publishes session.revoked; the service token
+    // authorizes the internal call.
+    const calls: Array<{ url: string; method: string; token: string | null }> = [];
+    const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
+      const headers = init?.headers as Record<string, string> | undefined;
+      calls.push({
+        url: String(input),
+        method: init?.method ?? "GET",
+        token: headers?.["x-service-token"] ?? null,
+      });
+      return new Response(JSON.stringify({ success: true, data: { ok: true } }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }) as unknown as typeof fetch;
+    const { app } = await build(fetchImpl);
+
+    const excludedId = uuid();
+    for (const payload of [{ type: "self_exclusion" }, { type: "cooling_off", days: 7 }]) {
+      const id = payload.type === "self_exclusion" ? excludedId : uuid();
+      const created = await app.inject({
+        method: "POST", url: "/v1/player/exclusions", headers: { "x-user-id": id }, payload,
+      });
+      expect(created.statusCode).toBe(201);
+    }
+    expect(calls).toHaveLength(2);
+    expect(calls[0]).toEqual({
+      url: `${env.AUTH_URL}/internal/users/${excludedId}/logout-all`,
+      method: "POST",
+      token: env.SERVICE_TOKEN,
+    });
+    expect(calls[1]!.url).toContain("/internal/users/");
+    expect(calls[1]!.url).toContain("/logout-all");
+
+    // the read action stays denied: an excluded account cannot even see its
+    // own balance, which is what closes the socket in the first place
+    const read = await app.inject({
+      method: "POST", url: "/v1/internal/check", headers: service,
+      payload: { userId: excludedId, action: "read" },
+    });
+    expect(read.json().data.decision).toMatchObject({ allowed: false, code: "SELF_EXCLUDED" });
     await app.close();
   });
 
