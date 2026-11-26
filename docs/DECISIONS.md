@@ -956,4 +956,45 @@ Three go/no-go decisions resolved:
   tests compare both implementations against real vectors. RTL is not applied:
   English, Hindi and Telugu are all LTR, and dates/numbers use `Intl`.
 
+## Prompt 5 reference architecture (2026-11-26)
+
+- **The reference tree maps onto the monorepo instead of being recreated.** A
+  second `apps/web-client`, `services/fairness`, `services/social`,
+  `packages/protocol` or `packages/common` would split ownership of the client,
+  RNG, feed and wire schemas. `services/game-engine` belongs to an unrelated
+  product; the authoritative crash round loop is `services/game/engine.ts`.
+  `prompt5-architecture.test.ts` guards both boundaries with a layout check.
+- **Auditability uses the existing `round.*` events plus the phase guard.** The
+  PDF says every transition is an audit event. Adding a new internal event type
+  would change `packages/shared-types/src/events.ts` for every consumer, so the
+  five-phase guard (`12_FEATURE_BACKEND.md`) and the distinct `round.waiting`,
+  `round.started`, `round.crashed`, `round.settled` publishes carry the trail;
+  the `CRASHED → SETTLING` boundary is asserted by the engine tests. No new
+  wire event was introduced for a documentation prompt.
+- **The seed is revealed on idle rotation, not immediately per round.** The
+  PDF's "reveal after the round" is implemented as rotation
+  (`POST /v1/games/fairness/rotate`), which refuses while a round is
+  `waiting`/`running`. Revealing earlier would let a player who can read the
+  event stream bet only on known winners; the commitment chain stays verifiable
+  and the crash point is still fixed before betting closes.
+- **The 2dp `rounds`/`bets`/`ledger` columns are projections.** Canonical money
+  remains `NUMERIC(20,8)` with unpadded strings and `decimal.js`; panel is a v1
+  intent rather than a database column, and bet statuses use the engine's
+  `placed/cashed_out/lost/cancelled` names. The architecture spec records the
+  column mapping so no adapter is tempted to add a 2dp money table.
+- **The operator wallet remains the fictional sandbox.** The prompt's external
+  operator API maps to the HMAC-signed `/v1/operator/wallet/*` routes, which
+  settle only the internal ledger. Idempotent `bet:`/`cashout:`/`void:`/
+  `cancel:` keys and the ledger, not live Redis state, are the reconciliation
+  source.
+- **"Millions of rounds" and per-operator sharding are not CI/deployment
+  goals here.** RTP uses 50,000 deterministic seeded rounds, and there is one
+  fictional operator. One Redis leader per room, Pub/Sub tick fan-out and
+  off-critical-path chat already provide the scaling properties the PDF asks
+  for without provisioning infrastructure the play-money build cannot use.
+- **This prompt's test is a conformance guard, not a second behaviour suite.**
+  It asserts the layout, canonical/v1 protocol shapes, phase cycle and seed
+  commitment; RTP, restart recovery, wallet replay and socket/chat isolation
+  are already owned by the service suites and are re-run unchanged.
+
 

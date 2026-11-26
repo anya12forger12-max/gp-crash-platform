@@ -13,7 +13,7 @@ payment provider.
 | 2 | `Aviator-Style Crash Game Feature Backend Design.pdf` | `e8710af35cefb8b3d8ceb7bddd2c6fb88b16beebd264f0f7bdda56e737d4c54c` | OK |
 | 3 | `Aviator-Style Crash Game Features and How the Backend Works.pdf` | `e0b0cdaf4cab25caf5f5a851f902e2ca082a3561b807d4ef0a3264a822a41548` | OK |
 | 4 | `Aviator-Style Crash Game Frontend Design Specification.pdf` | `b98eda76d6b10bcff1db95a03ec914c70dbb83c5fa4888ca180343f5b78b1ce7` | OK |
-| 5 | `Aviator-Style Crash Game Reference Architecture and Codebase Layout.pdf` | `23964305d014fb309e5fa4bf5e1dcd56a3d58bde6cf20944ede793d73e5ea2b7` | Pending |
+| 5 | `Aviator-Style Crash Game Reference Architecture and Codebase Layout.pdf` | `23964305d014fb309e5fa4bf5e1dcd56a3d58bde6cf20944ede793d73e5ea2b7` | OK |
 
 Legend: **OK** = implemented and tested · **FIXED** = gap closed in the commit
 named below · **GAP** = deliberately open, with rationale · **N/A** = not
@@ -69,6 +69,24 @@ complete after `pnpm -r lint`, `pnpm -r typecheck`, `pnpm -r test` and
 - UI mapping lives in `docs/specs/14_FRONTEND_DESIGN.md`; deliberate deviations
   (no virtualized feed, iframe bridge, client auto-bet loop or performance
   measurement) are recorded in `docs/DECISIONS.md`.
+
+## Prompt 5 completion record
+
+- Commit subject: `docs(aviator): map reference architecture for prompt 5`.
+- Verified with `pnpm -r lint`, `pnpm -r typecheck`, `pnpm -r test`,
+  `pnpm -r build` and `bash scripts/predeploy/predeploy.sh`.
+- Added `docs/specs/15_REFERENCE_ARCHITECTURE.md`, mapping each reference box,
+  round state machine, fairness/RNG, realtime protocol, money flow, data model,
+  quality gates and scaling notes to the existing service owners.
+- Added `packages/shared-types/test/prompt5-architecture.test.ts` as a layout
+  and contract conformance guard: no duplicate client/fairness/social/protocol
+  fork, exact five-phase cycle, canonical and v1 dialects, seed commitment and
+  8-decimal money. Behavioural evidence remains in the engine, wallet,
+  realtime and shared-types suites.
+- Rationale and deliberate deviations (no second repo tree, idle-only seed
+  rotation, 8dp money, fictional operator, no artificial load gate) are in
+  `docs/DECISIONS.md`. `apps/aviator-crash` and all canonical wire contracts
+  remain unchanged.
 
 ## Deliberate global deviations
 
