@@ -2,18 +2,19 @@ import { NavLink, useNavigate } from "react-router-dom";
 import { useDispatch, useSelector } from "react-redux";
 import { useEffect, useState } from "react";
 import { Money, OfflineBanner, Badge } from "@gp/ui";
-import { Home, Plane, Wallet as WalletIcon, History, Menu as MenuIcon, LogOut, User as UserIcon, Disc, Spade, Bell } from "lucide-react";
+import { Home, Plane, Wallet as WalletIcon, History, Menu as MenuIcon, LogOut, User as UserIcon, Disc, Bell } from "lucide-react";
 import type { RootState, AppDispatch } from "../app/store.js";
 import { connectivityChanged, sessionCleared } from "../app/store.js";
 import { NotificationBell } from "./notification-bell.js";
 import { NotificationPanel } from "./notification-panel.js";
 
+// Five tabs plus the menu button fill the six-column bottom bar without
+// overflowing on a 360 px screen. Blackjack and poker stay one tap away through
+// the home screen and the rooms drawer.
 const NAV = [
   { to: "/", label: "Home", icon: Home },
   { to: "/crash", label: "Crash", icon: Plane },
   { to: "/roulette", label: "Roulette", icon: Disc },
-  { to: "/blackjack", label: "Blackjack", icon: Spade },
-  { to: "/poker", label: "Poker", icon: Spade },
   { to: "/wallet", label: "Wallet", icon: WalletIcon },
   { to: "/history", label: "History", icon: History },
 ] as const;
