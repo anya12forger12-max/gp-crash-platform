@@ -7,8 +7,10 @@ import notificationSlice, {
   readAll as notificationReadAll,
   cleared as notificationCleared,
   replaced as notificationReplaced,
+  typeToggled as notificationTypeToggled,
   type AppNotification,
   type NotificationState,
+  type NotificationType,
 } from "../realtime/notification-slice.js";
 
 /**
@@ -264,13 +266,14 @@ export const {
 
 export const sessionReducer = slice.reducer;
 export const notificationReducer = notificationSlice;
-export type { AppNotification, NotificationState };
+export type { AppNotification, NotificationState, NotificationType };
 export {
   notificationAdded,
   notificationRead,
   notificationReadAll,
   notificationCleared,
   notificationReplaced,
+  notificationTypeToggled,
 };
 
 /** Single store. Kept here (not in a component) so tests can import state freely. */

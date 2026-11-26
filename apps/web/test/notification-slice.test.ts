@@ -5,6 +5,7 @@ import notificationReducer, {
   readAll,
   cleared,
   replaced,
+  typeToggled,
 } from "../src/realtime/notification-slice.js";
 import type { AppNotification } from "../src/realtime/notification-slice.js";
 
@@ -91,5 +92,35 @@ describe("notification slice", () => {
     let state = notificationReducer(undefined, { type: "@@init" });
     state = notificationReducer(state, added(makeNotification({ read: true })));
     expect(state.unreadCount).toBe(0);
+  });
+
+  it("drops muted types at the boundary and restores them when unmuted", () => {
+    let state = notificationReducer(undefined, { type: "@@init" });
+    state = notificationReducer(state, typeToggled("bet.rejected"));
+    expect(state.mutedTypes).toEqual(["bet.rejected"]);
+
+    state = notificationReducer(state, added(makeNotification({ id: "n1", type: "bet.accepted" })));
+    state = notificationReducer(state, added(makeNotification({ id: "n2", type: "bet.rejected" })));
+    expect(state.items.map((i) => i.id)).toEqual(["n1"]);
+    expect(state.unreadCount).toBe(1);
+
+    state = notificationReducer(state, typeToggled("bet.rejected"));
+    expect(state.mutedTypes).toEqual([]);
+    state = notificationReducer(state, added(makeNotification({ id: "n3", type: "bet.rejected" })));
+    expect(state.items.map((i) => i.id)).toEqual(["n3", "n1"]);
+  });
+
+  it("filters muted types from a backfill as well", () => {
+    let state = notificationReducer(undefined, { type: "@@init" });
+    state = notificationReducer(state, typeToggled("wallet.update"));
+    state = notificationReducer(
+      state,
+      replaced([
+        makeNotification({ id: "n1", type: "wallet.update" }),
+        makeNotification({ id: "n2", type: "system" }),
+      ]),
+    );
+    expect(state.items.map((i) => i.id)).toEqual(["n2"]);
+    expect(state.unreadCount).toBe(1);
   });
 });

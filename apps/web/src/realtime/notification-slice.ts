@@ -18,17 +18,19 @@ import { createSlice, type PayloadAction } from "@reduxjs/toolkit";
  *  - vip.claimed     — rakeback claimed successfully
  *  - responsible-gaming — a limit was changed or self-exclusion applied
  */
-interface AppNotification {
+export type NotificationType =
+  | "bet.accepted"
+  | "bet.cashed_out"
+  | "bet.rejected"
+  | "round.crashed"
+  | "wallet.update"
+  | "vip.claimed"
+  | "responsible-gaming"
+  | "system";
+
+export interface AppNotification {
   id: string;
-  type:
-    | "bet.accepted"
-    | "bet.cashed_out"
-    | "bet.rejected"
-    | "round.crashed"
-    | "wallet.update"
-    | "vip.claimed"
-    | "responsible-gaming"
-    | "system";
+  type: NotificationType;
   title: string;
   body: string;
   at: number;
@@ -39,6 +41,12 @@ interface AppNotification {
 interface NotificationState {
   items: AppNotification[];
   unreadCount: number;
+  /**
+   * Local, per-session mute list. There is no profile/preferences endpoint, so
+   * this is deliberately client-only and is never presented as synced across
+   * devices.
+   */
+  mutedTypes: NotificationType[];
 }
 
 const MAX_NOTIFICATIONS = 200;
@@ -46,7 +54,12 @@ const MAX_NOTIFICATIONS = 200;
 const initialState: NotificationState = {
   items: [],
   unreadCount: 0,
+  mutedTypes: [],
 };
+
+function isMuted(state: NotificationState, type: NotificationType): boolean {
+  return state.mutedTypes.includes(type);
+}
 
 const slice = createSlice({
   name: "notification",
@@ -57,6 +70,9 @@ const slice = createSlice({
      * the list cannot grow without bound. Bumps unreadCount.
      */
     added(state, action: PayloadAction<AppNotification>) {
+      // Muted types are dropped at the boundary: they must not be stored and
+      // later surface through a backfill or an unread count.
+      if (isMuted(state, action.payload.type)) return;
       state.items.unshift(action.payload);
       if (state.items.length > MAX_NOTIFICATIONS) {
         state.items.pop();
@@ -64,6 +80,12 @@ const slice = createSlice({
       if (!action.payload.read) {
         state.unreadCount += 1;
       }
+    },
+    /** Toggle a local mute for one notification type (never sent to a server). */
+    typeToggled(state, action: PayloadAction<NotificationType>) {
+      const index = state.mutedTypes.indexOf(action.payload);
+      if (index >= 0) state.mutedTypes.splice(index, 1);
+      else state.mutedTypes.push(action.payload);
     },
     /** Mark a single notification as read. Decrements unreadCount. */
     read(state, action: PayloadAction<{ id: string }>) {
@@ -87,13 +109,13 @@ const slice = createSlice({
     },
     /** Replace the entire list (used on backfill from connection:ready). */
     replaced(state, action: PayloadAction<AppNotification[]>) {
-      state.items = [...action.payload].slice(0, MAX_NOTIFICATIONS);
+      state.items = action.payload.filter((i) => !isMuted(state, i.type)).slice(0, MAX_NOTIFICATIONS);
       state.unreadCount = state.items.filter((i) => !i.read).length;
     },
   },
 });
 
-export const { added, read, readAll, cleared, replaced } = slice.actions;
+export const { added, read, readAll, cleared, replaced, typeToggled } = slice.actions;
 export const notificationReducer = slice.reducer;
 export default slice.reducer;
-export type { AppNotification, NotificationState };
+export type { NotificationState };
