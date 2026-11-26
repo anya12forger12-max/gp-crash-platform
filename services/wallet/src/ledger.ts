@@ -59,6 +59,13 @@ export interface PostJournalInput {
    * route, which is the exact loophole a separated bonus account exists to close.
    */
   requireSufficientFunds?: boolean;
+  /**
+   * Keep the balances produced by this entry on the journal, so a replay can
+   * answer with the *original* result instead of today's balances. Promotional
+   * rewards need this: a second claim of the same reward must not report a
+   * later bonus payment as if it belonged to the first one.
+   */
+  captureBalances?: boolean;
 }
 
 export interface PostJournalResult {
@@ -78,6 +85,42 @@ export class InsufficientFundsError extends Error {
   constructor(public readonly accountType: string, public readonly required: string, public readonly available: string) {
     super(`insufficient ${accountType}: need ${required}, have ${available}`);
     this.name = "InsufficientFundsError";
+  }
+}
+
+/** A replayed journal reference named a different owner or amount. */
+export class IdempotencyConflictError extends Error {
+  constructor(message = "idempotency key already used for a different payload") {
+    super(message);
+    this.name = "IdempotencyConflictError";
+  }
+}
+
+/**
+ * The balance snapshot lives in the journal entry's description so replay stays
+ * a plain read: no new table, and no second write that could fail after the
+ * money moved. The marker is machine-readable and never produced by the plain
+ * human descriptions used elsewhere.
+ */
+const SNAPSHOT_MARKER = "\n__gp_balance_snapshot_v1__:";
+
+function decodeDescription(description: string | null | undefined): { description: string | null; balances: Record<string, string> | null } {
+  if (typeof description !== "string") return { description: null, balances: null };
+  const at = description.lastIndexOf(SNAPSHOT_MARKER);
+  if (at < 0) return { description, balances: null };
+  try {
+    const parsed = JSON.parse(description.slice(at + SNAPSHOT_MARKER.length)) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("bad snapshot");
+    const balances: Record<string, string> = {};
+    for (const [key, value] of Object.entries(parsed)) {
+      if (typeof value !== "string") throw new Error("bad snapshot value");
+      balances[key] = value;
+    }
+    return { description: description.slice(0, at) || null, balances };
+  } catch {
+    // A description is caller-supplied text; a marker inside it must never turn
+    // into a balance that gets reported to a player.
+    return { description, balances: null };
   }
 }
 
@@ -123,6 +166,36 @@ export class DoubleEntryLedger {
   private static checkBalanced(lines: JournalLineInput[]): void {
     const total = lines.reduce((sum, l) => sum.plus(toDecimal(l.amount)), toDecimal("0"));
     if (!total.isZero()) throw new UnbalancedJournalError(total.toFixed(8));
+  }
+
+  /** Compare a replay's lines with the journal's, by owner/account/amount. */
+  private static sameLines(
+    expected: JournalLineInput[],
+    stored: Array<{ userId: string | null; accountType: string; amount: string }>,
+  ): boolean {
+    if (expected.length !== stored.length) return false;
+    const normalise = (line: { userId?: string | null; accountType: string; amount: string }) =>
+      `${line.userId ?? ""}|${line.accountType}|${toDecimal(line.amount).toFixed(8)}`;
+    const a = expected.map(normalise).sort();
+    const b = stored.map(normalise).sort();
+    return a.every((value, i) => value === b[i]);
+  }
+
+  /** All of a player's balances as they stand inside the caller's transaction. */
+  private async capturedBalances(client: PoolClient, userId: string, currency: string): Promise<Record<string, string>> {
+    const res = await client.query<{ accountType: string; balance: string }>(
+      `SELECT account_type AS "accountType", balance::text AS balance
+         FROM ledger_accounts
+        WHERE user_id = $1 AND currency = $2 AND account_type IN ('USER_MAIN','USER_BONUS','ESCROW_LOCK')`,
+      [userId, currency],
+    );
+    const out: Record<string, string> = {
+      USER_MAIN: pad8(0),
+      USER_BONUS: pad8(0),
+      ESCROW_LOCK: pad8(0),
+    };
+    for (const row of res.rows) out[row.accountType] = pad8(row.balance);
+    return out;
   }
 
   /**
@@ -173,9 +246,40 @@ export class DoubleEntryLedger {
       );
 
       if (entry.rows.length === 0) {
-        // already posted: replay the balances and report created=false
+        // Already posted. A replay with a different owner or amount is not a
+        // replay at all -- it is a second, conflicting use of the reference --
+        // so refuse it before answering with anybody's balances.
+        const stored = await client.query<{ description: string | null }>(
+          `SELECT description FROM journal_entries WHERE reference_type = $1 AND reference_id = $2`,
+          [input.referenceType, input.referenceId],
+        );
+        const decoded = decodeDescription(stored.rows[0]?.description);
+        if (input.captureBalances) {
+          const original = await client.query<{ userId: string | null; accountType: string; amount: string }>(
+            `SELECT la.user_id::text AS "userId", la.account_type AS "accountType", l.amount::text AS amount
+               FROM journal_lines l
+               JOIN journal_entries je ON je.id = l.journal_entry_id
+               JOIN ledger_accounts la ON la.id = l.account_id
+              WHERE je.reference_type = $1 AND je.reference_id = $2
+              ORDER BY l.id`,
+            [input.referenceType, input.referenceId],
+          );
+          if (!DoubleEntryLedger.sameLines(input.lines, original.rows)) {
+            throw new IdempotencyConflictError("journal reference already used for a different owner or amount");
+          }
+          if (!decoded.balances) {
+            // An entry written before snapshots existed cannot answer with its
+            // original balances. Current balances would be a lie, so refuse.
+            throw new IdempotencyConflictError("journal entry has no original balance snapshot");
+          }
+        }
         await client.query("COMMIT");
-        return { entryId: "", created: false, balances: await this.balancesFor(input.lines, currency) };
+        const balances = await this.balancesFor(input.lines, currency);
+        return {
+          entryId: "",
+          created: false,
+          balances: decoded.balances ? { ...balances, ...decoded.balances } : balances,
+        };
       }
 
       const entryId = entry.rows[0]!.id;
@@ -195,8 +299,21 @@ export class DoubleEntryLedger {
         );
       }
 
+      // Snapshot the balances this entry produced *before* committing. Reading
+      // them after commit would let a later movement overwrite what a replay
+      // reports, which is the exact bug bonus replay exists to avoid.
+      let captured: Record<string, string> | null = null;
+      if (input.captureBalances) {
+        const owner = input.lines.find((line) => line.userId)?.userId;
+        if (owner) {
+          captured = await this.capturedBalances(client, owner, currency);
+          const storedDescription = `${input.description ?? ""}${SNAPSHOT_MARKER}${JSON.stringify(captured)}`;
+          await client.query("UPDATE journal_entries SET description = $1 WHERE id = $2", [storedDescription, entryId]);
+        }
+      }
+
       await client.query("COMMIT");
-      return { entryId, created: true, balances: await this.balancesFor(input.lines, currency) };
+      return { entryId, created: true, balances: captured ?? (await this.balancesFor(input.lines, currency)) };
     } catch (err) {
       await client.query("ROLLBACK").catch(() => undefined);
       throw err;
@@ -301,6 +418,15 @@ export class DoubleEntryLedger {
     try {
       await client.query("BEGIN");
 
+      // An idempotency key is global, but the wallet row is not: two different
+      // players using one key would lock two different rows and both pass the
+      // replay probe below. Take a transaction-scoped lock on the *key* first,
+      // then the wallet row -- the per-wallet FOR UPDATE ordering is unchanged,
+      // so concurrent debits for one player still serialise as before.
+      // The fixed first argument namespaces these locks away from advisory
+      // locks owned by other services.
+      await client.query("SELECT pg_advisory_xact_lock(1196046931::int, hashtext($1)::int)", [input.idempotencyKey]);
+
       // The wallet row, locked: the same FOR UPDATE the old path took, so
       // concurrent debits still serialise on the player's own row.
       const wres = await client.query<{ id: string; balance: string; currency: string }>(
@@ -330,32 +456,38 @@ export class DoubleEntryLedger {
        */
       // The journal is written in the same transaction as the money, so it is the
       // authority on "has this already happened".
-      const prior = await client.query<{ id: string; balance_after: string; user_id: string }>(
-        `SELECT t.id, t.balance_after::text, w.user_id
+      const prior = await client.query<{ id: string; balance_after: string; user_id: string; amount: string }>(
+        `SELECT t.id, t.balance_after::text, w.user_id, t.amount::text
            FROM wallet_transactions t JOIN wallets w ON w.id = t.wallet_id
           WHERE t.idempotency_key = $1`,
         [input.idempotencyKey],
       );
       if (prior.rows[0]) {
-        // The idempotency key is global, so a replay naming a *different* player
-        // must be refused rather than answered. Returning the stored balance
-        // unchecked would hand one player's balance to another caller that
-        // guessed or reused a key -- the worst thing this method could do. The
-        // old single-balance path guarded this, so the guard comes with the move.
-        if (prior.rows[0].user_id !== input.userId) {
+        // The idempotency key is global, so a replay naming a *different* owner
+        // or amount must be refused rather than answered. Returning the stored
+        // balance unchecked would hand one player's balance to another caller
+        // that guessed or reused a key, and quoting a different amount as the
+        // result of the original movement is just as false.
+        if (
+          prior.rows[0].user_id !== input.userId ||
+          !toDecimal(prior.rows[0].amount).eq(delta)
+        ) {
           await client.query("ROLLBACK");
           return {
             ok: false,
             created: false,
             code: "IDEMPOTENCY_CONFLICT",
-            message: "idempotency key already used for a different user",
+            message: "idempotency key already used for a different owner or amount",
           };
         }
         await client.query("COMMIT");
         return {
           ok: true,
           created: false,
-          balance: prior.rows[0].balance_after,
+          // NUMERIC renders 8dp; the REST contract's canonical money string is
+          // unpadded. The stored balance_after is the authority, and no later
+          // movement may replace it in a replay response.
+          balance: toMoney(toDecimal(prior.rows[0].balance_after)),
           entryId: prior.rows[0].id,
         };
       }

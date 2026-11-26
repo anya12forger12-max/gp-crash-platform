@@ -4,6 +4,7 @@ import TypeRedis from "ioredis";
 import RedisMock from "ioredis-mock";
 import { walletEnvSchema, type WalletEnv } from "../src/env.js";
 import { buildWalletService, type WalletService } from "../src/app.js";
+import { IdempotencyConflictError } from "../src/ledger.js";
 import { FakeWalletRepository } from "./fake-repo.js";
 
 const env: WalletEnv = walletEnvSchema.parse({
@@ -35,15 +36,17 @@ class FakeLedger {
   ) {
     const prior = this.entries.find((e) => e.ref === input.idempotencyKey);
     if (prior) {
-      if (prior.userId !== input.userId) {
+      if (prior.userId !== input.userId || prior.signed !== signed.toFixed(8)) {
         return {
           ok: false as const,
           created: false,
           code: "IDEMPOTENCY_CONFLICT",
-          message: "idempotency key already used for a different user",
+          message: "idempotency key already used for a different owner or amount",
         };
       }
-      return { ok: true as const, created: false, balance: this.balances.get(input.userId)?.toFixed(8) };
+      // A real ledger returns the stored balance_after, padded by NUMERIC. The
+      // service must be the one to make it canonical on replay.
+      return { ok: true as const, created: false, balance: this.balances.get(`${input.userId}:USER_MAIN`)?.toFixed(8) };
     }
     const key = `${input.userId}:USER_MAIN`;
     const next = (this.balances.get(key) ?? new Decimal(0)).plus(signed);
@@ -192,6 +195,62 @@ describe("wallet-service", () => {
     await app.close();
   });
 
+  it("a replay returns the original balance_after, not the current balance, and emits no second event", async () => {
+    const app = await buildApp();
+    await repo.createWallet(auth["x-user-id"]!);
+    const payload = {
+      userId: auth["x-user-id"],
+      amount: "10.00",
+      type: "deposit",
+      referenceType: "payment",
+      referenceId: "55555555-5555-4555-8555-000000000010",
+      idempotencyKey: "replay-original-0001",
+    };
+    const first = await app.inject({ method: "POST", url: "/internal/wallet/credit", headers: svc, payload });
+    expect(first.statusCode).toBe(200);
+    // a later, unrelated movement changes the wallet
+    const later = await app.inject({
+      method: "POST",
+      url: "/internal/wallet/credit",
+      headers: svc,
+      payload: { ...payload, amount: "5.00", idempotencyKey: "replay-later-0001" },
+    });
+    expect(later.json().data.balance).toBe("15");
+    published.length = 0;
+
+    const replay = await app.inject({ method: "POST", url: "/internal/wallet/credit", headers: svc, payload });
+    expect(replay.statusCode).toBe(200);
+    expect(replay.json().data.balance).toBe("10");
+    expect(replay.json().data.entry.balanceAfter).toBe("10");
+    expect(published).toEqual([]);
+    await app.close();
+  });
+
+  it("rejects a replay of one key with a different amount (409 IDEMPOTENCY_CONFLICT)", async () => {
+    const app = await buildApp();
+    await repo.createWallet(auth["x-user-id"]!);
+    const payload = {
+      userId: auth["x-user-id"],
+      amount: "10.00",
+      type: "adjustment",
+      referenceType: "admin",
+      referenceId: "55555555-5555-4555-8555-000000000011",
+      idempotencyKey: "replay-amount-0001",
+    };
+    const first = await app.inject({ method: "POST", url: "/internal/wallet/credit", headers: svc, payload });
+    expect(first.statusCode).toBe(200);
+    const replay = await app.inject({
+      method: "POST",
+      url: "/internal/wallet/credit",
+      headers: svc,
+      payload: { ...payload, amount: "20.00" },
+    });
+    expect(replay.statusCode).toBe(409);
+    expect(replay.json().error.code).toBe("IDEMPOTENCY_CONFLICT");
+    expect(published).toHaveLength(1);
+    await app.close();
+  });
+
   it("rejects debit with insufficient funds (422 INSUFFICIENT_FUNDS)", async () => {
     const app = await buildApp();
     await repo.createWallet(auth["x-user-id"]!);
@@ -294,6 +353,57 @@ describe("wallet-service", () => {
         }),
       }),
     ]);
+    await app.close();
+  });
+
+  it("a replayed bonus credit returns credited 0 with the original balances and no second event", async () => {
+    const balances = { USER_MAIN: "10.00000000", USER_BONUS: "5.00000000", ESCROW_LOCK: "0.00000000" };
+    const bonusPublished: Array<{ type: string; payload: Record<string, unknown> }> = [];
+    let posts = 0;
+    const app = await buildWalletService({
+      env,
+      repo,
+      redis,
+      ledger: {
+        postMovement: () => { throw new Error("not used"); },
+        postJournal: async () => ({ entryId: "entry-1", created: ++posts === 1, balances }),
+        balancesForUser: async () => balances,
+      } as never,
+      publish: async (type, payload) => {
+        bonusPublished.push({ type, payload });
+        return { streamKey: "events:" + type, id: "1" };
+      },
+    });
+    const payload = { userId: auth["x-user-id"], amount: "5.00", rewardId: "replay-reward-1", reason: "welcome bonus" };
+    const first = await app.inject({ method: "POST", url: "/internal/wallet/credit-bonus", headers: svc, payload });
+    const replay = await app.inject({ method: "POST", url: "/internal/wallet/credit-bonus", headers: svc, payload });
+    expect(first.json().data).toMatchObject({ created: true, credited: "5.00", balance: "10.00000000", bonus: "5.00000000" });
+    expect(replay.statusCode).toBe(200);
+    expect(replay.json().data).toMatchObject({ created: false, credited: "0", balance: "10.00000000", bonus: "5.00000000" });
+    expect(bonusPublished).toHaveLength(1);
+    await app.close();
+  });
+
+  it("a bonus replay for a different owner or amount is a 409 IDEMPOTENCY_CONFLICT", async () => {
+    const app = await buildWalletService({
+      env,
+      repo,
+      redis,
+      ledger: {
+        postMovement: () => { throw new Error("not used"); },
+        postJournal: async () => { throw new IdempotencyConflictError(); },
+        balancesForUser: async () => ({}),
+      } as never,
+      publish: async () => ({ streamKey: "events:wallet.updated", id: "1" }),
+    });
+    const res = await app.inject({
+      method: "POST",
+      url: "/internal/wallet/credit-bonus",
+      headers: svc,
+      payload: { userId: auth["x-user-id"], amount: "5.00", rewardId: "reward-other-owner" },
+    });
+    expect(res.statusCode).toBe(409);
+    expect(res.json().error.code).toBe("IDEMPOTENCY_CONFLICT");
     await app.close();
   });
 

@@ -15,7 +15,7 @@ import {
 import type { InternalEventType } from "@gp/shared-types";
 import { toMoney, toDecimal } from "@gp/shared-types";
 import { EventBus } from "@gp/event-bus";
-import { pad8, type DoubleEntryLedger } from "./ledger.js";
+import { IdempotencyConflictError, pad8, type DoubleEntryLedger } from "./ledger.js";
 import type { MovementType } from "./movement.js";
 import type { WalletEnv } from "./env.js";
 import {
@@ -168,7 +168,10 @@ async function buildWalletService(opts: WalletBuildOptions): Promise<WalletServi
     // balance this API has ever returned.
     return {
       ok: true as const,
-      balance: wallet?.balance ?? result.balance ?? null,
+      // A replay must tell the caller what the *original* movement produced,
+      // not whatever the balance happens to be now. The stored ledger row is
+      // that original result; `toMoney` keeps it in the API's unpadded form.
+      balance: result.created ? (wallet?.balance ?? result.balance ?? null) : toMoney(entry.balanceAfter),
       entry,
       replayed: !result.created,
     };
@@ -196,9 +199,13 @@ async function buildWalletService(opts: WalletBuildOptions): Promise<WalletServi
         result.code === "INSUFFICIENT_FUNDS" ? 422 : result.code === "IDEMPOTENCY_CONFLICT" ? 409 : 404;
       return deny(reply, status, result.code ?? ERROR_CODES.INTERNAL_ERROR, result.message ?? "movement failed");
     }
-    const current = await repo.findWalletByUser(body.userId);
-    if (current) {
-      await publishWalletUpdate(current, { direction: "debit", amount: body.amount, reason: result.entry.type });
+    // A replay is a cached answer, not a new movement: publishing again would
+    // tell every listener that money moved a second time.
+    if (!result.replayed) {
+      const current = await repo.findWalletByUser(body.userId);
+      if (current) {
+        await publishWalletUpdate(current, { direction: "debit", amount: body.amount, reason: result.entry.type });
+      }
     }
     return reply.code(200).send(publicSend(req, { ok: true, balance: result.balance, entry: toLedgerEntry(result.entry) }));
   });
@@ -224,9 +231,11 @@ async function buildWalletService(opts: WalletBuildOptions): Promise<WalletServi
         result.code === "INSUFFICIENT_FUNDS" ? 422 : result.code === "IDEMPOTENCY_CONFLICT" ? 409 : 404;
       return deny(reply, status, result.code ?? ERROR_CODES.INTERNAL_ERROR, result.message ?? "movement failed");
     }
-    const current = await repo.findWalletByUser(body.userId);
-    if (current) {
-      await publishWalletUpdate(current, { direction: "credit", amount: body.amount, reason: result.entry.type });
+    if (!result.replayed) {
+      const current = await repo.findWalletByUser(body.userId);
+      if (current) {
+        await publishWalletUpdate(current, { direction: "credit", amount: body.amount, reason: result.entry.type });
+      }
     }
     return reply.code(200).send(publicSend(req, { ok: true, balance: result.balance, entry: toLedgerEntry(result.entry) }));
   });
@@ -259,6 +268,7 @@ async function buildWalletService(opts: WalletBuildOptions): Promise<WalletServi
         referenceType: "REWARD",
         referenceId: body.rewardId,
         description: body.reason ?? "promotional reward",
+        captureBalances: true,
         lines: [
           { accountType: "USER_BONUS", userId: body.userId, amount: pad8(amount.value!) },
           // the contra: the house is the issuer, so the platform's equity
@@ -266,25 +276,34 @@ async function buildWalletService(opts: WalletBuildOptions): Promise<WalletServi
           { accountType: "PLATFORM_REVENUE", amount: pad8(amount.value!.negated()) },
         ],
       });
-      const balances = await opts.ledger.balancesForUser(body.userId);
-      // A bonus moves the bonus ledger, not the withdrawable main balance. The
-      // event carries both so a client can show "main unchanged, bonus +X"
-      // instead of replaying the stale main balance as if nothing happened.
-      await publish("wallet.updated", {
-        userId: body.userId,
-        balance: balances.USER_MAIN,
-        bonus: balances.USER_BONUS,
-        direction: "credit",
-        amount: body.amount,
-        reason: body.reason ?? "promotional reward",
-      });
+      // On replay the ledger returns the balances recorded by the original
+      // entry, so a retried claim cannot report a later bonus as its own.
+      const balances = result.balances;
+      if (result.created) {
+        // A bonus moves the bonus ledger, not the withdrawable main balance. The
+        // event carries both so a client can show "main unchanged, bonus +X"
+        // instead of replaying the stale main balance as if nothing happened.
+        // Only the first posting announces money moving.
+        await publish("wallet.updated", {
+          userId: body.userId,
+          balance: balances.USER_MAIN,
+          bonus: balances.USER_BONUS,
+          direction: "credit",
+          amount: body.amount,
+          reason: body.reason ?? "promotional reward",
+        });
+      }
       return publicSend(req, {
         created: result.created,
-        credited: body.amount,
+        // The retry moved nothing, so it must not credit anything again.
+        credited: result.created ? body.amount : "0",
         balance: balances.USER_MAIN,
         bonus: balances.USER_BONUS,
       });
     } catch (err) {
+      if (err instanceof IdempotencyConflictError) {
+        return deny(reply, 409, ERROR_CODES.IDEMPOTENCY_CONFLICT, err.message);
+      }
       req.log.error({ err }, "bonus credit failed");
       return deny(reply, 502, ERROR_CODES.SERVICE_UNAVAILABLE, "bonus credit failed");
     }

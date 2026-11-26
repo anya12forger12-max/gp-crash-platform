@@ -1,5 +1,11 @@
+import Decimal from "decimal.js";
 import { describe, it, expect, beforeEach } from "vitest";
-import { DoubleEntryLedger, UnbalancedJournalError, InsufficientFundsError } from "../src/ledger.js";
+import {
+  DoubleEntryLedger,
+  IdempotencyConflictError,
+  InsufficientFundsError,
+  UnbalancedJournalError,
+} from "../src/ledger.js";
 
 /**
  * Double-entry invariants, tested against a fake that models the database's own
@@ -17,8 +23,10 @@ import { DoubleEntryLedger, UnbalancedJournalError, InsufficientFundsError } fro
  */
 function fakePool() {
   const accounts: Array<{ id: string; userId: string | null; accountType: string; currency: string; balance: string }> = [];
-  const entries: Array<{ id: string; referenceType: string; referenceId: string }> = [];
+  const entries: Array<{ id: string; referenceType: string; referenceId: string; description: string | null }> = [];
   const lines: Array<{ entryId: string; accountId: string; amount: string }> = [];
+  const wallets: Array<{ id: string; userId: string; balance: string; currency: string }> = [];
+  const txs: Array<{ id: string; walletId: string; amount: string; balanceAfter: string; key: string }> = [];
   let seq = 0;
   const state = {
     /** set to true once, to prove a failed post leaves nothing behind */
@@ -55,13 +63,39 @@ function fakePool() {
       return { rows: [{ id }] };
     }
     if (/INSERT INTO journal_entries/i.test(sql)) {
-      const [referenceType, referenceId] = params as [string, string];
+      const [referenceType, referenceId, description] = params as [string, string, string | null];
       if (entries.some((e) => e.referenceType === referenceType && e.referenceId === referenceId)) {
         return { rows: [] };
       }
       const id = `entry-${++seq}`;
-      entries.push({ id, referenceType, referenceId });
+      entries.push({ id, referenceType, referenceId, description });
       return { rows: [{ id }] };
+    }
+    if (/UPDATE journal_entries SET description/i.test(sql)) {
+      const [description, id] = params as [string, string];
+      const entry = entries.find((e) => e.id === id)!;
+      entry.description = description;
+      return { rows: [] };
+    }
+    if (/SELECT description FROM journal_entries/i.test(sql)) {
+      const [referenceType, referenceId] = params as [string, string];
+      return {
+        rows: entries
+          .filter((e) => e.referenceType === referenceType && e.referenceId === referenceId)
+          .map((e) => ({ description: e.description })),
+      };
+    }
+    if (/SELECT la\.user_id::text AS "userId"/i.test(sql)) {
+      const [referenceType, referenceId] = params as [string, string];
+      const entry = entries.find((e) => e.referenceType === referenceType && e.referenceId === referenceId);
+      return {
+        rows: entry
+          ? lines.filter((l) => l.entryId === entry.id).map((l) => {
+              const account = accounts.find((a) => a.id === l.accountId)!;
+              return { userId: account.userId, accountType: account.accountType, amount: l.amount };
+            })
+          : [],
+      };
     }
     if (/INSERT INTO journal_lines/i.test(sql)) {
       const [entryId, accountId, amount] = params as [string, string, string];
@@ -87,13 +121,39 @@ function fakePool() {
           .map((a) => ({ accountType: a.accountType, balance: a.balance })),
       };
     }
+    if (/SELECT id, balance::text, currency FROM wallets/i.test(sql)) {
+      const wallet = wallets.find((w) => w.userId === params[0]);
+      return { rows: wallet ? [{ id: wallet.id, balance: wallet.balance, currency: wallet.currency }] : [] };
+    }
+    if (/SELECT t\.id, t\.balance_after::text/i.test(sql)) {
+      const tx = txs.find((t) => t.key === params[0]);
+      const wallet = wallets.find((w) => w.id === tx?.walletId);
+      return {
+        rows: tx && wallet ? [{ id: tx.id, balance_after: tx.balanceAfter, user_id: wallet.userId, amount: tx.amount }] : [],
+      };
+    }
+    if (/INSERT INTO wallet_transactions/i.test(sql)) {
+      const [walletId, , amount, balanceAfter, , , key] = params as [string, string, string, string, string, string, string];
+      const id = `tx-${++seq}`;
+      txs.push({ id, walletId, amount, balanceAfter, key });
+      return { rows: [{ id }] };
+    }
+    if (/UPDATE wallets SET balance/i.test(sql)) {
+      const [balance, id] = params as [string, string];
+      const wallet = wallets.find((w) => w.id === id)!;
+      wallet.balance = balance;
+      return { rows: [] };
+    }
     return { rows: [] as unknown[] };
   };
 
   return {
     state,
     accounts,
+    entries,
     lines,
+    wallets,
+    txs,
     async connect() {
       return { query, release: () => undefined };
     },
@@ -341,5 +401,89 @@ describe("bonus balance is not withdrawable", () => {
     await expect(
       ledger.debitBonusFirst({ userId: UID, amount: "500", referenceId: "b1", referenceType: "BET" }),
     ).rejects.toBeInstanceOf(InsufficientFundsError);
+  });
+});
+
+describe("replay returns the original result", () => {
+  let pool: ReturnType<typeof fakePool>;
+  let ledger: DoubleEntryLedger;
+
+  beforeEach(() => {
+    pool = fakePool();
+    ledger = new DoubleEntryLedger(pool as never);
+  });
+
+  it("replays the stored balance_after unpadded and refuses a different amount", async () => {
+    // the opening balance exists in both the wallet and its ledger account
+    pool.accounts.push({ id: "acct-opening", userId: UID, accountType: "USER_MAIN", currency: "COIN", balance: "10.00000000" });
+    pool.wallets.push({ id: "wallet-1", userId: UID, balance: "10.00000000", currency: "COIN" });
+    const input = {
+      userId: UID,
+      amount: "10",
+      type: "deposit" as const,
+      referenceType: "payment",
+      referenceId: null,
+      idempotencyKey: "replay-key-1",
+    };
+    const first = await ledger.postMovement(input, new Decimal("10"));
+    expect(first).toMatchObject({ ok: true, created: true, balance: "20.00000000" });
+
+    // A later movement updates the wallet, but replay still reports the first one.
+    pool.wallets[0]!.balance = "99.00000000";
+    const replay = await ledger.postMovement(input, new Decimal("10"));
+    expect(replay).toMatchObject({ ok: true, created: false, balance: "20" });
+
+    const conflict = await ledger.postMovement({ ...input, amount: "11" }, new Decimal("11"));
+    expect(conflict).toMatchObject({ ok: false, code: "IDEMPOTENCY_CONFLICT" });
+    expect(pool.txs).toHaveLength(1);
+  });
+
+  it("returns the balances captured by the original bonus credit", async () => {
+    await ledger.postJournal({
+      referenceType: "DEPOSIT",
+      referenceId: "dep-1",
+      lines: [
+        { accountType: "USER_MAIN", userId: UID, amount: "10" },
+        { accountType: "PLATFORM_REVENUE", amount: "-10" },
+      ],
+    });
+    const bonus = (referenceId: string, amount: string) =>
+      ledger.postJournal({
+        referenceType: "REWARD",
+        referenceId,
+        description: "welcome bonus",
+        captureBalances: true,
+        lines: [
+          { accountType: "USER_BONUS", userId: UID, amount },
+          { accountType: "PLATFORM_REVENUE", amount: `-${amount}` },
+        ],
+      });
+    const first = await bonus("reward-1", "5");
+    expect(first.created).toBe(true);
+    expect(first.balances).toMatchObject({ USER_MAIN: "10.00000000", USER_BONUS: "5.00000000" });
+
+    // another reward moves today's balances; the earlier replay must not follow it
+    await bonus("reward-2", "3");
+    const replay = await bonus("reward-1", "5");
+    expect(replay.created).toBe(false);
+    expect(replay.balances).toMatchObject({ USER_MAIN: "10.00000000", USER_BONUS: "5.00000000" });
+
+    await expect(bonus("reward-1", "9")).rejects.toBeInstanceOf(IdempotencyConflictError);
+  });
+
+  it("refuses a legacy reward replay rather than quoting today's balances as original", async () => {
+    const lines = [
+      { accountType: "USER_BONUS" as const, userId: UID, amount: "5" },
+      { accountType: "PLATFORM_REVENUE" as const, amount: "-5" },
+    ];
+    await ledger.postJournal({ referenceType: "REWARD", referenceId: "legacy-reward", lines });
+    await expect(
+      ledger.postJournal({
+        referenceType: "REWARD",
+        referenceId: "legacy-reward",
+        captureBalances: true,
+        lines,
+      }),
+    ).rejects.toBeInstanceOf(IdempotencyConflictError);
   });
 });
