@@ -744,6 +744,15 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
     return reply.code(200).send({ status: "ok", service: "game" });
   });
 
+  app.get("/ready", async (_req, reply) => {
+    try {
+      await repo.listGames();
+      return reply.code(200).send({ status: "ready" });
+    } catch {
+      return reply.code(503).send({ status: "not_ready", reason: "database unavailable" });
+    }
+  });
+
   // ---------- public: games ----------
   app.get("/v1/games", async (_req, reply) => {
     const rows = await repo.listGames();

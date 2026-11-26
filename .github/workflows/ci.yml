@@ -108,6 +108,14 @@ jobs:
           node scripts/deploy-readiness-check.mjs
           node --test scripts/ota-publish.test.mjs scripts/deploy-readiness-check.test.mjs
 
+      # The Kubernetes manifests are generated from the production Compose file.
+      # Re-run the generator in CI so a hand-edited or stale manifest cannot pass
+      # review, then prove the whole set renders with placeholder values only.
+      - name: Kubernetes manifests stay generated and render cleanly
+        run: |
+          python3 -m pip install --quiet pyyaml
+          bash scripts/k8s-check.sh
+
   dependencies:
     name: dependencies
     runs-on: ubuntu-latest

@@ -109,6 +109,14 @@ export async function buildPromotionsService(deps: PromotionsAppDeps): Promise<F
   };
 
   app.get("/health", async () => ({ status: "ok", service: "promotions" }));
+  app.get("/ready", async (_req, reply) => {
+    try {
+      await repo.listActive(new Date().toISOString());
+      return reply.code(200).send({ status: "ready" });
+    } catch {
+      return reply.code(503).send({ status: "not_ready", reason: "database unavailable" });
+    }
+  });
 
   // List active promotions
   app.get("/v1/promotions", async (req, reply) => {

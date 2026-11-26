@@ -112,6 +112,12 @@ export function findDeployArtifactIssues(root = ROOT) {
     ".github/workflows/deploy.yml": ["pnpm migrate", "docker-compose.prod.yml", "Rollback on failed smoke test"],
     ".github/workflows/ota.yml": ["pnpm ota:publish", "OTA_SERVICE_TOKEN"],
     ".github/workflows/android.yml": ["verify --verbose", "ANDROID_KEYSTORE_BASE64"],
+    "scripts/k8s-generate.sh": ["infra/k8s", "gp-runtime"],
+    "scripts/k8s-render.sh": ["__ADMIN_CIDRS__", "K8S_REDIS_HOST"],
+    "scripts/k8s-check.sh": ["k8s-generate.sh", "readinessProbe"],
+    ".github/workflows/deploy-k8s.yml": ["k8s-render.sh", "KUBE_CONFIG", "Roll back on failed rollout"],
+    "infra/k8s/secret-keys.txt": ["JWT_ACCESS_SECRET"],
+    "infra/k8s/kustomization.yaml": ["deployments.yaml"],
   };
   for (const [file, needles] of Object.entries(required)) {
     const full = path.join(root, file);
