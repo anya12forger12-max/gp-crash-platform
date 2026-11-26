@@ -153,8 +153,6 @@ jobs:
     needs: [prepare, build, migrate]
     if: needs.prepare.outputs.enabled == 'true'
     runs-on: ubuntu-latest
-    env:
-      KUBECONFIG: ${{ runner.temp }}/gp-kubeconfig
     steps:
       - uses: actions/checkout@v4
       - uses: azure/setup-kubectl@v4
@@ -171,6 +169,7 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
+          export KUBECONFIG="$RUNNER_TEMP/gp-kubeconfig"
           printf '%s\n' "$KUBE_CONFIG" > "$KUBECONFIG"
 
           # The rendered stream lives outside the checkout: no cluster detail is
@@ -203,6 +202,7 @@ jobs:
         run: |
           set -uo pipefail
           umask 077
+          export KUBECONFIG="$RUNNER_TEMP/gp-kubeconfig"
           printf '%s\n' "$KUBE_CONFIG" > "$KUBECONFIG"
           for deployment in $(kubectl get deployments -n gp -o name 2>/dev/null); do
             kubectl rollout undo "$deployment" -n gp || true
