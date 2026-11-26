@@ -4,6 +4,8 @@ Date: 2026-11-26
 Branch: `feat/cyberpunk-vegas-landing`  
 Scope: production-grade startup, rendering, API and stability work on the existing NeonVegas / Neo-2077 app. No gameplay, auth, wallet, responsible-gaming or visual contract was intentionally changed.
 
+> **Status of this report:** the "remaining limitations" and the conclusion in sections 8–9 describe the Phase 58 baseline only. The later Phase 59 work measured on the final HEAD met the LCP, Lighthouse-score and chunk-size targets that were unmet here. See `PHASE59_PERFORMANCE_REPORT.md`, especially §7, for the authoritative final figures.
+
 ## 1. Method and environment
 
 - The Vite dev server is not usable in this environment: it fails with `Transforming destructuring to the configured target environment ("chrome87", "edge88", "es2020", "firefox78", "safari14" + 2 overrides) is not supported yet`. All browser measurements and QA therefore used the **production build** served at `http://127.0.0.1:5173`, with `/v1` proxied to the local gateway.
