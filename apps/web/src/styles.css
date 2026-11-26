@@ -96,6 +96,18 @@
 }
 
 @layer components {
+  .neo-interactive-card {
+    transform-style: preserve-3d;
+    will-change: transform;
+  }
+  .neo-card-glare {
+    mix-blend-mode: screen;
+    opacity: 0;
+  }
+  .neo-interactive-card:hover .neo-card-glare {
+    opacity: 1;
+  }
+
   .safe-top {
     padding-top: env(safe-area-inset-top, 0px);
   }

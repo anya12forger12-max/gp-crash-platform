@@ -1,4 +1,6 @@
+import { forwardRef } from "react";
 import type { ButtonHTMLAttributes, ReactNode } from "react";
+import { useMagnetic } from "./interactions.js";
 
 export type ButtonVariant = "primary" | "success" | "warning" | "ghost" | "danger";
 export type ButtonSize = "sm" | "md" | "lg";
@@ -17,7 +19,6 @@ const VARIANTS: Record<ButtonVariant, string> = {
 };
 
 const SIZES: Record<ButtonSize, string> = {
-  // every size clears the 44x44 minimum tap target
   sm: "h-11 px-3 text-[var(--text-sm)] rounded-[var(--radius-input)]",
   md: "h-12 px-4 text-[var(--text-base)] rounded-[var(--radius-input)]",
   lg: "h-14 px-5 text-[var(--text-lg)] rounded-[var(--radius-lg)]",
@@ -28,25 +29,37 @@ export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   size?: ButtonSize;
   loading?: boolean;
   fullWidth?: boolean;
+  magnetic?: boolean;
   children?: ReactNode;
 }
 
-export function Button({
-  variant = "primary",
-  size = "md",
-  loading = false,
-  fullWidth = false,
-  disabled,
-  className = "",
-  children,
-  ...rest
-}: ButtonProps) {
+export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button(
+  {
+    variant = "primary",
+    size = "md",
+    loading = false,
+    fullWidth = false,
+    magnetic = true,
+    disabled,
+    className = "",
+    children,
+    ...rest
+  },
+  forwardedRef,
+) {
+  const magneticRef = useMagnetic(0.16, magnetic && !(disabled || loading));
+  const ref = (node: HTMLButtonElement | null) => {
+    magneticRef.current = node;
+    if (typeof forwardedRef === "function") forwardedRef(node);
+    else if (forwardedRef) forwardedRef.current = node;
+  };
   return (
     <button
+      ref={ref}
       type="button"
-      // disabled while loading so a slow request can never be double-submitted
       disabled={disabled || loading}
       aria-busy={loading || undefined}
+      data-interactive="button"
       className={[
         "group relative inline-flex items-center justify-center gap-2 overflow-hidden font-display font-bold tracking-tight select-none",
         "transition-[filter,transform,box-shadow,border-color] duration-press ease-out",
@@ -59,7 +72,6 @@ export function Button({
       ].join(" ")}
       {...rest}
     >
-      {/* light sweep — decorative only, never contributes text to a11y queries */}
       <span
         aria-hidden
         className="pointer-events-none absolute inset-y-0 -left-full w-1/2 rotate-12 bg-gradient-to-r from-transparent via-white/25 to-transparent transition-[left] duration-slow ease-out group-hover:left-[140%]"
@@ -70,7 +82,7 @@ export function Button({
       </span>
     </button>
   );
-}
+});
 
 export function Spinner({ size = 20, className = "" }: { size?: number; className?: string }) {
   return (

@@ -1,17 +1,36 @@
+import { forwardRef } from "react";
 import type { HTMLAttributes, ReactNode } from "react";
+import { useTilt } from "./interactions.js";
 
 /* ---------- surfaces ---------- */
 
 export function Card({
   className = "",
+  interactive = false,
   children,
   ...rest
-}: HTMLAttributes<HTMLDivElement> & { children?: ReactNode }) {
+}: HTMLAttributes<HTMLDivElement> & { interactive?: boolean; children?: ReactNode }) {
+  const tiltRef = useTilt(7, interactive);
+  const ref = (node: HTMLDivElement | null) => {
+    tiltRef.current = node;
+  };
   return (
     <div
-      className={`panel relative overflow-hidden rounded-[var(--radius-card)] ${className}`}
+      ref={ref}
+      data-interactive={interactive ? "card" : undefined}
+      className={`panel relative overflow-hidden rounded-[var(--radius-card)] transition-[transform,box-shadow,border-color] duration-press ease-out ${interactive ? "neo-interactive-card cursor-pointer hover:shadow-md" : ""} ${className}`}
       {...rest}
     >
+      {interactive ? (
+        <span
+          aria-hidden
+          className="pointer-events-none absolute inset-0 opacity-0 transition-opacity duration-press neo-card-glare"
+          style={{
+            background:
+              "radial-gradient(circle at var(--glare-x, 50%) var(--glare-y, 50%), color-mix(in srgb, white 18%, transparent), transparent 42%)",
+          }}
+        />
+      ) : null}
       {children}
     </div>
   );
@@ -98,6 +117,7 @@ export function Chip({
     <button
       type="button"
       aria-pressed={active}
+      data-interactive="chip"
       className={[
         "min-h-11 shrink-0 rounded-[var(--radius-chip)] border px-3 text-[var(--text-sm)] font-semibold",
         "transition-all duration-press ease-out active:scale-[0.97]",

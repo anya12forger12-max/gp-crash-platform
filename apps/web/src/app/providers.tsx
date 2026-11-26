@@ -2,13 +2,17 @@ import type { ReactNode } from "react";
 import { Provider, useStore } from "react-redux";
 import { store } from "./store.js";
 import { RealtimeProvider } from "../realtime/RealtimeProvider.js";
+import { NeoCursor } from "../components/interaction/cursor.js";
 
 export function AppProviders({ children }: { children: ReactNode }) {
   return (
     <Provider store={store}>
       {/* inside the store Provider so the socket can dispatch; outside the router
           so it survives navigation between the lobby and the crash screen */}
-      <RealtimeProvider>{children}</RealtimeProvider>
+      <RealtimeProvider>
+        {children}
+        <NeoCursor />
+      </RealtimeProvider>
     </Provider>
   );
 }
