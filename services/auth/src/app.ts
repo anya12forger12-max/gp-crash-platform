@@ -229,6 +229,9 @@ export async function buildAuthService(opts: AuthBuildOptions): Promise<FastifyI
       username: user.username,
       referralCode: body.referralCode,
       deviceId: body.deviceId,
+      // An explicit declaration is not identity evidence and never sets an
+      // attestation to `verified`, but it is an auditable part of registration.
+      ageConfirmed: body.ageConfirmed === true,
     });
 
     return reply.code(201).send(

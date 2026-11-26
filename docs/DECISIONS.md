@@ -506,7 +506,7 @@ Three go/no-go decisions resolved:
 
 - **Game name selection**: ✅ decided (2026-11-08) — final name adopted: **Aviator**. Wired into app header (`apps/web/src/components/app-shell.tsx`), `apps/web/index.html` title, `apps/web/public/manifest.json` (name + short_name), landing hero/footer, referral share copy, Android shell `appName`/launcher strings, and landing page (server + template). Trademark clearance for "Aviator" in the operating jurisdictions remains a human/legal step before public release; code cannot clear trademarks.
 - **Terms of service / privacy policy**: not drafted. Legal documents requiring counsel. Reference them from the landing page footer and settings screen once written; they govern real-money/gambling terms even in free-play mode.
-- **Age verification**: ✅ built — `/v1/player/attestation` endpoint records attestation outcome; responsible-gaming screen shows attestation status.
+- **Age verification**: declaration intake is built — registration carries an explicit 18+ checkbox into the `user.registered` event; `POST /v1/player/age-verification` checks a DOB server-side (whole years, never stored) and creates only a `pending` attestation. `/v1/player/attestation` exposes status and the responsible-gaming screen shows it. A declaration is not identity evidence: the vendor/operator callback that writes a `verified` outcome is still a human integration, and play stays refused until it arrives.
 - **Maximum bet limits**: ✅ built — `/v1/player/limits` enforces deposit/loss/session limits; player can only lower, never raise.
 - **Self-exclusion program**: ✅ built — `/v1/player/exclusions` with one-way exclusion, no lifting route by design.
 
@@ -816,3 +816,32 @@ Three go/no-go decisions resolved:
 - **Rules dialog**: The canonical SPA had no header menu, so the legacy tutorial
   is reachable from a `? Rules` button inside the crash HUD. The copy states the
   server-authoritative contract and makes no payout promise.
+
+## Player-protection and support-access enforcement (Phase 42)
+- **One decision, every money path**: the shared checker in `@gp/config` is used
+  by the HTTP gateway, both realtime bet handlers and the wallet's final credit/
+  debit choke point. The wallet checks `deposit`, `bet` and `withdrawal` but
+  deliberately releases `payout`, `refund` and reversal credits already owed to
+  a player: a self-exclusion must not become a custody failure. Webhooks and
+  internal bet debits no longer bypass the control, and a missing RG URL is a
+  hard startup error outside development/test.
+- **Session and stake are part of the decision**: the gateway and realtime send
+  the login `sid` (from auth's own `created_at`, so a refresh cannot reset the
+  clock) and the stake being wagered. The evaluator implements the previously
+  enumerated `SESSION_LIMIT_REACHED` branch, projects the stake against the
+  rolling loss cap, and keeps a separate `control` action for the routes an
+  excluded player must still reach to see why they were stopped. Control-state
+  paths are cached on the same `rg:decision:*` prefix the service invalidates,
+  so a newly set exclusion clears every cached view within the write itself.
+- **Age declaration is not identity evidence**: registration carries an explicit
+  18+ declaration into the audited `user.registered` event; the RG screen
+  submits a DOB that is checked server-side (whole years, never persisted) and
+  stored only as a `pending` attestation. The existing vendor/operator callback
+  is still the only thing that can write `verified`, and play stays refused
+  until then. No `percentage` progress is shown for any indeterminate state.
+- **Support access is least-privilege and auditable**: `admin-risk` remains the
+  only operator entry point. Support agents see only unassigned or self-assigned
+  tickets, out-of-scope access is denied with an audit entry, ticket reads
+  require a justification, and reply/assign/status/escalate require a fresh
+  TOTP step-up. Scope and justification are written into the hash-chained audit
+  trail, and the gateway forwards `x-totp` unchanged.

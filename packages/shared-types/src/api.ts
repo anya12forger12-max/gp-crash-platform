@@ -42,6 +42,12 @@ export const registerBodySchema = z.object({
   deviceId: z.string().min(8).max(128),
   appVersion: z.string().min(1).max(32),
   referralCode: z.string().optional(),
+  /**
+   * Explicit 18+ declaration. Optional so older clients and existing tests keep
+   * working; the web register screen requires the checkbox before submitting.
+   * It is not identity evidence and never sets an attestation to `verified`.
+   */
+  ageConfirmed: z.literal(true).optional(),
 });
 export type RegisterBody = z.infer<typeof registerBodySchema>;
 
@@ -116,6 +122,8 @@ export const walletDebitSchema = z.object({
     z.string().regex(/^[0-9A-HJKMNP-TV-Z]{26}$/i),
   ]).nullish(),
   idempotencyKey: z.string().min(8).max(128),
+  /** sid of the login that requested the movement, for the session limit */
+  sessionId: z.string().min(8).max(128).optional(),
 });
 export const walletCreditSchema = z.object({
   userId: idSchema,
@@ -136,6 +144,8 @@ export const walletCreditSchema = z.object({
     z.string().regex(/^[0-9A-HJKMNP-TV-Z]{26}$/i),
   ]).nullish(),
   idempotencyKey: z.string().min(8).max(128),
+  /** sid of the login that requested the movement, for the session limit */
+  sessionId: z.string().min(8).max(128).optional(),
 });
 
 // ---------- Game bets ----------

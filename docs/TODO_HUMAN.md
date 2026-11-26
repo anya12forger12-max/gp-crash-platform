@@ -34,8 +34,12 @@ being blocked on missing values once the decisions are made.
   screening, transaction monitoring, suspicious-activity reporting.
   The detection harness (`tools/detection`) supplies signals; it is not
   a reporting system and does not know the regulator.
-- [ ] **B4 — Age-verification provider.** `responsible-gaming` records
-  attestations; the external check itself is not implemented.
+- [ ] **B4 — Age-verification provider.** `responsible-gaming` now accepts a
+  server-checked DOB declaration (`POST /v1/player/age-verification`) and stores
+  only a pending attestation; age is computed from whole years and the DOB is
+  never persisted. The external identity check/callback that turns `pending`
+  into `verified` is still a human/vendor integration. Play stays refused until
+  that verified outcome arrives.
 - [ ] **B5 — Independent RNG/odds certification** for the relevant game
   engine, plus a published fairness methodology.
 - [ ] **B6 — Tax, accounting and audit treatment** of the rake / payout

@@ -181,6 +181,62 @@ describe("the client reads what the services actually answer", () => {
     expect(feed.period).toBe("month");
     expect(feed.entries[0]).toMatchObject({ username: "a***e", win: "99" });
   });
+
+  it("reads personal limits out of the nested `{ limits, defaults, netLoss }` answer", async () => {
+    answer({
+      limits: { depositLimit: "100.00000000", lossLimit: "200.00000000", sessionLimitMinutes: 60 },
+      defaults: { depositLimit: "1000.00000000", lossLimit: "2000.00000000", sessionLimitMinutes: 240 },
+      netLoss: "12.50000000",
+    });
+
+    const result = await endpoints.playerLimits();
+
+    expect(result.limits).toMatchObject({ depositLimit: "100.00000000", sessionLimitMinutes: 60 });
+    expect(result.netLoss).toBe("12.50000000");
+  });
+
+  it("treats only a fully verified attestation as recorded", async () => {
+    answer({
+      attestation: {
+        ageStatus: "verified",
+        ageBand: "adult",
+        kycStatus: "verified",
+        kycReference: "v-1",
+        updatedAt: "2026-11-26T12:00:00.000Z",
+      },
+    });
+
+    const attestation = await endpoints.playerAttestation();
+
+    expect(attestation.verified).toBe(true);
+    expect(attestation.ageStatus).toBe("verified");
+    expect(attestation.kycStatus).toBe("verified");
+  });
+
+  it("does not claim verification from a pending or rejected attestation", async () => {
+    answer({ attestation: { ageStatus: "pending", kycStatus: "unverified", ageBand: null, kycReference: null, updatedAt: null } });
+    expect((await endpoints.playerAttestation()).verified).toBe(false);
+
+    answer({ attestation: { ageStatus: "rejected", kycStatus: "unverified", ageBand: null, kycReference: null, updatedAt: null } });
+    expect((await endpoints.playerAttestation()).verified).toBe(false);
+  });
+
+  it("sends a timed break as cooling_off and a permanent exclusion without days", async () => {
+    answer({ ok: true });
+    await endpoints.createSelfExclusion(7, "taking a break");
+    expect(JSON.parse(fetchMock.mock.calls[0]![1].body as string)).toEqual({
+      type: "cooling_off",
+      days: 7,
+      reason: "taking a break",
+    });
+
+    answer({ ok: true });
+    await endpoints.createSelfExclusion(undefined, "permanent");
+    expect(JSON.parse(fetchMock.mock.calls[1]![1].body as string)).toEqual({
+      type: "self_exclusion",
+      reason: "permanent",
+    });
+  });
 });
 
 describe("a 2xx without the API envelope fails at the client, not in a screen", () => {

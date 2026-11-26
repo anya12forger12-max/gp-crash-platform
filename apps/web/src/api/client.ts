@@ -496,6 +496,34 @@ export interface SupportTicketDetail {
   messages: SupportMessage[];
 }
 
+/** Player-facing responsible-gaming shapes, typed from the service's answers. */
+export interface PlayerLimits {
+  depositLimit?: string;
+  lossLimit?: string;
+  sessionLimitMinutes?: number;
+}
+
+export interface PlayerLimitsResponse {
+  limits: PlayerLimits | null;
+  defaults: PlayerLimits;
+  netLoss: string;
+}
+
+export type AttestationStatus = "unverified" | "pending" | "verified" | "rejected";
+
+export interface AttestationView {
+  verified: boolean;
+  ageStatus: AttestationStatus | null;
+  kycStatus: AttestationStatus | null;
+  ageBand: string | null;
+  kycReference: string | null;
+  updatedAt: string | null;
+}
+
+export interface AttestationResponse {
+  attestation: Omit<AttestationView, "verified"> | null;
+}
+
 /**
  * What auth actually answers for register/login: the user and the token pair
  * nested under `tokens` (`services/auth/src/app.ts`). It used to be typed flat
@@ -523,6 +551,7 @@ export const endpoints = {
     deviceId: string;
     appVersion: string;
     referralCode?: string;
+    ageConfirmed?: boolean;
   }) => api<AuthSessionPayload>("/v1/auth/register", { method: "POST", body, anonymous: true }),
   // the service answers `{ user }` (app.ts:287), not a bare user object
   me: () => api<{ user: { id: string; username: string; email?: string | null; role: string } }>("/v1/auth/me"),
@@ -694,28 +723,39 @@ export const endpoints = {
    * the client could do neither. Wired here rather than invented, so the client and
    * the service cannot disagree about what the controls are.
    */
-  playerLimits: () =>
-    api<{ depositLimit?: string; lossLimit?: string; sessionLimitMinutes?: number }>(
-      "/v1/player/limits",
-    ),
-  setPlayerLimits: (body: {
-    depositLimit?: string;
-    lossLimit?: string;
-    sessionLimitMinutes?: number;
-  }) => api<unknown>("/v1/player/limits", { method: "PUT", body }),
+  playerLimits: () => api<PlayerLimitsResponse>("/v1/player/limits"),
+  setPlayerLimits: (body: PlayerLimits) => api<unknown>("/v1/player/limits", { method: "PUT", body }),
   playerExclusions: () =>
     api<{
       items: Array<{ id?: string; type: string; reason?: string | null; startsAt?: string; endsAt?: string | null }>;
     }>("/v1/player/exclusions").then((r) => r.items),
-  createSelfExclusion: (days: number, reason?: string) =>
+  /**
+   * A timed break is `cooling_off` and honours `days`; a permanent exclusion is
+   * `self_exclusion` and deliberately has no end date. Sending `days` with
+   * `self_exclusion` produced a permanent exclusion while the player was told it
+   * would lapse, which is the wrong promise to make about the strongest control.
+   */
+  createSelfExclusion: (days?: number | null, reason?: string) =>
     api<unknown>("/v1/player/exclusions", {
       method: "POST",
-      body: { type: "self_exclusion", days, ...(reason ? { reason } : {}) },
+      body: days == null
+        ? { type: "self_exclusion", ...(reason ? { reason } : {}) }
+        : { type: "cooling_off", days, ...(reason ? { reason } : {}) },
+    }),
+  startAgeVerification: (dateOfBirth: string) =>
+    api<{ attestation: AttestationResponse["attestation"] }>("/v1/player/age-verification", {
+      method: "POST",
+      body: { dateOfBirth },
     }),
   playerAttestation: () =>
-    api<{ attestation: { verifiedAt?: string | null } | null }>("/v1/player/attestation").then(
-      (r) => Boolean(r.attestation?.verifiedAt),
-    ),
+    api<AttestationResponse>("/v1/player/attestation").then(({ attestation }) => ({
+      verified: attestation?.ageStatus === "verified" && attestation.kycStatus === "verified",
+      ageStatus: attestation?.ageStatus ?? null,
+      kycStatus: attestation?.kycStatus ?? null,
+      ageBand: attestation?.ageBand ?? null,
+      kycReference: attestation?.kycReference ?? null,
+      updatedAt: attestation?.updatedAt ?? null,
+    })),
 
   fairnessSeeds: () =>
     api<{ clientSeed: string; serverSeedHash: string; nonce: number }>("/v1/games/fairness/seeds"),

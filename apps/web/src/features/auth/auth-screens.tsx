@@ -244,6 +244,10 @@ export function RegisterScreen() {
   const [username, setUsername] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  // A declaration is not KYC: the service records it as `pending` and never as
+  // a verified adult. It is still a deliberate act by the player, rather than
+  // the static "18+ only" badge that could be ignored.
+  const [ageConfirmed, setAgeConfirmed] = useState(false);
   // a code captured from the landing deep link prefills the field, and a code
   // arriving while the form is open updates it live
   const [referral, setReferral] = useState(() => pendingReferral() ?? "");
@@ -272,7 +276,7 @@ export function RegisterScreen() {
   }, []);
 
   const submit = async () => {
-    if (busy) return;
+    if (busy || !ageConfirmed) return;
     setBusy(true);
     setError(null);
     try {
@@ -282,6 +286,7 @@ export function RegisterScreen() {
         password,
         deviceId: deviceId(),
         appVersion: import.meta.env.VITE_APP_VERSION,
+        ageConfirmed: true,
         // prefer whatever was captured natively over the typed field
         referralCode: pendingReferral() ?? (referral || undefined),
       });
@@ -353,9 +358,26 @@ export function RegisterScreen() {
         onChange={(e) => setReferral(e.target.value.toUpperCase())}
       />
 
+      <label className="flex cursor-pointer items-start gap-2 text-xs text-[var(--text-muted)]">
+        <input
+          type="checkbox"
+          data-testid="age-confirm"
+          className="mt-0.5 h-4 w-4 accent-[var(--primary)]"
+          checked={ageConfirmed}
+          onChange={(e) => setAgeConfirmed(e.target.checked)}
+        />
+        <span>
+          I confirm I am at least 18 years old and agree to the{" "}
+          <Link to="/legal/age-verification" className="font-bold text-[var(--primary)] hover:underline">
+            age verification policy
+          </Link>
+          . A declaration is not proof of age; verification may be required before money actions.
+        </span>
+      </label>
+
       {error ? <ErrorNotice message={error} /> : null}
 
-      <Button size="lg" fullWidth loading={busy} disabled={!username || !password} onClick={() => void submit()}>
+      <Button size="lg" fullWidth loading={busy} disabled={!username || !password || !ageConfirmed} onClick={() => void submit()}>
         <Gift size={17} /> Sign up <ArrowRight size={17} />
       </Button>
       <p className="flex items-center justify-center gap-1.5 text-[var(--text-xs)] text-[var(--text-muted)]">

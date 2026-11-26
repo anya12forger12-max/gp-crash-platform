@@ -1132,6 +1132,7 @@ services:
       RATELIMIT_MAX_REQUESTS: '120'
       RATELIMIT_WINDOW_MS: '1'
       REDIS_URL: redis://redis:6379
+      RESPONSIBLE_GAMING_URL: http://responsible-gaming:3012
       SERVICE_TOKEN: ${SERVICE_TOKEN:?required}
       TRUSTED_PROXY_IPS: 127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,fc00::/7,fe80::/10
       WALLET_URL: http://wallet:3002

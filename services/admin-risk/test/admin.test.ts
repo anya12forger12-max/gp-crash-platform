@@ -315,7 +315,7 @@ describe("admin-risk-service", () => {
       const res = await app.inject({
         method: "POST",
         url: `/v1/admin/support/tickets/${randomUUID()}/reply`,
-        headers: { authorization: `Bearer ${tokenFor(seed.id, "support")}` },
+        headers: { authorization: `Bearer ${tokenFor(seed.id, "support")}`, ...stepUp(seed) },
         payload: { body: "We are reviewing this." },
       });
       expect(res.statusCode).toBe(200);
@@ -331,11 +331,75 @@ describe("admin-risk-service", () => {
       const res = await app.inject({
         method: "POST",
         url: `/v1/admin/support/tickets/${randomUUID()}/escalate`,
-        headers: { authorization: `Bearer ${tokenFor(seed.id, "superadmin")}` },
+        headers: { authorization: `Bearer ${tokenFor(seed.id, "superadmin")}`, ...stepUp(seed) },
         payload: {},
       });
       expect(res.statusCode).toBe(200);
       expect(res.json().data.ticket.priority).toBe("high");
+    });
+
+    it("refuses a support reply without a fresh step-up code", async () => {
+      let calls = 0;
+      const fetchImpl = (async () => { calls += 1; return okResponse({ ticket: { id: "ticket-9", assignedAdminId: null } }); }) as unknown as typeof fetch;
+      const app = await build({ fetchImpl });
+      const seed = await seedAdmin(repo, { role: "support" });
+      const res = await app.inject({
+        method: "POST",
+        url: `/v1/admin/support/tickets/${randomUUID()}/reply`,
+        headers: { authorization: `Bearer ${tokenFor(seed.id, "support")}` },
+        payload: { body: "We are reviewing this." },
+      });
+      expect(res.statusCode).toBe(401);
+      expect(res.json().error.code).toBe("INVALID_OTP");
+      expect(calls).toBe(1); // only the scope read, no mutation reached support
+      await app.close();
+    });
+
+    it("blocks one support agent from acting on another agent's ticket", async () => {
+      let calls = 0;
+      const fetchImpl = (async () => {
+        calls += 1;
+        return okResponse({ ticket: { id: "ticket-10", assignedAdminId: "other-agent" }, message: { id: "msg-x" } });
+      }) as unknown as typeof fetch;
+      const app = await build({ fetchImpl });
+      const seed = await seedAdmin(repo, { role: "support" });
+      const res = await app.inject({
+        method: "POST",
+        url: `/v1/admin/support/tickets/${randomUUID()}/reply`,
+        headers: { authorization: `Bearer ${tokenFor(seed.id, "support")}`, ...stepUp(seed) },
+        payload: { body: "We are reviewing this." },
+      });
+      expect(res.statusCode).toBe(403);
+      expect(res.json().error.code).toBe("FORBIDDEN");
+      expect(calls).toBe(1);
+      expect(repo.auditLog.some((e) => e.action === "SUPPORT_TICKET_SCOPE_DENIED")).toBe(true);
+      await app.close();
+    });
+
+    it("requires a written justification before opening a ticket's contents", async () => {
+      const app = await build({
+        fetchImpl: (async () => okResponse({ ticket: { id: "ticket-11", assignedAdminId: null }, messages: [] })) as unknown as typeof fetch,
+      });
+      const seed = await seedAdmin(repo, { role: "support" });
+      const res = await app.inject({
+        method: "POST",
+        url: `/v1/admin/support/tickets/${randomUUID()}/view`,
+        headers: { authorization: `Bearer ${tokenFor(seed.id, "support")}` },
+        payload: { justification: "x" },
+      });
+      expect(res.statusCode).toBe(400);
+      expect(res.json().error.code).toBe("VALIDATION_ERROR");
+
+      const ok = await app.inject({
+        method: "POST",
+        url: `/v1/admin/support/tickets/${randomUUID()}/view`,
+        headers: { authorization: `Bearer ${tokenFor(seed.id, "support")}` },
+        payload: { justification: "Investigating the reported payout" },
+      });
+      expect(ok.statusCode).toBe(200);
+      const entry = repo.auditLog.find((e) => e.action === "SUPPORT_TICKET_VIEW");
+      expect(entry?.afterState).toMatchObject({ justification: "Investigating the reported payout" });
+      await app.close();
     });
 
     it("refuses a finance admin: the ticket surface is the support/risk family, not finance", async () => {

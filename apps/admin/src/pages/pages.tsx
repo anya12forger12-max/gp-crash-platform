@@ -755,8 +755,10 @@ export function AuditPage() {
   const [error, setError] = useState<string | null>(null);
   const load = useCallback(() => {
     setError(null);
-    adminApi<{ items: Array<{ id: string; adminId: string; action: string; createdAt: string }> }>("/v1/admin/audit-log?limit=100")
-      .then((r) => setItems(r.items)).catch((e) => setError(e instanceof Error ? e.message : "Could not load audit log"));
+    // admin-risk answers `{ entries }`; reading `{ items }` left the audit
+    // viewer permanently empty even when the chain had records.
+    adminApi<{ entries: Array<{ id: string; adminId: string; action: string; createdAt: string }> }>("/v1/admin/audit-log?limit=100")
+      .then((r) => setItems(r.entries ?? [])).catch((e) => setError(e instanceof Error ? e.message : "Could not load audit log"));
   }, []);
   useEffect(() => { load(); }, [load]);
   if (error) return <ErrorState message={error} onRetry={() => void load()} />;
@@ -833,7 +835,10 @@ export function SupportTicketsPage() {
     if (!selectedId || !replyBody.trim()) return;
     setBusy(true);
     try {
-      await adminApi(`/v1/admin/support/tickets/${selectedId}/reply`, { method: "POST", body: { body: replyBody.trim() } });
+      await adminApi(`/v1/admin/support/tickets/${selectedId}/reply`, {
+        method: "POST", body: { body: replyBody.trim() },
+        headers: { "x-totp": await stepUpTotp() },
+      });
       setReplyBody("");
       await load();
       await reloadDetail(selectedId);
@@ -845,7 +850,10 @@ export function SupportTicketsPage() {
     if (!selectedId) return;
     setBusy(true);
     try {
-      await adminApi(`/v1/admin/support/tickets/${selectedId}/escalate`, { method: "POST", body: {} });
+      await adminApi(`/v1/admin/support/tickets/${selectedId}/escalate`, {
+        method: "POST", body: {},
+        headers: { "x-totp": await stepUpTotp() },
+      });
       await load();
       await reloadDetail(selectedId);
     } catch (e) { setError(e instanceof Error ? e.message : "Could not escalate"); }
@@ -857,7 +865,10 @@ export function SupportTicketsPage() {
     if (!resolutionNote.trim()) { setError("A resolution note is required to resolve a ticket."); return; }
     setBusy(true);
     try {
-      await adminApi(`/v1/admin/support/tickets/${selectedId}/status`, { method: "PATCH", body: { status: "resolved", resolutionNote: resolutionNote.trim() } });
+      await adminApi(`/v1/admin/support/tickets/${selectedId}/status`, {
+        method: "PATCH", body: { status: "resolved", resolutionNote: resolutionNote.trim() },
+        headers: { "x-totp": await stepUpTotp() },
+      });
       setResolutionNote("");
       await load();
       await reloadDetail(selectedId);

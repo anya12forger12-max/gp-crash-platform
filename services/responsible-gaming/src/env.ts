@@ -16,6 +16,8 @@ export const responsibleGamingEnvSchema = z.object({
   SERVICE_TOKEN: z.string().min(16),
   /** refuse all play for accounts that have not completed age attestation */
   REQUIRE_AGE_ATTESTATION: z.coerce.boolean().default(true),
+  /** minimum age accepted from a date-of-birth declaration (never stored) */
+  MIN_AGE: z.coerce.number().int().min(16).max(21).default(18),
   /**
    * Hard ceiling on a single deposit, regardless of what the account's own limit
    * says. A per-account limit can be raised; this cannot be raised by a player.

@@ -143,6 +143,21 @@ export async function buildAdminService(opts: AdminAppBuildOptions): Promise<Fas
   };
 
   /**
+   * A support agent's queue is scoped to tickets assigned to them (or to the
+   * unassigned queue). Risk and superadmin retain the whole queue. Role checks
+   * alone are not access control: a `support` token must not let one agent read
+   * another agent's ticket just because both share a role.
+   */
+  const ticketInScope = (
+    admin: ReturnType<typeof adminOf>,
+    ticket: unknown,
+  ): boolean => {
+    if (admin.role !== "support") return true;
+    const assigned = (ticket as { assignedAdminId?: string | null } | undefined)?.assignedAdminId ?? null;
+    return assigned === null || assigned === undefined || assigned === admin.id;
+  };
+
+  /**
    * Step-up authentication for actions that move money or change what software
    * every client runs. A 15-minute JWT proves the operator logged in once; it
    * does not prove the person at the keyboard still holds their TOTP device.
@@ -403,6 +418,40 @@ export async function buildAdminService(opts: AdminAppBuildOptions): Promise<Fas
   // caller to have done it.
   const TICKET_AGENT_ROLES: AdminRole[] = ["support", "risk", "superadmin"];
 
+  /**
+   * Read the ticket before acting on it so scope can be enforced here, not just
+   * in the retired support service. Mutations also require a fresh TOTP: the
+   * 15-minute login token does not prove the operator is still at the keyboard.
+   */
+  const scopedTicket = async (
+    req: FastifyRequest,
+    reply: FastifyReply,
+    id: string,
+    admin: ReturnType<typeof adminOf>,
+    stepUpRequired: boolean,
+  ): Promise<boolean> => {
+    if (!supportApi) {
+      deny(reply, 503, ERROR_CODES.SERVICE_UNAVAILABLE, "support service not configured");
+      return false;
+    }
+    const found = await supportApi.getTicket(id);
+    if (!found) {
+      deny(reply, 502, ERROR_CODES.SERVICE_UNAVAILABLE, "support service unreachable");
+      return false;
+    }
+    if (!ticketInScope(admin, found.ticket)) {
+      await audit(admin.id, admin.ip, admin.ua, {
+        action: "SUPPORT_TICKET_SCOPE_DENIED", required: true,
+        targetResource: "support_ticket", targetId: id,
+        afterState: { role: admin.role, assignedAdminId: (found.ticket as { assignedAdminId?: string | null })?.assignedAdminId ?? null },
+      });
+      deny(reply, 403, ERROR_CODES.FORBIDDEN, "ticket is assigned to another support agent");
+      return false;
+    }
+    if (stepUpRequired && !(await requireStepUp(req, reply, admin.id))) return false;
+    return true;
+  };
+
   app.get("/v1/admin/support/tickets", { preHandler: requireRole(TICKET_AGENT_ROLES) }, async (req, reply) => {
     const admin = adminOf(req);
     const q = req.query as { status?: string; priority?: string; limit?: string };
@@ -413,16 +462,19 @@ export async function buildAdminService(opts: AdminAppBuildOptions): Promise<Fas
       limit: Math.min(Math.max(Number(q.limit ?? 50) || 50, 1), 200),
     });
     if (!listed) return deny(reply, 502, ERROR_CODES.SERVICE_UNAVAILABLE, "support service unreachable");
-    await audit(admin.id, admin.ip, admin.ua, { action: "SUPPORT_TICKET_LIST", targetResource: "support_ticket" });
-    return pub(reply, { tickets: listed.tickets });
+    const tickets = listed.tickets.filter((t) => ticketInScope(admin, t));
+    await audit(admin.id, admin.ip, admin.ua, {
+      action: "SUPPORT_TICKET_LIST", targetResource: "support_ticket",
+      afterState: { scope: admin.role, returned: tickets.length },
+    });
+    return pub(reply, { tickets });
   });
 
   app.get("/v1/admin/support/tickets/:id", { preHandler: requireRole(TICKET_AGENT_ROLES) }, async (req, reply) => {
     const admin = adminOf(req);
     const { id } = req.params as { id: string };
-    if (!supportApi) return deny(reply, 503, ERROR_CODES.SERVICE_UNAVAILABLE, "support service not configured");
-    const found = await supportApi.getTicket(id);
-    if (!found) return deny(reply, 502, ERROR_CODES.SERVICE_UNAVAILABLE, "support service unreachable");
+    if (!(await scopedTicket(req, reply, id, admin, false))) return reply;
+    const found = (await supportApi!.getTicket(id))!;
     await audit(admin.id, admin.ip, admin.ua, { action: "SUPPORT_TICKET_VIEW", targetResource: "support_ticket", targetId: id });
     return pub(reply, found);
   });
@@ -430,54 +482,73 @@ export async function buildAdminService(opts: AdminAppBuildOptions): Promise<Fas
   app.post("/v1/admin/support/tickets/:id/view", { preHandler: requireRole(TICKET_AGENT_ROLES) }, async (req, reply) => {
     const admin = adminOf(req);
     const { id } = req.params as { id: string };
-    if (!supportApi) return deny(reply, 503, ERROR_CODES.SERVICE_UNAVAILABLE, "support service not configured");
     const parsed = (req.body ?? {}) as { justification?: string };
-    const viewed = await supportApi.viewTicket(id, parsed.justification ?? "");
+    const justification = parsed.justification?.trim() ?? "";
+    if (justification.length < 8) {
+      return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "a justification of at least 8 characters is required to open a ticket");
+    }
+    if (!(await scopedTicket(req, reply, id, admin, false))) return reply;
+    const viewed = await supportApi!.viewTicket(id, justification);
     if (!viewed) return deny(reply, 502, ERROR_CODES.SERVICE_UNAVAILABLE, "support service unreachable");
-    await audit(admin.id, admin.ip, admin.ua, { action: "SUPPORT_TICKET_VIEW", targetResource: "support_ticket", targetId: id });
+    await audit(admin.id, admin.ip, admin.ua, {
+      action: "SUPPORT_TICKET_VIEW", targetResource: "support_ticket", targetId: id,
+      afterState: { justification },
+    });
     return pub(reply, viewed);
   });
 
   app.post("/v1/admin/support/tickets/:id/reply", { preHandler: requireRole(TICKET_AGENT_ROLES) }, async (req, reply) => {
     const admin = adminOf(req);
     const { id } = req.params as { id: string };
-    if (!supportApi) return deny(reply, 503, ERROR_CODES.SERVICE_UNAVAILABLE, "support service not configured");
+    if (!(await scopedTicket(req, reply, id, admin, true))) return reply;
     const parsed = (req.body ?? {}) as { body?: string };
-    const replied = await supportApi.addReply(id, parsed.body ?? "");
+    const replied = await supportApi!.addReply(id, parsed.body ?? "");
     if (!replied) return deny(reply, 502, ERROR_CODES.SERVICE_UNAVAILABLE, "support service unreachable");
-    await audit(admin.id, admin.ip, admin.ua, { action: "SUPPORT_TICKET_REPLY", required: true, targetResource: "support_ticket", targetId: id });
+    await audit(admin.id, admin.ip, admin.ua, {
+      action: "SUPPORT_TICKET_REPLY", required: true, targetResource: "support_ticket", targetId: id,
+      afterState: { scope: admin.role, length: String(parsed.body ?? "").length },
+    });
     return pub(reply, replied);
   });
 
   app.post("/v1/admin/support/tickets/:id/assign", { preHandler: requireRole(TICKET_AGENT_ROLES) }, async (req, reply) => {
     const admin = adminOf(req);
     const { id } = req.params as { id: string };
-    if (!supportApi) return deny(reply, 503, ERROR_CODES.SERVICE_UNAVAILABLE, "support service not configured");
+    if (!(await scopedTicket(req, reply, id, admin, true))) return reply;
     const parsed = (req.body ?? {}) as { adminId?: string };
-    const assigned = await supportApi.assignTicket(id, parsed.adminId ?? "");
+    const assigned = await supportApi!.assignTicket(id, parsed.adminId ?? "");
     if (!assigned) return deny(reply, 502, ERROR_CODES.SERVICE_UNAVAILABLE, "support service unreachable");
-    await audit(admin.id, admin.ip, admin.ua, { action: "SUPPORT_TICKET_ASSIGN", required: true, targetResource: "support_ticket", targetId: id });
+    await audit(admin.id, admin.ip, admin.ua, {
+      action: "SUPPORT_TICKET_ASSIGN", required: true, targetResource: "support_ticket", targetId: id,
+      afterState: { scope: admin.role, assignedAdminId: parsed.adminId ?? null },
+    });
     return pub(reply, assigned);
   });
 
   app.patch("/v1/admin/support/tickets/:id/status", { preHandler: requireRole(TICKET_AGENT_ROLES) }, async (req, reply) => {
     const admin = adminOf(req);
     const { id } = req.params as { id: string };
-    if (!supportApi) return deny(reply, 503, ERROR_CODES.SERVICE_UNAVAILABLE, "support service not configured");
+    if (!(await scopedTicket(req, reply, id, admin, true))) return reply;
     const parsed = (req.body ?? {}) as { status?: string; resolutionNote?: string };
-    const changed = await supportApi.changeStatus(id, parsed.status ?? "", parsed.resolutionNote ?? "");
+    const changed = await supportApi!.changeStatus(id, parsed.status ?? "", parsed.resolutionNote ?? "");
     if (!changed) return deny(reply, 502, ERROR_CODES.SERVICE_UNAVAILABLE, "support service unreachable");
-    await audit(admin.id, admin.ip, admin.ua, { action: "SUPPORT_TICKET_STATUS", required: true, targetResource: "support_ticket", targetId: id });
+    await audit(admin.id, admin.ip, admin.ua, {
+      action: "SUPPORT_TICKET_STATUS", required: true, targetResource: "support_ticket", targetId: id,
+      afterState: { scope: admin.role, status: parsed.status ?? "" },
+    });
     return pub(reply, changed);
   });
 
   app.post("/v1/admin/support/tickets/:id/escalate", { preHandler: requireRole(TICKET_AGENT_ROLES) }, async (req, reply) => {
     const admin = adminOf(req);
     const { id } = req.params as { id: string };
-    if (!supportApi) return deny(reply, 503, ERROR_CODES.SERVICE_UNAVAILABLE, "support service not configured");
-    const escalated = await supportApi.escalateTicket(id, (req.body as { note?: string } | undefined)?.note ?? "");
+    if (!(await scopedTicket(req, reply, id, admin, true))) return reply;
+    const escalated = await supportApi!.escalateTicket(id, (req.body as { note?: string } | undefined)?.note ?? "");
     if (!escalated) return deny(reply, 502, ERROR_CODES.SERVICE_UNAVAILABLE, "support service unreachable");
-    await audit(admin.id, admin.ip, admin.ua, { action: "SUPPORT_TICKET_ESCALATE", required: true, targetResource: "support_ticket", targetId: id });
+    await audit(admin.id, admin.ip, admin.ua, {
+      action: "SUPPORT_TICKET_ESCALATE", required: true, targetResource: "support_ticket", targetId: id,
+      afterState: { scope: admin.role },
+    });
     return pub(reply, escalated);
   });
 

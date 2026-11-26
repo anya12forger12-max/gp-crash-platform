@@ -142,4 +142,67 @@ describe("responsible-gambling controls", () => {
     await waitFor(() => expect(screen.getByTestId("current-limits")).toBeTruthy());
     expect(screen.getByText(/not recorded/i)).toBeTruthy();
   });
+
+  it("renders the personal limits the service actually nests under `limits`", async () => {
+    limits.mockResolvedValue({
+      limits: { depositLimit: "100.00000000", lossLimit: "200.00000000", sessionLimitMinutes: 60 },
+      defaults: { depositLimit: "1000.00000000", lossLimit: "2000.00000000", sessionLimitMinutes: 240 },
+      netLoss: "12.50000000",
+    });
+    renderPage();
+    const text = (await screen.findByTestId("current-limits")).textContent ?? "";
+    expect(text).toContain("100.00000000");
+    expect(text).toContain("200.00000000");
+    expect(text).toContain("60 min");
+    expect(text).not.toContain("platform default");
+  });
+
+  it("reads the real attestation statuses instead of a missing verifiedAt field", async () => {
+    attestation.mockResolvedValue({
+      verified: true,
+      ageStatus: "verified",
+      kycStatus: "verified",
+      ageBand: "adult",
+      kycReference: "v-1",
+      updatedAt: "2026-11-26T12:00:00.000Z",
+    });
+    renderPage();
+    await waitFor(() => expect(screen.getByTestId("age-status").textContent).toMatch(/verified/i));
+    expect(screen.getByText(/recorded/i)).toBeTruthy();
+
+    attestation.mockResolvedValue({
+      verified: false,
+      ageStatus: "pending",
+      kycStatus: "unverified",
+      ageBand: null,
+      kycReference: null,
+      updatedAt: null,
+    });
+    renderPage();
+    await waitFor(() => expect(screen.getAllByTestId("age-status")[1]?.textContent).toMatch(/pending/i));
+  });
+
+  it("labels a timed break as cooling off rather than permanent self-exclusion", async () => {
+    renderPage();
+    await waitFor(() => expect(screen.getByTestId("exclude-7")).toBeTruthy());
+    fireEvent.click(screen.getByTestId("exclude-7"));
+    await waitFor(() => expect(createExclusion).toHaveBeenCalledWith(7));
+
+    exclusions.mockResolvedValue([{ type: "cooling_off", startsAt: "2026-11-26T12:00:00.000Z", endsAt: "2026-12-03T12:00:00.000Z" }]);
+    renderPage();
+    expect(await screen.findByText(/cooling off is active/i)).toBeTruthy();
+    expect(screen.getByTestId("exclusion-list").textContent).toMatch(/cooling off until 2026-12-03/i);
+  });
+
+  it("offers a permanent self-exclusion with no end date", async () => {
+    renderPage();
+    await waitFor(() => expect(screen.getByTestId("exclude-permanent")).toBeTruthy());
+    fireEvent.click(screen.getByTestId("exclude-permanent"));
+    await waitFor(() => expect(createExclusion).toHaveBeenCalledWith());
+
+    exclusions.mockResolvedValue([{ type: "self_exclusion", startsAt: "2026-11-26T12:00:00.000Z", endsAt: null }]);
+    renderPage();
+    expect(await screen.findByText(/self-exclusion is active/i)).toBeTruthy();
+    expect(screen.getByTestId("exclusion-list").textContent).toMatch(/permanent/i);
+  });
 });

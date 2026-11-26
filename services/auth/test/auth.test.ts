@@ -76,6 +76,20 @@ describe("auth-service", () => {
     await app.close();
   });
 
+  it("carries the explicit 18+ declaration into the registration event without treating it as verification", async () => {
+    const app = await buildApp();
+    const res = await app.inject({
+      method: "POST", url: "/v1/auth/register",
+      payload: { ...registerBody, username: "adult", ageConfirmed: true },
+    });
+    expect(res.statusCode).toBe(201);
+    expect(published).toContainEqual(expect.objectContaining({
+      type: "user.registered",
+      payload: expect.objectContaining({ ageConfirmed: true }),
+    }));
+    await app.close();
+  });
+
   it("issues an access token the rest of the platform can verify with the access secret", async () => {
     /**
      * The gateway's request auth and realtime's handshake verify ACCESS tokens
