@@ -103,16 +103,20 @@ responses are stubs; no secrets, real payments or real bets are involved.
   segregation of player funds, independent RNG certification, tax/audit
   treatment, and store-policy review. None of these is implemented here.
 
-## Working-tree state and approvals
+## Commit and approvals
 
-- The deployment tooling, docs, scripts and monitoring assets remain
-  **uncommitted** in the working tree. They have not been pushed.
-- Concurrent child agents did commit and push other verified work without an
-  explicit approval for those commits: `294e0bb` (dependency overrides) was
-  pushed to `origin/feat/aviator-protocol-adapter`, while `ffccb65` (accessible
-  input labels and wallet retry UI) and `a63c970` (demo-only Playwright suite)
-  are local commits ahead of origin. No history was rewritten and no production
-  deploy was attempted.
+- The deployment tooling, docs, scripts, monitoring assets and this report were
+  committed as `711cff6` and pushed to `origin/feat/aviator-protocol-adapter`
+  after approval. The commit was cherry-picked onto the then-current remote tip
+  rather than force-pushed; no history was rewritten.
+- Concurrent child agents had earlier pushed other verified work without an
+  explicit approval for each individual commit: `294e0bb` (dependency
+  overrides), `ffccb65` (accessible input labels and wallet retry UI),
+  `a63c970` (demo-only Playwright suite) and subsequent dependency-security
+  commits. Those changes are in the remote branch history.
+- The exact pushed tree was re-validated: lint, typecheck and unit tests pass,
+  `check:all` passes 218/218 integration tests, Playwright reports 20 passed and
+  1 optional skip, and `ci-readiness` passes. No production deploy was attempted.
 - Nothing in this report should be read as a production-readiness claim: the
   legal/compliance blockers and the manual infrastructure configuration listed
   above are still open.
