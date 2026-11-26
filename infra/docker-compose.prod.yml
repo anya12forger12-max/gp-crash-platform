@@ -1,0 +1,579 @@
+# GP production stack for a single VPS.
+#
+# STANDALONE BY DESIGN. infra/docker-compose.stack.yml is a GENERATED local/dev
+# stack: its gateway publishes 8080, Postgres publishes a host port, its service
+# env hardcodes localhost dev origins/providers, and Compose merges (rather than
+# removes) port lists in an overlay. An overlay therefore cannot reliably turn
+# that file into a production deployment. This file is the production source of
+# truth; the generated stack stays untouched for local work. All required
+# services (Postgres, Redis, 21 app services, landing, optional SPA/admin, nginx)
+# are declared here.
+#
+# Usage (secrets come from a chmod 600 env file, never from this repo):
+#   docker compose --env-file .env.production \
+#     -f infra/docker-compose.prod.yml \
+#     -f infra/docker-compose.monitoring.yml up -d --remove-orphans
+#
+# Only nginx publishes ports, and only 80/443. Postgres, Redis and every service
+# port stay on the internal `gp` network; service-to-service URLs use those
+# network names, never host loopback addresses.
+#
+# nginx templates are rendered at container start with envsubst; mount real
+# certificates at ${NGINX_CERTS_DIR:-./certs} (fullchain.pem + privkey.pem).
+
+name: gp-prod
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+x-limits-small: &limits-small
+  resources:
+    limits:
+      cpus: "0.50"
+      memory: 512M
+    reservations:
+      cpus: "0.05"
+      memory: 128M
+
+x-limits-medium: &limits-medium
+  resources:
+    limits:
+      cpus: "1.00"
+      memory: 1G
+    reservations:
+      cpus: "0.10"
+      memory: 256M
+
+x-limits-large: &limits-large
+  resources:
+    limits:
+      cpus: "2.00"
+      memory: 2G
+    reservations:
+      cpus: "0.25"
+      memory: 512M
+
+# Shared configuration for every Node service. Zod schemas strip unknown keys,
+# so extra keys inherited from this anchor are harmless. All secrets are
+# interpolated from the env file at deploy time; none are stored here.
+x-service-base: &service-base
+  restart: unless-stopped
+  networks: [gp]
+  logging: *logging
+  environment: &common-env
+    NODE_ENV: production
+    LOG_LEVEL: info
+    SERVICE_TOKEN: ${SERVICE_TOKEN:?set SERVICE_TOKEN in .env.production}
+    WALLET_SERVICE_TOKEN: ${WALLET_SERVICE_TOKEN:?set WALLET_SERVICE_TOKEN in .env.production}
+    JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:?set JWT_ACCESS_SECRET in .env.production}
+    JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:?set JWT_REFRESH_SECRET in .env.production}
+    ADMIN_JWT_SECRET: ${ADMIN_JWT_SECRET:?set ADMIN_JWT_SECRET in .env.production}
+    CORS_ORIGIN: ${CORS_ORIGIN:?set CORS_ORIGIN in .env.production}
+    REDIS_URL: redis://redis:6379
+    AUTH_URL: http://auth:3001
+    WALLET_URL: http://wallet:3002
+    GAME_URL: http://game:3003
+    HISTORY_URL: http://history:3005
+    PAYMENT_URL: http://payment:3006
+    ADMIN_RISK_URL: http://admin-risk:3011
+    REALTIME_URL: http://realtime:3010
+    OTA_URL: http://ota:3009
+    REFERRAL_URL: http://referral:3008
+    RESPONSIBLE_GAMING_URL: http://responsible-gaming:3012
+    REWARDS_URL: http://rewards:3013
+    TOURNAMENTS_URL: http://tournaments:3014
+    PROMOTIONS_URL: http://promotions:3022
+    API_GATEWAY_URL: http://api-gateway:8080
+    CDN_BASE_URL: ${CDN_BASE_URL:?set CDN_BASE_URL in .env.production}
+    CRYPTO_PROVIDER_BASE_URL: ${CRYPTO_PROVIDER_BASE_URL:?set CRYPTO_PROVIDER_BASE_URL in .env.production}
+    FIAT_PROVIDER_BASE_URL: ${FIAT_PROVIDER_BASE_URL:?set FIAT_PROVIDER_BASE_URL in .env.production}
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    networks: [gp]
+    logging: *logging
+    environment:
+      POSTGRES_USER: gp
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env.production}
+      POSTGRES_DB: gp
+      # No host port: only containers on gp can reach 5432.
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U gp -d gp"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    deploy: *limits-large
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    networks: [gp]
+    logging: *logging
+    # AOF for stream/session durability; noeviction because Redis Streams and
+    # rate-limit state must fail loudly rather than silently drop events.
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory-policy", "noeviction"]
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli ping | grep -q PONG"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    deploy: *limits-medium
+
+  api-gateway:
+    <<: *service-base
+    image: ${GP_IMAGE_REGISTRY:-ghcr.io/gp}/api-gateway:${GP_IMAGE_TAG:-latest}
+    # No `ports`: nginx is the only public entry point and proxies /v1 and /ws.
+    environment:
+      <<: *common-env
+      TRUSTED_PROXY_IPS: ${TRUSTED_PROXY_IPS:-172.28.0.10}
+    depends_on:
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/v1/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    deploy: *limits-large
+
+  auth:
+    <<: *service-base
+    image: ${GP_IMAGE_REGISTRY:-ghcr.io/gp}/auth:${GP_IMAGE_TAG:-latest}
+    environment:
+      <<: *common-env
+      DATABASE_URL: postgres://gp:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env.production}@postgres:5432/gp?options=-csearch_path%3Dauth
+      OTP_HASH_KEY: ${OTP_HASH_KEY:?set OTP_HASH_KEY in .env.production}
+    depends_on: &db-redis-deps
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3001/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    deploy: *limits-medium
+
+  wallet:
+    <<: *service-base
+    image: ${GP_IMAGE_REGISTRY:-ghcr.io/gp}/wallet:${GP_IMAGE_TAG:-latest}
+    environment:
+      <<: *common-env
+      DATABASE_URL: postgres://gp:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env.production}@postgres:5432/gp?options=-csearch_path%3Dwallet
+    depends_on: *db-redis-deps
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3002/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    deploy: *limits-medium
+
+  game:
+    <<: *service-base
+    image: ${GP_IMAGE_REGISTRY:-ghcr.io/gp}/game:${GP_IMAGE_TAG:-latest}
+    environment:
+      <<: *common-env
+      DATABASE_URL: postgres://gp:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env.production}@postgres:5432/gp?options=-csearch_path%3Dgame
+    depends_on: *db-redis-deps
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3003/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    deploy: *limits-medium
+
+  realtime:
+    <<: *service-base
+    image: ${GP_IMAGE_REGISTRY:-ghcr.io/gp}/realtime:${GP_IMAGE_TAG:-latest}
+    environment:
+      <<: *common-env
+      # Socket.io's Redis adapter makes nodes stateless; no sticky sessions.
+      REALTIME_SOCKET_PATH: /socket.io/
+    depends_on:
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3010/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    deploy: *limits-large
+
+  history:
+    <<: *service-base
+    image: ${GP_IMAGE_REGISTRY:-ghcr.io/gp}/history:${GP_IMAGE_TAG:-latest}
+    environment:
+      <<: *common-env
+      DATABASE_URL: postgres://gp:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env.production}@postgres:5432/gp?options=-csearch_path%3Dhistory
+    depends_on: *db-redis-deps
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3005/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    deploy: *limits-small
+
+  payment:
+    <<: *service-base
+    image: ${GP_IMAGE_REGISTRY:-ghcr.io/gp}/payment:${GP_IMAGE_TAG:-latest}
+    environment:
+      <<: *common-env
+      DATABASE_URL: postgres://gp:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env.production}@postgres:5432/gp?options=-csearch_path%3Dpayment
+      CRYPTO_CONFIRMATIONS: ${CRYPTO_CONFIRMATIONS:-BTC:3,ETH:12,TRX:20,SOL:31}
+      CRYPTO_WEBHOOK_SECRET: ${CRYPTO_WEBHOOK_SECRET:?set CRYPTO_WEBHOOK_SECRET in .env.production}
+      FIAT_WEBHOOK_SECRET: ${FIAT_WEBHOOK_SECRET:?set FIAT_WEBHOOK_SECRET in .env.production}
+      PAYOUT_API_URL: ${PAYOUT_API_URL:?set PAYOUT_API_URL in .env.production}
+      PAYOUT_API_TOKEN: ${PAYOUT_API_TOKEN:?set PAYOUT_API_TOKEN in .env.production}
+      WITHDRAW_REVIEW_THRESHOLD: ${WITHDRAW_REVIEW_THRESHOLD:-1000}
+    depends_on: *db-redis-deps
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3006/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    deploy: *limits-medium
+
+  vip:
+    <<: *service-base
+    image: ${GP_IMAGE_REGISTRY:-ghcr.io/gp}/vip:${GP_IMAGE_TAG:-latest}
+    environment:
+      <<: *common-env
+      DATABASE_URL: postgres://gp:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env.production}@postgres:5432/gp?options=-csearch_path%3Dvip
+    depends_on: *db-redis-deps
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3007/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    deploy: *limits-small
+
+  referral:
+    <<: *service-base
+    image: ${GP_IMAGE_REGISTRY:-ghcr.io/gp}/referral:${GP_IMAGE_TAG:-latest}
+    environment:
+      <<: *common-env
+      DATABASE_URL: postgres://gp:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env.production}@postgres:5432/gp?options=-csearch_path%3Dreferral
+    depends_on: *db-redis-deps
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3008/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    deploy: *limits-small
+
+  ota:
+    <<: *service-base
+    image: ${GP_IMAGE_REGISTRY:-ghcr.io/gp}/ota:${GP_IMAGE_TAG:-latest}
+    environment:
+      <<: *common-env
+      DATABASE_URL: postgres://gp:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env.production}@postgres:5432/gp?options=-csearch_path%3Dota
+      APK_DOWNLOAD_URL: ${APK_DOWNLOAD_URL:?set APK_DOWNLOAD_URL in .env.production}
+      REQUIRE_BUNDLE_CHECKSUM: "true"
+    depends_on: *db-redis-deps
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3009/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    deploy: *limits-small
+
+  admin-risk:
+    <<: *service-base
+    image: ${GP_IMAGE_REGISTRY:-ghcr.io/gp}/admin-risk:${GP_IMAGE_TAG:-latest}
+    environment:
+      <<: *common-env
+      DATABASE_URL: postgres://gp:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env.production}@postgres:5432/gp?options=-csearch_path%3Dadmin
+      ADMIN_JWT_TTL_MS: "900000"
+      TRUSTED_PROXY_IPS: ${TRUSTED_PROXY_IPS:-172.28.0.10}
+      SEED_ADMIN_EMAIL: ${SEED_ADMIN_EMAIL:?set SEED_ADMIN_EMAIL in .env.production}
+      SEED_ADMIN_PASSWORD: ${SEED_ADMIN_PASSWORD:?set SEED_ADMIN_PASSWORD in .env.production}
+      SUPPORT_URL: ${SUPPORT_URL:-https://support.invalid}
+    depends_on: *db-redis-deps
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3011/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    deploy: *limits-medium
+
+  responsible-gaming:
+    <<: *service-base
+    image: ${GP_IMAGE_REGISTRY:-ghcr.io/gp}/responsible-gaming:${GP_IMAGE_TAG:-latest}
+    environment:
+      <<: *common-env
+      DATABASE_URL: postgres://gp:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env.production}@postgres:5432/gp?options=-csearch_path%3Dresponsible_gaming
+      ALLOW_OPERATOR_LIMIT_RAISE: "false"
+      DECISION_TTL_SECONDS: "15"
+      DEFAULT_DEPOSIT_LIMIT: "1000"
+      DEFAULT_SESSION_LIMIT_MINUTES: "120"
+      DEFAULT_WEEKLY_LOSS_LIMIT: "2000"
+      MAX_DEPOSIT_AMOUNT: "10000"
+    depends_on: *db-redis-deps
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3012/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    deploy: *limits-small
+
+  rewards:
+    <<: *service-base
+    image: ${GP_IMAGE_REGISTRY:-ghcr.io/gp}/rewards:${GP_IMAGE_TAG:-latest}
+    environment:
+      <<: *common-env
+      DATABASE_URL: postgres://gp:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env.production}@postgres:5432/gp?options=-csearch_path%3Drewards
+      MONETARY_REWARDS_ENABLED: "false"
+      MAX_MONETARY_REWARD: "50"
+    depends_on: *db-redis-deps
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3013/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    deploy: *limits-small
+
+  tournaments:
+    <<: *service-base
+    image: ${GP_IMAGE_REGISTRY:-ghcr.io/gp}/tournaments:${GP_IMAGE_TAG:-latest}
+    environment:
+      <<: *common-env
+      DATABASE_URL: postgres://gp:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env.production}@postgres:5432/gp?options=-csearch_path%3Dtournaments
+      ENTRY_FEE_CAP: "100"
+      MAX_ENTRIES: "10000"
+      SETTLE_ATTEMPTS: "3"
+    depends_on: *db-redis-deps
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3014/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    deploy: *limits-small
+
+  # Forked @gg game services. They arrived with their own upstream ports and are
+  # addressable by name on gp; the gateway does not route to them yet
+  # (docs/DECISIONS.md). They are kept in production so they stay deployable and
+  # observable without a second compose file.
+  chat:
+    <<: *service-base
+    image: ${GP_IMAGE_REGISTRY:-ghcr.io/gp}/chat:${GP_IMAGE_TAG:-latest}
+    environment:
+      <<: *common-env
+      DATABASE_URL: postgres://gp:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env.production}@postgres:5432/gp?options=-csearch_path%3Dchat
+    depends_on: *db-redis-deps
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3016/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    deploy: *limits-small
+
+  codenames:
+    <<: *service-base
+    image: ${GP_IMAGE_REGISTRY:-ghcr.io/gp}/codenames:${GP_IMAGE_TAG:-latest}
+    environment:
+      <<: *common-env
+      DATABASE_URL: postgres://gp:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env.production}@postgres:5432/gp?options=-csearch_path%3Dcodenames
+    depends_on: *db-redis-deps
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3017/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    deploy: *limits-small
+
+  game-engine:
+    <<: *service-base
+    image: ${GP_IMAGE_REGISTRY:-ghcr.io/gp}/game-engine:${GP_IMAGE_TAG:-latest}
+    environment:
+      <<: *common-env
+      DATABASE_URL: postgres://gp:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env.production}@postgres:5432/gp?options=-csearch_path%3Dgame_engine
+    depends_on: *db-redis-deps
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3018/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    deploy: *limits-small
+
+  gin-rummy:
+    <<: *service-base
+    image: ${GP_IMAGE_REGISTRY:-ghcr.io/gp}/gin-rummy:${GP_IMAGE_TAG:-latest}
+    environment:
+      <<: *common-env
+      DATABASE_URL: postgres://gp:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env.production}@postgres:5432/gp?options=-csearch_path%3Dgin_rummy
+    depends_on: *db-redis-deps
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3019/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    deploy: *limits-small
+
+  leaderboard:
+    <<: *service-base
+    image: ${GP_IMAGE_REGISTRY:-ghcr.io/gp}/leaderboard:${GP_IMAGE_TAG:-latest}
+    environment:
+      <<: *common-env
+      DATABASE_URL: postgres://gp:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env.production}@postgres:5432/gp?options=-csearch_path%3Dleaderboard
+    depends_on: *db-redis-deps
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3020/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    deploy: *limits-small
+
+  pictionary:
+    <<: *service-base
+    image: ${GP_IMAGE_REGISTRY:-ghcr.io/gp}/pictionary:${GP_IMAGE_TAG:-latest}
+    environment:
+      <<: *common-env
+      DATABASE_URL: postgres://gp:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env.production}@postgres:5432/gp?options=-csearch_path%3Dpictionary
+    depends_on: *db-redis-deps
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3021/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    deploy: *limits-small
+
+  promotions:
+    <<: *service-base
+    image: ${GP_IMAGE_REGISTRY:-ghcr.io/gp}/promotions:${GP_IMAGE_TAG:-latest}
+    environment:
+      <<: *common-env
+      DATABASE_URL: postgres://gp:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env.production}@postgres:5432/gp?options=-csearch_path%3Dpromotions
+    depends_on: *db-redis-deps
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3022/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    deploy: *limits-small
+
+  # Flask landing / APK download page. The signed release APK is baked into the
+  # image by CI (or mounted by the CI job); nothing is published except via nginx.
+  landing:
+    image: ${GP_IMAGE_REGISTRY:-ghcr.io/gp}/landing:${GP_IMAGE_TAG:-latest}
+    restart: unless-stopped
+    networks: [gp]
+    logging: *logging
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8090/healthz || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    deploy: *limits-small
+
+  # Optional self-hosted SPA / admin dashboard images (built and pushed by CI).
+  # If the SPA is served from Vercel/CDN and admin from an internal host, leave
+  # these profiles off; nginx resolves those upstreams lazily and will not fail
+  # to start when the containers are absent.
+  web:
+    profiles: ["frontend"]
+    image: ${GP_IMAGE_REGISTRY:-ghcr.io/gp}/web:${GP_IMAGE_TAG:-latest}
+    restart: unless-stopped
+    networks: [gp]
+    logging: *logging
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:80/ || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+    deploy: *limits-small
+
+  admin:
+    profiles: ["admin-ui"]
+    image: ${GP_IMAGE_REGISTRY:-ghcr.io/gp}/admin:${GP_IMAGE_TAG:-latest}
+    restart: unless-stopped
+    networks: [gp]
+    logging: *logging
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:80/ || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+    deploy: *limits-small
+
+  nginx:
+    image: nginx:1.27-alpine
+    restart: unless-stopped
+    # 80 = ACME challenge + HTTPS redirect; 443 = all application traffic.
+    # No other service publishes a host port.
+    ports:
+      - "80:80"
+      - "443:443"
+    networks:
+      gp:
+        ipv4_address: 172.28.0.10
+    logging: *logging
+    volumes:
+      - ./nginx/prod.conf:/etc/nginx/templates/prod.conf.template:ro
+      - ./nginx/security-headers.conf:/etc/nginx/snippets/security-headers.conf:ro
+      - ${NGINX_CERTS_DIR:-./certs}:/etc/nginx/certs:ro
+    environment:
+      DOMAIN: ${DOMAIN:?set DOMAIN in .env.production}
+    # envsubst is fed only DOMAIN, so nginx's own $variables survive untouched.
+    command:
+      - /bin/sh
+      - -c
+      - |
+        envsubst '$$DOMAIN' < /etc/nginx/templates/prod.conf.template > /etc/nginx/conf.d/default.conf
+        exec nginx -g 'daemon off;'
+    depends_on:
+      api-gateway:
+        condition: service_healthy
+      landing:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    deploy: *limits-small
+
+networks:
+  gp:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.28.0.0/16
+
+volumes:
+  pgdata:
+  redisdata:

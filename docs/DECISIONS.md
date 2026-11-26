@@ -858,3 +858,14 @@ Three go/no-go decisions resolved:
 - **Unknown accounts and missing OTPs get the same reset answer.** Both return
   422 `INVALID_OTP` with "OTP expired or not requested". A distinct 401
   "unknown account" would turn the recovery route into an account enumerator.
+- **Deployment targets a single VPS with Compose, not the spec's two-node/K8s
+  production shape.** `09_DEPLOYMENT.md` lists two app servers, a Postgres
+  replica and Redis Sentinel as the minimum production deployment, but no
+  provider, DNS, VPS or registry exists yet. A single-VPS Compose stack is the
+  simplest option that can actually be provisioned and verified; it is recorded
+  as a staging/demo shape, not a claim of HA or production scale. The rationale,
+  required manual steps and the conditions for revisiting Kubernetes or managed
+  datastores live in [DEPLOYMENT.md](DEPLOYMENT.md). The generated dev stack is
+  preserved untouched; `infra/docker-compose.prod.yml` is the production source
+  of truth because Compose overlays cannot remove the dev stack's published
+  ports.

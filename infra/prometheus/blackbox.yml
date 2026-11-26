@@ -1,0 +1,12 @@
+# Blackbox probe used by infra/prometheus/prometheus.yml.
+# Every service exposes GET /health (the gateway uses /v1/health, landing uses
+# /healthz); only a 200 counts as healthy.
+modules:
+  http_2xx:
+    prober: http
+    timeout: 5s
+    http:
+      valid_status_codes: [200]
+      method: GET
+      preferred_ip_protocol: ip4
+      fail_if_not_ssl: false

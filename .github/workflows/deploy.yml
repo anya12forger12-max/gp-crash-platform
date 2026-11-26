@@ -1,0 +1,253 @@
+name: Deploy
+
+# Single-VPS Docker Compose deployment over SSH. No cloud provider is assumed.
+#
+# Required GitHub secrets (set them on the `staging` and `production`
+# environments, or at repository level if the environments inherit them):
+#   GP_SSH_KEY   - private key for the deploy user (never echoed or committed)
+#   GP_HOST      - VPS hostname/IP
+#   GP_USER      - SSH user (key-only, no root login)
+#   GP_APP_DIR   - absolute directory on the VPS holding .env.production
+#                  (chmod 600), the compose files and the release scripts
+#   Recommended: GP_SSH_KNOWN_HOSTS (pinned host key; without it the first
+#   connection uses accept-new).
+#   GHCR/private registry: GP_REGISTRY, GP_REGISTRY_USER, GP_REGISTRY_TOKEN.
+#   Registry credentials on the VPS belong in GP_APP_DIR/.env.production;
+#   `packages: read` below is for any runner-side registry access.
+#
+# GitHub UI settings that YAML cannot express:
+#   Settings -> Environments -> staging and production must both exist.
+#   `production` must have required reviewers enabled: that is the manual
+#   approval gate, and it is evaluated before any step in the deploy job runs.
+#
+# Images must be published under GP_IMAGE_TAG (a commit-SHA-derived or tag
+# value) by the image build pipeline. This workflow deploys that immutable tag;
+# it never builds from the working tree and never deploys a moving tag.
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: 'Target environment'
+        type: choice
+        options:
+          - staging
+          - production
+        required: true
+        default: staging
+      tag:
+        description: 'Immutable git tag or commit SHA to deploy (empty = dispatched SHA)'
+        required: false
+        type: string
+
+permissions:
+  contents: read
+  packages: read
+
+# One in-flight deployment per environment: a second run waits instead of
+# racing the first through migrations and `docker compose up`.
+concurrency:
+  group: deploy-${{ github.event_name == 'workflow_dispatch' && inputs.environment || 'staging' }}
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: deploy to ${{ github.event_name == 'workflow_dispatch' && inputs.environment || 'staging' }}
+    runs-on: ubuntu-latest
+    # Environment protection (required reviewers on production) is configured
+    # in the GitHub UI, not here. Secrets can be scoped to either environment.
+    environment:
+      name: ${{ github.event_name == 'workflow_dispatch' && inputs.environment || 'staging' }}
+    # workflow_run fires for both pushes and PRs; only a successful push of main
+    # may auto-deploy to staging. Production is dispatch-only + manual approval.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.head_branch == 'main' &&
+       github.event.workflow_run.event == 'push')
+    env:
+      GP_SSH_KEY: ${{ secrets.GP_SSH_KEY }}
+      GP_HOST: ${{ secrets.GP_HOST }}
+      GP_USER: ${{ secrets.GP_USER }}
+      GP_APP_DIR: ${{ secrets.GP_APP_DIR }}
+      GP_SSH_KNOWN_HOSTS: ${{ secrets.GP_SSH_KNOWN_HOSTS }}
+      GP_REGISTRY: ${{ secrets.GP_REGISTRY }}
+      GP_REGISTRY_USER: ${{ secrets.GP_REGISTRY_USER }}
+      GP_REGISTRY_TOKEN: ${{ secrets.GP_REGISTRY_TOKEN }}
+      GP_TARGET_ENV: ${{ github.event_name == 'workflow_dispatch' && inputs.environment || 'staging' }}
+      GP_REF: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || inputs.tag || github.sha }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          # Deploy exactly the commit that passed CI (or the requested tag).
+          ref: ${{ env.GP_REF }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      # version is intentionally omitted: package.json's `packageManager` field
+      # pins pnpm, and specifying a second version here is a hard error
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 20
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+
+      - name: Deployment preflight
+        run: |
+          set -euo pipefail
+          bash scripts/ci-readiness.sh
+          GP_VERIFY_RUNTIME_ENV=1 bash scripts/deploy-readiness.sh
+
+      - name: Resolve immutable tag and release id
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -z "${GP_REF:-}" ]; then
+            echo '::error::no source ref resolved for deployment'
+            exit 1
+          fi
+          # A commit SHA becomes a short-SHA tag; a supplied tag is used as-is.
+          # Both are validated before being interpolated into a remote command.
+          if [[ "$GP_REF" =~ ^[0-9a-fA-F]{40}$ ]]; then
+            tag="sha-${GP_REF:0:12}"
+          elif [[ "$GP_REF" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$ ]]; then
+            tag="$GP_REF"
+          else
+            echo '::error::GP_REF is neither a commit SHA nor a valid tag'
+            exit 1
+          fi
+          if [ "$tag" = 'sha-latest' ]; then
+            echo '::error::refusing to deploy a moving tag'
+            exit 1
+          fi
+          release_id="$(bash scripts/release-id.sh)"
+          echo "GP_IMAGE_TAG=$tag" >> "$GITHUB_ENV"
+          echo "GP_RELEASE_ID=$release_id" >> "$GITHUB_ENV"
+
+      - name: Validate SSH target
+        shell: bash
+        run: |
+          set -euo pipefail
+          for name in GP_SSH_KEY GP_HOST GP_USER GP_APP_DIR; do
+            if [ -z "${!name:-}" ]; then
+              echo "::error::$name is not set (value intentionally not shown)"
+              exit 1
+            fi
+          done
+          # These values are interpolated into one remote command, so restrict
+          # them to a shell-safe character set rather than quoting blindly.
+          if ! [[ "$GP_HOST" =~ ^[A-Za-z0-9._:-]+$ ]]; then
+            echo '::error::GP_HOST contains unsupported characters'
+            exit 1
+          fi
+          if ! [[ "$GP_USER" =~ ^[A-Za-z0-9_.-]+$ ]]; then
+            echo '::error::GP_USER contains unsupported characters'
+            exit 1
+          fi
+          if ! [[ "$GP_APP_DIR" =~ ^/[A-Za-z0-9._/-]+$ ]]; then
+            echo '::error::GP_APP_DIR must be an absolute shell-safe path'
+            exit 1
+          fi
+
+          ssh_dir="$RUNNER_TEMP/gp-ssh"
+          mkdir -p "$ssh_dir"
+          chmod 700 "$ssh_dir"
+          key="$ssh_dir/id_ed25519"
+          umask 077
+          printf '%s\n' "$GP_SSH_KEY" > "$key"
+          chmod 600 "$key"
+          known="$ssh_dir/known_hosts"
+          if [ -n "$GP_SSH_KNOWN_HOSTS" ]; then
+            printf '%s\n' "$GP_SSH_KNOWN_HOSTS" > "$known"
+            strict=yes
+          else
+            : > "$known"
+            strict=accept-new
+          fi
+          {
+            printf 'Host gpssh\n'
+            printf '  HostName %s\n' "$GP_HOST"
+            printf '  User %s\n' "$GP_USER"
+            printf '  IdentityFile %s\n' "$key"
+            printf '  IdentitiesOnly yes\n'
+            printf '  BatchMode yes\n'
+            printf '  StrictHostKeyChecking %s\n' "$strict"
+            printf '  UserKnownHostsFile %s\n' "$known"
+          } > "$ssh_dir/config"
+
+      - name: Install release scripts on VPS
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Only operational scripts and reviewed infra configs are copied.
+          # Application source is never copied: the VPS runs published images.
+          tar -cf - -C "$GITHUB_WORKSPACE" \
+            scripts/deploy.sh scripts/rollback.sh scripts/backup-db.sh \
+            scripts/restore-db.sh scripts/restore-drill.sh infra \
+            | ssh -F "$RUNNER_TEMP/gp-ssh/config" gpssh \
+              "mkdir -p '$GP_APP_DIR/scripts' '$GP_APP_DIR/infra' && tar -xf - -C '$GP_APP_DIR'"
+
+      - name: Deploy release
+        id: deploy
+        shell: bash
+        run: |
+          set -euo pipefail
+          ssh -F "$RUNNER_TEMP/gp-ssh/config" gpssh \
+            "GP_APP_DIR='$GP_APP_DIR' GP_IMAGE_TAG='$GP_IMAGE_TAG' GP_RELEASE_ID='$GP_RELEASE_ID' GP_ENVIRONMENT='$GP_TARGET_ENV' bash '$GP_APP_DIR/scripts/deploy.sh'"
+
+      - name: Post-deploy health checks
+        id: health
+        shell: bash
+        run: |
+          set -euo pipefail
+          # nginx is the only published port in the production compose file.
+          ssh -F "$RUNNER_TEMP/gp-ssh/config" gpssh \
+            'curl -fsS --max-time 10 http://127.0.0.1/health >/dev/null'
+
+      # deploy.sh already rolls back if it fails mid-rollout. This step covers
+      # the remaining case: the rollout succeeded but the independent health
+      # check from the runner failed.
+      - name: Rollback on failed health check
+        id: rollback
+        if: failure() && steps.deploy.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo 'deploy: health checks failed after rollout; rolling back'
+          ssh -F "$RUNNER_TEMP/gp-ssh/config" gpssh \
+            "GP_APP_DIR='$GP_APP_DIR' GP_ENVIRONMENT='$GP_TARGET_ENV' bash '$GP_APP_DIR/scripts/rollback.sh'"
+
+      - name: Deployment summary
+        if: always()
+        shell: bash
+        env:
+          DEPLOY_OUTCOME: ${{ steps.deploy.outcome }}
+          HEALTH_OUTCOME: ${{ steps.health.outcome }}
+          ROLLBACK_OUTCOME: ${{ steps.rollback.outcome }}
+        run: |
+          set -euo pipefail
+          outcome="$DEPLOY_OUTCOME"
+          if [ "$DEPLOY_OUTCOME" != 'success' ]; then
+            outcome=failed
+          elif [ "$HEALTH_OUTCOME" != 'success' ]; then
+            outcome=rolled-back
+          fi
+          {
+            echo '## Deployment'
+            echo ''
+            echo '| Field | Value |'
+            echo '| --- | --- |'
+            echo "| Environment | $GP_TARGET_ENV |"
+            echo "| Image tag | $GP_IMAGE_TAG |"
+            echo "| Release ID | $GP_RELEASE_ID |"
+            echo "| Source ref | $GP_REF |"
+            echo "| Rollout | $DEPLOY_OUTCOME |"
+            echo "| Health check | $HEALTH_OUTCOME |"
+            echo "| Automatic rollback | ${ROLLBACK_OUTCOME:-skipped} |"
+            echo "| Final status | $outcome |"
+          } >> "$GITHUB_STEP_SUMMARY"

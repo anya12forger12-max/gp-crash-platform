@@ -4,6 +4,15 @@ name: CI
 # that exists precisely because the equivalent check could not be trusted to
 # catch one. Notes on why each is strict live in the commit history; the short
 # version is that a gate that cannot fail, or that flakes, is worse than no gate.
+#
+# Deployment configuration (see deploy.yml; configured in the GitHub UI, never
+# in this file):
+#   Repository/environment secrets: GP_SSH_KEY, GP_HOST, GP_USER, GP_APP_DIR.
+#   GHCR/private registry: GP_REGISTRY, GP_REGISTRY_USER, GP_REGISTRY_TOKEN and
+#   the `packages: read` permission declared in deploy.yml.
+#   Environments: `staging` and `production`. Production protection (required
+#   reviewers = manual approval) is configured at
+#   Settings -> Environments -> production; YAML cannot express it.
 
 on:
   push:
@@ -22,7 +31,7 @@ concurrency:
 env:
   # keep the working tree on the real code: packages are consumed as source, and
   # a compiled artifact checked in is a supply-chain problem, not a convenience
-  CI: "true"
+  CI: 'true'
 
 jobs:
   secrets:
@@ -51,7 +60,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # fail the build rather than only annotating: a leaked key must block
-          GITLEAKS_ENABLE_UPLOAD_ARTIFACT: "false"
+          GITLEAKS_ENABLE_UPLOAD_ARTIFACT: 'false'
 
       # gitleaks covers history; this local gate covers the release-specific
       # material (signing properties, Firebase configs, bundled PEM files) that
@@ -108,13 +117,34 @@ jobs:
       - name: typecheck
         run: pnpm -r typecheck
 
+  format:
+    name: format
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      # version is intentionally omitted: package.json's `packageManager` field
+      # pins pnpm, and specifying a second version here is a hard error
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 20
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+
+      # Scoped to release infrastructure on purpose. Application sources and
+      # the older APK/OTA workflows predate this formatter and are currently
+      # unformatted; a whole-tree check would be permanently red and therefore
+      # useless. Expand the scope only as those files are normalized.
+      - name: release infrastructure formatting
+        run: pnpm exec prettier --check .github/workflows/ci.yml .github/workflows/deploy.yml .prettierrc
+
   test:
     name: test
     runs-on: ubuntu-latest
     services:
       redis:
         image: redis:7-alpine
-        ports: ["6379:6379"]
+        ports: ['6379:6379']
         options: >-
           --health-cmd "redis-cli ping"
           --health-interval 5s
@@ -142,6 +172,48 @@ jobs:
           .venv/bin/pip install -q -r requirements.txt
           .venv/bin/python -m pytest test -q
 
+  security:
+    name: security
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      # version is intentionally omitted: package.json's `packageManager` field
+      # pins pnpm, and specifying a second version here is a hard error
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 20
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+
+      # --audit-level=high is the policy: high and critical advisories block a
+      # release, moderate ones are recorded but do not fail the build. gitleaks
+      # and the tracked-file scans in the `secrets` job cover source secrets;
+      # this job covers dependency advisories.
+      - name: dependency audit (high and critical)
+        run: pnpm audit --audit-level=high
+
+  readiness:
+    name: readiness
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+      # The preflight parses migration files; Node is the same tool the
+      # migrations themselves use and is deliberately present here.
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 20
+          cache: pnpm
+
+      # Checks deploy configuration names and file shape; no secret value is
+      # read or logged. A release that cannot be deployed must fail here, not
+      # halfway through a production rollout.
+      - name: deployment readiness
+        run: bash scripts/ci-readiness.sh
+
   detection:
     name: detection
     runs-on: ubuntu-latest
@@ -149,7 +221,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
-          python-version: "3.12"
+          python-version: '3.12'
       - name: red-team harness tests
         run: |
           cd tools/detection
@@ -277,7 +349,7 @@ jobs:
   build:
     name: build
     runs-on: ubuntu-latest
-    needs: [static, test]
+    needs: [static, test, security, readiness]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       # version is intentionally omitted: package.json's `packageManager` field

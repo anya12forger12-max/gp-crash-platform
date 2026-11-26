@@ -1,0 +1,126 @@
+# Deployment report
+
+**Deployment status: NOT DEPLOYED.** No cloud account, VPS, DNS zone, TLS
+certificate, registry credential, GitHub environment, provider key or signing
+keystore is configured. Nothing has been launched. This repository remains a
+partial implementation and is **not** a licensed real-money platform; the
+legal/compliance blockers in the root [README.md](README.md) are unchanged.
+
+## Delivered ecosystem
+
+| Area | Location | Status |
+|---|---|---|
+| Browser E2E suite (demo-only, stubbed API) | [playwright.config.ts](playwright.config.ts), [tests/e2e/](tests/e2e/README.md) | Delivered; 20 passed, 1 optional admin-dashboard test skipped |
+| Conservative HTTP load probe | [tests/performance/load-check.mjs](tests/performance/load-check.mjs), [tests/performance/README.md](tests/performance/README.md) | Delivered; syntax checked; not executed (no approved target) |
+| Environment strategy | [docs/ENV.md](docs/ENV.md) | Delivered; validator added at `scripts/validate-env.mjs` |
+| Deployment architecture and first-deploy runbook | [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) | Delivered |
+| Release/approval/rollback process | [docs/RELEASE.md](docs/RELEASE.md) | Delivered |
+| Daily operations and incidents | [docs/RUNBOOK.md](docs/RUNBOOK.md) | Delivered |
+| Backup, restore and drills | [docs/BACKUP_RESTORE.md](docs/BACKUP_RESTORE.md) | Delivered |
+| Production compose / nginx / secrets | `infra/docker-compose.prod.yml`, `infra/nginx/prod.conf`, `.env.production.example` | Delivered; local dev compose and generated stack preserved |
+| Monitoring assets | `infra/docker-compose.monitoring.yml`, `infra/prometheus/`, `infra/grafana/` | Delivered; 9 alert rules validated with `promtool` |
+| CI gates | `.github/workflows/ci.yml` | Extended with scoped format, security audit and readiness jobs |
+| Production deploy workflow | `.github/workflows/deploy.yml` | Delivered; staging auto-promotion, production dispatch with environment approval |
+
+The E2E suite covers homepage availability, login happy path and invalid
+credentials, protected-route redirect, lobby, demo game, demo wallet integrity,
+tournaments, profile, notifications, admin permission denial, realtime
+indicator, mobile viewport, backend 500 interception and offline/retry. All API
+responses are stubs; no secrets, real payments or real bets are involved.
+
+## CI/CD workflow
+
+- `ci.yml` runs on pushes/PRs: install, lint, typecheck, unit tests, integration
+  services, and artefact checks (migrations, Dockerfiles, URLs, money routes).
+- `ota-publish.yml` builds the web app for `web-v*` tags, hashes the bundle and
+  publishes it to object storage with a placeholder upload command.
+- `apk-release.yml` builds/signs the Android artefacts for `apk-v*`/`v*` tags.
+- `audit-services.yml` provides repository/service auditing.
+- `deploy.yml` promotes successful `main` CI runs to `staging` automatically and
+  deploys `production` only via `workflow_dispatch`. Both use GitHub
+  environments; named reviewers for `production` must be configured in the
+  GitHub UI before that environment can be approved.
+- The deploy path is immutable: a git SHA/tag selects images, pre-deploy backups
+  run first, migrations are serial, health checks gate the rollout, and a failed
+  health check triggers automatic rollback to the previous recorded tag.
+- OTA and APK publication remain manual approvals; a green CI run alone is not
+  a production release.
+
+## Security configuration
+
+- Gateway verifies player access tokens with an algorithm allowlist and
+  revocation checks; admin uses a separate secret/issuer with fingerprint
+  binding. (The audited branch still uses HS256; any RS256 migration must be a
+  separate, explicitly verified change.)
+- Admin uses a separate secret/issuer, per-endpoint RBAC, TOTP and a
+  hash-chained audit log.
+- Service-to-service calls require `X-Service-Token` compared in constant time;
+  wallet money routes require their own credential where configured.
+- CORS is restricted to explicit app/admin origins; service ports, Postgres
+  and Redis stay private; admin host is VPN/IP-allowlisted in the design.
+- Secrets live only in env files/secret stores, never in git or `VITE_*`
+  values. `.env` is gitignored; gitleaks runs in CI because push protection is
+  not actually active on this repository plan (see root README).
+- Production error handling is generic and redacted; no stack traces or
+  provider payloads are returned to clients (see [docs/ENV.md](docs/ENV.md)).
+
+## Local validations performed
+
+| Check | Result |
+|---|---|
+| `node --check` on `validate-env.mjs` and `load-check.mjs` | PASS |
+| `bash -n` on all new shell scripts | PASS |
+| YAML parse of all workflows/compose/prometheus files | PASS |
+| `bash scripts/ci-readiness.sh` | PASS |
+| `docker compose config` (prod, prod+monitoring, all profiles) | PASS (agent validation, dummy values only) |
+| `nginx -t` on rendered `infra/nginx/prod.conf` | PASS (agent validation with test certs) |
+| `promtool check config/rules` | PASS (9 alert rules) |
+| Prettier check on new E2E/config files | PASS |
+| `pnpm -r lint` | PASS |
+| `pnpm -r typecheck` | PASS |
+| `pnpm -r test` | PASS |
+| `pnpm check:all` (static gates + integration) | PASS: 218/218 integration tests (after flushing the local Redis test DB) |
+| Browser E2E suite (`pnpm exec playwright test`) | PASS: 20 passed, 1 skipped (optional admin dashboard gate needs `E2E_ADMIN_BASE_URL`) |
+| `node scripts/validate-env.mjs staging <synthetic env>` | PASS: 64 checks, no values printed |
+| `node scripts/validate-env.mjs production <synthetic env>` | PASS: 64 checks, no values printed |
+| `pnpm audit --audit-level=high` | Configured in CI; not exercised locally (registry timeout) |
+| Load probe execution | Not run: no approved local/staging target was started |
+| Docker image builds / HTTPS health smoke | Not run: no Docker daemon and nothing is deployed |
+
+## Manual configuration still required
+
+- VPS/static IP, OS hardening, Docker/Compose/nginx/certbot installation.
+- Domain registration, DNS records for `app/api/ws/admin/cdn`, TLS certificates
+  and renewal, HSTS, admin IP allowlist.
+- SSH deploy key and host secrets; GitHub environments, reviewers and branch
+  protection; GHCR registry credentials and deploy token.
+- Object storage bucket/CDN, retention/versioning and backup encryption key.
+- Provider sandbox keys for any approved staging integration; live keys only
+  after legal signoff. Error tracker DSN, SMTP/notification credentials and
+  monitoring endpoints.
+- Android signing keystore and release credentials.
+- Legal/KYC signoff: gaming licence, KYC/AML controls, responsible gambling,
+  segregation of player funds, independent RNG certification, tax/audit
+  treatment, and store-policy review. None of these is implemented here.
+
+## Working-tree state and approvals
+
+- The deployment tooling, docs, scripts and monitoring assets remain
+  **uncommitted** in the working tree. They have not been pushed.
+- Concurrent child agents did commit and push other verified work without an
+  explicit approval for those commits: `294e0bb` (dependency overrides) was
+  pushed to `origin/feat/aviator-protocol-adapter`, while `ffccb65` (accessible
+  input labels and wallet retry UI) and `a63c970` (demo-only Playwright suite)
+  are local commits ahead of origin. No history was rewritten and no production
+  deploy was attempted.
+- Nothing in this report should be read as a production-readiness claim: the
+  legal/compliance blockers and the manual infrastructure configuration listed
+  above are still open.
+
+## Conclusion
+
+The deployment **tooling and documentation ecosystem** is in place, but
+production launch remains blocked by legal/compliance gaps and by the manual
+cloud configuration listed above. Do not describe this repository as
+production-ready or deploy it until every gate in
+[docs/RELEASE.md](docs/RELEASE.md) passes with named approvals.

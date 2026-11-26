@@ -1,0 +1,101 @@
+# GP alert rules. Thresholds follow docs/specs/09_DEPLOYMENT.md §12:
+# service down > 1m, error rate > 2% for 5m, DB/Redis down, disk > 80%,
+# memory/CPU pressure, and stale deployments.
+# Probes come from blackbox-exporter; node/postgres/redis metrics come from
+# their respective exporters. Annotations never include secrets.
+
+groups:
+  - name: gp-service-health
+    rules:
+      - alert: GPServiceDown
+        expr: probe_success{job="gp-services-blackbox"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "GP service {{ $labels.service }} is down"
+          description: "Health probe has failed for more than one minute. Check the service logs and its dependencies."
+
+      - alert: GPHigh5xxRate
+        expr: avg by (service) ((probe_http_status_code{job="gp-services-blackbox"} >= bool 500)) > 0.02
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "GP service {{ $labels.service }} is returning 5xx"
+          description: "More than 2% of health probes returned a server error over five minutes."
+
+      - alert: GPHighLatency
+        expr: max by (service) (probe_duration_seconds{job="gp-services-blackbox"}) > 0.3
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "GP service {{ $labels.service }} latency above 300 ms"
+          description: "Health probe duration has exceeded 300 ms for five minutes."
+
+  - name: gp-datastores
+    rules:
+      - alert: GPPostgresDown
+        expr: pg_up == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "PostgreSQL exporter cannot reach the database"
+          description: "pg_up is 0. Check postgres health, credentials and the gp network."
+
+      - alert: GPRedisDown
+        expr: redis_up == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Redis exporter cannot reach Redis"
+          description: "redis_up is 0. Streams, sessions and rate limits depend on Redis."
+
+  - name: gp-host-resources
+    rules:
+      - alert: GPHighMemoryPressure
+        expr: node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes < 0.10
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Host memory available below 10%"
+          description: "Less than 10% of RAM is available on {{ $labels.instance }}."
+
+      - alert: GPHighCPU
+        expr: 100 - (avg by (instance) (rate(node_cpu_seconds_total{mode="idle"}[5m])) * 100) > 85
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Host CPU above 85%"
+          description: "Sustained CPU pressure on {{ $labels.instance }} for ten minutes."
+
+      - alert: GPDiskCapacityLow
+        expr: |
+          (
+            node_filesystem_avail_bytes{fstype!~"tmpfs|overlay|squashfs",mountpoint="/"}
+              / node_filesystem_size_bytes{fstype!~"tmpfs|overlay|squashfs",mountpoint="/"}
+          ) < 0.20
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Host disk capacity below 20%"
+          description: "The root filesystem on {{ $labels.instance }} is nearly full."
+
+  - name: gp-delivery
+    rules:
+      - alert: GPDeploymentStale
+        expr: |
+          time() - gp_deployment_timestamp_seconds > 86400
+          or absent(gp_deployment_timestamp_seconds)
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "No GP deployment recorded in the last 24 hours"
+          description: "The node-exporter textfile deployment stamp is missing or older than 24 hours. Force-recreate node-exporter after a deploy."

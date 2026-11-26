@@ -19,6 +19,7 @@ production-ready.
 - [Architecture](#architecture)
 - [Getting started](#getting-started)
 - [Gates](#gates)
+- [Deployment ecosystem](#deployment-ecosystem)
 - [Security model](#security-model)
 - [Licensing and compliance](#licensing-and-compliance)
 - [Store distribution](#store-distribution)
@@ -176,6 +177,26 @@ passed every other gate:
 
 CI gates the `stray compiled artifacts` check as well, because that class of
 pollution reaches the repository through `git add -A` unnoticed.
+
+---
+
+## Deployment ecosystem
+
+The deployment/tooling side of the repository now has dedicated documentation:
+[environment strategy](docs/ENV.md), [architecture and first deploy](docs/DEPLOYMENT.md),
+[release and rollback](docs/RELEASE.md), [operations runbook](docs/RUNBOOK.md),
+[backup and restore](docs/BACKUP_RESTORE.md), and a status summary in
+[DEPLOYMENT_REPORT.md](DEPLOYMENT_REPORT.md). Browser checks live in
+[tests/e2e](tests/e2e/README.md) (demo mode, stubbed APIs, no real money) and the
+conservative HTTP probe in [tests/performance](tests/performance/README.md).
+
+The infrastructure/tooling is implemented in the repository, but **nothing is
+deployed**: no VPS, cloud credentials, DNS, TLS, registry credentials or GitHub
+environments are configured. Production launch also remains blocked by the
+legal/compliance gaps in [Licensing and compliance](#licensing-and-compliance)
+and by the manual cloud steps in [DEPLOYMENT.md](docs/DEPLOYMENT.md). These docs
+do not change the status at the top of this README: this is a partial
+implementation, not a production-ready platform.
 
 ---
 
