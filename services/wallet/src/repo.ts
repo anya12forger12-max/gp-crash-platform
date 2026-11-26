@@ -70,6 +70,13 @@ export interface WalletRepository {
    * that response shape without reopening a second code path.
    */
   getTransactionByIdempotencyKey(key: string): Promise<WalletTxRow | null>;
+  /**
+   * Optional: resolve the owner of a wallet id. The signed Aviator rollback
+   * body carries no player id, so a known original debit is resolved through its
+   * wallet row when the repository can answer that question. Implementations
+   * that do not need it remain compatible.
+   */
+  findUserByWalletId?(walletId: string): Promise<string | null>;
   listTransactions(
     userId: string,
     opts: { cursor?: string; limit: number; type?: string },
@@ -161,6 +168,11 @@ export class PgWalletRepository implements WalletRepository {
   async getTransactionByIdempotencyKey(key: string): Promise<WalletTxRow | null> {
     const res = await this.pool.query(`SELECT ${sel} FROM wallet_transactions WHERE idempotency_key = $1`, [key]);
     return res.rows[0] ? rowToTx(res.rows[0] as Record<string, unknown>) : null;
+  }
+
+  async findUserByWalletId(walletId: string): Promise<string | null> {
+    const res = await this.pool.query<{ user_id: string }>("SELECT user_id FROM wallets WHERE id = $1", [walletId]);
+    return res.rows[0]?.user_id ?? null;
   }
 
   async applyMovement(input: WalletMovementInput, signed: Money): Promise<WalletMovementResult> {

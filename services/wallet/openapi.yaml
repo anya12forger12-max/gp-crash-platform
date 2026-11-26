@@ -70,6 +70,184 @@ paths:
                 $ref: "#/components/schemas/ApiSuccess"
         "401":
           description: Missing x-user-id
+  /v1/operator/wallet/balance:
+    post:
+      summary: Signed sandbox wallet balance (prompt 1)
+      description: Signature covers the exact raw request bytes; success uses the Aviator shape, failures use the platform error envelope.
+      operationId: aviatorWalletBalance
+      security:
+        - OperatorSignature: []
+          OperatorTimestamp: []
+      parameters:
+        - name: x-signature
+          in: header
+          required: true
+          description: Hex HMAC-SHA256 of `${x-timestamp}.${rawBody}` with OPERATOR_WEBHOOK_SECRET.
+          schema:
+            type: string
+            pattern: '^[a-fA-F0-9]{64}$'
+        - name: x-timestamp
+          in: header
+          required: true
+          description: Epoch milliseconds; outside a five-minute window the call is rejected.
+          schema:
+            type: string
+            pattern: '^[0-9]{10,16}$'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AviatorWalletBalanceRequest"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AviatorWalletResponse"
+        "401":
+          description: Invalid or stale signature
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PlatformError"
+        "422":
+          description: VALIDATION_FAILED
+        "503":
+          description: Webhook secret not configured or wallet unavailable
+  /v1/operator/wallet/debit:
+    post:
+      summary: Signed sandbox wallet debit (prompt 1)
+      operationId: aviatorWalletDebit
+      security:
+        - OperatorSignature: []
+          OperatorTimestamp: []
+      parameters:
+        - name: x-signature
+          in: header
+          required: true
+          description: Hex HMAC-SHA256 of `${x-timestamp}.${rawBody}` with OPERATOR_WEBHOOK_SECRET.
+          schema:
+            type: string
+            pattern: '^[a-fA-F0-9]{64}$'
+        - name: x-timestamp
+          in: header
+          required: true
+          description: Epoch milliseconds; outside a five-minute window the call is rejected.
+          schema:
+            type: string
+            pattern: '^[0-9]{10,16}$'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AviatorWalletBody"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AviatorWalletResponse"
+        "401":
+          description: Invalid or stale signature
+        "402":
+          description: INSUFFICIENT_FUNDS
+        "409":
+          description: IDEMPOTENCY_CONFLICT
+        "422":
+          description: VALIDATION_FAILED
+        "503":
+          description: Webhook secret not configured or wallet unavailable
+  /v1/operator/wallet/credit:
+    post:
+      summary: Signed sandbox wallet credit (prompt 1)
+      operationId: aviatorWalletCredit
+      security:
+        - OperatorSignature: []
+          OperatorTimestamp: []
+      parameters:
+        - name: x-signature
+          in: header
+          required: true
+          description: Hex HMAC-SHA256 of `${x-timestamp}.${rawBody}` with OPERATOR_WEBHOOK_SECRET.
+          schema:
+            type: string
+            pattern: '^[a-fA-F0-9]{64}$'
+        - name: x-timestamp
+          in: header
+          required: true
+          description: Epoch milliseconds; outside a five-minute window the call is rejected.
+          schema:
+            type: string
+            pattern: '^[0-9]{10,16}$'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AviatorWalletBody"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AviatorWalletResponse"
+        "401":
+          description: Invalid or stale signature
+        "409":
+          description: IDEMPOTENCY_CONFLICT
+        "422":
+          description: VALIDATION_FAILED
+        "503":
+          description: Webhook secret not configured or wallet unavailable
+  /v1/operator/wallet/rollback:
+    post:
+      summary: Signed sandbox rollback (prompt 1)
+      description: A rollback of an unknown debit succeeds and reserves the original debit key so a late debit cannot be applied.
+      operationId: aviatorWalletRollback
+      security:
+        - OperatorSignature: []
+          OperatorTimestamp: []
+      parameters:
+        - name: x-signature
+          in: header
+          required: true
+          description: Hex HMAC-SHA256 of `${x-timestamp}.${rawBody}` with OPERATOR_WEBHOOK_SECRET.
+          schema:
+            type: string
+            pattern: '^[a-fA-F0-9]{64}$'
+        - name: x-timestamp
+          in: header
+          required: true
+          description: Epoch milliseconds; outside a five-minute window the call is rejected.
+          schema:
+            type: string
+            pattern: '^[0-9]{10,16}$'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AviatorRollbackBody"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AviatorWalletResponse"
+        "401":
+          description: Invalid or stale signature
+        "409":
+          description: IDEMPOTENCY_CONFLICT
+        "422":
+          description: VALIDATION_FAILED
+        "503":
+          description: Webhook secret not configured or wallet unavailable
   /internal/wallet/debit:
     post:
       summary: Debit a user's balance (only other internal services)
@@ -179,6 +357,16 @@ components:
       type: apiKey
       in: header
       name: x-user-id
+    OperatorSignature:
+      type: apiKey
+      in: header
+      name: x-signature
+      description: Hex HMAC-SHA256 of `${x-timestamp}.${rawBody}` signed with OPERATOR_WEBHOOK_SECRET.
+    OperatorTimestamp:
+      type: apiKey
+      in: header
+      name: x-timestamp
+      description: Epoch milliseconds, within five minutes of server time.
   schemas:
     WalletState:
       type: object
@@ -260,3 +448,97 @@ components:
           example: true
         data:
           type: object
+    AviatorWalletBalanceRequest:
+      type: object
+      required: [txId, playerId, currency]
+      properties:
+        txId:
+          type: string
+          minLength: 4
+          maxLength: 128
+        playerId:
+          type: string
+          format: uuid
+        currency:
+          type: string
+          minLength: 3
+          maxLength: 10
+          example: COIN
+    AviatorWalletBody:
+      type: object
+      required: [txId, playerId, amount, currency]
+      properties:
+        txId:
+          type: string
+          minLength: 4
+          maxLength: 128
+        playerId:
+          type: string
+          format: uuid
+        roundId:
+          type: string
+          format: uuid
+        betId:
+          type: string
+          format: uuid
+        amount:
+          type: string
+          description: Strictly positive 8dp money string
+          example: "25.50000000"
+        currency:
+          type: string
+          minLength: 3
+          maxLength: 10
+          example: COIN
+    AviatorRollbackBody:
+      type: object
+      required: [txId, originalTxId, reason]
+      properties:
+        txId:
+          type: string
+          minLength: 4
+          maxLength: 128
+        originalTxId:
+          type: string
+          minLength: 4
+          maxLength: 128
+        reason:
+          type: string
+          minLength: 3
+          maxLength: 64
+    AviatorWalletResponse:
+      type: object
+      required: [status, txId, balance]
+      properties:
+        status:
+          type: string
+          enum: [OK]
+        txId:
+          type: string
+          minLength: 4
+          maxLength: 128
+        balance:
+          type: string
+          description: 8dp money string
+          pattern: '^[0-9]+\.[0-9]{8}$'
+          example: "100.00000000"
+    PlatformError:
+      type: object
+      required: [request_id, error]
+      properties:
+        request_id:
+          type: string
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              type: string
+              example: UNAUTHORIZED
+            message:
+              type: string
+            details:
+              description: Validation issues when applicable
+            platformCode:
+              type: string
+              example: VALIDATION_ERROR

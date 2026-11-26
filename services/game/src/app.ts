@@ -19,6 +19,7 @@ import {
 import { createHash, randomUUID } from "node:crypto";
 import { EventBus } from "@gp/event-bus";
 import type { GameEnv } from "./env.js";
+import { registerAviatorAdapterRoutes } from "./aviator-adapter.js";
 import type { GameRepository, BetRow, RoundRow, ServerSeedRow, BlackjackHandRow, PokerTableRow } from "./repo.js";
 import type { CrashRoundEngine, PublishEvent } from "./engine.js";
 import { pad8, stakePayout, type GameRegistry } from "./engines/index.js";
@@ -2141,6 +2142,22 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
       status: "cancelled",
     });
     return pub(reply, { betId: bet.id, balance: wm.balance });
+  });
+
+  const aviatorConfig = await loadConfig();
+  registerAviatorAdapterRoutes({
+    app,
+    repo,
+    engine,
+    wallet: opts.wallet,
+    redis,
+    config: {
+      minBet: aviatorConfig.minBet,
+      maxBet: aviatorConfig.maxBet,
+      maxPayout: aviatorConfig.maxPayout,
+      houseEdge: aviatorConfig.houseEdge,
+      serviceToken: env.SERVICE_TOKEN,
+    },
   });
 
   app.get("/internal/stats/live", async (req, reply) => {

@@ -43,6 +43,20 @@ export const gatewayEnvSchema = baseEnvSchema.extend({
   PROMOTIONS_URL: z.string().url().optional(),
 
   /**
+   * Prompt 1's signed operator integration surface. Both secrets are optional
+   * so the gateway can boot without the sandbox configured; the operator routes
+   * fail closed (503) until both are present. Never log either value.
+   */
+  OPERATOR_API_KEY: z.string().min(16).optional(),
+  OPERATOR_WEBHOOK_SECRET: z.string().min(16).optional(),
+  /** Comma-separated IPv4/IPv6 addresses or IPv4 CIDRs; empty means no extra restriction. */
+  OPERATOR_IP_ALLOWLIST: z.string().default(""),
+  /** Browser origin used to build operator launch URLs; no secrets in the URL. */
+  OPERATOR_LAUNCH_BASE_URL: z.string().url().default("http://localhost:8080/"),
+  OPERATOR_RATE_LIMIT_MAX_REQUESTS: z.coerce.number().int().positive().default(120),
+  OPERATOR_RATE_LIMIT_WINDOW_MS: z.coerce.number().int().positive().default(60_000),
+
+  /**
    * Which peers may set X-Forwarded-* headers. nginx is the edge in the
    * documented deployment and overwrites XFF with `$remote_addr`; direct
    * clients must never be allowed to choose their own IP for admin token

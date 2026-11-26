@@ -98,3 +98,19 @@ Part of the OpenCode build docs. Read `00_MASTER_INSTRUCTIONS.md` first. The Web
 - Redis Streams with one consumer group per service
 - Handlers are idempotent (dedupe by event id / business id)
 - Failed events retried 5 times, then moved to `dlq:{event}`
+
+## Aviator Reference socket dialect (prompt 1)
+
+Clients may opt into `?v=1` to receive compact `t`-typed JSON frames instead of
+the colon-separated event names above. The gateway accepts both `/ws?token=…&v=1`
+and the prompt's `/v1/ws?token=…&v=1`; both translate to the same upstream
+Socket.IO mount. The canonical events remain active for existing clients. The full frame list, snapshot shape, `reqId` replay rule,
+heartbeat and reconnect behavior are in `11_AVIATOR_REFERENCE_API.md`; the
+executable schemas are in `packages/shared-types/src/aviator.ts`.
+
+Client frames: `bet`, `cancel_bet`, `cashout`, `auto_start`, `auto_stop`, `chat`,
+`ping`. Server frames: `snapshot`, `round_start`, `betting_closed`, `tick`,
+`crash`, `bet_ok`, `bet_err`, `cashout_ok`, `cashout_err`, `balance`, `feed`,
+`chat_msg`, `error`, `pong`, `ok`, `auto_stopped`. A fresh `snapshot` is always
+sent first on connect/reconnect; the server never discloses an in-flight crash
+point.

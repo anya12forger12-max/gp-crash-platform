@@ -91,6 +91,12 @@ describe("upgrade decision", () => {
     expect(decideUpgrade(req(`/ws?token=${token("u1")}`), verify)).toEqual({ action: "proxy", userId: "u1", sessionId: null });
   });
 
+  it("accepts the reference prompt's /v1/ws path with ?v=1", () => {
+    expect(decideUpgrade(req(`/v1/ws?token=${token("u1")}&v=1`), verify)).toEqual({
+      action: "proxy", userId: "u1", sessionId: null,
+    });
+  });
+
   it("lets a tokenless legacy Aviator Socket.IO upgrade through, marked for late auth", () => {
     expect(decideUpgrade(req("/socket.io/?EIO=4&transport=websocket"), verify)).toEqual({
       action: "proxy", userId: "", legacy: true,
@@ -150,6 +156,20 @@ describe("upstream url construction", () => {
 
   it("uses wss for an https upstream", () => {
     expect(new URL(buildUpstreamUrl("https://rt.example", req("/ws"), token("u1"))).protocol).toBe("wss:");
+  });
+
+  it("preserves ?v=1 for the opt-in Aviator dialect without marking it legacy", () => {
+    const url = new URL(buildUpstreamUrl(
+      "http://realtime:3010",
+      req("/ws?EIO=4&transport=websocket&v=1"),
+      token("u1"),
+    ));
+    expect(url.pathname).toBe("/socket.io/");
+    expect(url.searchParams.get("v")).toBe("1");
+    expect(url.searchParams.has("aviator")).toBe(false);
+    expect(url.searchParams.get("EIO")).toBe("4");
+    expect(url.searchParams.get("transport")).toBe("websocket");
+    expect(url.searchParams.get("token")).toBeTruthy();
   });
 
   it("tags a legacy Aviator upgrade with aviator=1 and keeps its session params", () => {

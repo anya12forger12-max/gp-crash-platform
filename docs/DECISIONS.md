@@ -82,6 +82,14 @@ Unresolved ambiguities and intentional deviations from the specs, recorded per A
 - **The admin service is the config authority; each service mirrors what it consumes via `config.updated`**: admin writes `admin.platform_config` and publishes `{ key, value }`; the game service derives its engine config from *its own* `game.platform_config`. The `config.updated` consumer therefore mirrors the incoming value into the local table (idempotent upsert) and only then re-derives and applies (`services/game/src/config-sync.ts`). This was silently broken: the consumer re-read the local table without mirroring, and nothing ever called the game repo's `setConfig`, so a superadmin's change was discarded while the service still logged `game config updated` — an actively misleading success message on a financial parameter. The handler is also `await`ed now (it was `void`-ed fire-and-forget) so a failed mirror is retried by the bus and finally dead-lettered instead of lost. Covered by `services/game/test/config-sync.test.ts` (7 tests: per-key propagation, idempotent redelivery, ignored keys, propagated persistence failure, defaults, disabled game); removing the mirror line fails 3 of them with the old values.
 - **Event-bus integration tests skip with an actionable message when Redis is absent**: they are true integration tests (Streams, consumer groups, Pub/Sub) and previously failed with an opaque `MaxRetriesPerRequestError` after a retry storm, reading like a product bug. A module-load probe (top-level await — `describe.skipIf` is resolved during collection, *before* any `beforeAll` would run) skips the suite and prints the exact `docker run` command. With Redis up, all 4 run.
 
+## Aviator Reference Prompts
+- **The five PDFs are adapters, not forks**: prompt 1's `t`-typed socket dialect and root-level `/v1/*` player routes are additive surfaces over the canonical contracts. `apps/aviator-crash` stays untouched per `00_shared_contracts.md`; `apps/web` remains the modern player app. Canonical colon-separated events keep working for existing clients.
+- **Money stays 8-decimal strings**: the prompt's `"100.00"` examples are presentation projections. Every adapter schema reuses `moneySchema`, so no new float or 2-decimal ingress exists.
+- **Engine phases are mapped, not renamed**: platform `waiting` is the betting window and is exposed as Aviator `BETTING`; `running → FLYING`, `crashed → CRASHED`, `settled → SETTLING`. A round gap with no live round is `WAITING`. No wire event is renamed.
+- **The envelope wraps, rather than replaces, the platform contract**: Aviator REST results live in `data` inside `{ request_id, success, data }`. Aviator error codes appear in `error.code` on this adapter surface, with the canonical `ERROR_CODES` value in `error.details.platformCode` so metrics keep one vocabulary.
+- **Operator calls are a fictional sandbox**: `/v1/operator/wallet/*` and `/v1/operator/*` are HMAC-signed and idempotent but settle only the internal ledger. No real operator, payment rail or personal financial data is contacted. `demo` mode never reaches the wallet.
+- **Prompt 1's illustrative `edge = 0.03` is not adopted**: fairness continues to use the platform's config-driven house edge (default `0.01`) and `computeCrashPoint`; changing it would silently change every historical payout. Signature tolerance is 5 minutes; cursors are base64url JSON bound to their collection.
+
 ## Shared Packages / Containers
 - **Service images run with `node --import tsx`**: workspace packages (`@gp/config`, `@gp/event-bus`, `@gp/shared-types`) declare `main: src/index.ts` (source). `node services/<name>/dist/index.js` cannot load the `@gp/*` package sources (`ERR_UNKNOWN_FILE_EXTENSION: Unknown file extension ".ts"`) because pnpm symlinks the workspace source into `node_modules/@gp/*`. The Dockerfile CMD is therefore `node --import tsx services/<svc>/dist/index.js`, and `tsx` is a pinned **runtime** `dependencies` entry (not devDependencies) so it survives the `node:20-alpine` production stage's `--prod` prune. `pnpm -r build` still emits each service's compiled `dist/`; only cross-package resolution needs the loader. Applied to all three service images (auth/wallet/game share the pattern; game's image was verified green first, wallet's was verified broken before the fix).
 - **Verified by container smoke test** (postgres + redis live): `/health`, `/v1/games`, `/v1/games/crash/rounds`, `/v1/games/crash/current`, `GET /internal/stats/live` (service-token) all 200; auth-required route without token → 401 `UNAUTHORIZED`. Boot log: "Server listening at http://0.0.0.0:3003", "[game] acquired leader lock", "[game] created initial server seed …".
@@ -799,5 +807,54 @@ Three go/no-go decisions resolved:
   allowlist entry. This is a deliberate fail-closed deviation from a convenient
   local default: no wildcard is present, and adding ranges is an operator
   decision, not a code default.
+
+## Prompt 1 reference API adapter (2026-11-26)
+
+- **Reference paths are additive, canonical paths are untouched.** The gateway
+  rewrites `/v1/me`, `/v1/rounds`, `/v1/bets`, `/v1/stats/top`,
+  `/v1/fairness/verify`, `/v1/rules` and `/v1/settings` to the Game service's
+  `/v1/aviator/*` adapter. Socket clients opt into `?v=1`; canonical
+  colon-delimited frames, the legacy `aviator=1` client and `/v1/games/*` remain
+  byte-for-byte unchanged for existing callers.
+- **Settings stay in the adapter's Redis surface.** Spec 11 originally said the
+  auth service owns `{ sound, language, theme }`, but auth's schema has no
+  `sound` and changing `/v1/user/settings` would alter a canonical contract.
+  Prompt 1's surface is intentionally a separate reference integration, so the
+  Game adapter owns it and the spec has been corrected rather than coupling two
+  services for a display preference.
+- **Pagination default is 50.** The shared Aviator schema originally defaulted
+  to `20`; `00_shared_contracts.md` says `50`. The shared schema and all
+  reference routes now use `50` with a hard cap of `100`.
+- **`mode: "real"` means play money.** The reference prompt's paid-launch label
+  is translated to the platform's `play` mode at schema parse time. No route,
+  token or wallet movement interprets it as real money.
+- **Launch URLs carry opaque tickets, not a second JWT credential.** The prompt
+  illustrates a short-lived signed JWT; this platform already has a verified
+  player session flow, and minting a parallel credential would need a separate
+  redemption and revocation path. `/v1/operator/launch` stores the payload under
+  a 32-hex-character random key with a 5-minute TTL, returns that key as
+  `launch`, and never puts a signing secret or player bearer token in the URL.
+- **Operator auth accepts both prompt and platform header styles.** `X-API-Key`
+  remains the canonical header; `Authorization: Bearer <operator_api_key>` is
+  also accepted on `/v1/operator/*` because the reference prompt uses it. Both
+  require `X-Timestamp` plus `X-Signature` over the exact raw bytes. The gateway
+  verifies the signature at the edge and forwards the original headers and
+  bytes to Wallet, which verifies them again; no `x-service-token` is forwarded
+  on public operator wallet calls.
+- **Signed operator routes fail closed on missing secrets.** `OPERATOR_API_KEY`
+  and `OPERATOR_WEBHOOK_SECRET` are optional at boot so unrelated routes can
+  run, but every operator route answers `503` until both are present. The
+  operator IP allowlist is empty by default and is independent of the admin
+  edge allowlist, which remains deny-all until real CIDRs are supplied.
+- **A crash frame may omit the seed.** Engine events do not always publish a
+  server seed alongside the crash multiplier, so the executable frame schema
+  makes `seed` optional. Verifying a recorded round still uses the settled
+  round REST view and `computeCrashPoint`; no in-flight outcome is disclosed.
+- **V1 sockets have their own budget and real cancellation.** The opt-in
+  dialect sits outside the canonical per-connection budget, so it enforces the
+  same ceiling itself and returns an Aviator `RATE_LIMITED` frame. `cancel_bet`
+  and the generic heartbeat no longer stop at an ack: cancellation calls the
+  Game `cancelBet` path, and V1 sockets never receive a colon-separated
+  `server:ping`.
 
 

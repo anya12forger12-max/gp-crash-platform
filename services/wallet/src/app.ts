@@ -20,6 +20,7 @@ import { pad8, type DoubleEntryLedger } from "./ledger.js";
 import type { MovementType } from "./movement.js";
 import type { WalletEnv } from "./env.js";
 import type { WalletRepository, WalletTxRow, WalletRow } from "./repo.js";
+import { registerAviatorWalletRawBody, registerAviatorWalletRoutes } from "./aviator-wallet.js";
 
 export type PublishEvent = (type: InternalEventType, payload: Record<string, unknown>) => Promise<unknown>;
 
@@ -66,6 +67,9 @@ async function buildWalletService(opts: WalletBuildOptions): Promise<WalletServi
 
   const app = Fastify({ logger: { level: env.LOG_LEVEL } });
   registerErrorHandler(app as any);
+  // Signed operator calls need the bytes as the operator sent them; install the
+  // capture hook before any route is registered so it sees /v1/operator/wallet/*.
+  registerAviatorWalletRawBody(app);
 
   const authedUserId = (req: { headers: Record<string, unknown> }): string | null => {
     const userId = req.headers["x-user-id"];
@@ -335,6 +339,19 @@ async function buildWalletService(opts: WalletBuildOptions): Promise<WalletServi
     }
     await repo.createWallet(parsed.data.userId);
   };
+
+  // Signed operator wallet sandbox (prompt 1). These routes answer with the
+  // Aviator reference shape on success and the platform error envelope on
+  // failure; all money still moves through move() above.
+  registerAviatorWalletRoutes(app, {
+    env,
+    repo,
+    move,
+    publish: async (userId) => {
+      const wallet = await repo.findWalletByUser(userId);
+      if (wallet) await publishWalletUpdate(wallet);
+    },
+  });
 
   const svc = app as unknown as WalletService;
   svc.handleUserRegistered = handleUserRegistered;

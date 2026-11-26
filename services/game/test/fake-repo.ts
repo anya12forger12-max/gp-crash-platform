@@ -6,6 +6,7 @@ import type {
   UserSeedRow,
   RoundRow,
   BetRow,
+  BetCursor,
   CreateRoundInput,
   InsertBetInput,
   BlackjackHandRow,
@@ -192,6 +193,23 @@ export class FakeGameRepository implements GameRepository {
       .slice(0, limit);
   }
 
+  async listRoundsCursor(
+    gameId: number,
+    cursor: BetCursor | null,
+    limit: number,
+  ): Promise<{ items: RoundRow[]; nextCursor: BetCursor | null }> {
+    const rows = this.rounds
+      .filter((r) => r.gameId === gameId && (r.status === "crashed" || r.status === "settled"))
+      .filter((r) => !cursor || r.createdAt < cursor.createdAt || (r.createdAt === cursor.createdAt && r.id < cursor.id))
+      .sort((a, b) => (a.createdAt === b.createdAt ? b.id.localeCompare(a.id) : b.createdAt.localeCompare(a.createdAt)));
+    const items = rows.slice(0, limit);
+    const last = items[items.length - 1];
+    return {
+      items,
+      nextCursor: rows.length > limit && last ? { createdAt: last.createdAt, id: last.id } : null,
+    };
+  }
+
   /** Set to make the next inserts throw, emulating a database failure mid-placement. */
   failInserts = false;
 
@@ -233,6 +251,35 @@ export class FakeGameRepository implements GameRepository {
 
   async listRoundBets(roundId: string): Promise<BetRow[]> {
     return this.bets.filter((b) => b.roundId === roundId);
+  }
+
+  async listUserBets(
+    userId: string,
+    cursor: BetCursor | null,
+    limit: number,
+  ): Promise<{ items: BetRow[]; nextCursor: BetCursor | null }> {
+    const rows = this.bets
+      .filter((b) => b.userId === userId)
+      .filter((b) => !cursor || b.createdAt < cursor.createdAt || (b.createdAt === cursor.createdAt && b.id < cursor.id))
+      .sort((a, b) => (a.createdAt === b.createdAt ? b.id.localeCompare(a.id) : b.createdAt.localeCompare(a.createdAt)));
+    const items = rows.slice(0, limit);
+    const last = items[items.length - 1];
+    return {
+      items,
+      nextCursor: rows.length > limit && last ? { createdAt: last.createdAt, id: last.id } : null,
+    };
+  }
+
+  async listTopSettledBets(limit: number): Promise<BetRow[]> {
+    return this.bets
+      .filter((b) => b.status === "cashed_out" && b.cashoutMultiplier !== null)
+      .sort((a, b) => {
+        const mul = toDecimal(b.cashoutMultiplier ?? "0").comparedTo(toDecimal(a.cashoutMultiplier ?? "0"));
+        if (mul !== 0) return mul;
+        const payout = toDecimal(b.payout).comparedTo(toDecimal(a.payout));
+        return payout !== 0 ? payout : b.createdAt.localeCompare(a.createdAt);
+      })
+      .slice(0, limit);
   }
 
   async setBetCashout(betId: string, multiplier: Money, payout: Money): Promise<void> {

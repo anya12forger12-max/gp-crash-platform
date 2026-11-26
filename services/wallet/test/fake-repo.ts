@@ -53,6 +53,7 @@ export class FakeWalletRepository implements WalletRepository {
    */
   async recordMovementRow(
     userId: string, type: string, signed: Decimal, balanceAfter: Decimal, idempotencyKey: string,
+    referenceType = "bet", referenceId: string | null = null,
   ): Promise<void> {
     const wallet = this.wallets.find((w) => w.userId === userId);
     if (!wallet) throw new Error(`no wallet for ${userId}`);
@@ -63,8 +64,8 @@ export class FakeWalletRepository implements WalletRepository {
       type: type as WalletTxRow["type"],
       amount: toMoney(signed),
       balanceAfter: toMoney(balanceAfter),
-      referenceType: "bet",
-      referenceId: null,
+      referenceType,
+      referenceId,
       idempotencyKey,
       createdAt: new Date().toISOString(),
     });
@@ -72,6 +73,10 @@ export class FakeWalletRepository implements WalletRepository {
 
   async getTransactionByIdempotencyKey(key: string): Promise<WalletTxRow | null> {
     return this.txs.find((t) => t.idempotencyKey === key) ?? null;
+  }
+
+  async findUserByWalletId(walletId: string): Promise<string | null> {
+    return this.wallets.find((w) => w.id === walletId)?.userId ?? null;
   }
 
   async applyMovement(input: WalletMovementInput, signed: Money): Promise<WalletMovementResult> {

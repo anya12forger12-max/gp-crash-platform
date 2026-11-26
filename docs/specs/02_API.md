@@ -212,5 +212,41 @@ Error Codes (use exactly these)
 | 422 | MFA_REQUIRED | Account has TOTP enabled; resubmit login with a `code` |
 | 429 | RATE_LIMITED | Too many requests (include retryAfter) |
 | 503 | SERVICE_UNAVAILABLE | Downstream unavailable |
+
+## Aviator Reference REST adapter (prompt 1)
+
+The additional root-level `/v1` routes below are implemented by the API Gateway
+and the Game/Wallet adapters. They use the same JWT/session checks and envelope
+as the canonical routes, and are specified in `11_AVIATOR_REFERENCE_API.md`.
+
+| Method | Endpoint | Purpose |
+|---|---|---|
+| GET | /v1/me | Player profile, currency, limits and settings |
+| GET | /v1/rounds | Recent rounds, cursor-paginated |
+| GET | /v1/rounds/:roundId | One settled round with revealed seed |
+| GET | /v1/bets | Caller's bets, cursor-paginated |
+| GET | /v1/bets/:betId | Caller's single bet (404 for another player) |
+| GET | /v1/stats/top | Top wins by day/month/year |
+| POST | /v1/fairness/verify | Recompute a crash point from seeds |
+| GET | /v1/rules | Rules text, RTP and limits |
+| PUT | /v1/settings | Sound, language, theme |
+| POST | /v1/operator/launch | Signed operator session launch (sandbox) |
+| GET | /v1/operator/rounds | Signed operator round report |
+| GET | /v1/operator/players/:playerId/bets | Signed operator player report |
+| GET/PUT | /v1/operator/limits | Signed per-player/currency limits |
+| POST | /v1/operator/players/:playerId/block | Signed block/self-exclusion signal |
+| GET/PUT | /v1/operator/config | Signed currencies/limits/RTP/features |
+| POST | /v1/operator/freebets | Signed promotional free bet |
+| POST | /v1/operator/wallet/balance | Signed sandbox wallet balance |
+| POST | /v1/operator/wallet/debit | Signed sandbox wallet debit |
+| POST | /v1/operator/wallet/credit | Signed sandbox wallet credit |
+| POST | /v1/operator/wallet/rollback | Signed sandbox debit rollback |
+
+Operator calls use `X-API-Key` or the prompt's `Authorization: Bearer` key,
+plus `X-Timestamp` and a signature over the exact raw body. They fail closed
+with `503` until `OPERATOR_API_KEY` and `OPERATOR_WEBHOOK_SECRET` are configured.
+`mode: "real"` in a launch request is translated to the platform's play-money
+`play` mode; no real-money path exists.
+
 Deliverables
 openapi.yaml per service, merged into docs/openapi.yaml served by the gateway at /docs
