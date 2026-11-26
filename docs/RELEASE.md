@@ -30,9 +30,11 @@ migrations; they are backward compatible by design.
 `ota.yml` rebuilds `apps/web` with an HTTPS `VITE_API_URL`, zips `dist`,
 computes SHA-256, uploads the exact bytes and registers the version **inactive**.
 Concurrency is keyed by repository so a tag push and a manual dispatch cannot
-race on the same version. QA downloads the bundle, verifies the checksum and
-upgrades a test device before an operator activates it. A bad bundle is
-deactivated in admin; clients fall back automatically.
+race on the same version. Only the service-side half is implemented: installed
+APKs do not yet download, verify or apply bundles, so activation alone does not
+change a device. Keep bundles inactive until the client updater ships; then QA
+must verify the checksummed switch and rollback on a test device before an
+operator activates a version. A bad bundle is deactivated in admin.
 
 The version must be strict semver (`x.y.z` with optional `-+suffix`). Tags like
 `web-v1.2.3.4` are rejected before the build.

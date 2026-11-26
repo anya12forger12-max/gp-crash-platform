@@ -349,6 +349,9 @@ WebView settings: hardware acceleration on, mixed content off, cleartext traffic
 Verify: pnpm --filter web build && npx cap sync android && cd android && ./gradlew assembleDebug produces an APK that installs on an emulator and logs in against local backend (use 10.0.2.2).
 OTA Hot-Code Updates
 Uses the OTA endpoint in 02_API.md and OTA logic in 05_SERVICE_LOGIC.md.
+Current status: the splash screen only checks the version and blocks unverifiable
+or incompatible answers; it does not download, verify or apply a bundle. The
+steps below are the intended client path, not shipped behaviour.
 Use @capgo/capacitor-updater in manual (self-hosted) mode, or a custom plugin if preferred.
 On app start and on resume: call GET /v1/app/version with current bundle + native version.
 If update available: download zip, verify SHA-256 checksum against response, set as next bundle.
