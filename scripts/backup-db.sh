@@ -4,8 +4,9 @@
 # Reads DATABASE_URL (or GP_DB_ADMIN_URL) from the operator-owned .env on the
 # VPS. Credentials are moved into PG* variables in-process and are never
 # printed, embedded in a command line, or written to the manifest. Encryption
-# is enabled by setting GP_BACKUP_PASSPHRASE; replace this openssl placeholder
-# with a KMS integration when one is available.
+# is enabled by setting BACKUP_ENCRYPTION_PASSPHRASE (the same validated name
+# used by validate-env.mjs); replace this openssl placeholder with a KMS
+# integration when one is available.
 set -euo pipefail
 
 app_dir="${GP_APP_DIR:-}"
@@ -97,11 +98,11 @@ else
   scratch_files=()
 fi
 
-if [ -n "${GP_BACKUP_PASSPHRASE:-}" ]; then
+if [ -n "${BACKUP_ENCRYPTION_PASSPHRASE:-}" ]; then
   command -v openssl >/dev/null 2>&1 || { echo 'backup: openssl is not installed' >&2; exit 2; }
   encrypted=1
   openssl enc -aes-256-cbc -pbkdf2 -iter 100000 -salt \
-    -pass env:GP_BACKUP_PASSPHRASE -in "$artifact" -out "$artifact.enc"
+    -pass env:BACKUP_ENCRYPTION_PASSPHRASE -in "$artifact" -out "$artifact.enc"
   rm -f -- "$artifact"
   artifact="$artifact.enc"
 fi

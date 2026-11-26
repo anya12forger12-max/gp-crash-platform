@@ -112,13 +112,13 @@ fi
 work="$backup"
 if [[ "$work" == *.enc ]]; then
   command -v openssl >/dev/null 2>&1 || { echo 'restore: openssl is not installed' >&2; exit 2; }
-  if [ -z "${GP_BACKUP_PASSPHRASE:-}" ]; then
-    echo 'restore: encrypted backup needs GP_BACKUP_PASSPHRASE' >&2
+  if [ -z "${BACKUP_ENCRYPTION_PASSPHRASE:-}" ]; then
+    echo 'restore: encrypted backup needs BACKUP_ENCRYPTION_PASSPHRASE' >&2
     exit 2
   fi
   decrypted="$(mktemp "${TMPDIR:-/tmp}/gp-restore.XXXXXX")"
   openssl enc -d -aes-256-cbc -pbkdf2 -iter 100000 \
-    -pass env:GP_BACKUP_PASSPHRASE -in "$work" -out "$decrypted"
+    -pass env:BACKUP_ENCRYPTION_PASSPHRASE -in "$work" -out "$decrypted"
   scratch+=("$decrypted")
   work="$decrypted"
 fi
@@ -135,9 +135,17 @@ create_db() {
     -c "CREATE DATABASE \"$name\"" >/dev/null
 }
 
+# backup-db.sh writes a custom-format archive. Reject a plain-text or gzipped
+# file that survived decompression with a clear error instead of a cryptic
+# pg_restore failure after the scratch database has been created.
+if ! pg_restore -l "$work" >/dev/null 2>&1; then
+  echo 'restore: backup is not a PostgreSQL custom-format archive' >&2
+  exit 2
+fi
+
 create_db "$temp_db"
 echo "restore: verifying in temporary database $temp_db"
-PGDATABASE="$temp_db" pg_restore --no-owner --no-privileges --exit-on-error -d "$temp_db" "$work"
+PGDATABASE="$temp_db" pg_restore --clean --if-exists --no-owner --no-privileges --exit-on-error -d "$temp_db" "$work"
 
 tables="$(PGDATABASE="$temp_db" psql -Atc \
   "SELECT count(*) FROM information_schema.tables WHERE table_schema NOT IN ('pg_catalog','information_schema')" | tr -d ' ')"
@@ -156,6 +164,6 @@ if [ -z "$target_db" ]; then
 fi
 
 echo "restore: restoring into explicitly confirmed target database"
-PGDATABASE="$target_db" pg_restore --no-owner --no-privileges --exit-on-error \
+PGDATABASE="$target_db" pg_restore --clean --if-exists --no-owner --no-privileges --exit-on-error \
   -d "$target_db" "$work"
 echo 'restore: target restore complete'

@@ -1,6 +1,7 @@
 # GP alert rules. Thresholds follow docs/specs/09_DEPLOYMENT.md §12:
 # service down > 1m, error rate > 2% for 5m, DB/Redis down, disk > 80%,
-# memory/CPU pressure, and stale deployments.
+# memory/CPU pressure. Deployment freshness is tracked in deploy history, not
+# by an alert: an unchanged healthy release must not page after 24 hours.
 # Probes come from blackbox-exporter; node/postgres/redis metrics come from
 # their respective exporters. Annotations never include secrets.
 
@@ -86,16 +87,3 @@ groups:
         annotations:
           summary: "Host disk capacity below 20%"
           description: "The root filesystem on {{ $labels.instance }} is nearly full."
-
-  - name: gp-delivery
-    rules:
-      - alert: GPDeploymentStale
-        expr: |
-          time() - gp_deployment_timestamp_seconds > 86400
-          or absent(gp_deployment_timestamp_seconds)
-        for: 10m
-        labels:
-          severity: warning
-        annotations:
-          summary: "No GP deployment recorded in the last 24 hours"
-          description: "The node-exporter textfile deployment stamp is missing or older than 24 hours. Force-recreate node-exporter after a deploy."

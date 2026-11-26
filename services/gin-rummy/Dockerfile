@@ -6,11 +6,14 @@ WORKDIR /app
 RUN corepack enable
 
 COPY pnpm-workspace.yaml package.json pnpm-lock.yaml* ./
+COPY patches ./patches
 COPY services/gin-rummy/package.json ./services/gin-rummy/package.json
 
 RUN pnpm install --frozen-lockfile
 
 COPY services/gin-rummy/src ./services/gin-rummy/src
+# deploy.sh runs node-pg-migrate inside the image; the migrations must ship with it.
+COPY services/gin-rummy/migrations ./services/gin-rummy/migrations
 COPY services/gin-rummy/tsconfig.json services/gin-rummy/tsconfig.build.json ./services/gin-rummy/
 RUN pnpm --filter @gg/gin-rummy build
 

@@ -6,11 +6,14 @@ WORKDIR /app
 RUN corepack enable
 
 COPY pnpm-workspace.yaml package.json pnpm-lock.yaml* ./
+COPY patches ./patches
 COPY services/chat/package.json ./services/chat/package.json
 
 RUN pnpm install --frozen-lockfile
 
 COPY services/chat/src ./services/chat/src
+# deploy.sh runs node-pg-migrate inside the image; the migrations must ship with it.
+COPY services/chat/migrations ./services/chat/migrations
 COPY services/chat/tsconfig.json services/chat/tsconfig.build.json ./services/chat/
 RUN pnpm --filter @gg/chat build
 

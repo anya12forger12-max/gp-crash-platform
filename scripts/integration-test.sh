@@ -151,3 +151,42 @@ if [[ $rc -ne 0 ]]; then
   exit 1
 fi
 green "integration tests passed"
+
+# Several service suites guard their Postgres tests with `skipIf(!DATABASE_URL)`.
+# Outside this script they report "skipped" and still exit 0, which let CI stay
+# green without ever running them. Run them here against the same migrated
+# database, each with the schema its repository expects.
+base_database_url="$DATABASE_URL"
+declare -A SCHEMAS=(
+  [wallet]=wallet
+  [auth]=auth
+  [history]=history
+  [responsible-gaming]=responsible_gaming
+  [tournaments]=tournaments
+  [promotions]=promotions
+  [admin-risk]=admin
+)
+run_db_suite() {
+  local svc="$1" package="$2" schema="$3"
+  local url="${base_database_url%%\?*}?options=-csearch_path%3D${schema}"
+  local label="$svc postgres suite"
+  set +e
+  if [[ "$svc" == 'admin-risk' ]]; then
+    (cd "$ROOT" && ADMIN_RISK_TEST_DATABASE_URL="$url" pnpm --filter "$package" test 2>&1 | tail -40)
+  else
+    (cd "$ROOT" && DATABASE_URL="$url" pnpm --filter "$package" test 2>&1 | tail -40)
+  fi
+  local suite_rc=${PIPESTATUS[0]}
+  set -e
+  if [[ $suite_rc -ne 0 ]]; then
+    red "$label FAILED"
+    exit 1
+  fi
+  green "  $label passed"
+}
+
+echo "running DB-backed workspace suites ..."
+for svc in wallet auth history responsible-gaming tournaments promotions admin-risk; do
+  run_db_suite "$svc" "@gp/${svc}-service" "${SCHEMAS[$svc]}"
+done
+green "all DB-backed workspace suites passed"

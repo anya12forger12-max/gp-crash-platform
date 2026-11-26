@@ -164,6 +164,13 @@ jobs:
       - name: typescript tests
         run: pnpm -r test
 
+      # The root integration suite is outside the pnpm workspace, so `pnpm -r
+      # test` never sees it. This script starts throwaway real Postgres/Redis,
+      # applies every migration, and runs the cross-service suite. It also runs
+      # the DB-backed workspace suites that otherwise collect as skipped.
+      - name: cross-service integration suite
+        run: bash scripts/integration-test.sh
+
       - name: landing page tests
         run: |
           cd apps/landing

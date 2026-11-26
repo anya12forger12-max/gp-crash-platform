@@ -6,11 +6,14 @@ WORKDIR /app
 RUN corepack enable
 
 COPY pnpm-workspace.yaml package.json pnpm-lock.yaml* ./
+COPY patches ./patches
 COPY services/leaderboard/package.json ./services/leaderboard/package.json
 
 RUN pnpm install --frozen-lockfile
 
 COPY services/leaderboard/src ./services/leaderboard/src
+# deploy.sh runs node-pg-migrate inside the image; the migrations must ship with it.
+COPY services/leaderboard/migrations ./services/leaderboard/migrations
 COPY services/leaderboard/tsconfig.json services/leaderboard/tsconfig.build.json ./services/leaderboard/
 RUN pnpm --filter @gg/leaderboard build
 

@@ -22,9 +22,24 @@ count=0
 for dir in services/*/; do
   svc="$(basename "$dir")"
   count=$((count + 1))
-  # match the service's own src, so a same-named package elsewhere cannot satisfy it
-  if ! grep -rlq -- "services/${svc}/src" tests/integration/ 2>/dev/null; then
+  # A comment or a deleted import must not satisfy the gate. Require a real
+  # import statement (static or dynamic) of this service's own src, in a file
+  # that also declares at least one active test case.
+  matched="$(grep -rlE -- "(^|[[:space:]])(import|await import\\()[^;]*services/${svc}/src" tests/integration --include='*.test.ts' 2>/dev/null || true)"
+  if [ -z "$matched" ]; then
     printf '  %-20s not exercised by any integration test\n' "$svc"
+    fail=1
+    continue
+  fi
+  active=0
+  while IFS= read -r file; do
+    [ -n "$file" ] || continue
+    if grep -qE '^[[:space:]]*(it|test)(\.[a-zA-Z]+)?\(' "$file"; then
+      active=1
+    fi
+  done <<< "$matched"
+  if [ "$active" -eq 0 ]; then
+    printf '  %-20s imports exist but no active test case uses them\n' "$svc"
     fail=1
   fi
 done
