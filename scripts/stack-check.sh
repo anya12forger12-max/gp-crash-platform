@@ -124,6 +124,18 @@ for name, svc in services.items():
         problems.append(f"{name}: production healthcheck missing")
     if "deploy" not in svc or "limits" not in (svc.get("deploy", {}).get("resources") or {}):
         problems.append(f"{name}: no resource limits")
+    if name != "postgres":
+        env = svc.get("environment") or {}
+        if "DATABASE_URL" in env:
+            dsn = str(env["DATABASE_URL"])
+            if "@postgres:5432" in dsn or "${DATABASE_URL:?required}" not in dsn:
+                problems.append(f"{name}: DATABASE_URL does not derive from the same DATABASE_URL CI migrates")
+        if "postgres" in (svc.get("depends_on") or {}):
+            problems.append(f"{name}: production runtime still depends on the in-stack Postgres")
+if "local-db" not in (services.get("postgres", {}).get("profiles") or []):
+    problems.append("production Postgres is not opt-in via the local-db profile")
+if "APK_DOWNLOAD_URL" not in (services.get("ota", {}).get("environment") or {}):
+    problems.append("ota has no APK_DOWNLOAD_URL in the production environment")
     for port in svc.get("ports") or []:
         if not str(port).startswith("127.0.0.1:"):
             problems.append(f"{name}: port {port} is not bound to loopback")

@@ -47,6 +47,21 @@ test("SigV4 headers stay scoped to one PUT and never include the secret", () => 
   assert.ok(!JSON.stringify(signed.headers).includes("top-secret-value"));
 });
 
+test("SigV4 keeps an endpoint path prefix exactly once", () => {
+  const signed = s3Authorization({
+    endpoint: "https://cdn.example.com/s3",
+    bucket: "bundles",
+    key: "web-1.2.3.zip",
+    region: "us-east-1",
+    accessKey: "AKIAEXAMPLE",
+    secretKey: "top-secret-value",
+    payloadHash: "a".repeat(64),
+    amzDate: "20260101T000000Z",
+  });
+  assert.equal(signed.url, "https://cdn.example.com/s3/bundles/web-1.2.3.zip");
+  assert.match(signed.headers.authorization, /Credential=AKIAEXAMPLE\/20260101\/us-east-1\/s3\/aws4_request/);
+});
+
 test("dry run produces a checksummed zip without a token or network", async () => {
   const dir = mkdtempSync(path.join(tmpdir(), "gp-ota-"));
   const dist = path.join(dir, "dist");

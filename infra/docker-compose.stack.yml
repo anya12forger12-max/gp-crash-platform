@@ -371,6 +371,7 @@ services:
       HISTORY_URL: "http://history:3005"
       JWT_ACCESS_SECRET: "local-access-secret-0123456789abcdef"
       JWT_REFRESH_SECRET: "local-refresh-secret-0123456789abcdef"
+      LEADERBOARD_MASK: "true"
       NODE_ENV: "production"
       PAYMENT_URL: "http://payment:3006"
       REDIS_URL: "redis://redis:6379"
@@ -433,6 +434,7 @@ services:
     environment:
       ADMIN_JWT_SECRET: "local-admin-secret-0123456789abcdefghi"
       ADMIN_RISK_URL: "http://admin-risk:3011"
+      APK_DOWNLOAD_URL: ""
       AUTH_URL: "http://auth:3001"
       CDN_BASE_URL: "http://cdn.localhost:9000"
       CORS_ORIGIN: "http://localhost:5173"
@@ -448,6 +450,7 @@ services:
       RATELIMIT_MAX_REQUESTS: "120"
       RATELIMIT_WINDOW_MS: "60000"
       REDIS_URL: "redis://redis:6379"
+      REQUIRE_BUNDLE_CHECKSUM: "true"
       SERVICE_TOKEN: "local-internal-service-token-0123456789"
       TRUSTED_PROXY_IPS: "127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,fc00::/7,fe80::/10"
       WALLET_URL: "http://wallet:3002"

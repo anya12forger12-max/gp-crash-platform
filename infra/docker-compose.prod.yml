@@ -5,6 +5,11 @@
 # databases and internal services are not published, and only the three public
 # entrypoints bind to 127.0.0.1 for a host reverse proxy.
 #
+# DATABASE_URL is the single base DSN: CI uses it for migrations and each
+# runtime service derives its own search_path from it. The local Postgres
+# service is kept only under the `local-db` profile and is not started by a
+# normal production `up`.
+#
 # Usage:
 #   set -a; . ./.env; set +a
 #   docker compose --env-file .env -f infra/docker-compose.prod.yml pull
@@ -36,6 +41,8 @@ services:
       interval: 5s
       timeout: 3s
       retries: 20
+    profiles:
+    - local-db
     restart: unless-stopped
     deploy:
       resources:
@@ -86,7 +93,7 @@ services:
       CDN_BASE_URL: ${CDN_BASE_URL:?required}
       CORS_ORIGIN: ${CORS_ORIGIN:?required}
       CRYPTO_PROVIDER_BASE_URL: ${CRYPTO_PROVIDER_BASE_URL:?required}
-      DATABASE_URL: postgres://${POSTGRES_USER:?required}:${POSTGRES_PASSWORD:?required}@postgres:5432/${POSTGRES_DB:-gp}?options=-csearch_path%3Dadmin
+      DATABASE_URL: ${DATABASE_URL:?required}?options=-csearch_path%3Dadmin
       FIAT_PROVIDER_BASE_URL: ${FIAT_PROVIDER_BASE_URL:?required}
       GAME_URL: http://game:3003
       HISTORY_URL: http://history:3005
@@ -103,8 +110,6 @@ services:
       TRUSTED_PROXY_IPS: 127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,fc00::/7,fe80::/10
       WALLET_URL: http://wallet:3002
     depends_on:
-      postgres:
-        condition: service_healthy
       redis:
         condition: service_healthy
     healthcheck:
@@ -198,7 +203,7 @@ services:
       CDN_BASE_URL: ${CDN_BASE_URL:?required}
       CORS_ORIGIN: ${CORS_ORIGIN:?required}
       CRYPTO_PROVIDER_BASE_URL: ${CRYPTO_PROVIDER_BASE_URL:?required}
-      DATABASE_URL: postgres://${POSTGRES_USER:?required}:${POSTGRES_PASSWORD:?required}@postgres:5432/${POSTGRES_DB:-gp}?options=-csearch_path%3Dauth
+      DATABASE_URL: ${DATABASE_URL:?required}?options=-csearch_path%3Dauth
       FIAT_PROVIDER_BASE_URL: ${FIAT_PROVIDER_BASE_URL:?required}
       GAME_URL: http://game:3003
       HISTORY_URL: http://history:3005
@@ -214,8 +219,6 @@ services:
       TRUSTED_PROXY_IPS: 127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,fc00::/7,fe80::/10
       WALLET_URL: http://wallet:3002
     depends_on:
-      postgres:
-        condition: service_healthy
       redis:
         condition: service_healthy
     healthcheck:
@@ -250,7 +253,7 @@ services:
       CDN_BASE_URL: ${CDN_BASE_URL:?required}
       CORS_ORIGIN: ${CORS_ORIGIN:?required}
       CRYPTO_PROVIDER_BASE_URL: ${CRYPTO_PROVIDER_BASE_URL:?required}
-      DATABASE_URL: postgres://${POSTGRES_USER:?required}:${POSTGRES_PASSWORD:?required}@postgres:5432/${POSTGRES_DB:-gp}?options=-csearch_path%3Dchat
+      DATABASE_URL: ${DATABASE_URL:?required}?options=-csearch_path%3Dchat
       FIAT_PROVIDER_BASE_URL: ${FIAT_PROVIDER_BASE_URL:?required}
       GAME_URL: http://game:3003
       HISTORY_URL: http://history:3005
@@ -264,8 +267,6 @@ services:
       TRUSTED_PROXY_IPS: 127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,fc00::/7,fe80::/10
       WALLET_URL: http://wallet:3002
     depends_on:
-      postgres:
-        condition: service_healthy
       redis:
         condition: service_healthy
     healthcheck:
@@ -300,7 +301,7 @@ services:
       CDN_BASE_URL: ${CDN_BASE_URL:?required}
       CORS_ORIGIN: ${CORS_ORIGIN:?required}
       CRYPTO_PROVIDER_BASE_URL: ${CRYPTO_PROVIDER_BASE_URL:?required}
-      DATABASE_URL: postgres://${POSTGRES_USER:?required}:${POSTGRES_PASSWORD:?required}@postgres:5432/${POSTGRES_DB:-gp}?options=-csearch_path%3Dcodenames
+      DATABASE_URL: ${DATABASE_URL:?required}?options=-csearch_path%3Dcodenames
       FIAT_PROVIDER_BASE_URL: ${FIAT_PROVIDER_BASE_URL:?required}
       GAME_URL: http://game:3003
       HISTORY_URL: http://history:3005
@@ -314,8 +315,6 @@ services:
       TRUSTED_PROXY_IPS: 127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,fc00::/7,fe80::/10
       WALLET_URL: http://wallet:3002
     depends_on:
-      postgres:
-        condition: service_healthy
       redis:
         condition: service_healthy
     healthcheck:
@@ -350,7 +349,7 @@ services:
       CDN_BASE_URL: ${CDN_BASE_URL:?required}
       CORS_ORIGIN: ${CORS_ORIGIN:?required}
       CRYPTO_PROVIDER_BASE_URL: ${CRYPTO_PROVIDER_BASE_URL:?required}
-      DATABASE_URL: postgres://${POSTGRES_USER:?required}:${POSTGRES_PASSWORD:?required}@postgres:5432/${POSTGRES_DB:-gp}?options=-csearch_path%3Dgame
+      DATABASE_URL: ${DATABASE_URL:?required}?options=-csearch_path%3Dgame
       FIAT_PROVIDER_BASE_URL: ${FIAT_PROVIDER_BASE_URL:?required}
       GAME_URL: http://game:3003
       HISTORY_URL: http://history:3005
@@ -365,8 +364,6 @@ services:
       TRUSTED_PROXY_IPS: 127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,fc00::/7,fe80::/10
       WALLET_URL: http://wallet:3002
     depends_on:
-      postgres:
-        condition: service_healthy
       redis:
         condition: service_healthy
     healthcheck:
@@ -401,7 +398,7 @@ services:
       CDN_BASE_URL: ${CDN_BASE_URL:?required}
       CORS_ORIGIN: ${CORS_ORIGIN:?required}
       CRYPTO_PROVIDER_BASE_URL: ${CRYPTO_PROVIDER_BASE_URL:?required}
-      DATABASE_URL: postgres://${POSTGRES_USER:?required}:${POSTGRES_PASSWORD:?required}@postgres:5432/${POSTGRES_DB:-gp}?options=-csearch_path%3Dgame_engine
+      DATABASE_URL: ${DATABASE_URL:?required}?options=-csearch_path%3Dgame_engine
       FIAT_PROVIDER_BASE_URL: ${FIAT_PROVIDER_BASE_URL:?required}
       GAME_URL: http://game:3003
       HISTORY_URL: http://history:3005
@@ -415,8 +412,6 @@ services:
       TRUSTED_PROXY_IPS: 127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,fc00::/7,fe80::/10
       WALLET_URL: http://wallet:3002
     depends_on:
-      postgres:
-        condition: service_healthy
       redis:
         condition: service_healthy
     healthcheck:
@@ -451,7 +446,7 @@ services:
       CDN_BASE_URL: ${CDN_BASE_URL:?required}
       CORS_ORIGIN: ${CORS_ORIGIN:?required}
       CRYPTO_PROVIDER_BASE_URL: ${CRYPTO_PROVIDER_BASE_URL:?required}
-      DATABASE_URL: postgres://${POSTGRES_USER:?required}:${POSTGRES_PASSWORD:?required}@postgres:5432/${POSTGRES_DB:-gp}?options=-csearch_path%3Dgin_rummy
+      DATABASE_URL: ${DATABASE_URL:?required}?options=-csearch_path%3Dgin_rummy
       FIAT_PROVIDER_BASE_URL: ${FIAT_PROVIDER_BASE_URL:?required}
       GAME_URL: http://game:3003
       HISTORY_URL: http://history:3005
@@ -465,8 +460,6 @@ services:
       TRUSTED_PROXY_IPS: 127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,fc00::/7,fe80::/10
       WALLET_URL: http://wallet:3002
     depends_on:
-      postgres:
-        condition: service_healthy
       redis:
         condition: service_healthy
     healthcheck:
@@ -501,12 +494,13 @@ services:
       CDN_BASE_URL: ${CDN_BASE_URL:?required}
       CORS_ORIGIN: ${CORS_ORIGIN:?required}
       CRYPTO_PROVIDER_BASE_URL: ${CRYPTO_PROVIDER_BASE_URL:?required}
-      DATABASE_URL: postgres://${POSTGRES_USER:?required}:${POSTGRES_PASSWORD:?required}@postgres:5432/${POSTGRES_DB:-gp}?options=-csearch_path%3Dhistory
+      DATABASE_URL: ${DATABASE_URL:?required}?options=-csearch_path%3Dhistory
       FIAT_PROVIDER_BASE_URL: ${FIAT_PROVIDER_BASE_URL:?required}
       GAME_URL: http://game:3003
       HISTORY_URL: http://history:3005
       JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:?required}
       JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:?required}
+      LEADERBOARD_MASK: 'true'
       NODE_ENV: production
       PAYMENT_URL: http://payment:3006
       REDIS_URL: redis://redis:6379
@@ -514,8 +508,6 @@ services:
       TRUSTED_PROXY_IPS: 127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,fc00::/7,fe80::/10
       WALLET_URL: http://wallet:3002
     depends_on:
-      postgres:
-        condition: service_healthy
       redis:
         condition: service_healthy
     healthcheck:
@@ -550,7 +542,7 @@ services:
       CDN_BASE_URL: ${CDN_BASE_URL:?required}
       CORS_ORIGIN: ${CORS_ORIGIN:?required}
       CRYPTO_PROVIDER_BASE_URL: ${CRYPTO_PROVIDER_BASE_URL:?required}
-      DATABASE_URL: postgres://${POSTGRES_USER:?required}:${POSTGRES_PASSWORD:?required}@postgres:5432/${POSTGRES_DB:-gp}?options=-csearch_path%3Dleaderboard
+      DATABASE_URL: ${DATABASE_URL:?required}?options=-csearch_path%3Dleaderboard
       FIAT_PROVIDER_BASE_URL: ${FIAT_PROVIDER_BASE_URL:?required}
       GAME_URL: http://game:3003
       HISTORY_URL: http://history:3005
@@ -563,8 +555,6 @@ services:
       TRUSTED_PROXY_IPS: 127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,fc00::/7,fe80::/10
       WALLET_URL: http://wallet:3002
     depends_on:
-      postgres:
-        condition: service_healthy
       redis:
         condition: service_healthy
     healthcheck:
@@ -595,11 +585,12 @@ services:
     environment:
       ADMIN_JWT_SECRET: ${ADMIN_JWT_SECRET:?required}
       ADMIN_RISK_URL: http://admin-risk:3011
+      APK_DOWNLOAD_URL: ${APK_DOWNLOAD_URL:?required}
       AUTH_URL: http://auth:3001
       CDN_BASE_URL: ${CDN_BASE_URL:?required}
       CORS_ORIGIN: ${CORS_ORIGIN:?required}
       CRYPTO_PROVIDER_BASE_URL: ${CRYPTO_PROVIDER_BASE_URL:?required}
-      DATABASE_URL: postgres://${POSTGRES_USER:?required}:${POSTGRES_PASSWORD:?required}@postgres:5432/${POSTGRES_DB:-gp}?options=-csearch_path%3Dota
+      DATABASE_URL: ${DATABASE_URL:?required}?options=-csearch_path%3Dota
       FIAT_PROVIDER_BASE_URL: ${FIAT_PROVIDER_BASE_URL:?required}
       GAME_URL: http://game:3003
       HISTORY_URL: http://history:3005
@@ -610,12 +601,11 @@ services:
       RATELIMIT_MAX_REQUESTS: '120'
       RATELIMIT_WINDOW_MS: '60000'
       REDIS_URL: redis://redis:6379
+      REQUIRE_BUNDLE_CHECKSUM: 'true'
       SERVICE_TOKEN: ${SERVICE_TOKEN:?required}
       TRUSTED_PROXY_IPS: 127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,fc00::/7,fe80::/10
       WALLET_URL: http://wallet:3002
     depends_on:
-      postgres:
-        condition: service_healthy
       redis:
         condition: service_healthy
     healthcheck:
@@ -652,7 +642,7 @@ services:
       CRYPTO_CONFIRMATIONS: BTC:3,ETH:12,TRX:20,SOL:31
       CRYPTO_PROVIDER_BASE_URL: ${CRYPTO_PROVIDER_BASE_URL:?required}
       CRYPTO_WEBHOOK_SECRET: ${CRYPTO_PROVIDER_WEBHOOK_SECRET:?required}
-      DATABASE_URL: postgres://${POSTGRES_USER:?required}:${POSTGRES_PASSWORD:?required}@postgres:5432/${POSTGRES_DB:-gp}?options=-csearch_path%3Dpayment
+      DATABASE_URL: ${DATABASE_URL:?required}?options=-csearch_path%3Dpayment
       FIAT_PROVIDER_BASE_URL: ${FIAT_PROVIDER_BASE_URL:?required}
       FIAT_WEBHOOK_SECRET: ${FIAT_PROVIDER_WEBHOOK_SECRET:?required}
       GAME_URL: http://game:3003
@@ -669,8 +659,6 @@ services:
       WALLET_URL: http://wallet:3002
       WITHDRAW_REVIEW_THRESHOLD: '1000'
     depends_on:
-      postgres:
-        condition: service_healthy
       redis:
         condition: service_healthy
     healthcheck:
@@ -705,7 +693,7 @@ services:
       CDN_BASE_URL: ${CDN_BASE_URL:?required}
       CORS_ORIGIN: ${CORS_ORIGIN:?required}
       CRYPTO_PROVIDER_BASE_URL: ${CRYPTO_PROVIDER_BASE_URL:?required}
-      DATABASE_URL: postgres://${POSTGRES_USER:?required}:${POSTGRES_PASSWORD:?required}@postgres:5432/${POSTGRES_DB:-gp}?options=-csearch_path%3Dpictionary
+      DATABASE_URL: ${DATABASE_URL:?required}?options=-csearch_path%3Dpictionary
       FIAT_PROVIDER_BASE_URL: ${FIAT_PROVIDER_BASE_URL:?required}
       GAME_URL: http://game:3003
       HISTORY_URL: http://history:3005
@@ -719,8 +707,6 @@ services:
       TRUSTED_PROXY_IPS: 127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,fc00::/7,fe80::/10
       WALLET_URL: http://wallet:3002
     depends_on:
-      postgres:
-        condition: service_healthy
       redis:
         condition: service_healthy
     healthcheck:
@@ -755,7 +741,7 @@ services:
       CDN_BASE_URL: ${CDN_BASE_URL:?required}
       CORS_ORIGIN: ${CORS_ORIGIN:?required}
       CRYPTO_PROVIDER_BASE_URL: ${CRYPTO_PROVIDER_BASE_URL:?required}
-      DATABASE_URL: postgres://${POSTGRES_USER:?required}:${POSTGRES_PASSWORD:?required}@postgres:5432/${POSTGRES_DB:-gp}?options=-csearch_path%3Dpromotions
+      DATABASE_URL: ${DATABASE_URL:?required}?options=-csearch_path%3Dpromotions
       FIAT_PROVIDER_BASE_URL: ${FIAT_PROVIDER_BASE_URL:?required}
       GAME_URL: http://game:3003
       HISTORY_URL: http://history:3005
@@ -769,8 +755,6 @@ services:
       TRUSTED_PROXY_IPS: 127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,fc00::/7,fe80::/10
       WALLET_URL: http://wallet:3002
     depends_on:
-      postgres:
-        condition: service_healthy
       redis:
         condition: service_healthy
     healthcheck:
@@ -856,7 +840,7 @@ services:
       CDN_BASE_URL: ${CDN_BASE_URL:?required}
       CORS_ORIGIN: ${CORS_ORIGIN:?required}
       CRYPTO_PROVIDER_BASE_URL: ${CRYPTO_PROVIDER_BASE_URL:?required}
-      DATABASE_URL: postgres://${POSTGRES_USER:?required}:${POSTGRES_PASSWORD:?required}@postgres:5432/${POSTGRES_DB:-gp}?options=-csearch_path%3Dreferral
+      DATABASE_URL: ${DATABASE_URL:?required}?options=-csearch_path%3Dreferral
       FIAT_PROVIDER_BASE_URL: ${FIAT_PROVIDER_BASE_URL:?required}
       GAME_URL: http://game:3003
       HISTORY_URL: http://history:3005
@@ -871,8 +855,6 @@ services:
       TRUSTED_PROXY_IPS: 127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,fc00::/7,fe80::/10
       WALLET_URL: http://wallet:3002
     depends_on:
-      postgres:
-        condition: service_healthy
       redis:
         condition: service_healthy
     healthcheck:
@@ -908,7 +890,7 @@ services:
       CDN_BASE_URL: ${CDN_BASE_URL:?required}
       CORS_ORIGIN: ${CORS_ORIGIN:?required}
       CRYPTO_PROVIDER_BASE_URL: ${CRYPTO_PROVIDER_BASE_URL:?required}
-      DATABASE_URL: postgres://${POSTGRES_USER:?required}:${POSTGRES_PASSWORD:?required}@postgres:5432/${POSTGRES_DB:-gp}?options=-csearch_path%3Dresponsible_gaming
+      DATABASE_URL: ${DATABASE_URL:?required}?options=-csearch_path%3Dresponsible_gaming
       DECISION_TTL_SECONDS: '15'
       DEFAULT_DEPOSIT_LIMIT: '1000'
       DEFAULT_SESSION_LIMIT_MINUTES: '120'
@@ -927,8 +909,6 @@ services:
       TRUSTED_PROXY_IPS: 127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,fc00::/7,fe80::/10
       WALLET_URL: http://wallet:3002
     depends_on:
-      postgres:
-        condition: service_healthy
       redis:
         condition: service_healthy
     healthcheck:
@@ -963,7 +943,7 @@ services:
       CDN_BASE_URL: ${CDN_BASE_URL:?required}
       CORS_ORIGIN: ${CORS_ORIGIN:?required}
       CRYPTO_PROVIDER_BASE_URL: ${CRYPTO_PROVIDER_BASE_URL:?required}
-      DATABASE_URL: postgres://${POSTGRES_USER:?required}:${POSTGRES_PASSWORD:?required}@postgres:5432/${POSTGRES_DB:-gp}?options=-csearch_path%3Drewards
+      DATABASE_URL: ${DATABASE_URL:?required}?options=-csearch_path%3Drewards
       FIAT_PROVIDER_BASE_URL: ${FIAT_PROVIDER_BASE_URL:?required}
       GAME_URL: http://game:3003
       HISTORY_URL: http://history:3005
@@ -980,8 +960,6 @@ services:
       TRUSTED_PROXY_IPS: 127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,fc00::/7,fe80::/10
       WALLET_URL: http://wallet:3002
     depends_on:
-      postgres:
-        condition: service_healthy
       redis:
         condition: service_healthy
     healthcheck:
@@ -1016,7 +994,7 @@ services:
       CDN_BASE_URL: ${CDN_BASE_URL:?required}
       CORS_ORIGIN: ${CORS_ORIGIN:?required}
       CRYPTO_PROVIDER_BASE_URL: ${CRYPTO_PROVIDER_BASE_URL:?required}
-      DATABASE_URL: postgres://${POSTGRES_USER:?required}:${POSTGRES_PASSWORD:?required}@postgres:5432/${POSTGRES_DB:-gp}?options=-csearch_path%3Dtournaments
+      DATABASE_URL: ${DATABASE_URL:?required}?options=-csearch_path%3Dtournaments
       ENTRY_FEE_CAP: '100'
       FIAT_PROVIDER_BASE_URL: ${FIAT_PROVIDER_BASE_URL:?required}
       GAME_URL: http://game:3003
@@ -1036,8 +1014,6 @@ services:
       TRUSTED_PROXY_IPS: 127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,fc00::/7,fe80::/10
       WALLET_URL: http://wallet:3002
     depends_on:
-      postgres:
-        condition: service_healthy
       redis:
         condition: service_healthy
     healthcheck:
@@ -1072,7 +1048,7 @@ services:
       CDN_BASE_URL: ${CDN_BASE_URL:?required}
       CORS_ORIGIN: ${CORS_ORIGIN:?required}
       CRYPTO_PROVIDER_BASE_URL: ${CRYPTO_PROVIDER_BASE_URL:?required}
-      DATABASE_URL: postgres://${POSTGRES_USER:?required}:${POSTGRES_PASSWORD:?required}@postgres:5432/${POSTGRES_DB:-gp}?options=-csearch_path%3Dvip
+      DATABASE_URL: ${DATABASE_URL:?required}?options=-csearch_path%3Dvip
       FIAT_PROVIDER_BASE_URL: ${FIAT_PROVIDER_BASE_URL:?required}
       GAME_URL: http://game:3003
       HISTORY_URL: http://history:3005
@@ -1087,8 +1063,6 @@ services:
       TRUSTED_PROXY_IPS: 127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,fc00::/7,fe80::/10
       WALLET_URL: http://wallet:3002
     depends_on:
-      postgres:
-        condition: service_healthy
       redis:
         condition: service_healthy
     healthcheck:
@@ -1123,7 +1097,7 @@ services:
       CDN_BASE_URL: ${CDN_BASE_URL:?required}
       CORS_ORIGIN: ${CORS_ORIGIN:?required}
       CRYPTO_PROVIDER_BASE_URL: ${CRYPTO_PROVIDER_BASE_URL:?required}
-      DATABASE_URL: postgres://${POSTGRES_USER:?required}:${POSTGRES_PASSWORD:?required}@postgres:5432/${POSTGRES_DB:-gp}?options=-csearch_path%3Dwallet
+      DATABASE_URL: ${DATABASE_URL:?required}?options=-csearch_path%3Dwallet
       FIAT_PROVIDER_BASE_URL: ${FIAT_PROVIDER_BASE_URL:?required}
       GAME_URL: http://game:3003
       HISTORY_URL: http://history:3005
@@ -1139,8 +1113,6 @@ services:
       TRUSTED_PROXY_IPS: 127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,fc00::/7,fe80::/10
       WALLET_URL: http://wallet:3002
     depends_on:
-      postgres:
-        condition: service_healthy
       redis:
         condition: service_healthy
     healthcheck:
