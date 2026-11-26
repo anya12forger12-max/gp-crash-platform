@@ -7,6 +7,8 @@
  * of producing a dead link.
  */
 
+import { DISCOVERY_CATEGORIES, type DiscoveryCategory } from "../../app/preferences-slice.js";
+
 export interface CatalogGame {
   code: string;
   name: string;
@@ -22,7 +24,7 @@ export const GAME_ROUTES: Record<string, string> = {
   slots: "/slot",
 };
 
-export const CATEGORIES = ["All", "Crash", "Table", "Slots", "Classic", "Other"] as const;
+export const CATEGORIES = ["All", ...DISCOVERY_CATEGORIES] as const;
 export type GameCategory = (typeof CATEGORIES)[number];
 
 /** Categories are derived from the game code, not invented metadata. */
@@ -44,8 +46,55 @@ export function normalizeCode(value: string): string {
   return value.trim().toLowerCase();
 }
 
-/** Bets are the only source of "recently played" and recommendations. */
+/** Bets are the only source of "recently played". */
 export function playedGameCodes(bets: ReadonlyArray<{ game?: string }>): string[] {
   const codes = bets.map((bet) => normalizeCode(bet.game ?? "")).filter(Boolean);
   return [...new Set(codes)];
+}
+
+export interface GameRecommendation {
+  game: CatalogGame;
+  /** Why this game is being shown. Never an outcome prediction. */
+  reason: string;
+}
+
+/**
+ * Transparent rule-based suggestions from data the player can see and change:
+ * their starred games, their own bet history and their selected categories.
+ * The game catalogue is the only source of games; nothing is invented here and
+ * no claim is made about winning, payouts or "gaming intensity".
+ */
+export function recommendGames(
+  games: ReadonlyArray<CatalogGame>,
+  input: {
+    favorites: ReadonlyArray<string>;
+    played: ReadonlyArray<string>;
+    favoriteCategories: ReadonlyArray<DiscoveryCategory>;
+  },
+): GameRecommendation[] {
+  const favorites = new Set(input.favorites.map(normalizeCode));
+  const played = new Set(input.played.map(normalizeCode));
+  const categories = new Set<string>(input.favoriteCategories);
+
+  return games
+    .filter((game) => game.enabled && !favorites.has(normalizeCode(game.code)) && !played.has(normalizeCode(game.code)))
+    .map((game) => {
+      const category = categorize(game.code);
+      const starredInCategory = games.find(
+        (other) => favorites.has(normalizeCode(other.code)) && categorize(other.code) === category,
+      );
+      let score = 0;
+      let reason = "Enabled in the live catalog and not in your recorded history.";
+      if (categories.has(category)) {
+        score = 3;
+        reason = `Matches the ${category} category you selected in Discovery preferences.`;
+      } else if (starredInCategory) {
+        score = 2;
+        reason = `Same category as ${starredInCategory.name}, which you starred.`;
+      }
+      return { game, reason, score };
+    })
+    .sort((a, b) => b.score - a.score || a.game.name.localeCompare(b.game.name))
+    .slice(0, 6)
+    .map(({ game, reason }) => ({ game, reason }));
 }

@@ -3,16 +3,27 @@ import { Button, Card, SectionTitle, Badge } from "@gp/ui";
 import { LogOut, Copy, Check } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import type { AppDispatch, RootState } from "../../app/store.js";
+import {
+  DISCOVERY_CATEGORIES,
+  favoriteCategoryToggled,
+  preferencesReset,
+  recommendationsToggled,
+  type AppDispatch,
+  type RootState,
+} from "../../app/store.js";
 import { logoutSession } from "../../lib/logout.js";
 import { endpoints } from "../../api/client.js";
 import { ThemeSettings, MultiplierLegend } from "./theme-settings.js";
+import { ART, PageFrame, PageIntro } from "../../components/visual-system.js";
 
 export function SettingsScreen() {
   const dispatch = useDispatch<AppDispatch>();
   const { user, theme } = useSelector((s: RootState) => s.session);
+  const favoriteCategories = useSelector((s: RootState) => s.preferences.favoriteCategories);
+  const showRecommendations = useSelector((s: RootState) => s.preferences.showRecommendations);
   const navigate = useNavigate();
   const [confirmLogout, setConfirmLogout] = useState(false);
+  const [confirmReset, setConfirmReset] = useState(false);
   const [copied, setCopied] = useState(false);
   const [referralCode, setReferralCode] = useState<string | null>(null);
 
@@ -28,8 +39,66 @@ export function SettingsScreen() {
   }, []);
 
   return (
-    <div className="flex flex-col gap-4 p-3">
+    <PageFrame>
+      <PageIntro
+        eyebrow="Preferences & account"
+        title="Settings"
+        artwork={ART.casino}
+        description="Appearance, account details and responsible-play controls. Local choices stay on this device."
+      />
       <ThemeSettings />
+
+      <Card className="flex flex-col gap-3 p-3">
+        <SectionTitle>Discovery preferences</SectionTitle>
+        <p className="text-[var(--text-sm)] leading-relaxed text-[var(--text-muted)]">
+          These choices are stored only on this device. They change which games are suggested and how they are ordered — never the odds, the catalog, or any payout. You can turn suggestions off and still see every game.
+        </p>
+        <fieldset className="flex flex-wrap gap-2">
+          <legend className="mb-2 text-[var(--text-xs)] font-bold uppercase tracking-wider text-[var(--text-muted)]">
+            Categories you are interested in
+          </legend>
+          {DISCOVERY_CATEGORIES.map((category) => {
+            const active = favoriteCategories.includes(category);
+            return (
+              <button
+                key={category}
+                type="button"
+                aria-pressed={active}
+                onClick={() => dispatch(favoriteCategoryToggled(category))}
+                className={`min-h-11 rounded-full border px-3 text-[var(--text-sm)] font-semibold transition-colors ${
+                  active
+                    ? "border-[var(--primary)] bg-[color-mix(in_srgb,var(--primary)_16%,transparent)] text-[var(--primary)]"
+                    : "border-[var(--border)] text-[var(--text-muted)]"
+                }`}
+              >
+                {category}
+              </button>
+            );
+          })}
+        </fieldset>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={showRecommendations}
+          onClick={() => dispatch(recommendationsToggled(!showRecommendations))}
+          className="flex min-h-11 items-center justify-between rounded-[var(--radius-input)] border border-[var(--border)] px-3 text-left"
+        >
+          <span className="text-[var(--text-sm)] font-semibold">Show suggestions in Discover</span>
+          <span className="text-[var(--text-xs)] font-bold uppercase tracking-wider text-[var(--accent)]">
+            {showRecommendations ? "On" : "Off"}
+          </span>
+        </button>
+        {confirmReset ? (
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-[var(--text-sm)]">Clear all local choices?</span>
+            <Button variant="danger" onClick={() => { dispatch(preferencesReset()); setConfirmReset(false); }}>Clear</Button>
+            <Button variant="ghost" onClick={() => setConfirmReset(false)}>Cancel</Button>
+          </div>
+        ) : (
+          <Button variant="ghost" onClick={() => setConfirmReset(true)}>Reset local preferences</Button>
+        )}
+      </Card>
+
       <MultiplierLegend />
 
       <Card className="flex flex-col gap-3 p-3">
@@ -87,17 +156,17 @@ export function SettingsScreen() {
       <Card className="flex flex-col gap-2 p-3">
         <SectionTitle>Legal</SectionTitle>
         <p className="text-[var(--text-sm)] leading-relaxed text-[var(--text-muted)]">
-          The documents that govern your use of Aviator. These are templates pending legal review — read
+          The documents that govern your use of NeonVegas. These are templates pending legal review — read
           before playing.
         </p>
         <div className="flex flex-col gap-2">
-          <Link className="text-[var(--text-sm)] font-semibold text-[var(--info)] underline" to="/legal/terms">
+          <Link className="inline-flex min-h-11 items-center text-[var(--text-sm)] font-semibold text-[var(--info)] underline" to="/legal/terms">
             Terms of Service
           </Link>
-          <Link className="text-[var(--text-sm)] font-semibold text-[var(--info)] underline" to="/legal/privacy">
+          <Link className="inline-flex min-h-11 items-center text-[var(--text-sm)] font-semibold text-[var(--info)] underline" to="/legal/privacy">
             Privacy Policy
           </Link>
-          <Link className="text-[var(--text-sm)] font-semibold text-[var(--info)] underline" to="/legal/disclaimer">
+          <Link className="inline-flex min-h-11 items-center text-[var(--text-sm)] font-semibold text-[var(--info)] underline" to="/legal/disclaimer">
             Legal Disclaimer
           </Link>
         </div>
@@ -105,7 +174,7 @@ export function SettingsScreen() {
 
       {confirmLogout ? (
         <Card className="flex flex-col gap-3 p-3">
-          <p className="text-[var(--text-sm)] font-semibold">Log out of Aviator?</p>
+          <p className="text-[var(--text-sm)] font-semibold">Log out of NeonVegas?</p>
           <div className="flex gap-2">
             <Button variant="ghost" className="flex-1" onClick={() => setConfirmLogout(false)}>
               Cancel
@@ -126,7 +195,7 @@ export function SettingsScreen() {
           <LogOut size={16} /> Log out
         </Button>
       )}
-    </div>
+    </PageFrame>
   );
 }
 

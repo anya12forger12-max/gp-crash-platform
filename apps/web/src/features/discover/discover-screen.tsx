@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useDispatch, useSelector } from "react-redux";
 import { Badge, Button, EmptyState, ErrorState, Input, Skeleton } from "@gp/ui";
-import { ArrowRight, Heart, Star, Sparkles } from "lucide-react";
+import { ArrowRight, Clock3, Heart, Search, Star, Sparkles, Target } from "lucide-react";
 import type { AppDispatch, RootState } from "../../app/store.js";
 import { favoriteToggled } from "../../app/store.js";
 import { endpoints } from "../../api/client.js";
@@ -12,9 +12,11 @@ import {
   gameRoute,
   normalizeCode,
   playedGameCodes,
+  recommendGames,
   type CatalogGame,
   type GameCategory,
 } from "./game-catalog.js";
+import { ART, PageFrame, PageIntro } from "../../components/visual-system.js";
 
 type Bet = Awaited<ReturnType<typeof endpoints.historyBets>>["items"][number];
 
@@ -27,6 +29,8 @@ export function DiscoverScreen({ favoritesOnly = false }: { favoritesOnly?: bool
   const navigate = useNavigate();
   const dispatch = useDispatch<AppDispatch>();
   const favorites = useSelector((s: RootState) => s.preferences.favorites);
+  const favoriteCategories = useSelector((s: RootState) => s.preferences.favoriteCategories);
+  const showRecommendations = useSelector((s: RootState) => s.preferences.showRecommendations);
   const [games, setGames] = useState<CatalogGame[] | null>(null);
   const [bets, setBets] = useState<Bet[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -72,8 +76,8 @@ export function DiscoverScreen({ favoritesOnly = false }: { favoritesOnly?: bool
   }, [enabled, played]);
 
   const recommended = useMemo(
-    () => enabled.filter((g) => !played.includes(normalizeCode(g.code))).slice(0, 3),
-    [enabled, played],
+    () => recommendGames(enabled, { favorites, played, favoriteCategories }),
+    [enabled, favorites, played, favoriteCategories],
   );
 
   if (error) return <ErrorState message={error} onRetry={() => setReloadKey((n) => n + 1)} />;
@@ -86,18 +90,14 @@ export function DiscoverScreen({ favoritesOnly = false }: { favoritesOnly?: bool
   }
 
   return (
-    <div className="flex flex-col gap-4 p-3 sm:p-4">
-      <div>
-        <p className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-[0.2em] text-[var(--info)]">
-          <Sparkles size={13} aria-hidden /> Intelligent discovery
-        </p>
-        <h1 className="mt-1 font-display text-[var(--text-xl)] font-extrabold text-[var(--text)]">
-          {favoritesOnly ? "Your favorite games" : "Explore the games floor"}
-        </h1>
-        <p className="text-[var(--text-xs)] text-[var(--text-muted)]">
-          Search and filter the live catalog. Entertainment only — no expected winnings are claimed.
-        </p>
-      </div>
+    <PageFrame>
+      <PageIntro
+        eyebrow="Intelligent discovery"
+        title={favoritesOnly ? "Your favorite games" : "Explore the games floor"}
+        artwork={ART.casino}
+        icon={<Sparkles size={22} aria-hidden />}
+        description="Search and filter the live catalog. Entertainment only — no expected winnings are claimed."
+      />
 
       <div className="flex flex-col gap-3 sm:flex-row">
         <div className="sm:max-w-sm sm:flex-1">
@@ -132,20 +132,32 @@ export function DiscoverScreen({ favoritesOnly = false }: { favoritesOnly?: bool
         <>
           <Section eyebrow="Recently played" title="From your own bet history">
             {recentlyPlayed.length === 0 ? (
-              <EmptyState icon="🕑" title="No recorded games yet" message="Play a game and it will appear here from your history." />
+              <EmptyState icon={<Clock3 size={28} aria-hidden />} title="No recorded games yet" message="Play a game and it will appear here from your history." />
             ) : (
               <GameGrid games={recentlyPlayed} favorites={favorites} onToggle={(code) => dispatch(favoriteToggled(code))} onOpen={navigate} />
             )}
           </Section>
 
           <Section eyebrow="Recommendations" title="Enabled games you have not played">
-            {recommended.length === 0 ? (
-              <EmptyState icon="🎯" title="Nothing new to suggest" message="Every enabled game is already in your recorded history." />
+            {!showRecommendations ? (
+              <EmptyState
+                icon={<Target size={28} aria-hidden />}
+                title="Suggestions are off"
+                message="You turned off suggestions in Settings. The full catalog is still available below."
+              />
+            ) : recommended.length === 0 ? (
+              <EmptyState icon={<Target size={28} aria-hidden />} title="Nothing new to suggest" message="Every enabled game is already in your recorded history or favorites." />
             ) : (
-              <GameGrid games={recommended} favorites={favorites} onToggle={(code) => dispatch(favoriteToggled(code))} onOpen={navigate} />
+              <GameGrid
+                games={recommended.map((r) => r.game)}
+                reasons={Object.fromEntries(recommended.map((r) => [r.game.code, r.reason]))}
+                favorites={favorites}
+                onToggle={(code) => dispatch(favoriteToggled(code))}
+                onOpen={navigate}
+              />
             )}
             <p className="mt-2 text-[var(--text-xs)] text-[var(--text-muted)]">
-              Derived only from your recorded activity. No outcome is predicted.
+              Each suggestion states its reason. It comes from your stars, your recorded games and the categories you selected — never from an outcome prediction.
             </p>
           </Section>
         </>
@@ -162,7 +174,7 @@ export function DiscoverScreen({ favoritesOnly = false }: { favoritesOnly?: bool
         ) : null}
         {visible.length === 0 ? (
           <EmptyState
-            icon={favoritesOnly ? "⭐" : "🔍"}
+            icon={favoritesOnly ? <Star size={28} aria-hidden /> : <Search size={28} aria-hidden />}
             title={favoritesOnly ? "No favorites yet" : "No games match"}
             message={favoritesOnly ? "Star a game to keep it here." : "Try a different search term or category."}
             action={favoritesOnly ? <Button onClick={() => navigate("/discover")}>Browse games</Button> : undefined}
@@ -171,7 +183,7 @@ export function DiscoverScreen({ favoritesOnly = false }: { favoritesOnly?: bool
           <GameGrid games={visible} favorites={favorites} onToggle={(code) => dispatch(favoriteToggled(code))} onOpen={navigate} />
         )}
       </Section>
-    </div>
+    </PageFrame>
   );
 }
 
@@ -190,11 +202,13 @@ function Section({ eyebrow, title, children }: { eyebrow: string; title: string;
 function GameGrid({
   games,
   favorites,
+  reasons,
   onToggle,
   onOpen,
 }: {
   games: CatalogGame[];
   favorites: string[];
+  reasons?: Record<string, string>;
   onToggle: (code: string) => void;
   onOpen: (route: string) => void;
 }) {
@@ -213,6 +227,9 @@ function GameGrid({
               <p className="truncate text-[var(--text-xs)] text-[var(--text-muted)]">
                 {route ? `Code: ${game.code}` : `Code: ${game.code} · not playable in this build`}
               </p>
+              {reasons?.[game.code] ? (
+                <p className="mt-1 text-[var(--text-xs)] text-[var(--accent)]">{reasons[game.code]}</p>
+              ) : null}
             </div>
             <button
               type="button"

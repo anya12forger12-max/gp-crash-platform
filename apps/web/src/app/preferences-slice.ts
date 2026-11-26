@@ -12,6 +12,10 @@ import { createSlice, type PayloadAction } from "@reduxjs/toolkit";
 export const NOTIFICATION_CATEGORIES = ["bets", "wallet", "vip", "safety", "system"] as const;
 export type NotificationCategory = (typeof NOTIFICATION_CATEGORIES)[number];
 
+/** Single source of truth for game categories (mirrored by game-catalog.ts). */
+export const DISCOVERY_CATEGORIES = ["Crash", "Table", "Slots", "Classic", "Other"] as const;
+export type DiscoveryCategory = (typeof DISCOVERY_CATEGORIES)[number];
+
 export interface PreferencesState {
   /** Game codes the player starred in discovery / the command center. */
   favorites: string[];
@@ -19,6 +23,10 @@ export interface PreferencesState {
   mutedCategories: NotificationCategory[];
   /** Command ids the player actually ran, newest first (bounded). */
   recentCommands: string[];
+  /** Categories the player explicitly selected in Discovery preferences. */
+  favoriteCategories: DiscoveryCategory[];
+  /** Whether the player wants the transparent "not played yet" suggestions. */
+  showRecommendations: boolean;
 }
 
 const MAX_FAVORITES = 50;
@@ -28,6 +36,8 @@ const initialState: PreferencesState = {
   favorites: [],
   mutedCategories: [],
   recentCommands: [],
+  favoriteCategories: [],
+  showRecommendations: true,
 };
 
 /** Only known game codes may be persisted. A crafted storage value is discarded. */
@@ -54,6 +64,15 @@ function cleanIds(value: unknown): string[] {
   )].slice(0, MAX_RECENT_COMMANDS);
 }
 
+function cleanDiscoveryCategories(value: unknown): DiscoveryCategory[] {
+  if (!Array.isArray(value)) return [];
+  return [...new Set(
+    value.filter((v): v is DiscoveryCategory =>
+      typeof v === "string" && (DISCOVERY_CATEGORIES as readonly string[]).includes(v),
+    ),
+  )];
+}
+
 /** Hydration from persisted storage, validated before it reaches the store. */
 export function parseStoredPreferences(raw: string | null): PreferencesState | null {
   if (!raw) return null;
@@ -63,6 +82,9 @@ export function parseStoredPreferences(raw: string | null): PreferencesState | n
       favorites: cleanCodes(parsed.favorites),
       mutedCategories: cleanCategories(parsed.mutedCategories),
       recentCommands: cleanIds(parsed.recentCommands),
+      favoriteCategories: cleanDiscoveryCategories(parsed.favoriteCategories),
+      // A missing/invalid value means "on", matching the spec's default.
+      showRecommendations: typeof parsed.showRecommendations === "boolean" ? parsed.showRecommendations : true,
     };
   } catch {
     return null;
@@ -77,6 +99,10 @@ const slice = createSlice({
       state.favorites = cleanCodes(action.payload.favorites);
       state.mutedCategories = cleanCategories(action.payload.mutedCategories);
       state.recentCommands = cleanIds(action.payload.recentCommands);
+      state.favoriteCategories = cleanDiscoveryCategories(action.payload.favoriteCategories);
+      state.showRecommendations = typeof action.payload.showRecommendations === "boolean"
+        ? action.payload.showRecommendations
+        : true;
     },
     favoriteToggled(state, action: PayloadAction<string>) {
       const code = action.payload.trim().toLowerCase();
@@ -97,10 +123,23 @@ const slice = createSlice({
       if (!/^[a-z0-9-]{1,48}$/.test(id)) return;
       state.recentCommands = [id, ...state.recentCommands.filter((x) => x !== id)].slice(0, MAX_RECENT_COMMANDS);
     },
+    /** Explicit category interests; no behaviour is inferred from play history. */
+    favoriteCategoryToggled(state, action: PayloadAction<DiscoveryCategory>) {
+      const category = action.payload;
+      if (!(DISCOVERY_CATEGORIES as readonly string[]).includes(category)) return;
+      const index = state.favoriteCategories.indexOf(category);
+      if (index >= 0) state.favoriteCategories.splice(index, 1);
+      else state.favoriteCategories.push(category);
+    },
+    recommendationsToggled(state, action: PayloadAction<boolean>) {
+      state.showRecommendations = action.payload === true;
+    },
     preferencesReset(state) {
       state.favorites = [];
       state.mutedCategories = [];
       state.recentCommands = [];
+      state.favoriteCategories = [];
+      state.showRecommendations = true;
     },
   },
 });
@@ -110,6 +149,8 @@ export const {
   favoriteToggled,
   categoryMuteToggled,
   commandUsed,
+  favoriteCategoryToggled,
+  recommendationsToggled,
   preferencesReset,
 } = slice.actions;
 

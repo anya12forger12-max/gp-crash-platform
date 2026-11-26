@@ -308,11 +308,14 @@ export {
   favoriteToggled,
   categoryMuteToggled,
   commandUsed,
+  favoriteCategoryToggled,
+  recommendationsToggled,
   preferencesReset,
   preferencesHydrated,
   NOTIFICATION_CATEGORIES,
+  DISCOVERY_CATEGORIES,
 } from "./preferences-slice.js";
-export type { PreferencesState, NotificationCategory } from "./preferences-slice.js";
+export type { PreferencesState, NotificationCategory, DiscoveryCategory } from "./preferences-slice.js";
 
 /**
  * Local persistence for player-owned state only.
