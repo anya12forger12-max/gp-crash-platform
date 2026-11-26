@@ -16,10 +16,17 @@
   "dependencies": {
     "@capacitor/android": "6.2.3",
     "@capacitor/app": "6.0.2",
+    "@capacitor/browser": "6",
     "@capacitor/clipboard": "6.0.2",
     "@capacitor/core": "6.2.3",
     "@capacitor/device": "6.0.2",
-    "@capacitor/network": "6.0.3"
+    "@capacitor/haptics": "6",
+    "@capacitor/keyboard": "6",
+    "@capacitor/network": "6.0.3",
+    "@capacitor/preferences": "6",
+    "@capacitor/share": "6",
+    "@capacitor/status-bar": "6",
+    "@capacitor/toast": "6"
   },
   "devDependencies": {
     "@capacitor/cli": "6.2.3",

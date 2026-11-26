@@ -251,6 +251,9 @@ importers:
       '@capacitor/app':
         specifier: 6.0.2
         version: 6.0.2(@capacitor/core@6.2.3)
+      '@capacitor/browser':
+        specifier: '6'
+        version: 6.0.6(@capacitor/core@6.2.3)
       '@capacitor/clipboard':
         specifier: 6.0.2
         version: 6.0.2(@capacitor/core@6.2.3)
@@ -260,9 +263,27 @@ importers:
       '@capacitor/device':
         specifier: 6.0.2
         version: 6.0.2(@capacitor/core@6.2.3)
+      '@capacitor/haptics':
+        specifier: '6'
+        version: 6.0.3(@capacitor/core@6.2.3)
+      '@capacitor/keyboard':
+        specifier: '6'
+        version: 6.0.4(@capacitor/core@6.2.3)
       '@capacitor/network':
         specifier: 6.0.3
         version: 6.0.3(@capacitor/core@6.2.3)
+      '@capacitor/preferences':
+        specifier: '6'
+        version: 6.0.4(@capacitor/core@6.2.3)
+      '@capacitor/share':
+        specifier: '6'
+        version: 6.0.4(@capacitor/core@6.2.3)
+      '@capacitor/status-bar':
+        specifier: '6'
+        version: 6.0.3(@capacitor/core@6.2.3)
+      '@capacitor/toast':
+        specifier: '6'
+        version: 6.0.4(@capacitor/core@6.2.3)
     devDependencies:
       '@capacitor/cli':
         specifier: 6.2.3
@@ -11027,6 +11048,10 @@ snapshots:
     dependencies:
       '@capacitor/core': 6.2.0
 
+  '@capacitor/browser@6.0.6(@capacitor/core@6.2.3)':
+    dependencies:
+      '@capacitor/core': 6.2.3
+
   '@capacitor/cli@6.2.3(patch_hash=706efcb049b5d18ab5ba35f6f31696ad63e8493fe0cf1d8da4e8811ae5645b7b)':
     dependencies:
       '@ionic/cli-framework-output': 2.2.8
@@ -11077,9 +11102,17 @@ snapshots:
     dependencies:
       '@capacitor/core': 6.2.0
 
+  '@capacitor/haptics@6.0.3(@capacitor/core@6.2.3)':
+    dependencies:
+      '@capacitor/core': 6.2.3
+
   '@capacitor/keyboard@6.0.4(@capacitor/core@6.2.0)':
     dependencies:
       '@capacitor/core': 6.2.0
+
+  '@capacitor/keyboard@6.0.4(@capacitor/core@6.2.3)':
+    dependencies:
+      '@capacitor/core': 6.2.3
 
   '@capacitor/network@6.0.3(@capacitor/core@6.2.0)':
     dependencies:
@@ -11093,17 +11126,33 @@ snapshots:
     dependencies:
       '@capacitor/core': 6.2.0
 
+  '@capacitor/preferences@6.0.4(@capacitor/core@6.2.3)':
+    dependencies:
+      '@capacitor/core': 6.2.3
+
   '@capacitor/share@6.0.4(@capacitor/core@6.2.0)':
     dependencies:
       '@capacitor/core': 6.2.0
+
+  '@capacitor/share@6.0.4(@capacitor/core@6.2.3)':
+    dependencies:
+      '@capacitor/core': 6.2.3
 
   '@capacitor/status-bar@6.0.3(@capacitor/core@6.2.0)':
     dependencies:
       '@capacitor/core': 6.2.0
 
+  '@capacitor/status-bar@6.0.3(@capacitor/core@6.2.3)':
+    dependencies:
+      '@capacitor/core': 6.2.3
+
   '@capacitor/toast@6.0.4(@capacitor/core@6.2.0)':
     dependencies:
       '@capacitor/core': 6.2.0
+
+  '@capacitor/toast@6.0.4(@capacitor/core@6.2.3)':
+    dependencies:
+      '@capacitor/core': 6.2.3
 
   '@csstools/color-helpers@5.1.0': {}
 
