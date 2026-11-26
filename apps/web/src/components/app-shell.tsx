@@ -46,6 +46,7 @@ const NAV = [
 const DRAWER_LINKS = [
   { to: "/command", label: "AI Command Center", icon: Sparkles },
   { to: "/discover", label: "Discover games", icon: Compass },
+  { to: "/personalization", label: "Personalization (local preview)", icon: Settings },
   { to: "/rewards", label: "Rewards", icon: Gift },
   { to: "/promotions", label: "Promotions", icon: Trophy },
   { to: "/profile", label: "Profile", icon: UserIcon },

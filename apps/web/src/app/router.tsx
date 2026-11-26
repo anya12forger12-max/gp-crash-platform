@@ -42,6 +42,8 @@ const CommandCenterScreen = lazy(() => import("../features/command/command-cente
 const DiscoverScreen = lazy(() => import("../features/discover/discover-screen.js").then(m => ({ default: m.DiscoverScreen })));
 const RewardsScreen = lazy(() => import("../features/rewards/rewards-screen.js").then(m => ({ default: m.RewardsScreen })));
 const PromotionsScreen = lazy(() => import("../features/promotions/promotions-screen.js").then(m => ({ default: m.PromotionsScreen })));
+/** PHASE 57 option 4: an explicitly local-only preview, never a sync claim. */
+const PersonalizationCenter = lazy(() => import("../features/personalization/personalization-center.js").then(m => ({ default: m.PersonalizationCenter })));
 
 const NotReady = () => (
   <div className="grid min-h-[60vh] place-items-center text-[var(--text-muted)]">
@@ -109,6 +111,7 @@ export function AppRouter() {
                     <Route path="/command" element={<CommandCenterScreen />} />
                     <Route path="/discover" element={<DiscoverScreen />} />
                     <Route path="/favorites" element={<DiscoverScreen favoritesOnly />} />
+                    <Route path="/personalization" element={<PersonalizationCenter />} />
                     <Route path="/rewards" element={<RewardsScreen />} />
                     <Route path="/promotions" element={<PromotionsScreen />} />
                     <Route path="/wallet" element={<WalletScreen />} />
