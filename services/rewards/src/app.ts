@@ -248,13 +248,19 @@ export async function buildRewardsService(opts: BuildRewardsServiceOptions): Pro
   app.get("/v1/rewards/progress", async (req, reply) => {
     const userId = authedUserId(req);
     if (!userId) return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "authentication required");
-    const progress = progressFor(await opts.repo.getProgress(userId));
+    const [progressRow, activeRewards, claimed] = await Promise.all([
+      opts.repo.getProgress(userId),
+      opts.repo.listActiveRewards(),
+      opts.repo.claimedKeys?.(userId) ?? Promise.resolve(null),
+    ]);
+    const progress = progressFor(progressRow);
     const period = periodKey(new Date(), windowHours);
     const items = [];
-    for (const reward of await opts.repo.listActiveRewards()) {
-      const alreadyClaimed = reward.repeatable
-        ? await opts.repo.hasClaimed(userId, reward.code, period)
-        : await opts.repo.hasClaimed(userId, reward.code, "forever");
+    for (const reward of activeRewards) {
+      const keyPeriod = reward.repeatable ? period : "forever";
+      const alreadyClaimed = claimed
+        ? claimed.has(`${reward.code}:${keyPeriod}`)
+        : await opts.repo.hasClaimed(userId, reward.code, keyPeriod);
       const outcome = evaluate({ reward, progress, alreadyClaimed, env: policy });
       items.push({
         reward,

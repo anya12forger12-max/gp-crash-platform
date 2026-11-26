@@ -28,6 +28,29 @@
         } catch (e) {}
       })();
     </script>
+    <script>
+      // The landing hero is the LCP candidate. Preload only the variant this
+      // viewport will actually use, and only on the public home route, so the
+      // image is discovered before the React bundle renders its <picture>.
+      // URLs and media queries mirror ArtImage + ART.hero exactly.
+      if (location.pathname === "/") {
+        var heroVariants = [
+          { href: "/art/hero-vegas-night-mobile.webp", media: "(max-width: 640px)" },
+          { href: "/art/hero-vegas-night-960.webp", media: "(min-width: 641px) and (max-width: 1100px)" },
+          { href: "/art/hero-vegas-night.webp", media: "(min-width: 1101px)" }
+        ];
+        for (var i = 0; i < heroVariants.length; i++) {
+          var variant = heroVariants[i];
+          var link = document.createElement("link");
+          link.rel = "preload";
+          link.as = "image";
+          link.href = variant.href;
+          link.media = variant.media;
+          link.setAttribute("fetchpriority", "high");
+          document.head.appendChild(link);
+        }
+      }
+    </script>
   </head>
   <body>
     <div id="root"></div>

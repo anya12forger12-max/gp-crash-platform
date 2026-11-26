@@ -23,6 +23,7 @@ const LAZY_MODULE_SPECIFIERS = [
   "@capacitor/share",
   "@capacitor/status-bar",
   "@capacitor/toast",
+  "../features/crash/crash-screen.js",
   "../lobby/home-screen.js",
   "../features/command/command-center-screen.js",
   "../features/discover/discover-screen.js",

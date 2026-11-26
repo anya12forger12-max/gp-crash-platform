@@ -1,4 +1,5 @@
 import { fetchWithTimeout } from "@gp/config";
+import Decimal from "decimal.js";
 import { Redis } from "ioredis";
 import pg from "pg";
 import { loadEnv } from "@gp/config";
@@ -6,7 +7,7 @@ import { EventBus } from "@gp/event-bus";
 import { vipEnvSchema } from "./env.js";
 import { PgVipRepository } from "./repo.js";
 import { buildVipService } from "./app.js";
-import { rakebackFor } from "./vip.js";
+import { currentTier, rakebackFor, type TierRow } from "./vip.js";
 
 const env = loadEnv(vipEnvSchema);
 const pool = new pg.Pool({ connectionString: env.DATABASE_URL, max: 5 });
@@ -41,20 +42,30 @@ const app = await buildVipService({ env, repo, wallet, publish: (t, p) => bus.pu
  * accrues on cash-outs at the account's current rate. It is only *accrued* here;
  * the balance moves when the player claims, so an outage never silently pays out.
  */
+// The tier ladder is a small, rarely changing catalogue. The consumer used to
+// re-read it and dynamically import two modules for every settled bet.
+let tierCache: TierRow[] | null = null;
+const tiersForConsumer = async (): Promise<TierRow[]> => {
+  if (tierCache === null) {
+    const loaded = await repo.listTiers();
+    if (loaded.length > 0) tierCache = loaded;
+  }
+  return tierCache ?? [];
+};
+
 const stopConsuming = await bus.subscribe(
   async (envelope) => {
     const p = envelope.payload as { userId?: string; amount?: string; status?: string; multiplier?: string };
     if (!p.userId || p.status !== "cashed_out") return;
-    const tiers = await repo.listTiers();
+    const tiers = await tiersForConsumer();
     if (tiers.length === 0) return;
     const existing = await repo.getProgress(p.userId);
-    if (!existing) await repo.ensureProgress(p.userId, tiers[0]!.id);
-    const { currentTier } = await import("./vip.js");
-    const progress = (await repo.getProgress(p.userId))!;
+    // ensureProgress returns the row it created, so there is no second read.
+    const progress = existing ?? (await repo.ensureProgress(p.userId, tiers[0]!.id));
     const tier = currentTier(tiers, progress.totalWagered);
     await repo.addWagered(p.userId, p.amount ?? "0");
     const rakeback = rakebackFor(p.amount ?? "0", tier.rakebackPercent);
-    if (new (await import("decimal.js")).Decimal(rakeback).gt(0)) {
+    if (new Decimal(rakeback).gt(0)) {
       await repo.addRakeback(p.userId, rakeback);
     }
   },

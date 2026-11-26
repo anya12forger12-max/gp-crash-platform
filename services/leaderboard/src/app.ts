@@ -69,6 +69,8 @@ export async function buildLeaderboardService(env: LeaderboardEnv): Promise<Fast
       : 50;
     const pool = getPool(env.DATABASE_URL);
     const entries = await getLeaderboard(pool, gameType, limit);
+    // Public ranking only; never apply this to a player-scoped route.
+    reply.header("cache-control", "public, max-age=15");
     return reply.send({ gameType, entries });
   });
 
@@ -135,8 +137,11 @@ export async function buildLeaderboardService(env: LeaderboardEnv): Promise<Fast
     const decoded = await app.jwt.verify<JWTPayload>(token);
 
     const pool = getPool(env.DATABASE_URL);
-    const entries = await getUserBestScores(pool, decoded.userId);
-    const stats = await getUserStats(pool, decoded.userId);
+    // Independent reads; awaiting them in series needlessly doubled /me latency.
+    const [entries, stats] = await Promise.all([
+      getUserBestScores(pool, decoded.userId),
+      getUserStats(pool, decoded.userId),
+    ]);
     return reply.send({ entries, stats });
   });
 

@@ -563,16 +563,24 @@ export async function buildGateway(opts: GatewayBuildOptions): Promise<FastifyIn
 
   // Consolidated OpenAPI spec (REST DoD #4). Serves the gateway's own spec;
   // upstream specs live in each service's openapi.yaml and are linked here.
+  // Read the spec once, not on every docs request. undefined means "not read
+  // yet", null means "absent"; both are cheap to serve from memory afterwards.
+  let openApiSpec: string | null | undefined;
   app.get("/docs", async (_req, reply) => {
-    const { readFile } = await import("node:fs/promises");
-    const { join } = await import("node:path");
-    try {
-      const spec = await readFile(join(process.cwd(), "openapi.yaml"), "utf-8");
-      reply.header("content-type", "application/yaml");
-      return reply.code(200).send(spec);
-    } catch {
+    if (openApiSpec === undefined) {
+      const { readFile } = await import("node:fs/promises");
+      const { join } = await import("node:path");
+      try {
+        openApiSpec = await readFile(join(process.cwd(), "openapi.yaml"), "utf-8");
+      } catch {
+        openApiSpec = null;
+      }
+    }
+    if (openApiSpec === null) {
       return reply.code(404).send({ error: { code: "NOT_FOUND", message: "OpenAPI spec not found" } });
     }
+    reply.header("content-type", "application/yaml");
+    return reply.code(200).send(openApiSpec);
   });
 
   /**

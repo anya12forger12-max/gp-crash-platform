@@ -36,6 +36,7 @@ class FakeRewardsRepository implements RewardsRepository {
   progress = new Map<string, PlayerProgress>();
   claims: RewardClaimRow[] = [];
   metrics: BetMetricsEvent[] = [];
+  claimedKeysCalls = 0;
 
   async listActiveRewards() {
     return this.rewards.filter((r) => r.active);
@@ -78,6 +79,14 @@ class FakeRewardsRepository implements RewardsRepository {
   async hasClaimed(userId: string, rewardCode: string, periodKey: string) {
     return this.claims.some(
       (c) => c.userId === userId && c.rewardCode === rewardCode && c.periodKey === periodKey,
+    );
+  }
+  async claimedKeys(userId: string) {
+    this.claimedKeysCalls++;
+    return new Set(
+      this.claims
+        .filter((c) => c.userId === userId)
+        .map((c) => `${c.rewardCode}:${c.periodKey}`),
     );
   }
   async insertClaim(input: {
@@ -432,6 +441,32 @@ describe("rewards service", () => {
     expect(byCode["thousand-bets"].status).toBe("locked");
     // the reason is shown so a locked tile is explicable rather than mysterious
     expect(byCode["thousand-bets"].reason).toBe("milestone not reached");
+  });
+
+  it("reads all claim flags in one batched lookup for the progress screen", async () => {
+    h.repo.rewards = [
+      reward({ code: "first-bet", target: "1" }),
+      reward({ code: "claimed-bet", target: "1" }),
+    ];
+    h.repo.progress.set(USER, { userId: USER, values: { bets_placed: "3" }, bestMultiplier: "0", bestStreak: 0 });
+    h.repo.claims.push({
+      id: "c1",
+      userId: USER,
+      rewardCode: "claimed-bet",
+      periodKey: "forever",
+      kind: "achievement",
+      amount: "0",
+      walletReference: null,
+      createdAt: new Date().toISOString(),
+    });
+    const res = await h.app.inject({ method: "GET", url: "/v1/rewards/progress", headers: asUser() });
+    expect(res.statusCode).toBe(200);
+    expect(h.repo.claimedKeysCalls).toBe(1);
+    const byCode = Object.fromEntries(
+      res.json().data.items.map((i: { reward: { code: string }; status: string }) => [i.reward.code, i]),
+    );
+    expect(byCode["first-bet"].status).toBe("claimable");
+    expect(byCode["claimed-bet"].status).toBe("locked");
   });
 
   it("never returns another player's progress", async () => {

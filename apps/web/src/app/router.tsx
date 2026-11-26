@@ -7,9 +7,11 @@ import { AppShell } from "../components/app-shell.js";
 import { LoginScreen, RegisterScreen, ForgotPasswordScreen } from "../features/auth/auth-screens.js";
 import { SplashScreen } from "../features/auth/splash-screen.js";
 import { PublicHome } from "../features/landing/landing-screen.js";
-import { CrashScreen } from "../features/crash/crash-screen.js";
 
-/** Shell, login and crash are eager; everything else is lazy per the spec. */
+/** Shell, login and the public landing are eager. Game surfaces are lazy. */
+// PixiJS is only needed on /crash. Keeping this lazy removes the renderer and
+// chat panels from every other route's startup work (06_FRONTEND.md lazy routes).
+const CrashScreen = lazy(() => import("../features/crash/crash-screen.js").then(m => ({ default: m.CrashScreen })));
 const WalletScreen = lazy(() => import("../features/wallet/wallet-screen.js").then(m => ({ default: m.WalletScreen })));
 const CryptoDepositScreen = lazy(() => import("../features/wallet/payments-screens.js").then(m => ({ default: m.CryptoDepositScreen })));
 const FiatDepositScreen = lazy(() => import("../features/wallet/payments-screens.js").then(m => ({ default: m.FiatDepositScreen })));

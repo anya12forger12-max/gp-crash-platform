@@ -64,7 +64,7 @@ function makeStore() {
   return configureStore({ reducer: { session: sessionReducer, feed: feedReducer } });
 }
 
-function connect(store: ReturnType<typeof makeStore>) {
+function connect(store: ReturnType<typeof makeStore>, onConnectionChange?: (connected: boolean) => void) {
   const created: FakeSocket[] = [];
   const factory = ((_url: string, opts: unknown) => {
     const s = new FakeSocket();
@@ -77,6 +77,7 @@ function connect(store: ReturnType<typeof makeStore>) {
     getState: store.getState,
     dispatch: store.dispatch,
     factory,
+    onConnectionChange,
   });
   return { conn, socket: created[0]!, store };
 }
@@ -115,6 +116,16 @@ describe("connect ordering", () => {
     const s = conn.socket as unknown as FakeSocket;
     expect(s.removeAllCalled).toBe(true);
     expect(s.disconnected).toBe(true);
+  });
+
+  it("reports connection changes so the UI does not need a 1 Hz poll", () => {
+    const store = makeStore();
+    const changes: boolean[] = [];
+    const { conn, socket } = connect(store, (v) => changes.push(v));
+    socket.deliver("connect", undefined as never);
+    socket.deliver("disconnect", undefined as never);
+    conn.close();
+    expect(changes).toEqual([true, false, false]);
   });
 });
 
