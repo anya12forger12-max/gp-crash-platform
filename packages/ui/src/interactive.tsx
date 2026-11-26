@@ -377,8 +377,15 @@ export function ConfirmDialog({
 }
 
 export function TimeAgo({ at }: { at: string | number | Date }) {
-  const ts = at instanceof Date ? at.getTime() : typeof at === "string" ? Date.parse(at) : at;
-  if (Number.isNaN(ts)) return <span>—</span>;
+  const ts =
+    at instanceof Date
+      ? at.getTime()
+      : typeof at === "string"
+        ? Date.parse(at)
+        : typeof at === "number"
+          ? at
+          : Number.NaN;
+  if (!Number.isFinite(ts)) return <span>—</span>;
   const diff = Date.now() - ts;
   const mins = Math.max(0, Math.floor(diff / 60000));
   const text =

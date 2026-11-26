@@ -845,3 +845,30 @@ Three go/no-go decisions resolved:
   require a justification, and reply/assign/status/escalate require a fresh
   TOTP step-up. Scope and justification are written into the hash-chained audit
   trail, and the gateway forwards `x-totp` unchanged.
+
+## Phase 53 — Ultimate Brand Identity (NEON EMPIRE)
+- **One masterbrand, one emblem.** The public and player-facing surfaces use the
+  original *Prism Aperture* emblem and the `NEON EMPIRE` wordmark with an
+  `AVIATOR · CASINO 2077` descriptor. Competing plane, dice and `NEONVEGAS`
+  marks are retired from the web/admin/landing shells; `Aviator` remains the
+  legal/native/PWA product name, and legacy compatibility apps
+  (`apps/aviator-crash`, `apps/win2x`) are deliberately out of scope.
+- **The governed palette is canonical.** `packages/ui/src/tokens.css` defines
+  the eleven Phase 53 brand primitives; semantic tokens alias them so gameplay,
+  forms, wallet, VIP, auth and admin surfaces inherit one disciplined material.
+  The Aviator theme remains a dark variant using the same primitives and fixed
+  multiplier hues.
+- **SVG-first assets are a library, not scattered files.** `apps/web/public/brand/`
+  holds horizontal, emblem, icon, loading, dark/light/mono variants; favicon and
+  PWA icons are generated from the same vector geometry. No emoji, placeholder
+  or invented `/media`, `/videos` or `/audio` paths are used for final assets.
+- **Brand primitives live in `@gp/ui`.** `BrandLogo`, `BrandFrame`,
+  `BrandDivider`, `BrandBadge`, `BrandStatus` and `BrandLoader` are exported
+  from the shared UI package; web and admin import the same components. CSS for
+  the motifs lives in `@gp/ui/brand.css`, loaded after the base styles.
+- **Current surfaces stay authoritative.** The identity was reapplied onto the
+  current Aviator feature-parity shell and auth/splash screens without replacing
+  their copy, routes, progression, Top wins feed, rules dialog or dual-stake
+  behaviour. There is no NEXUS assistant route and no player-facing
+  `/tournaments` route; support/FAQ, lobby chat and leaderboard are branded
+  instead. Full documentation lives in `docs/brand/`.

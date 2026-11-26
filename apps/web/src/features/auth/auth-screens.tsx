@@ -1,9 +1,8 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { useNavigate, useLocation, Link } from "react-router-dom";
 import { useDispatch } from "react-redux";
-import { Button, Card, Input, Badge } from "@gp/ui";
+import { Button, Card, Input, BrandBadge, BrandFrame, BrandLogo } from "@gp/ui";
 import {
-  Plane,
   ShieldCheck,
   Zap,
   Eye,
@@ -53,16 +52,12 @@ function AuthFrame({
 }) {
   return (
     <div className="app-atmosphere relative min-h-full">
-      <div className="relative z-10 mx-auto flex min-h-full w-full max-w-5xl flex-col items-center justify-center gap-8 px-4 py-8 lg:grid lg:grid-cols-[1fr_1fr] lg:gap-14 lg:px-6">
+      <div className="pointer-events-auto relative z-10 mx-auto flex min-h-full w-full max-w-5xl flex-col items-center justify-center gap-8 px-4 py-8 lg:grid lg:grid-cols-[1fr_1fr] lg:gap-14 lg:px-6">
         {/* brand panel */}
         <div className="animate-fade-up hidden lg:block">
           <div className="mb-7 flex items-center gap-3">
-            <span aria-hidden className="grid h-12 w-12 place-items-center rounded-2xl bg-brand text-white shadow-glow">
-              <Plane size={24} strokeWidth={2.2} />
-            </span>
-            <span className="font-display text-[var(--text-2xl)] font-extrabold tracking-tight">
-              Aviator<span className="text-[var(--accent)]">.</span>
-            </span>
+            <BrandLogo variant="icon" height={48} tone="auto" decorative />
+            <BrandLogo variant="horizontal" height={40} tone="auto" />
           </div>
           <h2 className="font-display text-[clamp(2.4rem,4vw,3.4rem)] font-extrabold leading-[1.02] tracking-tight">
             Play smart.<br />
@@ -73,27 +68,23 @@ function AuthFrame({
             and the multiplier is yours to ride.
           </p>
           <div className="mt-8 flex flex-wrap gap-2">
-            <Badge tone="success"><ShieldCheck size={13} /> Provably fair</Badge>
-            <Badge tone="info"><Zap size={13} /> Instant payouts</Badge>
-            <Badge tone="warning"><Sparkles size={13} /> 18+ only</Badge>
+            <BrandBadge accent="cyan"><ShieldCheck size={13} /> Provably fair</BrandBadge>
+            <BrandBadge accent="blue"><Zap size={13} /> Instant payouts</BrandBadge>
+            <BrandBadge accent="gold"><Sparkles size={13} /> 18+ only</BrandBadge>
           </div>
-          <div aria-hidden className="relative mt-10 h-40 max-w-md overflow-hidden rounded-[var(--radius-xl)] border border-[var(--hairline)] bg-[var(--grad-surface)] p-5 shadow-lg">
+          <BrandFrame aria-hidden accent="purple" className="relative mt-10 h-40 max-w-md overflow-hidden p-5 shadow-lg">
             <div className="orbit-ring absolute -right-10 -top-10 h-48 w-48" />
             <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-[var(--text-muted)]">Illustrative round</p>
             <p className="mt-1 font-display text-[var(--text-3xl)] font-extrabold text-[var(--mult-high)] tabular-nums">12.84×</p>
             <p className="mt-2 text-[var(--text-xs)] text-[var(--text-muted)]">Cashed out at 12.84× · paid instantly</p>
-          </div>
+          </BrandFrame>
         </div>
 
         {/* form */}
         <div className="w-full max-w-md animate-fade-up" style={{ animationDelay: "100ms" }}>
-          <div className="mb-6 text-center lg:hidden">
-            <span aria-hidden className="mx-auto mb-3 grid h-14 w-14 place-items-center rounded-2xl bg-brand text-white shadow-glow">
-              <Plane size={26} strokeWidth={2.2} />
-            </span>
-            <p className="font-display text-[var(--text-xl)] font-extrabold">
-              Aviator<span className="text-[var(--accent)]">.</span>
-            </p>
+          <div className="mx-auto mb-6 flex w-fit flex-col items-center gap-2 lg:hidden">
+            <BrandLogo variant="icon" height={44} tone="auto" decorative />
+            <BrandLogo variant="horizontal" height={30} tone="auto" />
           </div>
           <h1 className="mb-1 text-center font-display text-[var(--text-2xl)] font-extrabold tracking-tight lg:text-left">
             {title}

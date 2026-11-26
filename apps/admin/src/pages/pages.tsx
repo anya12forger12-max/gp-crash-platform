@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useNavigate, useLocation } from "react-router-dom";
 import { useSelector, useDispatch } from "react-redux";
-import { Button, Card, Stat, Skeleton, ErrorState, EmptyState, ConfirmDialog, Input, Badge, ProgressBar, useEscape, useFocusTrap, useScrollLock } from "@gp/ui";
+import { Badge, BrandBadge, BrandDivider, BrandLogo, Button, Card, Stat, Skeleton, ErrorState, EmptyState, ConfirmDialog, Input, ProgressBar, useEscape, useFocusTrap, useScrollLock } from "@gp/ui";
 import {
   LogOut,
   LayoutDashboard,
@@ -235,16 +235,14 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
       <aside className="glass sticky top-0 hidden h-screen w-64 shrink-0 flex-col border-r lg:flex">
         <div className="border-b border-[var(--hairline)] p-4">
           <div className="flex items-center gap-2.5">
-            <span aria-hidden className="grid h-10 w-10 place-items-center rounded-xl bg-brand text-white shadow-glow">
-              <ShieldCheck size={20} />
-            </span>
-            <span className="font-display text-[var(--text-lg)] font-extrabold tracking-tight">
-              GP<span className="text-[var(--primary)]">ADMIN</span>
-            </span>
+            <BrandLogo variant="horizontal" height={30} tone="auto" decorative />
           </div>
+          <p className="mt-2 text-[9px] font-bold uppercase tracking-[var(--tracking-label)] text-[var(--brand-cyan)]">
+            Command · Aviator
+          </p>
           <div className="mt-3 flex items-center gap-2">
-            <Badge tone={ENV === "PRODUCTION" ? "danger" : "warning"}>{ENV}</Badge>
-            <Badge tone="success"><span aria-hidden className="h-1.5 w-1.5 rounded-full bg-current" /> Online</Badge>
+            <BrandBadge accent={ENV === "PRODUCTION" ? "pink" : "gold"}>{ENV}</BrandBadge>
+            <BrandBadge accent="cyan">Online</BrandBadge>
           </div>
         </div>
         <div className="flex-1 overflow-y-auto p-3">{nav()}</div>
@@ -272,12 +270,9 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
         >
           <MenuIcon size={20} />
         </button>
-        <span className="flex items-center gap-2 font-display font-extrabold">
-          <span aria-hidden className="grid h-8 w-8 place-items-center rounded-lg bg-brand text-white"><ShieldCheck size={16} /></span>
-          GP<span className="text-[var(--primary)]">ADMIN</span>
-        </span>
+        <BrandLogo variant="horizontal" height={26} tone="auto" decorative />
         <span className="flex-1" />
-        <Badge tone={ENV === "PRODUCTION" ? "danger" : "warning"}>{ENV}</Badge>
+        <BrandBadge accent={ENV === "PRODUCTION" ? "pink" : "gold"}>{ENV}</BrandBadge>
       </div>
 
       {mobileOpen ? (
@@ -295,9 +290,12 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
             aria-label="Admin navigation"
             className="glass absolute inset-y-0 left-0 flex w-[86%] max-w-xs animate-drawer-in flex-col border-r shadow-lg"
           >
-            <div className="flex items-center justify-between border-b border-[var(--hairline)] p-4">
-              <span className="font-display text-lg font-extrabold">GP<span className="text-[var(--primary)]">ADMIN</span></span>
-              <button type="button" aria-label="Close navigation" onClick={() => setMobileOpen(false)} className="grid h-10 w-10 place-items-center rounded-lg border border-[var(--border)]"><X size={18} /></button>
+            <div className="border-b border-[var(--hairline)] p-4">
+              <div className="flex items-center justify-between">
+                <BrandLogo variant="horizontal" height={28} tone="auto" decorative />
+                <button type="button" aria-label="Close navigation" onClick={() => setMobileOpen(false)} className="grid h-10 w-10 place-items-center rounded-lg border border-[var(--border)]"><X size={18} /></button>
+              </div>
+              <div className="mt-3"><BrandDivider label="Command" /></div>
             </div>
             <div className="flex-1 overflow-y-auto p-3">{nav(() => setMobileOpen(false))}</div>
             <div className="border-t border-[var(--hairline)] p-3">{logoutButton}</div>

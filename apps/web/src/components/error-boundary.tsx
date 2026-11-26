@@ -20,7 +20,7 @@ export class ErrorBoundary extends Component<{ children: ReactNode }, { error: E
     if (!this.state.error) return this.props.children;
     return (
       <div className="app-atmosphere relative min-h-full" role="alert">
-        <div className="relative z-10 mx-auto flex min-h-full max-w-md flex-col items-center justify-center gap-4 p-6 text-center">
+        <div className="pointer-events-auto relative z-10 mx-auto flex min-h-full max-w-md flex-col items-center justify-center gap-4 p-6 text-center">
           <span aria-hidden className="grid h-16 w-16 place-items-center rounded-2xl bg-[color-mix(in_srgb,var(--danger)_16%,transparent)] text-3xl ring-1 ring-[color-mix(in_srgb,var(--danger)_32%,transparent)]">
             ⚠️
           </span>

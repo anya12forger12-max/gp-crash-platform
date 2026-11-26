@@ -1,0 +1,334 @@
+/*
+ * Phase 53 — NEON EMPIRE brand layer.
+ *
+ * Loaded after styles.css so the shared surfaces inherit the new identity
+ * without rewriting gameplay CSS. Every colour here is an alias of the brand
+ * primitives in @gp/ui tokens; decorative values are token-derived only.
+ */
+
+/* ---- shared surfaces: one material language across every screen ---- */
+.glass,
+.glass-panel,
+.auth-panel {
+  background:
+    radial-gradient(120% 80% at 0% 0%, color-mix(in srgb, var(--brand-cyan) 7%, transparent), transparent 58%),
+    linear-gradient(150deg, color-mix(in srgb, var(--brand-obsidian) 86%, transparent), color-mix(in srgb, var(--brand-elevated) 78%, transparent));
+  border: 1px solid color-mix(in srgb, var(--brand-text) 11%, transparent);
+}
+
+.panel,
+.holo-panel {
+  border-color: color-mix(in srgb, var(--brand-cyan) 16%, var(--hairline));
+  background:
+    radial-gradient(120% 90% at 0% 0%, color-mix(in srgb, var(--brand-cyan) 8%, transparent), transparent 62%),
+    linear-gradient(150deg, color-mix(in srgb, var(--brand-obsidian) 88%, transparent), color-mix(in srgb, var(--brand-elevated) 84%, transparent));
+  box-shadow: var(--shadow-md), var(--inset-highlight);
+}
+
+.holo-panel--violet {
+  --holo-a: var(--brand-purple);
+  --holo-b: var(--brand-blue);
+}
+
+.holo-panel--gold {
+  --holo-a: var(--brand-gold);
+  --holo-b: var(--brand-blue);
+}
+
+.holo-panel::before {
+  background: linear-gradient(
+    120deg,
+    color-mix(in srgb, var(--holo-a) 55%, transparent),
+    transparent 34%,
+    transparent 66%,
+    color-mix(in srgb, var(--holo-b) 46%, transparent)
+  );
+}
+
+.neon-text-pink { text-shadow: 0 0 12px color-mix(in srgb, var(--brand-pink) 62%, transparent); }
+.neon-text-cyan { text-shadow: 0 0 12px color-mix(in srgb, var(--brand-cyan) 62%, transparent); }
+.neon-text-gold { text-shadow: 0 0 12px color-mix(in srgb, var(--brand-gold) 58%, transparent); }
+.neon-border {
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--brand-pink) 40%, transparent),
+    0 0 24px color-mix(in srgb, var(--brand-purple) 18%, transparent);
+}
+.neon-border-cyan { box-shadow: 0 0 0 1px var(--brand-edge), 0 0 24px color-mix(in srgb, var(--brand-cyan) 16%, transparent); }
+.glass-panel { backdrop-filter: blur(16px) saturate(135%); -webkit-backdrop-filter: blur(16px) saturate(135%); }
+
+.cyber-grid {
+  background-image:
+    linear-gradient(color-mix(in srgb, var(--brand-cyan) 7%, transparent) 1px, transparent 1px),
+    linear-gradient(90deg, color-mix(in srgb, var(--brand-cyan) 7%, transparent) 1px, transparent 1px);
+}
+.bg-cyber-city {
+  background:
+    radial-gradient(ellipse at top, color-mix(in srgb, var(--brand-purple) 22%, transparent), transparent 45%),
+    radial-gradient(ellipse at 80% 20%, color-mix(in srgb, var(--brand-pink) 14%, transparent), transparent 35%),
+    radial-gradient(ellipse at 20% 80%, color-mix(in srgb, var(--brand-cyan) 12%, transparent), transparent 35%),
+    linear-gradient(180deg, var(--brand-graphite), var(--brand-void) 52%, #05060a);
+}
+
+.auth-panel::before {
+  background: linear-gradient(
+    115deg,
+    color-mix(in srgb, var(--brand-cyan) 7%, transparent),
+    transparent 28%,
+    transparent 72%,
+    color-mix(in srgb, var(--brand-pink) 6%, transparent)
+  );
+}
+
+/* Signature controls */
+.bg-brand,
+.neo-button {
+  text-shadow: 0 1px 2px rgb(0 0 0 / 0.38);
+}
+.neo-button {
+  border: 1px solid color-mix(in srgb, var(--brand-cyan) 26%, transparent);
+  box-shadow: 0 10px 28px color-mix(in srgb, var(--brand-blue) 24%, transparent);
+}
+.neo-button:hover {
+  border-color: color-mix(in srgb, var(--brand-cyan) 55%, transparent);
+  box-shadow: 0 14px 36px color-mix(in srgb, var(--brand-blue) 34%, transparent);
+}
+
+.game-card__icon,
+.game-card__badge,
+.game-card__cta {
+  border-color: color-mix(in srgb, var(--brand-cyan) 34%, transparent);
+}
+.game-card__cta {
+  background: color-mix(in srgb, var(--brand-blue) 16%, transparent);
+}
+.game-card__cta:hover {
+  border-color: var(--brand-cyan);
+  background: color-mix(in srgb, var(--brand-cyan) 22%, transparent);
+}
+
+.floating-nav__dock {
+  border-color: color-mix(in srgb, var(--brand-cyan) 28%, transparent);
+}
+.floating-nav__indicator {
+  background: linear-gradient(90deg, var(--brand-cyan), var(--brand-purple) 72%, var(--brand-pink));
+  box-shadow: 0 0 16px color-mix(in srgb, var(--brand-cyan) 55%, transparent);
+}
+.floating-nav__item.is-active {
+  color: var(--brand-cyan);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--brand-cyan) 16%, transparent), transparent);
+}
+
+/* ---- reusable brand elements ---- */
+.brand-logo {
+  display: block;
+  flex: none;
+  max-width: 100%;
+}
+.brand-logo__orbit {
+  transform-origin: 48px 48px;
+  animation: brand-orbit 8s linear infinite;
+}
+
+.brand-frame {
+  position: relative;
+  isolation: isolate;
+  border: 1px solid color-mix(in srgb, var(--brand-cyan) 18%, var(--hairline));
+  border-radius: var(--radius-lg);
+  background:
+    radial-gradient(110% 80% at 0% 0%, color-mix(in srgb, var(--brand-cyan) 6%, transparent), transparent 60%),
+    linear-gradient(155deg, color-mix(in srgb, var(--brand-obsidian) 88%, transparent), color-mix(in srgb, var(--brand-elevated) 82%, transparent));
+  box-shadow: var(--shadow-md), var(--inset-highlight);
+}
+.brand-frame--blue { --brand-frame-accent: var(--brand-blue); }
+.brand-frame--purple { --brand-frame-accent: var(--brand-purple); }
+.brand-frame--pink { --brand-frame-accent: var(--brand-pink); }
+.brand-frame--gold { --brand-frame-accent: var(--brand-gold); }
+.brand-frame--cyan { --brand-frame-accent: var(--brand-cyan); }
+.brand-frame::before,
+.brand-frame::after {
+  content: "";
+  position: absolute;
+  width: 18px;
+  height: 18px;
+  pointer-events: none;
+  opacity: 0.62;
+}
+.brand-frame::before {
+  left: -1px;
+  top: -1px;
+  border-left: 2px solid var(--brand-frame-accent, var(--brand-cyan));
+  border-top: 2px solid var(--brand-frame-accent, var(--brand-cyan));
+  border-top-left-radius: inherit;
+}
+.brand-frame::after {
+  right: -1px;
+  bottom: -1px;
+  border-right: 2px solid var(--brand-frame-accent, var(--brand-cyan));
+  border-bottom: 2px solid var(--brand-frame-accent, var(--brand-cyan));
+  border-bottom-right-radius: inherit;
+}
+.brand-frame > * {
+  position: relative;
+  z-index: 1;
+}
+
+.brand-divider {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 12px;
+  color: var(--brand-text-muted);
+}
+.brand-divider__line {
+  height: 1px;
+  flex: 1;
+  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--brand-cyan) 42%, transparent));
+}
+.brand-divider__line:last-child { transform: rotate(180deg); }
+.brand-divider__gem {
+  width: 7px;
+  height: 7px;
+  flex: none;
+  transform: rotate(45deg);
+  border: 1px solid var(--brand-cyan);
+  background: color-mix(in srgb, var(--brand-cyan) 18%, transparent);
+  box-shadow: 0 0 10px color-mix(in srgb, var(--brand-cyan) 45%, transparent);
+}
+.brand-divider__label {
+  flex: none;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: var(--tracking-label);
+  text-transform: uppercase;
+}
+
+.brand-badge {
+  display: inline-flex;
+  min-height: 24px;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  border: 1px solid color-mix(in srgb, var(--brand-badge-accent, var(--brand-cyan)) 36%, transparent);
+  border-radius: var(--radius-chip);
+  background: color-mix(in srgb, var(--brand-badge-accent, var(--brand-cyan)) 10%, transparent);
+  color: var(--brand-badge-accent, var(--brand-cyan));
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: var(--tracking-label);
+  text-transform: uppercase;
+}
+.brand-badge--cyan { --brand-badge-accent: var(--brand-cyan); }
+.brand-badge--blue { --brand-badge-accent: var(--brand-blue); }
+.brand-badge--purple { --brand-badge-accent: var(--brand-purple); }
+.brand-badge--pink { --brand-badge-accent: var(--brand-pink); }
+.brand-badge--gold { --brand-badge-accent: var(--brand-gold); }
+.brand-badge__gem {
+  width: 5px;
+  height: 5px;
+  transform: rotate(45deg);
+  background: currentColor;
+}
+
+.brand-status {
+  min-width: 0;
+  border: 1px solid color-mix(in srgb, var(--brand-text) 8%, transparent);
+  border-radius: var(--radius-input);
+  background: color-mix(in srgb, var(--brand-void) 42%, transparent);
+  padding: 10px 12px;
+}
+.brand-status__label {
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: var(--tracking-label);
+  text-transform: uppercase;
+  color: var(--brand-text-muted);
+}
+.brand-status__value {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 5px;
+  font-family: var(--font-display);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--brand-text);
+}
+.brand-status__dot {
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-radius: 999px;
+  background: var(--brand-status-accent, var(--brand-cyan));
+  box-shadow: 0 0 10px color-mix(in srgb, var(--brand-status-accent, var(--brand-cyan)) 60%, transparent);
+}
+.brand-status--cyan { --brand-status-accent: var(--brand-cyan); }
+.brand-status--blue { --brand-status-accent: var(--brand-blue); }
+.brand-status--purple { --brand-status-accent: var(--brand-purple); }
+.brand-status--pink { --brand-status-accent: var(--brand-pink); }
+.brand-status--gold { --brand-status-accent: var(--brand-gold); }
+
+.brand-loader {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  color: var(--brand-text);
+}
+.brand-loader__label {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: var(--tracking-label);
+  text-transform: uppercase;
+  color: var(--brand-text-muted);
+}
+
+/* Technical numerics stay stable while live values change. */
+.brand-numeric,
+.money-value,
+.font-numeric {
+  font-family: var(--font-numeric);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
+}
+
+/* Cinematic scene scrims and hover glows use brand tokens, not raw rgba. */
+.cine-scrim {
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--brand-void) 96%, transparent),
+    color-mix(in srgb, var(--brand-void) 66%, transparent) 52%,
+    color-mix(in srgb, var(--brand-void) 24%, transparent)
+  );
+}
+.crash-hover-glow {
+  background: radial-gradient(circle at 80% 45%, color-mix(in srgb, var(--brand-pink) 38%, transparent), transparent 62%);
+}
+.vip-hover-glow {
+  background: radial-gradient(circle at 50% 100%, color-mix(in srgb, var(--brand-gold) 40%, transparent), transparent 70%);
+}
+
+/* One focus signature, independent of component colour. */
+:where(a, button, [role="button"], input, select, textarea):focus-visible {
+  outline: 2px solid var(--brand-cyan);
+  outline-offset: 2px;
+}
+
+@keyframes brand-orbit {
+  to { transform: rotate(360deg); }
+}
+
+[data-theme="light"] .brand-frame,
+[data-theme="light"] .glass,
+[data-theme="light"] .glass-panel,
+[data-theme="light"] .panel,
+[data-theme="light"] .holo-panel {
+  border-color: rgb(16 20 28 / 0.12);
+}
+[data-theme="light"] .brand-status {
+  background: rgb(255 255 255 / 0.7);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .brand-logo__orbit { animation: none; }
+}

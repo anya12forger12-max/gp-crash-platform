@@ -11,6 +11,7 @@ import "@fontsource-variable/inter/wght.css";
 import "@fontsource-variable/space-grotesk/wght.css";
 import "@gp/ui/tokens.css";
 import "./styles.css";
+import "@gp/ui/brand.css";
 
 // let the api client read tokens from the store without a circular import
 bindApi(store);

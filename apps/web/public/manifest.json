@@ -1,11 +1,11 @@
 {
   "name": "Aviator",
   "short_name": "Avi",
-  "description": "Provably fair crash betting — place your stake, cash out before it flies. Instant payouts, VIP rakeback, built for mobile.",
+  "description": "Aviator presents NEON EMPIRE — provably fair crash betting, cinematic table games and instant settlement.",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#0B0E14",
-  "theme_color": "#0B0E14",
+  "background_color": "#07090D",
+  "theme_color": "#07090D",
   "orientation": "portrait-primary",
   "scope": "/",
   "icons": [
