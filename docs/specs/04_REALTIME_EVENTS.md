@@ -44,6 +44,7 @@ Part of the OpenCode build docs. Read `00_MASTER_INSTRUCTIONS.md` first. The Web
 | `round.started` | Game | `{ roundId, startedAt }` |
 | `round.tick` | Game | `{ roundId, multiplier, elapsedMs }` |
 | `round.crashed` | Game | `{ roundId, crashPoint }` |
+| `round.settled` | Game | `{ roundId, game }` — emitted after SETTLING, never before |
 | `bet.placed` | Game | `{ betId, userId, roundId, game, amount }` |
 | `bet.settled` | Game | `{ betId, userId, roundId, game, amount, multiplier, payout, status }` |
 | `wallet.updated` | Wallet | `{ userId, balance }` |
@@ -64,7 +65,7 @@ Part of the OpenCode build docs. Read `00_MASTER_INSTRUCTIONS.md` first. The Web
 
 ### Game Service (Crash Engine + Provably Fair) — Events
 
-- Publishes: `round.waiting`, `round.started`, `round.tick`, `round.crashed`, `bet.placed`, `bet.settled`
+- Publishes: `round.waiting`, `round.started`, `round.tick`, `round.crashed`, `round.settled`, `bet.placed`, `bet.settled`
 - Consumes: `config.updated`
 
 ### Realtime Gateway (WebSocket + Live Activity Ticker) — Events Consumed

@@ -199,6 +199,29 @@ export const aviatorStateSchema = z.enum(["WAITING", "BETTING", "FLYING", "CRASH
 export type AviatorState = z.infer<typeof aviatorStateSchema>;
 
 /**
+ * Prompt 2's round lifecycle. A round always passes through SETTLING before the
+ * engine returns to WAITING; skipping it would settle bets without the audit
+ * event that records why the round ended.
+ */
+export const AVIATOR_PHASE_TRANSITIONS: Record<AviatorState, readonly AviatorState[]> = {
+  WAITING: ["BETTING"],
+  BETTING: ["FLYING"],
+  FLYING: ["CRASHED"],
+  CRASHED: ["SETTLING"],
+  SETTLING: ["WAITING"],
+};
+
+export function canAdvanceAviatorPhase(from: AviatorState, to: AviatorState): boolean {
+  return AVIATOR_PHASE_TRANSITIONS[from].includes(to);
+}
+
+export function assertAviatorPhaseTransition(from: AviatorState, to: AviatorState): void {
+  if (!canAdvanceAviatorPhase(from, to)) {
+    throw new Error(`illegal Aviator phase transition ${from} -> ${to}`);
+  }
+}
+
+/**
  * The platform engine has four stored phases. Its `waiting` phase *is* the
  * betting window, so it is presented as `BETTING`; there is no separate idle
  * gap round, and `SETTLING` is the brief post-crash settlement step. Mapping in

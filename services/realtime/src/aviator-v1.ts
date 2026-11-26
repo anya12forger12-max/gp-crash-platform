@@ -18,7 +18,7 @@ import {
 
 import type { SocketIdentity } from "./auth.js";
 import type { RealtimeEnv } from "./env.js";
-import { isValidAmount, isValidBetId, type GameClient } from "./game-client.js";
+import { isValidAmount, isValidBetId, type BetPlaceResult, type GameClient } from "./game-client.js";
 
 /**
  * Opt-in `?v=1` compact Aviator frame dialect (prompt 1).
@@ -56,10 +56,30 @@ type Logger = {
 
 interface MyBet {
   betId: string;
+  roundId: string;
   panel: 1 | 2;
   amount: string;
   autoCashout: string | null;
   status: string;
+}
+
+interface AutoSession {
+  id: string;
+  userId: string;
+  panel: 1 | 2;
+  amount: string;
+  autoCashout: string | null;
+  roundsLeft: number;
+  stopRules: {
+    balanceBelow?: string;
+    singleWinAbove?: string;
+    totalLossLimit?: string;
+  };
+  status: "active" | "stopped";
+  roundId: string | null;
+  betId: string | null;
+  /** Decimal string: stakes minus payouts. Compared with totalLossLimit. */
+  netLoss: string;
 }
 
 interface RoundState {
@@ -213,9 +233,12 @@ export function createAviatorV1(opts: AviatorV1Options): AviatorV1Adapter {
   const chat: Array<{ id: string; user: string; text: string; time: number }> = [];
   const settledBets = new Set<string>();
   const announcedBets = new Set<string>();
+  /** Server-owned auto-bet sessions, keyed by player and panel. Never client-driven after start. */
+  const autoSessions = new Map<string, AutoSession>();
   let round: RoundState | null = null;
 
   const userRoom = (userId: string) => `aviator:v1:user:${userId}`;
+  const autoKey = (userId: string, panel: 1 | 2): string => `${userId}:${panel}`;
 
   function deliver(state: SocketState, frame: V1Frame): void {
     if (state.ready) {
@@ -346,6 +369,122 @@ export function createAviatorV1(opts: AviatorV1Options): AviatorV1Adapter {
     toUser(userId, { t: "balance", amount, currency });
   }
 
+  // ---------- server-owned auto bets (prompt 2 §5) ----------
+
+  function stopAuto(userId: string, panel: 1 | 2, reason: string): void {
+    const key = autoKey(userId, panel);
+    const session = autoSessions.get(key);
+    if (!session || session.status !== "active") return;
+    session.status = "stopped";
+    session.roundId = null;
+    session.betId = null;
+    autoSessions.delete(key);
+    toUser(userId, { t: "auto_stopped", panel, reason });
+  }
+
+  function stopAllAuto(userId: string, reason: string): void {
+    for (const panel of [1, 2] as const) stopAuto(userId, panel, reason);
+  }
+
+  function guardAutoBalance(session: AutoSession, balance: string): boolean {
+    const floor = session.stopRules.balanceBelow;
+    if (floor && new Decimal(money8(balance)).lt(floor)) {
+      stopAuto(session.userId, session.panel, "BALANCE_BELOW");
+      return false;
+    }
+    return true;
+  }
+
+  function startAuto(state: SocketState, msg: Extract<AviatorClientMessage, { t: "auto_start" }>): void {
+    if (!isValidAmount(msg.amount, env.MAX_BET_AMOUNT) ||
+        (msg.autoCashout !== undefined && new Decimal(money8(msg.autoCashout)).lte(1))) {
+      errorFrame(state, msg.reqId, "error", AVIATOR_ERROR_CODES.VALIDATION_FAILED, "invalid auto-bet settings");
+      return;
+    }
+    // One session per panel: a second start replaces the first rather than
+    // creating two independent stake streams for the same player.
+    stopAuto(state.identity.userId, msg.panel, "REPLACED");
+    const id = `auto:${createHash("sha256")
+      .update(`${state.identity.userId}:${msg.panel}:${msg.reqId}`)
+      .digest("hex")
+      .slice(0, 16)}`;
+    const session: AutoSession = {
+      id,
+      userId: state.identity.userId,
+      panel: msg.panel,
+      amount: msg.amount,
+      autoCashout: msg.autoCashout ? money8(msg.autoCashout) : null,
+      roundsLeft: msg.rounds,
+      stopRules: msg.stopRules,
+      status: "active",
+      roundId: null,
+      betId: null,
+      netLoss: "0.00000000",
+    };
+    autoSessions.set(autoKey(session.userId, session.panel), session);
+    respond(state, msg.reqId, { t: "ok", reqId: msg.reqId, action: "auto_start" });
+  }
+
+  async function placeAutoBet(session: AutoSession, roundId: string): Promise<void> {
+    const reqId = `${session.id}:${roundId}`;
+    const outcome = await executeBet({
+      userId: session.userId,
+      panel: session.panel,
+      amount: session.amount,
+      autoCashout: session.autoCashout ?? undefined,
+      reqId,
+    });
+    if (!outcome.ok) {
+      // A blocked player or a breached limit must not keep retrying silently
+      // on every subsequent round.
+      stopAuto(session.userId, session.panel, outcome.code);
+      return;
+    }
+    session.betId = outcome.result.betId;
+    session.netLoss = new Decimal(session.netLoss).plus(session.amount).toFixed(8);
+    session.roundsLeft -= 1;
+    toUser(session.userId, betOkFrame(
+      reqId,
+      outcome.result.betId,
+      session.panel,
+      session.amount,
+      outcome.result.balance,
+    ));
+    if (outcome.result.balance) {
+      balanceFrame(session.userId, outcome.result.balance);
+      guardAutoBalance(session, outcome.result.balance);
+    }
+    if (session.roundsLeft <= 0) stopAuto(session.userId, session.panel, "ROUNDS_COMPLETED");
+  }
+
+  /** Called once per new BETTING phase, sequentially so panel limits stay exact. */
+  async function runAutoBets(roundId: string): Promise<void> {
+    for (const session of [...autoSessions.values()]) {
+      if (session.status !== "active" || session.roundId === roundId) continue;
+      if (session.roundsLeft <= 0) {
+        stopAuto(session.userId, session.panel, "ROUNDS_COMPLETED");
+        continue;
+      }
+      session.roundId = roundId;
+      await placeAutoBet(session, roundId);
+    }
+  }
+
+  function noteAutoSettlement(payload: Record<string, unknown>): void {
+    const userId = String(payload.userId ?? "");
+    const betId = String(payload.betId ?? "");
+    for (const session of autoSessions.values()) {
+      if (session.status !== "active" || session.userId !== userId || session.betId !== betId) continue;
+      const payout = money8(payload.payout);
+      session.netLoss = new Decimal(session.netLoss).minus(payout).toFixed(8);
+      const win = session.stopRules.singleWinAbove;
+      const loss = session.stopRules.totalLossLimit;
+      if (win && new Decimal(payout).gt(win)) stopAuto(userId, session.panel, "SINGLE_WIN_ABOVE");
+      else if (loss && new Decimal(session.netLoss).gte(loss)) stopAuto(userId, session.panel, "TOTAL_LOSS_LIMIT");
+      else if (typeof payload.balance === "string") guardAutoBalance(session, payload.balance);
+    }
+  }
+
   function feedFrame(type: "bet" | "cashout", p: Record<string, unknown>): void {
     const item = {
       type,
@@ -436,75 +575,123 @@ export function createAviatorV1(opts: AviatorV1Options): AviatorV1Adapter {
     for (const frame of state.queue.splice(0)) state.socket.emit(AVIATOR_V1_FRAME_EVENT, frame);
   }
 
-  async function placeBet(state: SocketState, msg: Extract<AviatorClientMessage, { t: "bet" }>): Promise<void> {
-    if (!isValidAmount(msg.amount, env.MAX_BET_AMOUNT)) {
-      errorFrame(state, msg.reqId, "bet_err", ERROR_CODES.VALIDATION_ERROR, "invalid bet amount");
-      return;
+  type BetSuccess = Extract<BetPlaceResult, { ok: true }>;
+  type BetOutcome = { ok: true; result: BetSuccess } | { ok: false; code: string; message: string };
+  const betFailure = (code: string, message: string): BetOutcome => ({ ok: false, code, message });
+
+  /** Combined stake is per player per round, not per panel (prompt 2 §6). */
+  function stakedThisRound(userId: string, roundId: string): Decimal {
+    let total = new Decimal(0);
+    for (const bet of myBets.get(userId)?.values() ?? []) {
+      if (bet.roundId === roundId && bet.status !== "cancelled") {
+        total = total.plus(bet.amount);
+      }
+    }
+    return total;
+  }
+
+  /**
+   * The single money path shared by direct `bet` intents and server-owned auto
+   * bets. Both go through the same responsible-gaming check, phase check and
+   * GameClient call; only the caller decides which socket receives the reply.
+   */
+  async function executeBet(input: {
+    userId: string;
+    panel: 1 | 2;
+    amount: string;
+    autoCashout?: string;
+    reqId: string;
+  }): Promise<BetOutcome> {
+    if (!isValidAmount(input.amount, env.MAX_BET_AMOUNT)) {
+      return betFailure(AVIATOR_ERROR_CODES.VALIDATION_FAILED, "invalid bet amount");
+    }
+    if (input.autoCashout && new Decimal(money8(input.autoCashout)).lte(1)) {
+      return betFailure(AVIATOR_ERROR_CODES.VALIDATION_FAILED, "autoCashout must be above 1");
     }
     // Same control, same route and same fail-closed decision as the canonical bet path.
     const verdict = await checkRg({
       url: env.RESPONSIBLE_GAMING_URL,
       serviceToken: env.SERVICE_TOKEN,
-      userId: state.identity.userId,
+      userId: input.userId,
       method: "POST",
       path: "/v1/games/instant/bets",
     });
     if (!verdict.allowed) {
-      errorFrame(state, msg.reqId, "bet_err", verdict.code, verdict.message ?? "bet refused");
-      return;
+      return betFailure(verdict.code ?? AVIATOR_ERROR_CODES.PLAYER_BLOCKED, verdict.message ?? "bet refused");
     }
 
     const currentRound = await readRound();
     if (currentRound) round = currentRound;
     if (!round || aviatorStateFromPlatform(round.status) !== "BETTING") {
-      errorFrame(
-        state,
-        msg.reqId,
-        "bet_err",
-        AVIATOR_ERROR_CODES.NOT_IN_BETTING_PHASE,
-        "betting is closed",
-      );
-      return;
+      return betFailure(AVIATOR_ERROR_CODES.NOT_IN_BETTING_PHASE, "betting is closed");
+    }
+    const limit = money8(env.AVIATOR_MAX_BET);
+    if (stakedThisRound(input.userId, round.roundId).plus(input.amount).gt(limit)) {
+      return betFailure(AVIATOR_ERROR_CODES.BET_LIMIT_EXCEEDED, "combined stake exceeds the per-round limit");
     }
 
     try {
       // No second money path: the canonical GameClient / wallet flow is reused.
       const result = await game.placeBet({
-        userId: state.identity.userId,
+        userId: input.userId,
         roundId: round.roundId,
-        amount: msg.amount,
-        autoCashout: msg.autoCashout ? money8(msg.autoCashout) : undefined,
-        // The client's reqId is the stable idempotency key for this stake.
-        idempotencyKey: `aviator-v1:${msg.reqId}`,
+        amount: input.amount,
+        autoCashout: input.autoCashout ? money8(input.autoCashout) : undefined,
+        // The stable reqId is the idempotency key: a direct retry and an auto
+        // retry for the same round cannot produce a second debit.
+        idempotencyKey: `aviator-v1:${input.reqId}`,
       });
-      if (!result.ok) {
-        errorFrame(state, msg.reqId, "bet_err", result.code, result.reason);
-        return;
-      }
-      const own = myBets.get(state.identity.userId) ?? new Map<string, MyBet>();
+      if (!result.ok) return betFailure(result.code ?? AVIATOR_ERROR_CODES.INTERNAL, result.reason);
+
+      const own = myBets.get(input.userId) ?? new Map<string, MyBet>();
       own.set(result.betId, {
         betId: result.betId,
-        panel: msg.panel,
-        amount: msg.amount,
-        autoCashout: msg.autoCashout ?? null,
+        roundId: round.roundId,
+        panel: input.panel,
+        amount: input.amount,
+        autoCashout: input.autoCashout ? money8(input.autoCashout) : null,
         status: "placed",
       });
-      myBets.set(state.identity.userId, own);
+      myBets.set(input.userId, own);
       announceKey(result.betId);
-      const frame: V1Frame = {
-        t: "bet_ok",
-        reqId: msg.reqId,
-        betId: result.betId,
-        panel: msg.panel,
-        amount: msg.amount,
-        ...(result.balance ? { balance: result.balance } : {}),
-      };
-      respond(state, msg.reqId, frame);
-      if (result.balance) balanceFrame(state.identity.userId, result.balance);
+      return { ok: true, result };
     } catch (err) {
-      log.error({ err, userId: state.identity.userId }, "aviator v1 bet failed");
-      errorFrame(state, msg.reqId, "bet_err", AVIATOR_ERROR_CODES.WALLET_UNAVAILABLE, "could not place bet");
+      log.error({ err, userId: input.userId }, "aviator v1 bet failed");
+      return betFailure(AVIATOR_ERROR_CODES.WALLET_UNAVAILABLE, "could not place bet");
     }
+  }
+
+  function betOkFrame(
+    reqId: string,
+    betId: string,
+    panel: 1 | 2,
+    amount: string,
+    balance?: string,
+  ): V1Frame {
+    return {
+      t: "bet_ok",
+      reqId,
+      betId,
+      panel,
+      amount,
+      ...(balance ? { balance } : {}),
+    };
+  }
+
+  async function placeBet(state: SocketState, msg: Extract<AviatorClientMessage, { t: "bet" }>): Promise<void> {
+    const outcome = await executeBet({
+      userId: state.identity.userId,
+      panel: msg.panel,
+      amount: msg.amount,
+      autoCashout: msg.autoCashout,
+      reqId: msg.reqId,
+    });
+    if (!outcome.ok) {
+      errorFrame(state, msg.reqId, "bet_err", outcome.code, outcome.message);
+      return;
+    }
+    respond(state, msg.reqId, betOkFrame(msg.reqId, outcome.result.betId, msg.panel, msg.amount, outcome.result.balance));
+    if (outcome.result.balance) balanceFrame(state.identity.userId, outcome.result.balance);
   }
 
   async function cashout(state: SocketState, msg: Extract<AviatorClientMessage, { t: "cashout" }>): Promise<void> {
@@ -611,7 +798,7 @@ export function createAviatorV1(opts: AviatorV1Options): AviatorV1Adapter {
       }
       const msg = parsed.data;
       if (replay(state, msg.reqId)) return;
-      respond(state, msg.reqId, { t: "ok", reqId: msg.reqId, action: "auto_start" });
+      startAuto(state, msg);
     });
 
     socket.on("auto_stop", (raw: unknown) => {
@@ -623,6 +810,7 @@ export function createAviatorV1(opts: AviatorV1Options): AviatorV1Adapter {
       }
       const msg = parsed.data;
       if (replay(state, msg.reqId)) return;
+      stopAuto(state.identity.userId, msg.panel, "CLIENT_STOP");
       respond(state, msg.reqId, { t: "ok", reqId: msg.reqId, action: "auto_stop" });
     });
 
@@ -659,6 +847,11 @@ export function createAviatorV1(opts: AviatorV1Options): AviatorV1Adapter {
     socket.once("disconnect", () => {
       states.delete(socket.id);
       budgets.delete(socket.id);
+      // Prompt 2 §5: an auto-bet session stops on disconnect. Waiting for the
+      // socket to come back would place an unattended stake on the next round.
+      if (![...states.values()].some((s) => s.identity.userId === identity.userId)) {
+        stopAllAuto(identity.userId, "DISCONNECTED");
+      }
     });
     void initialize(state);
   }
@@ -685,6 +878,9 @@ export function createAviatorV1(opts: AviatorV1Options): AviatorV1Adapter {
         bettingEndsAt,
         state: "BETTING",
       });
+      // Auto sessions use the same bet path a player would; they are armed at
+      // the start of BETTING so a late event bus delivery cannot bet mid-flight.
+      void runAutoBets(roundId).catch((err) => log.error({ err, roundId }, "aviator v1 auto bets failed"));
     },
 
     onRoundStarted(payload) {
@@ -745,6 +941,7 @@ export function createAviatorV1(opts: AviatorV1Options): AviatorV1Adapter {
         if (!own.has(betId)) {
           own.set(betId, {
             betId,
+            roundId: String(payload.roundId ?? round?.roundId ?? ""),
             panel: payload.panel === 2 ? 2 : 1,
             amount: money8(payload.amount, ZERO_MONEY),
             autoCashout: typeof payload.autoCashout === "string" ? mult2(payload.autoCashout) : null,
@@ -771,6 +968,7 @@ export function createAviatorV1(opts: AviatorV1Options): AviatorV1Adapter {
       const userId = String(payload.userId ?? "");
       const betId = String(payload.betId ?? "");
       if (userId && betId) {
+        noteAutoSettlement(payload);
         const own = myBets.get(userId);
         const bet = own?.get(betId);
         if (bet) own!.set(betId, { ...bet, status: "cashed_out" });
@@ -794,9 +992,13 @@ export function createAviatorV1(opts: AviatorV1Options): AviatorV1Adapter {
       const userId = String(payload.userId ?? "");
       if (!userId || typeof payload.balance !== "string") return;
       balanceFrame(userId, payload.balance);
+      for (const session of autoSessions.values()) {
+        if (session.userId === userId) guardAutoBalance(session, payload.balance);
+      }
     },
 
     disconnectUser(userId) {
+      stopAllAuto(userId, "SESSION_REVOKED");
       for (const state of states.values()) {
         if (state.identity.userId === userId) state.socket.disconnect(true);
       }

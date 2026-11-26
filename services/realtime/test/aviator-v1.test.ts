@@ -278,6 +278,78 @@ describe("Aviator ?v=1 socket dialect", () => {
     expect(game.calls.filter((c) => c.kind === "place")).toHaveLength(1);
   });
 
+  it("enforces a combined per-player per-round stake limit across both panels", async () => {
+    const { game, port } = await setup();
+    const client = await connectV1(port);
+    sockets.push(client.socket);
+
+    const firstOk = waitForFrame(client.socket, (f) => f.t === "bet_ok" && f.reqId === "panel-1");
+    client.socket.emit("bet", { t: "bet", reqId: "panel-1", panel: 1, amount: "300.00000000" });
+    expect((await firstOk)[0]).toMatchObject({ t: "bet_ok", panel: 1, amount: "300.00000000" });
+
+    // The second panel would take the player to 600 over the 500 per-round cap.
+    const err = waitForFrame(client.socket, (f) => f.t === "bet_err" && f.reqId === "panel-2");
+    client.socket.emit("bet", { t: "bet", reqId: "panel-2", panel: 2, amount: "300.00000000" });
+    expect((await err)[0]).toMatchObject({ t: "bet_err", code: "BET_LIMIT_EXCEEDED" });
+    expect(game.calls.filter((c) => c.kind === "place")).toHaveLength(1);
+  });
+
+  it("runs server-owned auto bets through the normal bet path and applies stop rules", async () => {
+    const { game, bus, port } = await setup();
+    const client = await connectV1(port);
+    sockets.push(client.socket);
+
+    const armed = waitForFrame(client.socket, (f) => f.t === "ok" && f.reqId === "auto-arm");
+    client.socket.emit("auto_start", {
+      t: "auto_start", reqId: "auto-arm", panel: 2, amount: "20.00000000", rounds: 3,
+      stopRules: { singleWinAbove: "100.00000000" },
+    });
+    await armed;
+
+    // A new BETTING phase arms the session; the server places the stake itself.
+    const placed = waitForFrame(client.socket, (f) => f.t === "bet_ok" && f.panel === 2 && f.amount === "20.00000000");
+    await emitEvent(bus, "round.waiting", {
+      roundId: ROUND_ID, serverSeedHash: "abc123", startsAt: new Date(Date.now() + 5000).toISOString(),
+    });
+    expect((await placed)[0]).toMatchObject({ panel: 2, amount: "20.00000000" });
+    const place = game.calls.find((c) => c.kind === "place");
+    expect(place).toBeDefined();
+    const input = place!.input as { idempotencyKey: string; roundId: string; autoCashout?: string };
+    expect(input.roundId).toBe(ROUND_ID);
+    expect(input.idempotencyKey).toContain("auto:");
+    expect(input.idempotencyKey).toContain(ROUND_ID);
+
+    // A win above the threshold stops the session before the next round.
+    const stopped = waitForFrame(client.socket, (f) => f.t === "auto_stopped" && f.reason === "SINGLE_WIN_ABOVE");
+    await emitEvent(bus, "bet.settled", {
+      betId: BET_ID, userId: "user-v1", username: "player", roundId: ROUND_ID,
+      game: "crash", amount: "20.00000000", multiplier: "6.00", payout: "120.00000000",
+      status: "cashed_out",
+    });
+    expect((await stopped)[0]).toMatchObject({ t: "auto_stopped", panel: 2, reason: "SINGLE_WIN_ABOVE" });
+  });
+
+  it("stops auto betting on disconnect so no unattended stake is ever placed", async () => {
+    const { game, bus, port } = await setup();
+    const client = await connectV1(port);
+    sockets.push(client.socket);
+
+    client.socket.emit("auto_start", {
+      t: "auto_start", reqId: "auto-disc", panel: 1, amount: "10.00000000", rounds: 5, stopRules: {},
+    });
+    await pause();
+    client.socket.disconnect();
+    // Socket.io delivers `disconnect` to the server asynchronously; give the
+    // handler a moment to stop the session before the next round opens.
+    await pause(60);
+
+    await emitEvent(bus, "round.waiting", {
+      roundId: ROUND_ID, serverSeedHash: "abc123", startsAt: new Date(Date.now() + 5000).toISOString(),
+    });
+    await pause(60);
+    expect(game.calls.filter((c) => c.kind === "place")).toHaveLength(0);
+  });
+
   it("pays the server multiplier on cashout, not the last displayed tick", async () => {
     const { game, bus, port } = await setup();
     const client = await connectV1(port);

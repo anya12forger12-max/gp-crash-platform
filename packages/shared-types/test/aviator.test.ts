@@ -3,6 +3,8 @@ import {
   AVIATOR_ERROR_CODES,
   AVIATOR_ERROR_STATUS,
   AVIATOR_PROTOCOL_VERSION,
+  assertAviatorPhaseTransition,
+  canAdvanceAviatorPhase,
   aviatorClientMessageSchema,
   aviatorCursorPayloadSchema,
   aviatorFairnessVerifyResponseSchema,
@@ -134,6 +136,16 @@ describe("reference Aviator protocol", () => {
     expect(aviatorStateFromPlatform("running")).toBe("FLYING");
     expect(aviatorStateFromPlatform("crashed")).toBe("CRASHED");
     expect(aviatorStateFromPlatform("settled")).toBe("SETTLING");
+
+    const ordered = ["WAITING", "BETTING", "FLYING", "CRASHED", "SETTLING", "WAITING"] as const;
+    for (let i = 1; i < ordered.length; i += 1) {
+      expect(canAdvanceAviatorPhase(ordered[i - 1]!, ordered[i]!)).toBe(true);
+      expect(() => assertAviatorPhaseTransition(ordered[i - 1]!, ordered[i]!)).not.toThrow();
+    }
+    // A round can never skip settlement: CRASHED -> WAITING would lose the audit event.
+    expect(canAdvanceAviatorPhase("CRASHED", "WAITING")).toBe(false);
+    expect(() => assertAviatorPhaseTransition("CRASHED", "WAITING")).toThrow(/illegal Aviator phase transition/);
+    expect(canAdvanceAviatorPhase("BETTING", "SETTLING")).toBe(false);
 
     const payload = { v: 1 as const, kind: "bets" as const, id: UUID, createdAt: "2026-11-25T10:02:11.000Z" };
     const encoded = encodeAviatorCursor(payload);

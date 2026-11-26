@@ -34,6 +34,7 @@ export type InternalEvent =
   | { type: "round.started"; payload: { roundId: string; startedAt: string } }
   | { type: "round.tick"; payload: { roundId: string; multiplier: Money; elapsedMs: number } }
   | { type: "round.crashed"; payload: { roundId: string; crashPoint: Money } }
+  | { type: "round.settled"; payload: { roundId: string; game: string } }
   | {
       type: "bet.placed";
       payload: { betId: string; userId: string; username: string; roundId: string; game: string; amount: Money };

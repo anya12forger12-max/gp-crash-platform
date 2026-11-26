@@ -857,4 +857,37 @@ Three go/no-go decisions resolved:
   Game `cancelBet` path, and V1 sockets never receive a colon-separated
   `server:ping`.
 
+## Prompt 2 feature backend (2026-11-26)
+
+- **Five phases are an overlay, not a schema migration.** The engine stores four
+  statuses (`waiting/running/crashed/settled`). `waiting` *is* the betting
+  window, so the reference `BETTING` phase maps onto it and `SETTLING` maps onto
+  the post-crash `settled` step. `AVIATOR_PHASE_TRANSITIONS` enforces the order
+  in memory at each transition and a new `round.settled` bus event marks the
+  audit step; no stored column changes and no wire contract breaks.
+- **Auto-bet sessions live in the v1 adapter, not a new table yet.** The PDF's
+  `auto_sessions` table would add a migration before any persistence requirement
+  exists. Sessions are server-owned in `aviator-v1.ts`, keyed by player+panel,
+  and every stake still goes through the single `GameClient.placeBet` money path.
+  This also means a realtime process restart stops active sessions rather than
+  resuming an unattended bet — the safer default for a fictional gaming platform.
+- **Auto bets stop on disconnect.** The PDF leaves pause-vs-continue open. We
+  stop, because a player who left the app must not keep staking play credits on
+  subsequent rounds. Stop rules and the responsible-gaming check apply to auto
+  bets on exactly the same route as manual bets.
+- **Combined stake limit is enforced in the v1 adapter.** Two panels create two
+  independent bets, but `stakedThisRound` sums both against `AVIATOR_MAX_BET`
+  before any debit. Canonical `/v1/games/crash/bets` keeps its existing
+  per-request maximum; the reference dial is additive and opt-in.
+- **Demo mode has no separate wallet.** The entire platform settles fictional
+  play credits in the Wallet service; there is no real-money wallet and no
+  operator endpoint to call, so there is nothing to exclude from statistics or
+  RTP. `mode: "real"` is normalized to `play` (prompt 1) and `demo=1` is a launch
+  marker only. No route can reach a real payment rail.
+- **Operator wallet calls remain internal-ledger-only.** Prompt 2 describes
+  debit/credit/rollback against an external operator API. Prompt 1's signed
+  sandbox settles only the internal fictional ledger; the same boundary is kept
+  here. Idempotent transaction ids, retries and reconciliation already cover the
+  timeout cases the PDF raises.
+
 

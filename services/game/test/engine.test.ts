@@ -117,6 +117,9 @@ describe("crash engine round lifecycle", () => {
         expect(types).toContain("round.waiting");
         expect(types).toContain("round.started");
         expect(types).toContain("round.crashed");
+        // Prompt 2: SETTLING is an explicit audit step, never skipped.
+        expect(types).toContain("round.settled");
+        expect(types.indexOf("round.settled")).toBeGreaterThan(types.indexOf("round.crashed"));
         expect(h.published.filter((e) => e.type === "bet.settled").length).toBe(0);
 
         const rounds = h.repo.rounds;
