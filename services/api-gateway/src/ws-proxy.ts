@@ -1,7 +1,8 @@
 import { WebSocket, WebSocketServer } from "ws";
 import type { IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
-import { clientIpFromRequest, parseTrustedProxies } from "@gp/config";
+import { clientIpFromRequest } from "@gp/config";
+import { trustedProxySetFor } from "./trusted-proxies.js";
 
 /**
  * WebSocket upgrade proxy for the gateway.
@@ -64,13 +65,14 @@ export function redactSocketUrl(url?: string): string {
  * proxy overwrites X-Forwarded-For with $remote_addr, its rightmost value is the
  * real client; a client-supplied chain is never taken verbatim.
  */
-export function upgradeClientIp(req: UpgradeRequestLike, trustedProxies: readonly string[]): string {
+export function upgradeClientIp(req: UpgradeRequestLike, trustedProxies: readonly string[] | string): string {
+  const configured = typeof trustedProxies === "string" ? trustedProxies : trustedProxies.join(",");
   return clientIpFromRequest(
     {
       headers: req.headers as Record<string, unknown>,
       socket: req.socket,
     },
-    parseTrustedProxies(trustedProxies.join(",")),
+    trustedProxySetFor(configured, req.socket?.remoteAddress),
   );
 }
 
@@ -257,11 +259,7 @@ export function installUpgradeProxy(
       // reach the gateway directly cannot rotate a header to escape its budget.
       // Existing sockets are unaffected by a limiter outage -- only new
       // upgrades wait -- so failing closed here does not drop live play.
-      const trusted = parseTrustedProxies(env.TRUSTED_PROXY_IPS);
-      const clientIp = clientIpFromRequest(
-        { headers: req.headers as Record<string, unknown>, socket: req.socket },
-        trusted,
-      );
+      const clientIp = upgradeClientIp(req, env.TRUSTED_PROXY_IPS ?? "");
       const limit = await rateLimit(clientIp).catch(() => ({
         allowed: false as const,
         retryAfterMs: 1000,

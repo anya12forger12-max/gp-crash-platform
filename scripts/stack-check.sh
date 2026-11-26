@@ -57,6 +57,16 @@ pg_ports = (doc.get("services", {}).get("postgres", {}) or {}).get("ports") or [
 if any(not str(p).startswith("127.0.0.1:") for p in pg_ports):
     problems.append("postgres must bind to loopback only; a public database is not a dev convenience")
 
+# nginx is the only intended public entry. A generator that restores
+# "8080:8080" puts the unauthenticated internal/admin proxy paths on the host.
+gw_ports = (services.get("api-gateway", {}).get("ports") or [])
+if any(not str(p).startswith("127.0.0.1:") for p in gw_ports):
+    problems.append("api-gateway must bind to loopback only; nginx is the public entry point")
+for name in ("api-gateway", "admin-risk"):
+    trusted = str((services.get(name, {}).get("environment") or {}).get("TRUSTED_PROXY_IPS", ""))
+    if not trusted.startswith("${TRUSTED_PROXY_IPS:-"):
+        problems.append(f"{name}: TRUSTED_PROXY_IPS must be operator-overridable, got {trusted!r}")
+
 for name, schema in sorted(owned.items()):
     url = (services[name].get("environment") or {}).get("DATABASE_URL", "")
     # Compare the decoded value exactly. A substring test would have been

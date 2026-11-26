@@ -1,4 +1,4 @@
-import { registerErrorHandler, fetchWithTimeout, normalizeIp, parseTrustedProxies } from "@gp/config";
+import { registerErrorHandler, fetchWithTimeout } from "@gp/config";
 import { randomUUID } from "node:crypto";
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
 import cors, { type FastifyCorsOptions } from "@fastify/cors";
@@ -6,6 +6,7 @@ import helmet from "@fastify/helmet";
 import jwt from "jsonwebtoken";
 import type { Redis } from "ioredis";
 import { installUpgradeProxy } from "./ws-proxy.js";
+import { isTrustedProxyPeer } from "./trusted-proxies.js";
 import { allowedOrigin, parseOrigins, type CorsConfig } from "./cors.js";
 import { checkRateLimit } from "./ratelimit.js";
 import { checkResponsibleGaming, classify } from "./responsible-gaming.js";
@@ -213,14 +214,18 @@ function verifyAdminJwt(token: string, secret: string): VerifiedAdminJwt {
   }
 }
 
-type VerifiedLegacyViewToken = { ok: true; userId: string } | { ok: false };
+type VerifiedLegacyViewToken =
+  | { ok: true; userId: string; sessionId: string }
+  | { ok: false };
 
 /**
  * The legacy Aviator client cannot send a bearer, so realtime mints a scoped
  * 15-minute token after `enterRoom` verifies the player's session. Checking the
  * separate `type` here stops an ordinary access token (or a refresh token) from
  * being replayed on this public route; the `sub` becomes the *only* identity
- * used for the history query, never a name supplied by the caller.
+ * used for the history query, never a name supplied by the caller. The `sid`
+ * lets this route apply the same live-session revocation check as a bearer:
+ * without it, a logged-out player's view token stayed useful for 15 minutes.
  */
 function verifyLegacyViewToken(token: string, secret: string): VerifiedLegacyViewToken {
   try {
@@ -229,11 +234,13 @@ function verifyLegacyViewToken(token: string, secret: string): VerifiedLegacyVie
       typeof decoded === "string" ||
       decoded.type !== LEGACY_VIEW_TOKEN_TYPE ||
       typeof decoded.sub !== "string" ||
-      decoded.sub.length === 0
+      decoded.sub.length === 0 ||
+      typeof decoded.sid !== "string" ||
+      decoded.sid.length === 0
     ) {
       return { ok: false };
     }
-    return { ok: true, userId: decoded.sub };
+    return { ok: true, userId: decoded.sub, sessionId: decoded.sid };
   } catch {
     return { ok: false };
   }
@@ -370,7 +377,6 @@ export async function buildGateway(opts: GatewayBuildOptions): Promise<FastifyIn
   const corsOrigins = parseOrigins(env.CORS_ORIGIN, env.NODE_ENV === "production");
   const proxy = opts.proxy ?? defaultProxy;
   const socketProxy = opts.socketProxy ?? defaultSocketProxy;
-  const trustedProxies = parseTrustedProxies(env.TRUSTED_PROXY_IPS);
   const app = Fastify({
     logger: { level: env.LOG_LEVEL },
     genReqId: mintRequestId,
@@ -378,7 +384,7 @@ export async function buildGateway(opts: GatewayBuildOptions): Promise<FastifyIn
     // is fronted by one nginx peer which overwrites X-Forwarded-For; trusting
     // every peer at hop 0 let a directly reachable caller append that header
     // and choose an unthrottled address for admin and public rate limits.
-    trustProxy: (address, hop) => hop === 0 && trustedProxies.has(normalizeIp(address)),
+    trustProxy: (address, hop) => hop === 0 && isTrustedProxyPeer(env.TRUSTED_PROXY_IPS, address),
   });
   registerErrorHandler(app);
 
@@ -697,6 +703,18 @@ export async function buildGateway(opts: GatewayBuildOptions): Promise<FastifyIn
       const verified = verifyLegacyViewToken(raw, env.JWT_ACCESS_SECRET);
       if (!verified.ok) {
         return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "invalid or expired legacy view token");
+      }
+      // A view token is only as live as the session it was minted from: logout,
+      // password reset and suspension delete `session:<sid>` in auth. Fail
+      // closed if Redis cannot be read, exactly like the bearer path.
+      let live: string | null;
+      try {
+        live = await redis.get(sessionKey(verified.sessionId));
+      } catch {
+        return deny(reply, 503, ERROR_CODES.SERVICE_UNAVAILABLE, "session store unavailable");
+      }
+      if (live !== verified.userId) {
+        return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "session revoked");
       }
       legacyUserId = verified.userId;
     }

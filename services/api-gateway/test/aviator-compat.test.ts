@@ -23,8 +23,9 @@ const env = gatewayEnvSchema.parse({
   ADMIN_RISK_URL: "http://admin-risk:3010",
 });
 
+const LEGACY_SID = "legacy-session-1";
 const legacyViewToken = jwt.sign(
-  { sub: "user-legacy", type: LEGACY_VIEW_TOKEN_TYPE },
+  { sub: "user-legacy", sid: LEGACY_SID, type: LEGACY_VIEW_TOKEN_TYPE },
   env.JWT_ACCESS_SECRET,
   { algorithm: "HS256", issuer: "gp-auth", expiresIn: 900 },
 );
@@ -37,9 +38,11 @@ const proxyResult = (body: unknown): ProxyResult => ({
 });
 
 async function appWith(proxy = vi.fn(async () => proxyResult({ ok: true })), socketProxy = vi.fn(async () => proxyResult("ok"))) {
+  const redis = new Redis();
+  await redis.set(`session:${LEGACY_SID}`, "user-legacy");
   const app = await buildGateway({
     env,
-    redis: new Redis(),
+    redis,
     proxy: proxy as never,
     socketProxy: socketProxy as never,
     responsibleGaming: async () => ({ allowed: true }),
@@ -64,6 +67,37 @@ describe("legacy Aviator REST compatibility", () => {
       expect(init.method).toBe("POST");
       expect((init.headers as Record<string, string>)["x-service-token"]).toBe(env.SERVICE_TOKEN);
       expect(JSON.parse(String(init.body))).toEqual({ userId: "user-legacy" });
+    } finally {
+      await app.close();
+    }
+  });
+
+  it("refuses /api/my-info after the view token's session is revoked", async () => {
+    const { app, proxy } = await appWith();
+    try {
+      const before = await app.inject({
+        method: "POST",
+        url: "/api/my-info",
+        headers: { "x-legacy-token": legacyViewToken },
+        payload: {},
+      });
+      expect(before.statusCode).toBe(200);
+      // this is what auth does on logout: the session key disappears while the
+      // short-lived view token is still cryptographically valid
+      const revoked = jwt.sign(
+        { sub: "user-legacy", sid: "revoked-sid", type: LEGACY_VIEW_TOKEN_TYPE },
+        env.JWT_ACCESS_SECRET,
+        { algorithm: "HS256", issuer: "gp-auth", expiresIn: 900 },
+      );
+      const res = await app.inject({
+        method: "POST",
+        url: "/api/my-info",
+        headers: { "x-legacy-token": revoked },
+        payload: {},
+      });
+      expect(res.statusCode).toBe(401);
+      expect(res.json().error.code).toBe("UNAUTHORIZED");
+      expect(proxy).toHaveBeenCalledOnce();
     } finally {
       await app.close();
     }

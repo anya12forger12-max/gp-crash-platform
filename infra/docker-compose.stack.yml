@@ -70,7 +70,10 @@ services:
       SEED_ADMIN_PASSWORD: "${SEED_ADMIN_PASSWORD:?set SEED_ADMIN_PASSWORD in .env (see .env.example)}"
       SERVICE_TOKEN: "${SERVICE_TOKEN:?set SERVICE_TOKEN in .env (see .env.example)}"
       SUPPORT_URL: "http://support-url.localhost:9999"
-      TRUSTED_PROXY_IPS: "127.0.0.1,::1,::ffff:127.0.0.1"
+      # nginx reaches this service from its address on the `gp` Docker bridge,
+      # not from loopback. A CIDR is matched against the immediate socket peer
+      # only, so a direct caller still cannot promote a forged X-Forwarded-For.
+      TRUSTED_PROXY_IPS: "${TRUSTED_PROXY_IPS:-127.0.0.1,::1,::ffff:127.0.0.1,172.16.0.0/12}"
       WALLET_URL: "http://wallet:3002"
     depends_on:
       postgres:
@@ -88,7 +91,11 @@ services:
     image: gp/api-gateway:local
     restart: unless-stopped
     networks: [gp]
-    ports: ["8080:8080"]
+    # nginx is the only public entry point. Publishing on all host interfaces
+    # put the admin proxy bypass (and every unauthenticated internal route)
+    # directly on the internet; loopback is for local tooling, while nginx
+    # reaches api-gateway over the internal `gp` network.
+    ports: ["127.0.0.1:8080:8080"]
     environment:
       ADMIN_JWT_SECRET: "${ADMIN_JWT_SECRET:?set ADMIN_JWT_SECRET in .env (see .env.example)}"
       ADMIN_RATE_LIMIT_WINDOW_MS: "60000"
@@ -118,7 +125,9 @@ services:
       REWARDS_URL: "http://rewards:3013"
       SERVICE_TOKEN: "${SERVICE_TOKEN:?set SERVICE_TOKEN in .env (see .env.example)}"
       TOURNAMENTS_URL: "http://tournaments:3014"
-      TRUSTED_PROXY_IPS: "127.0.0.1,::1,::ffff:127.0.0.1"
+      # Same single-hop rule as admin-risk: only nginx's bridge address may
+      # supply X-Real-IP / X-Forwarded-For for admin and per-IP rate limits.
+      TRUSTED_PROXY_IPS: "${TRUSTED_PROXY_IPS:-127.0.0.1,::1,::ffff:127.0.0.1,172.16.0.0/12}"
       VIP_URL: "http://vip:3007"
       WALLET_URL: "http://wallet:3002"
     depends_on:
@@ -574,7 +583,7 @@ services:
       AVIATOR_MAX_BET: "1000"
       AVIATOR_MIN_BET: "1"
       CDN_BASE_URL: "http://cdn.localhost:9000"
-      CORS_ORIGIN: "*"
+      CORS_ORIGIN: "https://localhost,http://localhost,http://localhost:5173"
       CRYPTO_PROVIDER_BASE_URL: "http://crypto-provider.localhost:4010"
       FIAT_PROVIDER_BASE_URL: "http://fiat-provider.localhost:4011"
       GAME_URL: "http://game:3003"
