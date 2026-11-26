@@ -54,6 +54,9 @@
       "esbuild": "0.25.12",
       "@tootallnate/once": "2.0.1",
       "resolve-url-loader>postcss": "8.5.33"
+    },
+    "patchedDependencies": {
+      "@capacitor/cli@6.2.3": "patches/@capacitor__cli@6.2.3.patch"
     }
   }
 }

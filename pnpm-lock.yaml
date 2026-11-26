@@ -27,6 +27,11 @@ overrides:
   '@tootallnate/once': 2.0.1
   resolve-url-loader>postcss: 8.5.33
 
+patchedDependencies:
+  '@capacitor/cli@6.2.3':
+    hash: 706efcb049b5d18ab5ba35f6f31696ad63e8493fe0cf1d8da4e8811ae5645b7b
+    path: patches/@capacitor__cli@6.2.3.patch
+
 importers:
 
   .:
@@ -261,7 +266,7 @@ importers:
     devDependencies:
       '@capacitor/cli':
         specifier: 6.2.3
-        version: 6.2.3
+        version: 6.2.3(patch_hash=706efcb049b5d18ab5ba35f6f31696ad63e8493fe0cf1d8da4e8811ae5645b7b)
       typescript:
         specifier: 5.6.3
         version: 5.6.3
@@ -11022,7 +11027,7 @@ snapshots:
     dependencies:
       '@capacitor/core': 6.2.0
 
-  '@capacitor/cli@6.2.3':
+  '@capacitor/cli@6.2.3(patch_hash=706efcb049b5d18ab5ba35f6f31696ad63e8493fe0cf1d8da4e8811ae5645b7b)':
     dependencies:
       '@ionic/cli-framework-output': 2.2.8
       '@ionic/utils-fs': 3.1.7
