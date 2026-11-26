@@ -209,10 +209,14 @@ jobs:
             | grep '^deployment\.apps/' > "$RUNNER_TEMP/gp-deployments.txt"
           # Waiting on `deployment --all` would also wait on (and later roll
           # back) unrelated workloads that share the namespace. Track only the
-          # Deployments this apply actually touched.
+          # Deployments this apply actually touched. `wait --for=Available`
+          # can return immediately on the previous generation's condition, so
+          # use rollout status to require THIS revision to finish.
           mapfile -t deployments < "$RUNNER_TEMP/gp-deployments.txt"
           test "${#deployments[@]}" -gt 0
-          kubectl wait --for=condition=Available -n gp --timeout=300s "${deployments[@]}"
+          for deployment in "${deployments[@]}"; do
+            kubectl rollout status -n gp --timeout=300s "$deployment"
+          done
           kubectl exec -n gp deploy/api-gateway -- wget -qO- http://127.0.0.1:8080/v1/health >/dev/null
           echo "deployment $IMAGE_TAG is healthy"
 

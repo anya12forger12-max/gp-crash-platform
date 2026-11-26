@@ -155,7 +155,10 @@ export function s3Authorization({ endpoint, bucket, key, region, accessKey, secr
   const signingKey = hmac(hmac(hmac(hmac(`AWS4${secretKey}`, dateStamp), region), "s3"), "aws4_request");
   const signature = hmac(signingKey, stringToSign).toString("hex");
   return {
-    url: `${endpoint.replace(/\/$/, "")}${uri}`,
+    // `uri` already contains the endpoint's pathname. Using the raw endpoint
+    // here duplicated a path prefix (`/s3/s3/bundles/...`) and sent the PUT
+    // somewhere the signature was never computed for.
+    url: `${url.origin}${uri}`,
     headers: {
       "x-amz-content-sha256": payloadHash,
       "x-amz-date": amzDate,
