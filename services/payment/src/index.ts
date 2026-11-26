@@ -6,6 +6,7 @@ import { EventBus } from "@gp/event-bus";
 import { paymentEnvSchema } from "./env.js";
 import { PgPaymentRepository } from "./repo.js";
 import { buildPaymentService } from "./app.js";
+import { processReversalOutbox } from "./reversal.js";
 
 const env = loadEnv(paymentEnvSchema);
 const { PORT, DATABASE_URL } = env;
@@ -141,7 +142,21 @@ const app = await buildPaymentService({
   publish: (type, payload) => bus.publish(type, payload),
 });
 
+/**
+ * Retry durable withdrawal reversals. The request path already tries once; this
+ * timer repairs wallets that were unavailable during the failure. Each attempt
+ * leases due jobs and replays the same idempotency key, so a crash or duplicate
+ * worker can never mint a second refund.
+ */
+const reversalTimer = setInterval(() => {
+  void processReversalOutbox(repo, wallet).catch((err: unknown) => {
+    app.log.error({ err }, "withdrawal reversal outbox pass failed");
+  });
+}, 5_000);
+reversalTimer.unref();
+
 const stop = async (): Promise<void> => {
+  clearInterval(reversalTimer);
   await app.close();
   await pool.end();
   redis.disconnect();

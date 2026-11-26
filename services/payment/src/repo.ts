@@ -38,6 +38,32 @@ export interface CreatePaymentInput {
   idempotencyKey?: string | null;
 }
 
+/**
+ * Durable reversal work for a withdrawal whose provider payout failed.
+ *
+ * `pending` means Wallet has not confirmed the credit yet. The payment stays in
+ * a retryable status until `completeReversal` moves it to `failed`.
+ */
+export interface ReversalJob {
+  id: string;
+  paymentId: string;
+  userId: string;
+  amount: string;
+  idempotencyKey: string;
+  status: "pending" | "done";
+  attempts: number;
+  nextAttemptAt: string;
+  lastError: string | null;
+  createdAt: string;
+}
+
+export interface EnqueueReversalInput {
+  paymentId: string;
+  userId: string;
+  amount: string;
+  idempotencyKey: string;
+}
+
 export interface RecordWebhookInput {
   provider: string;
   eventId: string;
@@ -139,6 +165,22 @@ export interface PaymentRepository {
   findByTxHash(txHash: string): Promise<PaymentRow | null>;
   findByProviderRef(providerRef: string): Promise<PaymentRow | null>;
   /**
+   * Durable reversal work. The unique `idempotency_key` makes a repeated
+   * enqueue (e.g. a retried approval) return the original job instead of
+   * creating a second credit.
+   */
+  enqueueReversal(input: EnqueueReversalInput): Promise<ReversalJob>;
+  /**
+   * Atomically lease due reversal jobs so multiple workers (or concurrent
+   * requests) cannot attempt the same one at once. A crash after the lease
+   * leaves the job due again once the lease expires.
+   */
+  claimDueReversals(limit: number): Promise<ReversalJob[]>;
+  /** Mark the job done and only then terminalise the payment as `failed`. */
+  completeReversal(id: string): Promise<string | null>;
+  /** Keep the job retryable, recording why the last attempt did not confirm. */
+  recordReversalFailure(id: string, error: string): Promise<void>;
+  /**
    * Velocity/turnover inputs for risk scoring, read from the payments table.
    * Scoped to one currency: an INR deposit is not turnover cover for a USDT withdrawal.
    */
@@ -150,6 +192,11 @@ const COLUMNS = `id, user_id AS "userId", direction, method, currency, amount::t
                  tx_hash AS "txHash", confirmations, destination, reviewed_by AS "reviewedBy",
                  first_approver_id AS "firstApproverId", second_approver_id AS "secondApproverId",
                  idempotency_key AS "idempotencyKey", created_at AS "createdAt", updated_at AS "updatedAt"`;
+
+const REVERSAL_COLUMNS = `id, payment_id AS "paymentId", user_id AS "userId", amount::text AS amount,
+                          idempotency_key AS "idempotencyKey", status, attempts,
+                          next_attempt_at::text AS "nextAttemptAt", last_error AS "lastError",
+                          created_at::text AS "createdAt"`;
 
 export class PgPaymentRepository implements PaymentRepository {
   constructor(private readonly pool: Pool) {}
@@ -393,6 +440,103 @@ export class PgPaymentRepository implements PaymentRepository {
   async findByProviderRef(providerRef: string): Promise<PaymentRow | null> {
     const res = await this.pool.query<PaymentRow>(`SELECT ${COLUMNS} FROM payments WHERE provider_ref = $1`, [providerRef]);
     return res.rows[0] ?? null;
+  }
+
+  async enqueueReversal(input: EnqueueReversalInput): Promise<ReversalJob> {
+    // The wallet idempotency key is unique, so a retry of the same failed
+    // payout finds the original work item instead of creating a second credit.
+    const inserted = await this.pool.query<ReversalJob>(
+      `INSERT INTO withdrawal_reversal_outbox (payment_id, user_id, amount, idempotency_key)
+       VALUES ($1, $2, $3::numeric, $4)
+       ON CONFLICT (idempotency_key) DO NOTHING
+       RETURNING ${REVERSAL_COLUMNS}`,
+      [input.paymentId, input.userId, input.amount, input.idempotencyKey],
+    );
+    if (inserted.rows[0]) return inserted.rows[0]!;
+    const existing = await this.pool.query<ReversalJob>(
+      `SELECT ${REVERSAL_COLUMNS} FROM withdrawal_reversal_outbox WHERE idempotency_key = $1`,
+      [input.idempotencyKey],
+    );
+    const job = existing.rows[0];
+    if (!job) throw new Error("reversal insert conflicted but no committed job was found");
+    return job;
+  }
+
+  async claimDueReversals(limit: number): Promise<ReversalJob[]> {
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      const due = await client.query<ReversalJob>(
+        `SELECT ${REVERSAL_COLUMNS}
+           FROM withdrawal_reversal_outbox
+          WHERE status = 'pending' AND next_attempt_at <= now()
+          ORDER BY created_at ASC
+          LIMIT $1
+          FOR UPDATE SKIP LOCKED`,
+        [limit],
+      );
+      if (due.rows.length > 0) {
+        // The lease is released by a crash too: the job becomes due again
+        // after 30 seconds, and the same idempotency key is replayed.
+        await client.query(
+          `UPDATE withdrawal_reversal_outbox
+              SET attempts = attempts + 1,
+                  next_attempt_at = now() + interval '30 seconds',
+                  updated_at = now()
+            WHERE id = ANY($1::uuid[]) AND status = 'pending'`,
+          [due.rows.map((job) => job.id)],
+        );
+      }
+      await client.query("COMMIT");
+      return due.rows;
+    } catch (err) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+
+  async completeReversal(id: string): Promise<string | null> {
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      const done = await client.query<{ paymentId: string }>(
+        `UPDATE withdrawal_reversal_outbox
+            SET status = 'done', updated_at = now()
+          WHERE id = $1 AND status = 'pending'
+          RETURNING payment_id AS "paymentId"`,
+        [id],
+      );
+      const paymentId = done.rows[0]?.paymentId ?? null;
+      if (paymentId) {
+        // Wallet has confirmed the refund -- only now is it safe to record a
+        // terminal failure. `pending` is the retryable reversal state written
+        // when the payout failed; `approved` covers a crash before that write.
+        await client.query(
+          `UPDATE payments
+              SET status = 'failed', updated_at = now()
+            WHERE id = $1 AND direction = 'withdrawal' AND status IN ('pending', 'approved')`,
+          [paymentId],
+        );
+      }
+      await client.query("COMMIT");
+      return paymentId;
+    } catch (err) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+
+  async recordReversalFailure(id: string, error: string): Promise<void> {
+    await this.pool.query(
+      `UPDATE withdrawal_reversal_outbox
+          SET last_error = $2, updated_at = now()
+        WHERE id = $1 AND status = 'pending'`,
+      [id, error.slice(0, 512)],
+    );
   }
 
   async getWithdrawalRiskStats(userId: string, currency: string): Promise<WithdrawalRiskStats> {
