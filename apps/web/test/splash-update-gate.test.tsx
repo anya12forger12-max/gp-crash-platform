@@ -7,6 +7,7 @@ import { configureStore } from "@reduxjs/toolkit";
 import { SplashScreen } from "../src/features/auth/splash-screen.js";
 import { sessionReducer, feedReducer, sessionEstablished } from "../src/app/store.js";
 import { isApkDownloadUrl, type AppVersionAnswer } from "../src/api/client.js";
+import packageJson from "../package.json";
 
 /**
  * The splash screen is where the mandatory-update gate lives, and it was not a gate.
@@ -138,10 +139,10 @@ describe("a mandatory update, on the splash screen", () => {
     await waitFor(() => expect(api.appVersion).toHaveBeenCalled());
 
     const [current, native] = api.appVersion.mock.calls[0]!;
-    // `0.1.0` is what apps/web/package.json says. Asserting against the manifest is
-    // the point: the literal used to be "1.0.0", so any future bump is covered too.
-    // The second argument is the APK shell version from Capacitor, not this value.
-    expect(current).toBe("0.1.0");
+    // Asserting against the manifest is the point: the literal used to be
+    // "1.0.0", so any future OTA version bump is covered too. The second
+    // argument is the APK shell version from Capacitor, not this value.
+    expect(current).toBe(packageJson.version);
     expect(native).toBe("1.4.2");
     expect(current).not.toBe("1.0.0");
   });
