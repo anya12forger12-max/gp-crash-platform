@@ -369,6 +369,7 @@ export function LandingScreen() {
             <Link to="/legal/terms" className="hover:text-[var(--cyan)]">Terms</Link>
             <Link to="/legal/privacy" className="hover:text-[var(--cyan)]">Privacy</Link>
             <Link to="/legal/disclaimer" className="hover:text-[var(--cyan)]">Disclaimer</Link>
+            <Link to="/legal/refunds" className="hover:text-[var(--cyan)]">Refunds</Link>
           </nav>
         </div>
       </footer>

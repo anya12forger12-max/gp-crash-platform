@@ -38,6 +38,7 @@ const PrivacyPolicyScreen = lazy(() => import("../features/legal/privacy-policy-
 const LegalDisclaimerScreen = lazy(() => import("../features/legal/legal-disclaimer-screen.js").then(m => ({ default: m.LegalDisclaimerScreen })));
 const IntellectualPropertyPolicyScreen = lazy(() => import("../features/legal/intellectual-property-screen.js").then(m => ({ default: m.IntellectualPropertyPolicyScreen })));
 const AgeVerificationPolicyScreen = lazy(() => import("../features/legal/age-verification-policy-screen.js").then(m => ({ default: m.AgeVerificationPolicyScreen })));
+const RefundCancellationPolicyScreen = lazy(() => import("../features/legal/refund-cancellation-screen.js").then(m => ({ default: m.RefundCancellationPolicyScreen })));
 
 /** Phase 18: authenticated command center, discovery and rewards surfaces. */
 const CommandCenterScreen = lazy(() => import("../features/command/command-center-screen.js").then(m => ({ default: m.CommandCenterScreen })));
@@ -90,6 +91,7 @@ export function AppRouter() {
         <Route path="/legal/disclaimer" element={<LegalDisclaimerScreen />} />
         <Route path="/legal/intellectual-property" element={<IntellectualPropertyPolicyScreen />} />
         <Route path="/legal/age-verification" element={<AgeVerificationPolicyScreen />} />
+        <Route path="/legal/refunds" element={<RefundCancellationPolicyScreen />} />
 
         <Route
           path="*"

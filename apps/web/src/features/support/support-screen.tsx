@@ -217,6 +217,9 @@ export function SupportScreen() {
             <Link to="/legal/privacy" className="inline-flex min-h-11 items-center gap-2 rounded-[var(--radius-input)] border border-[var(--hairline)] px-3 text-[var(--text-sm)] font-semibold text-[var(--text)] transition-colors hover:border-[var(--cyan)]">
               <FileText size={15} aria-hidden /> Privacy
             </Link>
+            <Link to="/legal/refunds" className="inline-flex min-h-11 items-center gap-2 rounded-[var(--radius-input)] border border-[var(--hairline)] px-3 text-[var(--text-sm)] font-semibold text-[var(--text)] transition-colors hover:border-[var(--cyan)]">
+              <FileText size={15} aria-hidden /> Refunds
+            </Link>
           </div>
         </div>
       </Surface>

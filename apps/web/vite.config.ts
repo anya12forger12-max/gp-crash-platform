@@ -37,6 +37,7 @@ const LAZY_MODULE_SPECIFIERS = [
   "../features/legal/intellectual-property-screen.js",
   "../features/legal/legal-disclaimer-screen.js",
   "../features/legal/privacy-policy-screen.js",
+  "../features/legal/refund-cancellation-screen.js",
   "../features/legal/terms-of-service-screen.js",
   "../features/notifications/notifications-screen.js",
   "../features/poker/poker-screen.js",

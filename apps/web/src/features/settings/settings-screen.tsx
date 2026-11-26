@@ -169,6 +169,9 @@ export function SettingsScreen() {
           <Link className="inline-flex min-h-11 items-center text-[var(--text-sm)] font-semibold text-[var(--info)] underline" to="/legal/disclaimer">
             Legal Disclaimer
           </Link>
+          <Link className="inline-flex min-h-11 items-center text-[var(--text-sm)] font-semibold text-[var(--info)] underline" to="/legal/refunds">
+            Refund &amp; Cancellation Policy
+          </Link>
         </div>
       </Card>
 
