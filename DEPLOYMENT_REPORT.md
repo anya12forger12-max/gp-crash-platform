@@ -86,7 +86,9 @@ involved in any validation described here.
 | Load probe execution | Not run: no approved local/staging target was started |
 | Docker image builds / HTTPS health smoke | Not run: no Docker daemon and nothing is deployed |
 
-All results above were re-run on the post-revert tree. Reverting `294e0bb`
+Code gates, readiness scripts and the dependency audit were re-run on the
+post-revert tree. The env, compose, nginx and Prometheus checks above were run
+earlier; those files are unchanged by the reverts. Reverting `294e0bb`
 restored an older lockfile that no longer matched the later manifests, so
 `pnpm install --no-frozen-lockfile` was used once to regenerate it; frozen
 install then passed. The audit failure is a direct consequence of removing the
