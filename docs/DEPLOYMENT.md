@@ -142,9 +142,10 @@ curl -fsS https://api.<domain>/ready
 # Realtime upgrade host responds; browser socket uses the same token as REST
 curl -fsS https://ws.<domain>/ws
 
-# From the app host, smoke a login + balance using a test account created for staging
-# (never paste a real credential into a shell command or ticket)
-E2E_BASE_URL=https://app.<domain> pnpm exec playwright test tests/e2e/auth.spec.ts
+# The browser smoke is manual: there is no automated E2E suite in this tree.
+# Use a test account created for staging; never paste a real credential into a
+# shell command or ticket. Checklist: login, balance read, socket connect,
+# admin role denial, no payment/provider call in demo mode.
 ```
 
 Also confirm: migrations applied, one login succeeds, balance reads, a socket

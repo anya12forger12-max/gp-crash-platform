@@ -185,10 +185,11 @@ pollution reaches the repository through `git add -A` unnoticed.
 The deployment/tooling side of the repository now has dedicated documentation:
 [environment strategy](docs/ENV.md), [architecture and first deploy](docs/DEPLOYMENT.md),
 [release and rollback](docs/RELEASE.md), [operations runbook](docs/RUNBOOK.md),
-[backup and restore](docs/BACKUP_RESTORE.md), and a status summary in
-[DEPLOYMENT_REPORT.md](DEPLOYMENT_REPORT.md). Browser checks live in
-[tests/e2e](tests/e2e/README.md) (demo mode, stubbed APIs, no real money) and the
-conservative HTTP probe in [tests/performance](tests/performance/README.md).
+[backup and restore](docs/BACKUP_RESTORE.md), the provisioning input checklist
+in [PROVISIONING.md](docs/PROVISIONING.md), and a status summary in
+[DEPLOYMENT_REPORT.md](DEPLOYMENT_REPORT.md). Browser validation is a manual
+smoke checklist; the conservative HTTP probe is in
+[tests/performance](tests/performance/README.md).
 
 The infrastructure/tooling is implemented in the repository, but **nothing is
 deployed**: no VPS, cloud credentials, DNS, TLS, registry credentials or GitHub
