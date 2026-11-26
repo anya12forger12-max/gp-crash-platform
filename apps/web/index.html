@@ -90,7 +90,7 @@
       // viewport will actually use, and only on the public home route, so the
       // image is discovered before the React bundle renders its <picture>.
       // URLs and media queries mirror ArtImage + ART.hero exactly.
-      if (location.pathname === "/") {
+      if (location.pathname === "/" && document.documentElement.dataset.staticHero !== "on") {
         var heroVariants = [
           { href: "/art/hero-vegas-night-mobile.webp", media: "(max-width: 640px)" },
           { href: "/art/hero-vegas-night-960.webp", media: "(min-width: 641px) and (max-width: 1100px)" },
