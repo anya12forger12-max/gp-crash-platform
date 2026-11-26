@@ -7,14 +7,36 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT"
 
 fail=0
+# `git grep -q` exits 0 for a match, 1 for no match, and >1 for an error (an
+# unknown ref, for example). Treating every nonzero exit as PASS made the gate
+# silently pass on a repository with no HEAD yet -- exactly the state the
+# Android workflow documents for a locally built APK.
 check() {
   local desc="$1"; shift
-  if "$@" 2>/dev/null; then echo "FAIL: $desc"; fail=1; else echo "PASS: $desc"; fi
+  local status
+  set +e
+  "$@" 2>/dev/null
+  status=$?
+  set -e
+  case "$status" in
+    0) echo "FAIL: $desc"; fail=1 ;;
+    1) echo "PASS: $desc" ;;
+    *) echo "ERROR: $desc could not be scanned (git grep exit $status)"; fail=1 ;;
+  esac
 }
 
-# No tracked file may contain a PEM private key.
-check "no PEM private keys in tracked files" \
-  git grep -q --no-color -E "-----BEGIN (RSA )?PRIVATE KEY-----" HEAD -- ':!*.lock' ':!pnpm-lock.yaml' ':!*.md'
+# No tracked file may contain a PEM private key. Scan the tracked working tree
+# (works before the first commit) and, when it exists, HEAD as well.
+KEY_PATTERN='-----BEGIN (RSA )?PRIVATE KEY-----'
+KEY_EXCLUDES=(':!*.lock' ':!pnpm-lock.yaml' ':!*.md')
+if git rev-parse --verify -q HEAD >/dev/null; then
+  check "no PEM private keys at HEAD" \
+    git grep -q --no-color -E -e "$KEY_PATTERN" HEAD -- "${KEY_EXCLUDES[@]}"
+else
+  echo "SKIP: no HEAD yet; scanning tracked working tree only"
+fi
+check "no PEM private keys in tracked working tree" \
+  git grep -q --no-color -E -e "$KEY_PATTERN" -- "${KEY_EXCLUDES[@]}"
 
 # No tracked .env with real values (only .env.example templates allowed).
 if git ls-files | grep -E '(^|/)\.env$' ; then

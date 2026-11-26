@@ -140,7 +140,9 @@ jobs:
 
   migrate:
     name: apply migrations
-    needs: prepare
+    # A failed image build must not mutate the production database. The deploy
+    # job still waits for both jobs, so rollout happens only after this succeeds.
+    needs: [prepare, build]
     if: needs.prepare.outputs.enabled == 'true'
     runs-on: ubuntu-latest
     env:
