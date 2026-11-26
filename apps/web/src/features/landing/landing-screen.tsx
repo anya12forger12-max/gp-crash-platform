@@ -15,6 +15,7 @@ import {
   useCinematicSound,
   type CinematicSceneKey,
 } from "../../components/cinematic/index.js";
+import { HolographicPanel, InteractiveGameCard } from "../../components/spatial/index.js";
 import { AppShell } from "../../components/app-shell.js";
 import { SplashScreen } from "../auth/splash-screen.js";
 import type { RootState } from "../../app/store.js";
@@ -31,13 +32,13 @@ const NAV = [
 
 /** Only real routes are playable. Unreleased games stay visible but cannot be clicked. */
 const GAMES = [
-  { title: "CYBER SLOTS", desc: "Neon reels and fast spins in a futuristic arcade lounge.", icon: Gamepad2, color: "#FF00A8", tag: "POPULAR", to: "/slot", scene: "slots" },
-  { title: "NEON ROULETTE", desc: "A glowing wheel of fortune with cinematic spins.", icon: CircleDot, color: "#00F5FF", tag: "LIVE", to: "/roulette", scene: "roulette" },
-  { title: "BLACKJACK 2077", desc: "High-stakes strategy under neon lights.", icon: Spade, color: "#8B35FF", tag: "CLASSIC", to: "/blackjack", scene: "blackjack" },
-  { title: "DIGITAL POKER", desc: "Read the table, own the bluff, and play the long game.", icon: Club, color: "#FFD700", tag: "TABLE", to: "/poker", scene: "poker" },
-  { title: "CRASH", desc: "Watch the multiplier climb and cash out before it flies.", icon: Dice5, color: "#FF1744", tag: "SIGNATURE", to: "/crash", scene: "crash" },
-  { title: "BACCARAT", desc: "Fast, elegant rounds in a holographic salon.", icon: Diamond, color: "#00F5FF", tag: "SOON", scene: "vip" },
-  { title: "LUCKY WHEEL", desc: "Daily spins and bonus drops in the rewards district.", icon: Coins, color: "#FF00A8", tag: "SOON", scene: "rewards" },
+  { code: "slot", title: "CYBER SLOTS", desc: "Neon reels and fast spins in a futuristic arcade lounge.", icon: Gamepad2, tag: "POPULAR", to: "/slot", scene: "slots" },
+  { code: "roulette", title: "NEON ROULETTE", desc: "A glowing wheel of fortune with cinematic spins.", icon: CircleDot, tag: "LIVE", to: "/roulette", scene: "roulette" },
+  { code: "blackjack", title: "BLACKJACK 2077", desc: "High-stakes strategy under neon lights.", icon: Spade, tag: "CLASSIC", to: "/blackjack", scene: "blackjack" },
+  { code: "poker", title: "DIGITAL POKER", desc: "Read the table, own the bluff, and play the long game.", icon: Club, tag: "TABLE", to: "/poker", scene: "poker" },
+  { code: "crash", title: "CRASH", desc: "Watch the multiplier climb and cash out before it flies.", icon: Dice5, tag: "SIGNATURE", to: "/crash", scene: "crash" },
+  { code: "baccarat", title: "BACCARAT", desc: "Fast, elegant rounds in a holographic salon.", icon: Diamond, tag: "SOON", scene: "baccarat" },
+  { code: "wheel", title: "LUCKY WHEEL", desc: "Daily spins and bonus drops in the rewards district.", icon: Coins, tag: "SOON", scene: "wheel" },
 ] as const;
 
 const PROMOS = [
@@ -71,7 +72,7 @@ type NeonButtonProps = {
 };
 
 function NeonButton({ children, variant = "primary", className = "", to, href, onClick }: NeonButtonProps) {
-  const base = "inline-flex min-h-[var(--tap-min)] items-center justify-center gap-2 rounded-xl px-6 py-3 font-display text-sm font-bold tracking-wide transition-all duration-200 hover:-translate-y-0.5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--cyan)]";
+  const base = "neo-button inline-flex min-h-[var(--tap-min)] items-center justify-center gap-2 rounded-xl px-6 py-3 font-display text-sm font-bold tracking-wide transition-all duration-200 hover:-translate-y-0.5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--cyan)]";
   const styles = variant === "primary"
     ? "bg-[var(--grad-brand)] text-white shadow-[0_0_24px_rgba(255,0,168,.35)] hover:shadow-[0_0_36px_rgba(255,0,168,.55)]"
     : "glass-panel text-[var(--text)] hover:border-[color-mix(in_srgb,var(--cyan)_60%,transparent)] hover:shadow-[0_0_24px_rgba(0,245,255,.2)]";
@@ -100,7 +101,7 @@ function AssurancePanel() {
     { label: "Eligibility", value: "18+ only", color: "var(--warning)", icon: Wallet },
   ];
   return (
-    <div className="glass-panel neon-border rounded-2xl px-5 py-4 sm:px-6">
+    <HolographicPanel tone="cyan" className="rounded-2xl px-5 py-4 sm:px-6">
       <p className="text-[11px] font-bold uppercase tracking-[0.28em] text-[var(--cyan)]">Built on trust</p>
       <div className="mt-3 grid gap-3 sm:grid-cols-2">
         {facts.map((fact) => (
@@ -113,7 +114,7 @@ function AssurancePanel() {
           </div>
         ))}
       </div>
-    </div>
+    </HolographicPanel>
   );
 }
 
@@ -155,7 +156,7 @@ export function LandingScreen() {
       {/* NAV — transparent glass over the moving hero */}
       <header className="fixed inset-x-0 top-0 z-50 border-b border-white/10 bg-[color-mix(in_srgb,var(--bg)_52%,transparent)] backdrop-blur-2xl">
         <div className="mx-auto flex max-w-7xl items-center justify-between px-4 py-3 sm:px-6">
-          <a href="#home" aria-label="Home" className="flex items-center gap-3 rounded-lg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--cyan)]">
+          <a href="#home" aria-label="Home" className="flex min-h-[var(--tap-min)] items-center gap-3 rounded-lg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--cyan)]">
             <span aria-hidden className="relative grid h-10 w-10 place-items-center rounded-xl bg-[var(--grad-brand)] shadow-[0_0_24px_rgba(255,0,168,.45)]">
               <Dice5 size={20} />
               <span className="absolute inset-0 rounded-xl ring-1 ring-white/30" />
@@ -185,7 +186,7 @@ export function LandingScreen() {
             onClick={() => setMenuOpen((v) => !v)}
             aria-label={menuOpen ? "Close navigation menu" : "Open navigation menu"}
             aria-expanded={menuOpen}
-            aria-controls="landing-nav"
+            aria-controls={menuOpen ? "landing-nav" : undefined}
           >
             {menuOpen ? <X size={20} aria-hidden /> : <Menu size={20} aria-hidden />}
           </button>
@@ -193,7 +194,7 @@ export function LandingScreen() {
         {menuOpen && (
           <nav id="landing-nav" aria-label="Mobile" className="glass-panel mx-4 mb-4 grid gap-2 rounded-2xl p-4 lg:hidden">
             {NAV.map((item) => (
-              <a key={item.label} href={item.href} onClick={() => setMenuOpen(false)} className="rounded-lg px-3 py-2 text-sm font-bold tracking-wider text-[var(--text)] hover:bg-[var(--surface-2)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--cyan)]">
+              <a key={item.label} href={item.href} onClick={() => setMenuOpen(false)} className="flex min-h-[var(--tap-min)] items-center rounded-lg px-3 py-2 text-sm font-bold tracking-wider text-[var(--text)] hover:bg-[var(--surface-2)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--cyan)]">
                 {item.label}
               </a>
             ))}
@@ -219,7 +220,7 @@ export function LandingScreen() {
           <motion.div className="absolute right-[15%] top-[34%] h-[2px] w-20 bg-gradient-to-r from-transparent via-[var(--cyan)] to-transparent" animate={reduce ? {} : { x: [0, -140, 0], opacity: [0.2, 1, 0.2] }} transition={{ duration: 7, repeat: Infinity, delay: 1 }} />
         </div>
 
-        <div id="main" className="relative mx-auto grid max-w-7xl gap-12 px-4 pb-20 sm:px-6 lg:grid-cols-[1.05fr_.95fr] lg:pb-28 lg:pt-8">
+        <div id="main" tabIndex={-1} className="relative mx-auto grid max-w-7xl gap-12 px-4 pb-20 sm:px-6 lg:grid-cols-[1.05fr_.95fr] lg:pb-28 lg:pt-8">
           <motion.div variants={fadeUp} initial="hidden" animate="show" className="max-w-3xl">
             <span className="inline-flex items-center gap-2 rounded-full border border-[color-mix(in_srgb,var(--primary)_40%,transparent)] bg-[color-mix(in_srgb,var(--primary)_10%,transparent)] px-4 py-2 text-[11px] font-bold uppercase tracking-[0.25em] text-[var(--primary)]">
               <Sparkles size={14} aria-hidden /> A living neon empire
@@ -248,7 +249,7 @@ export function LandingScreen() {
           </motion.div>
 
           <motion.div initial={{ opacity: 0, scale: reduce ? 1 : 0.96 }} animate={{ opacity: 1, scale: 1 }} transition={{ duration: 0.7, delay: 0.15 }} className="relative">
-            <div className="glass-panel neon-border relative overflow-hidden rounded-[28px] p-4 sm:p-5">
+            <HolographicPanel tone="violet" className="relative overflow-hidden p-4 sm:p-5" style={{ borderRadius: 28 }}>
               <div className="cine-feature-stage rounded-2xl border border-white/10">
                 <FeaturedStage scene={featured.scene} />
                 <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/85 to-transparent p-5 pt-16">
@@ -304,7 +305,7 @@ export function LandingScreen() {
                 <NeonButton to="/register" className="!px-4 !py-2.5 !text-xs">CREATE ACCOUNT</NeonButton>
                 <NeonButton to="/crash" variant="ghost" className="!px-4 !py-2.5 !text-xs"><Play size={15} aria-hidden /> EXPLORE CRASH</NeonButton>
               </div>
-            </div>
+            </HolographicPanel>
           </motion.div>
         </div>
       </section>
@@ -319,39 +320,19 @@ export function LandingScreen() {
           <SectionHeading eyebrow="Gaming lobby" title="Choose Your Arena" body="Step into immersive game rooms built like neon arcade machines. Every live game below is available as soon as you sign in." />
           <div className="mt-12 grid gap-5 sm:grid-cols-2 xl:grid-cols-3">
             {GAMES.map((game, i) => (
-              <motion.article key={game.title} initial={{ opacity: 0, y: reduce ? 0 : 24 }} whileInView={{ opacity: 1, y: 0 }} viewport={{ once: true, margin: "-40px" }} transition={{ duration: 0.45, delay: i * 0.05 }} whileHover={reduce ? {} : { y: -6 }} className="group glass-panel relative overflow-hidden rounded-3xl">
-                <div className="cine-preview relative -mx-0 -mt-0 h-28 overflow-hidden rounded-t-3xl border-b border-white/10">
-                  <CinematicScene scene={game.scene} decorative />
-                  <div
-                    className="absolute inset-0 opacity-0 transition-opacity duration-300 group-hover:opacity-100 group-focus-within:opacity-100"
-                    style={{ background: `radial-gradient(circle at 50% 120%, ${game.color}66, transparent 68%)` }}
-                    aria-hidden
-                  />
-                  <div className="absolute inset-0 bg-gradient-to-t from-[var(--bg)] via-transparent to-transparent" aria-hidden />
-                </div>
-                <div className="absolute inset-0 opacity-0 transition-opacity duration-300 group-hover:opacity-100" style={{ background: `radial-gradient(circle at top, ${game.color}22, transparent 55%)` }} aria-hidden />
-                <div className="absolute inset-x-0 top-0 h-px opacity-0 transition-opacity group-hover:opacity-100" style={{ background: `linear-gradient(90deg,transparent,${game.color},transparent)` }} aria-hidden />
-                <div className="relative p-6 pt-4">
-                  <div className="flex items-start justify-between gap-4">
-                    <div className="grid h-12 w-12 place-items-center rounded-2xl border border-[var(--border)] bg-[var(--surface-2)]" style={{ color: game.color, boxShadow: `0 0 24px ${game.color}30` }}>
-                      <game.icon size={24} aria-hidden />
-                    </div>
-                    <span className="rounded-full border px-3 py-1 text-[10px] font-bold tracking-[0.2em]" style={{ borderColor: `${game.color}55`, color: game.color, background: `${game.color}12` }}>{game.tag}</span>
-                  </div>
-                  <h3 className="mt-4 font-display text-xl font-extrabold tracking-tight text-[var(--text)]">{game.title}</h3>
-                  <p className="mt-2 min-h-[48px] text-sm leading-relaxed text-[var(--text-muted)]">{game.desc}</p>
-                  <div className="mt-4 flex items-center justify-between gap-3">
-                    <div className="flex gap-1" aria-hidden>{[0, 1, 2, 3, 4].map((s) => <span key={s} className="h-1.5 w-6 rounded-full" style={{ background: s < 4 ? game.color : "var(--surface-2)" }} />)}</div>
-                    {"to" in game && game.to ? (
-                      <NeonButton to={game.to} variant="ghost" className="!px-4 !py-2 !text-xs" onClick={() => playCue("tap")}>
-                        <Play size={14} aria-hidden /> PLAY <span className="sr-only">{game.title}</span>
-                      </NeonButton>
-                    ) : (
-                      <span className="rounded-xl border border-[var(--border)] px-4 py-2 text-xs font-bold tracking-wider text-[var(--text-muted)]" aria-disabled="true">COMING SOON</span>
-                    )}
-                  </div>
-                </div>
-              </motion.article>
+              <Reveal key={game.title} delay={i * 0.05} className="h-full">
+                <InteractiveGameCard
+                  code={game.code}
+                  title={game.title}
+                  description={game.desc}
+                  icon={game.icon}
+                  badge={game.tag}
+                  scene={game.scene}
+                  to={"to" in game ? game.to : undefined}
+                  status={"to" in game ? "live" : "soon"}
+                  onPlay={() => playCue("tap")}
+                />
+              </Reveal>
             ))}
           </div>
         </div>
@@ -423,7 +404,7 @@ export function LandingScreen() {
           <div className="absolute inset-0 bg-[linear-gradient(135deg,rgba(255,0,168,.12),rgba(7,7,13,.2),rgba(0,245,255,.1))]" />
         </div>
         <div className="relative mx-auto max-w-7xl px-4 sm:px-6">
-          <div className="glass-panel neon-border overflow-hidden rounded-[32px] p-8 sm:p-12">
+          <HolographicPanel tone="gold" className="overflow-hidden p-8 sm:p-12" style={{ borderRadius: 32 }}>
             <div className="grid gap-10 lg:grid-cols-[1.1fr_.9fr] lg:items-center">
               <div>
                 <p className="text-[11px] font-bold uppercase tracking-[0.32em] text-[var(--warning)]">The experience</p>
@@ -451,7 +432,7 @@ export function LandingScreen() {
                 ))}
               </div>
             </div>
-          </div>
+          </HolographicPanel>
         </div>
       </section>
 
@@ -462,12 +443,12 @@ export function LandingScreen() {
             <p className="mt-1 text-xs text-[var(--text-muted)]">© {new Date().getFullYear()} Rudra Gaming. Play responsibly. 18+ only.</p>
           </div>
           <nav aria-label="Footer" className="flex flex-wrap gap-4 text-xs font-semibold text-[var(--text-muted)]">
-            <a href="#games" className="rounded hover:text-[var(--cyan)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--cyan)]">Games</a>
-            <a href="#promotions" className="rounded hover:text-[var(--cyan)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--cyan)]">Rewards</a>
-            <a href="#vip" className="rounded hover:text-[var(--cyan)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--cyan)]">VIP</a>
-            <Link to="/legal/terms" className="rounded hover:text-[var(--cyan)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--cyan)]">Terms</Link>
-            <Link to="/legal/privacy" className="rounded hover:text-[var(--cyan)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--cyan)]">Privacy</Link>
-            <Link to="/legal/age-verification" className="rounded hover:text-[var(--cyan)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--cyan)]">Play responsibly</Link>
+            <a href="#games" className="landing-footer-link rounded hover:text-[var(--cyan)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--cyan)]">Games</a>
+            <a href="#promotions" className="landing-footer-link rounded hover:text-[var(--cyan)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--cyan)]">Rewards</a>
+            <a href="#vip" className="landing-footer-link rounded hover:text-[var(--cyan)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--cyan)]">VIP</a>
+            <Link to="/legal/terms" className="landing-footer-link rounded hover:text-[var(--cyan)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--cyan)]">Terms</Link>
+            <Link to="/legal/privacy" className="landing-footer-link rounded hover:text-[var(--cyan)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--cyan)]">Privacy</Link>
+            <Link to="/legal/age-verification" className="landing-footer-link rounded hover:text-[var(--cyan)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--cyan)]">Play responsibly</Link>
           </nav>
         </div>
       </footer>

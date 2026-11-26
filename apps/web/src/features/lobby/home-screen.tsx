@@ -3,7 +3,6 @@ import { useNavigate } from "react-router-dom";
 import { useDispatch, useSelector } from "react-redux";
 import {
   Button,
-  Card,
   Money,
   Stat,
   Badge,
@@ -33,6 +32,12 @@ import {
 } from "lucide-react";
 import { LeaderboardScreen } from "../leaderboard/leaderboard-screen.js";
 import { CinematicScene, Reveal, sceneForGame, type CinematicSceneKey } from "../../components/cinematic/index.js";
+import {
+  HolographicPanel,
+  NeonIndicator,
+  SpatialCard,
+  SpatialDashboardWidget,
+} from "../../components/spatial/index.js";
 import type { RootState, AppDispatch } from "../../app/store.js";
 import { balanceUpdated } from "../../app/store.js";
 import { endpoints } from "../../api/client.js";
@@ -203,8 +208,9 @@ export function HomeScreen() {
       </div>
 
       {/* balance hero */}
-      <Card
-        className="animate-fade-up p-5 sm:p-6"
+      <HolographicPanel
+        tone="gold"
+        className="animate-fade-up overflow-hidden p-5 sm:p-6"
         style={{ animationDelay: "60ms", background: "var(--grad-hero)" }}
       >
         <div aria-hidden className="pointer-events-none absolute -right-10 -top-16 h-56 w-56 rounded-full bg-[var(--primary)] opacity-20 blur-3xl" />
@@ -231,7 +237,7 @@ export function HomeScreen() {
             <Wallet size={16} /> Withdraw
           </Button>
         </div>
-      </Card>
+      </HolographicPanel>
 
       {stats ? (
         <div className="grid grid-cols-2 gap-2 animate-fade-up" style={{ animationDelay: "100ms" }}>
@@ -266,7 +272,7 @@ export function HomeScreen() {
         >
           Recent games
         </SectionTitle>
-        <Card className="p-4">
+        <HolographicPanel className="p-4">
           {!stats ? (
             <p className="text-[var(--text-sm)] text-[var(--text-muted)]">
               Recent games are unavailable right now.
@@ -282,6 +288,7 @@ export function HomeScreen() {
             <ul className="flex flex-col divide-y divide-[var(--border)]">
               {stats.recentGames.map((game) => (
                 <li key={game.code} className="flex items-center gap-3 py-2 first:pt-0 last:pb-0">
+                  <NeonIndicator active tone="cyan" />
                   <span aria-hidden className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-[var(--surface-2)] text-xl">
                     {ART[game.code]?.emoji ?? "🎲"}
                   </span>
@@ -296,16 +303,17 @@ export function HomeScreen() {
               ))}
             </ul>
           )}
-        </Card>
+        </HolographicPanel>
       </section>
 
       {/* featured experience — a cinematic poster with camera-like hover lighting */}
       <section className="animate-fade-up" style={{ animationDelay: "140ms" }}>
         <SectionTitle eyebrow="Featured">Play the original</SectionTitle>
+        <SpatialCard depth={5} className="h-full">
         <button
           type="button"
           onClick={() => navigate("/crash")}
-          className="group relative w-full overflow-hidden rounded-[var(--radius-xl)] border border-[var(--hairline)] text-left shadow-md transition-all duration-press hover:-translate-y-1 hover:shadow-lg"
+          className="group relative w-full overflow-hidden rounded-[var(--radius-xl)] border border-[var(--hairline)] text-left shadow-md transition-all duration-press hover:shadow-lg"
         >
           <div className="absolute inset-0" aria-hidden>
             <CinematicScene scene="crash" decorative />
@@ -337,6 +345,7 @@ export function HomeScreen() {
             </div>
           </div>
         </button>
+        </SpatialCard>
       </section>
 
       {/* games — streaming-lobby shelves, each with its own moving artwork */}
@@ -367,10 +376,11 @@ export function HomeScreen() {
                   </div>
                   <div className="no-scrollbar -mx-1 flex gap-3 overflow-x-auto px-1 pb-2">
                     {row.scene === "vip" ? (
+                      <SpatialCard depth={4} className="w-40 shrink-0">
                       <button
                         type="button"
                         onClick={() => navigate("/vip")}
-                        className="group relative w-40 shrink-0 overflow-hidden rounded-[var(--radius-card)] border border-[var(--hairline)] bg-[var(--surface)] text-left shadow-sm transition-all duration-press hover:-translate-y-1 hover:border-[color-mix(in_srgb,var(--warning)_55%,transparent)] hover:shadow-md"
+                        className="group relative w-full overflow-hidden rounded-[var(--radius-card)] border border-[var(--hairline)] bg-[var(--surface)] text-left shadow-sm transition-all duration-press hover:border-[color-mix(in_srgb,var(--warning)_55%,transparent)] hover:shadow-md"
                       >
                         <div className="relative h-24 overflow-hidden" aria-hidden>
                           <CinematicScene scene="vip" decorative />
@@ -381,16 +391,22 @@ export function HomeScreen() {
                           <p className="mt-1 text-[var(--text-xs)] font-semibold text-[var(--text-muted)]">Exclusive access</p>
                         </div>
                       </button>
+                      </SpatialCard>
                     ) : null}
                     {inRow.map((g) => {
                       const live = g.enabled;
                       return (
-                        <button
+                        <SpatialCard
                           key={g.code}
+                          depth={live ? 5 : 0}
+                          glow={live}
+                          className="w-40 shrink-0"
+                        >
+                        <button
                           type="button"
                           disabled={!live}
                           onClick={() => navigate(g.code === "crash" ? "/crash" : `/games/${g.code}`)}
-                          className="group relative w-40 shrink-0 overflow-hidden rounded-[var(--radius-card)] border border-[var(--hairline)] bg-[var(--surface)] text-left shadow-sm transition-all duration-press hover:-translate-y-1 hover:border-[color-mix(in_srgb,var(--primary)_50%,transparent)] hover:shadow-md active:scale-[0.98] disabled:opacity-50"
+                          className="group relative w-full overflow-hidden rounded-[var(--radius-card)] border border-[var(--hairline)] bg-[var(--surface)] text-left shadow-sm transition-all duration-press hover:border-[color-mix(in_srgb,var(--primary)_50%,transparent)] hover:shadow-md active:scale-[0.98] disabled:opacity-50"
                         >
                           <div className="cine-preview relative h-24 overflow-hidden" aria-hidden>
                             <div className="absolute inset-0">
@@ -417,6 +433,7 @@ export function HomeScreen() {
                             </span>
                           </div>
                         </button>
+                        </SpatialCard>
                       );
                     })}
                   </div>
@@ -429,25 +446,30 @@ export function HomeScreen() {
 
       {/* quick nav */}
       <section className="animate-fade-up" style={{ animationDelay: "220ms" }}>
-        <SectionTitle eyebrow="Shortcuts">Quick nav</SectionTitle>
-        <div className="grid grid-cols-3 gap-2">
-          {[
-            { to: "/crash", icon: Radio, label: "Live now", sub: crashStatus === "running" ? "LIVE" : "Waiting", tint: "var(--success)" },
-            { to: "/crash", icon: CalendarClock, label: "Upcoming", sub: crashNextIn ? `${crashNextIn.toFixed(1)}s` : "Next round", tint: "var(--info)" },
-            { to: "/history", icon: History, label: "History", sub: "Your bets", tint: "var(--warning)" },
-          ].map((q) => (
-            <button
-              key={q.label}
-              type="button"
-              onClick={() => navigate(q.to)}
-              className="glass flex min-h-16 flex-col items-center justify-center gap-1 rounded-[var(--radius-card)] p-2 transition-all hover:-translate-y-0.5 hover:border-[var(--primary)]"
-            >
-              <q.icon size={18} style={{ color: q.tint }} />
-              <span className="text-[var(--text-sm)] font-bold">{q.label}</span>
-              <span className="text-[var(--text-xs)] text-[var(--text-muted)]">{q.sub}</span>
-            </button>
-          ))}
-        </div>
+        <SpatialDashboardWidget
+          title="Quick nav"
+          eyebrow="Shortcuts"
+          tone="violet"
+        >
+          <div className="grid grid-cols-3 gap-2">
+            {[
+              { to: "/crash", icon: Radio, label: "Live now", sub: crashStatus === "running" ? "LIVE" : "Waiting", tint: "var(--success)" },
+              { to: "/crash", icon: CalendarClock, label: "Upcoming", sub: crashNextIn ? `${crashNextIn.toFixed(1)}s` : "Next round", tint: "var(--info)" },
+              { to: "/history", icon: History, label: "History", sub: "Your bets", tint: "var(--warning)" },
+            ].map((q) => (
+              <button
+                key={q.label}
+                type="button"
+                onClick={() => navigate(q.to)}
+                className="holo-panel holo-panel--cyan holo-panel--raised flex min-h-16 flex-col items-center justify-center gap-1 rounded-[var(--radius-card)] p-2 transition-all hover:border-[var(--primary)]"
+              >
+                <q.icon size={18} style={{ color: q.tint }} />
+                <span className="text-[var(--text-sm)] font-bold">{q.label}</span>
+                <span className="text-[var(--text-xs)] text-[var(--text-muted)]">{q.sub}</span>
+              </button>
+            ))}
+          </div>
+        </SpatialDashboardWidget>
       </section>
 
       {/* notifications */}
@@ -458,7 +480,7 @@ export function HomeScreen() {
         >
           Notifications
         </SectionTitle>
-        <Card className="p-4">
+        <HolographicPanel className="p-4">
           {notifications.length === 0 ? (
             <div className="flex items-center gap-3 text-[var(--text-sm)] text-[var(--text-muted)]">
               <span aria-hidden className="grid h-10 w-10 place-items-center rounded-xl bg-[var(--surface-2)]">
@@ -489,7 +511,7 @@ export function HomeScreen() {
           >
             View all notifications <ArrowUpRight size={13} />
           </button>
-        </Card>
+        </HolographicPanel>
       </section>
 
       {/* live wins */}
@@ -498,14 +520,14 @@ export function HomeScreen() {
           Live wins
         </SectionTitle>
         {feedWins.length === 0 ? (
-          <Card className="p-4 text-[var(--text-sm)] text-[var(--text-muted)]">
+          <HolographicPanel tone="violet" className="p-4 text-[var(--text-sm)] text-[var(--text-muted)]">
             <div className="flex items-center gap-3">
               <span aria-hidden className="grid h-10 w-10 place-items-center rounded-xl bg-[var(--surface-2)]">
                 <Sparkles size={18} />
               </span>
               No wins yet — cash-outs appear here in real time.
             </div>
-          </Card>
+          </HolographicPanel>
         ) : (
           <div className="no-scrollbar -mx-3 flex gap-2 overflow-x-auto px-3 pb-1">
             {feedWins.slice(0, 20).map((w, i) => (
@@ -523,7 +545,7 @@ export function HomeScreen() {
       {/* rewards */}
       <section className="animate-fade-up" style={{ animationDelay: "300ms" }}>
         <SectionTitle eyebrow="Loyalty">Rewards</SectionTitle>
-        <Card className="p-4">
+        <HolographicPanel tone="gold" className="p-4">
           <div className="flex items-center justify-between text-[var(--text-sm)]">
             <span className="flex items-center gap-2 text-[var(--text-muted)]">
               <Trophy size={16} className="text-[var(--warning)]" /> VIP tier
@@ -559,7 +581,7 @@ export function HomeScreen() {
           <p className="mt-2 text-[var(--text-xs)] text-[var(--text-muted)]">
             Wager to level up and unlock rakeback on every round.
           </p>
-        </Card>
+        </HolographicPanel>
       </section>
 
       <section className="animate-fade-up" style={{ animationDelay: "340ms" }}>

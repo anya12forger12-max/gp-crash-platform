@@ -98,7 +98,7 @@ export function SupportScreen() {
         </p>
         <Link
           to="/legal/terms"
-          className="mt-3 inline-flex items-center gap-2 text-xs font-bold text-[var(--primary)] hover:underline"
+          className="support-legal-link mt-3 inline-flex items-center gap-2 text-xs font-bold text-[var(--primary)] hover:underline"
         >
           <FileText size={13} /> Read the terms of service
         </Link>

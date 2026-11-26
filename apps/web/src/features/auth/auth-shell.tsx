@@ -239,7 +239,7 @@ export function AuthShell({
             </div>
 
             {footer ? (
-              <div className="mt-6 text-center text-[var(--text-sm)] text-[var(--text-muted)]">{footer}</div>
+              <div className="auth-shell__footer mt-6 text-center text-[var(--text-sm)] text-[var(--text-muted)]">{footer}</div>
             ) : null}
 
             <p className="mt-8 flex items-center justify-center gap-1.5 text-center text-[11px] text-white/35">

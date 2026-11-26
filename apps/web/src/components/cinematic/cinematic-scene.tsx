@@ -220,6 +220,8 @@ export function sceneForPath(pathname: string): CinematicSceneKey {
   if (path.includes("/roulette")) return "roulette";
   if (path.includes("/blackjack")) return "blackjack";
   if (path.includes("/poker")) return "poker";
+  if (path.includes("/baccarat")) return "baccarat";
+  if (path.includes("/wheel") || path.includes("/lucky")) return "wheel";
   if (path.includes("/vip")) return "vip";
   if (path.includes("/referral") || path.includes("/leaderboard") || path.includes("/promotion")) return "rewards";
   return "lobby";

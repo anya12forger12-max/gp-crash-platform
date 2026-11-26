@@ -3,7 +3,13 @@ import { useDispatch, useSelector } from "react-redux";
 import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { Money, OfflineBanner, Badge, Avatar, useEscape, useFocusTrap, useScrollLock } from "@gp/ui";
-import { CinematicBackdrop, SoundscapeControl, sceneForPath, useCinematicSound } from "./cinematic/index.js";
+import { SoundscapeControl, sceneForPath, useCinematicSound } from "./cinematic/index.js";
+import {
+  EnvironmentBackground,
+  FloatingNavigation,
+  type FloatingNavAction,
+  type FloatingNavItem,
+} from "./spatial/index.js";
 import {
   Home,
   Plane,
@@ -34,13 +40,25 @@ import { NotificationPanel } from "./notification-panel.js";
 import { setStatusBarStyle } from "../lib/native-bridge.js";
 import { logoutSession } from "../lib/logout.js";
 
-const NAV = [
-  { to: "/", label: "Home", icon: Home },
+const NAV: readonly FloatingNavItem[] = [
+  { to: "/", label: "Home", icon: Home, match: (path) => path === "/" },
   { to: "/crash", label: "Crash", icon: Plane },
-  { to: "/roulette", label: "Roulette", icon: Disc },
+  {
+    to: "/roulette",
+    label: "Roulette",
+    icon: Disc,
+    match: (path) => path === "/roulette" || path.startsWith("/games/roulette"),
+  },
   { to: "/wallet", label: "Wallet", icon: WalletIcon },
   { to: "/history", label: "History", icon: History },
-] as const;
+];
+
+const QUICK_ACTIONS: readonly FloatingNavAction[] = [
+  { label: "Deposit", to: "/wallet/deposit/crypto", icon: Coins },
+  { label: "VIP", to: "/vip", icon: Crown },
+  { label: "Rewards", to: "/referral", icon: Gift },
+  { label: "Support", to: "/support", icon: LifeBuoy },
+];
 
 const DRAWER_LINKS = [
   { to: "/profile", label: "Profile", icon: UserIcon },
@@ -84,6 +102,23 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     playCue("navigate");
   }, [location.pathname, playCue]);
 
+  // Subtle scroll-linked depth for the fixed environment. Written as a CSS
+  // variable so the backdrop never re-renders React on scroll.
+  useEffect(() => {
+    const main = document.getElementById("main-content");
+    if (!main) return;
+    const update = () => {
+      const shift = Math.max(-26, -main.scrollTop * 0.04);
+      document.documentElement.style.setProperty("--neo-shift", `${shift.toFixed(1)}px`);
+    };
+    main.addEventListener("scroll", update, { passive: true });
+    update();
+    return () => {
+      main.removeEventListener("scroll", update);
+      document.documentElement.style.removeProperty("--neo-shift");
+    };
+  }, [location.pathname]);
+
   // connectivity drives the offline banner and disables money actions
   useEffect(() => {
     const on = () => dispatch(connectivityChanged(true));
@@ -123,7 +158,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         <span className="aurora-orb left-[-10%] top-[8%] h-64 w-64 bg-[var(--primary)]" />
         <span className="aurora-orb bottom-[6%] right-[-12%] h-72 w-72 bg-[var(--accent-2)]" />
       </div>
-      <CinematicBackdrop scene={scene} />
+      <EnvironmentBackground scene={scene} className="env-layer--fixed" />
 
       <a
         href="#main-content"
@@ -138,7 +173,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             type="button"
             aria-label="Open menu"
             onClick={() => setDrawerOpen(true)}
-            className="glass grid h-11 w-11 place-items-center rounded-[var(--radius-input)] text-[var(--text)] transition-colors hover:border-[var(--primary)]"
+            className="glass grid h-11 w-11 shrink-0 place-items-center rounded-[var(--radius-input)] text-[var(--text)] transition-colors hover:border-[var(--primary)]"
           >
             <MenuIcon size={21} />
           </button>
@@ -146,7 +181,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <button
             type="button"
             onClick={() => navigate("/")}
-            className="flex items-center gap-2 font-display text-[var(--text-lg)] font-extrabold tracking-tight"
+            className="flex min-h-[var(--tap-min)] min-w-[var(--tap-min)] items-center gap-2 font-display text-[var(--text-lg)] font-extrabold tracking-tight"
           >
             <span aria-hidden className="grid h-9 w-9 place-items-center rounded-xl bg-brand text-white shadow-glow">
               <Plane size={18} strokeWidth={2.2} />
@@ -182,7 +217,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
       <main
         id="main-content"
-        className="relative z-10 mx-auto w-full max-w-5xl flex-1 overflow-y-auto pb-[calc(var(--bottomnav-h)+env(safe-area-inset-bottom,0px)+16px)]"
+        tabIndex={-1}
+        className="relative z-10 mx-auto w-full max-w-5xl flex-1 overflow-y-auto pb-[calc(var(--bottomnav-h)+env(safe-area-inset-bottom,0px)+26px)]"
       >
         <AnimatePresence mode="wait" initial={false}>
           <motion.div
@@ -197,50 +233,17 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </AnimatePresence>
       </main>
 
-      <nav
-        aria-label="Primary"
-        className="safe-bottom glass fixed inset-x-0 bottom-0 z-[var(--z-nav)] border-t shadow-lg"
-      >
-        <div className="mx-auto grid h-[var(--bottomnav-h)] max-w-5xl grid-cols-6">
-          {NAV.map(({ to, label, icon: Icon }) => (
-            <NavLink
-              key={to}
-              to={to}
-              end={to === "/"}
-              className={({ isActive }) =>
-                `group relative flex min-h-[var(--tap-min)] flex-col items-center justify-center gap-1 text-[10px] font-bold transition-colors ${
-                  isActive ? "text-[var(--primary)]" : "text-[var(--text-muted)] hover:text-[var(--text)]"
-                }`
-              }
-            >
-              {({ isActive }) => (
-                <>
-                  <span
-                    aria-hidden
-                    className={`absolute top-0 h-0.5 w-8 rounded-full bg-brand transition-opacity ${isActive ? "opacity-100" : "opacity-0"}`}
-                  />
-                  <Icon size={20} strokeWidth={isActive ? 2.4 : 1.8} />
-                  {label}
-                </>
-              )}
-            </NavLink>
-          ))}
-          <button
-            type="button"
-            onClick={() => setDrawerOpen(true)}
-            className="flex min-h-[var(--tap-min)] flex-col items-center justify-center gap-1 text-[10px] font-bold text-[var(--text-muted)] transition-colors hover:text-[var(--text)]"
-          >
-            <MenuIcon size={20} strokeWidth={1.8} />
-            More
-          </button>
-        </div>
-      </nav>
+      <FloatingNavigation
+        items={NAV}
+        quickActions={QUICK_ACTIONS}
+        onMore={() => setDrawerOpen(true)}
+      />
 
       {drawerOpen ? (
         <div className="fixed inset-0 z-[var(--z-overlay)]">
           <button
             type="button"
-            aria-label="Close menu"
+            aria-label="Dismiss menu"
             onClick={() => setDrawerOpen(false)}
             className="absolute inset-0 animate-fade-in bg-black/65 backdrop-blur-sm"
           />
@@ -261,7 +264,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 type="button"
                 aria-label="Close menu"
                 onClick={() => setDrawerOpen(false)}
-                className="grid h-10 w-10 place-items-center rounded-lg border border-[var(--border)]"
+                className="grid h-11 w-11 place-items-center rounded-lg border border-[var(--border)]"
               >
                 ×
               </button>

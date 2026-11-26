@@ -117,7 +117,7 @@ function PasswordField({
           type="button"
           aria-label={show ? `Hide ${label.toLowerCase()}` : `Show ${label.toLowerCase()}`}
           onClick={() => setShow((v) => !v)}
-          className="grid h-9 w-9 place-items-center rounded-lg text-[var(--text-muted)] transition-colors hover:text-[var(--cyan)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--cyan)]"
+          className="grid h-11 w-11 place-items-center rounded-lg text-[var(--text-muted)] transition-colors hover:text-[var(--cyan)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--cyan)]"
         >
           {show ? <EyeOff size={17} /> : <Eye size={17} />}
         </button>
@@ -293,7 +293,7 @@ export function LoginScreen() {
           />
           <span>Remember me</span>
         </label>
-        <Link to="/forgot" className="font-semibold text-[var(--cyan)] transition-colors hover:underline">
+        <Link to="/forgot" className="auth-inline-link font-semibold text-[var(--cyan)] transition-colors hover:underline">
           Forgot password?
         </Link>
       </div>
@@ -477,7 +477,7 @@ export function RegisterScreen() {
         />
         <span>
           I agree to the{" "}
-          <Link to="/legal/terms" className="font-semibold text-[var(--cyan)] hover:underline">Terms</Link>
+          <Link to="/legal/terms" className="auth-inline-link font-semibold text-[var(--cyan)] hover:underline">Terms</Link>
           {" "}and{" "}
           <Link to="/legal/privacy" className="font-semibold text-[var(--cyan)] hover:underline">Privacy Policy</Link>.
         </span>

@@ -9,6 +9,7 @@ import {
   type PokerTableData,
 } from "../../api/client.js";
 import { balanceUpdated, type AppDispatch, type RootState } from "../../app/store.js";
+import { EnvironmentBackground } from "../../components/spatial/index.js";
 
 /**
  * Poker: the shared-table screen.
@@ -140,12 +141,14 @@ export function PokerScreen() {
   const iWon = Boolean(resultWinner && user && resultWinner.userId === user.id);
 
   return (
-    <section className="mx-auto w-full max-w-2xl p-4" aria-labelledby="poker-heading">
+    <section className="game-stage relative isolate mx-auto w-full max-w-2xl p-4" aria-labelledby="poker-heading">
+      <EnvironmentBackground scene="poker" className="game-stage__environment" />
+      <div className="relative z-10">
       <div className="flex items-baseline justify-between">
         <h1 id="poker-heading" className="text-xl font-bold text-[var(--text-2xl)]">
           Poker
         </h1>
-        <Link to="/fairness" className="text-[var(--text-sm)] font-semibold text-[var(--primary)]">
+        <Link to="/fairness" className="game-fairness-link text-[var(--text-sm)] font-semibold text-[var(--primary)]">
           Provably fair
         </Link>
       </div>
@@ -345,6 +348,7 @@ export function PokerScreen() {
           ) : null}
         </Card>
       ) : null}
+      </div>
     </section>
   );
 }

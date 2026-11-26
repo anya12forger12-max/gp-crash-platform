@@ -181,19 +181,23 @@ export function Switch({
       aria-checked={value}
       aria-label={label}
       onClick={() => onChange(!value)}
-      className="relative h-7 w-12 shrink-0 rounded-full border border-[var(--hairline)] transition-all duration-press"
-      style={{
-        background: value
-          ? "var(--grad-success)"
-          : "var(--surface-2)",
-        boxShadow: value ? "var(--shadow-glow-success)" : "none",
-      }}
+      className="relative grid min-h-[var(--tap-min)] w-12 shrink-0 place-items-center"
     >
       <span
-        className="absolute top-0.5 grid h-6 w-6 place-items-center rounded-full bg-white text-[9px] shadow-md transition-all duration-press ease-out"
-        style={{ left: value ? 22 : 2 }}
+        className="relative grid h-7 w-12 place-items-center rounded-full border border-[var(--hairline)] transition-all duration-press"
+        style={{
+          background: value
+            ? "var(--grad-success)"
+            : "var(--surface-2)",
+          boxShadow: value ? "var(--shadow-glow-success)" : "none",
+        }}
       >
-        {value ? <span aria-hidden className="text-[var(--success)]">✓</span> : null}
+        <span
+          className="absolute top-0.5 grid h-6 w-6 place-items-center rounded-full bg-white text-[9px] shadow-md transition-all duration-press ease-out"
+          style={{ left: value ? 22 : 2 }}
+        >
+          {value ? <span aria-hidden className="text-[var(--success)]">✓</span> : null}
+        </span>
       </span>
     </button>
   );

@@ -9,6 +9,8 @@ export const CINEMATIC_SCENES = [
   "blackjack",
   "poker",
   "vip",
+  "baccarat",
+  "wheel",
   "rewards",
   "promotions",
 ] as const;
@@ -24,6 +26,8 @@ export const SCENE_LABELS: Record<CinematicSceneKey, string> = {
   blackjack: "Futuristic blackjack salon",
   poker: "High-stakes poker room",
   vip: "Exclusive futuristic VIP lounge",
+  baccarat: "Sophisticated baccarat salon",
+  wheel: "Holographic lucky wheel stage",
   rewards: "Holographic rewards chamber",
   promotions: "Cinematic promotional marquee",
 };
@@ -37,6 +41,8 @@ const SCENE_TINT: Record<CinematicSceneKey, [string, string]> = {
   blackjack: ["#8b35ff", "#00f5ff"],
   poker: ["#ffd700", "#8b35ff"],
   vip: ["#ffd700", "#ff00a8"],
+  baccarat: ["#ffd700", "#8b35ff"],
+  wheel: ["#00f5ff", "#ff00a8"],
   rewards: ["#00f5ff", "#ffd700"],
   promotions: ["#ff00a8", "#8b35ff"],
 };
@@ -49,6 +55,8 @@ export function sceneForGame(code: string): CinematicSceneKey {
   if (key.includes("roulette")) return "roulette";
   if (key.includes("blackjack")) return "blackjack";
   if (key.includes("poker")) return "poker";
+  if (key.includes("baccarat")) return "baccarat";
+  if (key.includes("wheel") || key.includes("lucky")) return "wheel";
   return "lobby";
 }
 
@@ -289,6 +297,81 @@ function VipScene({ glow }: { glow: string }) {
   );
 }
 
+function BaccaratScene({ glow }: { glow: string }) {
+  return (
+    <>
+      <g stroke={glow} strokeWidth="3" opacity="0.42" fill="none">
+        <path d="M180 900V420a620 620 0 0 1 1240 0v480" />
+        <path d="M360 900V470a440 440 0 0 1 880 0v430" />
+        <path d="M540 900V520a260 260 0 0 1 520 0v380" />
+      </g>
+      <ellipse cx="800" cy="690" rx="590" ry="210" fill="#120e1c" stroke="#ffd700" strokeWidth="5" />
+      <ellipse cx="800" cy="690" rx="440" ry="140" fill="#182018" stroke="#8b35ff" strokeWidth="2" />
+      <g className="cine-pulse">
+        {[-320, -190, -60, 70, 200, 330].map((dx, i) => (
+          <g key={dx} transform={`translate(${800 + dx} ${640 + (i % 2) * 12}) rotate(${i * 3 - 8})`}>
+            <rect x="-42" y="-62" width="84" height="124" rx="8" fill="#f4f7ff" stroke={glow} strokeWidth="2" />
+            <text x="-24" y="-34" fill={i % 2 ? "#e11d48" : "#111827"} fontSize="20" fontFamily="Space Grotesk, sans-serif">
+              {i % 2 ? "♥" : "♠"}
+            </text>
+            <text x="0" y="16" textAnchor="middle" fill="#111827" fontSize="24" fontFamily="Space Grotesk, sans-serif">
+              {["A", "K", "Q", "J", "10", "9"][i]}
+            </text>
+          </g>
+        ))}
+      </g>
+      {[480, 800, 1120].map((x) => (
+        <g key={x} transform={`translate(${x} 786)`}>
+          <circle r="34" fill="#2a2108" stroke="#ffd700" strokeWidth="5" />
+          <circle r="18" fill="none" stroke="#ff00a8" strokeWidth="4" strokeDasharray="6 6" />
+        </g>
+      ))}
+    </>
+  );
+}
+
+function WheelScene({ glow }: { glow: string }) {
+  return (
+    <>
+      <g stroke="#00f5ff" strokeWidth="2" opacity="0.28">
+        <path d="M800 0 160 620M800 0 1440 620M420 0 260 620M1180 0 1340 620" />
+      </g>
+      <g className="cine-orbit">
+        <g transform="translate(800 500)">
+          <circle r="300" fill="none" stroke={glow} strokeWidth="4" strokeDasharray="18 26" opacity="0.7" />
+          <circle r="250" fill="#120a22" stroke="#ffd700" strokeWidth="8" />
+          {Array.from({ length: 16 }).map((_, i) => (
+            <path
+              key={i}
+              d="M0 0L-62 -238A250 250 0 0 1 62 -238Z"
+              fill={i % 2 ? "#ff00a8" : "#00f5ff"}
+              opacity={i % 2 ? 0.42 : 0.34}
+              transform={`rotate(${i * 22.5})`}
+            />
+          ))}
+          <circle r="112" fill="#08101c" stroke="#00f5ff" strokeWidth="4" />
+          <circle r="58" fill="none" stroke="#ffd700" strokeWidth="5" />
+          {Array.from({ length: 8 }).map((_, i) => (
+            <circle
+              key={i}
+              cx={Math.cos((i * Math.PI) / 4) * 176}
+              cy={Math.sin((i * Math.PI) / 4) * 176}
+              r="14"
+              fill={i % 2 ? "#ffd700" : "#ff00a8"}
+              className="cine-pulse"
+            />
+          ))}
+        </g>
+      </g>
+      <path d="M300 820h1000" stroke="#ffd700" strokeWidth="6" opacity="0.55" />
+      <g className="cine-pulse" opacity="0.7">
+        <circle cx="420" cy="820" r="24" fill="#00f5ff" />
+        <circle cx="1180" cy="820" r="24" fill="#ff00a8" />
+      </g>
+    </>
+  );
+}
+
 function RewardsScene({ glow }: { glow: string }) {
   return (
     <>
@@ -340,6 +423,8 @@ function SceneLayers({ scene, glow }: { scene: CinematicSceneKey; glow: string }
     case "blackjack": return <BlackjackScene />;
     case "poker": return <PokerScene glow={glow} />;
     case "vip": return <VipScene glow={glow} />;
+    case "baccarat": return <BaccaratScene glow={glow} />;
+    case "wheel": return <WheelScene glow={glow} />;
     case "rewards": return <RewardsScene glow={glow} />;
     case "promotions": return <PromotionsScene glow={glow} />;
   }

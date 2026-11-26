@@ -13,6 +13,7 @@ import {
 } from "../../api/client.js";
 import { newIdempotencyKey } from "../../realtime/socket.js";
 import { balanceUpdated, type AppDispatch, type RootState } from "../../app/store.js";
+import { EnvironmentBackground } from "../../components/spatial/index.js";
 
 /**
  * Blackjack: the first multi-step player room.
@@ -155,12 +156,14 @@ export function BlackjackScreen() {
   }
 
   return (
-    <section className="mx-auto w-full max-w-2xl p-4" aria-labelledby="blackjack-heading">
+    <section className="game-stage relative isolate mx-auto w-full max-w-2xl p-4" aria-labelledby="blackjack-heading">
+      <EnvironmentBackground scene="blackjack" className="game-stage__environment" />
+      <div className="relative z-10">
       <div className="flex items-baseline justify-between">
         <h1 id="blackjack-heading" className="text-xl font-bold text-[var(--text-2xl)]">
           Blackjack
         </h1>
-        <Link to="/fairness" className="text-[var(--text-sm)] font-semibold text-[var(--primary)]">
+        <Link to="/fairness" className="game-fairness-link text-[var(--text-sm)] font-semibold text-[var(--primary)]">
           Provably fair
         </Link>
       </div>
@@ -312,6 +315,7 @@ export function BlackjackScreen() {
           ) : null}
         </Card>
       ) : null}
+      </div>
     </section>
   );
 }

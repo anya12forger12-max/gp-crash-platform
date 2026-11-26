@@ -1,3 +1,4 @@
+import "pixi.js/unsafe-eval";
 import { Application, Container, Graphics, Text, TextStyle } from "pixi.js";
 
 /**
