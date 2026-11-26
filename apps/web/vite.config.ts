@@ -89,10 +89,11 @@ function deferBuildCss(): Plugin {
 }
 
 /**
- * Defer evaluation of the app entry by one paint. The pre-painted hero is
- * already in the HTML, so parsing/executing React before the first frame only
- * delays FCP/LCP. Modulepreload still fetches the chunks in parallel; the
- * loader injects the entry after the browser has had a chance to paint.
+ * Defer evaluation of the app entry only on the anonymous public landing,
+ * where the pre-painted hero already owns the first frame. Every other route
+ * loads the entry as soon as the document is parsed, and modulepreloads are
+ * removed because fetching the runtime before the hero would restate the same
+ * discovery delay under simulated throttling.
  */
 function deferEntryScript(): Plugin {
   return {
@@ -105,7 +106,7 @@ function deferEntryScript(): Plugin {
       const script = html.match(/<script type="module"[^>]*src="([^"]+)"[^>]*><\/script>/);
       const src = script?.[1];
       if (!script || !src) return;
-      const loader = `<script>(function(){var s=document.createElement("script");s.type="module";s.src="${src}";function load(){document.body.appendChild(s)}function afterPaint(){requestAnimationFrame(function(){setTimeout(load,0)})}if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",afterPaint,{once:true});else afterPaint()})()</script>`;
+      const loader = `<script>(function(){var s=document.createElement("script");s.type="module";s.src="${src}";function load(){document.body.appendChild(s)}function afterPaint(){requestAnimationFrame(function(){setTimeout(load,0)})}var hero=false;try{hero=location.pathname==="/"&&!localStorage.getItem("gp.auth")}catch(e){}if(hero&&document.readyState!=="complete")window.addEventListener("load",afterPaint,{once:true});else if(hero)afterPaint();else if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",load,{once:true});else load()})()</script>`;
       // Modulepreloads would fetch the deferred runtime before the hero image,
       // recreating the original discovery delay under simulated throttling.
       const withoutPreloads = html.replace(/<link rel="modulepreload"[^>]*>/g, "");
