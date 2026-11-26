@@ -201,4 +201,4 @@ Latency budget (`scripts/latency-budget-check.sh`) still passes:
 
 Phase 58 produced measured, repeatable improvements without changing product behavior: initial script bytes down 29%, FCP down 59% in the CDP harness and ~19–22% in Lighthouse, desktop TBT down 96%, slow-network LCP down 27%, entry gzip down from `277.6 KiB` to `200.4 KiB`, and repeated-navigation heap growth down 15%. The hero discovery bottleneck was eliminated. The remaining bottleneck is React render time under Lighthouse throttling, so the stated LCP and Lighthouse-score targets are **not** claimed as met.
 
-All full gates, production build, latency budget, route/visual regression and fresh-session functional smoke passed. No commit or push was performed.
+All full gates, production build, latency budget, route/visual regression and fresh-session functional smoke passed. The Phase 58 work was committed locally in `9e3d243`, `14889f8` and `a486b37`; no push was performed. See `PHASE59_PERFORMANCE_REPORT.md` for the follow-up that closes the remaining targets.
