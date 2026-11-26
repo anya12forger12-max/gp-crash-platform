@@ -1,6 +1,6 @@
-import { NavLink, useNavigate } from "react-router-dom";
+import { NavLink, useLocation, useNavigate } from "react-router-dom";
 import { useDispatch, useSelector } from "react-redux";
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { Money, OfflineBanner, Badge, Avatar, useEscape, useFocusTrap, useScrollLock } from "@gp/ui";
 import {
   Home,
@@ -32,6 +32,8 @@ import { NotificationBell } from "./notification-bell.js";
 import { NotificationPanel } from "./notification-panel.js";
 import { setStatusBarStyle } from "../lib/native-bridge.js";
 import { logoutSession } from "../lib/logout.js";
+import { prefetchRoute } from "../app/route-prefetch.js";
+import { routeLabel } from "../app/environments.js";
 
 const NAV = [
   { to: "/", label: "Home", icon: Home },
@@ -63,6 +65,57 @@ const THEME_CYCLE = {
   aviator: { next: "dark", label: "Dark theme", icon: Moon },
   system: { next: "dark", label: "Dark theme", icon: Moon },
 } as const;
+
+const SEGMENT_LABELS: Record<string, string> = {
+  games: "Games",
+  wallet: "Wallet",
+  history: "History",
+  profile: "Profile",
+  settings: "Settings",
+  vip: "VIP club",
+  leaderboard: "Leaderboard",
+  blackjack: "Blackjack",
+  roulette: "Roulette",
+  poker: "Poker",
+  slot: "Slot",
+  crash: "Crash",
+  progression: "Progression",
+};
+
+function segmentLabel(segment: string): string {
+  return (
+    SEGMENT_LABELS[segment] ??
+    segment.replace(/-/g, " ").replace(/\b\w/g, (letter) => letter.toUpperCase())
+  );
+}
+
+/** Breadcrumbs animate in with the route stage and never gate interaction. */
+function Breadcrumbs() {
+  const { pathname } = useLocation();
+  const segments = pathname.split("/").filter(Boolean);
+  if (segments.length === 0) return null;
+  return (
+    <nav aria-label="Breadcrumb" className="neo-breadcrumb mb-3 flex flex-wrap items-center gap-1 text-[var(--text-xs)] text-[var(--text-muted)]">
+      <NavLink to="/" className="transition-colors hover:text-[var(--text)]">
+        Home
+      </NavLink>
+      {segments.map((segment, index) => {
+        const last = index === segments.length - 1;
+        return (
+          <Fragment key={`${segment}-${index}`}>
+            <ChevronRight aria-hidden size={12} />
+            <span
+              aria-current={last ? "page" : undefined}
+              className={last ? "font-bold text-[var(--text)]" : ""}
+            >
+              {last ? routeLabel(pathname) : segmentLabel(segment)}
+            </span>
+          </Fragment>
+        );
+      })}
+    </nav>
+  );
+}
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const dispatch = useDispatch<AppDispatch>();
@@ -173,6 +226,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         id="main-content"
         className="relative z-10 mx-auto w-full max-w-5xl flex-1 overflow-y-auto pb-[calc(var(--bottomnav-h)+env(safe-area-inset-bottom,0px)+16px)]"
       >
+        <Breadcrumbs />
         {children}
       </main>
 
@@ -186,6 +240,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               key={to}
               to={to}
               end={to === "/"}
+              onPointerEnter={() => prefetchRoute(to)}
+              onFocus={() => prefetchRoute(to)}
               className={({ isActive }) =>
                 `group relative flex min-h-[var(--tap-min)] flex-col items-center justify-center gap-1 text-[10px] font-bold transition-colors ${
                   isActive ? "text-[var(--primary)]" : "text-[var(--text-muted)] hover:text-[var(--text)]"
@@ -196,7 +252,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 <>
                   <span
                     aria-hidden
-                    className={`absolute top-0 h-0.5 w-8 rounded-full bg-brand transition-opacity ${isActive ? "opacity-100" : "opacity-0"}`}
+                    className={`neo-nav-indicator absolute top-0 h-0.5 w-8 rounded-full bg-brand ${isActive ? "scale-x-100 opacity-100" : "scale-x-50 opacity-0"}`}
                   />
                   <Icon size={20} strokeWidth={isActive ? 2.4 : 1.8} />
                   {label}
@@ -252,6 +308,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   key={to}
                   to={to}
                   onClick={() => setDrawerOpen(false)}
+                  onPointerEnter={() => prefetchRoute(to)}
+                  onFocus={() => prefetchRoute(to)}
                   className={({ isActive }) =>
                     `flex min-h-[var(--tap-min)] items-center gap-3 rounded-[var(--radius-input)] px-3 text-[var(--text-sm)] font-semibold transition-colors ${
                       isActive

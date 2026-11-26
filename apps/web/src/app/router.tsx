@@ -1,13 +1,14 @@
 import { Suspense, lazy, type ReactNode } from "react";
 import { BrowserRouter, Routes, Route, Navigate, useLocation } from "react-router-dom";
 import { useSelector } from "react-redux";
-import { Spinner } from "@gp/ui";
 import type { RootState } from "./store.js";
 import { AppShell } from "../components/app-shell.js";
 import { LoginScreen, RegisterScreen, ForgotPasswordScreen } from "../features/auth/auth-screens.js";
 import { SplashScreen } from "../features/auth/splash-screen.js";
 import { PublicHome } from "../features/landing/landing-screen.js";
 import { CrashScreen } from "../features/crash/crash-screen.js";
+import { TransitionEngine, RouteStage } from "../components/transition/transition-engine.js";
+import { RouteSkeleton } from "../components/loading/loader.js";
 
 /** Shell, login and crash are eager; everything else is lazy per the spec. */
 const WalletScreen = lazy(() => import("../features/wallet/wallet-screen.js").then(m => ({ default: m.WalletScreen })));
@@ -38,11 +39,7 @@ const LegalDisclaimerScreen = lazy(() => import("../features/legal/legal-disclai
 const IntellectualPropertyPolicyScreen = lazy(() => import("../features/legal/intellectual-property-screen.js").then(m => ({ default: m.IntellectualPropertyPolicyScreen })));
 const AgeVerificationPolicyScreen = lazy(() => import("../features/legal/age-verification-policy-screen.js").then(m => ({ default: m.AgeVerificationPolicyScreen })));
 
-const NotReady = () => (
-  <div className="grid min-h-[60vh] place-items-center text-[var(--text-muted)]">
-    <Spinner size={28} />
-  </div>
-);
+const NotReady = () => <RouteSkeleton />;
 
 function RequireAuth({ children }: { children: ReactNode }) {
   const status = useSelector((s: RootState) => s.session.status);
@@ -57,7 +54,9 @@ function RequireAuth({ children }: { children: ReactNode }) {
 export function AppRouter() {
   return (
     <BrowserRouter>
-      <Routes>
+      <TransitionEngine>
+        <RouteStage>
+          <Routes>
         <Route path="/login" element={<LoginScreen />} />
         <Route path="/register" element={<RegisterScreen />} />
         <Route path="/forgot" element={<ForgotPasswordScreen />} />
@@ -125,7 +124,9 @@ export function AppRouter() {
             </RequireAuth>
           }
         />
-      </Routes>
+          </Routes>
+        </RouteStage>
+      </TransitionEngine>
     </BrowserRouter>
   );
 }

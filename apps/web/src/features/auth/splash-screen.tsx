@@ -1,21 +1,21 @@
 import { useEffect, useState } from "react";
 import { useDispatch, useSelector } from "react-redux";
-import { Button, Card, ProgressBar } from "@gp/ui";
+import { Button, Card } from "@gp/ui";
+import { NeoLoader } from "../../components/loading/loader.js";
 import { Plane, ShieldCheck, Zap, RefreshCw, Download, RotateCcw, Smartphone } from "lucide-react";
 import type { AppDispatch, RootState } from "../../app/store.js";
 import { sessionCleared, sessionRestored, errorRaised, hydrateStoredTokens, tokensHydrated } from "../../app/store.js";
 import { endpoints, isApkDownloadUrl, isVerifiableUpdate, type AppVersionAnswer } from "../../api/client.js";
 
 /**
- * Splash — 06_FRONTEND.md: logo + progress, native OTA check, mandatory update
- * progress, then stored token decides Home vs Login. Runs while the session
- * status is "idle" so the router never bounces a first-load visitor straight to
- * /login before the version check has happened.
+ * Splash — 06_FRONTEND.md: logo + indeterminate loader, native OTA check,
+ * mandatory update gate, then stored token decides Home vs Login. Runs while
+ * the session status is "idle" so the router never bounces a first-load visitor
+ * straight to /login before the version check has happened.
  */
 export function SplashScreen() {
   const dispatch = useDispatch<AppDispatch>();
   const accessToken = useSelector((s: RootState) => s.session.accessToken);
-  const [progress, setProgress] = useState(0.12);
   const [checking, setChecking] = useState(true);
   const [error, setError] = useState<string | null>(null);
   // A mandatory update means this client must not be allowed to continue: it is the
@@ -32,14 +32,11 @@ export function SplashScreen() {
 
   useEffect(() => {
     let cancelled = false;
-    // creep the bar so a slow network doesn't look like a hang
-    const ticker = setInterval(() => setProgress((p) => Math.min(0.9, p + 0.06)), 120);
 
     const run = async () => {
       setError(null);
       setBlocked(null);
       setChecking(true);
-      setProgress(0.12);
       try {
         // The real build version, injected from package.json. It used to be the
         // literal "1.0.0" while package.json said 0.1.0, so every OTA comparison ran
@@ -111,16 +108,13 @@ export function SplashScreen() {
         dispatch(sessionCleared());
       } finally {
         if (!cancelled) {
-          setProgress(1);
           setChecking(false);
-          clearInterval(ticker);
         }
       }
     };
     void run();
     return () => {
       cancelled = true;
-      clearInterval(ticker);
     };
   }, [dispatch, accessToken, attempt]);
 
@@ -212,7 +206,7 @@ export function SplashScreen() {
         </div>
 
         <Card className="w-full max-w-xs p-4 shadow-lg">
-          <ProgressBar percent={progress * 100} label="Loading" />
+          {checking ? <NeoLoader variant="app" compact /> : null}
           <div className="mt-3 flex items-center justify-center gap-3">
             <span className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-[var(--text-muted)]">
               <ShieldCheck size={12} className="text-[var(--success)]" /> Provably fair

@@ -33,3 +33,48 @@ export function prefersReducedMotion(): boolean {
 export function isFinePointer(): boolean {
   return matchMediaOrNull("(hover: hover) and (pointer: fine)")?.matches ?? false;
 }
+
+/** Named route/modal patterns used by the centralized transition engine. */
+export type MotionPreset = "standard" | "game" | "vip" | "tournament" | "nexus" | "auth";
+
+type Bezier = [number, number, number, number];
+
+const emphasized: Bezier = [0.16, 1, 0.3, 1];
+const standard: Bezier = [0.2, 0.8, 0.2, 1];
+
+function surface(
+  distance: number,
+  scale: number,
+  duration: number,
+  ease: Bezier,
+) {
+  return {
+    variants: {
+      initial: { opacity: 0, y: distance, scale, filter: "blur(6px)" },
+      animate: { opacity: 1, y: 0, scale: 1, filter: "blur(0px)" },
+    },
+    transition: { duration, ease },
+  };
+}
+
+/**
+ * One library of entrance behaviour for the whole app. `RouteStage` reads these
+ * by name; feature screens never invent their own page timings. All values stay
+ * short because navigation must never wait for an animation to finish.
+ */
+export const SURFACE_MOTION: Record<MotionPreset, ReturnType<typeof surface>> = {
+  standard: surface(10, 0.99, 0.28, emphasized),
+  game: surface(16, 0.975, 0.34, emphasized),
+  vip: surface(8, 0.995, 0.32, standard),
+  tournament: surface(20, 0.97, 0.36, emphasized),
+  nexus: surface(6, 0.99, 0.26, standard),
+  auth: surface(8, 0.99, 0.3, emphasized),
+};
+
+/** Overlay/notification timings share the same easing language as surfaces. */
+export const FEEDBACK_MOTION = {
+  overlayIn: { duration: 0.22, ease: emphasized },
+  notificationIn: { duration: 0.26, ease: emphasized },
+  reveal: { duration: 0.42, ease: emphasized },
+  loadingLoop: { duration: 1.4, ease: standard },
+} as const;

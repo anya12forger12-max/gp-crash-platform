@@ -1,18 +1,18 @@
-import { useEffect, useRef, type MutableRefObject } from "react";
+import { useEffect, useRef, useState, type MutableRefObject } from "react";
 import { isFinePointer, matchMediaOrNull, prefersReducedMotion } from "./motion.js";
 
 /** Keep a value subscribed to `prefers-reduced-motion`. */
 export function useReducedMotion(): boolean {
-  const reduced = useRef(false);
+  const [reduced, setReduced] = useState(false);
   useEffect(() => {
     const mq = matchMediaOrNull("(prefers-reduced-motion: reduce)");
     if (!mq) return;
-    const update = () => { reduced.current = mq.matches; };
+    const update = () => setReduced(mq.matches);
     update();
     mq.addEventListener("change", update);
     return () => mq.removeEventListener("change", update);
   }, []);
-  return reduced.current;
+  return reduced;
 }
 
 /** Subtle magnetic attraction for premium desktop buttons. */

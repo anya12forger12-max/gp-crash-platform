@@ -276,3 +276,223 @@
     radial-gradient(ellipse at 20% 80%, rgba(0,245,255,.12), transparent 35%),
     linear-gradient(180deg, #0a0614 0%, #07070d 45%, #050509 100%);
 }
+
+/* ---- Phase 41: centralized transition + loading environment ---- */
+.neo-environment {
+  position: relative;
+  min-height: 100%;
+  isolation: isolate;
+}
+.neo-environment::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background:
+    radial-gradient(75% 45% at 50% -10%, color-mix(in srgb, var(--env-accent, var(--primary)) 13%, transparent), transparent 70%),
+    radial-gradient(50% 40% at 100% 100%, color-mix(in srgb, var(--accent-2) 8%, transparent), transparent 70%);
+  transition: opacity 320ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+.neo-environment[data-environment="vip"]::before {
+  background: radial-gradient(80% 50% at 50% -5%, rgba(216,181,106,.22), transparent 70%);
+}
+.neo-environment[data-environment="game"]::before {
+  background: radial-gradient(70% 45% at 50% -10%, rgba(0,229,255,.16), transparent 70%);
+}
+.neo-environment[data-environment="tournament"]::before {
+  background: radial-gradient(70% 45% at 50% -10%, rgba(155,92,255,.2), transparent 70%);
+}
+.neo-environment[data-environment="nexus"]::before {
+  background: radial-gradient(60% 40% at 50% 0%, rgba(57,123,255,.2), transparent 70%);
+}
+
+.neo-route-stage {
+  min-height: 100%;
+  transform-origin: 50% 18%;
+  will-change: transform, opacity;
+}
+.neo-breadcrumb {
+  animation: neo-fade-in 280ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+.neo-nav-indicator {
+  transform-origin: center;
+  transition: opacity 180ms cubic-bezier(0.16, 1, 0.3, 1), transform 180ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.neo-loader {
+  width: min(100%, 22rem);
+  margin-inline: auto;
+}
+.neo-loader-core {
+  position: relative;
+  width: 64px;
+  height: 64px;
+}
+.neo-loader-ring {
+  position: absolute;
+  inset: 0;
+  border-radius: 999px;
+  border: 2px solid color-mix(in srgb, var(--env-accent, var(--primary)) 22%, transparent);
+  border-top-color: var(--env-accent, var(--primary));
+  animation: neo-spin 1.1s linear infinite;
+}
+.neo-loader-ring::after {
+  content: "";
+  position: absolute;
+  inset: 9px;
+  border-radius: 999px;
+  border: 1px dashed color-mix(in srgb, var(--env-accent, var(--primary)) 45%, transparent);
+}
+.neo-loader-mark {
+  width: 10px;
+  height: 10px;
+  transform: rotate(45deg);
+  background: var(--env-accent, var(--primary));
+  box-shadow: 0 0 18px var(--env-accent, var(--primary));
+}
+.neo-loader-track {
+  width: 100%;
+  max-width: 240px;
+  height: 3px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--surface-2);
+}
+.neo-loader-track > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, var(--primary), var(--accent));
+  transition: width 240ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.neo-loader-indeterminate > span {
+  width: 36%;
+  animation: neo-indeterminate 1.4s cubic-bezier(0.2, 0.8, 0.2, 1) infinite;
+}
+.neo-loader-compact .neo-loader-core {
+  width: 40px;
+  height: 40px;
+}
+
+/* First-entry ambience: CSS-only, short, and never captures input. */
+.neo-boot {
+  background: #07090d;
+  animation: neo-boot-exit 350ms cubic-bezier(0.16, 1, 0.3, 1) 2250ms forwards;
+}
+.neo-boot-signal {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  animation: neo-fade-in 240ms ease-out both;
+}
+.neo-boot-signal span {
+  position: absolute;
+  width: min(70vw, 420px);
+  height: 1px;
+  background: linear-gradient(90deg, transparent, var(--accent), transparent);
+  opacity: 0;
+  animation: neo-signal 900ms ease-out forwards;
+}
+.neo-boot-signal span:nth-child(2) { animation-delay: 160ms; transform: translateY(14px); }
+.neo-boot-signal span:nth-child(3) { animation-delay: 320ms; transform: translateY(-14px); }
+.neo-boot-identity {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  animation: neo-boot-identity 2s cubic-bezier(0.16, 1, 0.3, 1) 260ms both;
+}
+.neo-boot-frame {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 28px 36px;
+  border: 1px solid color-mix(in srgb, var(--accent) 28%, transparent);
+  border-radius: 18px;
+  background: linear-gradient(140deg, rgba(16,20,28,.9), rgba(7,9,13,.9));
+  box-shadow: 0 0 60px color-mix(in srgb, var(--accent) 16%, transparent);
+}
+.neo-boot-plane {
+  font-size: 34px;
+  line-height: 1;
+  color: var(--accent);
+}
+.neo-boot-caption {
+  font-size: 9px;
+  letter-spacing: .28em;
+  color: var(--text-muted);
+}
+.neo-boot-city {
+  position: absolute;
+  inset: auto 0 0 0;
+  height: 42%;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  gap: 2.5%;
+  opacity: 0;
+  animation: neo-boot-city 1.4s ease-out 900ms both;
+}
+.neo-boot-city span {
+  width: 7%;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 26%, transparent), #0b1018);
+  border-top: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
+}
+.neo-boot-city span:nth-child(1) { height: 34%; }
+.neo-boot-city span:nth-child(2) { height: 58%; }
+.neo-boot-city span:nth-child(3) { height: 42%; }
+.neo-boot-city span:nth-child(4) { height: 78%; }
+.neo-boot-city span:nth-child(5) { height: 64%; }
+.neo-boot-city span:nth-child(6) { height: 88%; }
+.neo-boot-city span:nth-child(7) { height: 50%; }
+.neo-boot-city span:nth-child(8) { height: 38%; }
+.neo-boot-casino {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  background: radial-gradient(60% 40% at 50% 80%, rgba(216,181,106,.22), transparent 70%);
+  animation: neo-boot-city 1.2s ease-out 1400ms both;
+}
+.neo-boot-skip {
+  animation: neo-fade-in 300ms ease-out 600ms both;
+}
+
+@keyframes neo-spin { to { transform: rotate(360deg); } }
+@keyframes neo-fade-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes neo-indeterminate {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(380%); }
+}
+@keyframes neo-signal {
+  0% { opacity: 0; transform: scaleX(.2); }
+  45% { opacity: .8; transform: scaleX(1); }
+  100% { opacity: 0; transform: scaleX(1.3); }
+}
+@keyframes neo-boot-identity {
+  0% { opacity: 0; transform: scale(.96); filter: blur(8px); }
+  22%, 72% { opacity: 1; transform: scale(1); filter: blur(0); }
+  100% { opacity: .9; transform: scale(1.02); }
+}
+@keyframes neo-boot-city {
+  from { opacity: 0; transform: translateY(18px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes neo-boot-exit {
+  from { opacity: 1; }
+  to { opacity: 0; visibility: hidden; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .neo-route-stage,
+  .neo-breadcrumb,
+  .neo-nav-indicator,
+  .neo-loader-ring,
+  .neo-loader-indeterminate > span {
+    animation: none !important;
+    transition: none !important;
+  }
+  .neo-boot { display: none; }
+}
