@@ -30,6 +30,11 @@ import {
   CircleCheck,
   RefreshCw,
   Sparkles,
+  Target,
+  TrendingDown,
+  Landmark,
+  UserRound,
+  Ticket,
 } from "lucide-react";
 import { adminApi, can, setAdminToken, stepUpTotp, ADMIN_PAGES } from "../api.js";
 import type { AdminRootState } from "../admin-store.js";
@@ -407,8 +412,8 @@ export function ExposurePage() {
         actions={<Badge tone="live" pulse>AUTO-REFRESH</Badge>}
       />
       <div className="grid gap-3 sm:grid-cols-3">
-        <Stat icon="🎯" label="Round" value={<span className="font-mono text-[var(--text-base)]">{data.roundId}</span>} />
-        <Stat icon="📉" label="Liability now" value={<span className="tabular-nums">{data.liability}</span>} />
+        <Stat icon={<Target size={14} />} label="Round" value={<span className="font-mono text-[var(--text-base)]">{data.roundId}</span>} />
+        <Stat icon={<TrendingDown size={14} />} label="Liability now" value={<span className="tabular-nums">{data.liability}</span>} />
         <Stat icon="🛡️" label="Max liability" value={<span className="tabular-nums">{data.maxLiability}</span>} />
       </div>
       <Card className="p-5">
@@ -446,7 +451,7 @@ export function WithdrawalsPage() {
         actions={<Badge tone={items.length ? "warning" : "success"}>{items.length} pending</Badge>}
       />
       {items.length === 0 ? (
-        <EmptyState icon="🏦" title="Queue clear" message="No withdrawals are waiting for review." />
+        <EmptyState icon={<Landmark size={26} />} title="Queue clear" message="No withdrawals are waiting for review." />
       ) : (
         <Card>
           {items.map((w) => (
@@ -508,7 +513,7 @@ export function RiskFlagsPage() {
         actions={<Badge tone={items.length ? "warning" : "success"}>{items.length} open</Badge>}
       />
       {items.length === 0 ? (
-        <EmptyState icon="🛡️" title="No open flags" message="The risk queue is clear." />
+        <EmptyState icon={<ShieldCheck size={26} />} title="No open flags" message="The risk queue is clear." />
       ) : (
         <Card>
           {items.map((f) => (
@@ -610,7 +615,7 @@ export function UsersPage() {
           </div>
         </Card>
       ) : (
-        <EmptyState icon="👤" title="Search by user ID" message="Account details, devices, bets and payments appear here." />
+        <EmptyState icon={<UserRound size={26} />} title="Search by user ID" message="Account details, devices, bets and payments appear here." />
       )}
       <ConfirmDialog
         open={!!action}
@@ -716,7 +721,7 @@ export function BundlesPage() {
         actions={<Badge tone="info">{items.length} versions</Badge>}
       />
       {items.length === 0 ? (
-        <EmptyState icon="📦" title="No bundles" message="Upload a client bundle to begin over-the-air updates." />
+        <EmptyState icon={<Package size={26} />} title="No bundles" message="Upload a client bundle to begin over-the-air updates." />
       ) : (
         <Card>
           {items.map((b) => (
@@ -774,7 +779,7 @@ export function AuditPage() {
         actions={<Button variant="ghost" size="sm" onClick={() => void load()}><RefreshCw size={15} /> Refresh</Button>}
       />
       {items.length === 0 ? (
-        <EmptyState icon="📜" title="No entries" message="Privileged actions will appear here." />
+        <EmptyState icon={<ScrollText size={26} />} title="No entries" message="Privileged actions will appear here." />
       ) : (
         <Card>
           {items.map((a) => (
@@ -1014,7 +1019,7 @@ export function SupportTicketsPage() {
         actions={<Badge tone="info">{tickets.length} in queue</Badge>}
       />
       {tickets.length === 0 ? (
-        <EmptyState icon="🎧" title="No tickets" message="The agent queue is currently empty." />
+        <EmptyState icon={<Headset size={26} />} title="No tickets" message="The agent queue is currently empty." />
       ) : (
         <Card>
           {tickets.map((t) => (
@@ -1096,7 +1101,7 @@ export function SupportTicketsPage() {
           <Skeleton className="h-40" />
         )
       ) : (
-        <EmptyState icon="🎫" title="Select a ticket" message="Pick a ticket from the queue to read the thread and act on it." />
+        <EmptyState icon={<Ticket size={26} />} title="Select a ticket" message="Pick a ticket from the queue to read the thread and act on it." />
       )}
     </div>
   );

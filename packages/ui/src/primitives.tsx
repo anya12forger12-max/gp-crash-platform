@@ -181,7 +181,23 @@ export function OfflineBanner({ online }: { online: boolean }) {
       role="status"
       className="flex items-center justify-center gap-2 bg-warning px-3 py-1.5 text-[var(--text-xs)] font-bold text-[var(--on-warning)]"
     >
-      <span aria-hidden>📡</span> You&apos;re offline — actions are paused until you reconnect
+      <svg
+        aria-hidden
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.8"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        className="h-4 w-4"
+      >
+        <path d="M2 8.8a16 16 0 0 1 20 0" />
+        <path d="M5 12.3a11 11 0 0 1 14 0" />
+        <path d="M8.5 15.8a6 6 0 0 1 7 0" />
+        <path d="m2 2 20 20" />
+        <path d="M12 19h.01" />
+      </svg>
+      You&apos;re offline — actions are paused until you reconnect
     </div>
   );
 }
