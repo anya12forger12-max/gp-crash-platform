@@ -1,11 +1,12 @@
 import { useEffect, useRef, type MutableRefObject } from "react";
-import { isFinePointer, prefersReducedMotion } from "./motion.js";
+import { isFinePointer, matchMediaOrNull, prefersReducedMotion } from "./motion.js";
 
 /** Keep a value subscribed to `prefers-reduced-motion`. */
 export function useReducedMotion(): boolean {
   const reduced = useRef(false);
   useEffect(() => {
-    const mq = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const mq = matchMediaOrNull("(prefers-reduced-motion: reduce)");
+    if (!mq) return;
     const update = () => { reduced.current = mq.matches; };
     update();
     mq.addEventListener("change", update);
