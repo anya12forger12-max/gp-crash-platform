@@ -3,6 +3,7 @@ import { Card } from "@gp/ui";
 
 import { endpoints } from "../../api/client.js";
 import { verifyServerSeed } from "./verify.js";
+import { ART, PageFrame, PageIntro } from "../../components/visual-system.js";
 
 /**
  * The fairness page, so "Provably fair" is a claim a player can check.
@@ -60,15 +61,13 @@ export function FairnessScreen() {
   }
 
   return (
-    <section className="mx-auto w-full max-w-2xl p-4" aria-labelledby="fairness-heading">
-      <h1 id="fairness-heading" className="text-xl font-bold text-[var(--text-2xl)]">
-        Provably fair
-      </h1>
-      <p className="mt-2 text-sm text-[var(--text-muted)]">
-        Before each round the server commits to a seed by publishing its SHA-256 digest. It cannot change
-        the seed afterwards without the digest changing. When the round ends the seed is revealed, and
-        you can check the two agree. The digest is computed in your browser.
-      </p>
+    <PageFrame aria-label="Provably fair">
+      <PageIntro
+        eyebrow="Verify, don’t trust"
+        title="Provably fair"
+        artwork={ART.crash}
+        description="Before each round the server commits to a seed by publishing its SHA-256 digest. When the round ends the seed is revealed, and your browser checks that the two agree."
+      />
 
       <Card className="mt-4 p-4">
         <h2 className="text-sm font-semibold text-[var(--text-2xl)]">1. Record the published commitment</h2>
@@ -157,6 +156,6 @@ export function FairnessScreen() {
           </p>
         ) : null}
       </Card>
-    </section>
+    </PageFrame>
   );
 }

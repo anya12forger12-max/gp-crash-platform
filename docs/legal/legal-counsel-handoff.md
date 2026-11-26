@@ -3,13 +3,13 @@
 
 **Document Reference:** AVIATOR-LEGAL-001  
 **Prepared Date:** 09 November 2026  
-**Application:** Aviator  
+**Application:** NeonVegas  
 **Jurisdiction for Review:** India  
 **Status:** Submitted for legal review
 
 ## 1. PURPOSE OF HANDOFF
 
-This document formally organizes the legal documentation prepared for Aviator and identifies the review required from qualified legal counsel before the application is released to users.
+This document formally organizes the legal documentation prepared for NeonVegas and identifies the review required from qualified legal counsel before the application is released to users.
 
 The objective is to ensure that the application's policies, user agreements, disclaimers and operational practices comply with applicable Indian laws and regulations.
 
@@ -60,7 +60,7 @@ Legal counsel is requested to review the following areas:
 
 ## 4. ADDITIONAL LEGAL VERIFICATION
 
-Counsel should independently determine which laws and regulatory requirements apply to Aviator based on its actual features and business model.
+Counsel should independently determine which laws and regulatory requirements apply to NeonVegas based on its actual features and business model.
 
 Specific areas requiring verification include:
 
@@ -95,7 +95,7 @@ The approved versions should be maintained with document version numbers, effect
 
 ## 7. APPLICATION OWNER DETAILS
 
-**Application:** Aviator  
+**Application:** NeonVegas  
 **Legal Owner:** [Full Legal Name]  
 **Business Entity:** [Company / LLP / Proprietorship / Individual]  
 **Registered Address:** [Complete Address]  

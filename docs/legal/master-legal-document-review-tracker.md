@@ -4,7 +4,7 @@
 **Document Number:** 20  
 **Version:** 1.0  
 **Document Type:** Legal Documentation and Implementation Tracker  
-**Application:** Aviator  
+**Application:** NeonVegas  
 **Jurisdiction:** India, subject to legal review  
 **Prepared Date:** [Insert Date]  
 **Application Operator:** [Insert Legal Entity Name]
@@ -13,7 +13,7 @@
 
 ### 1. PURPOSE
 
-This document provides a central tracking system for all legal, regulatory, privacy, security, and operational documents prepared for the Aviator application.
+This document provides a central tracking system for all legal, regulatory, privacy, security, and operational documents prepared for the NeonVegas application.
 
 It tracks:
 
@@ -242,6 +242,6 @@ Date: _______________________________
 
 The completion of this tracker does not independently establish compliance.
 
-The Aviator application may proceed to public release only after all applicable legal requirements have been reviewed, all required implementation work has been completed, and the authorised operator has recorded the final release decision.
+The NeonVegas application may proceed to public release only after all applicable legal requirements have been reviewed, all required implementation work has been completed, and the authorised operator has recorded the final release decision.
 
 **Document Status: Draft — Awaiting Review and Implementation**

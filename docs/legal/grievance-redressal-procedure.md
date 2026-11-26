@@ -6,7 +6,7 @@
 
 ## 1. Purpose
 
-This procedure establishes how users may submit complaints, how Aviator records grievances and how complaints are reviewed and resolved.
+This procedure establishes how users may submit complaints, how NeonVegas records grievances and how complaints are reviewed and resolved.
 
 ## 2. Types of Grievances
 
@@ -101,7 +101,7 @@ Records will be retained according to applicable legal and retention requirement
 
 ## 10. Grievance Officer Details
 
-**Application:** Aviator  
+**Application:** NeonVegas  
 **Grievance Officer:** [Full Legal Name]  
 **Designation:** [Designation]  
 **Email:** [Official Email]  

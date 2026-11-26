@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Badge, Button, Card, SectionTitle } from "@gp/ui";
 
 import { endpoints } from "../../api/client.js";
+import { ART, PageFrame, PageIntro } from "../../components/visual-system.js";
 
 /**
  * Responsible gambling: the controls a player is told to use.
@@ -112,14 +113,13 @@ export function ResponsibleGamingScreen() {
   const active = exclusions.length > 0;
 
   return (
-    <section className="mx-auto w-full max-w-2xl p-4" aria-labelledby="rg-heading">
-      <h1 id="rg-heading" className="text-xl font-bold text-[var(--text-2xl)]">
-        Play responsibly
-      </h1>
-      <p className="mt-2 text-sm text-[var(--text-muted)]">
-        These limits apply to this account only, and they can be made stricter at any time. They cannot be
-        loosened here — that is deliberate.
-      </p>
+    <PageFrame aria-label="Play responsibly">
+      <PageIntro
+        eyebrow="Your controls"
+        title="Play responsibly"
+        artwork={ART.casino}
+        description="These limits apply to this account only, and they can be made stricter at any time. They cannot be loosened here — that is deliberate."
+      />
 
       {loadError ? (
         <p role="alert" className="mt-3 rounded-lg bg-[color-mix(in_srgb,var(--danger)_10%,transparent)] p-3 text-sm text-[var(--danger)]">
@@ -247,6 +247,6 @@ export function ResponsibleGamingScreen() {
           ))}
         </div>
       </Card>
-    </section>
+    </PageFrame>
   );
 }

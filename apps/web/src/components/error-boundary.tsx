@@ -1,4 +1,5 @@
 import { Component, type ErrorInfo, type ReactNode } from "react";
+import { AlertTriangle } from "lucide-react";
 
 /**
  * Last line of defence for render-time exceptions. The app handles its data
@@ -21,8 +22,8 @@ export class ErrorBoundary extends Component<{ children: ReactNode }, { error: E
     return (
       <div className="app-atmosphere relative min-h-full" role="alert">
         <div className="relative z-10 mx-auto flex min-h-full max-w-md flex-col items-center justify-center gap-4 p-6 text-center">
-          <span aria-hidden className="grid h-16 w-16 place-items-center rounded-2xl bg-[color-mix(in_srgb,var(--danger)_16%,transparent)] text-3xl ring-1 ring-[color-mix(in_srgb,var(--danger)_32%,transparent)]">
-            ⚠️
+          <span aria-hidden className="grid h-16 w-16 place-items-center rounded-2xl bg-[color-mix(in_srgb,var(--danger)_16%,transparent)] text-[var(--danger)] ring-1 ring-[color-mix(in_srgb,var(--danger)_32%,transparent)]">
+            <AlertTriangle size={30} strokeWidth={1.7} />
           </span>
           <h1 className="font-display text-[var(--text-xl)] font-extrabold">Something went wrong</h1>
           <p className="text-[var(--text-sm)] leading-relaxed text-[var(--text-muted)]">

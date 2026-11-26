@@ -1,5 +1,6 @@
 import { useNavigate } from "react-router-dom";
-import { Button, Card, SectionTitle } from "@gp/ui";
+import { ART, PageFrame, PageIntro } from "../../components/visual-system.js";
+import { Button, Card } from "@gp/ui";
 
 /**
  * Terms of Service screen.
@@ -11,36 +12,40 @@ import { Button, Card, SectionTitle } from "@gp/ui";
 export function TermsOfServiceScreen() {
   const navigate = useNavigate();
   return (
-    <div className="mx-auto w-full max-w-3xl p-4">
-      <div className="flex items-center justify-between gap-2">
-        <Button variant="ghost" size="sm" onClick={() => navigate(-1)}>
-          ← Back
-        </Button>
-      </div>
-      <SectionTitle>Terms of Service</SectionTitle>
+    <PageFrame>
+      <PageIntro
+        eyebrow="Policy · draft for review"
+        title="Terms of Service"
+        artwork={ART.casino}
+        description="Read the committed document copy below. Draft pending legal review."
+        actions={
+          <Button variant="ghost" size="sm" onClick={() => navigate(-1)}>← Back</Button>
+        }
+      />
       <p className="mt-2 text-[var(--text-xs)] text-[var(--text-muted)]">
         Last updated: <span className="font-semibold">[DD/MM/YYYY]</span> —
         Document status: <span className="font-semibold text-[var(--warning)]">Draft — Pending Legal Review</span>
       </p>
 
-      <Card className="mt-4 p-4 overflow-y-auto max-h-[60vh] border border-[var(--border)] bg-[var(--surface-2)] text-[var(--text-sm)] leading-relaxed">
+      <div className="mx-auto w-full max-w-3xl">
+      <Card className="p-4 overflow-y-auto max-h-[60vh] border border-[var(--border)] bg-[var(--surface-2)] text-[var(--text-sm)] leading-relaxed">
         <h2 className="text-[var(--text-base)] font-bold text-[var(--text)] mb-2">1. INTRODUCTION</h2>
         <p className="mb-2 text-[var(--text)]">
-          Welcome to Aviator. These Terms of Service ("Terms") govern access to and use of the Aviator mobile
+          Welcome to NeonVegas. These Terms of Service ("Terms") govern access to and use of the NeonVegas mobile
           application, website, software, features and associated services (collectively referred to as the "Services").
         </p>
         <p className="mb-2 text-[var(--text)]">
           These Terms constitute an agreement between the user ("User", "you" or "your") and the owner or operator of
-          Aviator ("Company", "we", "us" or "our").
+          NeonVegas ("Company", "we", "us" or "our").
         </p>
         <p className="mb-2 text-[var(--text)]">
-          By registering for, accessing or using Aviator, you acknowledge that you have read and understood these Terms
+          By registering for, accessing or using NeonVegas, you acknowledge that you have read and understood these Terms
           and agree to comply with them. If you do not agree with these Terms, you must discontinue using the Services.
         </p>
 
         <h2 className="text-[var(--text-base)] font-bold text-[var(--text)] mt-4">2. ELIGIBILITY</h2>
         <p className="mb-2 text-[var(--text)]">
-          Users may access Aviator only if they satisfy the eligibility requirements applicable to the Services and their
+          Users may access NeonVegas only if they satisfy the eligibility requirements applicable to the Services and their
           jurisdiction.
         </p>
         <p className="mb-2 text-[var(--text)]">
@@ -51,7 +56,7 @@ export function TermsOfServiceScreen() {
 
         <h2 className="text-[var(--text-base)] font-bold text-[var(--text)] mt-4">3. ACCOUNT REGISTRATION</h2>
         <p className="mb-2 text-[var(--text)]">
-          Certain features of Aviator may require users to register and create an account. Users are responsible for
+          Certain features of NeonVegas may require users to register and create an account. Users are responsible for
           providing accurate registration information, maintaining the confidentiality of account credentials, preventing
           unauthorized access to their accounts, notifying the Company of suspected account compromise, and keeping their
           account information updated. Users must not impersonate another individual or create accounts using fraudulent
@@ -60,7 +65,7 @@ export function TermsOfServiceScreen() {
 
         <h2 className="text-[var(--text-base)] font-bold text-[var(--text)] mt-4">4. APPLICATION SERVICES AND FEATURES</h2>
         <p className="mb-2 text-[var(--text)]">
-          Aviator provides digital services and application functionality through its mobile application and associated
+          NeonVegas provides digital services and application functionality through its mobile application and associated
           infrastructure. The Company reserves the right to introduce new features, modify existing features, improve
           application performance, remove outdated functionality, and temporarily restrict certain services for
           maintenance or security purposes.
@@ -68,7 +73,7 @@ export function TermsOfServiceScreen() {
 
         <h2 className="text-[var(--text-base)] font-bold text-[var(--text)] mt-4">5. USER RESPONSIBILITIES</h2>
         <p className="mb-2 text-[var(--text)]">
-          Users agree to use Aviator responsibly and lawfully, and must not violate applicable laws; attempt
+          Users agree to use NeonVegas responsibly and lawfully, and must not violate applicable laws; attempt
           unauthorized access to application systems; interfere with application infrastructure; exploit software
           vulnerabilities; distribute malicious software; manipulate application data or functionality without
           authorization; impersonate other users; harass, threaten or abuse other users; distribute unlawful or harmful
@@ -86,7 +91,7 @@ export function TermsOfServiceScreen() {
 
         <h2 className="text-[var(--text-base)] font-bold text-[var(--text)] mt-4">7. USER CONTENT AND COMMUNICATION</h2>
         <p className="mb-2 text-[var(--text)]">
-          Where Aviator allows users to submit, upload, publish or communicate content, users remain responsible for the
+          Where NeonVegas allows users to submit, upload, publish or communicate content, users remain responsible for the
           content they provide. Users must not submit content that violates applicable law, infringes intellectual
           property rights, contains threats or harassment, promotes fraudulent activity, contains malicious software, or
           violates the rights or privacy of another person. The Company may remove or restrict content that violates
@@ -95,7 +100,7 @@ export function TermsOfServiceScreen() {
 
         <h2 className="text-[var(--text-base)] font-bold text-[var(--text)] mt-4">8. INTELLECTUAL PROPERTY RIGHTS</h2>
         <p className="mb-2 text-[var(--text)]">
-          All intellectual property associated with Aviator — including application software, source code, user interface
+          All intellectual property associated with NeonVegas — including application software, source code, user interface
           designs, graphics and illustrations, logos and branding, text and documentation, proprietary databases, and
           original application materials — belongs to the Company or its respective licensors, unless otherwise stated.
           Users are granted a limited, personal, non-exclusive and non-transferable right to access and use the Services
@@ -105,7 +110,7 @@ export function TermsOfServiceScreen() {
 
         <h2 className="text-[var(--text-base)] font-bold text-[var(--text)] mt-4">9. THIRD-PARTY SERVICES</h2>
         <p className="mb-2 text-[var(--text)]">
-          Aviator may integrate services provided by third parties (cloud hosting providers, authentication services,
+          NeonVegas may integrate services provided by third parties (cloud hosting providers, authentication services,
           analytics services, advertising networks, communication services, and other external technology providers).
           Third-party services may operate under separate terms and privacy policies. The Company will provide relevant
           disclosures where required by applicable law.
@@ -121,7 +126,7 @@ export function TermsOfServiceScreen() {
 
         <h2 className="text-[var(--text-base)] font-bold text-[var(--text)] mt-4">11. SERVICE AVAILABILITY AND MAINTENANCE</h2>
         <p className="mb-2 text-[var(--text)]">
-          The Company will make reasonable efforts to maintain the availability and performance of Aviator. However,
+          The Company will make reasonable efforts to maintain the availability and performance of NeonVegas. However,
           uninterrupted access cannot be guaranteed. Services may be temporarily unavailable because of scheduled
           maintenance, software updates, server failures, network interruptions, security incidents, technical problems,
           regulatory requirements, or circumstances beyond reasonable control. The Company may modify or discontinue any
@@ -139,8 +144,8 @@ export function TermsOfServiceScreen() {
 
         <h2 className="text-[var(--text-base)] font-bold text-[var(--text)] mt-4">13. PRIVACY AND PERSONAL DATA</h2>
         <p className="mb-2 text-[var(--text)]">
-          The Company may collect and process personal information in connection with the operation of Aviator. The
-          collection, use, storage, sharing and protection of personal information are governed by the separate Aviator
+          The Company may collect and process personal information in connection with the operation of NeonVegas. The
+          collection, use, storage, sharing and protection of personal information are governed by the separate NeonVegas
           Privacy Policy. Users should review the Privacy Policy to understand how their information is handled.
         </p>
 
@@ -154,7 +159,7 @@ export function TermsOfServiceScreen() {
 
         <h2 className="text-[var(--text-base)] font-bold text-[var(--text)] mt-4">15. DISCLAIMERS</h2>
         <p className="mb-2 text-[var(--text)]">
-          Aviator is provided subject to the features, functionality and availability described within the application.
+          NeonVegas is provided subject to the features, functionality and availability described within the application.
           To the extent permitted by applicable law, the Company does not guarantee that the Services will always be
           uninterrupted; that all technical errors will be immediately resolved; that every feature will be available on
           every device; or that the application will remain compatible with all operating systems or device
@@ -179,7 +184,7 @@ export function TermsOfServiceScreen() {
 
         <h2 className="text-[var(--text-base)] font-bold text-[var(--text)] mt-4">18. CHANGES TO THESE TERMS</h2>
         <p className="mb-2 text-[var(--text)]">
-          The Company may revise these Terms from time to time. Updated versions will be published through the Aviator
+          The Company may revise these Terms from time to time. Updated versions will be published through the NeonVegas
           mobile application, the official website, and other appropriate communication channels. The updated document
           will display its revision date. Where legally required, users will receive notice or be asked to provide
           renewed consent. Continued use of the Services after changes take effect will be subject to applicable legal
@@ -216,14 +221,14 @@ export function TermsOfServiceScreen() {
 
         <h2 className="text-[var(--text-base)] font-bold text-[var(--text)] mt-4">22. ENTIRE AGREEMENT</h2>
         <p className="mb-2 text-[var(--text)]">
-          These Terms, together with the Aviator Privacy Policy and any additional policies expressly incorporated into
+          These Terms, together with the NeonVegas Privacy Policy and any additional policies expressly incorporated into
           them, constitute the agreement governing use of the Services. Where additional service-specific terms apply,
           they will be presented to users separately where required.
         </p>
 
         <h2 className="text-[var(--text-base)] font-bold text-[var(--text)] mt-4">23. CONTACT INFORMATION</h2>
         <p className="mb-2 text-[var(--text-sm)] text-[var(--text-muted)]">
-          <strong>Application:</strong> Aviator<br />
+          <strong>Application:</strong> NeonVegas<br />
           <strong>Company / Owner:</strong> [Legal Name]<br />
           <strong>Support Email:</strong> [Official Support Email]<br />
           <strong>Registered Address:</strong> [Complete Address]<br />
@@ -237,6 +242,7 @@ export function TermsOfServiceScreen() {
           Document Version: 1.0 — Document Status: Draft — Pending Legal Review
         </p>
       </Card>
-    </div>
+      </div>
+    </PageFrame>
   );
 }

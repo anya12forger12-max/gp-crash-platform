@@ -6,7 +6,7 @@
 
 ## 1. Purpose
 
-These Community Guidelines establish standards of acceptable behaviour for individuals using Aviator's interactive and community-related features, where available.
+These Community Guidelines establish standards of acceptable behaviour for individuals using NeonVegas's interactive and community-related features, where available.
 
 ## 2. Respectful Behaviour
 
@@ -48,7 +48,7 @@ Reports should include sufficient information to identify the issue.
 
 ## 6. Moderation
 
-Where community features are available, Aviator may review reported content and take proportionate action.
+Where community features are available, NeonVegas may review reported content and take proportionate action.
 
 Actions may include:
 
@@ -75,7 +75,7 @@ These Guidelines may be revised to address new features, community risks or lega
 
 ## 9. Contact
 
-**Application:** Aviator  
+**Application:** NeonVegas  
 **Support Email:** [Official Support Email]
 
 **END OF COMMUNITY GUIDELINES**

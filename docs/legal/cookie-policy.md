@@ -6,7 +6,7 @@
 
 ## 1. Introduction
 
-This Cookie Policy explains how Aviator ("we", "our" or "us") may use cookies and similar technologies through its website and associated digital services.
+This Cookie Policy explains how NeonVegas ("we", "our" or "us") may use cookies and similar technologies through its website and associated digital services.
 
 ## 2. What Are Cookies?
 
@@ -16,7 +16,7 @@ Similar technologies may include local storage, pixels and software-based tracki
 
 ## 3. Types of Cookies
 
-Depending on implementation, Aviator may use:
+Depending on implementation, NeonVegas may use:
 
 **Essential Cookies**
 - Maintain website functionality.
@@ -60,7 +60,7 @@ This policy may be updated when our technologies or legal requirements change.
 
 ## 8. Contact
 
-**Application:** Aviator  
+**Application:** NeonVegas  
 **Owner:** [Legal Name]  
 **Email:** [Privacy Email]  
 **Website:** [Website URL]

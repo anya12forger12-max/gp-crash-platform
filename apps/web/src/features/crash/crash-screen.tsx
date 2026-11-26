@@ -11,6 +11,8 @@ import type { RootState, AppDispatch } from "../../app/store.js";
 import { balanceUpdated, roundSnapshot } from "../../app/store.js";
 import { endpoints } from "../../api/client.js";
 import { hapticNotification } from "../../lib/native-bridge.js";
+import { ART, SceneBackdrop } from "../../components/visual-system.js";
+import { CheckCircle2, Hourglass, MessageCircle, Rocket, Sparkles, Target, Ticket, Wallet } from "lucide-react";
 
 /** One rendered feed row. `username` is already a server-side pseudonym. */
 interface FeedRow {
@@ -373,7 +375,10 @@ export function CrashScreen() {
   }
 
   return (
-    <div className="flex min-h-full flex-col gap-3 p-3">
+    <div className="relative flex min-h-full flex-col gap-3 p-3">
+      <div aria-hidden className="pointer-events-none absolute inset-0 -z-10">
+        <SceneBackdrop artwork={ART.crash} scrim="strong" opacity={0.22} />
+      </div>
       {/* recent rounds */}
       <div className="no-scrollbar -mx-3 flex items-center gap-2 overflow-x-auto px-3">
         {recent.length === 0 ? (
@@ -411,7 +416,7 @@ export function CrashScreen() {
             ) : null}
           </div>
           {openBet ? (
-            <Badge tone="success">🎉 Stake placed: {openBet.amount}</Badge>
+            <Badge tone="success"><CheckCircle2 size={12} aria-hidden /> Stake placed: {openBet.amount}</Badge>
           ) : null}
         </div>
         <div className="pointer-events-none absolute inset-x-0 bottom-0 flex items-end justify-between gap-3 bg-gradient-to-t from-[color-mix(in_srgb,var(--bg)_85%,transparent)] to-transparent p-3 pt-10">
@@ -518,7 +523,7 @@ export function CrashScreen() {
             </Button>
           ) : (
             <Button variant="success" size="lg" fullWidth loading={cancelling} onClick={() => void cashOut()} data-testid="cash-out">
-              💰 Cash out {running ? `@ ${crash.multiplier.toFixed(2)}×` : "this bet"}
+              <Wallet size={16} aria-hidden /> Cash out {running ? `@ ${crash.multiplier.toFixed(2)}×` : "this bet"}
             </Button>
           )
         ) : running && !queued ? (
@@ -547,20 +552,21 @@ export function CrashScreen() {
             onClick={() => void place()}
             data-testid="place-bet"
           >
-            {queued ? "Placing…" : `🚀 Bet ${amount}`}
+            {queued ? "Placing…" : <><Rocket size={17} aria-hidden /> Bet {amount}</>}
           </Button>
         ) : (
           <Button fullWidth disabled size="lg" data-testid="place-bet">
-            ⏳ Wait for round
+            <><Hourglass size={17} aria-hidden /> Wait for round</>
           </Button>
         )}
       </Card>
 
       {/* tabs */}
       <Card className="flex flex-col shadow-md">
-        <div className="no-scrollbar flex gap-2 overflow-x-auto border-b border-[var(--hairline)] p-2">
-          {([["all", "🎰 All"], ["wins", "✨ Wins"], ["mine", "🎯 Mine"], ["chat", "💬 Chat"]] as const).map(([t, label]) => (
-            <Chip key={t} active={tab === t} onClick={() => setTab(t)} className="flex-1">
+        <div className="grid grid-cols-4 gap-1 border-b border-[var(--hairline)] p-1 sm:gap-2 sm:p-2">
+          {([["all", "All", Ticket], ["wins", "Wins", Sparkles], ["mine", "Mine", Target], ["chat", "Chat", MessageCircle]] as const).map(([t, label, Icon]) => (
+            <Chip key={t} active={tab === t} onClick={() => setTab(t)} className="flex min-w-0 flex-col items-center justify-center gap-0.5 px-1 text-[11px] sm:flex-row sm:gap-1.5 sm:text-sm">
+              <span className="hidden sm:inline-flex"><Icon size={15} aria-hidden /></span>
               {label}
             </Chip>
           ))}
@@ -569,7 +575,7 @@ export function CrashScreen() {
           <ChatPanel />
         ) : rows.length === 0 ? (
           <EmptyState
-            icon={tab === "mine" ? "🎯" : "🎰"}
+            icon={tab === "mine" ? <Target size={28} aria-hidden /> : <Ticket size={28} aria-hidden />}
             title={
               tab === "mine"
                 ? "No bets this round"

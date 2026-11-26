@@ -6,6 +6,8 @@ import { toDecimal, toMoney } from "@gp/shared-types/money";
 import {
   ArrowRight,
   Bell,
+  Check,
+  Gamepad2,
   Compass,
   Gift,
   ShieldCheck,
@@ -13,6 +15,7 @@ import {
   Wallet as WalletIcon,
 } from "lucide-react";
 import type { RootState } from "../../app/store.js";
+import { ART, PageFrame, PageIntro } from "../../components/visual-system.js";
 import { endpoints, type UserProfile, type WalletBalance } from "../../api/client.js";
 import {
   AnimatedNumber,
@@ -171,23 +174,14 @@ export function CommandCenterScreen() {
   }
 
   return (
-    <div className="flex flex-col gap-4 p-3 sm:p-4">
-      <div className="animate-fade-up">
-        <p className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-[0.22em] text-[var(--info)]">
-          <Sparkles size={13} aria-hidden /> Command center · local intelligence
-        </p>
-        <div className="mt-2 flex items-center gap-3">
-          <Avatar name={data?.profile?.username ?? user?.username ?? "Player"} size={48} />
-          <div className="min-w-0">
-            <h1 className="truncate font-display text-[var(--text-xl)] font-extrabold text-[var(--text)]">
-              Welcome back, {data?.profile?.username ?? user?.username ?? "Player"}
-            </h1>
-            <p className="text-[var(--text-xs)] text-[var(--text-muted)]">
-              Direct commands, real records, no simulated results.
-            </p>
-          </div>
-        </div>
-      </div>
+    <PageFrame>
+      <PageIntro
+        eyebrow="Command center · local intelligence"
+        title={`Welcome back, ${data?.profile?.username ?? user?.username ?? "Player"}`}
+        artwork={ART.casino}
+        icon={<Avatar name={data?.profile?.username ?? user?.username ?? "Player"} size={48} />}
+        description="Direct commands, real records, no simulated results."
+      />
 
       {allFailed ? (
         <HoloPanel>
@@ -198,9 +192,9 @@ export function CommandCenterScreen() {
         </HoloPanel>
       ) : null}
       {failed.length > 0 && !allFailed ? (
-        <div role="status" className="glass rounded-xl border border-[var(--warning)]/30 px-3 py-2 text-[var(--text-xs)] text-[var(--text-muted)]">
+        <div role="status" className="glass rounded-xl border border-[color-mix(in_srgb,var(--warning)_30%,transparent)] px-3 py-2 text-[var(--text-xs)] text-[var(--text-muted)]">
           Could not load: {failed.join(", ")}. Those widgets show an empty state instead of a guess.{" "}
-          <button type="button" onClick={() => setReloadKey((n) => n + 1)} className="font-bold text-[var(--primary)] underline">
+          <button type="button" onClick={() => setReloadKey((n) => n + 1)} className="inline-flex min-h-11 items-center font-bold text-[var(--primary)] underline">
             Retry
           </button>
         </div>
@@ -264,7 +258,7 @@ export function CommandCenterScreen() {
             eyebrow="Loyalty · simulated rewards"
             title="VIP & rewards progress"
             action={
-              <button type="button" onClick={() => navigate("/rewards")} className="text-[var(--primary)]" aria-label="Open rewards">
+              <button type="button" onClick={() => navigate("/rewards")} className="grid h-11 w-11 place-items-center text-[var(--primary)]" aria-label="Open rewards">
                 <ArrowRight size={17} />
               </button>
             }
@@ -288,7 +282,7 @@ export function CommandCenterScreen() {
               </div>
             </>
           ) : (
-            <EmptyState icon="🎁" title="VIP data unavailable" message="The VIP service did not answer. No progress is shown." />
+            <EmptyState icon={<Gift size={28} aria-hidden />} title="VIP data unavailable" message="The VIP service did not answer. No progress is shown." />
           )}
         </HoloPanel>
 
@@ -303,7 +297,7 @@ export function CommandCenterScreen() {
             ].map((m) => (
               <li key={m.label} className="flex items-center gap-2 text-[var(--text-sm)]">
                 <span aria-hidden className={`grid h-5 w-5 place-items-center rounded-full text-[10px] ${m.reached ? "bg-[var(--success)] text-[var(--bg)]" : "bg-[var(--surface-2)] text-[var(--text-muted)]"}`}>
-                  {m.reached ? "✓" : "·"}
+                  {m.reached ? <Check size={12} strokeWidth={3} aria-hidden /> : "·"}
                 </span>
                 <span className={m.reached ? "text-[var(--text)]" : "text-[var(--text-muted)]"}>{m.label}</span>
               </li>
@@ -342,14 +336,14 @@ export function CommandCenterScreen() {
           eyebrow="Recommendations"
           title="Games you have not played yet"
           action={
-            <button type="button" onClick={() => navigate("/discover")} className="text-[var(--primary)]" aria-label="Open game discovery">
+            <button type="button" onClick={() => navigate("/discover")} className="grid h-11 w-11 place-items-center text-[var(--primary)]" aria-label="Open game discovery">
               <ArrowRight size={17} />
             </button>
           }
         />
         {recommendations.length === 0 ? (
           <EmptyState
-            icon="🎮"
+            icon={<Gamepad2 size={28} aria-hidden />}
             title={data ? "No unplayed games" : "Catalog unavailable"}
             message={data ? "You have played every enabled game in the catalog, or the catalog is empty." : "The game catalog did not answer."}
           />
@@ -380,13 +374,13 @@ export function CommandCenterScreen() {
           </Button>
         ))}
       </div>
-    </div>
+    </PageFrame>
   );
 }
 
 function StatLike({ label, value }: { label: string; value: React.ReactNode }) {
   return (
-    <div className="rounded-xl border border-[var(--hairline)] bg-[var(--surface-2)]/60 p-2">
+    <div className="rounded-xl border border-[var(--hairline)] bg-[color-mix(in_srgb,var(--surface-2)_60%,transparent)] p-2">
       <p className="truncate text-[10px] font-bold uppercase tracking-wider text-[var(--text-muted)]">{label}</p>
       <div className="mt-1 text-[var(--text-sm)] font-bold text-[var(--text)]">{value}</div>
     </div>

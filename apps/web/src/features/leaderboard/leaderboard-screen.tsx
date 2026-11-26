@@ -3,6 +3,8 @@ import { Card, Chip, EmptyState, ErrorState, Money, Multiplier, Skeleton } from 
 import { endpoints } from "../../api/client.js";
 import { useSelector } from "react-redux";
 import type { RootState } from "../../app/store.js";
+import { ART, PageFrame, PageIntro } from "../../components/visual-system.js";
+import { Trophy } from "lucide-react";
 
 type Entry = { rank: number; userId: string; username: string; totalPayout: string; bestMultiplier: string };
 
@@ -24,17 +26,25 @@ export function LeaderboardScreen({ compact = false }: { compact?: boolean }) {
   const rows = compact ? (entries ?? []).slice(0, 5) : (entries ?? []);
 
   return (
-    <div className="flex flex-col gap-4 p-3">
+    <PageFrame className={compact ? "p-0" : ""}>
       {!compact ? (
-        <div className="flex gap-2">
-          <Chip active={period === "daily"} onClick={() => setPeriod("daily")} className="flex-1">Daily</Chip>
-          <Chip active={period === "weekly"} onClick={() => setPeriod("weekly")} className="flex-1">Weekly</Chip>
-        </div>
+        <>
+          <PageIntro
+            eyebrow="Settled results"
+            title="Leaderboard"
+            artwork={ART.vip}
+            description="Ranked only from settled results returned by the history service."
+          />
+          <div className="flex gap-2">
+            <Chip active={period === "daily"} onClick={() => setPeriod("daily")} className="flex-1">Daily</Chip>
+            <Chip active={period === "weekly"} onClick={() => setPeriod("weekly")} className="flex-1">Weekly</Chip>
+          </div>
+        </>
       ) : null}
       {!entries ? (
         <div className="flex flex-col gap-2">{[0, 1, 2, 3, 4].map((i) => <Skeleton key={i} className="h-12" />)}</div>
       ) : rows.length === 0 ? (
-        <EmptyState icon="🏆" title="No winners yet" message="Settled wins will appear here." />
+        <EmptyState icon={<Trophy size={28} aria-hidden />} title="No winners yet" message="Settled wins will appear here." />
       ) : (
         <Card>
           {rows.map((e) => (
@@ -53,6 +63,6 @@ export function LeaderboardScreen({ compact = false }: { compact?: boolean }) {
           ))}
         </Card>
       )}
-    </div>
+    </PageFrame>
   );
 }

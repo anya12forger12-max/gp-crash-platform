@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { useNavigate, useLocation, Link } from "react-router-dom";
 import { useDispatch } from "react-redux";
-import { Button, Card, Input, Badge } from "@gp/ui";
+import { Button, Input, Badge } from "@gp/ui";
 import {
   Plane,
   ShieldCheck,
@@ -21,6 +21,7 @@ import type { AppDispatch } from "../../app/store.js";
 import { sessionEstablished, errorRaised } from "../../app/store.js";
 import { consumeReferral, pendingReferral } from "../referral/referral-capture.js";
 import { endpoints } from "../../api/client.js";
+import { ART, SceneBackdrop } from "../../components/visual-system.js";
 
 /** Stable per-install device id; the gateway forwards it as X-Device-Id. */
 function deviceId(): string {
@@ -52,62 +53,58 @@ function AuthFrame({
   footer: ReactNode;
 }) {
   return (
-    <div className="app-atmosphere relative min-h-full">
-      <div className="relative z-10 mx-auto flex min-h-full w-full max-w-5xl flex-col items-center justify-center gap-8 px-4 py-8 lg:grid lg:grid-cols-[1fr_1fr] lg:gap-14 lg:px-6">
+    <div className="relative min-h-full overflow-hidden bg-[var(--bg)]">
+      <div aria-hidden className="pointer-events-none absolute inset-0">
+        <SceneBackdrop artwork={ART.hero} scrim="strong" opacity={0.38} />
+      </div>
+      <div className="relative z-10 mx-auto flex min-h-full w-full max-w-6xl flex-col items-center justify-center gap-10 px-4 py-10 lg:grid lg:grid-cols-[1fr_minmax(360px,440px)] lg:gap-16 lg:px-8">
         {/* brand panel */}
         <div className="animate-fade-up hidden lg:block">
-          <div className="mb-7 flex items-center gap-3">
-            <span aria-hidden className="grid h-12 w-12 place-items-center rounded-2xl bg-brand text-white shadow-glow">
+          <div className="mb-8 flex items-center gap-3">
+            <span aria-hidden className="grid h-12 w-12 place-items-center rounded-2xl bg-[var(--grad-brand)] text-white shadow-glow">
               <Plane size={24} strokeWidth={2.2} />
             </span>
-            <span className="font-display text-[var(--text-2xl)] font-extrabold tracking-tight">
-              Aviator<span className="text-[var(--accent)]">.</span>
+            <span className="font-display text-[var(--text-2xl)] font-bold tracking-tight text-[var(--text)]">
+              Neon<span className="text-[var(--gold)]">Vegas</span>
             </span>
           </div>
-          <h2 className="font-display text-[clamp(2.4rem,4vw,3.4rem)] font-extrabold leading-[1.02] tracking-tight">
-            Play smart.<br />
-            <span className="gradient-text">Cash out first.</span>
+          <p className="eyebrow">Futuristic Las Vegas · 2077</p>
+          <h2 className="display-title mt-4 text-[clamp(2.8rem,5vw,4.4rem)] text-[var(--text)]">
+            Enter the <span className="gradient-text">city.</span>
           </h2>
-          <p className="mt-5 max-w-md text-[var(--text-lg)] leading-relaxed text-[var(--text-muted)]">
-            The crash game where every round is provably fair, every payout is server-authoritative,
-            and the multiplier is yours to ride.
+          <p className="mt-6 max-w-lg text-[var(--text-base)] leading-relaxed text-[var(--text-muted)]">
+            A cinematic demo casino with its own game rooms, a command center, and progress drawn from your actual play. Simulated credits only.
           </p>
           <div className="mt-8 flex flex-wrap gap-2">
             <Badge tone="success"><ShieldCheck size={13} /> Provably fair</Badge>
-            <Badge tone="info"><Zap size={13} /> Instant payouts</Badge>
-            <Badge tone="warning"><Sparkles size={13} /> 18+ only</Badge>
-          </div>
-          <div aria-hidden className="relative mt-10 h-40 max-w-md overflow-hidden rounded-[var(--radius-xl)] border border-[var(--hairline)] bg-[var(--grad-surface)] p-5 shadow-lg">
-            <div className="orbit-ring absolute -right-10 -top-10 h-48 w-48" />
-            <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-[var(--text-muted)]">Illustrative round</p>
-            <p className="mt-1 font-display text-[var(--text-3xl)] font-extrabold text-[var(--mult-high)] tabular-nums">12.84×</p>
-            <p className="mt-2 text-[var(--text-xs)] text-[var(--text-muted)]">Cashed out at 12.84× · paid instantly</p>
+            <Badge tone="info"><Sparkles size={13} /> Demo credits only</Badge>
+            <Badge tone="warning"><Zap size={13} /> 18+ only</Badge>
           </div>
         </div>
 
         {/* form */}
         <div className="w-full max-w-md animate-fade-up" style={{ animationDelay: "100ms" }}>
           <div className="mb-6 text-center lg:hidden">
-            <span aria-hidden className="mx-auto mb-3 grid h-14 w-14 place-items-center rounded-2xl bg-brand text-white shadow-glow">
+            <span aria-hidden className="mx-auto mb-3 grid h-14 w-14 place-items-center rounded-2xl bg-[var(--grad-brand)] text-white shadow-glow">
               <Plane size={26} strokeWidth={2.2} />
             </span>
-            <p className="font-display text-[var(--text-xl)] font-extrabold">
-              Aviator<span className="text-[var(--accent)]">.</span>
+            <p className="font-display text-[var(--text-xl)] font-bold text-[var(--text)]">
+              Neon<span className="text-[var(--gold)]">Vegas</span>
             </p>
           </div>
-          <h1 className="mb-1 text-center font-display text-[var(--text-2xl)] font-extrabold tracking-tight lg:text-left">
+          <h1 className="mb-1 text-center font-display text-[var(--text-3xl)] font-bold tracking-tight text-[var(--text)] lg:text-left">
             {title}
           </h1>
           <p className="mb-5 text-center text-[var(--text-sm)] text-[var(--text-muted)] lg:text-left">
             {subtitle}
           </p>
-          <Card className="p-5 shadow-lg sm:p-6">
+          <div className="glass-float rounded-[var(--radius-xl)] p-5 shadow-lg sm:p-7">
             <div className="flex flex-col gap-4">{children}</div>
-          </Card>
+          </div>
           <div className="mt-5 text-center text-[var(--text-sm)] text-[var(--text-muted)]">{footer}</div>
           <p className="mt-6 flex items-center justify-center gap-1.5 text-center text-[var(--text-xs)] text-[var(--text-muted)]">
             <LockKeyhole size={12} className="text-[var(--success)]" />
-            18+ only. Every round is provably fair — verify any outcome before you play.
+            18+ only. Outcomes are server-authoritative and verifiable.
           </p>
         </div>
       </div>
@@ -172,7 +169,7 @@ export function LoginScreen() {
       footer={
         <>
           New here?{" "}
-          <Link to="/register" className="font-bold text-[var(--primary)] hover:underline">
+          <Link to="/register" className="inline-flex min-h-11 items-center font-bold text-[var(--primary)] hover:underline">
             Create an account <ArrowRight size={13} className="inline" />
           </Link>
         </>
@@ -224,13 +221,13 @@ export function LoginScreen() {
       </Button>
 
       <div className="flex items-center justify-between border-t border-[var(--hairline)] pt-4 text-[var(--text-sm)]">
-        <Link to="/forgot" className="font-semibold text-[var(--info)] transition-colors hover:underline">
+        <Link to="/forgot" className="inline-flex min-h-11 items-center font-semibold text-[var(--info)] transition-colors hover:underline">
           Forgot password?
         </Link>
-        <Link to="/support" className="font-semibold text-[var(--text-muted)] transition-colors hover:text-[var(--primary)]">
+        <Link to="/support" className="inline-flex min-h-11 items-center font-semibold text-[var(--text-muted)] transition-colors hover:text-[var(--primary)]">
           Need help?
         </Link>
-        <Link to="/legal/terms" className="text-[var(--text-muted)] transition-colors hover:text-[var(--primary)]">
+        <Link to="/legal/terms" className="inline-flex min-h-11 items-center text-[var(--text-muted)] transition-colors hover:text-[var(--primary)]">
           Terms
         </Link>
       </div>
@@ -412,7 +409,7 @@ export function ForgotPasswordScreen() {
           : "A six-digit code was sent. It expires shortly."
       }
       footer={
-        <Link to="/login" className="inline-flex items-center gap-1 font-bold text-[var(--primary)] hover:underline">
+        <Link to="/login" className="inline-flex min-h-11 items-center gap-1 font-bold text-[var(--primary)] hover:underline">
           <ArrowLeft size={13} /> Back to sign in
         </Link>
       }

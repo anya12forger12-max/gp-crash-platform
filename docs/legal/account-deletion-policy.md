@@ -1,14 +1,14 @@
-# Account Deletion Policy (Aviator)
+# Account Deletion Policy (NeonVegas)
 
 **Effective Date:** [DD/MM/YYYY]
 **Last Updated:** [DD/MM/YYYY]
 
 ## 1. Introduction
-This policy explains how users can request deletion of their Aviator accounts and associated personal information.
+This policy explains how users can request deletion of their NeonVegas accounts and associated personal information.
 
 ## 2. How to Request Account Deletion
 Users may request deletion through:
-**Aviator → Settings → Account → Delete Account**
+**NeonVegas → Settings → Account → Delete Account**
 Where unavailable, contact: [Official Support Email]
 
 ## 3. Verification
@@ -25,7 +25,7 @@ The Company may take reasonable steps to verify the identity of the person submi
 Certain information may need to be retained where required by law or necessary for legitimate legal purposes. Retained information will not be used for unrelated purposes.
 
 ## 6. Third-Party Services
-Account deletion from Aviator may not automatically delete information held independently by third-party service providers.
+Account deletion from NeonVegas may not automatically delete information held independently by third-party service providers.
 
 ## 7. Consequences of Account Deletion
 - Loss of access to the account.
@@ -38,7 +38,7 @@ Account deletion from Aviator may not automatically delete information held inde
 **Support Email:** [Official Support Email]
 
 ## 9. Contact
-**Application:** Aviator
+**Application:** NeonVegas
 **Owner:** [Legal Name]
 **Registered Address:** [Complete Address]
 

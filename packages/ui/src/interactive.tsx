@@ -181,7 +181,7 @@ export function Switch({
       aria-checked={value}
       aria-label={label}
       onClick={() => onChange(!value)}
-      className="relative h-7 w-12 shrink-0 rounded-full border border-[var(--hairline)] transition-all duration-press"
+      className="relative h-11 w-20 shrink-0 rounded-full border border-[var(--hairline)] transition-all duration-press"
       style={{
         background: value
           ? "var(--grad-success)"
@@ -190,8 +190,8 @@ export function Switch({
       }}
     >
       <span
-        className="absolute top-0.5 grid h-6 w-6 place-items-center rounded-full bg-white text-[9px] shadow-md transition-all duration-press ease-out"
-        style={{ left: value ? 22 : 2 }}
+        className="absolute top-1 grid h-9 w-9 place-items-center rounded-full bg-white text-[11px] shadow-md transition-all duration-press ease-out"
+        style={{ left: value ? 42 : 2 }}
       >
         {value ? <span aria-hidden className="text-[var(--success)]">✓</span> : null}
       </span>

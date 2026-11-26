@@ -176,7 +176,7 @@ export async function getAppInfo(): Promise<{ name: string; version: string; bui
       const info = await App.getInfo();
       return { name: info.name, version: info.version, build: info.build };
     },
-    () => ({ name: "Aviator", version: import.meta.env.VITE_APP_VERSION ?? "0.1.0", build: "web" }),
+    () => ({ name: "NeonVegas", version: import.meta.env.VITE_APP_VERSION ?? "0.1.0", build: "web" }),
   );
 }
 

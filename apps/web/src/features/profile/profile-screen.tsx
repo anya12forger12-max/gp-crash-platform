@@ -1,12 +1,13 @@
 import { useEffect, useState } from "react";
 import { useSelector } from "react-redux";
 import { useNavigate } from "react-router-dom";
-import { Button, Card, SectionTitle, Skeleton, ErrorState, Avatar, Input, Badge } from "@gp/ui";
+import { Button, Card, Skeleton, ErrorState, Avatar, Input, Badge } from "@gp/ui";
 import { toDecimal } from "@gp/shared-types/money";
 import { ShieldCheck, Star, Trophy, History, Bell } from "lucide-react";
 import type { RootState } from "../../app/store.js";
 import { endpoints, type UserProfile, type WalletBalance } from "../../api/client.js";
 import { HoloHeading, HoloPanel, HoloProgress } from "../../components/holo-viz.js";
+import { ART, DemoCreditNote, PageFrame, PageIntro } from "../../components/visual-system.js";
 
 type VipStatus = Awaited<ReturnType<typeof endpoints.vipStatus>>;
 type Bet = Awaited<ReturnType<typeof endpoints.historyBets>>["items"][number];
@@ -74,8 +75,13 @@ export function ProfileScreen() {
   ];
 
   return (
-    <div className="flex flex-col gap-4 p-3 sm:p-4">
-      <SectionTitle eyebrow="Digital identity">Profile</SectionTitle>
+    <PageFrame>
+      <PageIntro
+        eyebrow="Digital identity"
+        title="Your profile"
+        artwork={ART.hero}
+        description="Your record, preferences and progress — assembled only from data the server returns and choices you make locally."
+      />
 
       <HoloPanel accent="var(--primary)" scan>
         <div className="flex flex-col items-center gap-3 text-center">
@@ -162,9 +168,12 @@ export function ProfileScreen() {
           <MiniStat icon={<Bell size={14} />} label="Muted categories" value={String(muted.length)} />
         </div>
         {balance ? (
-          <p className="mt-3 text-[var(--text-xs)] text-[var(--text-muted)]">
-            Demo credit balance on file: {balance.balance} {balance.currency} (not real money)
-          </p>
+          <div className="mt-3">
+            <p className="text-[var(--text-xs)] text-[var(--text-muted)]">
+              Demo credit balance on file: {balance.balance} {balance.currency}
+            </p>
+            <DemoCreditNote className="mt-1" />
+          </div>
         ) : null}
       </HoloPanel>
 
@@ -184,7 +193,7 @@ export function ProfileScreen() {
         <Button variant="ghost" onClick={() => navigate("/history")}><History size={15} /> Activity</Button>
         <Button variant="ghost" onClick={() => navigate("/settings")}>Settings</Button>
       </div>
-    </div>
+    </PageFrame>
   );
 }
 
@@ -199,7 +208,7 @@ function Row({ label, value }: { label: string; value: string }) {
 
 function MiniStat({ icon, label, value }: { icon: React.ReactNode; label: string; value: string }) {
   return (
-    <div className="rounded-xl border border-[var(--hairline)] bg-[var(--surface-2)]/60 p-2">
+    <div className="rounded-xl border border-[var(--hairline)] bg-[color-mix(in_srgb,var(--surface-2)_60%,transparent)] p-2">
       <p className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-[var(--text-muted)]">{icon}{label}</p>
       <p className="mt-1 text-[var(--text-sm)] font-bold tabular-nums text-[var(--text)]">{value}</p>
     </div>

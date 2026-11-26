@@ -1,4 +1,5 @@
-import { SectionTitle } from "@gp/ui";
+import { Bell } from "lucide-react";
+import { ART, PageFrame, PageIntro } from "../../components/visual-system.js";
 import { NotificationList } from "../../components/notification-list.js";
 import { HoloPanel } from "../../components/holo-viz.js";
 
@@ -11,16 +12,17 @@ import { HoloPanel } from "../../components/holo-viz.js";
  */
 export function NotificationsScreen() {
   return (
-    <div className="flex min-h-full flex-col gap-4 p-3 sm:p-4">
-      <div>
-        <SectionTitle eyebrow="Your activity">Notifications</SectionTitle>
-        <p className="text-[var(--text-xs)] text-[var(--text-muted)]">
-          Events received by this session only. No alerts are generated for display.
-        </p>
-      </div>
+    <PageFrame>
+      <PageIntro
+        eyebrow="Your activity"
+        title="Notifications"
+        artwork={ART.casino}
+        icon={<Bell size={22} aria-hidden />}
+        description="Events received by this session only. No alerts are generated for display."
+      />
       <HoloPanel accent="var(--info)" scan className="flex min-h-[60vh] flex-1 flex-col p-0">
         <NotificationList />
       </HoloPanel>
-    </div>
+    </PageFrame>
   );
 }

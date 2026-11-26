@@ -1,0 +1,375 @@
+/**
+ * NEO-2077 visual system.
+ *
+ * One language for every screen: quiet surfaces, generous space, real artwork,
+ * and a single lit edge per section. Components here are presentation-only —
+ * all data and actions remain owned by the screens that use them.
+ */
+import type { HTMLAttributes, ReactNode } from "react";
+import { motion, useReducedMotion } from "framer-motion";
+import { AlertTriangle, Inbox, LoaderCircle, Sparkles } from "lucide-react";
+
+export type Artwork = {
+  src: string;
+  small?: string;
+  mobile?: string;
+  alt: string;
+  position?: string;
+};
+
+const art = (name: string, alt: string, position?: string): Artwork => ({
+  src: `/art/${name}.webp`,
+  // Scene art uses -960 variants; the five game scenes use -sm variants.
+  small: `/art/${name}-${name.startsWith("art-") ? "sm" : "960"}.webp`,
+  mobile: name === "hero-vegas-night" ? `/art/${name}-mobile.webp` : undefined,
+  alt,
+  position,
+});
+
+/** Original NEO-2077 artwork. Every scene has its own image; none are reused. */
+export const ART = {
+  hero: art("hero-vegas-night", "Futuristic Las Vegas skyline at night"),
+  casino: art("casino-interior", "Luxury casino floor with holographic tables", "center 58%"),
+  vip: art("vip-lounge", "Private VIP lounge above the neon city", "center 45%"),
+  crash: art("art-crash", "A luminous craft climbing above a neon city"),
+  roulette: art("art-roulette", "A glowing roulette wheel in a luxury casino"),
+  blackjack: art("art-blackjack", "Blackjack cards and chips on a felt table"),
+  poker: art("art-poker", "A fanned poker hand beneath violet lights"),
+  slot: art("art-slot", "A futuristic slot machine with luminous reels"),
+};
+
+export function gameArt(code: string): Artwork {
+  const key = code.toLowerCase().replace(/s$/, "") === "slot" ? "slot" : code.toLowerCase();
+  return ART[key as keyof typeof ART] ?? ART.casino;
+}
+
+/** Responsive, lazily decoded artwork with an intrinsic box to prevent shift. */
+export function ArtImage({
+  artwork,
+  className = "",
+  eager = false,
+}: {
+  artwork: Artwork;
+  className?: string;
+  eager?: boolean;
+}) {
+  return (
+    <picture className={`block h-full w-full ${className}`}>
+      {artwork.mobile ? <source media="(max-width: 640px)" srcSet={artwork.mobile} /> : null}
+      {artwork.small ? <source media="(max-width: 1100px)" srcSet={artwork.small} /> : null}
+      <img
+        src={artwork.src}
+        alt={artwork.alt}
+        loading={eager ? "eager" : "lazy"}
+        decoding="async"
+        className="art-img"
+        style={{ objectPosition: artwork.position ?? "center" }}
+      />
+    </picture>
+  );
+}
+
+/** Non-interactive atmospheric layer for cards, heroes and page backgrounds. */
+export function SceneBackdrop({
+  artwork,
+  scrim = "bottom",
+  opacity = 1,
+}: {
+  artwork: Artwork;
+  scrim?: "bottom" | "left" | "strong" | "none";
+  opacity?: number;
+}) {
+  return (
+    <div aria-hidden className="pointer-events-none absolute inset-0 overflow-hidden" style={{ opacity }}>
+      <ArtImage artwork={artwork} />
+      {scrim !== "none" ? (
+        <div className={`art-scrim ${scrim === "left" ? "art-scrim-left" : scrim === "strong" ? "art-scrim-strong" : ""}`} />
+      ) : null}
+      <div className="absolute inset-0 bg-[color-mix(in_srgb,var(--bg)_18%,transparent)]" />
+    </div>
+  );
+}
+
+/** Reveal-on-enter wrapper. Reduced motion is handled in CSS and framer-motion. */
+export function Reveal({
+  children,
+  delay = 0,
+  className = "",
+  y = 14,
+}: {
+  children: ReactNode;
+  delay?: number;
+  className?: string;
+  y?: number;
+}) {
+  const reduce = useReducedMotion();
+  return (
+    <motion.div
+      className={className}
+      initial={reduce ? false : { opacity: 0, y }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: reduce ? 0 : 0.5, delay: reduce ? 0 : delay, ease: [0.16, 1, 0.3, 1] }}
+    >
+      {children}
+    </motion.div>
+  );
+}
+
+/** Shared page shell: consistent rhythm and entrance on every authenticated page. */
+export function PageFrame({
+  children,
+  className = "",
+  ...rest
+}: HTMLAttributes<HTMLDivElement> & { children: ReactNode }) {
+  return (
+    <div className={`page-enter mx-auto flex w-full max-w-6xl flex-col gap-6 p-3 sm:gap-8 sm:p-5 lg:p-7 ${className}`} {...rest}>
+      {children}
+    </div>
+  );
+}
+
+/** Page-level title block used by every full screen. */
+export function PageIntro({
+  eyebrow,
+  title,
+  description,
+  actions,
+  icon,
+  artwork,
+}: {
+  eyebrow: string;
+  title: ReactNode;
+  description?: ReactNode;
+  actions?: ReactNode;
+  icon?: ReactNode;
+  artwork?: Artwork;
+}) {
+  return (
+    <Reveal>
+      <header className="relative overflow-hidden rounded-[var(--radius-xl)] border border-[var(--hairline)] bg-[var(--grad-surface)] p-5 shadow-md sm:p-7">
+        {artwork ? <SceneBackdrop artwork={artwork} scrim="left" /> : null}
+        <div className="relative flex flex-col gap-5 sm:flex-row sm:items-end sm:justify-between">
+          <div className="min-w-0 max-w-2xl">
+            <p className="eyebrow flex items-center gap-2">
+              <span aria-hidden className="h-px w-6 bg-[var(--cyan)]" />
+              {eyebrow}
+            </p>
+            <h1 className="display-title mt-3 text-[var(--text-3xl)] text-[var(--text)] sm:text-[var(--text-4xl)]">
+              {title}
+            </h1>
+            {description ? (
+              <p className="mt-3 max-w-xl text-[var(--text-sm)] leading-relaxed text-[var(--text-muted)] sm:text-[var(--text-base)]">
+                {description}
+              </p>
+            ) : null}
+          </div>
+          <div className="flex shrink-0 flex-wrap items-center gap-2">
+            {icon ? (
+              <span aria-hidden className="grid h-12 w-12 place-items-center rounded-2xl border border-[var(--hairline)] bg-[var(--glass)] text-[var(--cyan)] shadow-sm">
+                {icon}
+              </span>
+            ) : null}
+            {actions}
+          </div>
+        </div>
+      </header>
+    </Reveal>
+  );
+}
+
+/** Section heading with a deliberate eybrow line and an optional action. */
+export function SectionHeading({
+  eyebrow,
+  title,
+  action,
+  className = "",
+}: {
+  eyebrow?: string;
+  title: ReactNode;
+  action?: ReactNode;
+  className?: string;
+}) {
+  return (
+    <div className={`mb-4 flex flex-wrap items-end justify-between gap-3 ${className}`}>
+      <div className="min-w-0">
+        {eyebrow ? <p className="eyebrow mb-2">{eyebrow}</p> : null}
+        <h2 className="display-title text-[var(--text-xl)] text-[var(--text)] sm:text-[var(--text-2xl)]">{title}</h2>
+      </div>
+      {action}
+    </div>
+  );
+}
+
+type Tone = "cyan" | "purple" | "pink" | "gold" | "green";
+const TONE: Record<Tone, string> = {
+  cyan: "text-[var(--cyan)] bg-[color-mix(in_srgb,var(--cyan)_12%,transparent)]",
+  purple: "text-[var(--purple)] bg-[color-mix(in_srgb,var(--purple)_12%,transparent)]",
+  pink: "text-[var(--pink)] bg-[color-mix(in_srgb,var(--pink)_12%,transparent)]",
+  gold: "text-[var(--gold)] bg-[color-mix(in_srgb,var(--gold)_14%,transparent)]",
+  green: "text-[var(--success)] bg-[color-mix(in_srgb,var(--success)_12%,transparent)]",
+};
+
+/** Consistently styled surface. Use instead of ad-hoc card styling. */
+export function Surface({
+  children,
+  className = "",
+  interactive = false,
+  ...rest
+}: HTMLAttributes<HTMLDivElement> & { children: ReactNode; interactive?: boolean }) {
+  return (
+    <div
+      className={`surface-card ${interactive ? "hover-lift" : ""} ${className}`}
+      {...rest}
+    >
+      {children}
+    </div>
+  );
+}
+
+export function StatTile({
+  label,
+  value,
+  hint,
+  icon,
+  tone = "cyan",
+}: {
+  label: string;
+  value: ReactNode;
+  hint?: ReactNode;
+  icon?: ReactNode;
+  tone?: Tone;
+}) {
+  return (
+    <Surface className="p-4 sm:p-5">
+      <div className="flex items-start justify-between gap-3">
+        <p className="text-[var(--text-xs)] font-semibold uppercase tracking-[0.14em] text-[var(--text-muted)]">{label}</p>
+        {icon ? (
+          <span aria-hidden className={`grid h-9 w-9 shrink-0 place-items-center rounded-xl ${TONE[tone]}`}>
+            {icon}
+          </span>
+        ) : null}
+      </div>
+      <div className="mt-3 font-display text-[var(--text-2xl)] font-bold leading-none text-[var(--text)] tabular-nums">
+        {value}
+      </div>
+      {hint ? <p className="mt-2 text-[var(--text-xs)] text-[var(--text-muted)]">{hint}</p> : null}
+    </Surface>
+  );
+}
+
+/** A quiet, reusable list row for settings, profile and transaction details. */
+export function DetailRow({
+  label,
+  value,
+  icon,
+}: {
+  label: ReactNode;
+  value: ReactNode;
+  icon?: ReactNode;
+}) {
+  return (
+    <div className="flex min-h-[52px] items-center gap-3 border-b border-[var(--hairline)] py-2.5 last:border-b-0">
+      {icon ? <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-[var(--surface-2)] text-[var(--text-muted)]">{icon}</span> : null}
+      <span className="min-w-0 flex-1 truncate text-[var(--text-sm)] text-[var(--text-muted)]">{label}</span>
+      <span className="max-w-[55%] truncate text-right text-[var(--text-sm)] font-semibold text-[var(--text)]">{value}</span>
+    </div>
+  );
+}
+
+/** Honest loading / empty / error panels — never fill gaps with invented data. */
+export function StatePanel({
+  kind,
+  title,
+  message,
+  onRetry,
+}: {
+  kind: "loading" | "empty" | "error";
+  title: string;
+  message?: string;
+  onRetry?: () => void;
+}) {
+  const Icon = kind === "loading" ? LoaderCircle : kind === "error" ? AlertTriangle : Inbox;
+  return (
+    <Surface className="flex min-h-44 flex-col items-center justify-center gap-3 p-6 text-center">
+      <span
+        aria-hidden
+        className={`grid h-12 w-12 place-items-center rounded-2xl ${kind === "error" ? "bg-[color-mix(in_srgb,var(--danger)_14%,transparent)] text-[var(--danger)]" : "bg-[color-mix(in_srgb,var(--cyan)_12%,transparent)] text-[var(--cyan)]"}`}
+      >
+        <Icon size={22} className={kind === "loading" ? "animate-spin" : ""} />
+      </span>
+      <p className="font-display text-[var(--text-base)] font-bold">{title}</p>
+      {message ? <p className="max-w-sm text-[var(--text-sm)] text-[var(--text-muted)]">{message}</p> : null}
+      {onRetry ? (
+        <button
+          type="button"
+          onClick={onRetry}
+          className="min-h-11 rounded-[var(--radius-input)] border border-[var(--hairline)] bg-[var(--surface-2)] px-4 text-[var(--text-sm)] font-bold transition-colors hover:border-[var(--cyan)]"
+        >
+          Retry
+        </button>
+      ) : null}
+    </Surface>
+  );
+}
+
+/** Explicit demo-credit labelling, required on every balance surface. */
+export function DemoCreditNote({ className = "" }: { className?: string }) {
+  return (
+    <p className={`inline-flex items-center gap-1.5 text-[var(--text-xs)] text-[var(--text-muted)] ${className}`}>
+      <Sparkles size={12} aria-hidden /> Demo credits only · simulated activity, not real money
+    </p>
+  );
+}
+
+/** Art-forward game tile. Artwork is unique per game and input is never a URL. */
+export function GameTile({
+  code,
+  name,
+  enabled,
+  onClick,
+  featured = false,
+}: {
+  code: string;
+  name: string;
+  enabled: boolean;
+  onClick: () => void;
+  featured?: boolean;
+}) {
+  const artwork = gameArt(code);
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={!enabled}
+      aria-label={`Play ${name}`}
+      className={`group relative flex overflow-hidden rounded-[var(--radius-card)] border border-[var(--hairline)] bg-[var(--surface)] text-left shadow-sm transition-all duration-sheet ease-out hover:-translate-y-1 hover:border-[color-mix(in_srgb,var(--cyan)_45%,transparent)] hover:shadow-md active:translate-y-0 disabled:cursor-not-allowed disabled:opacity-55 ${
+        featured ? "min-h-[260px]" : "min-h-[196px]"
+      }`}
+    >
+      <div aria-hidden className="absolute inset-0">
+        <ArtImage artwork={artwork} />
+        <div className="absolute inset-0 bg-gradient-to-t from-[var(--bg)] via-[color-mix(in_srgb,var(--bg)_45%,transparent)] to-transparent" />
+      </div>
+      <div className="relative flex flex-1 flex-col justify-end p-4">
+        <span className="mb-2 w-fit rounded-full border border-[color-mix(in_srgb,var(--text)_24%,transparent)] bg-[color-mix(in_srgb,var(--bg)_60%,transparent)] px-2.5 py-1 text-[10px] font-bold uppercase tracking-[0.16em] text-[var(--text)] backdrop-blur-sm">
+          {enabled ? "Available" : "Coming soon"}
+        </span>
+        <div className="flex items-end justify-between gap-2">
+          <span className={`font-display font-bold text-[var(--text)] ${featured ? "text-[var(--text-2xl)]" : "text-[var(--text-lg)]"}`}>
+            {name}
+          </span>
+          {enabled ? (
+            <span aria-hidden className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-[var(--cyan)] text-[var(--bg)] shadow-[0_0_20px_color-mix(in_srgb,var(--cyan)_45%,transparent)] transition-transform group-hover:translate-x-0.5">
+              →
+            </span>
+          ) : null}
+        </div>
+      </div>
+    </button>
+  );
+}
+
+/** Thin luminous divider used between major sections. */
+export function LightDivider() {
+  return <div aria-hidden className="h-px w-full bg-gradient-to-r from-transparent via-[var(--hairline)] to-transparent" />;
+}

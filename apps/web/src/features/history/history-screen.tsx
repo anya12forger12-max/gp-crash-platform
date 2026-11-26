@@ -2,6 +2,8 @@ import { useCallback, useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { Button, Card, Chip, EmptyState, ErrorState, Money, Multiplier, SectionTitle, Skeleton, Badge, TimeAgo } from "@gp/ui";
 import { endpoints } from "../../api/client.js";
+import { ART, PageFrame, PageIntro } from "../../components/visual-system.js";
+import { ReceiptText } from "lucide-react";
 
 type Bet = {
   betId: string; roundId: string; game: string; amount: string;
@@ -61,8 +63,13 @@ export function HistoryScreen() {
   if (error && !bets) return <ErrorState message={error} onRetry={() => void load(0, true)} />;
 
   return (
-    <div className="flex flex-col gap-4 p-3">
-      <SectionTitle>Bet history</SectionTitle>
+    <PageFrame>
+      <PageIntro
+        eyebrow="Your record"
+        title="Bet history"
+        artwork={ART.casino}
+        description="Every bet shown here comes from the history service. Nothing is reconstructed or estimated."
+      />
       <div className="no-scrollbar flex gap-2 overflow-x-auto">
         {STATUS_FILTERS.map((f) => (
           <Chip key={f.id} active={status === f.id} onClick={() => setStatus(f.id)}>
@@ -100,7 +107,7 @@ export function HistoryScreen() {
         </div>
       ) : bets.length === 0 ? (
         <EmptyState
-          icon="📜"
+          icon={<ReceiptText size={28} aria-hidden />}
           title="No bets yet"
           message="Your placed bets will appear here with multiplier and payout."
           action={<Button onClick={() => navigate("/crash")}>Play Crash</Button>}
@@ -141,7 +148,7 @@ export function HistoryScreen() {
           You’re all caught up · {bets.length} of {total} bets
         </p>
       ) : null}
-    </div>
+    </PageFrame>
   );
 }
 
@@ -165,7 +172,18 @@ export function HistoryDetailScreen() {
     void load();
   }, [load]);
 
-  if (error) return <ErrorState message={error} onRetry={() => void load()} />;
+  if (error) return (
+    <PageFrame>
+      <PageIntro
+        eyebrow="Round detail"
+        title="Round unavailable"
+        artwork={ART.casino}
+        description="This round could not be loaded from the history service. No figures have been guessed."
+        actions={<Button variant="ghost" size="sm" onClick={() => navigate(-1)}>Back to history</Button>}
+      />
+      <ErrorState message={error} onRetry={() => void load()} />
+    </PageFrame>
+  );
   if (!bet) return <div className="p-3"><Skeleton className="h-40" /></div>;
 
   return (

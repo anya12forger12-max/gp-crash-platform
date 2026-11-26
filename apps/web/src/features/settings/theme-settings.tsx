@@ -11,7 +11,7 @@ const OPTIONS: Array<{ id: Theme; label: string; icon: typeof Moon }> = [
   { id: "dark", label: "Dark", icon: Moon },
   { id: "light", label: "Light", icon: Sun },
   { id: "system", label: "System", icon: Monitor },
-  { id: "aviator", label: "Aviator", icon: Plane },
+  { id: "aviator", label: "Cockpit", icon: Plane },
 ];
 
 /** Applies the theme to <html data-theme> and keeps the browser chrome in sync. */
@@ -35,7 +35,7 @@ export function useTheme(): ThemeController {
       // keep the Android status bar / browser chrome matching the theme, so a
       // light theme doesn't leave a dark strip at the top of the WebView
       const meta = document.querySelector('meta[name="theme-color"]');
-      meta?.setAttribute("content", next === "light" ? "#F5F7FA" : next === "aviator" ? "#07162D" : "#0B0E14");
+      meta?.setAttribute("content", next === "light" ? "#F5F7FA" : next === "aviator" ? "#07162D" : "#07090D");
     };
     apply();
     if (theme !== "system") return;

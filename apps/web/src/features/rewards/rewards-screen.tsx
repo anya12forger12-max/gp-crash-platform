@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Badge, Button, EmptyState, ErrorState, Money, Skeleton } from "@gp/ui";
-import { Gift, ShieldCheck } from "lucide-react";
+import { Crown, Gift, Medal, ShieldCheck } from "lucide-react";
 import { endpoints } from "../../api/client.js";
 import { HoloHeading, HoloPanel, HoloProgress } from "../../components/holo-viz.js";
+import { ART, PageFrame, PageIntro } from "../../components/visual-system.js";
 
 type VipStatus = Awaited<ReturnType<typeof endpoints.vipStatus>>;
 type Progress = Awaited<ReturnType<typeof endpoints.rewardProgress>>;
@@ -46,21 +47,19 @@ export function RewardsScreen() {
   }
 
   return (
-    <div className="flex flex-col gap-4 p-3 sm:p-4">
-      <div>
-        <p className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-[0.2em] text-[var(--warning)]">
-          <Gift size={13} aria-hidden /> Loyalty · simulated environment
-        </p>
-        <h1 className="mt-1 font-display text-[var(--text-xl)] font-extrabold text-[var(--text)]">Rewards</h1>
-        <p className="text-[var(--text-xs)] text-[var(--text-muted)]">
-          All figures are demo credits from your own account. Nothing here promises a payout.
-        </p>
-      </div>
+    <PageFrame>
+      <PageIntro
+        eyebrow="Loyalty · simulated environment"
+        title="Rewards"
+        artwork={ART.vip}
+        icon={<Gift size={22} aria-hidden />}
+        description="All figures are demo credits from your own account. Nothing here promises a payout."
+      />
 
       {failed.length ? (
         <div role="status" className="glass rounded-xl px-3 py-2 text-[var(--text-xs)] text-[var(--text-muted)]">
           Could not load: {failed.join(", ")}.{" "}
-          <button type="button" onClick={() => setReloadKey((n) => n + 1)} className="font-bold text-[var(--primary)] underline">Retry</button>
+          <button type="button" onClick={() => setReloadKey((n) => n + 1)} className="inline-flex min-h-11 items-center font-bold text-[var(--primary)] underline">Retry</button>
         </div>
       ) : null}
 
@@ -85,7 +84,7 @@ export function RewardsScreen() {
             </Button>
           </>
         ) : (
-          <EmptyState icon="👑" title="VIP status unavailable" message="The server did not answer; no progress is shown." />
+          <EmptyState icon={<Crown size={28} aria-hidden />} title="VIP status unavailable" message="The server did not answer; no progress is shown." />
         )}
       </HoloPanel>
 
@@ -99,7 +98,7 @@ export function RewardsScreen() {
         {progress && progress.items.length > 0 ? (
           <ul className="flex flex-col gap-2">
             {progress.items.map((item) => (
-              <li key={item.reward.code} className="flex flex-wrap items-center gap-2 rounded-xl border border-[var(--hairline)] bg-[var(--surface-2)]/60 p-3">
+              <li key={item.reward.code} className="flex flex-wrap items-center gap-2 rounded-xl border border-[var(--hairline)] bg-[color-mix(in_srgb,var(--surface-2)_60%,transparent)] p-3">
                 <span className="min-w-0 flex-1">
                   <span className="block text-[var(--text-sm)] font-semibold text-[var(--text)]">{item.reward.name}</span>
                   <span className="block text-[var(--text-xs)] text-[var(--text-muted)]">{item.reward.description}</span>
@@ -112,20 +111,20 @@ export function RewardsScreen() {
             ))}
           </ul>
         ) : (
-          <EmptyState icon="🏅" title={progress ? "No active rewards" : "Reward progress unavailable"} message={progress ? "The server returned no active milestones." : "Nothing has been substituted for missing data."} />
+          <EmptyState icon={<Medal size={28} aria-hidden />} title={progress ? "No active rewards" : "Reward progress unavailable"} message={progress ? "The server returned no active milestones." : "Nothing has been substituted for missing data."} />
         )}
       </HoloPanel>
 
       <p className="flex items-center gap-1.5 text-[var(--text-xs)] text-[var(--text-muted)]">
         <ShieldCheck size={13} aria-hidden /> Rewards are granted by the server under its own eligibility rules; this screen never decides or credits anything.
       </p>
-    </div>
+    </PageFrame>
   );
 }
 
 function Metric({ label, value }: { label: string; value: string }) {
   return (
-    <div className="rounded-xl border border-[var(--hairline)] bg-[var(--surface-2)]/60 p-3">
+    <div className="rounded-xl border border-[var(--hairline)] bg-[color-mix(in_srgb,var(--surface-2)_60%,transparent)] p-3">
       <p className="text-[10px] font-bold uppercase tracking-wider text-[var(--text-muted)]">{label}</p>
       <div className="mt-1 text-[var(--text-sm)] font-bold text-[var(--text)]">
         <Money value={value} size="sm" sign="none" />

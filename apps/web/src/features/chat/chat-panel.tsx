@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useSelector } from "react-redux";
 import { Send } from "lucide-react";
 import { EmptyState, MaskedName } from "@gp/ui";
+import { MessageCircle } from "lucide-react";
 import type { RootState } from "../../app/store.js";
 import { realtimeSocket } from "../../realtime/socket.js";
 
@@ -46,7 +47,7 @@ export function ChatPanel() {
 
   if (chat.messages.length === 0) {
     return (
-      <EmptyState icon="💬" title="No messages yet" message="Say hello to the lobby." />
+      <EmptyState icon={<MessageCircle size={28} aria-hidden />} title="No messages yet" message="Say hello to the lobby." />
     );
   }
 

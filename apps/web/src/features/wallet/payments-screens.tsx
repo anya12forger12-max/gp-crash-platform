@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { Button, Card, CopyField, ErrorState, SectionTitle, Select, Skeleton, Badge } from "@gp/ui";
+import { Button, Card, CopyField, ErrorState, Select, Skeleton, Badge } from "@gp/ui";
 import { endpoints } from "../../api/client.js";
 import { DepositQr } from "./qr-code.js";
+import { AlertTriangle, ArrowDownToLine, ArrowUpFromLine, ReceiptText } from "lucide-react";
+import { ART, PageFrame, PageIntro } from "../../components/visual-system.js";
 
 export function CryptoDepositScreen() {
   const navigate = useNavigate();
@@ -23,8 +25,14 @@ export function CryptoDepositScreen() {
   };
 
   return (
-    <div className="flex flex-col gap-4 p-3">
-      <SectionTitle>Crypto deposit</SectionTitle>
+    <PageFrame>
+      <PageIntro
+        eyebrow="Deposit · crypto"
+        title="Crypto deposit"
+        artwork={ART.casino}
+        icon={<ArrowDownToLine size={22} aria-hidden />}
+        description="The address and QR code come from the payment service. Send only the selected asset on the selected network."
+      />
       <Card className="flex flex-col gap-3 p-4">
         <div className="grid grid-cols-2 gap-2">
           <Select label="Coin" value={coin} onChange={setCoin} options={["USDT", "BTC", "ETH", "SOL"].map((c) => ({ value: c, label: c }))} />
@@ -37,7 +45,7 @@ export function CryptoDepositScreen() {
             <DepositQr value={deposit.qrData} label={`QR code for ${coin} on ${network} deposit address`} />
             <CopyField label={`Send only ${coin} on ${network}`} value={deposit.address} />
             <div className="flex items-start gap-2 rounded-[var(--radius-input)] border border-[color-mix(in_srgb,var(--warning)_35%,transparent)] bg-[color-mix(in_srgb,var(--warning)_10%,transparent)] p-3 text-[var(--text-xs)] text-[var(--warning)]">
-              <span aria-hidden>⚠️</span>
+              <AlertTriangle size={16} className="mt-0.5 shrink-0" aria-hidden />
               <span>
                 Network warning: send only {coin} on {network}. Requires {deposit.requiredConfirmations} confirmations.
               </span>
@@ -48,7 +56,7 @@ export function CryptoDepositScreen() {
         )}
       </Card>
       {error ? <ErrorState message={error} onRetry={() => void fetchAddress()} /> : null}
-    </div>
+    </PageFrame>
   );
 }
 
@@ -81,8 +89,14 @@ export function FiatDepositScreen() {
   };
 
   return (
-    <div className="flex flex-col gap-4 p-3">
-      <SectionTitle>Fiat deposit</SectionTitle>
+    <PageFrame>
+      <PageIntro
+        eyebrow="Deposit · fiat"
+        title="Fiat deposit"
+        artwork={ART.casino}
+        icon={<ArrowDownToLine size={22} aria-hidden />}
+        description="Continue to the provider returned by the payment service, then check the payment status here."
+      />
       <Card className="flex flex-col gap-3 p-4">
         <input
           inputMode="decimal"
@@ -100,7 +114,7 @@ export function FiatDepositScreen() {
         ) : null}
       </Card>
       {error ? <ErrorState message={error} onRetry={() => void create()} /> : null}
-    </div>
+    </PageFrame>
   );
 }
 
@@ -125,8 +139,14 @@ export function WithdrawScreen() {
 
   if (paymentId) {
     return (
-      <div className="flex flex-col gap-4 p-3">
-        <SectionTitle>Withdrawal</SectionTitle>
+      <PageFrame>
+        <PageIntro
+          eyebrow="Withdrawal submitted"
+          title="Withdrawal"
+          artwork={ART.vip}
+          icon={<ReceiptText size={22} aria-hidden />}
+          description="Follow this request on its payment status page. No balance change is assumed before the server confirms it."
+        />
         <Card className="flex flex-col gap-3 p-4">
           <p className="text-[var(--text-base)] font-semibold">
             {status === "awaiting_approval" ? "Pending approval" : "Withdrawal submitted"}
@@ -134,13 +154,19 @@ export function WithdrawScreen() {
           <p className="text-[var(--text-sm)] text-[var(--text-muted)]">Status: {status}</p>
           <Button fullWidth onClick={() => navigate(`/payments/${paymentId}`)}>View payment status</Button>
         </Card>
-      </div>
+      </PageFrame>
     );
   }
 
   return (
-    <div className="flex flex-col gap-4 p-3">
-      <SectionTitle>Withdraw</SectionTitle>
+    <PageFrame>
+      <PageIntro
+        eyebrow="Withdraw demo credits"
+        title="Withdraw"
+        artwork={ART.vip}
+        icon={<ArrowUpFromLine size={22} aria-hidden />}
+        description="Review the destination carefully. Withdrawals are server-controlled and may require approval."
+      />
       <Card className="flex flex-col gap-3 p-4">
         <input
           inputMode="decimal"
@@ -187,7 +213,7 @@ export function WithdrawScreen() {
         )}
       </Card>
       {error ? <ErrorState message={error} onRetry={() => setError(null)} /> : null}
-    </div>
+    </PageFrame>
   );
 }
 
@@ -226,12 +252,29 @@ export function PaymentStatusScreen() {
     return () => { stop = true; clearInterval(t); };
   }, [id]);
 
-  if (error) return <ErrorState message={error} onRetry={() => window.location.reload()} />;
+  if (error) return (
+    <PageFrame>
+      <PageIntro
+        eyebrow="Payment record"
+        title="Payment unavailable"
+        artwork={ART.casino}
+        description="This payment record could not be loaded. No status has been assumed."
+        actions={<Button variant="ghost" size="sm" onClick={() => navigate(-1)}>Back to wallet</Button>}
+      />
+      <ErrorState message={error} onRetry={() => window.location.reload()} />
+    </PageFrame>
+  );
   if (!payment) return <div className="p-3"><Skeleton className="h-40" /></div>;
 
   return (
-    <div className="flex flex-col gap-4 p-3">
-      <SectionTitle>Payment status</SectionTitle>
+    <PageFrame>
+      <PageIntro
+        eyebrow="Live payment record"
+        title="Payment status"
+        artwork={ART.casino}
+        icon={<ReceiptText size={22} aria-hidden />}
+        description="This page polls the payment service until the request reaches a final state."
+      />
       <Card className="flex flex-col gap-2 p-4">
         <Row label="Amount" value={`${payment.amount} ${payment.currency}`} />
         <Row label="Method" value={payment.method} />
@@ -242,7 +285,7 @@ export function PaymentStatusScreen() {
         <Row label="Created" value={new Date(payment.createdAt).toLocaleString()} />
       </Card>
       <Button fullWidth variant="ghost" onClick={() => navigate("/wallet")}>Back to wallet</Button>
-    </div>
+    </PageFrame>
   );
 }
 

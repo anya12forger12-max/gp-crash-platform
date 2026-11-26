@@ -12,21 +12,15 @@ import {
 } from "../../api/client.js";
 import { newIdempotencyKey } from "../../realtime/socket.js";
 import { balanceUpdated, type AppDispatch, type RootState } from "../../app/store.js";
+import { ART, SceneBackdrop } from "../../components/visual-system.js";
+import { PartyPopper } from "lucide-react";
 
 /**
- * Roulette: the player room for the casino engine built on the game-engine seam.
+ * Roulette: immersive 2077 gaming experience.
  *
- * The backend settled roulette bets and listed the game, but no client could
- * place one: `/v1/games/instant/roulette/bets` had no caller and the lobby had no
- * entry point. This screen is the whole round, which is what an instant game
- * actually is -- one request debits the stake, draws the number, settles and
- * credits a win, so there is no socket, no ticker and no cash-out control to
- * build. Rendering one would invite players to wait for a window that does not
- * exist.
- *
- * The drawn number comes from the service's `outcome.detail`, not from
- * re-deriving it here: the server is authoritative, and a client that computed
- * its own number would be able to disagree with the ledger.
+ * Full-screen luxury futuristic roulette lounge with animated wheel,
+ * elegant betting area, and cinematic result presentation.
+ * All game logic preserved — server authoritative.
  */
 
 const RED_NUMBERS = new Set([1, 3, 5, 7, 9, 12, 14, 16, 18, 19, 21, 23, 25, 27, 30, 32, 34, 36]);
@@ -74,7 +68,6 @@ function describeWager(w: RouletteWager): string {
   }
 }
 
-/** Server refusals say why; the client should not flatten them into "failed". */
 function refusalMessage(err: unknown): string {
   if (err instanceof ApiError) return err.message;
   return err instanceof Error ? err.message : "the spin could not be placed";
@@ -85,13 +78,12 @@ export function RouletteScreen() {
   const user = useSelector((s: RootState) => s.session.user);
   const currency = useSelector((s: RootState) => s.session.currency);
   const online = useSelector((s: RootState) => s.session.online);
+  const balance = useSelector((s: RootState) => s.session.balance);
 
   const [amount, setAmount] = useState("10");
   const [wager, setWager] = useState<RouletteWager | null>(null);
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<InstantBetResult | null>(null);
-  // the wager that produced `result`, kept separately so changing the selection
-  // after a spin cannot relabel the result that is on screen
   const [resultWager, setResultWager] = useState<RouletteWager | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -130,8 +122,6 @@ export function RouletteScreen() {
         bet: wager,
       });
       setResult(res);
-      // mirror the wallet the service just wrote, rather than decrementing locally:
-      // a win is a credit, and the ledger is the only authority for the balance
       if (res.balance) dispatch(balanceUpdated(res.balance));
     } catch (err) {
       setError(refusalMessage(err));
@@ -140,167 +130,230 @@ export function RouletteScreen() {
     }
   }
 
+  const isWin = result?.outcome.status === "won";
+
   return (
-    <section className="mx-auto w-full max-w-2xl p-4" aria-labelledby="roulette-heading">
-      <div className="flex items-baseline justify-between">
-        <h1 id="roulette-heading" className="text-xl font-bold text-[var(--text-2xl)]">
-          Roulette
-        </h1>
-        <Link to="/fairness" className="text-[var(--text-sm)] font-semibold text-[var(--primary)]">
-          Provably fair
-        </Link>
-      </div>
-      <p className="mt-2 text-sm text-[var(--text-muted)]">
-        Pick a bet, set a stake and spin. The number is drawn from the same committed seed the
-        fairness screen verifies — one request settles the round.
-      </p>
+    <div className="relative min-h-screen overflow-hidden bg-[#07090D]">
+      <SceneBackdrop artwork={ART.roulette} scrim="strong" opacity={0.4} />
 
-      {error ? (
-        <p role="alert" className="mt-3 text-sm text-[var(--danger)]">
-          {error}
-        </p>
-      ) : null}
+      {/* HUD Bar */}
+      <header className="relative z-10 flex items-center justify-between gap-1 border-b border-white/10 bg-[#07090D]/80 px-2 py-3 backdrop-blur-xl sm:gap-3 sm:px-4">
+        <div className="flex min-w-0 items-center gap-1 sm:gap-3">
+          <Link to="/" className="flex min-h-11 shrink-0 items-center gap-2 rounded-lg px-2 py-1.5 text-xs text-[#929BAA] transition hover:text-white sm:px-3 sm:text-sm">
+            ← Lobby
+          </Link>
+          <div className="h-4 w-px bg-white/10" />
+          <h1 className="truncate font-display text-sm font-extrabold tracking-tight text-white sm:text-lg">NEON ROULETTE</h1>
+          <span className="rounded-full bg-[#985BFF]/10 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[#985BFF]">Demo</span>
+        </div>
+        <div className="flex shrink-0 items-center gap-1 sm:gap-4">
+          <div className="flex items-center gap-1 rounded-lg border border-white/10 bg-white/5 px-2 py-1.5 sm:gap-2 sm:px-3">
+            <span className="hidden text-xs text-[#929BAA] sm:inline">Balance</span>
+            <Money value={balance} currency={currency} size="sm" sign="none" className="font-bold text-[#D8B56A]" />
+          </div>
+          <Link to="/fairness" className="hidden text-xs text-[#929BAA] transition hover:text-[#00E5FF] sm:inline">Fair</Link>
+        </div>
+      </header>
 
-      <Card className="mt-4 p-3">
-        <SectionTitle>Wheel</SectionTitle>
-        <div className="mt-3 flex flex-col gap-2">
-          <div className="flex justify-center">
-            {zero.map((n) => (
-              <button
-                key={n}
-                type="button"
-                data-testid={`cell-${n}`}
-                aria-label={`Straight ${n}`}
-                aria-pressed={wager?.kind === "straight" && wager.number === n}
-                onClick={() => setWager({ kind: "straight", number: n })}
-                className="h-10 w-12 rounded-[var(--radius-input)] border text-sm font-bold text-white"
+      {/* Main Game Area */}
+      <main className="relative z-10 flex flex-col items-center gap-6 px-4 py-6">
+        {/* Roulette Wheel Display */}
+        <div className="w-full max-w-2xl">
+          <div className="relative overflow-hidden rounded-3xl border border-white/10 bg-[#10141C] p-6 shadow-2xl">
+            <div className="absolute inset-0 bg-gradient-to-b from-[#985BFF]/5 to-transparent" />
+            <div className="absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-[#985BFF] to-transparent" />
+
+            <SectionTitle>Wheel</SectionTitle>
+
+            {/* Wheel visualization */}
+            <div className="mt-4 flex justify-center">
+              <div
+                className={`relative flex h-32 w-32 items-center justify-center rounded-full border-4 transition-all duration-500 ${
+                  busy ? "animate-spin border-[#985BFF]" : isWin ? "border-[#22C55E] shadow-[0_0_40px_rgba(34,197,94,0.3)]" : "border-[#985BFF]/50"
+                }`}
                 style={{
-                  background: "var(--success)",
-                  outline: wager?.kind === "straight" && wager.number === n ? "2px solid var(--primary)" : "none",
+                  background: "radial-gradient(circle, #1a1a2e, #07090D)",
                 }}
               >
-                {n}
-              </button>
+                <span className="text-4xl font-bold text-white">
+                  {drawn !== null ? drawn : "?"}
+                </span>
+                <div className="absolute inset-0 rounded-full border border-[#985BFF]/20" />
+              </div>
+            </div>
+
+            {/* Zero */}
+            <div className="mt-4 flex justify-center">
+              {zero.map((n) => (
+                <button
+                  key={n}
+                  type="button"
+                  data-testid={`cell-${n}`}
+                  aria-label={`Straight ${n}`}
+                  aria-pressed={wager?.kind === "straight" && wager.number === n}
+                  onClick={() => setWager({ kind: "straight", number: n })}
+                  className={`h-10 w-14 rounded-xl border text-sm font-bold text-white transition-all ${
+                    wager?.kind === "straight" && wager.number === n
+                      ? "border-[#00E5FF] bg-[#00E5FF]/20 shadow-[0_0_15px_rgba(0,229,255,0.3)]"
+                      : "border-white/10 bg-[#22C55E]/20 hover:border-[#00E5FF]/50"
+                  }`}
+                >
+                  {n}
+                </button>
+              ))}
+            </div>
+
+            {/* Number grid */}
+            {[first, second, third].map((row, i) => (
+              <div key={i} className="mt-2 grid grid-cols-6 gap-1 sm:grid-cols-12">
+                {row.map((n) => {
+                  const colour = colourOf(n);
+                  const selected = wager?.kind === "straight" && wager.number === n;
+                  return (
+                    <button
+                      key={n}
+                      type="button"
+                      data-testid={`cell-${n}`}
+                      aria-label={`Straight ${n}`}
+                      aria-pressed={selected}
+                      onClick={() => setWager({ kind: "straight", number: n })}
+                      className={`h-11 rounded-lg border text-xs font-bold text-white transition-all sm:h-9 ${
+                        selected
+                          ? "border-[#00E5FF] bg-[#00E5FF]/20 shadow-[0_0_10px_rgba(0,229,255,0.3)]"
+                          : colour === "red"
+                            ? "border-[#FF3B5C]/30 bg-[#FF3B5C]/10 hover:border-[#FF3B5C]/60"
+                            : "border-white/10 bg-white/5 hover:border-white/20"
+                      }`}
+                    >
+                      {n}
+                    </button>
+                  );
+                })}
+              </div>
             ))}
-          </div>
-          {[first, second, third].map((row, i) => (
-            <div key={i} className="grid grid-cols-12 gap-1">
-              {row.map((n) => {
-                const colour = colourOf(n);
-                const selected = wager?.kind === "straight" && wager.number === n;
+
+            {/* Outside bets */}
+            <div className="mt-4 grid grid-cols-3 gap-2 sm:grid-cols-4">
+              {OUTSIDE_BETS.map((b) => {
+                const selected = wager?.kind === b.kind && (b.number === undefined || b.number === wager.number);
                 return (
                   <button
-                    key={n}
+                    key={wagerKey(b)}
                     type="button"
-                    data-testid={`cell-${n}`}
-                    aria-label={`Straight ${n}`}
+                    data-testid={`outside-${b.kind}-${b.number ?? ""}`}
                     aria-pressed={selected}
-                    onClick={() => setWager({ kind: "straight", number: n })}
-                    className="h-9 rounded-[var(--radius-input)] border text-xs font-bold text-white"
-                    style={{
-                      background: colour === "red" ? "var(--danger)" : "#1a1a1a",
-                      outline: selected ? "2px solid var(--primary)" : "none",
-                    }}
+                    onClick={() => setWager({ kind: b.kind, ...(b.number !== undefined ? { number: b.number } : {}) })}
+                    className={`min-h-[40px] rounded-xl border px-2 text-xs font-bold transition-all ${
+                      selected
+                        ? "border-[#00E5FF] bg-[#00E5FF]/20 text-[#00E5FF] shadow-[0_0_10px_rgba(0,229,255,0.2)]"
+                        : "border-white/10 bg-white/5 text-[#929BAA] hover:border-white/20 hover:text-white"
+                    }`}
                   >
-                    {n}
+                    {b.label}
                   </button>
                 );
               })}
             </div>
-          ))}
-        </div>
-
-        <div className="mt-3 grid grid-cols-3 gap-2">
-          {OUTSIDE_BETS.map((b) => {
-            const selected = wager?.kind === b.kind && (b.number === undefined || b.number === wager.number);
-            return (
-              <button
-                key={wagerKey(b)}
-                type="button"
-                data-testid={`outside-${b.kind}-${b.number ?? ""}`}
-                aria-pressed={selected}
-                onClick={() => setWager({ kind: b.kind, ...(b.number !== undefined ? { number: b.number } : {}) })}
-                className="min-h-[var(--tap-min)] rounded-[var(--radius-input)] border border-[var(--border)] bg-[var(--surface-2)] px-2 text-xs font-bold"
-                style={{ outline: selected ? "2px solid var(--primary)" : "none" }}
-              >
-                {b.label}
-              </button>
-            );
-          })}
-        </div>
-      </Card>
-
-      <Card className="mt-3 p-3">
-        <AmountInput value={amount} onChange={setAmount} min="1" currency={currency} disabled={busy} />
-        <p className="mt-2 text-sm text-[var(--text-muted)]" data-testid="selected-wager">
-          {wager ? `Bet: ${describeWager(wager)}` : "No bet selected"}
-        </p>
-        <Button
-          className="mt-2 w-full"
-          onClick={() => void spin()}
-          loading={busy}
-          disabled={!wager || !amountValid || !online}
-          data-testid="spin"
-        >
-          {busy ? "Spinning…" : "Spin"}
-        </Button>
-        {!online ? (
-          <p className="mt-2 text-xs text-[var(--text-muted)]">
-            You are offline. A spin needs the server, because the server draws the number.
-          </p>
-        ) : null}
-      </Card>
-
-      {result ? (
-        <Card className="mt-3 p-3" data-testid="result">
-          <SectionTitle
-            action={
-              <Badge tone={result.outcome.status === "won" ? "success" : "neutral"}>
-                {result.outcome.status === "won" ? "You won" : "No win"}
-              </Badge>
-            }
-          >
-            Result
-          </SectionTitle>
-          <div className="mt-2 flex items-center gap-3">
-            <span
-              className="grid h-10 w-10 place-items-center rounded-full text-sm font-bold text-white"
-              style={{
-                background:
-                  drawn === null
-                    ? "var(--surface-2)"
-                    : colourOf(drawn) === "green"
-                      ? "var(--success)"
-                      : colourOf(drawn) === "red"
-                        ? "var(--danger)"
-                        : "#1a1a1a",
-              }}
-              data-testid="drawn-number"
-            >
-              {drawn ?? "?"}
-            </span>
-            <div className="text-sm">
-              <p className="font-semibold">{resultWager ? describeWager(resultWager) : "Bet"}</p>
-              <p className="text-[var(--text-muted)]">
-                {result.outcome.status === "won" ? (
-                  <>
-                    Paid <Money value={result.outcome.payout} currency={currency} /> at{" "}
-                    {Number(result.outcome.multiplier).toFixed(2)}×
-                  </>
-                ) : (
-                  <>Stake lost on {drawn ?? "the draw"}</>
-                )}
-              </p>
-            </div>
           </div>
-          {result.outcome.status === "won" && !result.payoutDelivered ? (
-            <p role="alert" className="mt-2 text-sm text-[var(--danger)]">
-              The win was recorded but the payout did not reach your wallet yet. It is logged for
-              reconciliation — contact support if the balance does not update.
+        </div>
+
+        {/* Controls */}
+        <div className="w-full max-w-md">
+          <Card className="border-white/10 bg-[#10141C]/80 p-4 backdrop-blur-xl">
+            <AmountInput value={amount} onChange={setAmount} min="1" currency={currency} disabled={busy} />
+            <p className="mt-2 text-sm text-[#929BAA]" data-testid="selected-wager">
+              {wager ? `Bet: ${describeWager(wager)}` : "No bet selected"}
             </p>
-          ) : null}
-        </Card>
-      ) : null}
-    </section>
+            <Button
+              className="mt-3 w-full"
+              onClick={() => void spin()}
+              loading={busy}
+              disabled={!wager || !amountValid || !online}
+              data-testid="spin"
+              style={{
+                background: "linear-gradient(135deg, #985BFF, #397BFF)",
+                boxShadow: "0 0 30px rgba(152, 91, 255, 0.3)",
+              }}
+            >
+              {busy ? "Spinning…" : "SPIN"}
+            </Button>
+            {!online ? (
+              <p className="mt-2 text-xs text-[#929BAA]">
+                You are offline. A spin needs the server, because the server draws the number.
+              </p>
+            ) : null}
+          </Card>
+        </div>
+
+        {/* Error */}
+        {error ? (
+          <div className="w-full max-w-md rounded-xl border border-[#FF3B5C]/30 bg-[#FF3B5C]/10 p-3 text-sm text-[#FF3B5C]" role="alert">
+            {error}
+          </div>
+        ) : null}
+
+        {/* Result */}
+        {result ? (
+          <div
+            className={`w-full max-w-md rounded-2xl border p-4 transition-all duration-500 ${
+              isWin
+                ? "border-[#22C55E]/30 bg-[#22C55E]/5 shadow-[0_0_40px_rgba(34,197,94,0.15)]"
+                : "border-white/10 bg-[#10141C]/50"
+            }`}
+            data-testid="result"
+          >
+            <div className="flex items-center justify-between">
+              <SectionTitle action={
+                <Badge tone={isWin ? "success" : "neutral"}>
+                  {isWin ? "You won" : "No win"}
+                </Badge>
+              }>
+                Result
+              </SectionTitle>
+            </div>
+            <div className="mt-3 flex items-center gap-4">
+              <div
+                className={`grid h-14 w-14 place-items-center rounded-full text-xl font-bold text-white ${
+                  isWin ? "bg-[#22C55E]/10 ring-2 ring-[#22C55E]/30" : "bg-white/5"
+                }`}
+                style={{
+                  background:
+                    drawn === null
+                      ? "var(--surface-2)"
+                      : colourOf(drawn) === "green"
+                        ? "linear-gradient(135deg, #22C55E, #16A34A)"
+                        : colourOf(drawn) === "red"
+                          ? "linear-gradient(135deg, #FF3B5C, #DC2626)"
+                          : "linear-gradient(135deg, #374151, #1F2937)",
+                }}
+                data-testid="drawn-number"
+              >
+                {drawn ?? "?"}
+              </div>
+              <div className="flex-1">
+                <p className="font-semibold text-white">{resultWager ? describeWager(resultWager) : "Bet"}</p>
+                <p className="text-sm text-[#929BAA]">
+                  {isWin ? (
+                    <>
+                      Paid <Money value={result.outcome.payout} currency={currency} /> at{" "}
+                      <span className="font-bold text-[#22C55E]">{Number(result.outcome.multiplier).toFixed(2)}×</span>
+                    </>
+                  ) : (
+                    <>Stake lost on {drawn ?? "the draw"}</>
+                  )}
+                </p>
+              </div>
+              {isWin ? <PartyPopper size={28} className="text-[var(--success)]" aria-hidden /> : null}
+            </div>
+            {result.outcome.status === "won" && !result.payoutDelivered ? (
+              <p role="alert" className="mt-3 text-sm text-[#FF3B5C]">
+                The win was recorded but the payout did not reach your wallet yet. It is logged for
+                reconciliation — contact support if the balance does not update.
+              </p>
+            ) : null}
+          </div>
+        ) : null}
+      </main>
+    </div>
   );
 }

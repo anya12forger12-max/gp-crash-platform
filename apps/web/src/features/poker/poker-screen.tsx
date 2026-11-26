@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { useDispatch, useSelector } from "react-redux";
 import { Badge, Button, Card, Money, SectionTitle } from "@gp/ui";
+import { Layers3 } from "lucide-react";
 
 import {
   ApiError,
@@ -9,6 +10,7 @@ import {
   type PokerTableData,
 } from "../../api/client.js";
 import { balanceUpdated, type AppDispatch, type RootState } from "../../app/store.js";
+import { ART, PageFrame, PageIntro } from "../../components/visual-system.js";
 
 /**
  * Poker: the shared-table screen.
@@ -44,11 +46,11 @@ function HoleCard({ index, testId }: { index: number; testId: string }) {
   return (
     <div
       data-testid={testId}
-      className="flex h-16 w-11 flex-col items-center justify-center rounded-[var(--radius-input)] border border-[var(--border)] bg-[var(--surface)] text-sm font-bold"
-      style={{ color: red ? "var(--danger)" : "var(--text)" }}
+      className="flex h-20 w-14 flex-col items-center justify-center rounded-xl border-2 border-white/20 bg-white text-lg font-bold shadow-lg transition-transform hover:scale-105"
+      style={{ color: red ? "#FF3B5C" : "#07090D" }}
     >
-      <span>{rank}</span>
-      <span aria-hidden>{suit}</span>
+      <span className="text-xl">{rank}</span>
+      <span aria-hidden className="text-2xl">{suit}</span>
     </div>
   );
 }
@@ -58,13 +60,13 @@ function BackCard({ testId }: { testId: string }) {
     <div
       data-testid={testId}
       aria-label="face-down card"
-      className="grid h-16 w-11 place-items-center rounded-[var(--radius-input)] border border-[var(--border)] text-lg"
+      className="grid h-20 w-14 place-items-center rounded-xl border-2 border-[#985BFF]/30 text-2xl shadow-lg"
       style={{
-        background:
-          "repeating-linear-gradient(45deg, var(--surface-2), var(--surface-2) 4px, var(--surface) 4px, var(--surface) 8px)",
+        background: "linear-gradient(135deg, #1a1a2e, #0f0f1a)",
+        boxShadow: "0 4px 20px rgba(152, 91, 255, 0.2)",
       }}
     >
-      🂠
+      <Layers3 size={26} aria-hidden className="text-[var(--purple)]" />
     </div>
   );
 }
@@ -140,20 +142,18 @@ export function PokerScreen() {
   const iWon = Boolean(resultWinner && user && resultWinner.userId === user.id);
 
   return (
-    <section className="mx-auto w-full max-w-2xl p-4" aria-labelledby="poker-heading">
-      <div className="flex items-baseline justify-between">
-        <h1 id="poker-heading" className="text-xl font-bold text-[var(--text-2xl)]">
-          Poker
-        </h1>
-        <Link to="/fairness" className="text-[var(--text-sm)] font-semibold text-[var(--primary)]">
-          Provably fair
-        </Link>
-      </div>
-      <p className="mt-2 text-sm text-[var(--text-muted)]">
-        2–6 players, one fixed installment per round, four rounds of fold-or-post. One seat left
-        takes the pot; otherwise the river ends in a showdown. No raises and no all-in — the
-        best five of seven takes it.
-      </p>
+    <PageFrame>
+      <PageIntro
+        eyebrow="The table"
+        title="Poker"
+        artwork={ART.poker}
+        description="2–6 players, one fixed installment per round, four rounds of fold-or-post. One seat left takes the pot; otherwise the river ends in a showdown."
+        actions={
+          <Link to="/fairness" className="min-h-11 rounded-[var(--radius-chip)] border border-[var(--hairline)] bg-[var(--glass)] px-4 py-2 text-[var(--text-sm)] font-bold text-[var(--cyan)]">
+            Provably fair
+          </Link>
+        }
+      />
 
       {error ? (
         <p role="alert" className="mt-3 text-sm text-[var(--danger)]">
@@ -345,6 +345,6 @@ export function PokerScreen() {
           ) : null}
         </Card>
       ) : null}
-    </section>
+    </PageFrame>
   );
 }

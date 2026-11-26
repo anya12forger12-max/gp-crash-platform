@@ -120,19 +120,27 @@ export function Skeleton({ className = "" }: { className?: string }) {
 }
 
 export function EmptyState({
-  icon = "🎲",
+  icon = (
+    <svg aria-hidden viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" className="h-7 w-7">
+      <rect x="3" y="3" width="18" height="18" rx="4" />
+      <circle cx="8.5" cy="8.5" r="1" fill="currentColor" stroke="none" />
+      <circle cx="15.5" cy="15.5" r="1" fill="currentColor" stroke="none" />
+      <circle cx="15.5" cy="8.5" r="1" fill="currentColor" stroke="none" />
+      <circle cx="8.5" cy="15.5" r="1" fill="currentColor" stroke="none" />
+    </svg>
+  ),
   title,
   message,
   action,
 }: {
-  icon?: string;
+  icon?: ReactNode;
   title: string;
   message?: string;
   action?: ReactNode;
 }) {
   return (
     <div className="flex flex-col items-center gap-2 px-6 py-10 text-center animate-fade-up">
-      <div aria-hidden className="grid h-16 w-16 place-items-center rounded-2xl bg-[var(--grad-glass)] text-3xl shadow-md ring-1 ring-[var(--hairline)]">
+      <div aria-hidden className="grid h-16 w-16 place-items-center rounded-2xl bg-[var(--grad-glass)] text-[var(--cyan)] shadow-md ring-1 ring-[var(--hairline)]">
         {icon}
       </div>
       <p className="mt-1 font-display text-[var(--text-base)] font-bold text-[var(--text)]">{title}</p>
@@ -145,8 +153,12 @@ export function EmptyState({
 export function ErrorState({ message, onRetry }: { message: string; onRetry?: () => void }) {
   return (
     <div role="alert" className="flex flex-col items-center gap-3 px-6 py-10 text-center animate-fade-up">
-      <div aria-hidden className="grid h-16 w-16 place-items-center rounded-2xl bg-[color-mix(in_srgb,var(--danger)_14%,transparent)] text-3xl ring-1 ring-[color-mix(in_srgb,var(--danger)_30%,transparent)]">
-        ⚠️
+      <div aria-hidden className="grid h-16 w-16 place-items-center rounded-2xl bg-[color-mix(in_srgb,var(--danger)_14%,transparent)] text-[var(--danger)] ring-1 ring-[color-mix(in_srgb,var(--danger)_30%,transparent)]">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" className="h-8 w-8">
+          <path d="M12 3 2.8 19.5h18.4L12 3Z" strokeLinejoin="round" />
+          <path d="M12 9v5" strokeLinecap="round" />
+          <circle cx="12" cy="17" r="1" fill="currentColor" stroke="none" />
+        </svg>
       </div>
       <p className="max-w-sm text-[var(--text-sm)] text-[var(--text-muted)]">{message}</p>
       {onRetry ? (

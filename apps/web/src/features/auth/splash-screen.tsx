@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useDispatch, useSelector } from "react-redux";
 import { Button, Card, ProgressBar } from "@gp/ui";
-import { Plane, ShieldCheck, Zap, RefreshCw, Download, RotateCcw, Smartphone } from "lucide-react";
+import { Dice5, ShieldCheck, Zap, RefreshCw, Download, RotateCcw, Smartphone } from "lucide-react";
 import type { AppDispatch, RootState } from "../../app/store.js";
 import { sessionCleared, sessionRestored, errorRaised, hydrateStoredTokens, tokensHydrated } from "../../app/store.js";
 import { endpoints, isApkDownloadUrl, isVerifiableUpdate, type AppVersionAnswer } from "../../api/client.js";
@@ -199,12 +199,12 @@ export function SplashScreen() {
             className="grid h-24 w-24 animate-float place-items-center rounded-[var(--radius-xl)] text-white shadow-glow"
             style={{ background: "var(--grad-brand)" }}
           >
-            <Plane size={44} strokeWidth={1.8} />
+            <Dice5 size={44} strokeWidth={1.8} />
           </div>
         </div>
         <div className="text-center">
           <h1 className="font-display text-[var(--text-3xl)] font-extrabold tracking-tight">
-            Aviator<span className="text-[var(--accent)]">.</span>
+            NEON<span className="text-[var(--accent)]">VEGAS</span>
           </h1>
           <p className="mt-1 text-[var(--text-sm)] text-[var(--text-muted)]" aria-live="polite">
             {error ?? (checking ? "Checking for updates…" : "Ready")}
@@ -219,7 +219,7 @@ export function SplashScreen() {
             </span>
             <span aria-hidden className="h-3 w-px bg-[var(--hairline)]" />
             <span className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-[var(--text-muted)]">
-              <Zap size={12} className="text-[var(--warning)]" /> instant payouts
+              <Zap size={12} className="text-[var(--warning)]" /> demo credits only
             </span>
           </div>
         </Card>

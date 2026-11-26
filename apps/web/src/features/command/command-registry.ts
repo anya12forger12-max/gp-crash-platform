@@ -153,9 +153,9 @@ export const COMMANDS: readonly CommandDefinition[] = [
   {
     id: "play-crash",
     label: "Play Crash",
-    description: "Open the Aviator-style crash game.",
+    description: "Open the neon crash game.",
     category: "Play",
-    phrases: ["play crash", "crash", "aviator", "open crash"],
+    phrases: ["play crash", "crash", "open crash"],
     keywords: ["plane", "multiplier", "game"],
     route: "/crash",
   },

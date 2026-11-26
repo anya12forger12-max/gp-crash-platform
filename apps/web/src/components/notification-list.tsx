@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useDispatch, useSelector } from "react-redux";
 import { useNavigate } from "react-router-dom";
 import { Badge, Button, EmptyState } from "@gp/ui";
+import { Bell, CircleCheck, CircleX, Gift, Inbox, Rocket, ShieldCheck, Wallet } from "lucide-react";
 import {
   categoryMuteToggled,
   notificationRead,
@@ -14,15 +15,20 @@ import {
 import { isRegisteredRoute } from "../features/command/command-registry.js";
 import { notificationCategory } from "../features/command/notification-category.js";
 
-const TYPE_ICON: Record<string, string> = {
-  "bet.accepted": "✅",
-  "bet.cashed_out": "💰",
-  "bet.rejected": "❌",
-  "round.crashed": "💥",
-  "wallet.update": "🏦",
-  "vip.claimed": "🎁",
-  "responsible-gaming": "🛡️",
+const TYPE_ICON: Record<string, typeof Bell> = {
+  "bet.accepted": CircleCheck,
+  "bet.cashed_out": Rocket,
+  "bet.rejected": CircleX,
+  "round.crashed": Rocket,
+  "wallet.update": Wallet,
+  "vip.claimed": Gift,
+  "responsible-gaming": ShieldCheck,
 };
+
+function TypeIcon({ type }: { type: string }) {
+  const Icon = TYPE_ICON[type] ?? Bell;
+  return <Icon size={18} strokeWidth={1.8} aria-hidden />;
+}
 
 type Filter = "all" | "unread" | NotificationCategory;
 const CATEGORY_LABEL: Record<NotificationCategory, string> = {
@@ -95,7 +101,7 @@ export function NotificationList({ onNavigate }: { onNavigate?: () => void }) {
 
         {visible.length === 0 ? (
           <EmptyState
-            icon="📭"
+            icon={<Inbox size={28} aria-hidden />}
             title={filter === "unread" ? "Nothing unread" : "No notifications here"}
             message="Notifications are created by real events from this session. Nothing is simulated."
           />
@@ -112,7 +118,7 @@ export function NotificationList({ onNavigate }: { onNavigate?: () => void }) {
                       : "border-[color-mix(in_srgb,var(--primary)_35%,transparent)] bg-[color-mix(in_srgb,var(--primary)_8%,transparent)]"
                   }`}
                 >
-                  <span aria-hidden className="shrink-0 text-lg">{TYPE_ICON[n.type] ?? "📢"}</span>
+                  <span aria-hidden className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-[color-mix(in_srgb,var(--cyan)_10%,transparent)] text-[var(--cyan)]"><TypeIcon type={n.type} /></span>
                   <span className="min-w-0 flex-1">
                     <span className="flex items-start gap-2">
                       <span className="text-[var(--text-sm)] font-semibold text-[var(--text)]">{n.title}</span>

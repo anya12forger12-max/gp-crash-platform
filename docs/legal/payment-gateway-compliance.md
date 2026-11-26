@@ -2,7 +2,7 @@
 
 **Document Version:** 1.0  
 **Document Status:** Draft — Pending Legal Review  
-**Application:** Aviator Gaming Platform  
+**Application:** NeonVegas Gaming Platform  
 **Application Owner:** [Legal Name of Individual / Company]  
 **Component:** Services/Payment (`services/payment`)
 
@@ -16,7 +16,7 @@ This document is a **template only**. It has not been reviewed by qualified lega
 
 ## 1. PURPOSE
 
-This document defines the payment gateway licensing and compliance requirements that must be satisfied **before** the Aviator gaming platform processes any real-money payment — whether cryptocurrency deposits/withdrawals or fiat deposits/withdrawals.
+This document defines the payment gateway licensing and compliance requirements that must be satisfied **before** the NeonVegas gaming platform processes any real-money payment — whether cryptocurrency deposits/withdrawals or fiat deposits/withdrawals.
 
 Item 9 of the Financial Regulation section requires:
 
@@ -28,7 +28,7 @@ This document records the controls, disclosures, and operational controls requir
 
 ## 2. SCOPE
 
-This document applies to all payment-related surfaces in the Aviator platform:
+This document applies to all payment-related surfaces in the NeonVegas platform:
 
 | Surface | Endpoint | Description |
 |---------|----------|-------------|

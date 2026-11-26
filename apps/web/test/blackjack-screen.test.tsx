@@ -193,7 +193,8 @@ describe("dealing a hand", () => {
     expect(await screen.findByTestId("player-total")).toHaveProperty("textContent", "You 17");
     // only the up-card counts while the hole card is down
     expect(screen.getByTestId("dealer-total")).toHaveProperty("textContent", "Dealer shows 9");
-    expect(screen.getByTestId("dealer-card-1").textContent).toBe("🂠");
+    expect(screen.getByTestId("dealer-card-1").getAttribute("aria-label")).toBe("face-down card");
+    expect(screen.getByTestId("dealer-card-1").textContent).toBe("");
     expect(screen.getByTestId("dealer-card-0").textContent).toContain("9");
     expect(screen.queryByTestId("result")).toBeNull();
     expect(screen.getByTestId("hit")).toBeTruthy();
@@ -258,7 +259,7 @@ describe("playing a hand", () => {
     expect(result.textContent).toMatch(/You won/i);
     expect(result.textContent).toMatch(/20/);
     // the dealer's cards are revealed only once the hand is settled
-    expect(screen.getByTestId("dealer-card-1").textContent).not.toBe("🂠");
+    expect(screen.getByTestId("dealer-card-1").getAttribute("aria-label")).toBeNull();
     expect(store.getState().session.balance).toBe("1010.00000000");
   });
 

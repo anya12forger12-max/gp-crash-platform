@@ -4,6 +4,8 @@ import { endpoints } from "../../api/client.js";
 import { useDispatch } from "react-redux";
 import { balanceUpdated } from "../../app/store.js";
 import type { AppDispatch } from "../../app/store.js";
+import { Crown } from "lucide-react";
+import { ART, PageFrame, PageIntro } from "../../components/visual-system.js";
 
 type Status = {
   tier: { id: number; name: string; level: number; rakebackPercent?: string };
@@ -47,11 +49,16 @@ export function VipScreen() {
   const hasRakeback = Number(status.rakebackAccrued) > 0;
 
   return (
-    <div className="flex flex-col gap-4 p-3">
-      <SectionTitle>VIP Club</SectionTitle>
+    <PageFrame>
+      <PageIntro
+        eyebrow="Loyalty status"
+        title="VIP Club"
+        artwork={ART.vip}
+        description="Your tier and progress come from the VIP service. Claiming remains a server-authoritative action."
+      />
       <Card className="flex flex-col gap-3 p-4">
         <div className="flex items-center gap-3">
-          <span className="grid h-12 w-12 place-items-center rounded-xl text-2xl" style={{ background: "linear-gradient(135deg, var(--warning), var(--primary))" }}>👑</span>
+          <span aria-hidden className="grid h-12 w-12 place-items-center rounded-xl bg-[var(--grad-gold)] text-[#241a06]"><Crown size={22} /></span>
           <div>
             <p className="text-[var(--text-lg)] font-bold">{status.tier.name}</p>
             <Badge tone="info">Level {status.tier.level}</Badge>
@@ -99,6 +106,6 @@ export function VipScreen() {
           </ul>
         )}
       </Card>
-    </div>
+    </PageFrame>
   );
 }

@@ -2,7 +2,8 @@ import { useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useSelector } from "react-redux";
 import { Button, Card, Money, Chip, EmptyState, SectionTitle, Badge, MovementAmount, ErrorState, TimeAgo, Skeleton } from "@gp/ui";
-import { Bitcoin, Banknote, ArrowDownToLine, ArrowUpFromLine } from "lucide-react";
+import { Bitcoin, Banknote, ArrowDownToLine, ArrowUpFromLine, Coins, ReceiptText, Dice5 } from "lucide-react";
+import { ART, DemoCreditNote, PageFrame, PageIntro, StatTile } from "../../components/visual-system.js";
 import { endpoints } from "../../api/client.js";
 import type { RootState } from "../../app/store.js";
 import type { WalletTransaction } from "../../api/client.js";
@@ -10,11 +11,11 @@ import type { WalletTransaction } from "../../api/client.js";
 type Tab = "deposit" | "withdraw" | "transactions";
 
 const FILTERS = [
-  { id: "all", label: "All", icon: "🧾" },
-  { id: "deposit", label: "Deposits", icon: "⬇️" },
-  { id: "withdraw", label: "Withdrawals", icon: "⬆️" },
-  { id: "bet", label: "Bets", icon: "🎲" },
-  { id: "payout", label: "Payouts", icon: "💰" },
+  { id: "all", label: "All", icon: ReceiptText },
+  { id: "deposit", label: "Deposits", icon: ArrowDownToLine },
+  { id: "withdraw", label: "Withdrawals", icon: ArrowUpFromLine },
+  { id: "bet", label: "Bets", icon: Dice5 },
+  { id: "payout", label: "Payouts", icon: Coins },
 ] as const;
 
 export function WalletScreen() {
@@ -47,19 +48,22 @@ export function WalletScreen() {
   );
 
   return (
-    <div className="flex flex-col gap-4 p-3">
-      <Card
-        className="p-4"
-        style={{ background: "linear-gradient(135deg, color-mix(in srgb, var(--success) 18%, var(--surface)), var(--surface))" }}
-      >
-        <p className="text-[var(--text-xs)] font-semibold uppercase tracking-widest text-[var(--text-muted)]">
-          Available
-        </p>
-        <Money value={balance} currency={currency} size="xl" sign="none" />
-        {/* The wallet balance is the spendable balance; the bonus/escrow split
-         * is optional server-side and not held in client session state, so no
-         * figure is fabricated here. */}
-      </Card>
+    <PageFrame>
+      <PageIntro
+        eyebrow="Credits & movements"
+        title="Wallet"
+        artwork={ART.casino}
+        icon={<Coins size={22} aria-hidden />}
+        description="Move demo credits and review the transactions the wallet service actually recorded."
+        actions={<DemoCreditNote />}
+      />
+      <StatTile
+        label="Available"
+        value={<Money value={balance} currency={currency} size="xl" sign="none" />}
+        hint="The spendable demo-credit balance reported by the wallet service."
+        icon={<Coins size={18} aria-hidden />}
+        tone="gold"
+      />
 
       <div className="flex gap-2">
         {(["deposit", "withdraw", "transactions"] as const).map((t) => (
@@ -98,7 +102,7 @@ export function WalletScreen() {
       {tab === "withdraw" ? (
         <Card className="flex flex-col gap-3 p-3">
           <EmptyState
-            icon="🏦"
+            icon={<ArrowUpFromLine size={28} aria-hidden />}
             title="Withdraw your winnings"
             message="Withdrawals are reviewed by our risk engine. Larger amounts may need a manual approval."
             action={
@@ -116,7 +120,7 @@ export function WalletScreen() {
           <div className="no-scrollbar mb-3 flex gap-2 overflow-x-auto">
             {FILTERS.map((f) => (
               <Chip key={f.id} active={filter === f.id} onClick={() => setFilter(f.id)}>
-                {f.icon} {f.label}
+                <f.icon size={13} aria-hidden /> {f.label}
               </Chip>
             ))}
           </div>
@@ -128,12 +132,12 @@ export function WalletScreen() {
                 {[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-14" />)}
               </div>
             ) : visibleRows.length === 0 ? (
-              <EmptyState icon="🧾" title="No transactions yet" message="Your deposits, bets and payouts will appear here." />
+              <EmptyState icon={<ReceiptText size={28} aria-hidden />} title="No transactions yet" message="Your deposits, bets and payouts will appear here." />
             ) : (
               visibleRows.map((r) => (
                 <div key={r.id} className="flex items-center gap-3 border-b border-[var(--border)] p-3 last:border-0">
-                  <span aria-hidden className="text-xl">
-                    {r.type.includes("bet") ? "🎲" : r.type.includes("payout") ? "💰" : "⬇️"}
+                  <span aria-hidden className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-[color-mix(in_srgb,var(--cyan)_10%,transparent)] text-[var(--cyan)]">
+                    {r.type.includes("bet") ? <Dice5 size={18} /> : r.type.includes("payout") ? <Coins size={18} /> : <ArrowDownToLine size={18} />}
                   </span>
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-[var(--text-sm)] font-semibold capitalize">{r.type.replace(/_/g, " ")}</p>
@@ -157,7 +161,7 @@ export function WalletScreen() {
         Deposits are credited only after network confirmation.
         <Badge tone="info">provably fair</Badge>
       </p>
-    </div>
+    </PageFrame>
   );
 }
 

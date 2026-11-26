@@ -1,5 +1,6 @@
 import { useNavigate } from "react-router-dom";
-import { Button, Card, SectionTitle } from "@gp/ui";
+import { ART, PageFrame, PageIntro } from "../../components/visual-system.js";
+import { Button, Card } from "@gp/ui";
 
 /**
  * Age Verification & Child Protection Policy screen.
@@ -12,13 +13,16 @@ import { Button, Card, SectionTitle } from "@gp/ui";
 export function AgeVerificationPolicyScreen() {
   const navigate = useNavigate();
   return (
-    <div className="mx-auto w-full max-w-3xl p-4">
-      <div className="flex items-center justify-between gap-2">
-        <Button variant="ghost" size="sm" onClick={() => navigate(-1)}>
-          ← Back
-        </Button>
-      </div>
-      <SectionTitle>Age Verification & Child Protection Policy</SectionTitle>
+    <PageFrame>
+      <PageIntro
+        eyebrow="Policy · draft for review"
+        title="Age Verification & Child Protection Policy"
+        artwork={ART.casino}
+        description="Read the committed document copy below. Draft pending legal review."
+        actions={
+          <Button variant="ghost" size="sm" onClick={() => navigate(-1)}>← Back</Button>
+        }
+      />
       <p className="mt-2 text-[var(--text-xs)] text-[var(--text-muted)]">
         Last updated: <span className="font-semibold">[DD/MM/YYYY]</span> —
         Document status:{" "}
@@ -27,7 +31,8 @@ export function AgeVerificationPolicyScreen() {
         </span>
       </p>
 
-      <Card className="mt-4 p-4 overflow-y-auto max-h-[60vh] border border-[var(--border)] bg-[var(--surface-2)] text-[var(--text-sm)] leading-relaxed">
+      <div className="mx-auto w-full max-w-3xl">
+      <Card className="p-4 overflow-y-auto max-h-[60vh] border border-[var(--border)] bg-[var(--surface-2)] text-[var(--text-sm)] leading-relaxed">
         <h2 className="text-[var(--text-base)] font-bold text-[var(--text)] mb-2">
           1. PURPOSE
         </h2>
@@ -38,7 +43,7 @@ export function AgeVerificationPolicyScreen() {
           eligibility requirements.
         </p>
         <p className="mb-2 text-[var(--text)]">
-          The objective is to ensure that Aviator does not expose children to
+          The objective is to ensure that NeonVegas does not expose children to
           inappropriate, restricted, or legally prohibited functionality.
         </p>
 
@@ -307,6 +312,7 @@ export function AgeVerificationPolicyScreen() {
           and gaming-related requirements before implementation or release.
         </p>
       </Card>
-    </div>
+      </div>
+    </PageFrame>
   );
 }
