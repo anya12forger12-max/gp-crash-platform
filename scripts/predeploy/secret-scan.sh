@@ -16,10 +16,11 @@ check() {
 check "no PEM private keys in tracked files" \
   git grep -q --no-color -E "-----BEGIN (RSA )?PRIVATE KEY-----" HEAD -- ':!*.lock' ':!pnpm-lock.yaml' ':!*.md'
 
-# No tracked .env* file may hold real values; only .env.example templates are
-# allowed. The previous check matched only a bare `.env`, so variants such as
-# `.env.production.local` could be committed with live credentials.
-tracked_env="$(git ls-files | grep -E '(^|/)\.env(\.|$)' | grep -vE '(^|/)\.env\.example$' || true)"
+# No tracked .env* file may hold real values; only `*.example` templates are
+# allowed (e.g. .env.example and .env.production.example). The previous check
+# matched only a bare `.env`, so variants such as `.env.production.local` could
+# be committed with live credentials.
+tracked_env="$(git ls-files | grep -E '(^|/)\.env(\.|$)' | grep -vE '(^|/)\.env\.example$|(^|/)\.env\.[^/]+\.example$' || true)"
 if [ -n "$tracked_env" ]; then
   echo "FAIL: tracked environment file with possible secrets:"
   echo "$tracked_env"
