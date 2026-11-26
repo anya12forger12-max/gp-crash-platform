@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach } from "vitest";
 import { randomUUID } from "node:crypto";
 import { batchCreditKey, runBatchCredit, sumCommissions, type BatchWallet } from "../src/batch.js";
 import type { CommissionRow } from "../src/repo.js";
+import { walletCreditOutcome } from "../src/wallet-credit.js";
 import { FakeReferralRepository } from "./fake-repo.js";
 
 /** Mirrors `wallet_transactions.idempotency_key varchar(128)` + unique. */
@@ -33,8 +34,8 @@ const walletDouble = () => {
   const calls: Array<{ userId: string; amount: string; idempotencyKey: string }> = [];
   const credit: BatchWallet["credit"] = async (input) => {
     calls.push(input);
-    if (input.idempotencyKey.length > KEY_COLUMN_LIMIT) return false;
-    return true;
+    if (input.idempotencyKey.length > KEY_COLUMN_LIMIT) return "rejected";
+    return "credited";
   };
   return { credit, calls };
 };
@@ -88,6 +89,17 @@ describe("sumCommissions", () => {
 
   it("emits a fixed 8-decimal string", () => {
     expect(sumCommissions([{ amount: "1" }, { amount: "0.5" }]).toFixed(8)).toBe("1.50000000");
+  });
+});
+
+describe("walletCreditOutcome", () => {
+  it("distinguishes a definite refusal from a lost response", () => {
+    expect(walletCreditOutcome({ ok: true, status: 200 })).toBe("credited");
+    expect(walletCreditOutcome({ ok: false, status: 422 })).toBe("rejected");
+    // These all leave money state unknown: the wallet may have committed first.
+    for (const status of [408, 409, 429, 500, 502, 503]) {
+      expect(walletCreditOutcome({ ok: false, status })).toBe("ambiguous");
+    }
   });
 });
 
@@ -158,7 +170,7 @@ describe("runBatchCredit", () => {
       row({ referrerId, amount: "2.00000000" }),
       row({ referrerId, amount: "3.00000000" }),
     );
-    const rejecting: BatchWallet = { credit: async () => false };
+    const rejecting: BatchWallet = { credit: async () => "rejected" };
 
     const first = await runBatchCredit(repo, rejecting);
     expect(first).toEqual({ credited: 0, failed: 1 });
@@ -169,6 +181,62 @@ describe("runBatchCredit", () => {
     const second = await runBatchCredit(repo, wallet);
     expect(second).toEqual({ credited: 1, failed: 0 });
     expect(onlyCall(wallet.calls).idempotencyKey).toBe(keyBefore);
+    expect(repo.commissions.every((c) => c.credited)).toBe(true);
+  });
+
+  it("does not pay C1 twice when its wallet reply was lost and C2 arrives", async () => {
+    const referrerId = randomUUID();
+    const c1 = row({ referrerId, amount: "10.00000000" });
+    repo.commissions.push(c1);
+
+    // Model Wallet's own idempotency ledger: a key is paid exactly once, but
+    // the HTTP response for the first commit never reaches the caller.
+    const walletPaid = new Map<string, string[]>();
+    const calls: Array<{ idempotencyKey: string; amount: string }> = [];
+    let first = true;
+    const flaky: BatchWallet = {
+      credit: async (input) => {
+        calls.push({ idempotencyKey: input.idempotencyKey, amount: input.amount });
+        const paid = walletPaid.get(input.idempotencyKey) ?? [];
+        walletPaid.set(input.idempotencyKey, paid);
+        if (paid.length === 0) {
+          paid.push(input.amount);
+          if (first) {
+            first = false;
+            return "ambiguous";
+          }
+        }
+        return "credited";
+      },
+    };
+
+    const firstRun = await runBatchCredit(repo, flaky);
+    expect(firstRun).toEqual({ credited: 0, failed: 1 });
+    const k1 = calls[0]!.idempotencyKey;
+    // An ambiguous outcome must NOT release the claim: the stored key is the
+    // only thing tying a retry to the payment Wallet already made.
+    expect(repo.commissions[0]!.creditKey).toBe(k1);
+    expect(repo.commissions[0]!.creditClaimedAt).not.toBeNull();
+
+    const c2 = row({ referrerId, amount: "7.00000000" });
+    repo.commissions.push(c2);
+    // Age the in-flight claim past the retry window; C2 has no key at all.
+    repo.commissions[0]!.creditClaimedAt = new Date(Date.now() - 61_000).toISOString();
+
+    const replay = await runBatchCredit(repo, flaky);
+    expect(replay).toEqual({ credited: 1, failed: 0 });
+    expect(calls[1]!.idempotencyKey).toBe(k1);
+    expect(calls[1]!.amount).toBe("10.00000000");
+    expect(walletPaid.get(k1)).toEqual(["10.00000000"]);
+    expect(repo.commissions.find((c) => c.id === c1.id)!.credited).toBe(true);
+    expect(repo.commissions.find((c) => c.id === c2.id)!.credited).toBe(false);
+
+    const next = await runBatchCredit(repo, flaky);
+    expect(next).toEqual({ credited: 1, failed: 0 });
+    expect(calls).toHaveLength(3);
+    expect(calls[2]!.idempotencyKey).not.toBe(k1);
+    expect(calls[2]!.amount).toBe("7.00000000");
+    expect(walletPaid.get(calls[2]!.idempotencyKey)).toEqual(["7.00000000"]);
     expect(repo.commissions.every((c) => c.credited)).toBe(true);
   });
 

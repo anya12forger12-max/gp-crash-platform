@@ -7,6 +7,7 @@ import { ERROR_CODES, toDecimal, type ApiErrorResponse, type ApiSuccessResponse,
 import type { ReferralEnv } from "./env.js";
 import type { ReferralRepository } from "./repo.js";
 import { buildChain, isValidCode, normaliseCode, parseTierPercents } from "./referral.js";
+import type { WalletCreditClient } from "./wallet-credit.js";
 
 declare module "fastify" {
   interface FastifyRequest {
@@ -34,7 +35,7 @@ export interface ReferralAppDeps {
   repo: ReferralRepository;
   publish?: (type: InternalEventType, payload: Record<string, unknown>) => Promise<unknown>;
   /** Wallet internal client, used to move accrued commission into the balance. */
-  wallet?: { credit(input: { userId: string; amount: string; type: string; referenceType: string; referenceId: string; idempotencyKey: string }): Promise<boolean> } | null;
+  wallet?: WalletCreditClient | null;
   /** Auth internal client, used to reject same-device self-referral. */
   auth?: { getUserIdsForDevice(deviceId: string): Promise<string[]> } | null;
   /** Public base URL used to build the shareable link / deep link. */
@@ -232,7 +233,7 @@ export async function buildReferralService(deps: ReferralAppDeps): Promise<Fasti
       return deny(reply, 422, ERROR_CODES.VALIDATION_ERROR, "nothing to claim");
     }
 
-    const ok = await deps.wallet.credit({
+    const outcome = await deps.wallet.credit({
       userId,
       amount: total.toFixed(8),
       type: "referral_commission",
@@ -240,15 +241,19 @@ export async function buildReferralService(deps: ReferralAppDeps): Promise<Fasti
       referenceId: userId,
       idempotencyKey: creditKey,
     });
-    if (!ok) {
-      // The wallet said no: nothing moved, so release the claim for a later retry.
-      await repo.releaseClaimedCommissions(mine.map((r) => r.id), creditKey);
-      return deny(reply, 502, ERROR_CODES.SERVICE_UNAVAILABLE, "wallet rejected the credit");
+    if (outcome === "credited") {
+      await repo.markCredited(mine.map((r) => r.id), creditKey);
+      return reply.code(200).send(success({ claimed: total.toFixed(8), count: mine.length }, reqId(req)));
     }
-    await repo.markCredited(mine.map((r) => r.id), creditKey);
-    // A crash before that confirmation leaves the rows in flight with the same
-    // key; after the retry window they are replayed rather than paid twice.
-    return reply.code(200).send(success({ claimed: total.toFixed(8), count: mine.length }, reqId(req)));
+    if (outcome === "ambiguous") {
+      // The wallet may have committed under `creditKey` before the response was
+      // lost. Keep the key: once the retry window passes, claimUncreditedForReferrer
+      // replays this exact set/key even if a new commission has arrived meanwhile.
+      return deny(reply, 503, ERROR_CODES.SERVICE_UNAVAILABLE, "wallet credit outcome unknown");
+    }
+    // A definite refusal moved no money, so release the rows for a later retry.
+    await repo.releaseClaimedCommissions(mine.map((r) => r.id), creditKey);
+    return deny(reply, 502, ERROR_CODES.SERVICE_UNAVAILABLE, "wallet rejected the credit");
   });
 
   // ---- internal: auth asks us to map relations on registration ----

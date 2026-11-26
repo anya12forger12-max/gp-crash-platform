@@ -3,6 +3,7 @@ import { referralEnvSchema, type ReferralEnv } from "../src/env.js";
 import { buildReferralService } from "../src/app.js";
 import { FakeReferralRepository } from "./fake-repo.js";
 import { batchCreditKey, runBatchCredit } from "../src/batch.js";
+import type { WalletCreditClient } from "../src/wallet-credit.js";
 import {
   DEFAULT_TIER_PERCENTS,
   buildChain,
@@ -137,7 +138,7 @@ describe("referral service HTTP", () => {
       wallet: {
         credit: async (input) => {
           credits.push({ userId: input.userId, amount: input.amount, idempotencyKey: input.idempotencyKey });
-          return true;
+          return "credited";
         },
       },
       auth: { getUserIdsForDevice: async () => [] },
@@ -299,7 +300,7 @@ describe("referral service HTTP", () => {
     const batch = await runBatchCredit(repo, {
       credit: async (input) => {
         credits.push({ userId: input.userId, amount: input.amount, idempotencyKey: input.idempotencyKey });
-        return true;
+        return "credited";
       },
     });
     expect(batch).toEqual({ credited: 0, failed: 0 });
@@ -328,6 +329,63 @@ describe("referral service HTTP", () => {
     await repo.markCredited(replay.rows.map((r) => r.id), replay.creditKey);
     const afterConfirmation = await repo.claimUncreditedForReferrer("user-1", 1000);
     expect(afterConfirmation.rows).toHaveLength(0);
+  });
+
+  it("replays the SAME claim key after a lost wallet response, even when a new commission arrived", async () => {
+    const walletPaid = new Map<string, string[]>();
+    const calls: Array<{ amount: string; idempotencyKey: string }> = [];
+    let first = true;
+    const flaky: WalletCreditClient = {
+      credit: async (input) => {
+        calls.push({ amount: input.amount, idempotencyKey: input.idempotencyKey });
+        const paid = walletPaid.get(input.idempotencyKey) ?? [];
+        walletPaid.set(input.idempotencyKey, paid);
+        if (paid.length === 0) {
+          paid.push(input.amount);
+          if (first) {
+            first = false;
+            return "ambiguous";
+          }
+        }
+        return "credited";
+      },
+    };
+    const app = await buildReferralService({ env, repo, wallet: flaky, auth: null });
+
+    const c1 = await repo.insertCommission({
+      referrerId: "user-1", referredId: "referee-lost", betId: "bet-lost", roundId: "r-lost",
+      tierLevel: 1, amount: "9.00000000",
+    });
+    const firstRes = await app.inject({ method: "POST", url: "/v1/referral/claim", headers: auth });
+    expect(firstRes.statusCode).toBe(503);
+    expect(calls).toHaveLength(1);
+    const k1 = calls[0]!.idempotencyKey;
+    // The claim is deliberately retained: it is the only proof that Wallet may
+    // already hold the money under K1.
+    expect(repo.commissions[0]!.creditKey).toBe(k1);
+    expect(repo.commissions[0]!.creditClaimedAt).not.toBeNull();
+
+    await repo.insertCommission({
+      referrerId: "user-1", referredId: "referee-new", betId: "bet-new", roundId: "r-new",
+      tierLevel: 1, amount: "3.00000000",
+    });
+    repo.commissions[0]!.creditClaimedAt = new Date(Date.now() - 61_000).toISOString();
+
+    const replay = await app.inject({ method: "POST", url: "/v1/referral/claim", headers: auth });
+    expect(replay.statusCode).toBe(200);
+    expect(replay.json().data).toMatchObject({ claimed: "9.00000000", count: 1 });
+    expect(calls[1]!.idempotencyKey).toBe(k1);
+    // A new key derived from {C1, C2} would have paid C1 again.
+    expect(walletPaid.get(k1)).toEqual(["9.00000000"]);
+    expect(repo.commissions.find((c) => c.id === c1!.id)!.credited).toBe(true);
+
+    const next = await app.inject({ method: "POST", url: "/v1/referral/claim", headers: auth });
+    expect(next.statusCode).toBe(200);
+    expect(next.json().data).toMatchObject({ claimed: "3.00000000", count: 1 });
+    expect(calls).toHaveLength(3);
+    expect(calls[2]!.idempotencyKey).not.toBe(k1);
+    expect(walletPaid.get(calls[2]!.idempotencyKey)).toEqual(["3.00000000"]);
+    await app.close();
   });
 
   it("503s the claim when no wallet is configured rather than losing the commission", async () => {
