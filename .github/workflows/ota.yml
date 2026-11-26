@@ -64,7 +64,10 @@ jobs:
           activate="${INPUT_ACTIVATE:-false}"
 
           configured=false
-          if [ -n "${OTA_URL:-}" ] && [ -n "${OTA_SERVICE_TOKEN:-}" ] && \
+          # OTA_SERVICE_TOKEN is sent in a header. Never enable a publish that
+          # would hand it to a plaintext endpoint; the local default in the
+          # publisher is only for development, not for CI registration.
+          if [[ "${OTA_URL:-}" == https://* ]] && [ -n "${OTA_SERVICE_TOKEN:-}" ] && \
              { [ -n "${OTA_BUNDLE_DIR:-}" ] || \
                { [ -n "${OTA_S3_ENDPOINT:-}" ] && [ -n "${OTA_S3_BUCKET:-}" ] && \
                  [ -n "${OTA_S3_ACCESS_KEY_ID:-}" ] && [ -n "${OTA_S3_SECRET_ACCESS_KEY:-}" ]; }; }; then
@@ -72,7 +75,7 @@ jobs:
           fi
           echo "configured=$configured" >&2
           if [ "$configured" != true ]; then
-            echo "OTA_URL / OTA_SERVICE_TOKEN / upload target are not configured; skipping publish."
+            echo "OTA_URL must be HTTPS and OTA_SERVICE_TOKEN / upload target must be configured; skipping publish."
           fi
           {
             echo "enabled=$configured"

@@ -47,8 +47,10 @@ class FakeTournamentsRepository implements TournamentsRepository {
   tournaments: TournamentRow[] = [];
   entries: EntryRow[] = [];
   settledMarks: string[] = [];
+  failReads = false;
 
   async listTournaments(filter: { status?: TournamentStatus; limit: number }) {
+    if (this.failReads) throw new Error("database unavailable");
     return this.tournaments
       .filter((t) => (filter.status ? t.status === filter.status : true))
       .slice(0, filter.limit);
@@ -220,6 +222,17 @@ describe("tournaments service", () => {
 
   it("answers its health check", async () => {
     expect((await h.app.inject({ method: "GET", url: "/health" })).statusCode).toBe(200);
+  });
+
+  it("reports readiness only while its database is readable", async () => {
+    const ready = await h.app.inject({ method: "GET", url: "/ready" });
+    expect(ready.statusCode).toBe(200);
+    expect(ready.json()).toEqual({ status: "ready" });
+
+    h.repo.failReads = true;
+    const notReady = await h.app.inject({ method: "GET", url: "/ready" });
+    expect(notReady.statusCode).toBe(503);
+    expect(notReady.json()).toEqual({ status: "not_ready", reason: "database unavailable" });
   });
 
   it("takes the entry fee exactly once and credits the pool", async () => {

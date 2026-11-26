@@ -13,6 +13,9 @@ afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
   localStorage.clear();
+  // The boot test below installs an own property to model a desktop machine.
+  // Removing it restores jsdom's prototype value for every other test.
+  delete (navigator as Navigator & { hardwareConcurrency?: number }).hardwareConcurrency;
 });
 
 describe("environment orchestration", () => {
@@ -116,6 +119,10 @@ describe("optional boot sequence", () => {
   });
 
   it("can be skipped and remembers the preference", async () => {
+    // GitHub runners expose hardwareConcurrency=2, which intentionally disables
+    // the optional boot sequence. The test is about Skip, not device detection,
+    // so model a desktop here instead of depending on the runner's CPU count.
+    Object.defineProperty(navigator, "hardwareConcurrency", { value: 8, configurable: true });
     render(<BootSequence />);
     const skip = await screen.findByRole("button", { name: /skip intro/i });
     fireEvent.click(skip);

@@ -52,7 +52,9 @@ USER node
 EXPOSE <port>
 HEALTHCHECK CMD wget -qO- http://localhost:<port>/health || exit 1
 CMD ["node", "services/<name>/dist/index.js"]
-Images tagged registry/<name>:<git-sha> and :latest
+Images tagged registry/<name>:<git-sha> only; CI does not publish a `:latest` alias.
+Set `IMAGE_TAG` (the git SHA selected by CI) before any manual Compose pull or deploy;
+`infra/docker-compose.prod.yml` requires it rather than falling back to `:latest`.
 Pushed to GitHub Container Registry (ghcr.io) or Docker Hub
 apps/web and apps/admin built as static files (Nginx image or uploaded to CDN)
 4. Local Deployment

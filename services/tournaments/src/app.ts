@@ -242,6 +242,17 @@ export async function buildTournamentsService(
 
   app.get("/health", async (_req, reply) => reply.code(200).send({ status: "ok", service: "tournaments" }));
 
+  // Kubernetes probes this route. A tournament service that cannot read its own
+  // database must not receive traffic, even though its process is still up.
+  app.get("/ready", async (_req, reply) => {
+    try {
+      await opts.repo.listTournaments({ limit: 1 });
+      return reply.code(200).send({ status: "ready" });
+    } catch {
+      return reply.code(503).send({ status: "not_ready", reason: "database unavailable" });
+    }
+  });
+
   app.get("/v1/tournaments", async (req, reply) => {
     const q = req.query as { status?: string; limit?: string };
     const status = q.status as TournamentStatus | undefined;
