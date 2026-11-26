@@ -43,5 +43,23 @@ for f in $(git ls-files | grep -E 'google-services\.json|GoogleService-Info\.pli
 done
 [ "$fail" -eq 0 ] && echo "PASS: no real Firebase config tracked" || true
 
+# The generated stack file must not carry usable credentials, even "local" ones.
+# It is allowed to reference the operator's environment (see .env.example).
+if grep -nE 'gp_dev_password|local-(admin|access|refresh|internal-service|otp)-secret|LLLLLLLLLLLLLLLL' infra/docker-compose.stack.yml 2>/dev/null; then
+  echo "FAIL: hardcoded credential in infra/docker-compose.stack.yml"
+  fail=1
+else
+  echo "PASS: stack file contains no hardcoded credentials"
+fi
+
+# No tracked source/config file may contain a high-confidence secret assignment.
+# .env.example is a template and is intentionally excluded.
+if git grep -n -I -E '(AKIA[0-9A-Z]{16}|ghp_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{40,}|sk-[A-Za-z0-9]{32,}|xox[baprs]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{35}|-----BEGIN (RSA |EC |OPENSSH |PGP )?PRIVATE KEY-----)' HEAD -- ':!*.lock' ':!pnpm-lock.yaml' ':!*.md' ':!*.example' ':!**/testdata/**' 2>/dev/null; then
+  echo "FAIL: tracked file contains a high-confidence secret"
+  fail=1
+else
+  echo "PASS: no high-confidence secrets in tracked files"
+fi
+
 echo "secret-scan: $([ "$fail" -eq 0 ] && echo PASS || echo FAIL)"
 exit "$fail"
