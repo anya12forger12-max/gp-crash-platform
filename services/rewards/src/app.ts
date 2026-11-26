@@ -245,6 +245,13 @@ export async function buildRewardsService(opts: BuildRewardsServiceOptions): Pro
 
   // A player's own progress. Behind the user header, so a client cannot ask for
   // somebody else's figures.
+  app.get("/v1/rewards/claims", async (req, reply) => {
+    const userId = authedUserId(req);
+    if (!userId) return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "authentication required");
+    const items = await opts.repo.listClaims(userId, 50);
+    return publicSend(req, { items });
+  });
+
   app.get("/v1/rewards/progress", async (req, reply) => {
     const userId = authedUserId(req);
     if (!userId) return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "authentication required");

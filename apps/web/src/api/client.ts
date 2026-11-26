@@ -574,6 +574,18 @@ export const endpoints = {
       period: string;
       entries: Array<{ rank: number; userId: string; username: string; totalPayout: string; bestMultiplier: string }>;
     }>(`/v1/leaderboard?period=${period}`),
+  rewardsCatalogue: () =>
+    api<{ monetaryEnabled: boolean; items: Array<{ code: string; name: string; description: string; kind: string; metric: string; target: string; repeatable: boolean; active: boolean; amount?: string }> }>(
+      "/v1/rewards",
+    ),
+  rewardsProgress: () =>
+    api<{ items: Array<{ reward: { code: string; name: string; description: string; kind: string; metric: string; target: string; repeatable: boolean; active: boolean; amount?: string }; reached: boolean; status: string; reason: string | null }> }>(
+      "/v1/rewards/progress",
+    ),
+  rewardsClaims: () =>
+    api<{ items: Array<{ id: string; rewardCode: string; kind: string; amount: string; createdAt: string }> }>("/v1/rewards/claims"),
+  claimReward: (rewardCode: string) =>
+    api<{ claimed: boolean; reward: { code: string; name: string } }>("/v1/rewards/claim", { method: "POST", body: { rewardCode } }),
   /**
    * Legacy Aviator Top tab: individual settled wins over a rolling day/month/
    * year. Distinct from `leaderboard`, which ranks players by total payout.

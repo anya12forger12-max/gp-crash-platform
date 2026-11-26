@@ -20,6 +20,7 @@ const HistoryDetailScreen = lazy(() => import("../features/history/history-scree
 const ProfileScreen = lazy(() => import("../features/profile/profile-screen.js").then(m => ({ default: m.ProfileScreen })));
 const VipScreen = lazy(() => import("../features/vip/vip-screen.js").then(m => ({ default: m.VipScreen })));
 const LeaderboardScreen = lazy(() => import("../features/leaderboard/leaderboard-screen.js").then(m => ({ default: m.LeaderboardScreen })));
+const ProgressionScreen = lazy(() => import("../features/progression/progression-screen.js").then(m => ({ default: m.ProgressionScreen })));
 const SettingsScreen = lazy(() => import("../features/settings/settings-screen.js").then(m => ({ default: m.SettingsScreen })));
 const ReferralScreen = lazy(() => import("../features/referral/referral-screen.js").then(m => ({ default: m.ReferralScreen })));
 const FairnessScreen = lazy(() => import("../features/fairness/fairness-screen.js").then(m => ({ default: m.FairnessScreen })));
@@ -112,6 +113,7 @@ export function AppRouter() {
                     <Route path="/vip" element={<VipScreen />} />
                     <Route path="/referral" element={<ReferralScreen />} />
                     <Route path="/leaderboard" element={<LeaderboardScreen />} />
+                    <Route path="/progression" element={<ProgressionScreen />} />
                     <Route path="/wallet/deposit/crypto" element={<CryptoDepositScreen />} />
                     <Route path="/wallet/deposit/fiat" element={<FiatDepositScreen />} />
                     <Route path="/wallet/withdraw" element={<WithdrawScreen />} />
