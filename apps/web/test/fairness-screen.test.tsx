@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent, waitFor, cleanup } from "@testing-library/react";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
 
-import { serverSeedHash } from "@gp/shared-types";
+import { computeCrashPoint, serverSeedHash } from "@gp/shared-types";
 import { FairnessScreen } from "../src/features/fairness/fairness-screen.js";
 import { endpoints } from "../src/api/client.js";
 
@@ -27,11 +27,18 @@ vi.mock("../src/api/client.js", async () => {
   );
   return {
     ...actual,
-    endpoints: { ...actual.endpoints, fairnessSeeds: vi.fn() },
+    endpoints: {
+      ...actual.endpoints,
+      fairnessSeeds: vi.fn(),
+      fairnessVerify: vi.fn(),
+      gameRules: vi.fn(),
+    },
   };
 });
 
 const fairnessSeeds = endpoints.fairnessSeeds as unknown as ReturnType<typeof vi.fn>;
+const fairnessVerify = endpoints.fairnessVerify as unknown as ReturnType<typeof vi.fn>;
+const gameRules = endpoints.gameRules as unknown as ReturnType<typeof vi.fn>;
 const SEED = "server-seed-0001";
 
 function renderPage() {
@@ -45,6 +52,27 @@ function renderPage() {
 beforeEach(() => {
   vi.clearAllMocks();
   fairnessSeeds.mockResolvedValue({ clientSeed: "abc", serverSeedHash: serverSeedHash(SEED), nonce: 3 });
+  fairnessVerify.mockResolvedValue({
+    roundId: "round-1",
+    game: "crash",
+    serverSeed: SEED,
+    clientSeed: "salt-1",
+    nonce: 3,
+    crashPoint: "1.00",
+    verifiedAt: new Date().toISOString(),
+  });
+  gameRules.mockResolvedValue({
+    game: "crash",
+    summary: "",
+    howToPlay: [],
+    rtp: { declared: "99.00000000", houseEdge: "0.01000000", basis: "" },
+    limits: {
+      minBet: "1.00000000", maxBet: "1000000.00000000", maxPayout: "1000000.00000000",
+      autoCashoutMin: "1.01000000", autoCashoutMax: "1000.00000000",
+    },
+    fairness: { algorithm: "", commitment: "", derivation: "", reveal: "" },
+    responsibleGaming: "",
+  });
 });
 
 afterEach(() => {
@@ -94,5 +122,64 @@ describe("the fairness page", () => {
     fireEvent.click(screen.getByRole("button", { name: /fetch the current round/i }));
     await waitFor(() => expect(screen.getByTestId("verdict")).toBeTruthy());
     expect(screen.getByTestId("verdict").textContent).toMatch(/could not be loaded/i);
+  });
+
+  it("prefills a settled round and recomputes its crash point from server-derived inputs", async () => {
+    const clientSeed = "salt-1";
+    const crashPoint = computeCrashPoint(SEED, clientSeed, 3, 0.01).toFixed(2);
+    fairnessVerify.mockResolvedValue({
+      roundId: "round-1",
+      game: "crash",
+      serverSeed: SEED,
+      clientSeed,
+      nonce: 3,
+      crashPoint,
+      verifiedAt: new Date().toISOString(),
+    });
+    render(
+      <MemoryRouter initialEntries={[{ pathname: "/fairness/verify/round-1", state: { commitment: serverSeedHash(SEED) } }]}>
+        <Routes>
+          <Route path="/fairness/verify/:roundId" element={<FairnessScreen />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => expect((screen.getByTestId("published-crash-point") as HTMLInputElement).value).toBe(crashPoint));
+    expect((screen.getByTestId("round-client-seed") as HTMLInputElement).value).toBe(clientSeed);
+    expect((screen.getByTestId("round-nonce") as HTMLInputElement).value).toBe("3");
+    // The commitment comes from the history deep link, never from hashing the
+    // revealed seed itself; otherwise the check would be circular.
+    expect((screen.getByTestId("expected-commitment") as HTMLInputElement).value).toBe(serverSeedHash(SEED));
+
+    fireEvent.click(screen.getByRole("button", { name: /^verify$/i }));
+    await waitFor(() => expect(screen.getByTestId("verdict").textContent).toMatch(/recomputes to/i));
+    expect(screen.getByTestId("computed-crash").textContent).toContain(`${crashPoint}×`);
+    expect(screen.getByTestId("computed-crash").textContent).toContain("commitment matches");
+    expect(screen.getByTestId("computed-crash").textContent).toContain("crash point matches");
+  });
+
+  it("does not pass a round whose crash point was altered", async () => {
+    const clientSeed = "salt-1";
+    fairnessVerify.mockResolvedValue({
+      roundId: "round-1",
+      game: "crash",
+      serverSeed: SEED,
+      clientSeed,
+      nonce: 3,
+      crashPoint: "9.99",
+      verifiedAt: new Date().toISOString(),
+    });
+    render(
+      <MemoryRouter initialEntries={[{ pathname: "/fairness/verify/round-1", state: { commitment: serverSeedHash(SEED) } }]}>
+        <Routes>
+          <Route path="/fairness/verify/:roundId" element={<FairnessScreen />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => expect((screen.getByTestId("published-crash-point") as HTMLInputElement).value).toBe("9.99"));
+    fireEvent.click(screen.getByRole("button", { name: /^verify$/i }));
+    await waitFor(() => expect(screen.getByTestId("verdict").textContent).toMatch(/does not match the published result/i));
+    expect(screen.getByTestId("computed-crash").textContent).toContain("crash point differs");
   });
 });

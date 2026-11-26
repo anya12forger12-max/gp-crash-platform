@@ -40,6 +40,9 @@ const PUBLIC_PATHS = new Set<string>([
   "/v1/app/version",
   "/v1/payments/webhook/crypto",
   "/v1/payments/webhook/fiat",
+  // The rules/RTP disclosure is pre-play information, not player data. A signed-in
+  // client fetches it anonymously so a missing/expired token cannot hide the terms.
+  "/v1/games/rules",
   // Admin login mints the admin JWT from email+password+TOTP (no bearer yet).
   "/v1/admin/auth/login",
   // The original Aviator frontend has no bearer token: it authenticates the
@@ -71,6 +74,9 @@ const RATE_LIMITED_PUBLIC_PATHS = new Set<string>([
   "/v1/auth/login",
   "/v1/auth/refresh",
   "/v1/admin/auth/login",
+  // Public, but cheap to bound per IP: this is a static disclosure with no
+  // credentials, and a browser may open it on every crash screen.
+  "/v1/games/rules",
 ]);
 
 /**

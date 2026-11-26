@@ -81,6 +81,30 @@ describe("game-service routes", () => {
     await app.close();
   });
 
+  it("GET /v1/games/rules discloses how-to, theoretical RTP and limits without a token", async () => {
+    const { app } = await buildApp();
+    const res = await app.inject({ method: "GET", url: "/v1/games/rules" });
+    expect(res.statusCode).toBe(200);
+    const data = res.json().data;
+    expect(data.game).toBe("crash");
+    expect(data.howToPlay.length).toBeGreaterThan(0);
+    expect(data.rtp.declared).toBe("99");
+    expect(data.rtp.houseEdge).toBe("0.01");
+    expect(data.rtp.basis).toMatch(/theoretical/i);
+    expect(data.limits.minBet).toBe("1");
+    expect(data.limits.maxBet).toBe("1000000");
+    expect(data.limits.maxPayout).toBe("1000000");
+    expect(data.limits.autoCashoutMin).toBe("1.01000000");
+    expect(data.limits.autoCashoutMax).toBe("1000.00000000");
+    expect(data.fairness.algorithm).toMatch(/HMAC-SHA256/);
+    // The disclosure is pre-play information. Publishing a seed, outcome or
+    // balance here would leak the commitment before betting closes.
+    expect(data.serverSeed).toBeUndefined();
+    expect(data.crashPoint).toBeUndefined();
+    expect(data.balance).toBeUndefined();
+    await app.close();
+  });
+
   it("GET /v1/games lists crash and slot", async () => {
     const { app } = await buildApp();
     const res = await app.inject({ method: "GET", url: "/v1/games" });

@@ -120,6 +120,23 @@ describe("api-gateway", () => {
     await app.close();
   });
 
+  it("serves the rules disclosure anonymously and routes it to the game service", async () => {
+    const proxy = fakeUpstream({
+      body: JSON.stringify({ success: true, data: { game: "crash", rtp: { declared: "99" } } }),
+    });
+    const app = await buildGateway({ responsibleGaming: async () => ({ allowed: true }), env, redis: liveRedis(), proxy });
+    const res = await app.inject({ method: "GET", url: "/v1/games/rules" });
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json().data.game).toBe("crash");
+    expect(proxy).toHaveBeenCalledOnce();
+    const calls = (proxy as ReturnType<typeof vi.fn>).mock.calls as [string, RequestInit][];
+    expect(calls[0]?.[0]).toContain(`${env.GAME_URL}/v1/games/rules`);
+    const headers = (calls[0]?.[1]?.headers ?? {}) as Record<string, string>;
+    expect(headers["x-user-id"]).toBeUndefined();
+    await app.close();
+  });
+
   it("injects X-User-Id/X-Device-Id/X-Role for authenticated requests", async () => {
     const proxy = fakeUpstream({});
     const app = await buildGateway({ responsibleGaming: async () => ({ allowed: true }), env, redis: liveRedis(), proxy });

@@ -1,8 +1,14 @@
 import { describe, it, expect } from "vitest";
 import { createHash, createHmac } from "node:crypto";
 
-import { serverSeedHash, hmacSha256Hex } from "@gp/shared-types";
-import { sha256Hex, hmacSha256Hex as browserHmac, verifyServerSeed } from "../src/features/fairness/verify.js";
+import { computeCrashPoint, first52Bits, serverSeedHash, hmacSha256Hex } from "@gp/shared-types";
+import {
+  sha256Hex,
+  hmacSha256Hex as browserHmac,
+  verifyServerSeed,
+  recomputeCrashPoint,
+  verifyRound,
+} from "../src/features/fairness/verify.js";
 
 /**
  * The browser verifier against the server's own implementation.
@@ -117,5 +123,96 @@ describe("verifying a revealed seed against a published commitment", () => {
     expect((await verifyServerSeed(seed, commitment)).ok).toBe(true);
     // ...while a genuinely different seed still fails at either casing
     expect((await verifyServerSeed("server-seed-9999", commitment.toUpperCase())).ok).toBe(false);
+  });
+});
+
+/**
+ * The PDF's verification step does not stop at the commitment: the player must
+ * recompute the crash point from the revealed seed. That is a second formula,
+ * and a plausible-looking reimplementation that rounded differently would reject
+ * honest rounds. Every vector below is produced by the server's own function;
+ * the browser result has to agree exactly at the published 2dp precision.
+ */
+describe("recomputing the crash point in the browser", () => {
+  const VECTORS = [
+    { seed: "server-seed-0001", clientSeed: "salt-1", nonce: 1, edge: "0.01000000" },
+    { seed: "0123456789abcdef0123456789abcdef", clientSeed: "roundsalt78", nonce: 7, edge: "0.00500000" },
+    { seed: "ünïcödé-sëéd-🌱", clientSeed: "abc123", nonce: 42, edge: "0.02000000" },
+    { seed: "x".repeat(1024), clientSeed: "long-seed", nonce: 999, edge: "0.01" },
+  ];
+
+  for (const vector of VECTORS) {
+    it(`matches the server for nonce ${vector.nonce} at edge ${vector.edge}`, async () => {
+      const message = `${vector.clientSeed}:${vector.nonce}`;
+      const expectedCrash = computeCrashPoint(
+        vector.seed, vector.clientSeed, vector.nonce, Number(vector.edge),
+      ).toFixed(2);
+
+      const result = await recomputeCrashPoint({
+        serverSeed: vector.seed,
+        clientSeed: vector.clientSeed,
+        nonce: vector.nonce,
+        houseEdge: vector.edge,
+      });
+
+      expect(result.commitment).toBe(serverSeedHash(vector.seed));
+      expect(result.hmac).toBe(hmacSha256Hex(vector.seed, message));
+      expect(result.bits).toBe(first52Bits(hmacSha256Hex(vector.seed, message)).toFixed(0));
+      expect(result.crashPoint).toBe(expectedCrash);
+    });
+  }
+
+  it("verifies both halves of a genuinely revealed round", async () => {
+    const { seed, clientSeed, nonce, edge } = VECTORS[0]!;
+    const crashPoint = computeCrashPoint(seed, clientSeed, nonce, Number(edge)).toFixed(2);
+    const verdict = await verifyRound({
+      serverSeed: seed,
+      clientSeed,
+      nonce,
+      houseEdge: edge,
+      expectedCommitment: serverSeedHash(seed),
+      expectedCrashPoint: crashPoint,
+    });
+
+    expect(verdict.ok).toBe(true);
+    expect(verdict.commitmentOk).toBe(true);
+    expect(verdict.crashPointOk).toBe(true);
+    expect(verdict.computed?.crashPoint).toBe(crashPoint);
+    expect(verdict.problem).toBeUndefined();
+  });
+
+  it("fails a round whose published crash point was altered but whose seed is genuine", async () => {
+    const { seed, clientSeed, nonce, edge } = VECTORS[0]!;
+    const crashPoint = computeCrashPoint(seed, clientSeed, nonce, Number(edge)).toFixed(2);
+    const altered = crashPoint === "9.99" ? "8.88" : "9.99";
+    const verdict = await verifyRound({
+      serverSeed: seed,
+      clientSeed,
+      nonce,
+      houseEdge: edge,
+      expectedCommitment: serverSeedHash(seed),
+      expectedCrashPoint: altered,
+    });
+
+    expect(verdict.ok).toBe(false);
+    expect(verdict.commitmentOk).toBe(true);
+    expect(verdict.crashPointOk).toBe(false);
+    expect(verdict.problem).toMatch(/crash point does not match/i);
+  });
+
+  it("refuses malformed inputs instead of reporting a pass", async () => {
+    const badNonce = await verifyRound({
+      serverSeed: "seed", clientSeed: "salt", nonce: "not-a-number",
+      expectedCommitment: serverSeedHash("seed"), expectedCrashPoint: "1.00",
+    });
+    expect(badNonce.ok).toBe(false);
+    expect(badNonce.problem).toMatch(/nonce/i);
+
+    const noCrashPoint = await verifyRound({
+      serverSeed: "seed", clientSeed: "salt", nonce: 1,
+      expectedCommitment: serverSeedHash("seed"), expectedCrashPoint: "",
+    });
+    expect(noCrashPoint.ok).toBe(false);
+    expect(noCrashPoint.problem).toMatch(/no published crash point/i);
   });
 });

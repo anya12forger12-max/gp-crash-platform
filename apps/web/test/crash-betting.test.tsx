@@ -32,6 +32,10 @@ const api = vi.hoisted(() => ({
   placeBet: vi.fn(),
   cashout: vi.fn(),
   cancel: vi.fn(),
+  // Off by default so existing betting tests keep a null socket. Announcements
+  // for the server's cash-out acknowledgement need the real event contract.
+  useSocket: false,
+  socketHandlers: new Map<string, Array<(payload: unknown) => void>>(),
 }));
 
 /**
@@ -65,7 +69,25 @@ vi.mock("../src/realtime/socket.js", async () => {
   const actual = await vi.importActual<typeof import("../src/realtime/socket.js")>(
     "../src/realtime/socket.js",
   );
-  return { ...actual, realtimeSocket: () => null, newIdempotencyKey: () => "bet-test-key-0001" };
+  return {
+    ...actual,
+    realtimeSocket: () => api.useSocket
+      ? ({
+          on: (event: string, handler: (payload: unknown) => void) => {
+            const handlers = api.socketHandlers.get(event) ?? [];
+            handlers.push(handler);
+            api.socketHandlers.set(event, handlers);
+          },
+          off: (event: string, handler: (payload: unknown) => void) => {
+            api.socketHandlers.set(
+              event,
+              (api.socketHandlers.get(event) ?? []).filter((existing) => existing !== handler),
+            );
+          },
+        } as never)
+      : null,
+    newIdempotencyKey: () => "bet-test-key-0001",
+  };
 });
 
 function renderScreen() {
@@ -89,9 +111,34 @@ function renderScreen() {
   );
 }
 
+function createTestStore() {
+  return configureStore({ reducer: { session: sessionReducer, feed: feedReducer, chat: chatReducer } });
+}
+
+function renderWithStore(store: ReturnType<typeof createTestStore>, useSocket = false) {
+  api.useSocket = useSocket;
+  const value: RealtimeApi = {
+    connected: api.connected,
+    placeBet: api.placeBet as unknown as RealtimeApi["placeBet"],
+    cashout: api.cashout as unknown as RealtimeApi["cashout"],
+    cancel: api.cancel as unknown as RealtimeApi["cancel"],
+  };
+  return render(
+    <Provider store={store}>
+      <RealtimeContext.Provider value={value}>
+        <MemoryRouter>
+          <CrashScreen />
+        </MemoryRouter>
+      </RealtimeContext.Provider>
+    </Provider>,
+  );
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
   api.connected = true;
+  api.useSocket = false;
+  api.socketHandlers.clear();
   api.placeBet.mockResolvedValue({ ok: true, betId: "bet-1" } as BetResult);
   api.cashout.mockResolvedValue({ ok: true });
 });
@@ -258,5 +305,90 @@ describe("placing a real bet", () => {
     renderScreen();
     expect(await screen.findByTestId("offline")).toBeTruthy();
     expect((screen.getByTestId("place-bet") as HTMLButtonElement).disabled).toBe(true);
+  });
+});
+
+/**
+ * The PDF's accessibility line asks for a live region announcing round state,
+ * cash-out results and errors, "but not every tick". The ticker updates the
+ * multiplier continuously, so the region must depend on transitions and server
+ * acknowledgements only -- a region that re-rendered on every frame would make
+ * the game unusable with a screen reader.
+ */
+describe("screen-reader announcements", () => {
+  it("announces round transitions and repeats a state only when it changes", async () => {
+    const store = createTestStore();
+    store.dispatch(roundSnapshot({
+      roundId: "round-a", status: "waiting", serverSeedHash: "a".repeat(64),
+    }));
+    renderWithStore(store);
+
+    const region = await screen.findByTestId("crash-announcement");
+    expect(region.getAttribute("aria-live")).toBe("polite");
+    expect(region.textContent).toMatch(/betting is open for round round-a/i);
+
+    act(() => {
+      store.dispatch(roundSnapshot({
+        roundId: "round-a", status: "running", startedAt: Date.now(), multiplier: 1.02,
+      }));
+    });
+    expect(region.textContent).toMatch(/round round-a has started/i);
+    const afterStart = region.textContent;
+
+    // Two ticker updates: the visible multiplier changes, the live region must not.
+    act(() => {
+      store.dispatch(roundSnapshot({
+        roundId: "round-a", status: "running", startedAt: Date.now(), multiplier: 1.27,
+      }));
+    });
+    expect(region.textContent).toBe(afterStart);
+
+    act(() => {
+      store.dispatch(roundCrashed({ roundId: "round-a", crashPoint: 1.48 }));
+    });
+    expect(region.textContent).toMatch(/crashed at 1\.48×/i);
+  });
+
+  it("announces the payout from the server's cash-out acknowledgement", async () => {
+    const store = createTestStore();
+    store.dispatch(roundSnapshot({
+      roundId: "round-a", status: "waiting", serverSeedHash: "a".repeat(64),
+    }));
+    renderWithStore(store, true);
+
+    await waitFor(() => expect(api.socketHandlers.has("bet:cashed_out")).toBe(true));
+    const handlers = api.socketHandlers.get("bet:cashed_out") ?? [];
+    expect(handlers.length).toBe(1);
+    act(() => {
+      handlers[0]!({ betId: "bet-1", payout: "23.50000000", balance: "123.00000000" });
+    });
+
+    await waitFor(() =>
+      expect(screen.getByTestId("crash-announcement").textContent).toMatch(
+        /cash out confirmed\. the server paid 23\.50000000/i,
+      ),
+    );
+  });
+
+  it("announces a refusal as an error rather than a silent failed tap", async () => {
+    api.placeBet.mockResolvedValue({
+      ok: false,
+      reason: "Not enough balance for that stake.",
+      code: "INSUFFICIENT_FUNDS",
+    } as BetResult);
+    renderScreen();
+    fireEvent.click(screen.getByTestId("place-bet"));
+
+    await waitFor(() =>
+      expect(screen.getByTestId("crash-announcement").textContent).toMatch(
+        /bet error: not enough balance/i,
+      ),
+    );
+  });
+
+  it("opens the published rules disclosure from the crash screen", async () => {
+    renderScreen();
+    fireEvent.click(screen.getByTestId("rules-button"));
+    expect(await screen.findByRole("dialog", { name: /crash rules & rtp/i })).toBeTruthy();
   });
 });
