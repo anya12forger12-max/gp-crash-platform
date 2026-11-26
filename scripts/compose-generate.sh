@@ -16,7 +16,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
 python3 - <<'PY'
-import json, pathlib, re
+import ast, json, pathlib, re
 
 port_of, url = {}, {}
 for df in sorted(pathlib.Path("services").glob("*/Dockerfile")):
@@ -113,6 +113,30 @@ SECRET_KEYS = {
     "PAYOUT_API_TOKEN",
 }
 
+def _safe_eval_arithmetic(node):
+    if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)) and not isinstance(node.value, bool):
+        return node.value
+    if isinstance(node, ast.BinOp) and type(node.op) in (ast.Add, ast.Sub, ast.Mult, ast.Div, ast.FloorDiv, ast.Mod, ast.Pow):
+        left = _safe_eval_arithmetic(node.left)
+        right = _safe_eval_arithmetic(node.right)
+        if type(node.op) is ast.Add:
+            return left + right
+        if type(node.op) is ast.Sub:
+            return left - right
+        if type(node.op) is ast.Mult:
+            return left * right
+        if type(node.op) is ast.Div:
+            return left / right
+        if type(node.op) is ast.FloorDiv:
+            return left // right
+        if type(node.op) is ast.Mod:
+            return left % right
+        return left ** right
+    if isinstance(node, ast.UnaryOp) and type(node.op) in (ast.UAdd, ast.USub):
+        value = _safe_eval_arithmetic(node.operand)
+        return value if type(node.op) is ast.UAdd else -value
+    raise ValueError("unsupported expression")
+
 def value_for(key, rule):
     """A value that satisfies the zod rule beside the key."""
     if key in SECRET_KEYS:
@@ -150,10 +174,13 @@ def value_for(key, rule):
         expr = dm.group(1).replace("_", "")
         if re.fullmatch(r"[0-9 +\-*/().]+", expr):
             try:
-                value = eval(expr, {"__builtins__": {}}, {})  # noqa: S307 - validated numeric expression only
-                if isinstance(value, (int, float)):
+                # Evaluate only the validated arithmetic expression; never call
+                # eval() on schema text, even though it is repository-controlled.
+                tree = ast.parse(expr, mode="eval")
+                value = _safe_eval_arithmetic(tree.body)
+                if isinstance(value, (int, float)) and not isinstance(value, bool):
                     return str(int(value)) if float(value).is_integer() else str(value)
-            except (SyntaxError, ZeroDivisionError, ValueError, OverflowError):
+            except (SyntaxError, ValueError, ZeroDivisionError, OverflowError, TypeError):
                 pass
         return expr
     if ".url(" in rule or ".url()" in rule:
