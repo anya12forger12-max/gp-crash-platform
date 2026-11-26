@@ -1,4 +1,5 @@
 import { Application, Container, Graphics, Text, TextStyle } from "pixi.js";
+import { cssColorVar, multiplierBand, prefersReducedMotion } from "./prompt4.js";
 
 /**
  * Crash canvas renderer — 06_FRONTEND.md Part 3.
@@ -39,7 +40,50 @@ const COLORS = {
   text: 0xe8ecf2,
   danger: 0xef4444,
   success: 0x22c55e,
+  multLow: 0x4aa3ff,
+  multMid: 0xa76bff,
+  multHigh: 0xff5fb0,
 } as const;
+
+type Palette = { -readonly [K in keyof typeof COLORS]: number };
+
+let themeKey = "";
+let paletteCache: Palette = { ...COLORS };
+
+/**
+ * Prompt 4 §4/§6 — read the active theme once per theme change, not per frame.
+ *
+ * PixiJS needs numeric colours while the design tokens are CSS variables. Doing
+ * the lookup once avoids a forced style recalculation on every animation frame,
+ * which is the difference between a smooth flight and a dropped-frame one on a
+ * cheap phone.
+ */
+function palette(): Palette {
+  const key = typeof document === "undefined" ? "none" : (document.documentElement.dataset.theme ?? "dark");
+  if (key === themeKey) return paletteCache;
+  themeKey = key;
+  paletteCache = {
+    ...COLORS,
+    curve: cssColorVar("--primary", COLORS.curve),
+    area: cssColorVar("--primary", COLORS.area),
+    plane: cssColorVar("--text", COLORS.plane),
+    text: cssColorVar("--text", COLORS.text),
+    danger: cssColorVar("--danger", COLORS.danger),
+    success: cssColorVar("--success", COLORS.success),
+    multLow: cssColorVar("--mult-low", COLORS.multLow),
+    multMid: cssColorVar("--mult-mid", COLORS.multMid),
+    multHigh: cssColorVar("--mult-high", COLORS.multHigh),
+  };
+  return paletteCache;
+}
+
+function multiplierColor(value: number, colors: Palette): number {
+  switch (multiplierBand(value)) {
+    case "low": return colors.multLow;
+    case "mid": return colors.multMid;
+    case "high": return colors.multHigh;
+  }
+}
 
 export class CrashRenderer {
   private app: Application | null = null;
@@ -66,6 +110,7 @@ export class CrashRenderer {
   private crashFlash = 0;
   private flyAway = 0;
   private cashoutLabels: Array<{ text: Text; born: number; x: number; y: number }> = [];
+  private onVisibility: (() => void) | null = null;
 
   async mount(canvas: HTMLCanvasElement): Promise<void> {
     const app = new Application();
@@ -87,13 +132,13 @@ export class CrashRenderer {
       .lineTo(20, 0)
       .lineTo(6, 5)
       .closePath()
-      .fill({ color: COLORS.plane })
+      .fill({ color: palette().plane })
       .moveTo(2, 0)
       .lineTo(-8, -9)
       .lineTo(-2, 0)
       .lineTo(-8, 9)
       .closePath()
-      .fill({ color: COLORS.plane, alpha: 0.75 });
+      .fill({ color: palette().plane, alpha: 0.75 });
     this.plane.addChild(this.planeBody);
 
     this.label.anchor.set(0.5);
@@ -101,6 +146,17 @@ export class CrashRenderer {
 
     this.root.addChild(this.bg, this.grid, this.area, this.curve, this.plane, this.label, this.status);
     app.stage.addChild(this.root);
+
+    // Prompt 4 §6/§16: stop drawing while the tab is hidden. The screen resyncs
+    // from the next snapshot when it becomes visible again.
+    if (typeof document !== "undefined") {
+      this.onVisibility = () => {
+        if (!this.app) return;
+        if (document.hidden) this.app.ticker.stop();
+        else this.app.ticker.start();
+      };
+      document.addEventListener("visibilitychange", this.onVisibility);
+    }
   }
 
   /** Subscribe to the ticker. Call once; the callback runs per frame. */
@@ -117,6 +173,9 @@ export class CrashRenderer {
     const h = app.renderer.height / app.renderer.resolution;
     if (w <= 0 || h <= 0) return;
 
+    const colors = palette();
+    const reduced = prefersReducedMotion();
+
     const padL = 34;
     const padR = 16;
     const padT = 14;
@@ -126,10 +185,12 @@ export class CrashRenderer {
 
     // ---- background gradient ----
     this.bg.clear();
-    const steps = 8;
+    // Reduced motion keeps the gradient but drops to four bands — no moving
+    // decoration is added on top of it in that mode.
+    const steps = reduced ? 4 : 8;
     for (let i = 0; i < steps; i++) {
       const t = i / (steps - 1);
-      const c = mix(COLORS.bgTop, COLORS.bgBottom, t);
+      const c = mix(colors.bgTop, colors.bgBottom, t);
       this.bg.rect(0, (h / steps) * i, w, h / steps + 1).fill({ color: c, alpha: 0.85 });
     }
 
@@ -147,7 +208,7 @@ export class CrashRenderer {
     for (let m = 0; m <= maxMult; m += niceStep(maxMult / 3)) {
       this.grid.moveTo(padL, y(m)).lineTo(padL + plotW, y(m));
     }
-    this.grid.stroke({ width: 1, color: COLORS.grid, alpha: COLORS.gridAlpha });
+    this.grid.stroke({ width: 1, color: colors.grid, alpha: colors.gridAlpha });
 
     // ---- curve + filled area ----
     // The curve is exponential (crash games grow fast), sampled from the
@@ -168,7 +229,7 @@ export class CrashRenderer {
     }
 
     const crashed = state.phase === "crashed";
-    const strokeColor = crashed ? COLORS.danger : COLORS.curve;
+    const strokeColor = crashed ? colors.danger : colors.curve;
 
     this.area.clear();
     this.curve.clear();
@@ -179,9 +240,11 @@ export class CrashRenderer {
       this.area.closePath();
       this.area.fill({ color: strokeColor, alpha: crashed ? 0.16 : 0.22 });
 
-      for (const [t, m] of samples) this.curve.moveTo(x(t), y(m));
-      // glow pass under the crisp line
-      this.curve.stroke({ width: 9, color: strokeColor, alpha: 0.16, cap: "round", join: "round" });
+      if (!reduced) {
+        for (const [t, m] of samples) this.curve.moveTo(x(t), y(m));
+        // glow pass under the crisp line; skipped for reduced-motion users
+        this.curve.stroke({ width: 9, color: strokeColor, alpha: 0.16, cap: "round", join: "round" });
+      }
       for (const [t, m] of samples) this.curve.moveTo(x(t), y(m));
       this.curve.stroke({ width: 4, color: strokeColor, cap: "round", join: "round" });
 
@@ -221,13 +284,14 @@ export class CrashRenderer {
     this.label.y = padT + plotH * 0.42;
     if (crashed) {
       this.label.text = `💥 ${state.multiplier.toFixed(2)}×`;
-      this.label.style.fill = COLORS.danger;
+      this.label.style.fill = colors.danger;
     } else if (state.phase === "waiting") {
       this.label.text = state.nextRoundIn !== undefined ? `${Math.max(0, state.nextRoundIn).toFixed(1)}s` : "—";
-      this.label.style.fill = COLORS.text;
+      this.label.style.fill = colors.text;
     } else {
       this.label.text = `${state.multiplier.toFixed(2)}×`;
-      this.label.style.fill = COLORS.text;
+      // Prompt 4 §4: the hero number carries the multiplier band colour.
+      this.label.style.fill = multiplierColor(state.multiplier, colors);
     }
 
     // ---- status line + draining countdown bar ----
@@ -238,13 +302,13 @@ export class CrashRenderer {
       const remain = Math.max(0, Math.min(1, (state.nextRoundIn ?? 0) / 5));
       const barW = plotW * remain;
       this.area.clear();
-      this.area.rect(padL, padT + plotH + 12, barW, 4).fill({ color: COLORS.curve, alpha: 0.9 });
+      this.area.rect(padL, padT + plotH + 12, barW, 4).fill({ color: colors.curve, alpha: 0.9 });
     } else if (crashed) {
       this.status.text = "Flew away!";
-      this.status.style.fill = COLORS.danger;
+      this.status.style.fill = colors.danger;
     } else {
       this.status.text = state.seedHash ? `seed ${state.seedHash.slice(0, 10)}…` : "In flight";
-      this.status.style.fill = COLORS.text;
+      this.status.style.fill = colors.text;
     }
   }
 
@@ -256,7 +320,7 @@ export class CrashRenderer {
     const h = app.renderer.height / app.renderer.resolution;
     const label = new Text({
       text: `+${payout} @ ${multiplier.toFixed(2)}×`,
-      style: new TextStyle({ fontFamily: "Inter, system-ui, sans-serif", fontSize: 16, fontWeight: "700", fill: COLORS.success }),
+      style: new TextStyle({ fontFamily: "Inter, system-ui, sans-serif", fontSize: 16, fontWeight: "700", fill: palette().success }),
     });
     label.anchor.set(0.5);
     label.x = 34 + (atElapsed / Math.max(0.1, maxElapsed)) * (w - 50);
@@ -280,6 +344,10 @@ export class CrashRenderer {
   }
 
   destroy(): void {
+    if (this.onVisibility && typeof document !== "undefined") {
+      document.removeEventListener("visibilitychange", this.onVisibility);
+    }
+    this.onVisibility = null;
     this.app?.destroy(true, { children: true });
     this.app = null;
   }

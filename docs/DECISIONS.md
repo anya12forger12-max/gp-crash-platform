@@ -908,4 +908,52 @@ Three go/no-go decisions resolved:
   checks that a 2x strategy converges to `1 - houseEdge`. Keeping the seeds
   derived from the round index makes the test reproducible instead of flaky.
 
+## Prompt 4 frontend design (2026-11-26)
+
+- **Prompt 4 is a presentation layer over the existing player app.** The PDF's
+  separate `web-client/` layout, Zustand/i18next/CSS-Modules stack and per-frame
+  token reads would duplicate the Redux + provider + token authority already
+  owned by `apps/web` and `packages/ui`. Components were added under the
+  existing `features/crash` tree; the canonical socket events, store shape and
+  money path are unchanged.
+- **Two bet panels, one money path.** The reference double-bet desk is real in
+  the UI: each panel has independent amount, Auto tab and queued next-round
+  intent. Both go through the same acked `useBetting().placeBet` call with their
+  own idempotency key, and the server enforces the combined per-round limit.
+  `AVIATOR_MAX_BET` is therefore a server control, not a second client clamp.
+  Panel one keeps its original test ids so the existing betting regression
+  suite remains an effective guard; panel two uses suffixed ids.
+- **The Auto tab does not create a client-side auto-bet loop.** Server-owned
+  multi-round sessions belong to the opt-in v1 adapter (prompt 2). Here Auto
+  sets `autoCashout` on one stake and offers a one-tap queued bet for the next
+  window. Disconnect, session revocation and stop rules stay server-side, so a
+  closed browser can never keep staking play credits.
+- **The feed is bounded, not virtualized.** `feed-slice.ts` already caps each
+  list at 200 server-confirmed rows. `BetsFeed` renders that bounded set in a
+  fixed-height scroller; adding TanStack Virtual here would add a dependency
+  without making an uncapped feed safe. If the upstream cap is raised, the
+  virtualizer belongs at that boundary.
+- **No iframe/postMessage bridge.** §21 leaves standalone versus embedded open,
+  and there is no operator origin allowlist in this play-money platform.
+  Theming uses the existing `gp.theme` localStorage value; accepting arbitrary
+  postMessage theme/feature commands would let any embedded origin drive the UI.
+- **Prompt 3's `reality_check` is not a canonical web event.** The frame is
+  opt-in on `?v=1` sockets, so this canonical surface surfaces responsible-
+  gambling *refusals* with their control names instead. A bare server reason is
+  not actionable when the player needs to know which limit to change.
+- **Sound is opt-in and generated locally.** No audio assets or third-party
+  service is added: Web Audio synthesises the four cues, stored at `gp.sound`
+  and off by default, so a WebView never plays unexpectedly.
+- **No full performance-budget measurement.** The renderer resolves CSS tokens
+  once per theme change, stops while the tab is hidden and simplifies effects
+  under reduced motion, but the PDF's frame/CPU/memory budget is a device-level
+  QA gate, not something the hermetic test suite can measure. Reduced motion,
+  44px targets, labelled icons and live regions are asserted where practical;
+  manual APK walks remain in the predeploy checklist.
+- **The fairness verifier is duplicated, not shared.** `@gp/shared-types` uses
+  `node:crypto`, which cannot be bundled into the player app. Browser Web Crypto
+  implements SHA-256/HMAC and now the 52-bit BigInt crash formula; cross-check
+  tests compare both implementations against real vectors. RTL is not applied:
+  English, Hindi and Telugu are all LTR, and dates/numbers use `Intl`.
+
 

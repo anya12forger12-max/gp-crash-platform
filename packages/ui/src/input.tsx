@@ -103,6 +103,7 @@ export function AmountInput({
   currency = "₹",
   disabled,
   id,
+  label = "Bet amount",
 }: {
   value: string;
   onChange: (next: string) => void;
@@ -111,6 +112,8 @@ export function AmountInput({
   currency?: string;
   disabled?: boolean;
   id?: string;
+  /** Distinct labels let two panels live on one screen without ambiguous queries. */
+  label?: string;
 }) {
   const bump = (factor: 0.5 | 2) => {
     const next = scaleAmount(value, factor);
@@ -141,7 +144,7 @@ export function AmountInput({
             value={value}
             onChange={(e) => onChange(sanitizeAmountInput(e.target.value))}
             className="tabular-nums h-14 w-full rounded-[var(--radius-input)] border border-[var(--border)] bg-[var(--surface-2)] px-3 pr-10 text-center font-display text-[var(--text-xl)] font-bold text-[var(--text)] shadow-[inset_0_1px_2px_rgba(0,0,0,.18)] outline-none transition-shadow focus:border-transparent focus:ring-2 focus:ring-[var(--primary)]"
-            aria-label="Bet amount"
+            aria-label={label}
           />
           <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[var(--text-sm)] text-[var(--text-muted)]">
             {currency}
