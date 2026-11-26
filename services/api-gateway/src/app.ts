@@ -101,6 +101,9 @@ const ROUTE_MAP: Record<string, keyof Pick<
   // player-scoped (like rewards), so it stays authenticated and receives the
   // identity header the service needs to attribute a claim.
   promotions: "PROMOTIONS_URL",
+  // Player-owned preferences and minimal activity events. Authenticated like
+  // every other player route; the service takes identity only from the header.
+  personalization: "PERSONALIZATION_URL",
   // The responsible-gaming *player* surface is served under `/v1/player/...`
   // (limits, exclusions, attestation) -- that is the prefix the web client calls,
   // so `player` is the key that has to be mapped. Mapping only a
