@@ -43,15 +43,10 @@ export interface UpgradeRequestLike {
  * inherit it: a refused handshake writes a line for every unauthenticated or
  * expired attempt, so an ordinary log read would otherwise expose live tokens.
  */
-export function redactSocketUrl(url?: string): string {
+export function redactSocketUrl(url: string | undefined): string {
   if (!url) return "";
-  try {
-    const parsed = new URL(url, "http://gateway.invalid");
-    parsed.searchParams.delete("token");
-    return `${parsed.pathname}${parsed.search}`;
-  } catch {
-    return url.replace(/([?&]token=)[^&]*/gi, "$1[redacted]");
-  }
+  // Both the access token and the legacy `cert` are bearer credentials.
+  return url.replace(/([?&](?:token|cert)=)[^&#]*/gi, "$1[redacted]");
 }
 
 /**
@@ -136,6 +131,7 @@ export function buildUpstreamUrl(
   token: string,
   upstreamPath = "/socket.io/",
   legacy = false,
+  includeTokenInQuery = true,
 ): string {
   const target = new URL(upstreamPath, realtimeUrl);
   // the public path is the gateway's own contract (`/ws`); upstream serves Socket.IO's
@@ -146,7 +142,7 @@ export function buildUpstreamUrl(
     if (key !== "token") target.searchParams.set(key, incoming.searchParams.get(key) ?? "");
   }
   target.protocol = realtimeUrl.startsWith("https") ? "wss:" : "ws:";
-  if (token) target.searchParams.set("token", token);
+  if (token && includeTokenInQuery) target.searchParams.set("token", token);
   if (legacy) target.searchParams.set("aviator", "1");
   // keep EIO/transport so socket.io's handshake query survives the hop
   for (const key of ["EIO", "transport"]) {
@@ -295,9 +291,9 @@ export function installUpgradeProxy(
     }
     const token = extractSocketToken(req);
     const upstreamUrl = decision.legacy
-      ? buildUpstreamUrl(env.REALTIME_URL, req, token ?? "", env.REALTIME_SOCKET_PATH, true)
+      ? buildUpstreamUrl(env.REALTIME_URL, req, token ?? "", env.REALTIME_SOCKET_PATH, true, false)
       : token
-        ? buildUpstreamUrl(env.REALTIME_URL, req, token, env.REALTIME_SOCKET_PATH)
+        ? buildUpstreamUrl(env.REALTIME_URL, req, token, env.REALTIME_SOCKET_PATH, false, false)
         : null;
     if (!upstreamUrl) {
       socket.write("HTTP/1.1 401 Unauthorized\r\nconnection: close\r\ncontent-length: 0\r\n\r\n");
@@ -331,7 +327,12 @@ export function installUpgradeProxy(
     wss.handleUpgrade(req, socket as never, head as never, (client) => {
       let upstreamSock: WebSocket;
       try {
-        upstreamSock = new WebSocket(upstreamUrl!, { handshakeTimeout: 10_000 });
+        upstreamSock = new WebSocket(upstreamUrl!, {
+          handshakeTimeout: 10_000,
+          // Never put a live bearer token in the upstream URL: proxy/access logs
+          // record query strings. Realtime reads this internal header instead.
+          ...(token ? { headers: { "x-gateway-token": token } } : {}),
+        });
       } catch (err) {
         log.error({ err }, "websocket upgrade could not be initiated");
         teardown();

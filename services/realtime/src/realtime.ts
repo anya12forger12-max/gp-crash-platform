@@ -17,7 +17,7 @@ import {
   type LegacyStateEvent,
   type LegacyStateFanout,
 } from "./aviator.js";
-import { verifyHandshakeToken, sessionStillLive, type SessionStore, type SocketIdentity } from "./auth.js";
+import { tokenFromGatewayHeader, verifyHandshakeToken, sessionStillLive, type SessionStore, type SocketIdentity } from "./auth.js";
 import type { RealtimeEnv } from "./env.js";
 import { HttpGameClient, isValidAmount, isValidBetId, type GameClient } from "./game-client.js";
 
@@ -63,6 +63,7 @@ export const SERVER_EVENTS = {
   notificationWalletUpdate: "notification:wallet.update",
   notificationVipClaimed: "notification:vip.claimed",
   notificationResponsibleGaming: "notification:responsible-gambling",
+  sessionRevoked: "session:revoked",
 } as const;
 
 export const CLIENT_EVENTS = {
@@ -253,6 +254,9 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
    * so a client that never sends a cert cannot accumulate sockets indefinitely.
    */
   let pendingLegacyCount = 0;
+  // Revoked session ids observed on the durable event stream. A socket that
+  // outlives a logout-all/suspension must not keep reading feeds or betting.
+  const revokedSessions = new Set<string>();
   const releasePendingLegacy = (socket: Socket): void => {
     if (socket.data.legacyPendingCounted !== true) return;
     socket.data.legacyPendingCounted = false;
@@ -282,12 +286,15 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
     fetchImpl: opts.fetchImpl,
     checkResponsibleGaming: opts.checkResponsibleGaming,
     sessionStore: opts.sessionStore,
+    isSessionRevoked: (sessionId) => revokedSessions.has(sessionId),
     stateFanout: opts.stateFanout ?? channelStateFanout(eventBus, log),
   });
 
   // ---- authentication and player-protection on handshake ----
   io.use(async (socket, next) => {
-    const token = socket.handshake.auth?.token ?? socket.handshake.query?.token;
+    const token = socket.handshake.auth?.token
+      ?? socket.handshake.query?.token
+      ?? tokenFromGatewayHeader(socket.handshake.headers as Record<string, unknown>);
     // The marker, not the presence of a token, decides which protocol this
     // socket speaks. A legacy client that echoes a token in its handshake still
     // authenticates with `enterRoom`, like the original app does.
@@ -323,6 +330,9 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
     // suspension delete `session:<sid>`, and a stolen socket token must die
     // with it rather than stay connected for the rest of its TTL.
     if (!(await sessionStillLive(opts.sessionStore, verdict.identity))) {
+      return next(Object.assign(new Error("session revoked"), { data: { code: ERROR_CODES.UNAUTHORIZED } }));
+    }
+    if (verdict.identity.sessionId && revokedSessions.has(verdict.identity.sessionId)) {
       return next(Object.assign(new Error("session revoked"), { data: { code: ERROR_CODES.UNAUTHORIZED } }));
     }
     socket.data.identity = verdict.identity as SocketIdentity;
@@ -863,11 +873,26 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
               view: p.view,
             });
             break;
+          case "session.revoked": {
+            // Auth publishes this on logout-all, suspension and password reset.
+            // A socket is a live authenticated session too: leaving it connected
+            // after revocation let a suspended player keep reading the feed and
+            // betting until the JWT expired.
+            const userId = String(p.userId);
+            // Only the exact revoked sid is poisoned. A permanent user-level
+            // block would also refuse a legitimate new login after an unban.
+            if (typeof p.sid === "string") revokedSessions.add(p.sid);
+            const room = `user:${userId}`;
+            const sockets = await io.in(room).fetchSockets();
+            for (const socket of sockets) socket.emit(SERVER_EVENTS.sessionRevoked, {});
+            for (const socket of sockets) socket.disconnect(true);
+            break;
+          }
           default:
             break;
         }
       },
-      ["round.waiting", "round.started", "round.crashed", "bet.placed", "bet.settled", "wallet.updated", "poker.table", "poker.hand"],
+      ["round.waiting", "round.started", "round.crashed", "bet.placed", "bet.settled", "wallet.updated", "poker.table", "poker.hand", "session.revoked"],
       {
         group: eventGroup,
         consumer: `realtime-${now()}`,
@@ -879,7 +904,7 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
          * measured at 25.2s end-to-end against a real Redis by
          * tests/integration/poker-socket.test.ts, which is a poker frame
          * arriving after the turn it decides. 250ms bounds one full cycle of
-         * all eight streams at ~2s, for 32 idle XREADGROUPs/s against Redis.
+         * all nine streams at ~2.25s, for 36 idle XREADGROUPs/s against Redis.
          * Chat and round.tick ride Pub/Sub channels and never see this path;
          * services with one or two streams keep the default, where a full
          * cycle costs one or two blocks.

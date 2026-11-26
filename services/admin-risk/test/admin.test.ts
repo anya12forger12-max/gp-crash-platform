@@ -5,7 +5,7 @@ import TypeRedis from "ioredis";
 import RedisMock from "ioredis-mock";
 import type { EventBus } from "@gp/event-bus";
 import { adminRiskEnvSchema, type AdminRiskEnv } from "../src/env.js";
-import { buildAdminService } from "../src/app.js";
+import { AuthInternalClient, buildAdminService } from "../src/app.js";
 import { FakeAdminRiskRepository } from "./fake-repo.js";
 import { generateTotpSecret, totp } from "../src/totp.js";
 import { mintAdminToken } from "../src/tokens.js";
@@ -73,6 +73,9 @@ describe("admin-risk-service", () => {
       { adminId, role, ip: client.ip ?? "127.0.0.1", userAgent: client.userAgent ?? "lightMyRequest" },
       env.ADMIN_JWT_TTL_MS,
     );
+
+  /** Fresh step-up code for the operator under test. */
+  const stepUp = (seed: { secret: string }) => ({ "x-totp": totp(seed.secret) });
 
   describe("health and auth", () => {
     it("GET /health returns ok", async () => {
@@ -149,6 +152,26 @@ describe("admin-risk-service", () => {
         headers: { authorization: `Bearer ${body.data.token}`, "x-forwarded-for": "10.0.0.5", "user-agent": "vitest" },
       });
       expect(me.statusCode).toBe(200);
+    });
+
+    it("logout revokes the server-side admin session immediately", async () => {
+      const app = await build();
+      const seed = await seedAdmin(repo);
+      const headers = { "x-forwarded-for": "10.0.0.5", "user-agent": "vitest" };
+      const login = await app.inject({
+        method: "POST",
+        url: "/v1/admin/auth/login",
+        payload: { email: seed.email, password: seed.password, totp: totp(seed.secret) },
+        headers,
+      });
+      const auth = { authorization: `Bearer ${login.json().data.token}`, ...headers };
+
+      expect((await app.inject({ method: "GET", url: "/v1/admin/config", headers: auth })).statusCode).toBe(200);
+      const out = await app.inject({ method: "POST", url: "/v1/admin/auth/logout", headers: auth });
+      expect(out.statusCode).toBe(200);
+      expect((await app.inject({ method: "GET", url: "/v1/admin/config", headers: auth })).statusCode).toBe(401);
+      expect(repo.auditLog.some((e) => e.action === "ADMIN_LOGOUT")).toBe(true);
+      await app.close();
     });
 
     it("login token is bound to client ip+ua — replay from another ip fails", async () => {
@@ -246,13 +269,16 @@ describe("admin-risk-service", () => {
         env: { ...env, PAYMENT_URL: "http://payment:3006" },
         fetchImpl,
       });
-      const seed = await seedAdmin(repo, { role: "finance" });
-      const h = { authorization: `Bearer ${tokenFor(seed.id, "finance")}` };
+      // Step-up codes are one-time; use a different operator for each critical action.
+      const approver = await seedAdmin(repo, { role: "finance" });
+      const rejecter = await seedAdmin(repo, { role: "finance" });
+      const h = { authorization: `Bearer ${tokenFor(approver.id, "finance")}`, ...stepUp(approver) };
+      const hReject = { authorization: `Bearer ${tokenFor(rejecter.id, "finance")}`, ...stepUp(rejecter) };
       const id = randomUUID();
 
       expect((await app.inject({ method: "GET", url: "/v1/admin/withdrawals", headers: h })).statusCode).toBe(200);
       expect((await app.inject({ method: "POST", url: `/v1/admin/withdrawals/${id}/approve`, headers: h })).statusCode).toBe(200);
-      expect((await app.inject({ method: "POST", url: `/v1/admin/withdrawals/${id}/reject`, headers: h })).statusCode).toBe(200);
+      expect((await app.inject({ method: "POST", url: `/v1/admin/withdrawals/${id}/reject`, headers: hReject })).statusCode).toBe(200);
 
       expect(calls.map((c) => c.url)).toEqual([
         "http://payment:3006/internal/payments?status=pending",
@@ -261,13 +287,33 @@ describe("admin-risk-service", () => {
         `http://payment:3006/internal/payments/${id}`,
         `http://payment:3006/internal/payments/${id}/reject`,
       ]);
-      expect(calls[2]?.body).toEqual({ adminId: seed.id });
-      expect(calls[4]?.body).toEqual({ adminId: seed.id });
+      expect(calls[2]?.body).toEqual({ adminId: approver.id });
+      expect(calls[4]?.body).toEqual({ adminId: rejecter.id });
       await app.close();
     });
   });
 
   describe("withdrawal event semantics", () => {
+    it("refuses a withdrawal approval without a fresh TOTP code", async () => {
+      let calls = 0;
+      const fetchImpl = (async () => {
+        calls += 1;
+        return { ok: true, json: async () => ({ success: true, data: {} }) } as unknown as Response;
+      }) as unknown as typeof fetch;
+      const app = await build({ env: { ...env, PAYMENT_URL: "http://payment:3006" }, fetchImpl });
+      const seed = await seedAdmin(repo, { role: "finance" });
+      const res = await app.inject({
+        method: "POST",
+        url: `/v1/admin/withdrawals/${randomUUID()}/approve`,
+        headers: { authorization: `Bearer ${tokenFor(seed.id, "finance")}`, "x-totp": "not-a-code" },
+      });
+      expect(res.statusCode).toBe(401);
+      expect(res.json().error.code).toBe("INVALID_OTP");
+      expect(calls).toBe(0);
+      expect(published.some((p) => p.type === "withdrawal.reviewed")).toBe(false);
+      await app.close();
+    });
+
     it("does not publish a terminal withdrawal.reviewed for the first approval", async () => {
       const ok = (data: unknown): Response =>
         ({ ok: true, status: 200, json: async () => ({ success: true, data }) }) as unknown as Response;
@@ -279,7 +325,7 @@ describe("admin-risk-service", () => {
       }) as unknown as typeof fetch;
       const app = await build({ env: { ...env, PAYMENT_URL: "http://payment:3006" }, fetchImpl });
       const seed = await seedAdmin(repo, { role: "finance" });
-      const h = { authorization: `Bearer ${tokenFor(seed.id, "finance")}` };
+      const h = { authorization: `Bearer ${tokenFor(seed.id, "finance")}`, ...stepUp(seed) };
       const res = await app.inject({ method: "POST", url: `/v1/admin/withdrawals/${randomUUID()}/approve`, headers: h });
       expect(res.statusCode).toBe(200);
       expect(res.json().data.status).toBe("awaiting_second_approval");
@@ -393,7 +439,7 @@ describe("admin-risk-service", () => {
     it("superadmin lists and updates config, publishing config.updated", async () => {
       const app = await build();
       const seed = await seedAdmin(repo, { role: "superadmin" });
-      const h = { authorization: `Bearer ${tokenFor(seed.id, "superadmin")}` };
+      const h = { authorization: `Bearer ${tokenFor(seed.id, "superadmin")}`, ...stepUp(seed) };
       await repo.setConfig({ key: "house_edge", value: 0.01, updatedBy: seed.id });
 
       const list = await app.inject({ method: "GET", url: "/v1/admin/config", headers: h });
@@ -406,6 +452,20 @@ describe("admin-risk-service", () => {
       expect(repo.config.get("house_edge")).toBe(0.02);
       expect(repo.auditLog.some((e) => e.action === "CONFIG_CHANGE")).toBe(true);
       expect(published.some((e) => e.type === "config.updated" && e.payload.key === "house_edge" && e.payload.value === 0.02)).toBe(true);
+    });
+
+    it("does not allow one TOTP code to authorise two critical actions", async () => {
+      const app = await build();
+      const seed = await seedAdmin(repo, { role: "superadmin" });
+      const h = { authorization: `Bearer ${tokenFor(seed.id, "superadmin")}`, ...stepUp(seed) };
+      await repo.setConfig({ key: "house_edge", value: 0.01, updatedBy: seed.id });
+
+      const first = await app.inject({ method: "PATCH", url: "/v1/admin/config/house_edge", headers: h, payload: { value: 0.02 } });
+      expect(first.statusCode).toBe(200);
+      const replay = await app.inject({ method: "PATCH", url: "/v1/admin/config/house_edge", headers: h, payload: { value: 0.03 } });
+      expect(replay.statusCode).toBe(401);
+      expect(repo.config.get("house_edge")).toBe(0.02);
+      await app.close();
     });
 
     it("rejects an invalid config key and non-superadmin", async () => {
@@ -594,12 +654,14 @@ describe("admin-risk-service", () => {
 
     it("writes a verifiable hash-chained log", async () => {
       const app = await build();
-      const seed = await seedAdmin(repo, { role: "superadmin" });
-      const h = { authorization: `Bearer ${tokenFor(seed.id, "superadmin")}` };
-      await app.inject({ method: "PATCH", url: "/v1/admin/config/min_bet", headers: h, payload: { value: 2 } });
-      await app.inject({ method: "PATCH", url: "/v1/admin/config/max_bet", headers: h, payload: { value: 500 } });
+      const first = await seedAdmin(repo, { role: "superadmin" });
+      const second = await seedAdmin(repo, { role: "superadmin" });
+      const hFirst = { authorization: `Bearer ${tokenFor(first.id, "superadmin")}`, ...stepUp(first) };
+      const hSecond = { authorization: `Bearer ${tokenFor(second.id, "superadmin")}`, ...stepUp(second) };
+      await app.inject({ method: "PATCH", url: "/v1/admin/config/min_bet", headers: hFirst, payload: { value: 2 } });
+      await app.inject({ method: "PATCH", url: "/v1/admin/config/max_bet", headers: hSecond, payload: { value: 500 } });
 
-      const res = await app.inject({ method: "GET", url: "/v1/admin/audit-log?limit=10", headers: h });
+      const res = await app.inject({ method: "GET", url: "/v1/admin/audit-log?limit=10", headers: hFirst });
       expect(res.statusCode).toBe(200);
       const entries = res.json().data.entries;
       expect(entries.length).toBeGreaterThanOrEqual(2); // 2 config changes (AUDIT_VIEW is written after reading)
@@ -618,6 +680,7 @@ describe("admin-risk-service", () => {
         // the gateway forwards the single client address it resolved
         "x-forwarded-for": client.ip,
         "user-agent": client.userAgent,
+        ...stepUp(seed),
       };
       await app.inject({ method: "PATCH", url: "/v1/admin/config/min_bet", headers: h, payload: { value: 2 } });
 
@@ -633,7 +696,7 @@ describe("admin-risk-service", () => {
     it("fails a state-changing action whose audit record cannot be written", async () => {
       const app = await build();
       const seed = await seedAdmin(repo, { role: "superadmin" });
-      const h = { authorization: `Bearer ${tokenFor(seed.id, "superadmin")}` };
+      const h = { authorization: `Bearer ${tokenFor(seed.id, "superadmin")}`, ...stepUp(seed) };
       // simulate an audit-table outage (e.g. disk/db failure) mid-request
       const realAudit = repo.audit.bind(repo);
       repo.audit = async () => {
@@ -667,6 +730,49 @@ describe("admin-risk-service", () => {
       } finally {
         repo.audit = realAudit;
       }
+    });
+  });
+
+  describe("internal peer path encoding", () => {
+    const okResponse = (): Response =>
+      ({ ok: true, status: 200, json: async () => ({ success: true, data: {} }) }) as unknown as Response;
+
+    const captureUrls = () => {
+      const urls: string[] = [];
+      const fetchImpl = (async (url: string | URL | Request) => {
+        urls.push(String(url));
+        return okResponse();
+      }) as unknown as typeof fetch;
+      return { urls, fetchImpl };
+    };
+
+    it("cannot redirect logout-all to the auth dormancy endpoint", async () => {
+      const { urls, fetchImpl } = captureUrls();
+      const app = await build({ fetchImpl });
+      const seed = await seedAdmin(repo, { role: "risk" });
+      const res = await app.inject({
+        method: "POST",
+        url: "/v1/admin/users/..%2Fdormancy%2Frun%3Fx/logout-all",
+        headers: { authorization: `Bearer ${tokenFor(seed.id, "risk")}` },
+      });
+      expect(res.statusCode).toBe(200);
+      expect(urls).toEqual([
+        `${env.AUTH_URL}/internal/users/%2E%2E%2Fdormancy%2Frun%3Fx/logout-all`,
+      ]);
+      expect(urls[0]).not.toContain("/internal/dormancy/run");
+      await app.close();
+    });
+
+    it("encodes dot segments and preserves ordinary UUID identifiers", async () => {
+      const { urls, fetchImpl } = captureUrls();
+      const api = new AuthInternalClient("http://auth:3001", "service-token", fetchImpl);
+      expect(await api.logoutAll("..")).toBe(true);
+      expect(urls[0]).toBe("http://auth:3001/internal/users/%2E%2E/logout-all");
+
+      urls.length = 0;
+      const id = "22222222-0000-4000-8000-000000000001";
+      expect(await api.logoutAll(id)).toBe(true);
+      expect(urls[0]).toBe(`http://auth:3001/internal/users/${id}/logout-all`);
     });
   });
 });

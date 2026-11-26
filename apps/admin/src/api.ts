@@ -5,12 +5,13 @@ const BASE = import.meta.env.VITE_API_URL ?? "";
 let token: string | null = null;
 export function setAdminToken(t: string | null) { token = t; }
 
-export async function adminApi<T>(path: string, opts: { method?: "GET" | "POST" | "PATCH" | "PUT" | "DELETE"; body?: unknown } = {}): Promise<T> {
+export async function adminApi<T>(path: string, opts: { method?: "GET" | "POST" | "PATCH" | "PUT" | "DELETE"; body?: unknown; headers?: Record<string, string> } = {}): Promise<T> {
   const res = await fetch(`${BASE}${path}`, {
     method: opts.method ?? "GET",
     headers: {
       "content-type": "application/json",
       ...(token ? { authorization: `Bearer ${token}` } : {}),
+      ...opts.headers,
     },
     body: opts.body === undefined ? undefined : JSON.stringify(opts.body),
   });
@@ -20,6 +21,17 @@ export async function adminApi<T>(path: string, opts: { method?: "GET" | "POST" 
     throw new Error(parsed.error?.message ?? `Request failed (${res.status})`);
   }
   return (parsed.data ?? (parsed as unknown)) as T;
+}
+
+/**
+ * Re-enter the authenticator code immediately before a privileged action.
+ * The login TOTP proves who signed in 15 minutes ago; it cannot authorise a
+ * withdrawal, config change or bundle activation on its own.
+ */
+export async function stepUpTotp(): Promise<string> {
+  const code = window.prompt("Enter your current 6-digit TOTP code to confirm this action")?.trim() ?? "";
+  if (!/^\d{6}$/.test(code)) throw new Error("A valid 6-digit TOTP code is required");
+  return code;
 }
 
 /** Role matrix from 02_API.md / 06_FRONTEND.md Part 5. */

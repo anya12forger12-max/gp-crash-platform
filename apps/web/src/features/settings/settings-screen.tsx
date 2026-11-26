@@ -14,7 +14,7 @@ import { LogOut, Copy, Check } from "lucide-react";
 import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import type { AppDispatch, RootState } from "../../app/store.js";
-import { sessionCleared } from "../../app/store.js";
+import { logoutSession } from "../../lib/logout.js";
 import { getApiBase, saveApiBase } from "../../api/config.js";
 import { ThemeSettings, MultiplierLegend } from "./theme-settings.js";
 
@@ -171,8 +171,8 @@ export function SettingsScreen() {
             <Button
               variant="danger"
               className="flex-1"
-              onClick={() => {
-                dispatch(sessionCleared());
+              onClick={async () => {
+                await logoutSession(dispatch);
                 navigate("/login");
               }}
             >

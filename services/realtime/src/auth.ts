@@ -46,6 +46,11 @@ export async function sessionStillLive(
   }
 }
 
+/** Prefer the gateway's internal header; the upstream URL stays token-free. */
+export function tokenFromGatewayHeader(headers: Record<string, unknown>): string | null {
+  return extractToken(headers["x-gateway-token"]);
+}
+
 export type VerifyResult =
   | { ok: true; identity: SocketIdentity }
   | { ok: false; reason: "missing" | "expired" | "invalid" };

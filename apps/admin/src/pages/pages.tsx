@@ -3,7 +3,7 @@ import { useNavigate, useLocation } from "react-router-dom";
 import { useSelector, useDispatch } from "react-redux";
 import { Button, Card, SectionTitle, Stat, Skeleton, ErrorState, EmptyState, ConfirmDialog, Input, Badge } from "@gp/ui";
 import { LogOut } from "lucide-react";
-import { ADMIN_PAGES, adminApi, can, setAdminToken } from "../api.js";
+import { ADMIN_PAGES, adminApi, can, setAdminToken, stepUpTotp } from "../api.js";
 import type { AdminRootState } from "../admin-store.js";
 import { logout } from "../admin-store.js";
 import type { AdminRole } from "../admin-store.js";
@@ -42,7 +42,17 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
         <Button
           variant="ghost"
           fullWidth
-          onClick={() => { setAdminToken(null); dispatch(logout()); navigate("/login"); }}
+          onClick={async () => {
+            try {
+              await adminApi("/v1/admin/auth/logout", { method: "POST" });
+            } catch {
+              // clear local state even if the gateway is unreachable; the token
+              // expiry is the backstop
+            }
+            setAdminToken(null);
+            dispatch(logout());
+            navigate("/login");
+          }}
         >
           <LogOut size={16} /> Logout
         </Button>
@@ -134,7 +144,10 @@ export function WithdrawalsPage() {
         confirmLabel={pending?.approve ? "Approve" : "Reject"}
         onConfirm={async () => {
           if (!pending) return;
-          await adminApi(`/v1/admin/withdrawals/${pending.id}/${pending.approve ? "approve" : "reject"}`, { method: "POST" });
+          await adminApi(`/v1/admin/withdrawals/${pending.id}/${pending.approve ? "approve" : "reject"}`, {
+            method: "POST",
+            headers: { "x-totp": await stepUpTotp() },
+          });
           setPending(null);
           load();
         }}
@@ -228,7 +241,11 @@ export function ConfigPage() {
           if (!edit) return;
           let parsed: unknown = edit.value;
           try { parsed = JSON.parse(edit.value); } catch { parsed = edit.value; }
-          await adminApi(`/v1/admin/config/${edit.key}`, { method: "PATCH", body: { value: parsed } });
+          await adminApi(`/v1/admin/config/${edit.key}`, {
+            method: "PATCH",
+            body: { value: parsed },
+            headers: { "x-totp": await stepUpTotp() },
+          });
           setEdit(null);
           load();
         }}
@@ -253,7 +270,14 @@ export function BundlesPage() {
             <div key={b.id} className="flex items-center gap-3 border-b border-[var(--border)] p-3 last:border-0">
               <span className="flex-1 text-[var(--text-sm)]">v{b.version}</span>
               <Badge tone={b.active ? "success" : "neutral"}>{b.active ? "active" : "inactive"}</Badge>
-              <Button size="sm" variant="ghost" onClick={async () => { await adminApi(`/v1/admin/bundles/${b.id}`, { method: "PATCH", body: { active: !b.active } }); load(); }}>{b.active ? "Deactivate" : "Activate"}</Button>
+              <Button size="sm" variant="ghost" onClick={async () => {
+                await adminApi(`/v1/admin/bundles/${b.id}`, {
+                  method: "PATCH",
+                  body: { active: !b.active },
+                  headers: { "x-totp": await stepUpTotp() },
+                });
+                load();
+              }}>{b.active ? "Deactivate" : "Activate"}</Button>
             </div>
           ))}
         </Card>
