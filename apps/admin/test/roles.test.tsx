@@ -25,7 +25,7 @@ describe("admin role matrix", () => {
     expect(can(["superadmin"], null)).toBe(false);
   });
   it("maps every rendered route to a permission", () => {
-    const paths = ["/", "/exposure", "/withdrawals", "/risk", "/users", "/support", "/config", "/bundles", "/audit"];
+    const paths = ["/", "/exposure", "/withdrawals", "/risk", "/users", "/support", "/config", "/bundles", "/audit", "/personalization-analytics"];
     expect(ADMIN_PAGES.map((p) => p.path)).toEqual(paths);
     for (const page of ADMIN_PAGES) expect(page.roles.length).toBeGreaterThan(0);
   });
@@ -45,6 +45,21 @@ describe("admin route guard", () => {
     );
     expect(screen.getByText(/access denied/i)).toBeTruthy();
     expect(screen.queryByText(/superadmin content/i)).toBeNull();
+  });
+
+  it("denies finance access to personalization analytics", () => {
+    adminStore.dispatch(login({ token: "t", adminId: "a", role: "finance" }));
+    render(
+      <Provider store={adminStore}>
+        <MemoryRouter initialEntries={["/personalization-analytics"]}>
+          <Routes>
+            <Route path="/personalization-analytics" element={<Gate><p>aggregate data</p></Gate>} />
+          </Routes>
+        </MemoryRouter>
+      </Provider>,
+    );
+    expect(screen.getByText(/access denied/i)).toBeTruthy();
+    expect(screen.queryByText(/aggregate data/i)).toBeNull();
   });
 
   it("allows a role that owns the route", () => {

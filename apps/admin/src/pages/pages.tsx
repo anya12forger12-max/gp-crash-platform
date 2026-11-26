@@ -6,6 +6,7 @@ import {
   LogOut,
   LayoutDashboard,
   Activity,
+  BarChart3,
   ArrowDownToLine,
   ShieldAlert,
   Users,
@@ -28,6 +29,7 @@ import {
   Server,
   CircleCheck,
   RefreshCw,
+  Sparkles,
 } from "lucide-react";
 import { adminApi, can, setAdminToken, stepUpTotp, ADMIN_PAGES } from "../api.js";
 import type { AdminRootState } from "../admin-store.js";
@@ -49,6 +51,7 @@ const PAGE_ICONS: Record<string, PageDef["icon"]> = {
   "/config": SlidersHorizontal,
   "/bundles": Package,
   "/audit": ScrollText,
+  "/personalization-analytics": BarChart3,
 };
 const PAGE_GROUPS: Record<string, string> = {
   "/": "Monitor",
@@ -60,6 +63,7 @@ const PAGE_GROUPS: Record<string, string> = {
   "/config": "Platform",
   "/bundles": "Platform",
   "/audit": "Platform",
+  "/personalization-analytics": "Platform",
 };
 const PAGES: PageDef[] = ADMIN_PAGES.map((p) => ({
   ...p,
@@ -788,6 +792,139 @@ export function AuditPage() {
           ))}
         </Card>
       )}
+    </div>
+  );
+}
+
+type Analytics = {
+  windowDays: number;
+  profileCount: number;
+  personalizationEnabled: number;
+  recommendationsEnabled: number;
+  eventsByType: Record<string, number>;
+  favoriteCategoryCounts: Record<string, number>;
+  dashboardWidgetCounts: Record<string, number>;
+};
+
+function CountBars({ title, counts, empty }: { title: string; counts: Record<string, number>; empty: string }) {
+  const rows = Object.entries(counts)
+    .filter(([, value]) => value > 0)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 8);
+  const max = rows.reduce((largest, [, value]) => Math.max(largest, value), 0);
+  return (
+    <Card className="p-4">
+      <p className="mb-3 text-[10px] font-bold uppercase tracking-[0.18em] text-[var(--text-muted)]">{title}</p>
+      {rows.length === 0 ? (
+        <EmptyState icon={<BarChart3 size={26} />} title="No records" message={empty} />
+      ) : (
+        <div className="flex flex-col gap-3">
+          {rows.map(([label, value]) => (
+            <div key={label}>
+              <div className="mb-1 flex items-center justify-between gap-3 text-[var(--text-xs)]">
+                <span className="truncate font-semibold text-[var(--text)]">{label}</span>
+                <span className="tabular-nums text-[var(--text-muted)]">{value}</span>
+              </div>
+              <div className="h-1.5 overflow-hidden rounded-full bg-[var(--surface-2)]">
+                <div
+                  className="h-full rounded-full bg-brand"
+                  style={{ width: `${max > 0 ? Math.round((value / max) * 100) : 0}%` }}
+                />
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </Card>
+  );
+}
+
+/**
+ * Superadmin-only view of real aggregate rows in the personalization schema.
+ * Every number comes from `GET /v1/admin/personalization/analytics`; a failed
+ * or unavailable service is shown as an error, never replaced with a sample.
+ */
+export function PersonalizationAnalyticsPage() {
+  const [days, setDays] = useState(30);
+  const [analytics, setAnalytics] = useState<Analytics | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+
+  const load = useCallback(() => {
+    setLoading(true);
+    setError(null);
+    adminApi<{ analytics: Analytics; source: string; kind: string }>(
+      `/v1/admin/personalization/analytics?days=${days}`,
+    )
+      .then((result) => {
+        if (result.source !== "live-backend" || result.kind !== "aggregated") {
+          throw new Error("The backend did not return aggregate data");
+        }
+        setAnalytics(result.analytics);
+        setLoading(false);
+      })
+      .catch((e: unknown) => {
+        setError(e instanceof Error ? e.message : "Could not load analytics");
+        setLoading(false);
+      });
+  }, [days]);
+
+  useEffect(() => { load(); }, [load]);
+
+  return (
+    <div className="flex flex-col gap-5">
+      <PageHeader
+        eyebrow="Intelligence · superadmin"
+        title="Personalization analytics"
+        description="Aggregate opt-in counts and allowlisted event counts from live backend data. No user-level rows, no inferred traits and no sample values."
+        actions={
+          <div className="flex items-center gap-2">
+            <div className="flex rounded-[var(--radius-input)] border border-[var(--hairline)] p-0.5" role="group" aria-label="Analytics window">
+              {[7, 30, 90].map((value) => (
+                <button
+                  key={value}
+                  type="button"
+                  aria-pressed={days === value}
+                  onClick={() => setDays(value)}
+                  className={`min-h-11 rounded-[var(--radius-input)] px-3 text-[var(--text-xs)] font-bold transition-colors ${
+                    days === value ? "bg-[color-mix(in_srgb,var(--primary)_20%,transparent)] text-[var(--text)]" : "text-[var(--text-muted)] hover:text-[var(--text)]"
+                  }`}
+                >
+                  {value}d
+                </button>
+              ))}
+            </div>
+            <Button variant="ghost" size="sm" onClick={() => void load()}><RefreshCw size={15} /> Refresh</Button>
+          </div>
+        }
+      />
+
+      <div className="flex items-center gap-2 text-[var(--text-xs)] font-semibold text-[var(--text-muted)]">
+        <Badge tone="info"><Database size={12} /> LIVE BACKEND DATA</Badge>
+        <span>Aggregated only · {days}-day window · every view is audited</span>
+      </div>
+
+      {loading && !analytics ? (
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          {[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-28" />)}
+        </div>
+      ) : null}
+      {error ? <ErrorState message={error} onRetry={() => void load()} /> : null}
+      {analytics ? (
+        <>
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <Stat icon={<Users size={14} />} label="Preference profiles" value={analytics.profileCount} hint={`Window: ${analytics.windowDays} days`} />
+            <Stat icon={<ShieldCheck size={14} />} label="Personalization on" value={analytics.personalizationEnabled} hint="Explicit opt-in" />
+            <Stat icon={<Sparkles size={14} />} label="Suggestions on" value={analytics.recommendationsEnabled} hint="Explicit opt-in" />
+            <Stat icon={<Database size={14} />} label="Event types seen" value={Object.keys(analytics.eventsByType).length} hint="Allowlisted events only" />
+          </div>
+          <div className="grid gap-3 lg:grid-cols-3">
+            <CountBars title="Events by allowlisted type" counts={analytics.eventsByType} empty="No events were recorded in this window." />
+            <CountBars title="Selected game categories" counts={analytics.favoriteCategoryCounts} empty="No category selections were recorded in this window." />
+            <CountBars title="Visible dashboard widgets" counts={analytics.dashboardWidgetCounts} empty="No widget selections were recorded in this window." />
+          </div>
+        </>
+      ) : null}
     </div>
   );
 }
