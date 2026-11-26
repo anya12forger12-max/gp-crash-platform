@@ -20,6 +20,7 @@ const env: AdminRiskEnv = adminRiskEnvSchema.parse({
   WALLET_URL: "http://localhost:3002",
   GAME_URL: "http://localhost:3003",
   SUPPORT_URL: "http://support:3015",
+  PERSONALIZATION_URL: "http://personalization:3023",
 });
 
 function makeRedis(): TypeRedis {
@@ -344,6 +345,89 @@ describe("admin-risk-service", () => {
       const res = await app.inject({ method: "GET", url: "/v1/admin/support/tickets", headers: { authorization: `Bearer ${tokenFor(seed.id, "finance")}` } });
       expect(res.statusCode).toBe(403);
       expect(res.json().error.code).toBe("FORBIDDEN");
+    });
+  });
+
+  describe("personalization analytics (aggregate-only, proxied to the personalization service)", () => {
+    const okResponse = (data: unknown, status = 200): Response =>
+      ({ ok: status >= 200 && status < 300, status, json: async () => ({ success: true, data }) }) as unknown as Response;
+    const buildAnalytics = (fetchImpl?: typeof fetch) =>
+      buildAdminService({
+        env: { ...env, PERSONALIZATION_URL: "http://personalization:3023" },
+        repo,
+        redis,
+        ...(fetchImpl ? { fetchImpl } : {}),
+        publish: async (type, payload) => {
+          published.push({ type, payload: payload as Record<string, unknown> });
+          return { streamKey: "", id: "" };
+        },
+      });
+
+    it("returns real aggregate counts, forwards only the service token and audits the read", async () => {
+      const calls: Array<{ url: string; init?: RequestInit }> = [];
+      const app = await buildAnalytics((async (url: string | URL | Request, init?: RequestInit) => {
+        calls.push({ url: String(url), init });
+        return okResponse({ analytics: { windowDays: 7, profileCount: 12, eventsByType: { search: 3 } } });
+      }) as unknown as typeof fetch);
+      const seed = await seedAdmin(repo);
+      const res = await app.inject({
+        method: "GET",
+        url: "/v1/admin/personalization/analytics?days=7",
+        headers: { authorization: `Bearer ${tokenFor(seed.id, "superadmin")}` },
+      });
+      expect(res.statusCode).toBe(200);
+      expect(res.json().data).toMatchObject({
+        source: "live-backend",
+        kind: "aggregated",
+        analytics: { windowDays: 7, profileCount: 12 },
+      });
+      expect(calls[0]?.url).toBe("http://personalization:3023/internal/analytics?days=7");
+      const upstreamHeaders = calls[0]?.init?.headers as Record<string, string>;
+      expect(upstreamHeaders["x-service-token"]).toBe(env.SERVICE_TOKEN);
+      // The admin's bearer token is not a machine credential: only the service
+      // token crosses this boundary, and no user context is forwarded.
+      expect(upstreamHeaders.authorization).toBeUndefined();
+      expect(upstreamHeaders["x-user-id"]).toBeUndefined();
+      expect(repo.auditLog.some((e) => e.action === "PERSONALIZATION_ANALYTICS_VIEW")).toBe(true);
+    });
+
+    it("refuses a non-superadmin before calling the upstream service", async () => {
+      let called = false;
+      const app = await buildAnalytics((async () => {
+        called = true;
+        return okResponse({ analytics: {} });
+      }) as unknown as typeof fetch);
+      const seed = await seedAdmin(repo, { role: "support" });
+      const res = await app.inject({
+        method: "GET",
+        url: "/v1/admin/personalization/analytics",
+        headers: { authorization: `Bearer ${tokenFor(seed.id, "support")}` },
+      });
+      expect(res.statusCode).toBe(403);
+      expect(res.json().error.code).toBe("FORBIDDEN");
+      expect(called).toBe(false);
+    });
+
+    it("rejects an out-of-range window and reports an unreachable peer as 502", async () => {
+      const app = await buildAnalytics((async () => {
+        throw new Error("unreachable");
+      }) as unknown as typeof fetch);
+      const seed = await seedAdmin(repo);
+      const headers = { authorization: `Bearer ${tokenFor(seed.id, "superadmin")}` };
+      const bad = await app.inject({ method: "GET", url: "/v1/admin/personalization/analytics?days=91", headers });
+      expect(bad.statusCode).toBe(400);
+      const down = await app.inject({ method: "GET", url: "/v1/admin/personalization/analytics", headers });
+      expect(down.statusCode).toBe(502);
+      expect(down.json().error.code).toBe("SERVICE_UNAVAILABLE");
+
+      const unconfigured = await buildAdminService({
+        env: { ...env, PERSONALIZATION_URL: undefined },
+        repo,
+        redis,
+        publish: async () => ({ streamKey: "", id: "" }),
+      });
+      const missing = await unconfigured.inject({ method: "GET", url: "/v1/admin/personalization/analytics", headers });
+      expect(missing.statusCode).toBe(503);
     });
   });
 

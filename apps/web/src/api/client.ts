@@ -546,6 +546,49 @@ export interface SupportTicketDetail {
 }
 
 /**
+ * Personalization wire types mirror `services/personalization/src/schema.ts`.
+ * The client deliberately cannot send a target user id, free text or an amount:
+ * ownership comes from the gateway's X-User-Id, and the service rejects unknown
+ * fields before persistence.
+ */
+export type PersonalizationCategory = "Crash" | "Table" | "Slots" | "Classic" | "Other";
+export type PersonalizationNotificationType = "bets" | "wallet" | "vip" | "safety" | "system";
+
+export interface PersonalizationPreferences {
+  theme: "dark" | "light" | "system";
+  language: "en" | "hi" | "te";
+  region: string | null;
+  themeIntensity: "subtle" | "standard" | "immersive";
+  animationIntensity: "system" | "reduced" | "full";
+  dashboardDensity: "compact" | "standard" | "spacious";
+  accent: "cyan" | "purple" | "pink" | "gold";
+  favoriteGames: string[];
+  favoriteCategories: PersonalizationCategory[];
+  mutedCategories: PersonalizationNotificationType[];
+  notificationTypes: PersonalizationNotificationType[];
+  accessibility: { reducedMotion: boolean; highContrast: boolean; fontSize: "small" | "medium" | "large" };
+  personalizationEnabled: boolean;
+  recommendationsEnabled: boolean;
+  dashboardLayout: Array<{
+    id: "balance" | "recent-games" | "favorites" | "achievements" | "tournaments" | "notifications" | "quick-actions";
+    visible: boolean;
+    order: number;
+  }>;
+}
+
+export type PersonalizationPatch = Partial<Omit<PersonalizationPreferences, "region" | "accessibility">> & {
+  region?: string;
+  accessibility?: Partial<PersonalizationPreferences["accessibility"]>;
+};
+
+/** `search` carries a result count, never the text the player typed. */
+export type PersonalizationActivityEvent =
+  | { type: "page_view" | "preference_update"; path?: string }
+  | { type: "game_view" | "favorite_change" | "feature_engagement"; gameCode?: string; category?: PersonalizationCategory; featureId?: string }
+  | { type: "dashboard_change"; featureId?: string }
+  | { type: "search"; resultCount: number };
+
+/**
  * What auth actually answers for register/login: the user and the token pair
  * nested under `tokens` (`services/auth/src/app.ts`). It used to be typed flat
  * -- `{ user, accessToken, refreshToken }` -- so the screens read
@@ -764,4 +807,23 @@ export const endpoints = {
       `/v1/app/version?current=${encodeURIComponent(current)}&native=${encodeURIComponent(native)}`,
       { anonymous: true },
     ),
+  /**
+   * Player-owned personalization. These are the real contracts from
+   * `services/personalization`; a screen must not claim these values are synced
+   * until `personalizationPreferences()` has succeeded. A failure means the
+   * local-only UI stays labelled local-only -- never sample data.
+   */
+  personalizationPreferences: () =>
+    api<{ preferences: PersonalizationPreferences }>("/v1/personalization/preferences"),
+  updatePersonalizationPreferences: (patch: PersonalizationPatch) =>
+    api<{ preferences: PersonalizationPreferences }>("/v1/personalization/preferences", {
+      method: "PATCH",
+      body: patch,
+    }),
+  resetPersonalizationPreferences: () =>
+    api<{ reset: true }>("/v1/personalization/preferences", { method: "DELETE" }),
+  recordPersonalizationEvent: (event: PersonalizationActivityEvent) =>
+    api<{ recorded: true }>("/v1/personalization/events", { method: "POST", body: event }),
+  deletePersonalizationData: () =>
+    api<{ deleted: true }>("/v1/personalization/data", { method: "DELETE" }),
 };

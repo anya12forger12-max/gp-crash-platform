@@ -6,7 +6,7 @@ import { baseEnvSchema, DEFAULT_TRUSTED_PROXIES } from "@gp/config";
  * DATABASE_URL, REDIS_URL, LOG_LEVEL, NODE_ENV, base service URLs) plus the
  * the upstream URLs the gateway routes to that the base schema doesn't carry
  * (REALTIME_URL, VIP_URL, REFERRAL_URL, OTA_URL, REWARDS_URL, TOURNAMENTS_URL,
- * PROMOTIONS_URL) and the rate-limit knobs.
+ * PROMOTIONS_URL, PERSONALIZATION_URL) and the rate-limit knobs.
  */
 export const gatewayEnvSchema = baseEnvSchema.extend({
   /**
@@ -41,6 +41,8 @@ export const gatewayEnvSchema = baseEnvSchema.extend({
   REWARDS_URL: z.string().url().optional(),
   TOURNAMENTS_URL: z.string().url().optional(),
   PROMOTIONS_URL: z.string().url().optional(),
+  /** Player-owned preferences and minimal activity events. */
+  PERSONALIZATION_URL: z.string().url().optional(),
 
   /**
    * Which peers may set X-Forwarded-* headers. nginx is the edge in the

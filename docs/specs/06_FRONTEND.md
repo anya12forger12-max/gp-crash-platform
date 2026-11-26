@@ -118,6 +118,7 @@ Routes
 | /leaderboard | Leaderboard | yes |
 | /profile | Profile | yes |
 | /settings | Settings + sessions + change password | yes |
+| /personalization | Transparent preferences and discovery suggestions | yes |
 All routes lazy-loaded except shell, login and crash.
 Screens
 Splash
@@ -173,7 +174,19 @@ Tabs Daily / Weekly; rank, masked name, total payout, best multiplier; current u
 Profile & Settings
 Profile: avatar, username (editable), email/phone (read-only), member since, VIP tier
 Settings: language (English, हिन्दी, తెలుగు), theme (Dark / Light / System), change password, active sessions list with "Log out all devices", app version + bundle version
+Settings also exposes the player-owned discovery choices: explicit game categories, a suggestions on/off switch, and a confirmed reset. Every control says whether its value is local-only or persisted by `/v1/personalization/preferences`; an unreachable backend is reported, never replaced with invented values.
 Logout with ConfirmDialog
+
+### Personalization (/personalization)
+
+Purpose: make discovery explainable and user-controlled, not "AI".
+
+- The screen must state its storage boundary explicitly. A local preview says "Local only — not synced"; a screen backed by the personalization service says so only after a successful `GET /v1/personalization/preferences`. Failures show an error with retry, never sample preferences.
+- Suggestions come only from the live game catalogue, the player's own recorded bets, and choices the player made here or in Settings. Every suggestion carries a short reason ("Matches the Table category you selected", "Same category as a game you starred"). No win, payout, luck or "gaming intensity" claim is allowed.
+- Controls: recommendations on/off, explicit category interests, dashboard widget visibility/order, reset local choices, and erase backend personalization data with confirmation. Turning suggestions off never hides the full catalogue.
+- Events are allowlisted and minimal: page/game views, favourite changes, dashboard changes, `search` with a result count only (never the search text), preference updates, and feature engagement. No password, auth code, recovery code, payment credential, bet amount/outcome, device fingerprint or sensitive attribute is collected here.
+- Loading, empty, error and offline states are required. Keyboard labels, 44px touch targets, reduced motion and both themes apply as elsewhere.
+
 Part 3 — Crash Game Screen (/crash)
 Layout (portrait, top → bottom)
 | Section | Height | Contents |
@@ -273,6 +286,7 @@ Pages
 | Config | superadmin | Grouped form (Game, Bets, Payments, Withdrawals, VIP, Referral, Risk) with zod validation, a diff preview before saving, and a ConfirmDialog; shows who last changed each key and when |
 | OTA Bundles | superadmin | Table: version, min native version, mandatory, active, created; upload zip (drag and drop, progress); Activate / Deactivate with confirm |
 | Audit Log | superadmin | Filter by admin, action and date; JSON details viewer |
+| Personalization Analytics | superadmin | Aggregate opt-in counts and allowlisted event counts from `GET /v1/admin/personalization/analytics`; labelled "live backend data". No user-level rows, no inferred traits, no sample data |
 Table Standards
 Server-side pagination, sorting and filters kept in the URL query string
 Column visibility toggle, CSV export of the current page

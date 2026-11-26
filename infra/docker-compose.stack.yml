@@ -65,6 +65,7 @@ services:
       NODE_ENV: "production"
       OTA_URL: "http://ota:3009"
       PAYMENT_URL: "http://payment:3006"
+      PERSONALIZATION_URL: "http://personalization:3023"
       REDIS_URL: "redis://redis:6379"
       SEED_ADMIN_EMAIL: "seed-seed-admin-email@example.test"
       SEED_ADMIN_PASSWORD: "LLLLLLLLLLLLLLLL"
@@ -106,6 +107,7 @@ services:
       NODE_ENV: "production"
       OTA_URL: "http://ota:3009"
       PAYMENT_URL: "http://payment:3006"
+      PERSONALIZATION_URL: "http://personalization:3023"
       PROMOTIONS_URL: "http://promotions:3022"
       REALTIME_SOCKET_PATH: "/socket.io/"
       REALTIME_URL: "http://realtime:3010"
@@ -500,6 +502,45 @@ services:
         condition: service_healthy
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3006/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+  personalization:
+    image: gp/personalization:local
+    restart: unless-stopped
+    networks: [gp]
+    ports: ["3023:3023"]
+    environment:
+      ADMIN_JWT_SECRET: "local-admin-secret-0123456789abcdefghi"
+      ADMIN_RISK_URL: "http://admin-risk:3011"
+      AUTH_URL: "http://auth:3001"
+      CDN_BASE_URL: "http://cdn.localhost:9000"
+      CORS_ORIGIN: "http://localhost:5173"
+      CRYPTO_PROVIDER_BASE_URL: "http://crypto-provider.localhost:4010"
+      DATABASE_URL: "postgres://gp:gp_dev_password@postgres:5432/gp?options=-csearch_path%3Dpersonalization"
+      EVENT_MAX_RETENTION_DAYS: "180"
+      EVENT_RETENTION_DAYS: "90"
+      FIAT_PROVIDER_BASE_URL: "http://fiat-provider.localhost:4011"
+      GAME_URL: "http://game:3003"
+      HISTORY_URL: "http://history:3005"
+      JWT_ACCESS_SECRET: "local-access-secret-0123456789abcdef"
+      JWT_REFRESH_SECRET: "local-refresh-secret-0123456789abcdef"
+      MAX_EVENTS_PER_USER_HOUR: "120"
+      NODE_ENV: "production"
+      PAYMENT_URL: "http://payment:3006"
+      REDIS_URL: "redis://redis:6379"
+      SERVICE_TOKEN: "local-internal-service-token-0123456789"
+      TRUSTED_PROXY_IPS: "127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,fc00::/7,fe80::/10"
+      WALLET_URL: "http://wallet:3002"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3023/health || exit 1"]
       interval: 10s
       timeout: 5s
       retries: 12

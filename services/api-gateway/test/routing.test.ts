@@ -38,6 +38,7 @@ const env = gatewayEnvSchema.parse({
   REWARDS_URL: "http://rewards:3013",
   TOURNAMENTS_URL: "http://tournaments:3014",
   PROMOTIONS_URL: "http://promotions:3022",
+  PERSONALIZATION_URL: "http://personalization:3023",
 
   LOG_LEVEL: "silent",
 });
@@ -59,7 +60,7 @@ function fakeUpstream(): ProxyFn {
 }
 
 async function call(
-  method: "GET" | "POST",
+  method: "GET" | "POST" | "PATCH" | "DELETE",
   url: string,
   opts: { auth?: boolean; rg?: () => Promise<{ allowed: boolean; code?: string; message?: string }> } = {},
 ) {
@@ -93,7 +94,7 @@ describe("gateway routes every prefix it maps", () => {
    * typo in the env key would have produced a 404 that only a real client would
    * ever see.
    */
-  const cases: Array<{ prefix: string; host: string; path: string; method: "GET" | "POST" }> = [
+  const cases: Array<{ prefix: string; host: string; path: string; method: "GET" | "POST" | "PATCH" | "DELETE" }> = [
     { prefix: "rewards", host: "http://rewards:3013", path: "/v1/rewards", method: "GET" },
     { prefix: "rewards", host: "http://rewards:3013", path: "/v1/rewards/progress", method: "GET" },
     { prefix: "rewards", host: "http://rewards:3013", path: "/v1/rewards/claim", method: "POST" },
@@ -110,6 +111,11 @@ describe("gateway routes every prefix it maps", () => {
     { prefix: "player", host: "http://responsible-gaming:3012", path: "/v1/player/limits", method: "GET" },
     { prefix: "player", host: "http://responsible-gaming:3012", path: "/v1/player/exclusions", method: "GET" },
     { prefix: "player", host: "http://responsible-gaming:3012", path: "/v1/player/attestation", method: "GET" },
+    { prefix: "personalization", host: "http://personalization:3023", path: "/v1/personalization/preferences", method: "GET" },
+    { prefix: "personalization", host: "http://personalization:3023", path: "/v1/personalization/preferences", method: "PATCH" },
+    { prefix: "personalization", host: "http://personalization:3023", path: "/v1/personalization/preferences", method: "DELETE" },
+    { prefix: "personalization", host: "http://personalization:3023", path: "/v1/personalization/events", method: "POST" },
+    { prefix: "personalization", host: "http://personalization:3023", path: "/v1/personalization/data", method: "DELETE" },
   ];
 
   for (const c of cases) {
@@ -127,11 +133,15 @@ describe("gateway routes every prefix it maps", () => {
     // rewards, tournaments and promotions all take the user from x-user-id, and
     // a client cannot supply it: without this header a claim would be attributed
     // to nobody, or worse, to whoever the header happened to name
-    for (const path of [
-      "/v1/rewards/progress", "/v1/rewards/claim", "/v1/tournaments/winter-cup/enter",
-      "/v1/promotions/WELCOME/claim",
+    for (const { method, path } of [
+      { method: "POST" as const, path: "/v1/rewards/progress" },
+      { method: "POST" as const, path: "/v1/rewards/claim" },
+      { method: "POST" as const, path: "/v1/tournaments/winter-cup/enter" },
+      { method: "POST" as const, path: "/v1/promotions/WELCOME/claim" },
+      { method: "PATCH" as const, path: "/v1/personalization/preferences" },
+      { method: "POST" as const, path: "/v1/personalization/events" },
     ]) {
-      const { init } = await call("POST", path);
+      const { init } = await call(method, path);
       const h = headersOf(init);
       expect(h["x-user-id"], path).toBe("user-123");
       expect(h["x-device-id"], path).toBe("dev-1");

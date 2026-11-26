@@ -9,6 +9,7 @@ Backend / API (02_API.md)
 | Admin user detail and dashboard had no way to fetch data from other services | Internal aggregation endpoints on History, Payment, Wallet, Realtime, Game, OTA |
 | Admin dashboard could not manage OTA bundles or read the audit log | /v1/admin/bundles, /v1/admin/audit-log, force logout |
 | No error code catalog | Full error code table |
+| No privacy-controlled personalization store or admin analytics | Personalization Service owns player preferences and allowlisted events; the superadmin analytics proxy is RBAC-checked, aggregate-only and hash-chain audited |
 Database (03_DATABASE.md)
 | Gap | Fix |
 |---|---|

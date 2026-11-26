@@ -76,7 +76,7 @@ const ROUTE_MAP: Record<string, keyof Pick<
   | "AUTH_URL" | "WALLET_URL" | "GAME_URL" | "REALTIME_URL"
   | "HISTORY_URL" | "PAYMENT_URL" | "VIP_URL" | "REFERRAL_URL"
   | "OTA_URL" | "ADMIN_RISK_URL" | "REWARDS_URL" | "TOURNAMENTS_URL"
-  | "RESPONSIBLE_GAMING_URL" | "PROMOTIONS_URL"
+  | "RESPONSIBLE_GAMING_URL" | "PROMOTIONS_URL" | "PERSONALIZATION_URL"
 >> = {
   auth: "AUTH_URL",
   // auth also owns the player profile/settings surface
