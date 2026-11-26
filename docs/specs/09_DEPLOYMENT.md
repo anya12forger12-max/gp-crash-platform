@@ -260,7 +260,7 @@ Rolling updates: maxUnavailable: 0, maxSurge: 1
 Realtime gateway: on SIGTERM stop accepting new sockets, emit server:reconnect, drain for 30s; clients reconnect to another node
 Game service: leader releases lock:round-leader only after the current round settles; new leader picks up from round:current:{game}
 Rollback: redeploy the previous image tag; migrations are backward compatible so no DB rollback needed
-OTA rollback: deactivate the bad bundle in admin; clients auto-rollback if notifyAppReady() is not called
+OTA rollback: deactivate the bad bundle in admin. Installed APKs do not yet apply published bundles or auto-rollback; they keep the SPA bundled into the APK until the client updater is implemented
 11. Security Hardening
 TLS everywhere; HSTS on public hosts
 Firewall: only 80/443 public; Postgres, Redis, service ports private network only

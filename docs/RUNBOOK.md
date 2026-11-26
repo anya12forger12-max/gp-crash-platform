@@ -76,7 +76,8 @@ a published schedule and immediately after any suspected exposure:
   (CI and runtime), confirm each service's `search_path`, then restart services.
 - **Redis failover:** clients reconnect; verify streams and rate limits recover.
   Do not promote Redis data over Postgres.
-- **Bad OTA bundle:** deactivate it in admin. Clients fall back to the last
-  verified bundle when `notifyAppReady()` is not called.
+- **Bad OTA bundle:** deactivate it in admin. Installed APKs currently keep the
+  SPA bundled in the APK; client-side bundle application and auto-rollback are
+  not implemented yet.
 - **Secret leak:** revoke first, rotate as above, then review access logs. Never
   paste the secret into an issue, PR or chat message.
