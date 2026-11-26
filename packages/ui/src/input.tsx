@@ -7,23 +7,17 @@ export interface InputProps extends InputHTMLAttributes<HTMLInputElement> {
   suffix?: ReactNode;
 }
 
-export function Input({ label, hint, error, suffix, className = "", id, ...rest }: InputProps) {
-  const generatedId = useId();
+export function Input({ label, hint, error, suffix, className = "", ...rest }: InputProps) {
   const hintId = useId();
-  const inputId = id ?? generatedId;
   return (
-    <div className="flex flex-col gap-1">
+    <label className="flex flex-col gap-1">
       {label ? (
-        <label
-          htmlFor={inputId}
-          className="text-[var(--text-xs)] font-semibold uppercase tracking-wide text-[var(--text-muted)]"
-        >
+        <span className="text-[var(--text-xs)] font-semibold uppercase tracking-wide text-[var(--text-muted)]">
           {label}
-        </label>
+        </span>
       ) : null}
       <span className="relative flex items-center">
         <input
-          id={inputId}
           aria-invalid={error ? true : undefined}
           aria-describedby={error || hint ? hintId : undefined}
           className={[
@@ -41,7 +35,7 @@ export function Input({ label, hint, error, suffix, className = "", id, ...rest 
       ) : hint ? (
         <span id={hintId} className="text-[var(--text-xs)] text-[var(--text-muted)]">{hint}</span>
       ) : null}
-    </div>
+    </label>
   );
 }
 

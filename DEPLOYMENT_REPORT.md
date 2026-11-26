@@ -10,7 +10,6 @@ legal/compliance blockers in the root [README.md](README.md) are unchanged.
 
 | Area | Location | Status |
 |---|---|---|
-| Browser E2E suite (demo-only, stubbed API) | [playwright.config.ts](playwright.config.ts), [tests/e2e/](tests/e2e/README.md) | Delivered; 20 passed, 1 optional admin-dashboard test skipped |
 | Conservative HTTP load probe | [tests/performance/load-check.mjs](tests/performance/load-check.mjs), [tests/performance/README.md](tests/performance/README.md) | Delivered; syntax checked; not executed (no approved target) |
 | Environment strategy | [docs/ENV.md](docs/ENV.md) | Delivered; validator added at `scripts/validate-env.mjs` |
 | Deployment architecture and first-deploy runbook | [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) | Delivered |
@@ -22,11 +21,11 @@ legal/compliance blockers in the root [README.md](README.md) are unchanged.
 | CI gates | `.github/workflows/ci.yml` | Extended with scoped format, security audit and readiness jobs |
 | Production deploy workflow | `.github/workflows/deploy.yml` | Delivered; staging auto-promotion, production dispatch with environment approval |
 
-The E2E suite covers homepage availability, login happy path and invalid
-credentials, protected-route redirect, lobby, demo game, demo wallet integrity,
-tournaments, profile, notifications, admin permission denial, realtime
-indicator, mobile viewport, backend 500 interception and offline/retry. All API
-responses are stubs; no secrets, real payments or real bets are involved.
+A demo-only Playwright suite was added and passed (20 passed, 1 optional skip),
+then **reverted at the user's request**. Staging validation now relies on the
+manual browser smoke checklist in [DEPLOYMENT.md](docs/DEPLOYMENT.md) and
+[RELEASE.md](docs/RELEASE.md). No secrets, real payments or real bets are
+involved in any validation described here.
 
 ## CI/CD workflow
 
@@ -72,22 +71,34 @@ responses are stubs; no secrets, real payments or real bets are involved.
 | `bash -n` on all new shell scripts | PASS |
 | YAML parse of all workflows/compose/prometheus files | PASS |
 | `bash scripts/ci-readiness.sh` | PASS |
+| `bash scripts/deploy-readiness.sh` | PASS |
 | `docker compose config` (prod, prod+monitoring, all profiles) | PASS (agent validation, dummy values only) |
 | `nginx -t` on rendered `infra/nginx/prod.conf` | PASS (agent validation with test certs) |
 | `promtool check config/rules` | PASS (9 alert rules) |
-| Prettier check on new E2E/config files | PASS |
+| `pnpm install --frozen-lockfile` on the post-revert tree | PASS (after regenerating `pnpm-lock.yaml` with `pnpm install --no-frozen-lockfile`) |
 | `pnpm -r lint` | PASS |
 | `pnpm -r typecheck` | PASS |
 | `pnpm -r test` | PASS |
 | `pnpm check:all` (static gates + integration) | PASS: 218/218 integration tests (after flushing the local Redis test DB) |
-| Browser E2E suite (`pnpm exec playwright test`) | PASS: 20 passed, 1 skipped (optional admin dashboard gate needs `E2E_ADMIN_BASE_URL`) |
 | `node scripts/validate-env.mjs staging <synthetic env>` | PASS: 64 checks, no values printed |
 | `node scripts/validate-env.mjs production <synthetic env>` | PASS: 64 checks, no values printed |
-| `pnpm audit --audit-level=high` | Configured in CI; not exercised locally (registry timeout) |
+| `pnpm audit --audit-level=high` | **FAIL**: 112 vulnerabilities (10 critical, 37 high, 55 moderate, 10 low) after the dependency revert; this CI gate blocks promotion |
 | Load probe execution | Not run: no approved local/staging target was started |
 | Docker image builds / HTTPS health smoke | Not run: no Docker daemon and nothing is deployed |
 
+Code gates, readiness scripts and the dependency audit were re-run on the
+post-revert tree. The env, compose, nginx and Prometheus checks above were run
+earlier; those files are unchanged by the reverts. Reverting `294e0bb`
+restored an older lockfile that no longer matched the later manifests, so
+`pnpm install --no-frozen-lockfile` was used once to regenerate it; frozen
+install then passed. The audit failure is a direct consequence of removing the
+`pnpm` overrides and `dependency-guard.sh`. It must be remediated before any
+promotion.
+
 ## Manual configuration still required
+
+See [docs/PROVISIONING.md](docs/PROVISIONING.md) for the complete input
+checklist. At minimum:
 
 - VPS/static IP, OS hardening, Docker/Compose/nginx/certbot installation.
 - Domain registration, DNS records for `app/api/ws/admin/cdn`, TLS certificates
@@ -114,12 +125,24 @@ responses are stubs; no secrets, real payments or real bets are involved.
   overrides), `ffccb65` (accessible input labels and wallet retry UI),
   `a63c970` (demo-only Playwright suite) and subsequent dependency-security
   commits. Those changes are in the remote branch history.
-- The exact pushed tree was re-validated: lint, typecheck and unit tests pass,
-  `check:all` passes 218/218 integration tests, Playwright reports 20 passed and
-  1 optional skip, and `ci-readiness` passes. No production deploy was attempted.
+- At the user's explicit confirmation, three earlier commits were then reverted
+  as **new commits with no history rewrite**: `6c29c8d` (demo-only Playwright
+  suite), `dd6f1fd` (accessible input labels and wallet retry UI) and `266b683`
+  (dependency overrides and audit guard). Consequences are deliberate but must
+  be understood: there is no automated E2E suite, the UI a11y/retry fixes are
+  gone, and the `pnpm` overrides plus `scripts/dependency-guard.sh` are removed,
+  so previously patched dependency advisories may return. `pnpm audit` and
+  remediation are mandatory before any deploy.
+- The pushed tree before the reverts was validated: lint, typecheck and unit
+  tests passed, `check:all` passed 218/218 integration tests, Playwright had 20
+  passed and 1 optional skip, and `ci-readiness` passed. The post-revert tree
+  was validated again: lint, typecheck, unit tests, `check:all` (218/218) and
+  both readiness scripts pass, but `pnpm audit --audit-level=high` now fails
+  with 112 vulnerabilities. See the table above. A provisioning input checklist
+  is in [docs/PROVISIONING.md](docs/PROVISIONING.md).
 - Nothing in this report should be read as a production-readiness claim: the
   legal/compliance blockers and the manual infrastructure configuration listed
-  above are still open.
+  above are still open. No production deploy was attempted.
 
 ## Conclusion
 
