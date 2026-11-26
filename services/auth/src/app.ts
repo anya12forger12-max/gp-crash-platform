@@ -458,6 +458,11 @@ export async function buildAuthService(opts: AuthBuildOptions): Promise<FastifyI
       return deny(req, reply, 401, ERROR_CODES.INVALID_CREDENTIALS, "current password is wrong");
     }
     await repo.updatePassword(auth.user.id, await hashPassword(parsed.data.newPassword));
+    // A password change invalidates every session the old secret authorized,
+    // including this one. Without the revocation, a stolen session (or another
+    // device the user forgot about) kept working after the password changed.
+    await revokeAllUserSessions(auth.user.id);
+    await publish("session.revoked", { userId: auth.user.id });
     return reply.code(200).send(publicSend(req, { ok: true }));
   });
 

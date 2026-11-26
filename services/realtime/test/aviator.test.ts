@@ -202,6 +202,7 @@ describe("Aviator legacy socket transport", () => {
       issuer: "gp-auth",
     }) as jwt.JwtPayload;
     expect(decoded.sub).toBe("user-view-token");
+    expect(decoded.sid).toBe("user-view-token");
     expect(decoded.type).toBe(LEGACY_VIEW_TOKEN_TYPE);
     expect(decoded.exp! - decoded.iat!).toBe(LEGACY_VIEW_TOKEN_TTL_SECONDS);
     // the same token is kept on the socket's per-connection state

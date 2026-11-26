@@ -4,7 +4,13 @@ import type { Socket } from "socket.io";
 import { checkResponsibleGaming, walletServiceToken } from "@gp/config";
 import { ERROR_CODES } from "@gp/shared-types";
 
-import { verifyHandshakeToken, sessionStillLive, type SessionStore, type SocketIdentity } from "./auth.js";
+import {
+  identityStillAuthorized,
+  verifyHandshakeToken,
+  sessionStillLive,
+  type SessionStore,
+  type SocketIdentity,
+} from "./auth.js";
 import type { RealtimeEnv } from "./env.js";
 import type { GameClient } from "./game-client.js";
 
@@ -218,6 +224,16 @@ export function createAviatorAdapter(opts: AviatorAdapterOptions): AviatorAdapte
   const userRoom = (userId: string) => `user:${userId}`;
   const emitUser = (userId: string, event: string, payload: unknown) => io.to(userRoom(userId)).emit(event, payload);
   const emitRoom = (event: string, payload: unknown) => io.to(room).emit(event, payload);
+
+  /** Re-check the cached `enterRoom` identity before any money action. */
+  const requireLive = async (socket: Socket, identity: SocketIdentity): Promise<boolean> => {
+    if (await identityStillAuthorized(opts.sessionStore, identity)) return true;
+    log.warn({ userId: identity.userId, socketId: socket.id }, "refusing legacy bet: session revoked or expired");
+    socket.emit("session:revoked", {});
+    socket.emit(AVIATOR_SERVER_EVENTS.error, { index: "f", message: "session revoked" });
+    socket.disconnect(true);
+    return false;
+  };
 
   const instanceId = randomUUID();
   let stopFanout: (() => void) | undefined;
@@ -475,6 +491,7 @@ export function createAviatorAdapter(opts: AviatorAdapterOptions): AviatorAdapte
   }
 
   async function playBet(socket: Socket, identity: SocketIdentity, payload: unknown): Promise<void> {
+    if (!(await requireLive(socket, identity))) return;
     const p = asRecord(payload);
     const slot = slotOf(p.type);
     const amount = moneyString(p.betAmount, maxBet.toString());
@@ -550,6 +567,7 @@ export function createAviatorAdapter(opts: AviatorAdapterOptions): AviatorAdapte
   }
 
   async function cashOut(socket: Socket, identity: SocketIdentity, payload: unknown): Promise<void> {
+    if (!(await requireLive(socket, identity))) return;
     const p = asRecord(payload);
     const slot = slotOf(p.type);
     const bet = slot ? openBets.get(identity.userId)?.[slot] : undefined;

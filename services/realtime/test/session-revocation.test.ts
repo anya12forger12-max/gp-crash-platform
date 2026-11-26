@@ -43,12 +43,21 @@ class StubGame implements GameClient {
 }
 
 /** Mint an access token carrying the live-session claim the auth service adds. */
-function sidToken(userId: string, sessionId: string): string {
+function sidToken(userId: string, sessionId: string, ttlSeconds = 3600): string {
   return jwt.sign(
     { sub: userId, type: "access", sid: sessionId, role: "player" },
     env.JWT_ACCESS_SECRET,
-    { algorithm: "HS256", issuer: "gp-auth", expiresIn: 3600 },
+    { algorithm: "HS256", issuer: "gp-auth", expiresIn: ttlSeconds },
   );
+}
+
+/** A session store whose value can change while a socket is connected. */
+function mutableStore(sessionId: string, userId: string) {
+  let value: string | null = userId;
+  return {
+    get: async (key: string) => (key === `session:${sessionId}` ? value : null),
+    revoke: () => { value = null; },
+  };
 }
 
 let handle: RealtimeHandle | null = null;
@@ -61,10 +70,13 @@ afterEach(async () => {
   handle = null;
 });
 
-async function start(store: { get(key: string): Promise<string | null> }): Promise<number> {
+async function start(
+  store: { get(key: string): Promise<string | null> },
+  testEnv: RealtimeEnv = env,
+): Promise<number> {
   const http = Fastify({ logger: false }) as unknown as { server: HttpServer };
   handle = buildRealtime({
-    env,
+    env: testEnv,
     game: new StubGame(),
     eventBus: new FakeBus().asBus(),
     logger: silentLogger,
@@ -76,10 +88,11 @@ async function start(store: { get(key: string): Promise<string | null> }): Promi
   return (http.server.address() as { port: number }).port;
 }
 
-function canonical(token: string, port: number): Promise<ClientSocket> {
+function canonical(token: string, port: number, headers?: Record<string, string>): Promise<ClientSocket> {
   return new Promise((resolve, reject) => {
     const socket = ioClient(`http://127.0.0.1:${port}`, {
       auth: { token },
+      extraHeaders: headers,
       transports: ["websocket"],
       reconnection: false,
       forceNew: true,
@@ -134,5 +147,68 @@ describe("realtime session revocation", () => {
     expect(ack.ok).toBe(false);
     expect(ack.viewToken).toBeUndefined();
     expect((await error).message).toMatch(/session revoked/);
+  });
+
+  it("refuses money events once the session is revoked after connect", async () => {
+    const store = mutableStore("live-event", "user-event");
+    const port = await start(store);
+    const socket = await canonical(sidToken("user-event", "live-event"), port);
+
+    // Register before emitting: the server acks and disconnects in one turn.
+    const disconnected = new Promise<void>((resolve) => socket.once("disconnect", () => resolve()));
+    store.revoke();
+    const ack = await new Promise<{ ok: boolean; code?: string }>((resolve) =>
+      socket.emit("bet:place", { amount: "1" }, resolve));
+    expect(ack).toMatchObject({ ok: false, code: "UNAUTHORIZED" });
+    await disconnected;
+    expect(socket.connected).toBe(false);
+  });
+
+  it("refuses money events once the access token expires after connect", async () => {
+    // The token is valid at handshake, then expires while the socket is open.
+    // The cached identity used to keep authorizing bets for the socket's life.
+    const store = mutableStore("expiring", "user-expiring");
+    const port = await start(store);
+    const socket = await canonical(sidToken("user-expiring", "expiring", 2), port);
+
+    const disconnected = new Promise<void>((resolve) => socket.once("disconnect", () => resolve()));
+    await new Promise((r) => setTimeout(r, 2200));
+    const ack = await new Promise<{ ok: boolean; code?: string }>((resolve) =>
+      socket.emit("bet:cashout", { betId: "bet-1" }, resolve));
+    expect(ack).toMatchObject({ ok: false, code: "UNAUTHORIZED" });
+    await disconnected;
+    expect(socket.connected).toBe(false);
+  });
+
+  it("disconnects an idle socket whose session was revoked", async () => {
+    const heartbeatEnv = realtimeEnvSchema.parse({ ...env, HEARTBEAT_MS: 30 });
+    const store = mutableStore("idle", "user-idle");
+    const port = await start(store, heartbeatEnv);
+    const socket = await canonical(sidToken("user-idle", "idle"), port);
+
+    const revoked = new Promise<void>((resolve) => socket.once("session:revoked", () => resolve()));
+    const disconnected = new Promise<void>((resolve) => socket.once("disconnect", () => resolve()));
+    store.revoke();
+    await revoked;
+    await disconnected;
+    expect(socket.connected).toBe(false);
+  });
+
+  it("refuses a legacy bet after that session is revoked after enterRoom", async () => {
+    const store = mutableStore("legacy-ok", "user-legacy-live");
+    const port = await start(store);
+    const socket = await legacy(port);
+    const ack = await new Promise<{ ok: boolean; viewToken?: string }>((resolve) =>
+      socket.emit("enterRoom", { token: sidToken("user-legacy-live", "legacy-ok") }, resolve));
+    expect(ack.ok).toBe(true);
+    expect(ack.viewToken).toBeTruthy();
+
+    const revoked = new Promise<void>((resolve) => socket.once("session:revoked", () => resolve()));
+    const disconnected = new Promise<void>((resolve) => socket.once("disconnect", () => resolve()));
+    store.revoke();
+    socket.emit("playBet", { type: "a", betAmount: "1" });
+    await revoked;
+    await disconnected;
+    expect(socket.connected).toBe(false);
   });
 });
