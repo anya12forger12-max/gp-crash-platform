@@ -29,7 +29,7 @@ gh api --method PUT repos/OWNER/REPO/branches/main/protection --input - <<'JSON'
 {
   "required_status_checks": {
     "strict": true,
-    "contexts": ["secrets", "static", "test", "detection", "migrations", "dockerfiles", "build"]
+    "contexts": ["secrets", "static", "test", "detection", "migrations", "dockerfiles", "build", "dependencies"]
   },
   "enforce_admins": true,
   "required_pull_request_reviews": {
@@ -73,16 +73,19 @@ gh api repos/OWNER/REPO/branches/main/protection --jq \
   '.required_status_checks.contexts, .allow_force_pushes, .allow_deletions'
 ```
 
-Expect the seven job names, `false`, and `false`.
+Expect the eight job names, `false`, and `false`.
 
 ## Compensating controls in force today
 
 Because the above cannot be enabled:
 
-- `ci.yml` job **`secrets`** runs gitleaks across the **full git history** on
-  every push and pull request, plus a high-confidence pattern scan over tracked
-  files and a check that no keystore, private key, `key.properties`, or `.env` is
-  tracked. This is the real control, not the API setting.
+- `ci.yml` job **`secrets`** runs gitleaks on the commits in each `main` push or
+  pull request, plus a high-confidence pattern scan over tracked files at HEAD
+  and a check that no keystore, private key, `key.properties`, or `.env` is
+  tracked. This is the real control, not the API setting. It is **not** a
+  full-history scan: a secret pushed directly to a feature branch and removed
+  before a PR will not be seen here. Run `gitleaks detect` locally in a full
+  clone if historical exposure must be ruled out.
 - The same job fails the build rather than only annotating, so a leaked
   credential blocks the pipeline (though not a push, without branch protection).
 - `.gitignore` excludes `*.jks`, `*.keystore`, `*.pem`, `key.properties`,

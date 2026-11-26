@@ -92,7 +92,7 @@ Unresolved ambiguities and intentional deviations from the specs, recorded per A
   (`node --import tsx` services, `vite build`, `./gradlew assembleRelease`) reads
   only the working tree, so a signed APK was produced from a repository with zero
   commits. What genuinely requires history is the tag-triggered
-  `apk-release.yml` workflow (`apk-v*` tag -> keystore from CI secret ->
+  `android.yml` workflow (`apk-v*` tag -> keystore from CI secret ->
   `assembleRelease` -> `apksigner verify` -> checksummed GitHub Release), because
   a tag cannot point at a commit that does not exist.
 - **Phase 7 security posture is asserted in the built manifest, not just the source**:

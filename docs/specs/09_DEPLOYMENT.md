@@ -224,7 +224,7 @@ Redis: AOF everysec, password, maxmemory-policy noeviction for streams; Sentinel
 ci.yml — on every push / PR
 pnpm install --frozen-lockfile
 pnpm -r lint && pnpm -r typecheck && pnpm -r test
-Spin up Postgres + Redis services, run integration tests
+CI provides a Redis service only; `scripts/integration-test.sh` (real Postgres + Redis) is opt-in and not part of CI
 Build Docker images (no push on PRs)
 deploy.yml — on push to main (staging) and tag v* (production)
 Preflight skips the workflow unless DEPLOY_HOST, DEPLOY_USER, DEPLOY_SSH_KEY,
