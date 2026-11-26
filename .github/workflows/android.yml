@@ -79,6 +79,18 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
 
+      - name: Generate the gitignored Capacitor Android project
+        working-directory: apps/mobile
+        run: |
+          set -euo pipefail
+          # Only generated web assets are tracked under android/; the native
+          # project is gitignored and absent on a clean checkout. Capacitor
+          # refuses to `add` when any android/ directory exists, so clear the
+          # tracked overlay before generating the real Gradle project.
+          rm -rf android
+          NODE_OPTIONS="--require $(pwd)/scripts/capacitor-tar-compat.cjs" pnpm exec cap add android
+          test -x android/gradlew
+
       - name: Decode release keystore
         env:
           KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -91,7 +103,7 @@ jobs:
       - name: Build web bundle and assemble release
         run: |
           set -euo pipefail
-          chmod +x apps/mobile/android/gradlew
+          test -x apps/mobile/android/gradlew
           pnpm --filter @gp/mobile apk:release
 
       - name: Sign and verify APK

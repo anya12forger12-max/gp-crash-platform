@@ -17,7 +17,7 @@
  *   pnpm ota:publish --version 1.2.3 --min-native-version 1.0.0 --activate
  */
 import { createHash, createHmac } from "node:crypto";
-import { copyFileSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -219,7 +219,7 @@ async function uploadBundle(zip, filename, env) {
   const bundleDir = env.OTA_BUNDLE_DIR;
   if (bundleDir) {
     mkdirSync(bundleDir, { recursive: true });
-    copyFileSync(zip, path.join(bundleDir, filename));
+    writeFileSync(path.join(bundleDir, filename), zip);
     return `local directory ${bundleDir}`;
   }
 
@@ -338,7 +338,9 @@ export async function run(argv = process.argv.slice(2), env = process.env) {
     return manifest;
   }
 
-  const uploadedTo = await uploadBundle(zipPath, filename, env);
+  // Upload the ZIP bytes, not zipPath: the registered checksum and the SigV4
+  // payload hash are both computed over the buffer we actually send.
+  const uploadedTo = await uploadBundle(zip, filename, env);
   const state = await registerBundle(manifest, env, opts.activate);
   console.log(`OTA bundle ${version}: uploaded to ${uploadedTo}, ${state}; sha256 ${checksum}`);
   return manifest;

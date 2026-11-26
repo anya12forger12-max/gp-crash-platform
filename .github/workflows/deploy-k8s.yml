@@ -26,7 +26,10 @@ permissions:
   packages: write
 
 concurrency:
-  group: deploy-k8s-${{ github.ref }}
+  # main (staging) and v* tags (production) share one kubeconfig/namespace.
+  # Keying on `github.ref` would let the two run at once and overwrite each
+  # other's rollout; serialize by repository instead.
+  group: deploy-k8s-${{ github.repository }}
   cancel-in-progress: false
 
 jobs:
@@ -190,7 +193,10 @@ jobs:
             fi
           done
 
-          kubectl apply -f "$RUNNER_TEMP/gp-k8s.yaml"
+          # Every namespaced object must land in gp: the runtime Secret is
+          # namespace-local, so applying into `default` makes every pod fail
+          # with CreateContainerConfigError while the wait below watches gp.
+          kubectl apply -n gp -f "$RUNNER_TEMP/gp-k8s.yaml"
           kubectl wait --for=condition=Available deployment --all -n gp --timeout=300s
           kubectl exec -n gp deploy/api-gateway -- wget -qO- http://127.0.0.1:8080/v1/health >/dev/null
           echo "deployment $IMAGE_TAG is healthy"
