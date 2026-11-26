@@ -251,6 +251,27 @@ for svc in sorted(port_of):
 # their own MySQL instance are published/created.
 EXTENSIONS = """
   # --- Imported gaming extensions -------------------------------------------
+  # Admin dashboard: static SPA on nginx. The documented admin.<domain> host
+  # must reach the dashboard, not admin-risk's JSON API. /v1/admin/* calls are
+  # proxied to the gateway by apps/admin/nginx.conf.
+  admin:
+    build:
+      context: ..
+      dockerfile: apps/admin/Dockerfile
+    image: gp/admin:local
+    restart: unless-stopped
+    networks: [gp]
+    ports: ["5174:80"]
+    depends_on:
+      api-gateway:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1/ >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+
   # Aviator client: static SPA on nginx. Its nginx config proxies the legacy
   # /api/* and /socket.io/* surfaces to the gateway, so the browser only ever
   # talks to one origin and never sees a service token.
@@ -341,11 +362,11 @@ EXTENSIONS = """
       start_period: 30s
 """
 lines[2] = ("# The whole platform as one stack: 21 core services, Postgres, Redis and "
-            "3 imported extensions.")
+            "4 static/bot extensions.")
 lines += [EXTENSIONS]
 lines += ["volumes:", "  pgdata:", "  win2x-mysql:", ""]
 pathlib.Path("infra/docker-compose.stack.yml").write_text("\n".join(lines))
-print(f"wrote infra/docker-compose.stack.yml with {len(port_of)} core services + 3 extensions")
+print(f"wrote infra/docker-compose.stack.yml with {len(port_of)} core services + 4 static/bot extensions")
 
 # A production companion, derived from the same generated graph. The local stack
 # deliberately bakes in development secrets and publishes every service port; a

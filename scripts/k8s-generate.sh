@@ -24,9 +24,13 @@ for df in sorted(pathlib.Path("services").glob("*/Dockerfile")):
     m = re.search(r"ENV PORT=(\d+)", df.read_text())
     if m:
         port_of[df.parent.name] = int(m.group(1))
-# The two imported frontends are served by nginx/apache on port 80.
-for name in ("aviator-crash", "win2x"):
+# The admin SPA and the two imported frontends are served by nginx/apache on
+# port 80. They have no service env schema, so they are not in the loop above.
+for name in ("admin", "aviator-crash", "win2x"):
     port_of[name] = 80
+
+# Static apps only serve their root document; core services expose /ready.
+STATIC_APPS = {"admin", "aviator-crash", "win2x"}
 
 health_path_of = {}
 for name, svc in services.items():
@@ -138,9 +142,9 @@ for name in app_services:
                         "env": env,
                         "resources": resources_of(svc),
                         "livenessProbe": probe(health_path_of[name], 15, 15),
-                        # The imported frontends only serve a static root. Every
+                        # Static frontends only serve a root document. Every
                         # core service now exposes a dependency-aware /ready.
-                        "readinessProbe": probe("/" if name in ("aviator-crash", "win2x") else "/ready", 5, 5),
+                        "readinessProbe": probe("/" if name in STATIC_APPS else "/ready", 5, 5),
                     }],
                 },
             },
@@ -230,7 +234,10 @@ ingresses = [
         "spec": {
             "ingressClassName": "nginx",
             "tls": [{"hosts": [f"admin.{DOMAIN}"], "secretName": "gp-admin-tls"}],
-            "rules": [service_rule(f"admin.{DOMAIN}", "admin-risk")],
+            # The host is the dashboard SPA; /v1/admin/* is proxied to the
+            # gateway by apps/admin/nginx.conf. admin-risk is JSON-only and
+            # would answer the dashboard root with a 404.
+            "rules": [service_rule(f"admin.{DOMAIN}", "admin")],
         },
     },
     {
@@ -249,7 +256,9 @@ ingresses = [
         "spec": {
             "ingressClassName": "nginx",
             "tls": [{"hosts": [f"ws.{DOMAIN}"], "secretName": "gp-ws-tls"}],
-            "rules": [service_rule(f"ws.{DOMAIN}", "realtime")],
+            # The client dials /ws. The gateway owns the /ws -> /socket.io/
+            # translation; raw realtime only serves Socket.IO's own path.
+            "rules": [service_rule(f"ws.{DOMAIN}", "api-gateway")],
         },
     },
 ]

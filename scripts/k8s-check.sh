@@ -30,6 +30,8 @@ deployments = {d["metadata"]["name"]: d for d in docs("infra/k8s/deployments.yam
 services = {d["metadata"]["name"]: d for d in docs("infra/k8s/services.yaml")}
 configmap = docs("infra/k8s/configmap.yaml")[0]
 ingresses = {d["metadata"]["name"]: d for d in docs("infra/k8s/ingress.yaml")}
+# These apps serve only static assets; core services expose dependency-aware /ready.
+STATIC_APPS = {"admin", "aviator-crash", "win2x"}
 
 if sorted(deployments) != expected:
     problems.append(f"deployments {sorted(deployments)} do not cover app services {expected}")
@@ -81,7 +83,7 @@ for bad in ("gp_dev_password", "dev-internal-service-token", "changemeadmin", "w
 # A readiness endpoint that only returns 200 while the database is down is not
 # readiness. The generated probe uses /ready for every core service.
 for name in expected:
-    if name in ("aviator-crash", "win2x"):
+    if name in STATIC_APPS:
         continue
     src = "\n".join(p.read_text() for p in pathlib.Path("services", name, "src").rglob("*.ts"))
     # A bare `"/ready"` can be only a rate-limit bypass: tournaments had exactly
@@ -97,11 +99,23 @@ if "whitelist-source-range" in public["metadata"]["annotations"]:
     problems.append("public Ingress would restrict the player API to the admin CIDRs")
 if admin["spec"]["rules"][0]["host"] != "admin.__DOMAIN__":
     problems.append("admin Ingress host drifted")
+admin_backend = admin["spec"]["rules"][0]["http"]["paths"][0]["backend"]["service"]
+if admin_backend != {"name": "admin", "port": {"number": 80}}:
+    problems.append(f"admin Ingress routes to {admin_backend}, not the admin SPA")
 if any(r["host"] == "admin.__DOMAIN__" for r in public["spec"]["rules"]):
     problems.append("admin host is exposed on the public Ingress")
+ws = ingresses["gp-ws"]
+if ws["spec"]["rules"][0]["host"] != "ws.__DOMAIN__":
+    problems.append("ws Ingress host drifted")
+ws_backend = ws["spec"]["rules"][0]["http"]["paths"][0]["backend"]["service"]
+# The web client dials /ws; the gateway rewrites it to Socket.IO's /socket.io/.
+# Pointing this host at raw realtime makes every documented wss://ws.<domain>
+# deployment fail its handshake.
+if ws_backend != {"name": "api-gateway", "port": {"number": 8080}}:
+    problems.append(f"ws Ingress routes to {ws_backend}, not the /ws gateway proxy")
 for name, dep in deployments.items():
     container = dep["spec"]["template"]["spec"]["containers"][0]
-    expected_path = "/" if name in ("aviator-crash", "win2x") else "/ready"
+    expected_path = "/" if name in STATIC_APPS else "/ready"
     actual_path = container.get("readinessProbe", {}).get("httpGet", {}).get("path")
     if actual_path != expected_path:
         problems.append(f"{name}: readiness probe path is {actual_path}, expected {expected_path}")

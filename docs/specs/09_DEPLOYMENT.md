@@ -29,10 +29,10 @@ Domains
 | Domain | Points to | Use |
 |---|---|---|
 | api.<domain> | Load balancer → api-gateway | REST |
-| ws.<domain> | Load balancer → realtime | WebSocket |
+| ws.<domain> | Load balancer → api-gateway (proxies /ws to realtime) | WebSocket |
 | app.<domain> | CDN | SPA assets (fallback) and APK download page |
 | cdn.<domain> | CDN → object storage | OTA bundles |
-| admin.<domain> | Internal only (VPN / IP allowlist) | Admin dashboard |
+| admin.<domain> | Internal only (VPN / IP allowlist) → admin static SPA | Admin dashboard |
 DNS via Cloudflare or similar. TLS certificates via Let's Encrypt (certbot or Traefik ACME) or the CDN.
 3. Containers
 Every service and app has a multi-stage Dockerfile:
@@ -104,7 +104,7 @@ bash scripts/k8s-render.sh \
   --admin-cidrs '203.0.113.0/24' \
   --redis-host redis.internal.example.com \
   --mysql-host mysql.internal.example.com > /tmp/gp-k8s.yaml
-kubectl apply -f /tmp/gp-k8s.yaml
+kubectl apply -n gp -f /tmp/gp-k8s.yaml
 ```
 
 `--domain`, `--tag`, `--admin-cidrs`, `--redis-host` and `--mysql-host` are
@@ -144,7 +144,6 @@ Replica rules
 map $http_upgrade $connection_upgrade { default upgrade; '' close; }
 
 upstream api_gateway { server api-gateway:8080; }
-upstream realtime    { server realtime:3004; }
 
 server {
   listen 443 ssl http2;
@@ -168,7 +167,9 @@ server {
   ssl_certificate     /etc/letsencrypt/live/<domain>/fullchain.pem;
   ssl_certificate_key /etc/letsencrypt/live/<domain>/privkey.pem;
   location /ws {
-    proxy_pass http://realtime;
+    # The gateway rewrites /ws to Socket.IO's /socket.io/ before proxying to
+    # realtime:3010. Sending this host straight to realtime breaks the handshake.
+    proxy_pass http://api_gateway;
     proxy_http_version 1.1;
     proxy_set_header Upgrade $http_upgrade;
     proxy_set_header Connection $connection_upgrade;
@@ -179,7 +180,9 @@ server {
 }
 
 server { listen 80; return 301 https://$host$request_uri; }
-Admin host: separate server block with allow <office/VPN IP>; deny all;.
+Admin host: separate server block with allow <office/VPN IP>; deny all;. Proxy
+`/` to the `admin` static SPA (port 80) and `/v1/` to `api_gateway:8080`; do not
+send the dashboard root to `admin-risk`, which only serves JSON routes.
 7. Environment Variables
 Document every variable in docs/ENV.md. Minimum set:
 | Variable | Used by | Example |
@@ -226,7 +229,9 @@ SSH deploy: `docker compose --env-file .env -f infra/docker-compose.prod.yml pul
 Smoke test: no unhealthy containers and `/v1/health` on api-gateway
 Auto-rollback to the previously recorded image tag if smoke test fails
 ota.yml — on tag web-v*
-Build apps/web with production env
+Build apps/web with HTTPS `VITE_API_URL` (and optional `VITE_REALTIME_URL` /
+`VITE_REALTIME_PATH`); without it the bundle hardcodes an empty REST base and a
+localhost socket URL
 `pnpm ota:publish` zips dist, computes SHA-256, uploads to S3/R2 or a mounted
 directory and registers the bundle inactive; pass `--activate` only after QA.
 It reads `OTA_URL`, a transient `OTA_SERVICE_TOKEN`, and OTA_S3_* credentials
@@ -241,8 +246,8 @@ Required GitHub secrets/variables (none are needed for CI or local development):
 |---|---|---|
 | DEPLOY_HOST, DEPLOY_USER, DEPLOY_SSH_KEY, DEPLOY_PATH | deploy.yml | SSH target and checkout directory |
 | DATABASE_URL | deploy.yml | migration connection; same DB the stack uses |
-| OTA_URL, OTA_SERVICE_TOKEN, OTA_S3_* | ota.yml | OTA registration and bundle upload |
-| OTA_BUNDLE_DIR, OTA_S3_REGION | ota.yml | optional local upload target / S3 region |
+| OTA_URL, OTA_SERVICE_TOKEN, OTA_S3_*, VITE_API_URL | ota.yml | OTA registration, bundle upload and HTTPS API origin baked into the bundle |
+| OTA_BUNDLE_DIR, OTA_S3_REGION, VITE_REALTIME_URL, VITE_REALTIME_PATH | ota.yml | optional local upload target / S3 region and realtime overrides |
 | ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD, VITE_API_URL | android.yml | signed release build |
 10. Zero-Downtime & Rollback
 Rolling updates: maxUnavailable: 0, maxSurge: 1
