@@ -121,3 +121,52 @@ test("a real publish registers the checksum and activates only when asked", asyn
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("S3 publishing uploads the zip bytes that the manifest checksum describes", async () => {
+  const uploads = [];
+  const registrations = [];
+  const server = createServer((req, res) => {
+    const chunks = [];
+    req.on("data", (chunk) => chunks.push(Buffer.from(chunk)));
+    req.on("end", () => {
+      const body = Buffer.concat(chunks);
+      if (req.method === "PUT") {
+        uploads.push({ url: req.url, headers: req.headers, body });
+      } else {
+        registrations.push({ url: req.url, body: JSON.parse(body.toString("utf8") || "{}") });
+      }
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ request_id: "test", success: true, data: { id: 9 } }));
+    });
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const dir = mkdtempSync(path.join(tmpdir(), "gp-ota-s3-"));
+  try {
+    writeFileSync(path.join(dir, "index.html"), "<html>s3</html>");
+    const out = path.join(dir, "out");
+    const base = `http://127.0.0.1:${server.address().port}`;
+    const manifest = await run(
+      ["--skip-build", "--version", "3.0.0", "--dist", dir, "--out", out],
+      {
+        OTA_URL: base,
+        OTA_SERVICE_TOKEN: "registration-token",
+        OTA_S3_ENDPOINT: base,
+        OTA_S3_BUCKET: "bundles",
+        OTA_S3_ACCESS_KEY_ID: "AKIAEXAMPLE",
+        OTA_S3_SECRET_ACCESS_KEY: "signing-secret",
+      },
+    );
+    const writtenZip = readFileSync(path.join(out, manifest.filename));
+    assert.equal(uploads.length, 1);
+    assert.equal(uploads[0].url, `/bundles/${manifest.filename}`);
+    assert.deepEqual(uploads[0].body, writtenZip);
+    assert.equal(uploads[0].headers["x-amz-content-sha256"], manifest.checksum);
+    assert.equal(createHash("sha256").update(uploads[0].body).digest("hex"), manifest.checksum);
+    assert.equal(registrations.length, 1);
+    assert.equal(registrations[0].body.checksum, manifest.checksum);
+    assert.ok(!JSON.stringify(manifest).includes("registration-token"));
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

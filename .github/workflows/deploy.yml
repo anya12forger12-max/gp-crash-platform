@@ -26,7 +26,10 @@ permissions:
   packages: write
 
 concurrency:
-  group: deploy-${{ github.ref }}
+  # Staging (main) and production (v* tags) use the same deploy host and
+  # secrets. Serialize by repository so two refs cannot write .deployed-tag
+  # and roll out competing images at the same time.
+  group: deploy-${{ github.repository }}
   cancel-in-progress: false
 
 jobs:

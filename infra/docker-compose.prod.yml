@@ -10,8 +10,10 @@
 #   docker compose --env-file .env -f infra/docker-compose.prod.yml pull
 #   docker compose --env-file .env -f infra/docker-compose.prod.yml up -d
 #
-# REGISTRY and IMAGE_TAG select the pushed image tag; every :?required variable
-# must be present or Compose fails before starting anything.
+# REGISTRY and IMAGE_TAG select the pushed image tag. IMAGE_TAG is required:
+# CI never publishes a :latest alias, so a missing tag must fail before a pull
+# silently targets a stale or non-existent image. Every other :?required
+# variable must be present or Compose fails before starting anything.
 
 networks:
   gp:
@@ -72,13 +74,13 @@ services:
         max-size: 10m
         max-file: '3'
   admin-risk:
-    image: ${REGISTRY:-ghcr.io/anya12forger12-max/gp-crash-platform}/admin-risk:${IMAGE_TAG:-latest}
+    image: ${REGISTRY:-ghcr.io/anya12forger12-max/gp-crash-platform}/admin-risk:${IMAGE_TAG:?required}
     restart: unless-stopped
     networks:
     - gp
     environment:
       ADMIN_JWT_SECRET: ${ADMIN_JWT_SECRET:?required}
-      ADMIN_JWT_TTL_MS: '1'
+      ADMIN_JWT_TTL_MS: '900000'
       ADMIN_RISK_URL: http://admin-risk:3011
       AUTH_URL: http://auth:3001
       CDN_BASE_URL: ${CDN_BASE_URL:?required}
@@ -126,7 +128,7 @@ services:
         max-size: 10m
         max-file: '3'
   api-gateway:
-    image: ${REGISTRY:-ghcr.io/anya12forger12-max/gp-crash-platform}/api-gateway:${IMAGE_TAG:-latest}
+    image: ${REGISTRY:-ghcr.io/anya12forger12-max/gp-crash-platform}/api-gateway:${IMAGE_TAG:?required}
     restart: unless-stopped
     networks:
     - gp
@@ -139,7 +141,7 @@ services:
       CRYPTO_PROVIDER_BASE_URL: ${CRYPTO_PROVIDER_BASE_URL:?required}
       FIAT_PROVIDER_BASE_URL: ${FIAT_PROVIDER_BASE_URL:?required}
       GAMEPLAY_RATE_LIMIT_MAX_REQUESTS: '60'
-      GAMEPLAY_RATE_LIMIT_WINDOW_MS: '1'
+      GAMEPLAY_RATE_LIMIT_WINDOW_MS: '60000'
       GAME_URL: http://game:3003
       HISTORY_URL: http://history:3005
       JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:?required}
@@ -185,7 +187,7 @@ services:
         max-size: 10m
         max-file: '3'
   auth:
-    image: ${REGISTRY:-ghcr.io/anya12forger12-max/gp-crash-platform}/auth:${IMAGE_TAG:-latest}
+    image: ${REGISTRY:-ghcr.io/anya12forger12-max/gp-crash-platform}/auth:${IMAGE_TAG:?required}
     restart: unless-stopped
     networks:
     - gp
@@ -206,7 +208,7 @@ services:
       OTP_HMAC_SECRET: ${OTP_HMAC_SECRET:?required}
       PAYMENT_URL: http://payment:3006
       RATELIMIT_MAX_REQUESTS: '120'
-      RATELIMIT_WINDOW_MS: '1'
+      RATELIMIT_WINDOW_MS: '60000'
       REDIS_URL: redis://redis:6379
       SERVICE_TOKEN: ${SERVICE_TOKEN:?required}
       TRUSTED_PROXY_IPS: 127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,fc00::/7,fe80::/10
@@ -237,7 +239,7 @@ services:
         max-size: 10m
         max-file: '3'
   chat:
-    image: ${REGISTRY:-ghcr.io/anya12forger12-max/gp-crash-platform}/chat:${IMAGE_TAG:-latest}
+    image: ${REGISTRY:-ghcr.io/anya12forger12-max/gp-crash-platform}/chat:${IMAGE_TAG:?required}
     restart: unless-stopped
     networks:
     - gp
@@ -287,7 +289,7 @@ services:
         max-size: 10m
         max-file: '3'
   codenames:
-    image: ${REGISTRY:-ghcr.io/anya12forger12-max/gp-crash-platform}/codenames:${IMAGE_TAG:-latest}
+    image: ${REGISTRY:-ghcr.io/anya12forger12-max/gp-crash-platform}/codenames:${IMAGE_TAG:?required}
     restart: unless-stopped
     networks:
     - gp
@@ -337,7 +339,7 @@ services:
         max-size: 10m
         max-file: '3'
   game:
-    image: ${REGISTRY:-ghcr.io/anya12forger12-max/gp-crash-platform}/game:${IMAGE_TAG:-latest}
+    image: ${REGISTRY:-ghcr.io/anya12forger12-max/gp-crash-platform}/game:${IMAGE_TAG:?required}
     restart: unless-stopped
     networks:
     - gp
@@ -357,7 +359,7 @@ services:
       NODE_ENV: production
       PAYMENT_URL: http://payment:3006
       RATELIMIT_MAX_REQUESTS: '120'
-      RATELIMIT_WINDOW_MS: '1'
+      RATELIMIT_WINDOW_MS: '60000'
       REDIS_URL: redis://redis:6379
       SERVICE_TOKEN: ${SERVICE_TOKEN:?required}
       TRUSTED_PROXY_IPS: 127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,fc00::/7,fe80::/10
@@ -388,7 +390,7 @@ services:
         max-size: 10m
         max-file: '3'
   game-engine:
-    image: ${REGISTRY:-ghcr.io/anya12forger12-max/gp-crash-platform}/game-engine:${IMAGE_TAG:-latest}
+    image: ${REGISTRY:-ghcr.io/anya12forger12-max/gp-crash-platform}/game-engine:${IMAGE_TAG:?required}
     restart: unless-stopped
     networks:
     - gp
@@ -438,7 +440,7 @@ services:
         max-size: 10m
         max-file: '3'
   gin-rummy:
-    image: ${REGISTRY:-ghcr.io/anya12forger12-max/gp-crash-platform}/gin-rummy:${IMAGE_TAG:-latest}
+    image: ${REGISTRY:-ghcr.io/anya12forger12-max/gp-crash-platform}/gin-rummy:${IMAGE_TAG:?required}
     restart: unless-stopped
     networks:
     - gp
@@ -488,7 +490,7 @@ services:
         max-size: 10m
         max-file: '3'
   history:
-    image: ${REGISTRY:-ghcr.io/anya12forger12-max/gp-crash-platform}/history:${IMAGE_TAG:-latest}
+    image: ${REGISTRY:-ghcr.io/anya12forger12-max/gp-crash-platform}/history:${IMAGE_TAG:?required}
     restart: unless-stopped
     networks:
     - gp
@@ -537,7 +539,7 @@ services:
         max-size: 10m
         max-file: '3'
   leaderboard:
-    image: ${REGISTRY:-ghcr.io/anya12forger12-max/gp-crash-platform}/leaderboard:${IMAGE_TAG:-latest}
+    image: ${REGISTRY:-ghcr.io/anya12forger12-max/gp-crash-platform}/leaderboard:${IMAGE_TAG:?required}
     restart: unless-stopped
     networks:
     - gp
@@ -586,7 +588,7 @@ services:
         max-size: 10m
         max-file: '3'
   ota:
-    image: ${REGISTRY:-ghcr.io/anya12forger12-max/gp-crash-platform}/ota:${IMAGE_TAG:-latest}
+    image: ${REGISTRY:-ghcr.io/anya12forger12-max/gp-crash-platform}/ota:${IMAGE_TAG:?required}
     restart: unless-stopped
     networks:
     - gp
@@ -606,7 +608,7 @@ services:
       NODE_ENV: production
       PAYMENT_URL: http://payment:3006
       RATELIMIT_MAX_REQUESTS: '120'
-      RATELIMIT_WINDOW_MS: '1'
+      RATELIMIT_WINDOW_MS: '60000'
       REDIS_URL: redis://redis:6379
       SERVICE_TOKEN: ${SERVICE_TOKEN:?required}
       TRUSTED_PROXY_IPS: 127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,fc00::/7,fe80::/10
@@ -637,7 +639,7 @@ services:
         max-size: 10m
         max-file: '3'
   payment:
-    image: ${REGISTRY:-ghcr.io/anya12forger12-max/gp-crash-platform}/payment:${IMAGE_TAG:-latest}
+    image: ${REGISTRY:-ghcr.io/anya12forger12-max/gp-crash-platform}/payment:${IMAGE_TAG:?required}
     restart: unless-stopped
     networks:
     - gp
@@ -649,10 +651,10 @@ services:
       CORS_ORIGIN: ${CORS_ORIGIN:?required}
       CRYPTO_CONFIRMATIONS: BTC:3,ETH:12,TRX:20,SOL:31
       CRYPTO_PROVIDER_BASE_URL: ${CRYPTO_PROVIDER_BASE_URL:?required}
-      CRYPTO_WEBHOOK_SECRET: ${CRYPTO_PROVIDER_WEBHOOK_SECRET:-}
+      CRYPTO_WEBHOOK_SECRET: ${CRYPTO_PROVIDER_WEBHOOK_SECRET:?required}
       DATABASE_URL: postgres://${POSTGRES_USER:?required}:${POSTGRES_PASSWORD:?required}@postgres:5432/${POSTGRES_DB:-gp}?options=-csearch_path%3Dpayment
       FIAT_PROVIDER_BASE_URL: ${FIAT_PROVIDER_BASE_URL:?required}
-      FIAT_WEBHOOK_SECRET: ${FIAT_PROVIDER_WEBHOOK_SECRET:-}
+      FIAT_WEBHOOK_SECRET: ${FIAT_PROVIDER_WEBHOOK_SECRET:?required}
       GAME_URL: http://game:3003
       HISTORY_URL: http://history:3005
       JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:?required}
@@ -660,7 +662,7 @@ services:
       NODE_ENV: production
       PAYMENT_URL: http://payment:3006
       RATELIMIT_MAX_REQUESTS: '120'
-      RATELIMIT_WINDOW_MS: '1'
+      RATELIMIT_WINDOW_MS: '60000'
       REDIS_URL: redis://redis:6379
       SERVICE_TOKEN: ${SERVICE_TOKEN:?required}
       TRUSTED_PROXY_IPS: 127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,fc00::/7,fe80::/10
@@ -692,7 +694,7 @@ services:
         max-size: 10m
         max-file: '3'
   pictionary:
-    image: ${REGISTRY:-ghcr.io/anya12forger12-max/gp-crash-platform}/pictionary:${IMAGE_TAG:-latest}
+    image: ${REGISTRY:-ghcr.io/anya12forger12-max/gp-crash-platform}/pictionary:${IMAGE_TAG:?required}
     restart: unless-stopped
     networks:
     - gp
@@ -742,7 +744,7 @@ services:
         max-size: 10m
         max-file: '3'
   promotions:
-    image: ${REGISTRY:-ghcr.io/anya12forger12-max/gp-crash-platform}/promotions:${IMAGE_TAG:-latest}
+    image: ${REGISTRY:-ghcr.io/anya12forger12-max/gp-crash-platform}/promotions:${IMAGE_TAG:?required}
     restart: unless-stopped
     networks:
     - gp
@@ -792,7 +794,7 @@ services:
         max-size: 10m
         max-file: '3'
   realtime:
-    image: ${REGISTRY:-ghcr.io/anya12forger12-max/gp-crash-platform}/realtime:${IMAGE_TAG:-latest}
+    image: ${REGISTRY:-ghcr.io/anya12forger12-max/gp-crash-platform}/realtime:${IMAGE_TAG:?required}
     restart: unless-stopped
     networks:
     - gp
@@ -843,7 +845,7 @@ services:
         max-size: 10m
         max-file: '3'
   referral:
-    image: ${REGISTRY:-ghcr.io/anya12forger12-max/gp-crash-platform}/referral:${IMAGE_TAG:-latest}
+    image: ${REGISTRY:-ghcr.io/anya12forger12-max/gp-crash-platform}/referral:${IMAGE_TAG:?required}
     restart: unless-stopped
     networks:
     - gp
@@ -894,7 +896,7 @@ services:
         max-size: 10m
         max-file: '3'
   responsible-gaming:
-    image: ${REGISTRY:-ghcr.io/anya12forger12-max/gp-crash-platform}/responsible-gaming:${IMAGE_TAG:-latest}
+    image: ${REGISTRY:-ghcr.io/anya12forger12-max/gp-crash-platform}/responsible-gaming:${IMAGE_TAG:?required}
     restart: unless-stopped
     networks:
     - gp
@@ -950,7 +952,7 @@ services:
         max-size: 10m
         max-file: '3'
   rewards:
-    image: ${REGISTRY:-ghcr.io/anya12forger12-max/gp-crash-platform}/rewards:${IMAGE_TAG:-latest}
+    image: ${REGISTRY:-ghcr.io/anya12forger12-max/gp-crash-platform}/rewards:${IMAGE_TAG:?required}
     restart: unless-stopped
     networks:
     - gp
@@ -1003,7 +1005,7 @@ services:
         max-size: 10m
         max-file: '3'
   tournaments:
-    image: ${REGISTRY:-ghcr.io/anya12forger12-max/gp-crash-platform}/tournaments:${IMAGE_TAG:-latest}
+    image: ${REGISTRY:-ghcr.io/anya12forger12-max/gp-crash-platform}/tournaments:${IMAGE_TAG:?required}
     restart: unless-stopped
     networks:
     - gp
@@ -1021,12 +1023,12 @@ services:
       HISTORY_URL: http://history:3005
       JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:?required}
       JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:?required}
-      MAX_ENTRIES: '1'
+      MAX_ENTRIES: '10000'
       NODE_ENV: production
       PAYMENT_URL: http://payment:3006
       PRIZE_TO_STAKE_MINIMUM: '0.5'
       RATELIMIT_MAX_REQUESTS: '120'
-      RATELIMIT_WINDOW_MS: '1'
+      RATELIMIT_WINDOW_MS: '60000'
       REDIS_URL: redis://redis:6379
       RESPONSIBLE_GAMING_URL: http://responsible-gaming:3012
       SERVICE_TOKEN: ${SERVICE_TOKEN:?required}
@@ -1059,7 +1061,7 @@ services:
         max-size: 10m
         max-file: '3'
   vip:
-    image: ${REGISTRY:-ghcr.io/anya12forger12-max/gp-crash-platform}/vip:${IMAGE_TAG:-latest}
+    image: ${REGISTRY:-ghcr.io/anya12forger12-max/gp-crash-platform}/vip:${IMAGE_TAG:?required}
     restart: unless-stopped
     networks:
     - gp
@@ -1079,7 +1081,7 @@ services:
       NODE_ENV: production
       PAYMENT_URL: http://payment:3006
       RATELIMIT_MAX_REQUESTS: '120'
-      RATELIMIT_WINDOW_MS: '1'
+      RATELIMIT_WINDOW_MS: '60000'
       REDIS_URL: redis://redis:6379
       SERVICE_TOKEN: ${SERVICE_TOKEN:?required}
       TRUSTED_PROXY_IPS: 127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,fc00::/7,fe80::/10
@@ -1110,7 +1112,7 @@ services:
         max-size: 10m
         max-file: '3'
   wallet:
-    image: ${REGISTRY:-ghcr.io/anya12forger12-max/gp-crash-platform}/wallet:${IMAGE_TAG:-latest}
+    image: ${REGISTRY:-ghcr.io/anya12forger12-max/gp-crash-platform}/wallet:${IMAGE_TAG:?required}
     restart: unless-stopped
     networks:
     - gp
@@ -1130,7 +1132,7 @@ services:
       NODE_ENV: production
       PAYMENT_URL: http://payment:3006
       RATELIMIT_MAX_REQUESTS: '120'
-      RATELIMIT_WINDOW_MS: '1'
+      RATELIMIT_WINDOW_MS: '60000'
       REDIS_URL: redis://redis:6379
       RESPONSIBLE_GAMING_URL: http://responsible-gaming:3012
       SERVICE_TOKEN: ${SERVICE_TOKEN:?required}
@@ -1162,7 +1164,7 @@ services:
         max-size: 10m
         max-file: '3'
   aviator-crash:
-    image: ${REGISTRY:-ghcr.io/anya12forger12-max/gp-crash-platform}/aviator-crash:${IMAGE_TAG:-latest}
+    image: ${REGISTRY:-ghcr.io/anya12forger12-max/gp-crash-platform}/aviator-crash:${IMAGE_TAG:?required}
     restart: unless-stopped
     networks:
     - gp
@@ -1192,7 +1194,7 @@ services:
         max-size: 10m
         max-file: '3'
   aviator-bot:
-    image: ${REGISTRY:-ghcr.io/anya12forger12-max/gp-crash-platform}/aviator-bot:${IMAGE_TAG:-latest}
+    image: ${REGISTRY:-ghcr.io/anya12forger12-max/gp-crash-platform}/aviator-bot:${IMAGE_TAG:?required}
     restart: 'no'
     networks:
     - gp
@@ -1249,7 +1251,7 @@ services:
         max-size: 10m
         max-file: '3'
   win2x:
-    image: ${REGISTRY:-ghcr.io/anya12forger12-max/gp-crash-platform}/win2x:${IMAGE_TAG:-latest}
+    image: ${REGISTRY:-ghcr.io/anya12forger12-max/gp-crash-platform}/win2x:${IMAGE_TAG:?required}
     restart: unless-stopped
     networks:
     - gp

@@ -74,6 +74,17 @@ for name, svc in services.items():
         if m and m.group(1) not in services and m.group(1) not in ("postgres", "redis"):
             problems.append(f"{name}: {key} points at {m.group(1)}, which no service provides")
 
+# The generator used to turn schema defaults like `60_000` and `15 * 60 * 1000`
+# into the literal `1`. Such a value is syntactically valid and silently breaks
+# admin sessions, rate limits and tournament capacity at runtime.
+BAD_NUMERIC = {
+    "ADMIN_JWT_TTL_MS", "GAMEPLAY_RATE_LIMIT_WINDOW_MS", "RATELIMIT_WINDOW_MS", "MAX_ENTRIES",
+}
+for name, svc in services.items():
+    for key in BAD_NUMERIC:
+        if key in (svc.get("environment") or {}) and str((svc["environment"])[key]).strip("'\"") == "1":
+            problems.append(f"{name}: {key}=1 is the broken numeric-default fallback")
+
 for p in problems:
     print(f"  {p}")
 sys.exit(1 if problems else 0)
@@ -87,7 +98,7 @@ fi
 echo "stack check passed ($(grep -c '^  [a-z-]*:$' infra/docker-compose.stack.yml) blocks, every service has a healthcheck)"
 
 python3 - <<'PY'
-import pathlib, sys, yaml
+import pathlib, re, sys, yaml
 
 stack = yaml.safe_load(pathlib.Path("infra/docker-compose.stack.yml").read_text())
 prod_file = pathlib.Path("infra/docker-compose.prod.yml")
@@ -97,6 +108,9 @@ if not prod_file.is_file():
 prod = yaml.safe_load(prod_file.read_text())
 services = prod.get("services") or {}
 problems = []
+BAD_NUMERIC = {
+    "ADMIN_JWT_TTL_MS", "GAMEPLAY_RATE_LIMIT_WINDOW_MS", "RATELIMIT_WINDOW_MS", "MAX_ENTRIES",
+}
 
 if set(services) != set(stack["services"]):
     problems.append("production compose does not cover every stack service")
@@ -104,8 +118,8 @@ if set(services) != set(stack["services"]):
 for name, svc in services.items():
     if "build" in svc:
         problems.append(f"{name}: production image is built on the host instead of pulled")
-    if name not in ("postgres", "redis", "mysql") and ":${IMAGE_TAG" not in str(svc.get("image", "")):
-        problems.append(f"{name}: image is not tag-driven")
+    if name not in ("postgres", "redis", "mysql") and "${IMAGE_TAG:?required}" not in str(svc.get("image", "")):
+        problems.append(f"{name}: image is not tag-driven (IMAGE_TAG must be required, not defaulted to :latest)")
     if name != "aviator-bot" and "healthcheck" not in svc:
         problems.append(f"{name}: production healthcheck missing")
     if "deploy" not in svc or "limits" not in (svc.get("deploy", {}).get("resources") or {}):
@@ -126,6 +140,39 @@ for name, svc in services.items():
             "CRYPTO_PROVIDER_BASE_URL", "FIAT_PROVIDER_BASE_URL",
         } and not str(value).startswith("${"):
             problems.append(f"{name}: {key} still points at a local placeholder")
+        if key in {"CRYPTO_WEBHOOK_SECRET", "FIAT_WEBHOOK_SECRET"} and ":?required" not in str(value):
+            problems.append(f"{name}: {key} allows an empty webhook secret in production")
+    for key in BAD_NUMERIC:
+        if key in (svc.get("environment") or {}) and str((svc["environment"])[key]).strip("'\"") == "1":
+            problems.append(f"{name}: {key}=1 is the broken numeric-default fallback")
+
+# More generally, any copied numeric default written with underscores or JS
+# multiplication (60_000, 15 * 60 * 1000) must reach Compose as its real value.
+# The generator once parsed only the leading digits and silently shortened
+# several TTLs and windows by orders of magnitude.
+def evaluated_number(expr):
+    compact = expr.replace("_", "")
+    if not re.fullmatch(r"\d+(?:\s*\*\s*\d+)*", compact):
+        return None
+    out = 1
+    for factor in compact.split("*"):
+        out *= int(factor.strip())
+    return str(out)
+
+schemas = sorted(pathlib.Path("services").glob("*/src/env.ts"))
+schemas.append(pathlib.Path("packages/config/src/index.ts"))
+for schema in schemas:
+    for line in schema.read_text().splitlines():
+        m = re.search(r"^\s*([A-Z][A-Z0-9_]*):\s*.*?\.default\(\s*([0-9][0-9_\s*]*)\s*\)", line)
+        if not m or ("_" not in m.group(2) and "*" not in m.group(2)):
+            continue
+        expected = evaluated_number(m.group(2))
+        for name, svc in services.items():
+            got = (svc.get("environment") or {}).get(m.group(1))
+            if got is not None and str(got).strip("'\"") != expected:
+                problems.append(
+                    f"{name}: {m.group(1)} is {got!r}, schema default {m.group(2)} means {expected}"
+                )
 
 for p in problems:
     print(f"  {p}")
@@ -138,13 +185,16 @@ if [ "$status" -ne 0 ]; then
 fi
 
 # Compose must resolve the generated file with the documented example values.
-# WIN2X_APP_KEY is intentionally required: a Laravel app with an empty key is
-# not a deployable app, even though a parser would accept it.
+# Some values are intentionally required-by-interpolation: an empty Laravel app
+# key, empty webhook secrets and a missing image tag are exactly what production
+# must reject, but a config parse check needs syntactically valid stand-ins.
 TMP_ENV="$(mktemp)"
 trap 'rm -f "$TMP_ENV"' EXIT
-grep -v '^WIN2X_APP_KEY=' .env.example > "$TMP_ENV"
-# An empty app key is exactly what production must reject, but a config parse
-# check needs a syntactically valid stand-in.
-printf 'WIN2X_APP_KEY=base64:example-key-for-config-check\n' >> "$TMP_ENV"
+grep -vE '^(WIN2X_APP_KEY|CRYPTO_PROVIDER_WEBHOOK_SECRET|FIAT_PROVIDER_WEBHOOK_SECRET)=' .env.example > "$TMP_ENV"
+printf '%s\n' \
+  'WIN2X_APP_KEY=base64:example-key-for-config-check' \
+  'CRYPTO_PROVIDER_WEBHOOK_SECRET=example-webhook-secret-0123456789' \
+  'FIAT_PROVIDER_WEBHOOK_SECRET=example-webhook-secret-0123456789' \
+  'IMAGE_TAG=check-only' >> "$TMP_ENV"
 docker compose --env-file "$TMP_ENV" -f infra/docker-compose.prod.yml config --quiet
 echo "stack check passed: local and production compose files are consistent"

@@ -84,8 +84,10 @@ for name in expected:
     if name in ("aviator-crash", "win2x"):
         continue
     src = "\n".join(p.read_text() for p in pathlib.Path("services", name, "src").rglob("*.ts"))
-    if '"/ready"' not in src:
-        problems.append(f"{name}: no /ready endpoint for the generated readiness probe")
+    # A bare `"/ready"` can be only a rate-limit bypass: tournaments had exactly
+    # that string while Fastify answered 404, so the probe could never pass.
+    if 'app.get("/ready"' not in src:
+        problems.append(f"{name}: no registered /ready route for the generated readiness probe")
 
 admin = ingresses["gp-admin"]
 if admin["metadata"]["annotations"].get("nginx.ingress.kubernetes.io/whitelist-source-range") != "__ADMIN_CIDRS__":
