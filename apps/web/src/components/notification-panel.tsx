@@ -1,9 +1,27 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useDispatch, useSelector } from "react-redux";
 import { Badge, Button, EmptyState, SectionTitle, useDialogFocus } from "@gp/ui";
 import { X } from "lucide-react";
-import { notificationReadAll, type AppNotification, type RootState } from "../app/store.js";
+import {
+  notificationCleared,
+  notificationReadAll,
+  notificationTypeToggled,
+  type AppNotification,
+  type NotificationType,
+  type RootState,
+} from "../app/store.js";
+
+const NOTIFICATION_TYPES: ReadonlyArray<{ value: NotificationType; label: string }> = [
+  { value: "bet.accepted", label: "Bet accepted" },
+  { value: "bet.cashed_out", label: "Cash-outs" },
+  { value: "bet.rejected", label: "Bet rejected" },
+  { value: "round.crashed", label: "Round crashes" },
+  { value: "wallet.update", label: "Wallet updates" },
+  { value: "vip.claimed", label: "VIP claims" },
+  { value: "responsible-gaming", label: "Responsible gaming" },
+  { value: "system", label: "System" },
+];
 
 /**
  * Notification panel — slides in from the bell. Shows all notifications with
@@ -15,6 +33,8 @@ export function NotificationPanel({ open, onClose }: { open: boolean; onClose: (
   const focusRef = useDialogFocus(open, onClose);
   const notifications = useSelector((s: RootState) => s.notification.items);
   const unreadCount = useSelector((s: RootState) => s.notification.unreadCount);
+  const mutedTypes = useSelector((s: RootState) => s.notification.mutedTypes);
+  const [showPreferences, setShowPreferences] = useState(false);
 
   const followLink = (link?: string) => {
     if (!link) return;
@@ -131,9 +151,45 @@ export function NotificationPanel({ open, onClose }: { open: boolean; onClose: (
           )}
         </div>
 
-        <div className="safe-bottom border-t border-[var(--border)] p-3 bg-[var(--surface)]">
+        <div className="border-t border-[var(--border)] p-3">
+          <button
+            type="button"
+            aria-expanded={showPreferences}
+            aria-controls="notification-preferences"
+            onClick={() => setShowPreferences((v) => !v)}
+            className="gp-focus-ring gp-pressable flex min-h-11 w-full items-center justify-between rounded-[var(--radius-input)] px-2 text-left text-sm font-semibold text-[var(--text)] hover:bg-[var(--surface-2)]"
+          >
+            Notification preferences
+            <span aria-hidden>{showPreferences ? "−" : "+"}</span>
+          </button>
+          {showPreferences ? (
+            <fieldset id="notification-preferences" className="mt-2 flex flex-col gap-1">
+              <legend className="sr-only">Notification types to receive</legend>
+              <p className="mb-1 text-[var(--text-xs)] text-[var(--text-muted)]">
+                Local to this session. There is no server preference to sync.
+              </p>
+              {NOTIFICATION_TYPES.map(({ value, label }) => (
+                <label
+                  key={value}
+                  className="flex min-h-11 items-center gap-3 rounded-[var(--radius-input)] px-2 text-sm hover:bg-[var(--surface-2)]"
+                >
+                  <input
+                    type="checkbox"
+                    checked={!mutedTypes.includes(value)}
+                    onChange={() => dispatch(notificationTypeToggled(value))}
+                    className="h-5 w-5 accent-[var(--primary)]"
+                  />
+                  <span>{label}</span>
+                </label>
+              ))}
+            </fieldset>
+          ) : null}
+        </div>
+
+        <div className="safe-bottom flex gap-2 border-t border-[var(--border)] p-3 bg-[var(--surface)]">
           <Button
             fullWidth
+            variant="ghost"
             onClick={() => {
               dispatch(notificationReadAll());
               onClose();
@@ -141,6 +197,14 @@ export function NotificationPanel({ open, onClose }: { open: boolean; onClose: (
             disabled={unreadCount === 0}
           >
             Mark all as read
+          </Button>
+          <Button
+            fullWidth
+            variant="danger"
+            onClick={() => dispatch(notificationCleared())}
+            disabled={notifications.length === 0}
+          >
+            Clear all
           </Button>
         </div>
       </div>

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, cleanup, waitFor } from "@testing-library/react";
+import { render, screen, cleanup, fireEvent, waitFor } from "@testing-library/react";
 
 import { LeaderboardScreen } from "../src/features/leaderboard/leaderboard-screen.js";
 import { endpoints } from "../src/api/client.js";
@@ -42,5 +42,14 @@ describe("leaderboard self highlighting", () => {
     expect(screen.queryByText("c***c (you)")).toBeNull();
     const selfRow = screen.getByText("a***e (you)").closest("div");
     expect(selfRow?.className).toContain("bg-[color-mix");
+  });
+
+  it("requests the weekly variant the history service actually supports", async () => {
+    leaderboard.mockResolvedValue({ period: "weekly", entries: [] });
+
+    render(<LeaderboardScreen />);
+    fireEvent.click(screen.getByRole("button", { name: "Weekly" }));
+
+    await waitFor(() => expect(leaderboard).toHaveBeenCalledWith("weekly"));
   });
 });

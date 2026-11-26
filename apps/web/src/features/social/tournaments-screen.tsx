@@ -75,6 +75,11 @@ export function TournamentsScreen() {
           <Link to="/social" className="gp-focus-ring gp-pressable inline-flex min-h-11 items-center text-sm text-[#00E5FF]">Back to hub</Link>
         </div>
 
+        <InlineMessage tone="warning" className="mb-4">
+          Entry fees are charged to your wallet balance and prizes are credited to your
+          withdrawable balance. This is real-money tournament play, not demo credit.
+        </InlineMessage>
+
         <div className="mb-4 flex gap-2">
           {[
             { label: "All", value: undefined },

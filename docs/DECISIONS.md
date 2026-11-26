@@ -869,3 +869,21 @@ Three go/no-go decisions resolved:
   preserved untouched; `infra/docker-compose.prod.yml` is the production source
   of truth because Compose overlays cannot remove the dev stack's published
   ports.
+
+- **Notification preferences are local to the session.** `06_FRONTEND.md` defines
+  no profile/preferences endpoint, and the profile service stores no notification
+  settings. Muting a notification type therefore lives only in the Redux
+  notification slice: muted events are dropped at the boundary (including on
+  backfill), never sent to a server, and the panel labels the setting as local.
+  Exposing the existing `cleared` reducer next to "Mark all as read" completes
+  that local surface without inventing a backend contract.
+- **Tournament entry is real-money, not demo credit.** The tournaments service
+  debits entry fees and credits prizes to `USER_MAIN`, which is withdrawable. The
+  social hub links to that existing service, so the screen now states plainly
+  that stakes and prizes use the wallet balance and are not demo credit. No new
+  deposit, withdrawal, payment or gambling transaction was introduced.
+- **Leaderboard variants stay at Daily / Weekly.** The history service also
+  exposes `/v1/leaderboard/categorised`, but `06_FRONTEND.md` specifies only the
+  two period tabs. Adding category tabs would be an extra feature, so the UI
+  keeps the specified variants and a test pins the weekly request to the
+  backend-supported `period=weekly` contract.
