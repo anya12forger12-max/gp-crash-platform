@@ -18,7 +18,7 @@
     "ota:publish": "node scripts/ota-publish.mjs",
     "migrate:check": "bash scripts/migrate-check.sh",
     "dockerfile:check": "bash scripts/dockerfile-check.sh",
-    "check:all": "bash scripts/dockerfile-check.sh && bash scripts/migrate-check.sh && bash scripts/service-scripts-check.sh && bash scripts/service-url-check.sh && bash scripts/stack-check.sh && bash scripts/money-route-check.sh && bash scripts/integration-coverage-check.sh && bash scripts/latency-budget-check.sh && bash scripts/integration-test.sh",
+    "check:all": "bash scripts/dockerfile-check.sh && bash scripts/migrate-check.sh && bash scripts/service-scripts-check.sh && bash scripts/service-url-check.sh && bash scripts/stack-check.sh && bash scripts/k8s-check.sh && bash scripts/money-route-check.sh && bash scripts/integration-coverage-check.sh && bash scripts/latency-budget-check.sh && bash scripts/integration-test.sh",
     "integration:check": "bash scripts/integration-test.sh"
   },
   "devDependencies": {

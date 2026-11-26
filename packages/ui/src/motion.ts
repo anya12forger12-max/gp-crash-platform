@@ -20,10 +20,16 @@ export const MOTION = {
   slow: `${DURATION.slow}ms ${EASE.emphasized}`,
 } as const;
 
+/** jsdom and some embedded webviews expose `window` without `matchMedia`. */
+export function matchMediaOrNull(query: string): MediaQueryList | null {
+  if (typeof window === "undefined" || typeof window.matchMedia !== "function") return null;
+  return window.matchMedia(query);
+}
+
 export function prefersReducedMotion(): boolean {
-  return typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  return matchMediaOrNull("(prefers-reduced-motion: reduce)")?.matches ?? false;
 }
 
 export function isFinePointer(): boolean {
-  return typeof window !== "undefined" && window.matchMedia("(hover: hover) and (pointer: fine)").matches;
+  return matchMediaOrNull("(hover: hover) and (pointer: fine)")?.matches ?? false;
 }

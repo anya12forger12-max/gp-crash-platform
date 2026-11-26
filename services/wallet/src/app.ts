@@ -90,6 +90,15 @@ async function buildWalletService(opts: WalletBuildOptions): Promise<WalletServi
     return reply.code(200).send({ status: "ok", service: "wallet" });
   });
 
+  app.get("/ready", async (_req, reply) => {
+    try {
+      await repo.findWalletByUser("00000000-0000-0000-0000-000000000000");
+      return reply.code(200).send({ status: "ready" });
+    } catch {
+      return reply.code(503).send({ status: "not_ready", reason: "database unavailable" });
+    }
+  });
+
   // ---------- Public (authenticated via gateway-injected X-User-Id) ----------
   app.get("/v1/wallet/balance", async (req, reply) => {
     const userId = authedUserId(req);

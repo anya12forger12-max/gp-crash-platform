@@ -146,6 +146,14 @@ export async function buildResponsibleGamingService(opts: BuildOptions) {
     new Date(now().getTime() - env.DEPOSIT_LIMIT_WINDOW_HOURS * 3600_000).toISOString();
 
   app.get("/health", async () => ({ status: "ok", service: "responsible-gaming" }));
+  app.get("/ready", async (_req, reply) => {
+    try {
+      await repo.getLimits("00000000-0000-0000-0000-000000000000");
+      return reply.code(200).send({ status: "ready" });
+    } catch {
+      return reply.code(503).send({ status: "not_ready", reason: "database unavailable" });
+    }
+  });
 
   // ---- the enforcement endpoint the gateway calls on every request ----
   app.post("/v1/internal/check", async (req, reply) => {

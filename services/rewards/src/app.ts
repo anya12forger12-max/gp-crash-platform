@@ -232,6 +232,14 @@ export async function buildRewardsService(opts: BuildRewardsServiceOptions): Pro
   );
 
   app.get("/health", async (_req, reply) => reply.code(200).send({ status: "ok", service: "rewards" }));
+  app.get("/ready", async (_req, reply) => {
+    try {
+      await opts.repo.listActiveRewards();
+      return reply.code(200).send({ status: "ready" });
+    } catch {
+      return reply.code(503).send({ status: "not_ready", reason: "database unavailable" });
+    }
+  });
 
   // The catalogue. Monetary entries are hidden while the flag is off, so a client
   // never renders a claim affordance for something that will be refused.
