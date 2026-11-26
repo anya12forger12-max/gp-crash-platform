@@ -248,6 +248,41 @@ export interface FairnessVerifyResult {
   verifiedAt: string;
 }
 
+/**
+ * Player-facing disclosure for the crash game.
+ *
+ * The PDFs ask for a rules surface carrying the how-to, RTP and limits. It is a
+ * read-only contract: no stake, outcome or wallet value is derived from it. The
+ * RTP is the configured theoretical figure, not an observed result, and the UI
+ * must say so rather than present it as a guarantee.
+ */
+export interface GameRules {
+  game: string;
+  summary: string;
+  howToPlay: string[];
+  rtp: {
+    /** Decimal percentage derived from `1 - houseEdge`, e.g. "99". */
+    declared: Money;
+    /** Decimal fraction from configuration, e.g. "0.01". */
+    houseEdge: Money;
+    basis: string;
+  };
+  limits: {
+    minBet: Money;
+    maxBet: Money;
+    maxPayout: Money;
+    autoCashoutMin: Money;
+    autoCashoutMax: Money;
+  };
+  fairness: {
+    algorithm: string;
+    commitment: string;
+    derivation: string;
+    reveal: string;
+  };
+  responsibleGaming: string;
+}
+
 // ---------- History ----------
 export type BetStatus = "placed" | "cashed_out" | "lost" | "cancelled";
 

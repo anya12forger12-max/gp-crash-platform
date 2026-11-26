@@ -887,3 +887,23 @@ Three go/no-go decisions resolved:
   two period tabs. Adding category tabs would be an extra feature, so the UI
   keeps the specified variants and a test pins the weekly request to the
   backend-supported `period=weekly` contract.
+
+- **Rules and RTP are one public, derived disclosure.** The PDFs describe
+  `GET /v1/rules` and a `RulesModal` with how-to, RTP and limits. The existing
+  gateway already owns `/v1/games/*`, so the endpoint is
+  `GET /v1/games/rules`: anonymous (pre-play terms are not player data), per-IP
+  rate-limited, and read by a dialog on the crash screen and in the app menu.
+  The RTP is computed from the configured `house_edge` and labelled theoretical;
+  no settlement code reads the route. Publishing a seed or crash point there
+  would leak the commitment before betting closes.
+- **Full fairness verification recomputes the crash point, not just the seed
+  commitment.** The browser uses Web Crypto and BigInt so no Node crypto is
+  bundled into the player app. It compares the revealed seed with the commitment
+  *and* recomputes HMAC-SHA256, its first 52 bits and the house-edge formula.
+  The house edge is fetched from the public rules endpoint so a configuration
+  change cannot make an honest round look fraudulent. Inputs that cannot be
+  checked report a problem; they never report a pass.
+- **Crash announcements are transition-only.** The screen-reader live region
+  speaks round state, server cash-out acknowledgements and errors. It does not
+  depend on the ticker's multiplier, and a per-round key stops the REST poll from
+  repeating the same announcement.

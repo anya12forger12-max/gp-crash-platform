@@ -35,6 +35,26 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiSuccess"
+  /v1/games/rules:
+    get:
+      summary: Public crash rules, theoretical RTP and limits
+      description: >-
+        Read-only pre-play disclosure. It carries no seed, outcome or balance,
+        so it can be served anonymously through the gateway. RTP is derived from
+        the configured house edge and is not an observed or guaranteed return.
+      operationId: getGameRules
+      responses:
+        "200":
+          description: Rules disclosure
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiSuccess"
+                  - type: object
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/GameRules"
   /v1/games/crash/current:
     get:
       summary: Current crash round state
@@ -765,6 +785,59 @@ components:
       in: header
       name: x-user-id
   schemas:
+    GameRules:
+      type: object
+      required: [game, summary, howToPlay, rtp, limits, fairness, responsibleGaming]
+      properties:
+        game:
+          type: string
+          example: crash
+        summary:
+          type: string
+        howToPlay:
+          type: array
+          items:
+            type: string
+        rtp:
+          type: object
+          required: [declared, houseEdge, basis]
+          properties:
+            declared:
+              type: string
+              description: Decimal percentage derived from the configured house edge
+            houseEdge:
+              type: string
+            basis:
+              type: string
+              description: The figure is theoretical, not observed or guaranteed
+        limits:
+          type: object
+          required: [minBet, maxBet, maxPayout, autoCashoutMin, autoCashoutMax]
+          properties:
+            minBet:
+              type: string
+            maxBet:
+              type: string
+            maxPayout:
+              type: string
+            autoCashoutMin:
+              type: string
+            autoCashoutMax:
+              type: string
+        fairness:
+          type: object
+          required: [algorithm, commitment, derivation, reveal]
+          properties:
+            algorithm:
+              type: string
+            commitment:
+              type: string
+            derivation:
+              type: string
+            reveal:
+              type: string
+        responsibleGaming:
+          type: string
     RoundState:
       type: object
       required: [roundId, game, status, roundNumber]

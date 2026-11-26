@@ -7,6 +7,7 @@ import type { RootState, AppDispatch } from "../app/store.js";
 import { connectivityChanged, sessionCleared } from "../app/store.js";
 import { NotificationBell } from "./notification-bell.js";
 import { NotificationPanel } from "./notification-panel.js";
+import { RulesDialog } from "../features/rules/rules-dialog.js";
 
 // Five tabs plus the menu button fill the six-column bottom bar without
 // overflowing on a 360 px screen. Blackjack and poker stay one tap away through
@@ -41,6 +42,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const { balance, currency, online, user, theme } = useSelector((s: RootState) => s.session);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [rulesOpen, setRulesOpen] = useState(false);
   const navigate = useNavigate();
   // The drawer is modal when open: keep Tab inside it and restore focus to the
   // opener on close, matching Dialog/Sheet in the shared UI package.
@@ -226,6 +228,17 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 <span aria-hidden>🎨</span>
                 Theme
               </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setDrawerOpen(false);
+                  setRulesOpen(true);
+                }}
+                className="gp-pressable gp-focus-ring flex min-h-[var(--tap-min)] w-full items-center gap-3 rounded-[var(--radius-input)] px-3 text-[var(--text-base)] font-semibold hover:bg-[var(--surface-2)]"
+              >
+                <span aria-hidden>📖</span>
+                Rules &amp; RTP
+              </button>
             </nav>
 
             <button
@@ -248,6 +261,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         open={notificationsOpen}
         onClose={() => setNotificationsOpen(false)}
       />
+
+      <RulesDialog open={rulesOpen} onClose={() => setRulesOpen(false)} />
     </div>
   );
 }

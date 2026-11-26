@@ -7,6 +7,7 @@ import { useDispatch, useSelector } from "react-redux";
 import { Button, AmountInput, Card, Multiplier, Badge, Chip, EmptyState, InlineMessage, Switch } from "@gp/ui";
 import { ChatPanel } from "../chat/chat-panel.js";
 import { CrashRenderer } from "./canvas.js";
+import { RulesDialog } from "../rules/rules-dialog.js";
 import type { RootState, AppDispatch } from "../../app/store.js";
 import { balanceUpdated, roundSnapshot } from "../../app/store.js";
 import { endpoints } from "../../api/client.js";
@@ -86,6 +87,7 @@ export function CrashScreen() {
   const [autoCashout, setAutoCashout] = useState(false);
   const [autoAt, setAutoAt] = useState("2.00");
   const [autoAtError, setAutoAtError] = useState<string | null>(null);
+  const [rulesOpen, setRulesOpen] = useState(false);
 
   /**
    * The player's own open bet.
@@ -109,6 +111,14 @@ export function CrashScreen() {
   const cashingOutRef = useRef(false);
   const [betError, setBetError] = useState<string | null>(null);
   const [settled, setSettled] = useState<{ payout: string; betId: string } | null>(null);
+  /**
+   * Screen-reader announcements, deliberately not bound to the ticker. The PDF
+   * asks for round state, cash-out results and errors -- not a spoken multiplier
+   * sixty times a second. `lastRoundAnnouncement` also stops the 2s REST poll
+   * from re-reading the same state transition.
+   */
+  const [announcement, setAnnouncement] = useState("");
+  const lastRoundAnnouncement = useRef("");
   /** WebGL can fail to initialise on locked-down/headless devices; keep the game usable. */
   const [canvasFailed, setCanvasFailed] = useState(false);
   /** "Bet next round" while running queues an intent fired on the next WAITING. */
@@ -160,6 +170,37 @@ export function CrashScreen() {
   const crashRef = useRef(crash);
   crashRef.current = crash;
   const elapsedRef = useRef(0);
+
+  // Announce transitions, never ticks: `multiplier` is intentionally absent from
+  // the dependency list. The 2s poll repeats the same state, so the ref key stops
+  // a screen reader from hearing "round started" again on every poll.
+  useEffect(() => {
+    const key = `${crash.roundId ?? ""}:${crash.status}:${crash.crashPoint ?? ""}`;
+    if (lastRoundAnnouncement.current === key) return;
+    lastRoundAnnouncement.current = key;
+    if (crash.status === "waiting" && crash.roundId) {
+      setAnnouncement(`Betting is open for round ${crash.roundId}.`);
+    } else if (crash.status === "running" && crash.roundId) {
+      setAnnouncement(`Round ${crash.roundId} has started. Cash out before it crashes.`);
+    } else if (crash.status === "crashed") {
+      const point = crash.crashPoint != null ? `${crash.crashPoint.toFixed(2)}×` : "an unknown multiplier";
+      setAnnouncement(`Round ${crash.roundId ?? ""} crashed at ${point}.`);
+    }
+  }, [crash.status, crash.roundId, crash.crashPoint]);
+
+  // The payout is a server acknowledgement, never a local calculation, and it is
+  // the result the player most needs to hear without watching the canvas.
+  useEffect(() => {
+    if (settled) setAnnouncement(`Cash out confirmed. The server paid ${settled.payout}.`);
+  }, [settled]);
+
+  useEffect(() => {
+    if (betError) setAnnouncement(`Bet error: ${betError}`);
+  }, [betError]);
+
+  useEffect(() => {
+    if (autoAtError) setAnnouncement(`Input error: ${autoAtError}`);
+  }, [autoAtError]);
 
   // poll the current round so the screen is correct even before the socket lands
   useEffect(() => {
@@ -340,6 +381,27 @@ export function CrashScreen() {
 
   return (
     <div className="gp-enter flex min-h-full flex-col gap-3 p-3">
+      {/* One polite live region for state, results and errors. No tick text. */}
+      <p
+        className="sr-only"
+        role="status"
+        aria-live="polite"
+        aria-atomic="true"
+        data-testid="crash-announcement"
+      >
+        {announcement}
+      </p>
+      <div className="flex justify-end">
+        <button
+          type="button"
+          data-testid="rules-button"
+          onClick={() => setRulesOpen(true)}
+          className="gp-pressable gp-focus-ring inline-flex min-h-11 items-center rounded-lg border border-[var(--border)] px-3 text-[var(--text-sm)] font-semibold text-[var(--text-secondary)]"
+        >
+          📖 Rules &amp; RTP
+        </button>
+      </div>
+
       {/* recent rounds */}
       <div className="gp-stagger no-scrollbar -mx-3 flex gap-2 overflow-x-auto px-3">
         {recent.length === 0 ? (
@@ -545,6 +607,8 @@ export function CrashScreen() {
           </p>
         ) : null}
       </Card>
+
+      <RulesDialog open={rulesOpen} onClose={() => setRulesOpen(false)} />
     </div>
   );
 }

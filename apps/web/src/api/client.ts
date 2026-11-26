@@ -1,3 +1,4 @@
+import type { FairnessVerifyResult, GameRules } from "@gp/shared-types";
 import type { RootState, AppDispatch } from "../app/store.js";
 import { getApiBase } from "./config.js";
 
@@ -623,6 +624,8 @@ export const endpoints = {
       `/v1/payments?limit=${limit}&offset=${offset}`,
     ),
   games: () => api<{ items: Array<{ code: string; name: string; enabled: boolean }> }>("/v1/games"),
+  /** Public, read-only rules/RTP disclosure (the PDF `GET /v1/rules` surface). */
+  gameRules: () => api<GameRules>("/v1/games/rules", { anonymous: true }),
   crashCurrent: () => api<{ state: CrashRoundState }>("/v1/games/crash/current"),
   crashRounds: (limit = 20) =>
     api<{
@@ -713,6 +716,8 @@ export const endpoints = {
       (r) => Boolean(r.attestation?.verifiedAt),
     ),
 
+  fairnessVerify: (roundId: string) =>
+    api<FairnessVerifyResult>(`/v1/games/fairness/verify/${encodeURIComponent(roundId)}`),
   fairnessSeeds: () =>
     api<{ clientSeed: string; serverSeedHash: string; nonce: number }>("/v1/games/fairness/seeds"),
   setClientSeed: (clientSeed: string) => api<{ ok: boolean }>("/v1/games/fairness/client-seed", { method: "POST", body: { clientSeed } }),

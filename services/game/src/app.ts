@@ -1,7 +1,7 @@
 import { registerErrorHandler } from "@gp/config";
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
 import type { Redis } from "ioredis";
-import type { GameInfo, RoundState, FairnessSeeds, FairnessVerifyResult, Money } from "@gp/shared-types";
+import type { GameInfo, GameRules, RoundState, FairnessSeeds, FairnessVerifyResult, Money } from "@gp/shared-types";
 import {
   ERROR_CODES,
   blackjackHandBodySchema,
@@ -849,6 +849,55 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
   app.get("/v1/games", async (_req, reply) => {
     const rows = await repo.listGames();
     return pub(reply, { items: rows.map(toGameInfo) });
+  });
+
+  /**
+   * The PDF rules surface: one read-only disclosure with the how-to, theoretical
+   * RTP and the same limits the bet routes enforce. It is public because a player
+   * should be able to read the terms before signing in, and it deliberately
+   * publishes no seed, outcome or wallet value.
+   *
+   * RTP is derived from the configured house edge rather than asserted as a
+   * certified statistic. The client must show it as a theoretical figure; no
+   * settlement code reads this route.
+   */
+  app.get("/v1/games/rules", async (_req, reply) => {
+    const config = await loadConfig();
+    const declared = toMoney(toDecimal(1).minus(toDecimal(config.houseEdge)).times(100));
+    const rules: GameRules = {
+      game: game.code,
+      summary:
+        "A multiplier climbs while the round is live. Cash out before it stops to win your stake times that multiplier; if it crashes first, the stake is lost.",
+      howToPlay: [
+        "Place a stake while the round is waiting. The crash point is fixed before betting closes.",
+        "Watch the multiplier rise, then cash out at or below the live multiplier. The server decides every settlement.",
+        "Optionally set an auto cash-out target above 1.00×. It still pays only if the round reaches that target.",
+      ],
+      rtp: {
+        declared,
+        houseEdge: toMoney(config.houseEdge),
+        basis:
+          "Theoretical long-run return derived from the configured house edge. It is not an observed return, a prediction, or a guarantee for any session.",
+      },
+      limits: {
+        minBet: config.minBet,
+        maxBet: config.maxBet,
+        maxPayout: config.maxPayout,
+        autoCashoutMin: "1.01000000",
+        autoCashoutMax: "1000.00000000",
+      },
+      fairness: {
+        algorithm: "HMAC-SHA256 / first 52 bits / floor to 2 decimals",
+        commitment: "SHA-256 of the server seed is published before betting closes.",
+        derivation:
+          "crash = floor(100 × (1 - houseEdge) × 2^52 / (2^52 - r)) / 100, where r is the first 52 bits of HMAC-SHA256(serverSeed, clientSeed:nonce).",
+        reveal:
+          "After the crash the server seed, client seed and nonce are exposed so the commitment and crash point can be recomputed independently.",
+      },
+      responsibleGaming:
+        "Stakes use your wallet balance. Set limits or take a break under Play Responsibly before you play.",
+    };
+    return pub(reply, rules);
   });
 
   app.get("/v1/games/crash/current", async (_req, reply) => {
