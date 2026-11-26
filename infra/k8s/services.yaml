@@ -1,0 +1,436 @@
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: admin-risk
+  labels:
+    app.kubernetes.io/name: gp
+    app.kubernetes.io/component: admin-risk
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: gp
+    app.kubernetes.io/component: admin-risk
+  ports:
+  - name: http
+    port: 3011
+    targetPort: http
+    protocol: TCP
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: api-gateway
+  labels:
+    app.kubernetes.io/name: gp
+    app.kubernetes.io/component: api-gateway
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: gp
+    app.kubernetes.io/component: api-gateway
+  ports:
+  - name: http
+    port: 8080
+    targetPort: http
+    protocol: TCP
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: auth
+  labels:
+    app.kubernetes.io/name: gp
+    app.kubernetes.io/component: auth
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: gp
+    app.kubernetes.io/component: auth
+  ports:
+  - name: http
+    port: 3001
+    targetPort: http
+    protocol: TCP
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: chat
+  labels:
+    app.kubernetes.io/name: gp
+    app.kubernetes.io/component: chat
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: gp
+    app.kubernetes.io/component: chat
+  ports:
+  - name: http
+    port: 3016
+    targetPort: http
+    protocol: TCP
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: codenames
+  labels:
+    app.kubernetes.io/name: gp
+    app.kubernetes.io/component: codenames
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: gp
+    app.kubernetes.io/component: codenames
+  ports:
+  - name: http
+    port: 3017
+    targetPort: http
+    protocol: TCP
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: game
+  labels:
+    app.kubernetes.io/name: gp
+    app.kubernetes.io/component: game
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: gp
+    app.kubernetes.io/component: game
+  ports:
+  - name: http
+    port: 3003
+    targetPort: http
+    protocol: TCP
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: game-engine
+  labels:
+    app.kubernetes.io/name: gp
+    app.kubernetes.io/component: game-engine
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: gp
+    app.kubernetes.io/component: game-engine
+  ports:
+  - name: http
+    port: 3018
+    targetPort: http
+    protocol: TCP
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: gin-rummy
+  labels:
+    app.kubernetes.io/name: gp
+    app.kubernetes.io/component: gin-rummy
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: gp
+    app.kubernetes.io/component: gin-rummy
+  ports:
+  - name: http
+    port: 3019
+    targetPort: http
+    protocol: TCP
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: history
+  labels:
+    app.kubernetes.io/name: gp
+    app.kubernetes.io/component: history
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: gp
+    app.kubernetes.io/component: history
+  ports:
+  - name: http
+    port: 3005
+    targetPort: http
+    protocol: TCP
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: leaderboard
+  labels:
+    app.kubernetes.io/name: gp
+    app.kubernetes.io/component: leaderboard
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: gp
+    app.kubernetes.io/component: leaderboard
+  ports:
+  - name: http
+    port: 3020
+    targetPort: http
+    protocol: TCP
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ota
+  labels:
+    app.kubernetes.io/name: gp
+    app.kubernetes.io/component: ota
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: gp
+    app.kubernetes.io/component: ota
+  ports:
+  - name: http
+    port: 3009
+    targetPort: http
+    protocol: TCP
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: payment
+  labels:
+    app.kubernetes.io/name: gp
+    app.kubernetes.io/component: payment
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: gp
+    app.kubernetes.io/component: payment
+  ports:
+  - name: http
+    port: 3006
+    targetPort: http
+    protocol: TCP
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: pictionary
+  labels:
+    app.kubernetes.io/name: gp
+    app.kubernetes.io/component: pictionary
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: gp
+    app.kubernetes.io/component: pictionary
+  ports:
+  - name: http
+    port: 3021
+    targetPort: http
+    protocol: TCP
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: promotions
+  labels:
+    app.kubernetes.io/name: gp
+    app.kubernetes.io/component: promotions
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: gp
+    app.kubernetes.io/component: promotions
+  ports:
+  - name: http
+    port: 3022
+    targetPort: http
+    protocol: TCP
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: realtime
+  labels:
+    app.kubernetes.io/name: gp
+    app.kubernetes.io/component: realtime
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: gp
+    app.kubernetes.io/component: realtime
+  ports:
+  - name: http
+    port: 3010
+    targetPort: http
+    protocol: TCP
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: referral
+  labels:
+    app.kubernetes.io/name: gp
+    app.kubernetes.io/component: referral
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: gp
+    app.kubernetes.io/component: referral
+  ports:
+  - name: http
+    port: 3008
+    targetPort: http
+    protocol: TCP
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: responsible-gaming
+  labels:
+    app.kubernetes.io/name: gp
+    app.kubernetes.io/component: responsible-gaming
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: gp
+    app.kubernetes.io/component: responsible-gaming
+  ports:
+  - name: http
+    port: 3012
+    targetPort: http
+    protocol: TCP
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: rewards
+  labels:
+    app.kubernetes.io/name: gp
+    app.kubernetes.io/component: rewards
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: gp
+    app.kubernetes.io/component: rewards
+  ports:
+  - name: http
+    port: 3013
+    targetPort: http
+    protocol: TCP
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: tournaments
+  labels:
+    app.kubernetes.io/name: gp
+    app.kubernetes.io/component: tournaments
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: gp
+    app.kubernetes.io/component: tournaments
+  ports:
+  - name: http
+    port: 3014
+    targetPort: http
+    protocol: TCP
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: vip
+  labels:
+    app.kubernetes.io/name: gp
+    app.kubernetes.io/component: vip
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: gp
+    app.kubernetes.io/component: vip
+  ports:
+  - name: http
+    port: 3007
+    targetPort: http
+    protocol: TCP
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: wallet
+  labels:
+    app.kubernetes.io/name: gp
+    app.kubernetes.io/component: wallet
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: gp
+    app.kubernetes.io/component: wallet
+  ports:
+  - name: http
+    port: 3002
+    targetPort: http
+    protocol: TCP
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: aviator-crash
+  labels:
+    app.kubernetes.io/name: gp
+    app.kubernetes.io/component: aviator-crash
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: gp
+    app.kubernetes.io/component: aviator-crash
+  ports:
+  - name: http
+    port: 80
+    targetPort: http
+    protocol: TCP
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: win2x
+  labels:
+    app.kubernetes.io/name: gp
+    app.kubernetes.io/component: win2x
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: gp
+    app.kubernetes.io/component: win2x
+  ports:
+  - name: http
+    port: 80
+    targetPort: http
+    protocol: TCP
