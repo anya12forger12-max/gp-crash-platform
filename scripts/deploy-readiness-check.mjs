@@ -109,14 +109,17 @@ export function findDeployArtifactIssues(root = ROOT) {
   const issues = [];
   const required = {
     "infra/docker-compose.prod.yml": ["127.0.0.1:8080:8080", "IMAGE_TAG"],
-    ".github/workflows/deploy.yml": ["pnpm migrate", "docker-compose.prod.yml", "Rollback on failed smoke test"],
-    ".github/workflows/ota.yml": ["pnpm ota:publish", "OTA_SERVICE_TOKEN"],
+    ".github/workflows/deploy.yml": ["pnpm migrate", "docker-compose.prod.yml", "Rollback on failed smoke test", "apps/admin/Dockerfile"],
+    ".github/workflows/ota.yml": ["pnpm ota:publish", "OTA_SERVICE_TOKEN", "VITE_API_URL", "ota-${{ github.repository }}", "semver="],
     ".github/workflows/android.yml": ["verify --verbose", "ANDROID_KEYSTORE_BASE64", "cap add android"],
     "scripts/k8s-generate.sh": ["infra/k8s", "gp-runtime"],
     "scripts/k8s-render.sh": ["__ADMIN_CIDRS__", "K8S_REDIS_HOST"],
     "scripts/k8s-check.sh": ["k8s-generate.sh", "readinessProbe"],
-    ".github/workflows/deploy-k8s.yml": ["k8s-render.sh", "KUBE_CONFIG", "Roll back on failed rollout", "kubectl apply -n gp"],
+    ".github/workflows/deploy-k8s.yml": ["k8s-render.sh", "KUBE_CONFIG", "Roll back on failed rollout", "kubectl apply -n gp", "steps.apply.outputs.started", "apps/admin/Dockerfile"],
     ".github/workflows/ci.yml": ["git grep -lIE", "gitleaks"],
+    "docs/specs/09_DEPLOYMENT.md": ["kubectl apply -n gp", "VITE_API_URL", "Load balancer → api-gateway (proxies /ws to realtime)"],
+    "apps/admin/Dockerfile": ["pnpm --filter @gp/admin build"],
+    "apps/admin/nginx.conf": ["proxy_pass http://api-gateway:8080"],
     "infra/k8s/secret-keys.txt": ["JWT_ACCESS_SECRET"],
     "infra/k8s/kustomization.yaml": ["deployments.yaml"],
   };
@@ -130,6 +133,12 @@ export function findDeployArtifactIssues(root = ROOT) {
     for (const needle of needles) {
       if (!content.includes(needle)) issues.push(`${file} does not contain ${needle}`);
     }
+  }
+  // `deployment --all` makes one broken unrelated workload fail this deploy and
+  // (via the rollback step) undo every Deployment in the namespace.
+  const k8sDeploy = path.join(root, ".github/workflows/deploy-k8s.yml");
+  if (existsSync(k8sDeploy) && /kubectl wait[^\n]*deployment --all/.test(readFileSync(k8sDeploy, "utf8"))) {
+    issues.push("deploy-k8s.yml waits on every Deployment in gp instead of the applied set");
   }
   return issues;
 }

@@ -88,6 +88,11 @@ jobs:
           for name in compose["services"]:
               if name in excluded:
                   continue
+              if name == "admin":
+                  # Workspace build: needs the root lockfile and @gp/ui.
+                  context, dockerfile = ".", "apps/admin/Dockerfile"
+                  out.append({"name": name, "context": context, "dockerfile": dockerfile})
+                  continue
               candidate = pathlib.Path("apps", name, "Dockerfile")
               if candidate.exists():
                   context, dockerfile = f"apps/{name}", str(candidate)
@@ -161,6 +166,7 @@ jobs:
       - uses: azure/setup-kubectl@v4
 
       - name: Render manifests and apply to the cluster
+        id: apply
         env:
           KUBE_CONFIG: ${{ secrets.KUBE_CONFIG }}
           K8S_DOMAIN: ${{ secrets.K8S_DOMAIN }}
@@ -196,13 +202,25 @@ jobs:
           # Every namespaced object must land in gp: the runtime Secret is
           # namespace-local, so applying into `default` makes every pod fail
           # with CreateContainerConfigError while the wait below watches gp.
-          kubectl apply -n gp -f "$RUNNER_TEMP/gp-k8s.yaml"
-          kubectl wait --for=condition=Available deployment --all -n gp --timeout=300s
+          # Mark the apply as attempted before touching the cluster so a
+          # failure here can trigger rollback; earlier failures cannot.
+          echo "started=true" >> "$GITHUB_OUTPUT"
+          kubectl apply -n gp -f "$RUNNER_TEMP/gp-k8s.yaml" -o name \
+            | grep '^deployment\.apps/' > "$RUNNER_TEMP/gp-deployments.txt"
+          # Waiting on `deployment --all` would also wait on (and later roll
+          # back) unrelated workloads that share the namespace. Track only the
+          # Deployments this apply actually touched.
+          mapfile -t deployments < "$RUNNER_TEMP/gp-deployments.txt"
+          test "${#deployments[@]}" -gt 0
+          kubectl wait --for=condition=Available -n gp --timeout=300s "${deployments[@]}"
           kubectl exec -n gp deploy/api-gateway -- wget -qO- http://127.0.0.1:8080/v1/health >/dev/null
           echo "deployment $IMAGE_TAG is healthy"
 
       - name: Roll back on failed rollout
-        if: failure() && needs.prepare.outputs.enabled == 'true'
+        # Only undo a rollout that this job actually started. Without the
+        # `started` guard, a missing Secret or a render failure rolled back
+        # every healthy Deployment in gp.
+        if: failure() && needs.prepare.outputs.enabled == 'true' && steps.apply.outputs.started == 'true'
         env:
           KUBE_CONFIG: ${{ secrets.KUBE_CONFIG }}
         run: |
@@ -210,7 +228,11 @@ jobs:
           umask 077
           export KUBECONFIG="$RUNNER_TEMP/gp-kubeconfig"
           printf '%s\n' "$KUBE_CONFIG" > "$KUBECONFIG"
-          for deployment in $(kubectl get deployments -n gp -o name 2>/dev/null); do
-            kubectl rollout undo "$deployment" -n gp || true
-          done
-          echo "best-effort rollback attempted"
+          if [ -s "$RUNNER_TEMP/gp-deployments.txt" ]; then
+            while IFS= read -r deployment; do
+              kubectl rollout undo -n gp "$deployment" || true
+            done < "$RUNNER_TEMP/gp-deployments.txt"
+            echo "best-effort rollback attempted for applied deployments"
+          else
+            echo "no deployments were applied; skipping rollback"
+          fi

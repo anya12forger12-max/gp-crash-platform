@@ -81,12 +81,13 @@ jobs:
           out = []
           for df in sorted(pathlib.Path("services").glob("*/Dockerfile")):
               out.append({"name": df.parent.name, "context": ".", "dockerfile": str(df)})
-          for name, context in (
-              ("aviator-crash", "apps/aviator-crash"),
-              ("win2x", "apps/win2x"),
-              ("aviator-bot", "tools/aviator-bot"),
+          for name, context, dockerfile in (
+              ("admin", ".", "apps/admin/Dockerfile"),
+              ("aviator-crash", "apps/aviator-crash", "apps/aviator-crash/Dockerfile"),
+              ("win2x", "apps/win2x", "apps/win2x/Dockerfile"),
+              ("aviator-bot", "tools/aviator-bot", "tools/aviator-bot/Dockerfile"),
           ):
-              out.append({"name": name, "context": context, "dockerfile": f"{context}/Dockerfile"})
+              out.append({"name": name, "context": context, "dockerfile": dockerfile})
           print(json.dumps(out, separators=(",", ":")))
           PY
           )"

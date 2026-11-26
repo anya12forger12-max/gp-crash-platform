@@ -1,6 +1,6 @@
 # The whole platform as one stack: 21 services, Postgres and Redis.
 #
-# The whole platform as one stack: 21 core services, Postgres, Redis and 3 imported extensions.
+# The whole platform as one stack: 21 core services, Postgres, Redis and 4 static/bot extensions.
 # adding a service or moving a port.
 #
 # Every value below is a LOCAL development value. Real deployments supply these
@@ -860,6 +860,27 @@ services:
 
 
   # --- Imported gaming extensions -------------------------------------------
+  # Admin dashboard: static SPA on nginx. The documented admin.<domain> host
+  # must reach the dashboard, not admin-risk's JSON API. /v1/admin/* calls are
+  # proxied to the gateway by apps/admin/nginx.conf.
+  admin:
+    build:
+      context: ..
+      dockerfile: apps/admin/Dockerfile
+    image: gp/admin:local
+    restart: unless-stopped
+    networks: [gp]
+    ports: ["5174:80"]
+    depends_on:
+      api-gateway:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1/ >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+
   # Aviator client: static SPA on nginx. Its nginx config proxies the legacy
   # /api/* and /socket.io/* surfaces to the gateway, so the browser only ever
   # talks to one origin and never sees a service token.

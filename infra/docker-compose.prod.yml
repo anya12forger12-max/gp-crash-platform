@@ -1163,6 +1163,34 @@ services:
       options:
         max-size: 10m
         max-file: '3'
+  admin:
+    image: ${REGISTRY:-ghcr.io/anya12forger12-max/gp-crash-platform}/admin:${IMAGE_TAG:?required}
+    restart: unless-stopped
+    networks:
+    - gp
+    depends_on:
+      api-gateway:
+        condition: service_healthy
+    healthcheck:
+      test:
+      - CMD-SHELL
+      - wget -qO- http://127.0.0.1/ >/dev/null || exit 1
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 512M
+        reservations:
+          memory: 128M
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: '3'
   aviator-crash:
     image: ${REGISTRY:-ghcr.io/anya12forger12-max/gp-crash-platform}/aviator-crash:${IMAGE_TAG:?required}
     restart: unless-stopped
