@@ -28,9 +28,16 @@ export function WalletScreen() {
 
   const loadTransactions = useCallback(() => {
     setTxError(null);
+    // Show the skeleton again while retrying, and never leave `rows` null after
+    // a failure: AsyncState checks loading before error, so a null list would
+    // hide the retry button behind a permanent spinner.
+    setRows(null);
     endpoints.transactions(undefined, 50)
       .then((r) => setRows(r.items))
-      .catch((e) => setTxError(e instanceof Error ? e.message : "Could not load transactions"));
+      .catch((e) => {
+        setRows([]);
+        setTxError(e instanceof Error ? e.message : "Could not load transactions");
+      });
   }, []);
 
   useEffect(() => {
@@ -120,7 +127,7 @@ export function WalletScreen() {
             <AsyncState
               loading={!rows}
               error={txError}
-              onRetry={() => { setTxError(null); void loadTransactions(); }}
+              onRetry={() => void loadTransactions()}
               empty={visibleRows.length === 0}
               emptyIcon="🧾"
               emptyTitle="No transactions yet"
