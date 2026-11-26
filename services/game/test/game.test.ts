@@ -6,7 +6,7 @@ import { gameEnvSchema, type GameEnv } from "../src/env.js";
 import { buildGameService } from "../src/app.js";
 import { FakeGameRepository } from "./fake-repo.js";
 import { FakeWalletClient } from "./fake-wallet.js";
-import { CrashRoundEngine, type RoundEngineConfig, ROUND_CURRENT_KEY } from "../src/engine.js";
+import { CrashRoundEngine, type RoundEngineConfig, ROUND_CURRENT_KEY, ROUND_BETS_KEY, ROUND_EXPOSURE_KEY, LEADER_LOCK_KEY } from "../src/engine.js";
 import { serverSeedHash } from "@gp/shared-types";
 
 const env: GameEnv = gameEnvSchema.parse({
@@ -154,6 +154,32 @@ describe("game-service routes", () => {
     expect(items[1]!.roundNumber).toBe(1);
     // both rows are still WAITING, so neither outcome may be published here
     expect(items.every((i) => i.crashPoint === null)).toBe(true);
+    await app.close();
+  });
+
+  it("never exposes the internal reconciliation claim in the public rounds list", async () => {
+    const { app } = await buildApp();
+    const serverSeed = await repo.createServerSeed(seed);
+    const roundId = randomUUID();
+    await repo.createRound({
+      id: roundId,
+      gameId: 1,
+      roundNumber: "1",
+      serverSeedId: serverSeed.id,
+      seedHash: serverSeed.seedHash,
+      clientSeed: seed.slice(0, 8),
+      nonce: "1",
+      crashPoint: "2.25",
+    });
+    await repo.setRoundStatus(roundId, "settling", {
+      startedAt: new Date().toISOString(),
+      endedAt: new Date().toISOString(),
+    });
+    const res = await app.inject({ method: "GET", url: "/v1/games/crash/rounds?limit=10" });
+    expect(res.statusCode).toBe(200);
+    const item = res.json().data.items[0] as { status: string; crashPoint: string | null };
+    expect(item.status).toBe("crashed");
+    expect(item.crashPoint).toBe("2.25");
     await app.close();
   });
 
@@ -349,6 +375,251 @@ describe("game-service routes", () => {
     expect(second.json().data.replay).toBe(true);
     expect(repo.bets.length).toBe(1);
     expect(wallet.balances.get(USER_ID)).toBe("90");
+    await app.close();
+  });
+
+  it("refunds a bet whose round closed while its stake was being debited", async () => {
+    wallet = new FakeWalletClient({ [USER_ID]: "100" });
+    const { app } = await buildApp(wallet);
+    const serverSeed = await repo.createServerSeed(seed);
+    const roundId = randomUUID();
+    await redis.hset(ROUND_CURRENT_KEY, {
+      roundId,
+      game: "crash",
+      status: "waiting",
+      roundNumber: "1",
+      serverSeedHash: serverSeed.seedHash,
+      startsAt: new Date(Date.now() + 5000).toISOString(),
+      startedAt: "",
+      crashPoint: "2",
+      multiplier: "",
+    });
+    await repo.createRound({
+      id: roundId,
+      gameId: 1,
+      roundNumber: "1",
+      serverSeedId: serverSeed.id,
+      seedHash: serverSeed.seedHash,
+      clientSeed: "changeme",
+      nonce: "1",
+      crashPoint: "2",
+    });
+    // The leader advances the round after the route has read WAITING but
+    // before the bet row is written. The status predicate in the INSERT must
+    // reject it; a pre-insert read would happily strand the stake.
+    repo.onInsertBet = async () => {
+      await repo.setRoundStatus(roundId, "running");
+    };
+
+    const res = await app.inject({
+      method: "POST",
+      url: "/internal/bets/place",
+      headers: svc,
+      payload: { userId: USER_ID, roundId, amount: "10", idempotencyKey: "bet-late-close-1" },
+    });
+    expect(res.statusCode).toBe(422);
+    expect(res.json().error.code).toBe("BET_WINDOW_CLOSED");
+    expect(repo.bets).toHaveLength(0);
+    expect(wallet.balances.get(USER_ID)).toBe("100");
+    expect(await redis.get(ROUND_EXPOSURE_KEY(roundId))).toBeNull();
+    expect(published.some((e) => e.type === "bet.placed")).toBe(false);
+    await app.close();
+  });
+
+  it("persists a closed-window refund and never turns a spent debit into a free bet on retry", async () => {
+    wallet = new FakeWalletClient({ [USER_ID]: "100" }, { failCredit: true });
+    const { app, engine } = await buildApp(wallet);
+    const serverSeed = await repo.createServerSeed(seed);
+    const roundId = randomUUID();
+    await redis.hset(ROUND_CURRENT_KEY, {
+      roundId,
+      game: "crash",
+      status: "waiting",
+      roundNumber: "1",
+      serverSeedHash: serverSeed.seedHash,
+      startsAt: new Date(Date.now() + 5000).toISOString(),
+      startedAt: "",
+      crashPoint: "2",
+      multiplier: "",
+    });
+    await repo.createRound({
+      id: roundId,
+      gameId: 1,
+      roundNumber: "1",
+      serverSeedId: serverSeed.id,
+      seedHash: serverSeed.seedHash,
+      clientSeed: "changeme",
+      nonce: "1",
+      crashPoint: "2",
+    });
+    // The leader starts the round while the wallet debit is in flight: the DB
+    // insert is refused and the stake must be refunded durably.
+    repo.onInsertBet = async () => {
+      await repo.setRoundStatus(roundId, "running");
+    };
+
+    const rejected = await app.inject({
+      method: "POST",
+      url: "/internal/bets/place",
+      headers: svc,
+      payload: { userId: USER_ID, roundId, amount: "10", idempotencyKey: "bet-rollback-window" },
+    });
+    expect(rejected.statusCode).toBe(422);
+    expect(rejected.json().error.code).toBe("BET_WINDOW_CLOSED");
+    expect(repo.bets).toHaveLength(0);
+    // Debit committed, refund failed: the durable record is the only evidence.
+    expect(wallet.balances.get(USER_ID)).toBe("90");
+    const rollback = await repo.getBetRollback("bet-rollback-window");
+    expect(rollback).toMatchObject({ status: "pending", userId: USER_ID, amount: "10" });
+    expect(rollback!.refundKey).toMatch(/^bet-rollback:/);
+
+    wallet.opts.failCredit = false;
+    expect(await engine.reconcileBetRefunds()).toBe(true);
+    expect(wallet.balances.get(USER_ID)).toBe("100");
+    expect((await repo.getBetRollback("bet-rollback-window"))!.status).toBe("refunded");
+
+    // The client retries the same key when the round is waiting again. The
+    // wallet would replay its spent debit with a 200; the terminal record must
+    // answer first, or this would insert a bet nobody paid for.
+    await redis.hset(ROUND_CURRENT_KEY, { status: "waiting" });
+    await repo.setRoundStatus(roundId, "waiting");
+    const replay = await app.inject({
+      method: "POST",
+      url: "/internal/bets/place",
+      headers: svc,
+      payload: { userId: USER_ID, roundId, amount: "10", idempotencyKey: "bet-rollback-window" },
+    });
+    expect(replay.statusCode).toBe(422);
+    expect(repo.bets).toHaveLength(0);
+    expect(wallet.balances.get(USER_ID)).toBe("100");
+    expect(published.some((e) => e.type === "bet.placed")).toBe(false);
+    await app.close();
+  });
+
+  it("refuses a cash-out before claiming it when the former leader lost the lease", async () => {
+    wallet = new FakeWalletClient({ [USER_ID]: "100" });
+    const { app, engine } = await buildApp(wallet);
+    const serverSeed = await repo.createServerSeed(seed);
+    const roundId = randomUUID();
+    await redis.hset(ROUND_CURRENT_KEY, {
+      roundId,
+      game: "crash",
+      status: "waiting",
+      roundNumber: "1",
+      serverSeedHash: serverSeed.seedHash,
+      startsAt: new Date(Date.now() + 5000).toISOString(),
+      startedAt: "",
+      crashPoint: "10000",
+      multiplier: "",
+    });
+    await repo.createRound({
+      id: roundId,
+      gameId: 1,
+      roundNumber: "1",
+      serverSeedId: serverSeed.id,
+      seedHash: serverSeed.seedHash,
+      clientSeed: "changeme",
+      nonce: "1",
+      crashPoint: "10000",
+    });
+    const placed = await app.inject({
+      method: "POST",
+      url: "/internal/bets/place",
+      headers: svc,
+      payload: { userId: USER_ID, roundId, amount: "10", idempotencyKey: "bet-lease-fence" },
+    });
+    expect(placed.statusCode).toBe(200);
+    const betId = placed.json().data.bet.id;
+    await redis.hset(ROUND_CURRENT_KEY, { status: "running", startedAt: new Date().toISOString(), multiplier: "1" });
+
+    const internals = engine as unknown as {
+      leaderFenced: boolean;
+      leader: boolean;
+      leaderLockValue: string | null;
+    };
+    internals.leaderFenced = true;
+    internals.leader = true;
+    internals.leaderLockValue = "old-lease";
+    await redis.set(LEADER_LOCK_KEY, "new-lease");
+
+    const cashout = await app.inject({
+      method: "POST",
+      url: `/internal/bets/${betId}/cashout`,
+      headers: svc,
+      payload: { userId: USER_ID },
+    });
+    expect(cashout.statusCode).toBe(500);
+    expect((await repo.getBet(betId))!.status).toBe("placed");
+    expect(wallet.balances.get(USER_ID)).toBe("90");
+    expect(published.some((e) => e.type === "bet.settled")).toBe(false);
+    await app.close();
+  });
+
+  it("repairs a replayed placed bet in the live round without double-counting exposure", async () => {
+    wallet = new FakeWalletClient({ [USER_ID]: "100" });
+    const { app } = await buildApp(wallet);
+    const serverSeed = await repo.createServerSeed(seed);
+    const roundId = randomUUID();
+    await redis.hset(ROUND_CURRENT_KEY, {
+      roundId,
+      game: "crash",
+      status: "waiting",
+      roundNumber: "1",
+      serverSeedHash: serverSeed.seedHash,
+      startsAt: new Date(Date.now() + 5000).toISOString(),
+      startedAt: "",
+      crashPoint: "2",
+      multiplier: "",
+    });
+    const payload = { userId: USER_ID, roundId, amount: "10", idempotencyKey: "bet-replay-repair-1" };
+    const first = await app.inject({ method: "POST", url: "/internal/bets/place", headers: svc, payload });
+    expect(first.statusCode).toBe(200);
+    const betId = first.json().data.bet.id as string;
+
+    // Simulate a worker that recorded the bet but lost the Redis fan-out.
+    await redis.hdel(ROUND_BETS_KEY(roundId), betId);
+    await redis.set(ROUND_EXPOSURE_KEY(roundId), "0");
+
+    const replay = await app.inject({ method: "POST", url: "/internal/bets/place", headers: svc, payload });
+    expect(replay.json().data.replay).toBe(true);
+    expect(await redis.hget(ROUND_BETS_KEY(roundId), betId)).not.toBeNull();
+    expect(await redis.get(ROUND_EXPOSURE_KEY(roundId))).toBe("10");
+
+    // A third copy of the same request must not add the stake a second time.
+    await app.inject({ method: "POST", url: "/internal/bets/place", headers: svc, payload });
+    expect(await redis.get(ROUND_EXPOSURE_KEY(roundId))).toBe("10");
+    expect(wallet.balances.get(USER_ID)).toBe("90");
+    await app.close();
+  });
+
+  it("returns the recorded outcome for a replay on a settled round instead of reviving the bet", async () => {
+    wallet = new FakeWalletClient({ [USER_ID]: "100" });
+    const { app } = await buildApp(wallet);
+    const serverSeed = await repo.createServerSeed(seed);
+    const roundId = randomUUID();
+    await redis.hset(ROUND_CURRENT_KEY, {
+      roundId,
+      game: "crash",
+      status: "waiting",
+      roundNumber: "1",
+      serverSeedHash: serverSeed.seedHash,
+      startsAt: new Date(Date.now() + 5000).toISOString(),
+      startedAt: "",
+      crashPoint: "2",
+      multiplier: "",
+    });
+    const payload = { userId: USER_ID, roundId, amount: "10", idempotencyKey: "bet-replay-settled-1" };
+    const first = await app.inject({ method: "POST", url: "/internal/bets/place", headers: svc, payload });
+    const betId = first.json().data.bet.id as string;
+    await repo.setBetLost(betId);
+    await redis.hset(ROUND_CURRENT_KEY, { status: "crashed" });
+    await redis.hdel(ROUND_BETS_KEY(roundId), betId);
+    await redis.set(ROUND_EXPOSURE_KEY(roundId), "0");
+
+    const replay = await app.inject({ method: "POST", url: "/internal/bets/place", headers: svc, payload });
+    expect(replay.json().data.bet.status).toBe("lost");
+    expect(await redis.hget(ROUND_BETS_KEY(roundId), betId)).toBeNull();
+    expect(await redis.get(ROUND_EXPOSURE_KEY(roundId))).toBe("0");
     await app.close();
   });
 
@@ -726,6 +997,11 @@ describe("game-service routes", () => {
     expect(wallet.balances.get(USER_ID)).toBe("100");
     const exposure = await redis.get(`round:${roundId}:exposure`);
     expect(exposure).toBe("0");
+    // A refund is not a 25x win: the neutral multiplier is what History and
+    // feeds must record for a cancelled bet.
+    const settled = published.find((e) => e.type === "bet.settled" && e.payload.betId === betId);
+    expect(settled?.payload.multiplier).toBe("1");
+    expect(settled?.payload.payout).toBe("0");
     await app.close();
   });
 

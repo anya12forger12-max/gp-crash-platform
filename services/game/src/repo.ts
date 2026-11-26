@@ -39,10 +39,13 @@ export interface RoundRow {
   clientSeed: string;
   nonce: string;
   crashPoint: Money;
-  status: "waiting" | "running" | "crashed" | "settled";
+  /** `settling` is the transient reconciliation claim; it is never published. */
+  status: "waiting" | "running" | "crashed" | "settling" | "settled";
   startedAt: string | null;
   endedAt: string | null;
   createdAt: string;
+  /** Lease timestamp for the transient `settling` claim (see claimRoundForReconciliation). */
+  reconcileClaimAt?: string | null;
 }
 
 /** A decided instant-game win whose wallet credit has not landed yet. */
@@ -54,6 +57,21 @@ export interface InstantPayoutRow {
   multiplier: Money;
   idempotencyKey: string;
   createdAt: string;
+}
+
+export type BetRollbackStatus = "pending" | "refunded";
+
+export interface BetRollbackRow {
+  /** The client's idempotency key, which is the replay identity of the attempt. */
+  idempotencyKey: string;
+  /** Stable wallet key stored with the row so recovery never re-derives a different one. */
+  refundKey: string;
+  userId: string;
+  roundId: string;
+  amount: Money;
+  status: BetRollbackStatus;
+  createdAt: string;
+  refundedAt: string | null;
 }
 
 export interface BetRow {
@@ -226,9 +244,27 @@ export interface GameRepository {
    * a restart, so settlement that reads only Redis strands the bets forever.
    */
   listUnsettledRounds(gameId: number): Promise<RoundRow[]>;
+  /**
+   * Claim a round for reconciliation with one conditional update. Only a round
+   * still waiting/running/crashed (or one whose lease expired) can be claimed,
+   * so two leaders cannot process the same bets. `settling` is an internal lease
+   * state, never a published round status.
+   */
+  claimRoundForReconciliation(id: string): Promise<RoundRow | null>;
+  /** Close a claimed round once every bet reached a final state. */
+  finishRoundClaim(id: string): Promise<void>;
+  /** Return a claimed round to its original status when a retry is still owed. */
+  releaseRoundClaim(id: string, status: "waiting" | "running" | "crashed"): Promise<void>;
 
   // bets
   insertBet(input: InsertBetInput): Promise<BetRow>;
+  /**
+   * Insert a bet only if the round row is *still* WAITING. The status predicate
+   * lives in the INSERT statement, not in a prior read: a leader that advances
+   * the round while the wallet debit is in flight must make the insert fail so
+   * the stake can be refunded instead of being stranded in a finished round.
+   */
+  insertBetIfWaiting(input: InsertBetInput): Promise<BetRow | null>;
   getBet(id: string): Promise<BetRow | null>;
   findBetByIdempotencyKey(key: string, userId: string): Promise<BetRow | null>;
   listRoundBets(roundId: string): Promise<BetRow[]>;
@@ -280,6 +316,17 @@ export interface GameRepository {
   claimBetCancel(betId: string): Promise<boolean>;
   /** Undo a claim whose refund then failed, so the bet stays cancellable. */
   releaseBetCancel(betId: string): Promise<void>;
+
+  /**
+   * Terminal record for a bet whose wallet debit succeeded but whose insert was
+   * refused because the window closed (or the insert failed for a real reason).
+   * Keyed by the *client* idempotency key so a retry cannot replay the spent
+   * wallet debit into a fresh round and receive a free bet.
+   */
+  insertBetRollback(input: Omit<BetRollbackRow, "status" | "createdAt" | "refundedAt">): Promise<BetRollbackRow>;
+  getBetRollback(idempotencyKey: string): Promise<BetRollbackRow | null>;
+  markBetRollbackRefunded(idempotencyKey: string): Promise<void>;
+  listPendingBetRollbacks(limit: number): Promise<BetRollbackRow[]>;
 
   // durable instant payouts
   addInstantPayout(input: Omit<InstantPayoutRow, "createdAt">): Promise<void>;
@@ -334,6 +381,11 @@ export interface GameRepository {
 function numToMoney(v: string): Money {
   return v === null || v === undefined ? "0" : String(v);
 }
+
+const BET_ROLLBACK_COLUMNS = `
+  idempotency_key AS "idempotencyKey", refund_key AS "refundKey", user_id AS "userId",
+  round_id AS "roundId", amount, status, created_at AS "createdAt", refunded_at AS "refundedAt"
+`;
 
 /** Column list shared by every blackjack read, so the row shape cannot drift. */
 const BLACKJACK_COLUMNS = `
@@ -565,6 +617,40 @@ export class PgGameRepository implements GameRepository {
     return res.rows;
   }
 
+  async claimRoundForReconciliation(id: string): Promise<RoundRow | null> {
+    // The lease lets a *dead* claimant be retried without letting a live one be
+    // stolen. Bets use conditional claims too, so even a stale lease that races
+    // a slow worker cannot refund or settle a bet twice.
+    return this.one<RoundRow>(
+      `UPDATE game_rounds SET status = 'settling', reconcile_claim_at = now()
+       WHERE id = $1 AND (
+         status IN ('waiting', 'running', 'crashed')
+         OR (status = 'settling' AND reconcile_claim_at < now() - interval '30 seconds')
+       )
+       RETURNING id, game_id AS "gameId", round_number AS "roundNumber", server_seed_id AS "serverSeedId",
+                 seed_hash AS "seedHash", client_seed AS "clientSeed", nonce, crash_point AS "crashPoint",
+                 status, started_at AS "startedAt", ended_at AS "endedAt", created_at AS "createdAt",
+                 reconcile_claim_at AS "reconcileClaimAt"`,
+      [id],
+    );
+  }
+
+  async finishRoundClaim(id: string): Promise<void> {
+    await this.pool.query(
+      `UPDATE game_rounds SET status = 'settled', reconcile_claim_at = NULL WHERE id = $1 AND status = 'settling'`,
+      [id],
+    );
+  }
+
+  async releaseRoundClaim(id: string, status: "waiting" | "running" | "crashed"): Promise<void> {
+    // Only the status changes: restoring started_at/ended_at through the generic
+    // setter would erase the crash marker that decides how placed bets settle.
+    await this.pool.query(
+      `UPDATE game_rounds SET status = $2, reconcile_claim_at = NULL WHERE id = $1 AND status = 'settling'`,
+      [id, status],
+    );
+  }
+
   async insertBet(input: InsertBetInput): Promise<BetRow> {
     return this.one<BetRow>(
       `INSERT INTO bets (id, user_id, round_id, game_id, amount, auto_cashout, client_seed, nonce, idempotency_key)
@@ -575,6 +661,25 @@ export class PgGameRepository implements GameRepository {
                  settled_at AS "settledAt", created_at AS "createdAt"`,
       [input.id, input.userId, input.roundId, input.gameId, input.amount, input.autoCashout, input.clientSeed, input.nonce, input.idempotencyKey],
     ).then((r) => r as BetRow);
+  }
+
+  async insertBetIfWaiting(input: InsertBetInput): Promise<BetRow | null> {
+    // One statement: Postgres cannot advance the round between the status read
+    // and the insert because both happen in the same snapshot. A concurrent
+    // status UPDATE commits after this statement sees the old row (or makes it
+    // wait and re-check), so a bet can only ever be recorded for a round that
+    // was WAITING at the instant the row was written.
+    return this.one<BetRow>(
+      `INSERT INTO bets (id, user_id, round_id, game_id, amount, auto_cashout, client_seed, nonce, idempotency_key)
+       SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9
+       FROM game_rounds
+       WHERE id = $3 AND status = 'waiting'
+       RETURNING id, user_id AS "userId", round_id AS "roundId", game_id AS "gameId", amount,
+                 auto_cashout AS "autoCashout", cashout_multiplier AS "cashoutMultiplier", payout,
+                 status, client_seed AS "clientSeed", nonce, idempotency_key AS "idempotencyKey",
+                 settled_at AS "settledAt", created_at AS "createdAt"`,
+      [input.id, input.userId, input.roundId, input.gameId, input.amount, input.autoCashout, input.clientSeed, input.nonce, input.idempotencyKey],
+    );
   }
 
   async getBet(id: string): Promise<BetRow | null> {
@@ -671,6 +776,46 @@ export class PgGameRepository implements GameRepository {
 
   async setBetCancelled(betId: string): Promise<void> {
     await this.pool.query(`UPDATE bets SET status = 'cancelled', payout = 0, settled_at = now() WHERE id = $1`, [betId]);
+  }
+
+  async insertBetRollback(input: Omit<BetRollbackRow, "status" | "createdAt" | "refundedAt">): Promise<BetRollbackRow> {
+    // The intent is written BEFORE the wallet credit. ON CONFLICT DO NOTHING
+    // makes concurrent replays converge on the same row; the caller validates
+    // that the existing row really belongs to the same user and stake.
+    const inserted = await this.one<BetRollbackRow>(
+      `INSERT INTO bet_rollbacks (idempotency_key, refund_key, user_id, round_id, amount, status)
+       VALUES ($1, $2, $3, $4, $5, 'pending')
+       ON CONFLICT (idempotency_key) DO NOTHING
+       RETURNING ${BET_ROLLBACK_COLUMNS}`,
+      [input.idempotencyKey, input.refundKey, input.userId, input.roundId, input.amount],
+    );
+    if (inserted) return inserted as BetRollbackRow;
+    const existing = await this.getBetRollback(input.idempotencyKey);
+    if (!existing) throw new Error("bet rollback insert conflicted but no row was found");
+    return existing;
+  }
+
+  async getBetRollback(idempotencyKey: string): Promise<BetRollbackRow | null> {
+    return this.one<BetRollbackRow>(
+      `SELECT ${BET_ROLLBACK_COLUMNS} FROM bet_rollbacks WHERE idempotency_key = $1`,
+      [idempotencyKey],
+    );
+  }
+
+  async markBetRollbackRefunded(idempotencyKey: string): Promise<void> {
+    await this.pool.query(
+      `UPDATE bet_rollbacks SET status = 'refunded', refunded_at = now()
+       WHERE idempotency_key = $1 AND status = 'pending'`,
+      [idempotencyKey],
+    );
+  }
+
+  async listPendingBetRollbacks(limit: number): Promise<BetRollbackRow[]> {
+    const res = await this.pool.query<BetRollbackRow>(
+      `SELECT ${BET_ROLLBACK_COLUMNS} FROM bet_rollbacks WHERE status = 'pending' ORDER BY created_at LIMIT $1`,
+      [limit],
+    );
+    return res.rows;
   }
 
   async addInstantPayout(input: Omit<InstantPayoutRow, "createdAt">): Promise<void> {

@@ -12,7 +12,7 @@ import { createCrashAdapter, createRouletteEngine, createSlotEngine, GameRegistr
 import { gameEnvSchema } from "../src/env.js";
 import { FakeGameRepository } from "./fake-repo.js";
 import { FakeWalletClient } from "./fake-wallet.js";
-import type { ServerSeedRow } from "../src/repo.js";
+import type { InstantPayoutRow, ServerSeedRow } from "../src/repo.js";
 
 /**
  * The instant-game bet path, through the real routes.
@@ -230,6 +230,77 @@ describe("instant games through the service", () => {
     expect(sawWin, "expected at least one winning spin in 40 tries").toBe(true);
     expect(wallet.creditAttempts ?? 0).toBeGreaterThan(1);
     await app.close();
+  });
+
+  it("queues the decided payout before crediting and closes the outbox on success", async () => {
+    const wallet = new FakeWalletClient({ [USER]: "100000.00000000" });
+    const built = await build(true, wallet);
+    const outboxAtCredit: InstantPayoutRow[][] = [];
+    wallet.onCredit = async (input) => {
+      if (input.type === "payout") outboxAtCredit.push(await built.repo.listInstantPayouts(200));
+    };
+
+    let sawWin = false;
+    for (let i = 0; i < 40 && !sawWin; i++) {
+      const res = await built.app.inject({
+        method: "POST",
+        url: "/v1/games/instant/slot/bets",
+        headers: asUser(),
+        payload: { userId: USER, amount: "10.00000000", idempotencyKey: randomUUID() },
+      });
+      const data = res.json().data;
+      if (data.bet.status !== "cashed_out") continue;
+      sawWin = true;
+      // The durable intent existed at the moment the wallet was asked to pay,
+      // so a crash mid-credit can always be recovered from the outbox.
+      expect(outboxAtCredit.some((rows) => rows.some((row) => row.betId === data.bet.id))).toBe(true);
+      // ...and a completed payment is closed out, leaving no debt to drain.
+      expect(await built.repo.listInstantPayouts(200)).toHaveLength(0);
+      expect(built.published.filter((p) => p.type === "bet.settled" && p.payload.betId === data.bet.id)).toHaveLength(1);
+    }
+    expect(sawWin, "expected at least one winning spin in 40 tries").toBe(true);
+    await built.app.close();
+  });
+
+  it("keeps an unpaid win in the outbox until a replay pays it exactly once", async () => {
+    const wallet = new FakeWalletClient({ [USER]: "100000.00000000" }, { failCredit: true });
+    const built = await build(true, wallet);
+    let unpaid: { key: string; betId: string } | null = null;
+    for (let i = 0; i < 40 && !unpaid; i++) {
+      const key = randomUUID();
+      const res = await built.app.inject({
+        method: "POST",
+        url: "/v1/games/instant/slot/bets",
+        headers: asUser(),
+        payload: { userId: USER, amount: "10.00000000", idempotencyKey: key },
+      });
+      const data = res.json().data;
+      if (data.bet.status === "placed" && data.outcome.status === "won") {
+        unpaid = { key, betId: data.bet.id };
+      }
+    }
+    expect(unpaid, "expected at least one unpaid winning spin in 40 tries").not.toBeNull();
+
+    const queued = await built.repo.listInstantPayouts(200);
+    expect(queued).toHaveLength(1);
+    expect(queued[0]!.betId).toBe(unpaid!.betId);
+    expect(queued[0]!.idempotencyKey).toBe(`instant-payout:${unpaid!.betId}`);
+    expect(wallet.ledger.filter((e) => e.type === "payout")).toHaveLength(0);
+    expect(built.published.some((p) => p.type === "bet.settled" && p.payload.betId === unpaid!.betId)).toBe(false);
+
+    wallet.opts.failCredit = false;
+    const replay = await built.app.inject({
+      method: "POST",
+      url: "/v1/games/instant/slot/bets",
+      headers: asUser(),
+      payload: { userId: USER, amount: "10.00000000", idempotencyKey: unpaid!.key },
+    });
+    expect(replay.statusCode).toBe(200);
+    expect(replay.json().data.payoutDelivered).toBe(true);
+    expect(await built.repo.listInstantPayouts(200)).toHaveLength(0);
+    expect(wallet.ledger.filter((e) => e.type === "payout")).toHaveLength(1);
+    expect(built.published.filter((p) => p.type === "bet.settled" && p.payload.betId === unpaid!.betId)).toHaveLength(1);
+    await built.app.close();
   });
 
   it("pays nothing on a loss", async () => {
