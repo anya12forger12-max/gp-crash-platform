@@ -100,6 +100,8 @@ These are not clean before/after deltas for Phase 59 alone: newer user commits a
 4. The CDP LCP observer and `imageBytes` attribution are unreliable after preloading/pre-painting; see the Phase 58 report for the earlier explanation.
 5. The deferred entry is deliberately limited to anonymous direct loads of `/`. Authenticated sessions and deep links boot immediately, so their time-to-interactive is unchanged.
 6. No push was performed; all commits are local and the branch is ahead of origin.
+7. The live migration gate was re-run once Docker became available: `scripts/migrate-check.sh` applied all 20 service migrations against a throwaway Postgres 16, confirmed every expected schema has tables, verified the 5-row VIP tier ladder and confirmed the root migrate script is sequential. It passed (`/tmp/opencode/phase59-migrate-gate2.log`). An earlier attempt without `node`/`npm` on `PATH` produced a false failure and is superseded by that run.
+8. The two original artworks whose image-generation credentials failed (`tournament-arena.webp`, `baccarat-salon.webp`) are not referenced by any source file, route or stylesheet, so they cannot produce broken images. No emoji or placeholder was substituted for them.
 
 ## 6. Conclusion
 
