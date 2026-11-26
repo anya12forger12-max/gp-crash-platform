@@ -890,4 +890,22 @@ Three go/no-go decisions resolved:
   here. Idempotent transaction ids, retries and reconciliation already cover the
   timeout cases the PDF raises.
 
+## Prompt 3 runtime workflow (2026-11-26)
+
+- **Engine restart voids the in-flight round.** The leader recovers the
+  persisted live round once after acquiring the lock, refunds each still-placed
+  stake with a stable `void:<betId>` key, and closes the round with an additive
+  `round.settled { voided: true }` audit event. This follows the prompt's own
+  "when in doubt, void and refund" rule and avoids guessing an outcome the
+  crashed process never recorded. A failed refund leaves the bet `placed` for
+  reconciliation instead of being lost.
+- **Reality checks are opt-in v1 server frames.** The PDF asks for session-time
+  reminders through the socket. Adding a new colon-separated event would change
+  the canonical contract, so `reality_check` is emitted only on `?v=1` sockets,
+  where it is an additive server frame. It is advisory and never blocks play.
+- **RTP convergence uses a deterministic sample.** The prompt's "millions of
+  rounds" is a capacity-planning exercise; CI runs 50,000 seeded rounds and
+  checks that a 2x strategy converges to `1 - houseEdge`. Keeping the seeds
+  derived from the round index makes the test reproducible instead of flaky.
+
 

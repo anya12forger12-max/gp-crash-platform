@@ -369,6 +369,19 @@ describe("Aviator ?v=1 socket dialect", () => {
     expect(game.calls.filter((c) => c.kind === "cashout")).toHaveLength(1);
   });
 
+  it("emits a server-owned reality-check reminder on the opt-in socket", async () => {
+    const quickEnv = realtimeEnvSchema.parse({ ...env, AVIATOR_REALITY_CHECK_MS: 60 });
+    const { port } = await setup(new V1Game(), new FakeEventBus(), allowAll, quickEnv);
+    const client = await connectV1(port);
+    sockets.push(client.socket);
+
+    const reminder = waitForFrame(client.socket, (f) => f.t === "reality_check");
+    const [frame] = await reminder;
+    expect(frame).toMatchObject({ t: "reality_check" });
+    expect(frame!.elapsedMs).toEqual(expect.any(Number));
+    expect(aviatorServerFrameSchema.safeParse(frame).success).toBe(true);
+  });
+
   it("answers ping with pong and echoes ts plus server time", async () => {
     const { port } = await setup();
     const client = await connectV1(port);

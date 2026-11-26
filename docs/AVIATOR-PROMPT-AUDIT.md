@@ -11,7 +11,7 @@ payment provider.
 |---|---|---|---|
 | 1 | `Aviator-Style Crash Game API Design.pdf` | `d2994adf3a3da069209896a0606422384d50de51902f2285d394a3cb925b05e9` | OK |
 | 2 | `Aviator-Style Crash Game Feature Backend Design.pdf` | `e8710af35cefb8b3d8ceb7bddd2c6fb88b16beebd264f0f7bdda56e737d4c54c` | OK |
-| 3 | `Aviator-Style Crash Game Features and How the Backend Works.pdf` | `e0b0cdaf4cab25caf5f5a851f902e2ca082a3561b807d4ef0a3264a822a41548` | Pending |
+| 3 | `Aviator-Style Crash Game Features and How the Backend Works.pdf` | `e0b0cdaf4cab25caf5f5a851f902e2ca082a3561b807d4ef0a3264a822a41548` | OK |
 | 4 | `Aviator-Style Crash Game Frontend Design Specification.pdf` | `b98eda76d6b10bcff1db95a03ec914c70dbb83c5fa4888ca180343f5b78b1ce7` | Pending |
 | 5 | `Aviator-Style Crash Game Reference Architecture and Codebase Layout.pdf` | `23964305d014fb309e5fa4bf5e1dcd56a3d58bde6cf20944ede793d73e5ea2b7` | Pending |
 
@@ -44,6 +44,17 @@ complete after `pnpm -r lint`, `pnpm -r typecheck`, `pnpm -r test` and
 - Feature mapping lives in `docs/specs/12_FEATURE_BACKEND.md`; play-money
   deviations are recorded in `docs/DECISIONS.md`. Canonical wire contracts and
   `apps/aviator-crash` remain unchanged.
+
+## Prompt 3 completion record
+
+- Commit subject: `feat(aviator): add runtime recovery and reality checks`.
+- Verified with `pnpm -r lint`, `pnpm -r typecheck`, `pnpm -r test`,
+  `pnpm -r build` and `bash scripts/predeploy/predeploy.sh`.
+- Added engine restart recovery that voids the in-flight round and refunds
+  placed stakes with stable `void:<betId>` keys, a server-owned `reality_check`
+  frame on the opt-in socket, and a deterministic long-run RTP convergence test.
+- Runtime mapping lives in `docs/specs/13_RUNTIME_WORKFLOW.md`; deviations are
+  recorded in `docs/DECISIONS.md`. No canonical contract changed.
 
 ## Deliberate global deviations
 

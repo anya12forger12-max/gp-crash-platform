@@ -52,6 +52,12 @@ export const realtimeEnvSchema = z.object({
   /** spec: heartbeat/ping every 25s, disconnect stale sockets */
   HEARTBEAT_MS: z.coerce.number().int().positive().default(25_000),
   /**
+   * Prompt 3 §12: session-time reminder delivered as a server frame on the
+   * opt-in Aviator socket. Default is 15 minutes; the canonical dialect is
+   * untouched so existing clients receive no new frame type.
+   */
+  AVIATOR_REALITY_CHECK_MS: z.coerce.number().int().positive().default(900_000),
+  /**
    * How many client events one connection may send per window.
    *
    * The gateway limits *connections* per IP at the handshake, which bounds how many

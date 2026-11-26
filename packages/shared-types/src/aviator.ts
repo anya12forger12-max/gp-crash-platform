@@ -272,6 +272,8 @@ export const aviatorServerFrameSchema = z.discriminatedUnion("t", [
   z.object({ t: z.literal("pong"), ts: z.number().int().nonnegative(), serverTime: z.number().int().nonnegative(), v: z.literal(AVIATOR_PROTOCOL_VERSION).optional() }),
   aviatorOkFrameSchema,
   z.object({ t: z.literal("auto_stopped"), panel: aviatorPanelSchema, reason: z.string().min(1).max(128), v: z.literal(AVIATOR_PROTOCOL_VERSION).optional() }),
+  // Prompt 3 §12: periodic session-time reminder. Server-only; never an intent.
+  z.object({ t: z.literal("reality_check"), elapsedMs: z.number().int().nonnegative(), message: z.string().min(1).max(280), v: z.literal(AVIATOR_PROTOCOL_VERSION).optional() }),
 ]);
 export type AviatorServerFrame = z.infer<typeof aviatorServerFrameSchema>;
 

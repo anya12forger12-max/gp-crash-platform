@@ -100,6 +100,8 @@ interface SocketState {
   cache: Map<string, V1Frame>;
   /** A second request with the same reqId waits for the first instead of spending money twice. */
   pending: Map<string, Promise<void>>;
+  /** Server clock at connect, the basis for reality-check session timers. */
+  connectedAt: number;
 }
 
 export interface AviatorV1Options {
@@ -744,6 +746,7 @@ export function createAviatorV1(opts: AviatorV1Options): AviatorV1Adapter {
       queue: [],
       cache: new Map<string, V1Frame>(),
       pending: new Map<string, Promise<void>>(),
+      connectedAt: now(),
     };
     states.set(socket.id, state);
     socket.data.aviatorV1 = true;
@@ -844,7 +847,20 @@ export function createAviatorV1(opts: AviatorV1Options): AviatorV1Adapter {
       });
     });
 
+    // Prompt 3 §12: a server-owned session timer, independent of client ping.
+    // It is advisory only -- it never gates betting or touches money.
+    const realityCheck = setInterval(() => {
+      const elapsedMs = now() - state.connectedAt;
+      deliver(state, {
+        t: "reality_check",
+        elapsedMs,
+        message: "You have been playing for a while. Take a break if you want to.",
+      });
+    }, env.AVIATOR_REALITY_CHECK_MS);
+    realityCheck.unref?.();
+
     socket.once("disconnect", () => {
+      clearInterval(realityCheck);
       states.delete(socket.id);
       budgets.delete(socket.id);
       // Prompt 2 §5: an auto-bet session stops on disconnect. Waiting for the
