@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="NEON EMPIRE emblem">
+  <defs>
+    <linearGradient id="prism-light" x1="8" y1="6" x2="56" y2="58" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#007F96"/>
+      <stop offset=".5" stop-color="#2D5FD9"/>
+      <stop offset="1" stop-color="#6D3BD1"/>
+    </linearGradient>
+  </defs>
+  <path d="M32 3 57 17.5v29L32 61 7 46.5v-29Z" fill="none" stroke="url(#prism-light)" stroke-width="2.4"/>
+  <path d="M32 10 51 21v22L32 54 13 43V21Z" fill="none" stroke="#4C586B" stroke-opacity=".28" stroke-width="1"/>
+  <path d="m20 45 12-27 12 27" fill="none" stroke="url(#prism-light)" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M25 35h14" fill="none" stroke="#8A6A2E" stroke-width="3" stroke-linecap="round"/>
+  <path d="m32 8 3.3 3.3L32 14.6l-3.3-3.3Z" fill="#8A6A2E"/>
+  <circle cx="32" cy="32" r="2" fill="#007F96"/>
+</svg>

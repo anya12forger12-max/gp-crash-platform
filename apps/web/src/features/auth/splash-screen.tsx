@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
 import { useDispatch, useSelector } from "react-redux";
-import { Button, Card } from "@gp/ui";
+import { BrandLogo, Button, Card } from "@gp/ui";
 import { NeoLoader } from "../../components/loading/loader.js";
-import { Plane, ShieldCheck, Zap, RefreshCw, Download, RotateCcw, Smartphone } from "lucide-react";
+import { ShieldCheck, Zap, RefreshCw, Download, RotateCcw, Smartphone } from "lucide-react";
 import type { AppDispatch, RootState } from "../../app/store.js";
 import { sessionCleared, sessionRestored, errorRaised, hydrateStoredTokens, tokensHydrated } from "../../app/store.js";
 import { endpoints, isApkDownloadUrl, isVerifiableUpdate, type AppVersionAnswer } from "../../api/client.js";
@@ -128,12 +128,12 @@ export function SplashScreen() {
     return (
       <div className="app-atmosphere relative min-h-full">
         <div
-          className="relative z-10 flex min-h-full flex-col items-center justify-center gap-5 p-6"
+          className="pointer-events-auto relative z-10 flex min-h-full flex-col items-center justify-center gap-5 p-6"
           role="alertdialog"
           aria-labelledby="update-required"
           aria-describedby="update-required-detail"
         >
-          <span aria-hidden className="grid h-20 w-20 place-items-center rounded-[var(--radius-xl)] bg-[var(--grad-brand)] text-white shadow-glow">
+          <span aria-hidden className="grid h-20 w-20 place-items-center rounded-[var(--radius-xl)] bg-[var(--grad-brand)] text-[var(--brand-text)] shadow-glow">
             {native ? <Smartphone size={34} strokeWidth={1.8} /> : <RefreshCw size={32} strokeWidth={1.8} />}
           </span>
           <div className="text-center">
@@ -157,7 +157,7 @@ export function SplashScreen() {
           <div className="flex flex-wrap items-center justify-center gap-3">
             {canDownload ? (
               <a
-                className="inline-flex h-14 items-center justify-center gap-2 rounded-[var(--radius-lg)] bg-brand px-6 font-display text-[var(--text-lg)] font-bold text-white shadow-glow transition hover:-translate-y-0.5 hover:brightness-110 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--info)]"
+                className="inline-flex h-14 items-center justify-center gap-2 rounded-[var(--radius-lg)] bg-brand px-6 font-display text-[var(--text-lg)] font-bold text-[var(--brand-text)] shadow-glow transition hover:-translate-y-0.5 hover:brightness-110 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--info)]"
                 href={blocked.apkUrl}
                 target="_blank"
                 rel="noopener noreferrer"
@@ -185,22 +185,19 @@ export function SplashScreen() {
     <div className="app-atmosphere relative min-h-full">
       <span className="aurora-orb left-[-8%] top-[6%] h-64 w-64 bg-[var(--primary)]" />
       <span className="aurora-orb bottom-[4%] right-[-10%] h-72 w-72 bg-[var(--accent-2)]" />
-      <div className="relative z-10 flex min-h-full flex-col items-center justify-center gap-7 p-6">
+      <div className="pointer-events-auto relative z-10 flex min-h-full flex-col items-center justify-center gap-7 p-6">
         <div className="relative">
           <div aria-hidden className="orbit-ring absolute -inset-5 animate-spin-slow" />
-          <div
-            aria-hidden
-            className="grid h-24 w-24 animate-float place-items-center rounded-[var(--radius-xl)] text-white shadow-glow"
-            style={{ background: "var(--grad-brand)" }}
-          >
-            <Plane size={44} strokeWidth={1.8} />
-          </div>
+          <BrandLogo variant="loading" tone="auto" height={96} />
         </div>
         <div className="text-center">
-          <h1 className="font-display text-[var(--text-3xl)] font-extrabold tracking-tight">
-            Aviator<span className="text-[var(--accent)]">.</span>
+          <h1 className="font-display text-[var(--text-3xl)] font-extrabold tracking-[var(--tracking-display)]">
+            Aviator<span className="text-[var(--brand-gold)]">.</span>
           </h1>
-          <p className="mt-1 text-[var(--text-sm)] text-[var(--text-muted)]" aria-live="polite">
+          <p className="mt-1 text-[10px] font-bold uppercase tracking-[var(--tracking-label)] text-[var(--brand-cyan)]">
+            NEON EMPIRE
+          </p>
+          <p className="mt-2 text-[var(--text-sm)] text-[var(--text-muted)]" aria-live="polite">
             {error ?? (checking ? "Checking for updates…" : "Ready")}
           </p>
         </div>

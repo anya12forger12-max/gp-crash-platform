@@ -1,7 +1,8 @@
 import { NavLink, useLocation, useNavigate } from "react-router-dom";
 import { useDispatch, useSelector } from "react-redux";
 import { Fragment, useEffect, useRef, useState } from "react";
-import { Money, OfflineBanner, Badge, Avatar, useEscape, useFocusTrap, useScrollLock } from "@gp/ui";
+import { Money, OfflineBanner, Avatar, useEscape, useFocusTrap, useScrollLock } from "@gp/ui";
+import { BrandBadge, BrandDivider, BrandLogo } from "./brand/index.js";
 import {
   Home,
   Plane,
@@ -146,7 +147,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       const resolved = theme === "system" ? (media.matches ? "light" : "dark") : theme;
       document.documentElement.dataset.theme = resolved;
       document.querySelector('meta[name="theme-color"]')
-        ?.setAttribute("content", resolved === "light" ? "#F5F7FA" : resolved === "aviator" ? "#07162D" : "#0B0E14");
+        ?.setAttribute("content", resolved === "light" ? "#F3F6FC" : "#07090D");
       // keep the Android status bar in the same palette as the app
       void setStatusBarStyle(resolved === "light" ? "dark" : "light");
     };
@@ -170,7 +171,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
       <a
         href="#main-content"
-        className="sr-only z-[70] rounded-md bg-[var(--primary)] px-3 py-2 font-bold text-white focus:not-sr-only focus:fixed focus:left-3 focus:top-3"
+        className="sr-only z-[70] rounded-md bg-[var(--primary)] px-3 py-2 font-bold text-[var(--brand-text)] focus:not-sr-only focus:fixed focus:left-3 focus:top-3"
       >
         Skip to content
       </a>
@@ -189,12 +190,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <button
             type="button"
             onClick={() => navigate("/")}
-            className="flex items-center gap-2 font-display text-[var(--text-lg)] font-extrabold tracking-tight"
+            aria-label="Aviator — NEON EMPIRE home"
+            className="flex min-h-[var(--tap-min)] min-w-[var(--tap-min)] items-center gap-2 font-display text-[var(--text-lg)] font-extrabold tracking-tight"
           >
-            <span aria-hidden className="grid h-9 w-9 place-items-center rounded-xl bg-brand text-white shadow-glow">
-              <Plane size={18} strokeWidth={2.2} />
-            </span>
-            <span className="hidden sm:inline">Aviator<span className="text-[var(--accent)]">.</span></span>
+            <BrandLogo variant="icon" height={34} tone="auto" decorative className="sm:hidden" />
+            <BrandLogo variant="horizontal" height={30} tone="auto" decorative className="hidden sm:block" />
           </button>
 
           <div className="flex-1" />
@@ -290,7 +290,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               <Avatar name={user?.username ?? "Guest"} size={46} />
               <div className="min-w-0 flex-1">
                 <p className="truncate font-display text-[var(--text-base)] font-bold">{user?.username ?? "Guest"}</p>
-                <Badge tone="warning">{user?.vipTier ?? "Bronze"} VIP</Badge>
+                <BrandBadge accent="gold">{user?.vipTier ?? "Bronze"} VIP</BrandBadge>
               </div>
               <button
                 type="button"
@@ -332,6 +332,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 <span className="flex-1 text-left">{themeAction.label}</span>
               </button>
             </nav>
+
+            <div className="px-4 pb-2">
+              <BrandDivider label="Session" />
+            </div>
 
             <button
               type="button"

@@ -5,3 +5,5 @@ export * from "./input.js";
 export * from "./interactive.js";
 export * from "./motion.js";
 export * from "./interactions.js";
+export * from "./brand.js";
+export * from "./brand-elements.js";
