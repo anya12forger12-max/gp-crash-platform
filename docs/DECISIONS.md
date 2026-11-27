@@ -872,3 +872,18 @@ Three go/no-go decisions resolved:
   behaviour. There is no NEXUS assistant route and no player-facing
   `/tournaments` route; support/FAQ, lobby chat and leaderboard are branded
   instead. Full documentation lives in `docs/brand/`.
+
+## Phase 22 — spatial layer rebased onto Phase 53
+- **Only the spatial primitives were carried forward.** The stale
+  `feat/neo-2077-spatial-interface` branch contained 34 commits of superseded
+  gameplay, service and auth work. The PR therefore reapplies just the
+  holographic panel, spatial card, floating navigation, neon indicator,
+  cinematic preview/environment and original SVG scene primitives on top of
+  current `main`, with no soundscape, tournament or invented route.
+- **Phase 53 surfaces remain authoritative.** The landing, dashboard, auth and
+  app shell copy/behaviour are untouched. The spatial layer is additive on game
+  rooms and VIP: backgrounds are `pointer-events: none`, content stays above
+  them with normal pointer events, incoming data and server-authoritative flows
+  are unchanged, and `@gp/ui/brand.css` retunes the edges after the base styles.
+- **Web patch version.** The OTA web bundle moves from `0.1.0` to `0.1.1` for
+  this UI-only change; native APK versioning is unaffected.
