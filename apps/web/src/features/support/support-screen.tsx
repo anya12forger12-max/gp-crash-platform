@@ -36,7 +36,7 @@ export function SupportScreen() {
   ];
 
   return (
-    <div className="flex flex-col gap-4 p-3 sm:p-4">
+    <div className="motion-enter flex flex-col gap-4 p-3 sm:p-4">
       <Card className="p-5" style={{ background: "var(--grad-hero)" }}>
         <Badge tone="info" className="mb-3">Help centre</Badge>
         <h1 className="font-display text-2xl font-extrabold">How can we help?</h1>

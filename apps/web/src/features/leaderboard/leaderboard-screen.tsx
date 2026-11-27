@@ -24,7 +24,7 @@ export function LeaderboardScreen({ compact = false }: { compact?: boolean }) {
   const rows = compact ? (entries ?? []).slice(0, 5) : (entries ?? []);
 
   return (
-    <div className="flex flex-col gap-4 p-3">
+    <div className="motion-enter flex flex-col gap-4 p-3">
       {!compact ? (
         <div className="flex gap-2">
           <Chip active={period === "daily"} onClick={() => setPeriod("daily")} className="flex-1">Daily</Chip>

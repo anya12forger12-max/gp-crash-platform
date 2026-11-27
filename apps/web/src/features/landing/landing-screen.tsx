@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useSelector } from "react-redux";
-import { motion, useReducedMotion } from "framer-motion";
+import { motion, useTransform } from "framer-motion";
 import {
   ArrowRight, Sparkles, Shield, Zap, Crown, Star, Gem, Diamond, Play, Menu, X,
   Trophy, Gift, Flame, Wallet, ChevronRight, Plane, Spade, Club,
@@ -11,6 +11,24 @@ import { buttonClasses } from "@gp/ui";
 import { AppShell } from "../../components/app-shell.js";
 import { SplashScreen } from "../auth/splash-screen.js";
 import type { RootState } from "../../app/store.js";
+import {
+  DISTANCE,
+  HoloPanel,
+  MagneticButton,
+  MotionPage,
+  ParallaxLayer,
+  ParallaxScene,
+  ScrollReveal,
+  StaggerGroup,
+  StaggerItem,
+  TiltCard,
+  revealVariants,
+  useActiveSection,
+  useMotionPreferences,
+  useMotionVariants,
+  useScrolledPast,
+  useScrollProgress,
+} from "../../motion/index.js";
 
 const HomeScreen = lazy(() => import("../lobby/home-screen.js").then((m) => ({ default: m.HomeScreen })));
 
@@ -50,7 +68,7 @@ const TIERS = [
 
 function JackpotCounter() {
   const [base, setBase] = useState(12_847_293);
-  const reduce = useReducedMotion();
+  const { reduced: reduce } = useMotionPreferences();
   useEffect(() => {
     // A moving number is decoration, not progress. Leave it static when the
     // player has asked for reduced motion.
@@ -77,8 +95,12 @@ function NeonButton({ children, variant = "primary", onClick, href, className = 
       <span className="relative inline-flex items-center gap-2">{children}</span>
     </>
   );
-  if (href) return <a href={href} className={classes}>{content}</a>;
-  return <button type="button" onClick={onClick} className={classes}>{content}</button>;
+  if (href) return <a href={href} data-cursor="section" className={classes}>{content}</a>;
+  return (
+    <MagneticButton type="button" data-cursor="select" data-magnetic onClick={onClick} className={classes}>
+      {content}
+    </MagneticButton>
+  );
 }
 
 function SectionHeading({ eyebrow, title, body, align = "center" }: { eyebrow: string; title: string; body: string; align?: "center" | "left" }) {
@@ -93,7 +115,12 @@ function SectionHeading({ eyebrow, title, body, align = "center" }: { eyebrow: s
 
 export function LandingScreen() {
   const navigate = useNavigate();
-  const reduce = useReducedMotion();
+  const { reduced: reduce } = useMotionPreferences();
+  const reveal = useMotionVariants(revealVariants("up", DISTANCE.md));
+  const progress = useScrollProgress();
+  const progressScale = useTransform(progress, (value) => `scaleX(${value})`);
+  const activeSection = useActiveSection(["home", "games", "promotions", "vip", "about"]);
+  const showBackToTop = useScrolledPast(600);
   const [menuOpen, setMenuOpen] = useState(false);
   const [demoCredits, setDemoCredits] = useState(5000);
   const [toast, setToast] = useState<string | null>(null);
@@ -109,15 +136,9 @@ export function LandingScreen() {
     return () => window.clearTimeout(id);
   }, [toast]);
 
-  const motionDuration = reduce ? 0 : 0.55;
-  const cardDuration = reduce ? 0 : 0.45;
-  const fadeUp = {
-    hidden: { opacity: reduce ? 1 : 0, y: reduce ? 0 : 24 },
-    show: { opacity: 1, y: 0, transition: { duration: motionDuration } },
-  };
-
   return (
-    <div id="main" className="min-h-full bg-[var(--bg)] text-[var(--text)]">
+    <MotionPage id="main" className="min-h-full bg-[var(--bg)] text-[var(--text)]">
+      <motion.div aria-hidden className="motion-scroll-progress" style={{ scaleX: progressScale }} />
       <a href="#main" className="sr-only min-h-[var(--tap-min)] items-center focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[80] focus:inline-flex focus:rounded-lg focus:bg-[var(--surface-2)] focus:px-4 focus:py-2 focus:font-bold focus:text-[var(--text)]">
         Skip to content
       </a>
@@ -147,24 +168,48 @@ export function LandingScreen() {
             </div>
           </a>
           <nav aria-label="Primary" className="hidden items-center gap-6 lg:flex">
-            {NAV.map((item) => (
-              <a key={item.label} href={item.href} className="group relative inline-flex min-h-[var(--tap-min)] items-center rounded text-xs font-bold tracking-[0.2em] text-[var(--text-muted)] hover:text-[var(--text)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[var(--cyan)]">
-                {item.label}
-                <span className="absolute -bottom-2 left-0 h-[2px] w-0 bg-[var(--grad-signature)] transition-all duration-300 group-hover:w-full group-focus-visible:w-full" />
-              </a>
-            ))}
+            {NAV.map((item) => {
+              const id = item.href.slice(1);
+              const active = activeSection === id;
+              return (
+                <a
+                  key={item.label}
+                  href={item.href}
+                  data-cursor="jump"
+                  aria-current={active ? "true" : undefined}
+                  className={`group relative inline-flex min-h-[var(--tap-min)] items-center rounded text-xs font-bold tracking-[0.2em] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[var(--cyan)] ${
+                    active ? "text-[var(--text)]" : "text-[var(--text-muted)] hover:text-[var(--text)]"
+                  }`}
+                >
+                  {item.label}
+                  <span
+                    aria-hidden
+                    className={`absolute -bottom-2 left-0 h-[2px] bg-[var(--grad-signature)] transition-[width] duration-300 ${
+                      active ? "w-full" : "w-0 group-hover:w-full group-focus-visible:w-full"
+                    }`}
+                  />
+                </a>
+              );
+            })}
           </nav>
           <div className="hidden items-center gap-3 lg:flex">
             <div className="glass-panel inline-flex min-h-[var(--tap-min)] items-center rounded-xl px-3 py-2 text-xs font-bold text-[var(--warning)]"><Wallet size={14} className="mr-1 inline" />{demoCredits.toLocaleString()} DEMO</div>
             <button onClick={() => navigate("/login")} className="inline-flex min-h-[var(--tap-min)] items-center rounded-xl px-4 py-2 text-sm font-bold text-[var(--text)] hover:text-[var(--cyan)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--cyan)]">LOGIN</button>
             <NeonButton onClick={() => navigate("/register")} className="!px-4 !py-2">SIGN UP</NeonButton>
           </div>
-          <button className="lg:hidden glass-panel inline-flex min-h-[var(--tap-min)] min-w-[var(--tap-min)] items-center justify-center rounded-lg p-2" onClick={() => setMenuOpen((v) => !v)} aria-label="Toggle menu">
+          <button
+            className="lg:hidden glass-panel inline-flex min-h-[var(--tap-min)] min-w-[var(--tap-min)] items-center justify-center rounded-lg p-2"
+            onClick={() => setMenuOpen((v) => !v)}
+            aria-label="Toggle menu"
+            aria-expanded={menuOpen}
+            aria-controls="landing-mobile-menu"
+            data-cursor="menu"
+          >
             {menuOpen ? <X size={20} /> : <Menu size={20} />}
           </button>
         </div>
         {menuOpen && (
-          <div className="glass-panel mx-4 mb-4 grid gap-2 rounded-2xl p-4 lg:hidden">
+          <div id="landing-mobile-menu" className="glass-panel mx-4 mb-4 grid gap-2 rounded-2xl p-4 lg:hidden">
             {NAV.map((item) => <a key={item.label} href={item.href} onClick={() => setMenuOpen(false)} className="inline-flex min-h-[var(--tap-min)] items-center rounded-lg px-3 py-2 text-sm font-bold tracking-wider hover:bg-[color-mix(in_srgb,var(--text)_6%,transparent)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--cyan)]">{item.label}</a>)}
             <div className="mt-2 grid grid-cols-2 gap-2">
               <button onClick={() => navigate("/login")} className="glass-panel inline-flex min-h-[var(--tap-min)] items-center justify-center rounded-xl px-4 py-2 text-sm font-bold focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--cyan)]">LOGIN</button>
@@ -178,22 +223,32 @@ export function LandingScreen() {
       <section id="home" className="relative overflow-hidden bg-[#07162D] pt-28 sm:pt-32">
         <div aria-hidden className="absolute inset-0 opacity-30 [background-image:linear-gradient(rgba(56,189,248,.09)_1px,transparent_1px),linear-gradient(90deg,rgba(56,189,248,.09)_1px,transparent_1px)] [background-size:48px_48px]" />
         <div aria-hidden className="pointer-events-none absolute inset-0">
-          <div className={`absolute -left-20 top-20 h-72 w-72 rounded-full bg-[#0EA5E9]/20 blur-[120px] ${reduce ? "" : "animate-pulse-glow"}`} />
-          <div className="absolute right-0 top-0 h-96 w-96 rounded-full bg-[#1E3A8A]/35 blur-[130px]" />
-          <div className={`absolute bottom-0 left-1/3 h-72 w-72 rounded-full bg-[#38BDF8]/15 blur-[120px] ${reduce ? "" : "animate-pulse-glow"}`} />
-          {/* skyline silhouette */}
-          <svg className="absolute inset-x-0 bottom-0 h-[38%] w-full opacity-70" viewBox="0 0 1440 320" preserveAspectRatio="none">
-            <defs>
-              <linearGradient id="skyG" x1="0" x2="0" y1="0" y2="1">
-                <stop offset="0%" stopColor="#0C4A6E" stopOpacity="0.2" />
-                <stop offset="100%" stopColor="#07162D" stopOpacity="1" />
-              </linearGradient>
-            </defs>
-            <path fill="url(#skyG)" d="M0,288L40,272L40,224L80,224L80,160L120,160L120,256L180,256L180,128L220,128L220,96L260,96L260,240L320,240L320,144L360,144L360,80L420,80L420,256L480,256L480,112L520,112L520,64L560,64L560,208L620,208L620,136L680,136L680,48L740,48L740,224L800,224L800,152L860,152L860,88L920,88L920,240L980,240L980,120L1040,120L1040,72L1100,72L1100,256L1160,256L1160,144L1220,144L1220,96L1280,96L1280,272L1340,272L1340,176L1400,176L1400,288L1440,288L1440,320L0,320Z" />
-            <g stroke="#38BDF8" strokeOpacity="0.18" strokeWidth="1">
-              {Array.from({ length: 30 }).map((_, i) => <line key={i} x1={i * 48} y1="0" x2={i * 48} y2="320" />)}
-            </g>
-          </svg>
+          <ParallaxScene>
+            <ParallaxLayer depth={0.22} className="pointer-events-none absolute inset-0">
+              <div className={`absolute -left-20 top-20 h-72 w-72 rounded-full bg-[#0EA5E9]/20 blur-[120px] ${reduce ? "" : "animate-pulse-glow"}`} />
+            </ParallaxLayer>
+            <ParallaxLayer depth={0.4} className="pointer-events-none absolute inset-0">
+              <div className="absolute right-0 top-0 h-96 w-96 rounded-full bg-[#1E3A8A]/35 blur-[130px]" />
+            </ParallaxLayer>
+            <ParallaxLayer depth={0.6} scrollDepth={0.04} className="pointer-events-none absolute inset-0">
+              <div className={`absolute bottom-0 left-1/3 h-72 w-72 rounded-full bg-[#38BDF8]/15 blur-[120px] ${reduce ? "" : "animate-pulse-glow"}`} />
+            </ParallaxLayer>
+            <ParallaxLayer depth={0.12} className="pointer-events-none absolute inset-0">
+              {/* skyline silhouette */}
+              <svg className="absolute inset-x-0 bottom-0 h-[38%] w-full opacity-70" viewBox="0 0 1440 320" preserveAspectRatio="none">
+                <defs>
+                  <linearGradient id="skyG" x1="0" x2="0" y1="0" y2="1">
+                    <stop offset="0%" stopColor="#0C4A6E" stopOpacity="0.2" />
+                    <stop offset="100%" stopColor="#07162D" stopOpacity="1" />
+                  </linearGradient>
+                </defs>
+                <path fill="url(#skyG)" d="M0,288L40,272L40,224L80,224L80,160L120,160L120,256L180,256L180,128L220,128L220,96L260,96L260,240L320,240L320,144L360,144L360,80L420,80L420,256L480,256L480,112L520,112L520,64L560,64L560,208L620,208L620,136L680,136L680,48L740,48L740,224L800,224L800,152L860,152L860,88L920,88L920,240L980,240L980,120L1040,120L1040,72L1100,72L1100,256L1160,256L1160,144L1220,144L1220,96L1280,96L1280,272L1340,272L1340,176L1400,176L1400,288L1440,288L1440,320L0,320Z" />
+                <g stroke="#38BDF8" strokeOpacity="0.18" strokeWidth="1">
+                  {Array.from({ length: 30 }).map((_, i) => <line key={i} x1={i * 48} y1="0" x2={i * 48} y2="320" />)}
+                </g>
+              </svg>
+            </ParallaxLayer>
+          </ParallaxScene>
           {/* flight paths (decorative; static when motion is reduced) */}
           {reduce ? null : (
             <>
@@ -204,7 +259,7 @@ export function LandingScreen() {
         </div>
 
         <div className="relative mx-auto grid max-w-7xl gap-12 px-4 pb-20 sm:px-6 lg:grid-cols-[1.05fr_.95fr] lg:pb-28 lg:pt-8">
-          <motion.div variants={fadeUp} initial="hidden" animate="show" className="max-w-3xl">
+          <motion.div variants={reveal} initial="hidden" animate="visible" className="max-w-3xl">
             <div className="inline-flex items-center gap-2 rounded-full border border-[#38BDF8]/40 bg-[#38BDF8]/10 px-4 py-2 text-[11px] font-bold uppercase tracking-[0.25em] text-[#38BDF8]">
               <Sparkles size={14} /> Simulated crash-game demo
             </div>
@@ -226,8 +281,8 @@ export function LandingScreen() {
             <div className="mt-10 max-w-md"><JackpotCounter /></div>
           </motion.div>
 
-          <motion.div initial={{ opacity: reduce ? 1 : 0, scale: reduce ? 1 : 0.96 }} animate={{ opacity: 1, scale: 1 }} transition={{ duration: reduce ? 0 : 0.7, delay: reduce ? 0 : 0.15 }} className="relative">
-            <div className="glass-panel neon-border relative overflow-hidden rounded-[28px] p-6 sm:p-8">
+          <ScrollReveal className="relative" delay={0.08}>
+            <HoloPanel className="glass-panel neon-border relative overflow-hidden rounded-[28px] p-6 sm:p-8">
               <div className="absolute inset-0 bg-[radial-gradient(circle_at_top,_rgba(14,165,233,.18),_transparent_55%),radial-gradient(circle_at_bottom_right,_rgba(56,189,248,.12),_transparent_45%)]" />
               <div className="relative">
                 <div className="flex items-center justify-between">
@@ -253,8 +308,8 @@ export function LandingScreen() {
                   <NeonButton variant="ghost" href="#games" className="!px-4 !py-2.5 !text-xs"><Play size={15} /> PLAY DEMO</NeonButton>
                 </div>
               </div>
-            </div>
-          </motion.div>
+            </HoloPanel>
+          </ScrollReveal>
         </div>
       </section>
 
@@ -262,31 +317,46 @@ export function LandingScreen() {
       <section id="games" className="relative py-20 sm:py-28">
         <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,_rgba(14,165,233,.12),_transparent_60%)]" />
         <div className="relative mx-auto max-w-7xl px-4 sm:px-6">
-          <SectionHeading eyebrow="Game lobby" title="Choose Your Demo" body="Every mode below is a demo experience with simulated credits only. No wagers, no payouts, no real-money value." />
-          <div className="mt-12 grid gap-5 sm:grid-cols-2 xl:grid-cols-3">
-            {GAMES.map((game, i) => (
-              <motion.article key={game.title} initial={{ opacity: 0, y: reduce ? 0 : 24 }} whileInView={{ opacity: 1, y: 0 }} viewport={{ once: true, margin: "-40px" }} transition={{ duration: cardDuration, delay: reduce ? 0 : i * 0.05 }} whileHover={reduce ? {} : { y: -6 }} className="group glass-panel relative overflow-hidden rounded-3xl p-6">
-                <div className="absolute inset-0 opacity-0 transition-opacity duration-300 group-hover:opacity-100" style={{ background: `radial-gradient(circle at top, ${game.color}22, transparent 55%)` }} />
-                <div className="absolute inset-x-0 top-0 h-px" style={{ background: `linear-gradient(90deg,transparent,${game.color},transparent)` }} />
-                <div className="relative">
-                  <div className="flex items-start justify-between gap-4">
-                    <div className="grid h-14 w-14 place-items-center rounded-2xl border border-white/10 bg-black/30 shadow-[0_0_24px_rgba(0,0,0,.25)]" style={{ color: game.color, boxShadow: `0 0 24px ${game.color}30` }}>
-                      <game.icon size={28} />
+          <ScrollReveal>
+            <SectionHeading eyebrow="Game lobby" title="Choose Your Demo" body="Every mode below is a demo experience with simulated credits only. No wagers, no payouts, no real-money value." />
+          </ScrollReveal>
+          <StaggerGroup className="mt-12 grid gap-5 sm:grid-cols-2 xl:grid-cols-3">
+            {GAMES.map((game) => (
+              <StaggerItem key={game.title}>
+                <TiltCard cursorLabel="preview" className="group glass-panel relative overflow-hidden rounded-3xl p-6">
+                  <article>
+                    <div className="absolute inset-0 opacity-0 transition-opacity duration-300 group-hover:opacity-100" style={{ background: `radial-gradient(circle at top, ${game.color}22, transparent 55%)` }} />
+                    <div className="absolute inset-x-0 top-0 h-px" style={{ background: `linear-gradient(90deg,transparent,${game.color},transparent)` }} />
+                    <div className="relative">
+                      <div className="flex items-start justify-between gap-4">
+                        <div className="grid h-14 w-14 place-items-center rounded-2xl border border-white/10 bg-black/30 shadow-[0_0_24px_rgba(0,0,0,.25)]" style={{ color: game.color, boxShadow: `0 0 24px ${game.color}30` }}>
+                          <game.icon size={28} />
+                        </div>
+                        <span className="rounded-full border px-3 py-1 text-[10px] font-bold tracking-[0.2em]" style={{ borderColor: `${game.color}55`, color: game.color, background: `${game.color}12` }}>{game.tag}</span>
+                      </div>
+                      <h3 className="mt-5 font-display text-xl font-extrabold tracking-tight text-white">{game.title}</h3>
+                      <p className="mt-3 min-h-[72px] text-sm leading-relaxed text-[var(--text-muted)]">{game.desc}</p>
+                      <div className="mt-5 flex items-center justify-between">
+                        <div className="flex gap-1">{[0,1,2,3,4].map((s) => <span key={s} className="h-1.5 w-6 rounded-full" style={{ background: s < 4 ? game.color : 'rgba(255,255,255,.12)' }} />)}</div>
+                        <MagneticButton
+                          type="button"
+                          data-cursor="preview"
+                          data-magnetic
+                          onClick={() => { notify(`${game.title} demo loaded. Simulated credits only.`); claimDemo(); }}
+                          className="inline-flex min-h-[var(--tap-min)] items-center gap-2 rounded-xl border px-4 py-2 text-xs font-bold tracking-wider transition hover:text-black focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--cyan)]"
+                          style={{ borderColor: `${game.color}66`, color: game.color }}
+                          onMouseEnter={(e) => { e.currentTarget.style.background = game.color; e.currentTarget.style.color = '#07070D'; }}
+                          onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent'; e.currentTarget.style.color = game.color; }}
+                        >
+                          <Play size={14} /> PLAY DEMO
+                        </MagneticButton>
+                      </div>
                     </div>
-                    <span className="rounded-full border px-3 py-1 text-[10px] font-bold tracking-[0.2em]" style={{ borderColor: `${game.color}55`, color: game.color, background: `${game.color}12` }}>{game.tag}</span>
-                  </div>
-                  <h3 className="mt-5 font-display text-xl font-extrabold tracking-tight text-white">{game.title}</h3>
-                  <p className="mt-3 min-h-[72px] text-sm leading-relaxed text-[var(--text-muted)]">{game.desc}</p>
-                  <div className="mt-5 flex items-center justify-between">
-                    <div className="flex gap-1">{[0,1,2,3,4].map((s) => <span key={s} className="h-1.5 w-6 rounded-full" style={{ background: s < 4 ? game.color : 'rgba(255,255,255,.12)' }} />)}</div>
-                    <button onClick={() => { notify(`${game.title} demo loaded. Simulated credits only.`); claimDemo(); }} className="inline-flex min-h-[var(--tap-min)] items-center gap-2 rounded-xl border px-4 py-2 text-xs font-bold tracking-wider transition hover:text-black focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--cyan)]" style={{ borderColor: `${game.color}66`, color: game.color }} onMouseEnter={(e) => { e.currentTarget.style.background = game.color; e.currentTarget.style.color = '#07070D'; }} onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent'; e.currentTarget.style.color = game.color; }}>
-                      <Play size={14} /> PLAY DEMO
-                    </button>
-                  </div>
-                </div>
-              </motion.article>
+                  </article>
+                </TiltCard>
+              </StaggerItem>
             ))}
-          </div>
+          </StaggerGroup>
         </div>
       </section>
 
@@ -294,26 +364,37 @@ export function LandingScreen() {
       <section id="promotions" className="relative overflow-hidden py-20 sm:py-28">
         <div className="absolute inset-0 bg-[linear-gradient(180deg,rgba(14,165,233,.1),transparent_30%,transparent_70%,rgba(14,165,233,.1))]" />
         <div className="relative mx-auto max-w-7xl px-4 sm:px-6">
-          <SectionHeading eyebrow="Demo rewards" title="Practice Perks" body="Rewards here are for practice only: simulated credits and clearly labeled demo bonuses with no real-money value." />
-          <div className="mt-12 grid gap-5 lg:grid-cols-2">
-            {PROMOS.map((promo, i) => (
-              <motion.div key={promo.title} initial={{ opacity: 0, x: reduce ? 0 : (i % 2 === 0 ? -20 : 20) }} whileInView={{ opacity: 1, x: 0 }} viewport={{ once: true }} transition={{ duration: cardDuration }} className="glass-panel group relative overflow-hidden rounded-3xl p-6 sm:p-7">
-                <div className="absolute -right-12 -top-12 h-36 w-36 rounded-full blur-3xl transition-opacity group-hover:opacity-100 opacity-60" style={{ background: promo.accent }} />
-                <div className="absolute inset-0 border border-white/5 rounded-3xl" />
-                <div className="relative flex flex-col gap-5 sm:flex-row sm:items-start">
-                  <div className="grid h-14 w-14 shrink-0 place-items-center rounded-2xl" style={{ background: `${promo.accent}18`, color: promo.accent, boxShadow: `0 0 24px ${promo.accent}22` }}><promo.icon size={28} /></div>
-                  <div className="flex-1">
-                    <p className="text-[11px] font-bold tracking-[0.28em]" style={{ color: promo.accent }}>DEMO BONUS</p>
-                    <h3 className="mt-2 font-display text-2xl font-extrabold">{promo.title}</h3>
-                    <p className="mt-3 text-sm leading-relaxed text-[var(--text-muted)]">{promo.body}</p>
-                    <button onClick={() => { claimDemo(); notify(`${promo.title} activated (demo).`); }} className="mt-5 inline-flex min-h-[var(--tap-min)] items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-bold tracking-wider text-[#07070D] transition hover:-translate-y-0.5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--cyan)]" style={{ background: promo.accent, boxShadow: `0 0 24px ${promo.accent}44` }}>
-                      {promo.cta} <ArrowRight size={14} />
-                    </button>
+          <ScrollReveal>
+            <SectionHeading eyebrow="Demo rewards" title="Practice Perks" body="Rewards here are for practice only: simulated credits and clearly labeled demo bonuses with no real-money value." />
+          </ScrollReveal>
+          <StaggerGroup className="mt-12 grid gap-5 lg:grid-cols-2" stagger={0.08}>
+            {PROMOS.map((promo) => (
+              <StaggerItem key={promo.title}>
+                <HoloPanel className="glass-panel group relative overflow-hidden rounded-3xl p-6 sm:p-7">
+                  <div className="absolute -right-12 -top-12 h-36 w-36 rounded-full blur-3xl transition-opacity group-hover:opacity-100 opacity-60" style={{ background: promo.accent }} />
+                  <div className="absolute inset-0 border border-white/5 rounded-3xl" />
+                  <div className="relative flex flex-col gap-5 sm:flex-row sm:items-start">
+                    <div className="grid h-14 w-14 shrink-0 place-items-center rounded-2xl" style={{ background: `${promo.accent}18`, color: promo.accent, boxShadow: `0 0 24px ${promo.accent}22` }}><promo.icon size={28} /></div>
+                    <div className="flex-1">
+                      <p className="text-[11px] font-bold tracking-[0.28em]" style={{ color: promo.accent }}>DEMO BONUS</p>
+                      <h3 className="mt-2 font-display text-2xl font-extrabold">{promo.title}</h3>
+                      <p className="mt-3 text-sm leading-relaxed text-[var(--text-muted)]">{promo.body}</p>
+                      <MagneticButton
+                        type="button"
+                        data-cursor="claim"
+                        data-magnetic
+                        onClick={() => { claimDemo(); notify(`${promo.title} activated (demo).`); }}
+                        className="mt-5 inline-flex min-h-[var(--tap-min)] items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-bold tracking-wider text-[#07070D] transition hover:-translate-y-0.5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--cyan)]"
+                        style={{ background: promo.accent, boxShadow: `0 0 24px ${promo.accent}44` }}
+                      >
+                        {promo.cta} <ArrowRight size={14} />
+                      </MagneticButton>
+                    </div>
                   </div>
-                </div>
-              </motion.div>
+                </HoloPanel>
+              </StaggerItem>
             ))}
-          </div>
+          </StaggerGroup>
         </div>
       </section>
 
@@ -321,25 +402,36 @@ export function LandingScreen() {
       <section id="vip" className="relative py-20 sm:py-28">
         <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_top,_rgba(255,215,0,.08),_transparent_45%),radial-gradient(ellipse_at_bottom,_rgba(139,53,255,.12),_transparent_50%)]" />
         <div className="relative mx-auto max-w-7xl px-4 sm:px-6">
-          <SectionHeading eyebrow="VIP preview" title="VIP CLUB" body="A preview of the VIP lounge with simulated privileges. No purchase, deposit, or real reward is offered." />
-          <div className="mt-12 grid gap-5 md:grid-cols-2 xl:grid-cols-4">
-            {TIERS.map((tier, i) => (
-              <motion.div key={tier.name} initial={{ opacity: 0, y: reduce ? 0 : 24 }} whileInView={{ opacity: 1, y: 0 }} viewport={{ once: true }} transition={{ duration: cardDuration, delay: reduce ? 0 : i * 0.06 }} className="glass-panel group relative overflow-hidden rounded-3xl p-6">
-                <div className="absolute inset-x-0 top-0 h-1" style={{ background: `linear-gradient(90deg,transparent,${tier.color},transparent)` }} />
-                <div className="grid h-14 w-14 place-items-center rounded-2xl bg-black/25" style={{ color: tier.color, boxShadow: `0 0 30px ${tier.color}22` }}><tier.icon size={28} /></div>
-                <h3 className="mt-5 font-display text-lg font-extrabold tracking-wide" style={{ color: tier.color }}>{tier.name}</h3>
-                <p className="mt-1 text-sm text-white/60">{tier.price}</p>
-                <ul className="mt-5 space-y-3">
-                  {tier.perks.map((perk) => (
-                    <li key={perk} className="flex items-start gap-2 text-sm text-[var(--text-muted)]"><span className="mt-1 h-1.5 w-1.5 rounded-full" style={{ background: tier.color }} />{perk}</li>
-                  ))}
-                </ul>
-                <button onClick={() => notify(`${tier.name} preview unlocked (demo).`)} className="mt-6 inline-flex min-h-[var(--tap-min)] w-full items-center justify-center rounded-xl border px-4 py-2.5 text-xs font-bold tracking-wider transition hover:-translate-y-0.5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--cyan)]" style={{ borderColor: `${tier.color}55`, color: tier.color }}>
-                  VIEW TIER
-                </button>
-              </motion.div>
+          <ScrollReveal>
+            <SectionHeading eyebrow="VIP preview" title="VIP CLUB" body="A preview of the VIP lounge with simulated privileges. No purchase, deposit, or real reward is offered." />
+          </ScrollReveal>
+          <StaggerGroup className="mt-12 grid gap-5 md:grid-cols-2 xl:grid-cols-4">
+            {TIERS.map((tier) => (
+              <StaggerItem key={tier.name}>
+                <TiltCard cursorLabel="tier" maxDegrees={4} className="glass-panel group relative overflow-hidden rounded-3xl p-6">
+                  <div className="absolute inset-x-0 top-0 h-1" style={{ background: `linear-gradient(90deg,transparent,${tier.color},transparent)` }} />
+                  <div className="grid h-14 w-14 place-items-center rounded-2xl bg-black/25" style={{ color: tier.color, boxShadow: `0 0 30px ${tier.color}22` }}><tier.icon size={28} /></div>
+                  <h3 className="mt-5 font-display text-lg font-extrabold tracking-wide" style={{ color: tier.color }}>{tier.name}</h3>
+                  <p className="mt-1 text-sm text-white/60">{tier.price}</p>
+                  <ul className="mt-5 space-y-3">
+                    {tier.perks.map((perk) => (
+                      <li key={perk} className="flex items-start gap-2 text-sm text-[var(--text-muted)]"><span className="mt-1 h-1.5 w-1.5 rounded-full" style={{ background: tier.color }} />{perk}</li>
+                    ))}
+                  </ul>
+                  <MagneticButton
+                    type="button"
+                    data-cursor="tier"
+                    data-magnetic
+                    onClick={() => notify(`${tier.name} preview unlocked (demo).`)}
+                    className="mt-6 inline-flex min-h-[var(--tap-min)] w-full items-center justify-center rounded-xl border px-4 py-2.5 text-xs font-bold tracking-wider transition hover:-translate-y-0.5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--cyan)]"
+                    style={{ borderColor: `${tier.color}55`, color: tier.color }}
+                  >
+                    VIEW TIER
+                  </MagneticButton>
+                </TiltCard>
+              </StaggerItem>
             ))}
-          </div>
+          </StaggerGroup>
         </div>
       </section>
 
@@ -347,8 +439,9 @@ export function LandingScreen() {
       <section id="about" className="relative overflow-hidden py-20 sm:py-24">
         <div className="absolute inset-0 bg-[linear-gradient(135deg,rgba(14,165,233,.12),rgba(7,22,45,.2),rgba(255,215,0,.08))]" />
         <div className="relative mx-auto max-w-7xl px-4 sm:px-6">
-          <div className="glass-panel neon-border overflow-hidden rounded-[32px] p-8 sm:p-12">
-            <div className="grid gap-10 lg:grid-cols-[1.1fr_.9fr] lg:items-center">
+          <ScrollReveal>
+            <div className="glass-panel neon-border overflow-hidden rounded-[32px] p-8 sm:p-12">
+              <div className="grid gap-10 lg:grid-cols-[1.1fr_.9fr] lg:items-center">
               <div>
                 <p className="text-[11px] font-bold uppercase tracking-[0.32em] text-[#FFD700]">The Experience</p>
                 <h2 className="mt-3 font-display text-3xl font-extrabold sm:text-5xl">A clear, focused crash-game demo.</h2>
@@ -369,10 +462,22 @@ export function LandingScreen() {
                   </div>
                 ))}
               </div>
+              </div>
             </div>
-          </div>
+          </ScrollReveal>
         </div>
       </section>
+
+      {showBackToTop ? (
+        <button
+          type="button"
+          data-cursor="top"
+          onClick={() => window.scrollTo({ top: 0, behavior: reduce ? "auto" : "smooth" })}
+          className="motion-enter fixed bottom-6 right-5 z-50 inline-flex min-h-[var(--tap-min)] min-w-[var(--tap-min)] items-center justify-center rounded-full border border-[color-mix(in_srgb,var(--cyan)_50%,transparent)] bg-[color-mix(in_srgb,var(--bg)_85%,transparent)] px-4 py-3 text-xs font-bold tracking-widest text-[var(--cyan)] shadow-lg backdrop-blur-xl hover:brightness-125 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--cyan)]"
+        >
+          ↑ TOP
+        </button>
+      ) : null}
 
       <footer className="border-t border-white/10 px-4 py-8 sm:px-6">
         <div className="mx-auto flex max-w-7xl flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
@@ -400,7 +505,7 @@ export function LandingScreen() {
           </nav>
         </div>
       </footer>
-    </div>
+    </MotionPage>
   );
 }
 

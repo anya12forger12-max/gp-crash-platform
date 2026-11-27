@@ -1,6 +1,7 @@
-import { NavLink, useLocation, useNavigate } from "react-router-dom";
+import { NavLink, useLocation, useNavigate, useNavigationType } from "react-router-dom";
 import { useDispatch, useSelector } from "react-redux";
 import { Fragment, useEffect, useRef, useState } from "react";
+import { AnimatePresence, motion } from "framer-motion";
 import {
   Money,
   OfflineBanner,
@@ -22,6 +23,14 @@ import { setStatusBarStyle } from "../lib/native-bridge.js";
 import { logoutSession } from "../lib/logout.js";
 import { prefetchRoute } from "../app/route-prefetch.js";
 import { routeLabel } from "../app/environments.js";
+import {
+  MotionPage,
+  ParallaxLayer,
+  ParallaxScene,
+  drawerVariants,
+  overlayVariants,
+  useMotionVariants,
+} from "../motion/index.js";
 
 const NAV: ReadonlyArray<{ to: string; label: string; icon: IconName }> = [
   { to: "/", label: "Home", icon: "home" },
@@ -115,6 +124,27 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   useFocusTrap(drawerRef, drawerOpen);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const navigate = useNavigate();
+  const location = useLocation();
+  const navigationType = useNavigationType();
+  const mainRef = useRef<HTMLElement>(null);
+  const scrollPositions = useRef(new Map<string, number>());
+  const backdropVariants = useMotionVariants(overlayVariants);
+  const drawerMotion = useMotionVariants(drawerVariants);
+
+  // Scroll restoration belongs to the shell, not the route: a persistent
+  // scroll container lets page transitions run without losing back/forward
+  // position. New navigations start at the top; POP restores the saved point.
+  useEffect(() => {
+    const path = location.pathname;
+    const main = mainRef.current;
+    const positions = scrollPositions.current;
+    if (!main) return;
+    const saved = positions.get(path);
+    main.scrollTop = navigationType === "POP" && saved !== undefined ? saved : 0;
+    return () => {
+      positions.set(path, main.scrollTop);
+    };
+  }, [location.pathname, navigationType]);
 
   // connectivity drives the offline banner and disables money actions
   useEffect(() => {
@@ -152,8 +182,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   return (
     <div className="relative flex h-full flex-col bg-transparent">
       <div className="app-atmosphere" aria-hidden>
-        <span className="aurora-orb left-[-10%] top-[8%] h-64 w-64 bg-[var(--primary)]" />
-        <span className="aurora-orb bottom-[6%] right-[-12%] h-72 w-72 bg-[var(--accent-2)]" />
+        <ParallaxScene>
+          <ParallaxLayer depth={0.28} className="pointer-events-none absolute inset-0">
+            <span className="aurora-orb left-[-10%] top-[8%] h-64 w-64 bg-[var(--primary)]" />
+          </ParallaxLayer>
+          <ParallaxLayer depth={0.42} scrollDepth={0.02} className="pointer-events-none absolute inset-0">
+            <span className="aurora-orb bottom-[6%] right-[-12%] h-72 w-72 bg-[var(--accent-2)]" />
+          </ParallaxLayer>
+        </ParallaxScene>
       </div>
 
       <a
@@ -170,6 +206,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <button
             type="button"
             onClick={() => navigate("/")}
+            data-cursor="home"
             aria-label="Aviator — NEON EMPIRE home"
             className="ds-focusable flex min-h-[var(--tap-min)] min-w-[var(--tap-min)] items-center gap-2 font-display text-[var(--text-lg)] font-extrabold tracking-tight"
           >
@@ -182,6 +219,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <button
             type="button"
             onClick={() => navigate("/wallet")}
+            data-cursor="wallet"
             aria-live="polite"
             className="ds-focusable glass flex h-11 items-center gap-2 rounded-[var(--radius-chip)] px-3 transition-colors hover:border-[var(--primary)]"
           >
@@ -192,6 +230,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <Button
             variant="success"
             size="sm"
+            data-cursor="deposit"
+            data-magnetic
             onClick={() => navigate("/wallet/deposit/crypto")}
             className="hidden sm:inline-flex"
           >
@@ -204,11 +244,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       </header>
 
       <main
+        ref={mainRef}
         id="main-content"
         className="relative z-10 mx-auto w-full max-w-5xl flex-1 overflow-y-auto pb-[calc(var(--bottomnav-h)+env(safe-area-inset-bottom,0px)+16px)]"
       >
         <Breadcrumbs />
-        {children}
+        <MotionPage key={location.pathname} className="min-h-full">
+          {children}
+        </MotionPage>
       </main>
 
       <nav
@@ -221,6 +264,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               key={to}
               to={to}
               end={to === "/"}
+              data-cursor="navigate"
+              data-magnetic
               onPointerEnter={() => prefetchRoute(to)}
               onFocus={() => prefetchRoute(to)}
               className={({ isActive }) =>
@@ -235,7 +280,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                     aria-hidden
                     className={`neo-nav-indicator absolute top-0 h-0.5 w-8 rounded-full bg-brand ${isActive ? "scale-x-100 opacity-100" : "scale-x-50 opacity-0"}`}
                   />
-                  <Icon name={icon} size={20} strokeWidth={isActive ? 2.4 : 1.8} />
+                  <span className={`grid place-items-center rounded-lg px-1.5 py-0.5 transition-shadow ${isActive ? "motion-nav-active" : ""}`}>
+                    <Icon name={icon} size={20} strokeWidth={isActive ? 2.4 : 1.8} />
+                  </span>
                   {label}
                 </>
               )}
@@ -244,6 +291,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <button
             type="button"
             onClick={() => setDrawerOpen(true)}
+            data-cursor="menu"
             className="ds-focusable ds-nav__item flex min-h-[var(--tap-min)] flex-col items-center justify-center gap-1 text-[10px] font-bold text-[var(--text-muted)] transition-colors hover:text-[var(--text)]"
           >
             <Icon name="menu" size={20} strokeWidth={1.8} />
@@ -252,79 +300,92 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </div>
       </nav>
 
-      {drawerOpen ? (
-        <div className="fixed inset-0 z-[var(--z-overlay)]">
-          <button
-            type="button"
-            aria-label="Close menu"
-            onClick={() => setDrawerOpen(false)}
-            className="absolute inset-0 animate-fade-in bg-black/65 backdrop-blur-sm"
-          />
-          <aside
-            ref={drawerRef}
-            role="dialog"
-            aria-modal="true"
-            aria-label="Navigation menu"
-            className="glass absolute inset-y-0 left-0 flex w-[86%] max-w-xs animate-drawer-in flex-col border-r shadow-lg"
+      <AnimatePresence>
+        {drawerOpen ? (
+          <motion.div
+            className="fixed inset-0 z-[var(--z-overlay)]"
+            variants={backdropVariants}
+            initial="hidden"
+            animate="visible"
+            exit="exit"
           >
-            <div className="safe-top flex items-center gap-3 border-b border-[var(--hairline)] p-4">
-              <Avatar name={user?.username ?? "Guest"} size={46} />
-              <div className="min-w-0 flex-1">
-                <p className="truncate font-display text-[var(--text-base)] font-bold">{user?.username ?? "Guest"}</p>
-                <BrandBadge accent="gold">{user?.vipTier ?? "Bronze"} VIP</BrandBadge>
+            <motion.button
+              type="button"
+              aria-label="Close menu"
+              onClick={() => setDrawerOpen(false)}
+              className="absolute inset-0 bg-black/65 backdrop-blur-sm"
+            />
+            <motion.aside
+              ref={drawerRef}
+              role="dialog"
+              aria-modal="true"
+              aria-label="Navigation menu"
+              variants={drawerMotion}
+              initial="hidden"
+              animate="visible"
+              exit="exit"
+              className="glass absolute inset-y-0 left-0 flex w-[86%] max-w-xs flex-col border-r shadow-lg"
+            >
+              <div className="safe-top flex items-center gap-3 border-b border-[var(--hairline)] p-4">
+                <Avatar name={user?.username ?? "Guest"} size={46} />
+                <div className="min-w-0 flex-1">
+                  <p className="truncate font-display text-[var(--text-base)] font-bold">{user?.username ?? "Guest"}</p>
+                  <BrandBadge accent="gold">{user?.vipTier ?? "Bronze"} VIP</BrandBadge>
+                </div>
+                <IconButton label="Close menu" icon="close" variant="ghost" onClick={() => setDrawerOpen(false)} />
               </div>
-              <IconButton label="Close menu" icon="close" variant="ghost" onClick={() => setDrawerOpen(false)} />
-            </div>
 
-            <nav aria-label="More" className="flex-1 overflow-y-auto p-2">
-              {DRAWER_LINKS.map(({ to, label, icon }) => (
-                <NavLink
-                  key={to}
-                  to={to}
-                  onClick={() => setDrawerOpen(false)}
-                  onPointerEnter={() => prefetchRoute(to)}
-                  onFocus={() => prefetchRoute(to)}
-                  className={({ isActive }) =>
-                    `ds-focusable ds-nav__item flex min-h-[var(--tap-min)] items-center gap-3 rounded-[var(--radius-input)] px-3 text-[var(--text-sm)] font-semibold transition-colors ${
-                      isActive
-                        ? "bg-[color-mix(in_srgb,var(--primary)_16%,transparent)] text-[var(--primary)]"
-                        : "text-[var(--text)] hover:bg-[var(--surface-2)]"
-                    }`
-                  }
+              <nav aria-label="More" className="flex-1 overflow-y-auto p-2">
+                {DRAWER_LINKS.map(({ to, label, icon }) => (
+                  <NavLink
+                    key={to}
+                    to={to}
+                    onClick={() => setDrawerOpen(false)}
+                    onPointerEnter={() => prefetchRoute(to)}
+                    onFocus={() => prefetchRoute(to)}
+                    data-cursor="navigate"
+                    className={({ isActive }) =>
+                      `ds-focusable ds-nav__item flex min-h-[var(--tap-min)] items-center gap-3 rounded-[var(--radius-input)] px-3 text-[var(--text-sm)] font-semibold transition-colors ${
+                        isActive
+                          ? "bg-[color-mix(in_srgb,var(--primary)_16%,transparent)] text-[var(--primary)]"
+                          : "text-[var(--text)] hover:bg-[var(--surface-2)]"
+                      }`
+                    }
+                  >
+                    <Icon name={icon} size={18} className="shrink-0 text-[var(--text-muted)]" />
+                    <span className="flex-1">{label}</span>
+                    <Icon name="chevron-right" size={14} className="text-[color-mix(in_srgb,var(--text-muted)_60%,transparent)]" />
+                  </NavLink>
+                ))}
+                <button
+                  type="button"
+                  onClick={() => dispatch(themeChanged(themeAction.next))}
+                  className="ds-focusable ds-nav__item flex min-h-[var(--tap-min)] w-full items-center gap-3 rounded-[var(--radius-input)] px-3 text-[var(--text-sm)] font-semibold transition-colors hover:bg-[var(--surface-2)]"
                 >
-                  <Icon name={icon} size={18} className="shrink-0 text-[var(--text-muted)]" />
-                  <span className="flex-1">{label}</span>
-                  <Icon name="chevron-right" size={14} className="text-[color-mix(in_srgb,var(--text-muted)_60%,transparent)]" />
-                </NavLink>
-              ))}
+                  <Icon name={themeAction.icon} size={18} className="shrink-0 text-[var(--text-muted)]" />
+                  <span className="flex-1 text-left">{themeAction.label}</span>
+                </button>
+              </nav>
+
+              <div className="px-4 pb-2">
+                <BrandDivider label="Session" />
+              </div>
+
               <button
                 type="button"
-                onClick={() => dispatch(themeChanged(themeAction.next))}
-                className="ds-focusable ds-nav__item flex min-h-[var(--tap-min)] w-full items-center gap-3 rounded-[var(--radius-input)] px-3 text-[var(--text-sm)] font-semibold transition-colors hover:bg-[var(--surface-2)]"
+                onClick={() => {
+                  setDrawerOpen(false);
+                  void logoutSession(dispatch).finally(() => navigate("/login"));
+                }}
+                className="ds-focusable ds-nav__item safe-bottom flex min-h-[var(--tap-min)] items-center gap-3 border-t border-[var(--hairline)] px-4 text-[var(--text-base)] font-bold text-[var(--danger)]"
               >
-                <Icon name={themeAction.icon} size={18} className="shrink-0 text-[var(--text-muted)]" />
-                <span className="flex-1 text-left">{themeAction.label}</span>
+                <Icon name="logout" size={18} />
+                Logout
               </button>
-            </nav>
-
-            <div className="px-4 pb-2">
-              <BrandDivider label="Session" />
-            </div>
-
-            <button
-              type="button"
-              onClick={() => {
-                setDrawerOpen(false);
-                void logoutSession(dispatch).finally(() => navigate("/login"));
-              }}
-              className="ds-focusable ds-nav__item safe-bottom flex min-h-[var(--tap-min)] items-center gap-3 border-t border-[var(--hairline)] px-4 text-[var(--text-base)] font-bold text-[var(--danger)]"
-            >
-              <Icon name="logout" size={18} />
-              Logout
-            </button>
-          </aside>
-        </div>
-      ) : null}
+            </motion.aside>
+          </motion.div>
+        ) : null}
+      </AnimatePresence>
 
       <NotificationPanel open={notificationsOpen} onClose={() => setNotificationsOpen(false)} />
     </div>

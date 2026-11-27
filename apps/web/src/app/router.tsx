@@ -1,4 +1,4 @@
-import { Suspense, lazy } from "react";
+import { Suspense, lazy, type ReactNode } from "react";
 import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
 import { AppShell } from "../components/app-shell.js";
 import {
@@ -13,6 +13,7 @@ import { PublicHome } from "../features/landing/landing-screen.js";
 import { CrashScreen } from "../features/crash/crash-screen.js";
 import { TransitionEngine, RouteStage } from "../components/transition/transition-engine.js";
 import { RouteSkeleton } from "../components/loading/loader.js";
+import { MotionPage } from "../motion/index.js";
 
 /** Shell, login and crash are eager; everything else is lazy per the spec. */
 const WalletScreen = lazy(() => import("../features/wallet/wallet-screen.js").then(m => ({ default: m.WalletScreen })));
@@ -45,16 +46,19 @@ const AgeVerificationPolicyScreen = lazy(() => import("../features/legal/age-ver
 
 const NotReady = () => <RouteSkeleton />;
 
+/** Public screens get the same entry choreography as authenticated pages. */
+const page = (node: ReactNode) => <MotionPage className="min-h-full">{node}</MotionPage>;
+
 export function AppRouter() {
   return (
     <BrowserRouter>
       <TransitionEngine>
         <RouteStage>
           <Routes>
-        <Route path="/login" element={<GuestOnly><LoginScreen /></GuestOnly>} />
-        <Route path="/register" element={<GuestOnly><RegisterScreen /></GuestOnly>} />
-        <Route path="/forgot" element={<GuestOnly><ForgotPasswordScreen /></GuestOnly>} />
-        <Route path="/" element={<PublicHome />} />
+        <Route path="/login" element={page(<GuestOnly><LoginScreen /></GuestOnly>)} />
+        <Route path="/register" element={page(<GuestOnly><RegisterScreen /></GuestOnly>)} />
+        <Route path="/forgot" element={page(<GuestOnly><ForgotPasswordScreen /></GuestOnly>)} />
+        <Route path="/" element={page(<PublicHome />)} />
         {/* Informational pages must be reachable before sign-in. The old landing
             links pointed at auth-gated routes and bounced to /login. */}
         <Route
@@ -69,11 +73,11 @@ export function AppRouter() {
         />
         {/* legal surfaces are public: the landing page and pre-auth gate must be
             able to show them without tripping the session gate */}
-                <Route path="/legal/terms" element={<TermsOfServiceScreen />} />
-        <Route path="/legal/privacy" element={<PrivacyPolicyScreen />} />
-        <Route path="/legal/disclaimer" element={<LegalDisclaimerScreen />} />
-        <Route path="/legal/intellectual-property" element={<IntellectualPropertyPolicyScreen />} />
-        <Route path="/legal/age-verification" element={<AgeVerificationPolicyScreen />} />
+                <Route path="/legal/terms" element={page(<TermsOfServiceScreen />)} />
+        <Route path="/legal/privacy" element={page(<PrivacyPolicyScreen />)} />
+        <Route path="/legal/disclaimer" element={page(<LegalDisclaimerScreen />)} />
+        <Route path="/legal/intellectual-property" element={page(<IntellectualPropertyPolicyScreen />)} />
+        <Route path="/legal/age-verification" element={page(<AgeVerificationPolicyScreen />)} />
 
         <Route
           path="*"

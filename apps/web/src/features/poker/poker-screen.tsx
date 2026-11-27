@@ -11,6 +11,7 @@ import {
 import { balanceUpdated, type AppDispatch, type RootState } from "../../app/store.js";
 import { GameGuide } from "../crash/game-guide.js";
 import { EnvironmentBackground } from "../../components/spatial/index.js";
+import { MotionFeedback } from "../../motion/index.js";
 
 /**
  * Poker: the shared-table screen.
@@ -335,6 +336,7 @@ export function PokerScreen() {
       )}
 
       {view?.status === "complete" && view.result ? (
+        <MotionFeedback state={JSON.stringify(view.result)} role="status" ariaLive="polite">
         <Card className="mt-3 p-3" data-testid="result">
           <SectionTitle
             action={
@@ -360,6 +362,7 @@ export function PokerScreen() {
             </p>
           ) : null}
         </Card>
+        </MotionFeedback>
       ) : null}
       <GameGuide
         open={guideOpen}

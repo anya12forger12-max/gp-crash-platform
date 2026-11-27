@@ -16,6 +16,7 @@ import { balanceUpdated, roundSnapshot } from "../../app/store.js";
 import { endpoints } from "../../api/client.js";
 import { hapticNotification, writeClipboard } from "../../lib/native-bridge.js";
 import { TopWinsPanel } from "./top-wins-panel.js";
+import { MotionFeedback } from "../../motion/index.js";
 
 /** One rendered feed row. `username` is already a server-side pseudonym. */
 interface FeedRow {
@@ -993,13 +994,15 @@ export function CrashScreen() {
         </p>
       ) : null}
       {settled ? (
-        <p
+        <MotionFeedback
+          state={JSON.stringify(settled)}
           role="status"
+          ariaLive="polite"
           data-testid="settled"
-          className="animate-pop-in rounded-[var(--radius-input)] border border-[color-mix(in_srgb,var(--success)_35%,transparent)] bg-[color-mix(in_srgb,var(--success)_14%,transparent)] p-3 text-[var(--text-sm)] font-semibold text-[var(--success)]"
+          className="rounded-[var(--radius-input)] border border-[color-mix(in_srgb,var(--success)_35%,transparent)] bg-[color-mix(in_srgb,var(--success)_14%,transparent)] p-3 text-[var(--text-sm)] font-semibold text-[var(--success)]"
         >
           Cashed out. The server returned {settled.payout}.
-        </p>
+        </MotionFeedback>
       ) : null}
       {!betting.connected ? (
         <p

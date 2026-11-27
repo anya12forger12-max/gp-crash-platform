@@ -33,7 +33,7 @@ export function NotificationPanel({ open, onClose }: { open: boolean; onClose: (
         />
         <div
           ref={ref}
-          className="safe-top fixed inset-y-0 right-0 z-[var(--z-modal)] flex w-full max-w-md animate-drawer-in flex-col border-l border-[var(--border-glass)] bg-[var(--surface-glass-strong)] shadow-float"
+          className="safe-top motion-sheet fixed inset-y-0 right-0 z-[var(--z-modal)] flex w-full max-w-md flex-col border-l border-[var(--border-glass)] bg-[var(--surface-glass-strong)] shadow-float"
         >
           <div className="flex items-center justify-between border-b border-[var(--hairline)] p-4">
             <div id="notification-panel-heading"><SectionTitle>Notifications</SectionTitle></div>

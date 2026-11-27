@@ -45,7 +45,7 @@ export function ProfileScreen() {
   if (!profile) return <div className="p-3"><Skeleton className="h-40" /></div>;
 
   return (
-    <div className="flex flex-col gap-4 p-3">
+    <div className="motion-enter flex flex-col gap-4 p-3">
       <SectionTitle>Profile</SectionTitle>
       <Card className="flex flex-col items-center gap-3 p-4">
         <Avatar name={profile.username} size={64} />
