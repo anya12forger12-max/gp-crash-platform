@@ -57,6 +57,9 @@
       "svgo": ">=2.8.4",
       "webpack-dev-server": ">=5.2.6",
       "webpack-dev-middleware": ">=8.3.0"
+    },
+    "patchedDependencies": {
+      "@capacitor/cli@6.2.3": "patches/@capacitor__cli@6.2.3.patch"
     }
   }
 }

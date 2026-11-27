@@ -38,7 +38,7 @@ Vite 5's default dev target (`chrome87`/`safari14` etc.) asks esbuild 0.28 to lo
 
 ### Verification and later user work
 
-Phase 59 changes were committed locally. Newer commits on the same branch (`feat(web): theme the crash canvas from design tokens`, refund-policy routing, game-room surface unification, admin icon cleanup and the Android back-button work) were left intact; no push was performed.
+Phase 59 changes were committed locally, then the complete branch was pushed to `origin/feat/cyberpunk-vegas-landing` on 2026-11-27; nothing was merged into `main`. Newer commits on the same branch (`feat(web): theme the crash canvas from design tokens`, refund-policy routing, game-room surface unification and the Android back-button work) were left intact.
 
 ## 3. Measurement method
 
@@ -99,9 +99,9 @@ These are not clean before/after deltas for Phase 59 alone: newer user commits a
 3. `/login` remains unscorable in Lighthouse because it has no LCP candidate; this was true before Phase 59 as well.
 4. The CDP LCP observer and `imageBytes` attribution are unreliable after preloading/pre-painting; see the Phase 58 report for the earlier explanation.
 5. The deferred entry is deliberately limited to anonymous direct loads of `/`. Authenticated sessions and deep links boot immediately, so their time-to-interactive is unchanged.
-6. No push was performed; all commits are local and the branch is ahead of origin.
+6. The branch was pushed to origin on 2026-11-27 but was not merged; release/tag gates were not run.
 7. The live migration gate was re-run once Docker became available: `scripts/migrate-check.sh` applied all 20 service migrations against a throwaway Postgres 16, confirmed every expected schema has tables, verified the 5-row VIP tier ladder and confirmed the root migrate script is sequential. It passed (`/tmp/opencode/phase59-migrate-gate2.log`). An earlier attempt without `node`/`npm` on `PATH` produced a false failure and is superseded by that run.
-8. The two original artworks whose image-generation credentials failed (`tournament-arena.webp`, `baccarat-salon.webp`) are not referenced by any source file, route or stylesheet, so they cannot produce broken images. No emoji or placeholder was substituted for them.
+8. The two original artworks whose image-generation credentials failed (`tournament-arena.webp`, `baccarat-salon.webp`) were retried on 2026-11-27 and failed again with `Invalid credential`. They are not referenced by any source file, route or stylesheet, so they cannot produce broken images. No emoji or placeholder was substituted for them.
 9. `scripts/integration-coverage-check.sh` originally failed because Phase 57 added the personalization service without integration coverage. `683c893` migrates its schema in `scripts/integration-test.sh` and adds `tests/integration/personalization.test.ts`, which exercises the real HTTP surface against real Postgres: identity boundary, allowlisted persistence, event budget, aggregate analytics and erasure. The isolated full suite then passed **26 files / 226 tests** (`/tmp/opencode/phase59-integration-iso4.log`); earlier failures were transient container collisions or a full disk, both resolved before the final run.
 
 ## 6. Conclusion
@@ -131,3 +131,15 @@ The `73` mobile score and `1,760 ms` TBT in the first run came from a contended 
 - Measured `/crash` request-animation-frame rate in headless software WebGL: `7, 13, 24, 24, 17, 39, 60 fps` from 3840x2160 down to 360x800. Real-GPU/APK WebView 60 FPS remains unverified.
 
 Final gates on this HEAD: `pnpm -r lint && pnpm -r typecheck && pnpm -r test` passed (web: 23 files / 199 tests); the full workspace build passed for all apps and services. Static gates passed for dockerfile, service scripts, service URLs, stack, money routes and latency budget, plus the live migration gate (§5.7) and the integration-coverage check (§5.9). Production build passed: entry `224.48 kB` raw / `72.12 kB` gzip, React vendor `144.25 kB` / `46.65 kB`, lazy crash screen `243.77 kB` / `80.21 kB`, CSS `74.47 kB` / `14.41 kB`. PixiJS stays out of the initial bundle.
+
+## 8. Android QA on 2026-11-27
+
+The Capacitor 6 wrapper was exercised with the local Android SDK (`/home/anya/.android-sdk`, platforms 34/35) and JDK 17. The generated `apps/mobile/android` project is gitignored and had no Gradle wrapper, so `npx cap add android` had to regenerate it from the template; no custom native source was lost.
+
+- **Build blocker found and fixed:** the repository's security override forces `tar@7.5.0+`, but `@capacitor/cli@6.2.3` expects `tar@6`'s CommonJS default export and crashed in `extractTemplate` (`Cannot read properties of undefined (reading 'extract')`). A scoped dependency override was rejected because pnpm applied `tar@6` globally and silently undid the security pin. The committed fix is a one-line pnpm patch (`patches/@capacitor__cli@6.2.3.patch`) that falls back to `require("tar").extract`; `tar@7.5.23` remains the resolved version everywhere else. `cap sync android` now succeeds with no local hack.
+- **Debug APK:** `VITE_API_URL=http://10.0.2.2:8080 pnpm --filter @gp/mobile apk:debug` succeeded with JDK 17. Gradle 8.2.1 cannot run on the system's default JDK 25 (`Unsupported class file major version 69`), so `JAVA_HOME` must point at JDK 17. Output: `app-debug.apk`, 5.0 MB, SHA-256 `a3828066d957b3f89fbbd63ec5c6f9d82b69961283b2dd6bf36e4edc1775a10b`.
+- **Signature:** `apksigner verify --print-certs` passed with the Android debug key (v1 JAR and v2 scheme; v3 false). This is a debug signature, **not** a release keystore signature.
+- **Device run:** the APK installed on AVD `gp-qa` (Android 35, x86_64, software graphics) after uninstalling a stale same-package build, and `MainActivity` resumed. A UI hierarchy dump and screenshot (`/tmp/opencode/qa-final/apk-home.png`, `apk-ui.xml`) confirm the NeoVegas landing renders in the WebView with the demo-credit disclaimer, "no real-money gambling/deposits/withdrawals" copy and the original hero copy. No fatal crash, no mixed-content block and no application console errors appeared; only two `Capacitor/Console … Msg: undefined` entries were logged.
+- **Android hardware back:** a single back key event left the app on the landing route; no crash or activity loss was observed. A complete scripted check of the full priority chain on a real device was not performed.
+
+Still not verified: a signed release APK (`build.gradle` has no signing config or keystore, and no HTTPS `VITE_API_URL` is configured), OTA publish/activation and 10-second rollback, physical devices, multiple Android versions, and real-GPU WebView frame rate. These remain release gates, not claims of completion.

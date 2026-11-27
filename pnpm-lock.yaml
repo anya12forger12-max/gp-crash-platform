@@ -30,6 +30,11 @@ overrides:
   webpack-dev-server: '>=5.2.6'
   webpack-dev-middleware: '>=8.3.0'
 
+patchedDependencies:
+  '@capacitor/cli@6.2.3':
+    hash: 6d7bd12aab1a9325ffe7df383a2f3bbe94a07f9212e43a2ec601c5db09abc0de
+    path: patches/@capacitor__cli@6.2.3.patch
+
 importers:
 
   .:
@@ -297,7 +302,7 @@ importers:
     devDependencies:
       '@capacitor/cli':
         specifier: 6.2.3
-        version: 6.2.3
+        version: 6.2.3(patch_hash=6d7bd12aab1a9325ffe7df383a2f3bbe94a07f9212e43a2ec601c5db09abc0de)
       typescript:
         specifier: 5.6.3
         version: 5.6.3
@@ -1156,6 +1161,49 @@ importers:
       ioredis-mock:
         specifier: 8.9.0
         version: 8.9.0(@types/ioredis-mock@8.2.8(ioredis@5.4.1))(ioredis@5.4.1)
+      typescript:
+        specifier: 5.6.3
+        version: 5.6.3
+      vitest:
+        specifier: 2.1.5
+        version: 2.1.5(@types/node@20.16.10)(jsdom@25.0.1)(sass@1.108.2)(terser@5.51.2)
+
+  services/personalization:
+    dependencies:
+      '@fastify/cors':
+        specifier: ^10.0.0
+        version: 10.0.0
+      '@gp/config':
+        specifier: workspace:*
+        version: link:../../packages/config
+      '@gp/shared-types':
+        specifier: workspace:*
+        version: link:../../packages/shared-types
+      fastify:
+        specifier: 5.12.8
+        version: 5.12.8
+      ioredis:
+        specifier: 5.4.1
+        version: 5.4.1
+      node-pg-migrate:
+        specifier: 7.9.0
+        version: 7.9.0(@types/pg@8.11.10)(pg@8.13.1)
+      pg:
+        specifier: 8.13.1
+        version: 8.13.1
+      tsx:
+        specifier: 4.19.2
+        version: 4.19.2
+      zod:
+        specifier: '>=4.6.7'
+        version: 4.6.7
+    devDependencies:
+      '@types/node':
+        specifier: 20.16.10
+        version: 20.16.10
+      '@types/pg':
+        specifier: 8.11.10
+        version: 8.11.10
       typescript:
         specifier: 5.6.3
         version: 5.6.3
@@ -11081,7 +11129,7 @@ snapshots:
     dependencies:
       '@capacitor/core': 6.2.3
 
-  '@capacitor/cli@6.2.3':
+  '@capacitor/cli@6.2.3(patch_hash=6d7bd12aab1a9325ffe7df383a2f3bbe94a07f9212e43a2ec601c5db09abc0de)':
     dependencies:
       '@ionic/cli-framework-output': 2.2.8
       '@ionic/utils-fs': 3.1.7
@@ -13003,14 +13051,6 @@ snapshots:
       '@vitest/utils': 2.1.9
       chai: 5.3.3
       tinyrainbow: 1.2.0
-
-  '@vitest/mocker@2.1.5(vite@5.4.8(@types/node@20.16.10)(sass@1.108.2)(terser@5.51.2))':
-    dependencies:
-      '@vitest/spy': 2.1.5
-      estree-walker: 3.0.3
-      magic-string: 0.30.21
-    optionalDependencies:
-      vite: 5.4.8(@types/node@20.16.10)(sass@1.108.2)(terser@5.51.2)
 
   '@vitest/mocker@2.1.5(vite@5.4.8(@types/node@22.9.0)(sass@1.108.2)(terser@5.51.2))':
     dependencies:
@@ -19746,7 +19786,7 @@ snapshots:
   vitest@2.1.5(@types/node@20.16.10)(jsdom@25.0.1)(sass@1.108.2)(terser@5.51.2):
     dependencies:
       '@vitest/expect': 2.1.5
-      '@vitest/mocker': 2.1.5(vite@5.4.8(@types/node@20.16.10)(sass@1.108.2)(terser@5.51.2))
+      '@vitest/mocker': 2.1.5(vite@5.4.8(@types/node@22.9.0)(sass@1.108.2)(terser@5.51.2))
       '@vitest/pretty-format': 2.1.9
       '@vitest/runner': 2.1.5
       '@vitest/snapshot': 2.1.5
