@@ -79,11 +79,11 @@ workspace dependencies:
 | Admin CSS (gzip) | 13.63 kB | 14.44 kB | +0.81 kB (+5.94%) |
 
 The >500 kB web main-chunk warning is pre-existing (Pixi/Framer/React) and
-remains. Repeated full `pnpm -r build` runs produced web main JS between
-986.51 and 987.49 kB raw / 329.85 and 330.14 kB gzip; CSS and admin sizes were
-stable. Vite's chunk output varies slightly by invocation, so the table is a
-representative measured comparison rather than a claim of byte-identical
-builds. All figures are measured build outputs, not estimates.
+remains. Repeated full `pnpm -r build` runs keep web main JS in the approximate
+986–988 kB raw / 330 kB gzip range; CSS and admin sizes were stable. Vite's
+chunk output varies slightly by invocation, so the table is a representative
+measured comparison rather than a claim of byte-identical builds. All figures
+are measured build outputs, not estimates.
 
 Pointer/scroll work uses motion values and one passive listener set per scene,
 removed on unmount. Spatial effects are disabled on touch, reduced-motion and
