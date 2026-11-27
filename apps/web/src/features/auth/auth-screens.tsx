@@ -245,7 +245,7 @@ export function LoginScreen() {
               type="button"
               aria-label={show ? "Hide password" : "Show password"}
               onClick={() => setShow((v) => !v)}
-              className="grid min-h-[var(--tap-min)] min-w-[var(--tap-min)] place-items-center rounded-lg text-[var(--text-muted)] transition-colors hover:text-[var(--text)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--border-focus)]"
+              className="grid h-11 w-11 place-items-center rounded-lg text-[var(--text-muted)] transition-colors hover:text-[var(--text)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--border-focus)]"
             >
               {show ? <EyeOff size={17} /> : <Eye size={17} />}
             </button>
@@ -263,14 +263,14 @@ export function LoginScreen() {
         <Link
           to="/forgot"
           state={from ? { from } : undefined}
-          className="inline-flex min-h-[var(--tap-min)] items-center font-semibold text-[var(--info)] transition-colors hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--border-focus)]"
+          className="inline-flex min-h-[var(--tap-min)] items-center px-1 font-semibold text-[var(--info)] transition-colors hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--border-focus)]"
         >
           Forgot password?
         </Link>
-        <Link to="/support" className="inline-flex min-h-[var(--tap-min)] items-center font-semibold text-[var(--text-muted)] transition-colors hover:text-[var(--primary)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--border-focus)]">
+        <Link to="/support" className="inline-flex min-h-[var(--tap-min)] items-center px-1 font-semibold text-[var(--text-muted)] transition-colors hover:text-[var(--primary)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--border-focus)]">
           Need help?
         </Link>
-        <Link to="/legal/terms" className="inline-flex min-h-[var(--tap-min)] items-center text-[var(--text-muted)] transition-colors hover:text-[var(--primary)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--border-focus)]">
+        <Link to="/legal/terms" className="inline-flex min-h-[var(--tap-min)] items-center px-1 text-[var(--text-muted)] transition-colors hover:text-[var(--primary)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--border-focus)]">
           Terms
         </Link>
       </div>
@@ -418,7 +418,7 @@ export function RegisterScreen() {
         />
         <span>
           I confirm I am at least 18 years old and agree to the{" "}
-          <Link to="/legal/age-verification" className="inline-flex min-h-[var(--tap-min)] items-center font-bold text-[var(--primary)] hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--border-focus)]">
+          <Link to="/legal/age-verification" className="inline-flex min-h-[var(--tap-min)] items-center px-1 font-bold text-[var(--primary)] hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--border-focus)]">
             age verification policy
           </Link>
           . A declaration is not proof of age; verification may be required before money actions.
@@ -500,7 +500,7 @@ export function ForgotPasswordScreen() {
         <Link
           to="/login"
           state={from ? { from } : undefined}
-          className="inline-flex min-h-[var(--tap-min)] items-center gap-1 font-bold text-[var(--primary)] hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--border-focus)]"
+          className="inline-flex min-h-[var(--tap-min)] items-center gap-1 px-1 font-bold text-[var(--primary)] hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--border-focus)]"
         >
           <ArrowLeft size={13} /> Back to sign in
         </Link>
