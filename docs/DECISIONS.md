@@ -991,12 +991,24 @@ Three go/no-go decisions resolved:
   funded migration that ports the validated security fixes onto its lineage,
   with its own full gate and device-QA cycle. The worktree and temporary branch
   were removed; the validated branch and signed APK were left untouched.
-- **Final QA-time demo URL:** `https://2f461218cf838b.app.lhr.life`. Earlier
-  `bb62fa58d3a473`, `49e5a4c7dd5e4e`, `a8857d62d6718f`, `fae53758be6f35`, and
-  `9b19837b525477` hostnames rotated while QA was running; the APK was rebuilt
-  against the currently live endpoint and the Settings screen remains the
-  runtime override for later rotations. Final signed APK SHA-256:
-  `23d8d44cc301c3f103310b474a0c4e26934cd893ce56e63f3e0d7f7752788218`.
+- **Reverse-direction migration was also evaluated and rejected.** A clean
+  worktree at `origin/fix/api-and-frontend` installed and passed `pnpm -r lint`,
+  `typecheck`, and `test`, confirming that branch is internally consistent; the
+  earlier failures came from mixing two lineages, not from one being broken.
+  However it is a different product: it contains no `City of Lights` hero copy,
+  no fail-closed exclusion revocation, and no production compose safety gate,
+  and it carries 1,317 files versus this branch's 1,129. Replacing the
+  deliverable with it would drop requirements that were explicitly asked for.
+  With 141 commits on this side of the merge base, a true two-way port is a
+  separate product programme, not an integration task. That isolated worktree
+  and branch were removed as well.
+- **Final QA-time demo URL:** `https://1aeab27ef526d7.app.lhr.life`. Earlier
+  `2f461218cf838b`, `bb62fa58d3a473`, `49e5a4c7dd5e4e`, `a8857d62d6718f`,
+  `fae53758be6f35`, and `9b19837b525477` hostnames rotated while QA was
+  running; the APK was rebuilt against the currently live endpoint and the
+  Settings screen remains the runtime override for later rotations. Final
+  signed APK SHA-256:
+  `733e99aee83037f2aa942e17844a9ed6a99ccc321844febc042c20fc5cb0b046`.
 - **A stable free tunnel URL is not available without an account.** localhost.run
   documents that free domains change regularly specifically to prevent phishing
   sites from establishing themselves; only paid custom domains are stable, and
