@@ -27,9 +27,16 @@ export default defineConfig({
   server: {
     host: "0.0.0.0",
     port: 5173,
+    // Demo tunnels (localhost.run, Serveo) reach the dev server through a
+    // generated hostname. Allow it only when explicitly opted in so a normal
+    // dev session keeps Vite's default host protection.
+    allowedHosts: process.env.GP_DEMO_TUNNEL === "1" ? true : undefined,
     proxy: {
       // dev server talks to the api-gateway so the player app uses one origin
       "/v1": { target: gateway, changeOrigin: true },
+      // Socket.IO upgrades need the same single-origin treatment behind a demo
+      // HTTPS tunnel; without this the WebView cannot reach /ws.
+      "/ws": { target: gateway, changeOrigin: true, ws: true },
     },
   },
   define: {
