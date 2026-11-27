@@ -44,7 +44,9 @@ service, runs `pnpm migrate` with `DATABASE_URL`, then deploys.
 - `pnpm migrate` creates every service schema.
 - `pnpm seed` applies migrations again and verifies games, VIP tiers and
   platform config. The first superadmin is seeded by `admin-risk` at startup
-  from `SEED_ADMIN_*`; it is not part of `pnpm seed`.
+  from `SEED_ADMIN_EMAIL` / `SEED_ADMIN_PASSWORD` / `SEED_ADMIN_TOTP_SECRET`;
+  it is not part of `pnpm seed`. Enrol the operator-supplied TOTP secret in an
+  authenticator before boot — the service never generates or logs it.
 - Verify `/v1/health` on `api-gateway`, `/ready` on core services and `/` on
   static frontends. A deployment is not healthy until the new rollout reaches
   `Available`; an old generation's health is not enough.

@@ -11,6 +11,7 @@ COPY services/leaderboard/package.json ./services/leaderboard/package.json
 RUN pnpm install --frozen-lockfile
 
 COPY services/leaderboard/src ./services/leaderboard/src
+COPY services/leaderboard/tsconfig.build.json ./services/leaderboard/tsconfig.build.json
 RUN pnpm --filter @gg/leaderboard build
 
 # Runtime stage
@@ -31,4 +32,4 @@ ENV PORT=3020
 
 EXPOSE 3020
 
-CMD ["node", "--import", "tsx", "great-gatsby/services/leaderboard/dist/index.js"]
+CMD ["node", "dist/index.js"]

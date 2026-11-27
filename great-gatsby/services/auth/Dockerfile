@@ -15,6 +15,7 @@ RUN pnpm install --frozen-lockfile
 
 # Copy source code and build
 COPY services/auth/src ./services/auth/src
+COPY services/auth/tsconfig.build.json ./services/auth/tsconfig.build.json
 RUN pnpm --filter @gg/auth build
 
 # Runtime stage

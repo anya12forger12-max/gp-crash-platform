@@ -68,6 +68,7 @@ services:
       REDIS_URL: "redis://redis:6379"
       SEED_ADMIN_EMAIL: "seed-seed-admin-email@example.test"
       SEED_ADMIN_PASSWORD: "LLLLLLLLLLLLLLLL"
+      SEED_ADMIN_TOTP_SECRET: "LLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLL"
       SERVICE_TOKEN: "local-internal-service-token-0123456789"
       SUPPORT_URL: "http://support-url.localhost:9999"
       TRUSTED_PROXY_IPS: "127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,fc00::/7,fe80::/10"
