@@ -12,7 +12,7 @@ Scope: finish the four remaining frontend targets from Phase 58 — dev server, 
 | Lighthouse ≥ 90 (home) | 56 desktop / 68 mobile | **99 desktop / 100 mobile** (median of three fresh runs on final HEAD; see §7) | Met |
 | INP ≤ 200 ms | not reported; max event 0 ms | max event **0 ms** in the 91-run CDP harness and the 87-visit Selenium QA; Lighthouse TBT median **30 ms desktop / 30 ms mobile** on final HEAD | No measured breach; true INP still not synthesized |
 | CLS ≤ 0.1 | 0.00043 | **0** in all Phase 59 Lighthouse and QA runs | Met |
-| Vite raw chunk warning | `606 kB` entry, warning present | **224.21 kB** entry / `72.29 kB` gzip, no warning | Met |
+| Vite raw chunk warning | `606 kB` entry, warning present | **225.20 kB** entry / `72.35 kB` gzip, no warning | Met |
 | Vite dev server | crashed on esbuild target | boots in ~0.8 s, renders the app with zero esbuild errors | Met |
 
 The `/login` route still reports no LCP candidate in Lighthouse, exactly as in the Phase 58 baseline. Lighthouse therefore gives it no performance score. This is a measurement limitation of a compact form-only page, not a regression; Selenium confirms the route renders.
@@ -25,7 +25,7 @@ Vite 5's default dev target (`chrome87`/`safari14` etc.) asks esbuild 0.28 to lo
 
 ### Bundle split (`apps/web/vite.config.ts`)
 
-`manualChunks` separates React, router, state, motion, realtime, Capacitor and icons from the app entry. The entry dropped from `606.10 kB` raw / `200.46 kB` gzip to `224.21 kB` raw / `72.29 kB` gzip, and Vite no longer emits the `>500 kB` warning. The crash/Pixi chunk remains lazy at `244.15 kB` raw / `80.33 kB` gzip.
+`manualChunks` separates React, router, state, motion, realtime, Capacitor and icons from the app entry. The entry dropped from `606.10 kB` raw / `200.46 kB` gzip to `225.20 kB` raw / `72.35 kB` gzip, and Vite no longer emits the `>500 kB` warning. The crash/Pixi chunk remains lazy at `243.71 kB` raw / `80.17 kB` gzip.
 
 ### Critical path and LCP
 
@@ -45,8 +45,8 @@ Phase 59 changes were committed locally. Newer commits on the same branch (`feat
 - Lighthouse `12.8.2`, temporary install under `/tmp/opencode/phase59-lh`, no project dependency added. Four routes × mobile/desktop; final home figures are medians of three runs labeled `nested-1`…`nested-3` under `/tmp/opencode/phase59-lh-*/`. Simulated throttling, production build served through `/tmp/opencode/phase59_proxy_main.py` on port 5181 with `/v1` proxied to the local gateway.
 - Browser/CDP harness: the same 91-run shape as Phase 58 (7 viewports, 3 public and 10 authenticated routes, slow-network profile at 1920x1080 and 390x844, 20 repeated navigations). Artifact: `/tmp/opencode/phase59-after.json`; summary: `/tmp/opencode/phase59-cdp-summary.txt`.
 - Visual/functional smoke: 23 checks over four viewports, 12 authenticated routes, the Pixi canvas, the refund-policy route, the mobile drawer and anonymous console errors. Artifact: `/tmp/opencode/phase59-qa-final.txt`; screenshots: `/tmp/opencode/phase59-shots/`.
-- Gates: `pnpm -r lint && pnpm -r typecheck && pnpm -r test` passed across 31 workspace projects; web 23 test files / 199 tests. Log: `/tmp/opencode/phase59-gates.log`.
-- Final build: `/tmp/opencode/phase59-build-13.log`.
+- Gates: `pnpm -r lint && pnpm -r typecheck && pnpm -r test` passed across 31 workspace projects; web 23 test files / 199 tests. Log: `/tmp/opencode/phase59-final-gates-2.log`.
+- Final build: `/tmp/opencode/phase59-final-build-2.log`.
 
 ## 4. Before/after detail
 
