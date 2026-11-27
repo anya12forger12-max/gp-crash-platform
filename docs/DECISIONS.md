@@ -976,7 +976,21 @@ Three go/no-go decisions resolved:
   in an isolated worktree produced 120 content conflicts; cherry-picking only
   its five reference-prompt commits still produced 12 conflicts on the first
   commit, confirming that this needs a dedicated migration, not a drive-by
-  merge. The worktree was removed and the validated branch left untouched.
+  merge. A second, dedicated attempt used `git merge -X ours` in an isolated
+  worktree; after resolving the two remaining delete/modify conflicts, all 118
+  content-conflicted files were kept at the validated branch's version. That
+  hybrid then failed gates with a cascade of cross-lineage incompatibilities:
+  codenames' `AccessIdentity` vs JWT-role auth, `callCashOut` arity in
+  `apps/aviator-crash`, a dangling leaderboard input type, missing 8dp decimal
+  helpers in `@gp/ui`, changed crash `AmountInput`/`SectionTitle`/fairness
+  exports in `apps/web`, and prompt-5 reference tests expecting the other
+  engine's phase guard and leader lock. The imported `apps/win2x` PHP suite
+  additionally needs Composer plus `ext-dom`, which this environment cannot
+  provide (no root for PHP packages and an ABI mismatch on extracted
+  extensions). We stopped rather than mask these with stubs: PR 21 needs a
+  funded migration that ports the validated security fixes onto its lineage,
+  with its own full gate and device-QA cycle. The worktree and temporary branch
+  were removed; the validated branch and signed APK were left untouched.
 - **Final QA-time demo URL:** `https://9b19837b525477.app.lhr.life`. Earlier
   `bb62fa58d3a473` and `49e5a4c7dd5e4e` hostnames rotated while QA was running;
   the APK was rebuilt against the currently live endpoint and the Settings
