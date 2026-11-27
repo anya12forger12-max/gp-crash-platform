@@ -17,10 +17,10 @@ import sys
 
 path = pathlib.Path(sys.argv[1])
 text = path.read_text()
-needle = "- 127.0.0.1:"
+needle = '"127.0.0.1:5432:5432"'
 if needle not in text:
     raise SystemExit("no loopback port binding found to mutate")
-path.write_text(text.replace(needle, "- 0.0.0.0:", 1))
+path.write_text(text.replace(needle, '"0.0.0.0:5432:5432"', 1))
 PY
 
 set +e
