@@ -946,3 +946,18 @@ Three go/no-go decisions resolved:
   speaks round state, server cash-out acknowledgements and errors. It does not
   depend on the ticker's multiplier, and a per-round key stops the REST poll from
   repeating the same announcement.
+
+## Public demo HTTPS tunnel (2026-11-27)
+- **The served public URL is a lab demo, not the production deployment.** Serveo
+  rejected both the pre-existing `id_ed25519_serveo` key and fresh keys, so the
+  public endpoint uses a keyless `localhost.run` SSH tunnel to the local dev
+  server (`GP_DEMO_TUNNEL=1 pnpm --filter @gp/web dev --host 127.0.0.1 --port 5180`).
+  The dev server proxies `/v1` and `/ws` to the local API gateway, so one public
+  origin serves both REST and Socket.IO. The APK is rebuilt with that origin as
+  `VITE_API_URL`/`VITE_REALTIME_URL`; the Settings screen can retarget it at
+  runtime if the tunnel changes.
+- **Free tunnel hostnames are ephemeral.** `localhost.run` assigns a random
+  `*.app.lhr.life` name per connection and rotates it on reconnect, and the
+  connection can drop. The URL recorded at QA time is valid only while that SSH
+  process is alive. A stable public deployment still needs a real domain, VPS,
+  TLS and the full `scripts/deploy.sh` pipeline; this tunnel is only for demos.
