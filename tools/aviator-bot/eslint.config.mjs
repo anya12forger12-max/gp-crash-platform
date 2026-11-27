@@ -15,6 +15,12 @@ const nodeGlobals = {
     __filename: 'readonly'
 };
 
+const browserGlobals = {
+    Chart: 'readonly',
+    document: 'readonly',
+    io: 'readonly'
+};
+
 export default [
     {
         ignores: ['node_modules/**', 'logs/**', 'coverage/**']
@@ -32,6 +38,27 @@ export default [
             'no-dupe-keys': 'error',
             'no-unreachable': 'error',
             'no-const-assign': 'error'
+        }
+    },
+    // Puppeteer callbacks are evaluated in the browser, not in Node.
+    {
+        files: ['game/**/*.js'],
+        languageOptions: {
+            globals: {
+                ...nodeGlobals,
+                document: 'readonly',
+                Event: 'readonly'
+            }
+        }
+    },
+    // The dashboard script runs in a browser with Socket.IO and Chart.js loaded.
+    {
+        files: ['public/**/*.js'],
+        languageOptions: {
+            globals: {
+                ...nodeGlobals,
+                ...browserGlobals
+            }
         }
     }
 ];
