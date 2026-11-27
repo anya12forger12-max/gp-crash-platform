@@ -391,7 +391,7 @@ describe("payment service HTTP", () => {
     // below the review threshold, so it is approved immediately with no human involved
     const res = await app.inject({
       method: "POST", url: "/v1/payments/withdraw", headers: user,
-      payload: { method: "crypto", amount: "50.00000000", destination: { address: "0xabc" } },
+      payload: { method: "crypto", amount: "50.00000000", destination: { address: "0xabc" }, idempotencyKey: "wd-test" },
     });
     expect(res.statusCode).toBe(201);
     expect(res.json().data.status).toBe("approved");
@@ -401,12 +401,24 @@ describe("payment service HTTP", () => {
     await app.close();
   });
 
+  it("requires a caller-owned idempotency key before taking withdrawal money", async () => {
+    const app = await build();
+    const res = await app.inject({
+      method: "POST", url: "/v1/payments/withdraw", headers: user,
+      payload: { method: "crypto", amount: "50.00000000", destination: { address: "0xabc" } },
+    });
+    expect(res.statusCode).toBe(400);
+    expect(debits).toHaveLength(0);
+    expect(repo.payments.filter((x) => x.direction === "withdrawal")).toHaveLength(0);
+    await app.close();
+  });
+
   it("refuses a withdrawal the balance cannot cover, and records nothing", async () => {
     const app = await build();
     debits.fail = true;
     const res = await app.inject({
       method: "POST", url: "/v1/payments/withdraw", headers: user,
-      payload: { method: "crypto", amount: "50.00000000", destination: { address: "0xabc" } },
+      payload: { method: "crypto", amount: "50.00000000", destination: { address: "0xabc" }, idempotencyKey: "wd-test" },
     });
     expect(res.statusCode).toBe(422);
     // no withdrawal row the operator could pay out against money that was never taken
@@ -418,7 +430,7 @@ describe("payment service HTTP", () => {
     const app = await build();
     const req = await app.inject({
       method: "POST", url: "/v1/payments/withdraw", headers: user,
-      payload: { method: "crypto", amount: "5000.00000000", destination: { address: "0xabc" } },
+      payload: { method: "crypto", amount: "5000.00000000", destination: { address: "0xabc" }, idempotencyKey: "wd-test" },
     });
     expect(req.json().data.status).toBe("awaiting_approval");
     // held means held: nothing is taken until a decision is made
@@ -454,7 +466,7 @@ describe("payment service HTTP", () => {
     const app = await build();
     const req = await app.inject({
       method: "POST", url: "/v1/payments/withdraw", headers: user,
-      payload: { method: "crypto", amount: "5000.00000000", destination: { address: "0xabc" } },
+      payload: { method: "crypto", amount: "5000.00000000", destination: { address: "0xabc" }, idempotencyKey: "wd-test" },
     });
     const id = req.json().data.paymentId;
     const headers = { "x-service-token": env.SERVICE_TOKEN };
@@ -475,7 +487,7 @@ describe("payment service HTTP", () => {
     const app = await build();
     const req = await app.inject({
       method: "POST", url: "/v1/payments/withdraw", headers: user,
-      payload: { method: "crypto", amount: "5000.00000000", destination: { address: "0xabc" } },
+      payload: { method: "crypto", amount: "5000.00000000", destination: { address: "0xabc" }, idempotencyKey: "wd-test" },
     });
     const id = req.json().data.paymentId;
     const headers = { "x-service-token": env.SERVICE_TOKEN };
@@ -498,7 +510,7 @@ describe("payment service HTTP", () => {
     const app = await build();
     const res = await app.inject({
       method: "POST", url: "/v1/payments/withdraw", headers: user,
-      payload: { method: "crypto", amount: "2500", currency: "USDT", destination: { address: "TXYZ" } },
+      payload: { method: "crypto", amount: "2500", currency: "USDT", destination: { address: "TXYZ" }, idempotencyKey: "wd-test" },
     });
     expect(res.statusCode).toBe(201);
     expect(res.json().data).toMatchObject({ status: "awaiting_approval", requiresApproval: true });
@@ -511,7 +523,7 @@ describe("payment service HTTP", () => {
     const app = await build();
     const res = await app.inject({
       method: "POST", url: "/v1/payments/withdraw", headers: user,
-      payload: { method: "crypto", amount: "50", destination: { address: "TXYZ" } },
+      payload: { method: "crypto", amount: "50", destination: { address: "TXYZ" }, idempotencyKey: "wd-test" },
     });
     expect(res.json().data).toMatchObject({ status: "approved", requiresApproval: false });
     await app.close();
@@ -521,7 +533,7 @@ describe("payment service HTTP", () => {
     const app = await build(false);
     const res = await app.inject({
       method: "POST", url: "/v1/payments/withdraw", headers: user,
-      payload: { method: "crypto", amount: "50", destination: { address: "TXYZ" } },
+      payload: { method: "crypto", amount: "50", destination: { address: "TXYZ" }, idempotencyKey: "wd-test" },
     });
     expect(res.json().data).toMatchObject({ status: "awaiting_approval", requiresApproval: true });
     expect(debits).toHaveLength(0);
@@ -534,13 +546,13 @@ describe("payment service HTTP", () => {
     for (const amount of ["10", "20", "30"]) {
       const res = await app.inject({
         method: "POST", url: "/v1/payments/withdraw", headers: user,
-        payload: { method: "crypto", amount, destination: { address: "TXYZ" } },
+        payload: { method: "crypto", amount, destination: { address: "TXYZ" }, idempotencyKey: `wd-velocity-${amount}` },
       });
       expect(res.statusCode).toBe(201);
     }
     const latest = await app.inject({
       method: "POST", url: "/v1/payments/withdraw", headers: user,
-      payload: { method: "crypto", amount: "40", destination: { address: "TXYZ" } },
+      payload: { method: "crypto", amount: "40", destination: { address: "TXYZ" }, idempotencyKey: "wd-test" },
     });
     expect(latest.json().data).toMatchObject({ status: "awaiting_approval" });
     await app.close();
@@ -563,6 +575,48 @@ describe("payment service HTTP", () => {
     await app.close();
   });
 
+  it("honours the documented Idempotency-Key header on withdrawals", async () => {
+    const app = await build();
+    const headers = { ...user, "Idempotency-Key": "wd-header-key" };
+    const payload = { method: "crypto", amount: "50", destination: { address: "TXYZ" } };
+    const first = await app.inject({ method: "POST", url: "/v1/payments/withdraw", headers, payload });
+    expect(first.statusCode).toBe(201);
+    const second = await app.inject({ method: "POST", url: "/v1/payments/withdraw", headers, payload });
+    expect(second.statusCode).toBe(200);
+    expect(second.json().data.paymentId).toBe(first.json().data.paymentId);
+    expect(debits).toHaveLength(1);
+    await app.close();
+  });
+
+  it("prefers the Idempotency-Key header over a conflicting body key", async () => {
+    const app = await build();
+    const headers = { ...user, "Idempotency-Key": "wd-header-wins" };
+    const first = await app.inject({
+      method: "POST", url: "/v1/payments/withdraw", headers,
+      payload: { method: "crypto", amount: "50", destination: { address: "TXYZ" }, idempotencyKey: "body-one" },
+    });
+    expect(first.statusCode).toBe(201);
+    const second = await app.inject({
+      method: "POST", url: "/v1/payments/withdraw", headers,
+      payload: { method: "crypto", amount: "50", destination: { address: "TXYZ" }, idempotencyKey: "body-two" },
+    });
+    expect(second.statusCode).toBe(200);
+    expect(second.json().data.paymentId).toBe(first.json().data.paymentId);
+    expect(debits).toHaveLength(1);
+    await app.close();
+  });
+
+  it("rejects an oversized idempotency key before it reaches the varchar(120) column", async () => {
+    const app = await build();
+    const res = await app.inject({
+      method: "POST", url: "/v1/payments/withdraw", headers: { ...user, "Idempotency-Key": "x".repeat(121) },
+      payload: { method: "crypto", amount: "50", destination: { address: "TXYZ" }, idempotencyKey: "wd-test" },
+    });
+    expect(res.statusCode).toBe(400);
+    expect(debits).toHaveLength(0);
+    await app.close();
+  });
+
   it("rejects a withdrawal idempotency replay that names a different amount", async () => {
     const app = await build();
     const first = await app.inject({
@@ -582,7 +636,7 @@ describe("payment service HTTP", () => {
     const app = await build();
     const created = await app.inject({
       method: "POST", url: "/v1/payments/withdraw", headers: user,
-      payload: { method: "crypto", amount: "50", destination: { address: "TXYZ" } },
+      payload: { method: "crypto", amount: "50", destination: { address: "TXYZ" }, idempotencyKey: "wd-test" },
     });
     const id = created.json().data.paymentId;
     const res = await app.inject({ method: "GET", url: `/v1/payments/${id}`, headers: { "x-user-id": "someone-else" } });
@@ -606,7 +660,7 @@ describe("payment service HTTP", () => {
     const app = await build();
     const created = await app.inject({
       method: "POST", url: "/v1/payments/withdraw", headers: user,
-      payload: { method: "fiat", amount: "50", destination: { accountNumber: "1234567890", ifsc: "X0" } },
+      payload: { method: "fiat", amount: "50", destination: { accountNumber: "1234567890", ifsc: "X0" }, idempotencyKey: "wd-fiat" },
     });
     const id = created.json().data.paymentId;
     const res = await app.inject({ method: "GET", url: `/v1/payments/${id}`, headers: user });
@@ -625,7 +679,7 @@ describe("payment service HTTP", () => {
     const app = await build();
     const created = await app.inject({
       method: "POST", url: "/v1/payments/withdraw", headers: user,
-      payload: { method: "crypto", amount: "5000", destination: { address: "TXYZ" } },
+      payload: { method: "crypto", amount: "5000", destination: { address: "TXYZ" }, idempotencyKey: "wd-test" },
     });
     const id = created.json().data.paymentId;
 

@@ -101,24 +101,6 @@ function updatePredictionTable(predictions) {
 
 
 
-function movingAverage(values, windowSize) {
-  const result = [];
-  for (let i = 0; i <= values.length - windowSize; i++) {
-    result.push(values.slice(i, i + windowSize).reduce((a, b) => a + b) / windowSize);
-  }
-  return result;
-}
-
-function meanAbsolutePercentageError(y_true, y_pred) {
-  const n = y_true.length;
-  let totalError = 0;
-  for (let i = 0; i < n; i++) {
-    totalError += Math.abs((y_true[i] - y_pred[i]) / y_true[i]);
-  }
-  return (totalError / n) * 100;
-}
-
-
 let lastValue = null;
 let currentPrediction = null;
 let correctPredictions = 0;

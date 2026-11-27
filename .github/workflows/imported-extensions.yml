@@ -39,9 +39,10 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npm test
+      - run: npm run lint
 
   win2x:
     name: win2x
@@ -69,7 +70,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
       - run: npm ci --no-audit --no-fund
       - run: npm test
       # Build exactly as the production image does: an empty API origin means

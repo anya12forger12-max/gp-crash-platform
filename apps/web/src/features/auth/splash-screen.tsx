@@ -6,6 +6,7 @@ import { ShieldCheck, Zap, RefreshCw, Download, RotateCcw, Smartphone } from "lu
 import type { AppDispatch, RootState } from "../../app/store.js";
 import { sessionCleared, sessionRestored, errorRaised, hydrateStoredTokens, tokensHydrated } from "../../app/store.js";
 import { endpoints, isApkDownloadUrl, isVerifiableUpdate, type AppVersionAnswer } from "../../api/client.js";
+import { getAppInfo } from "../../lib/native-bridge.js";
 
 /**
  * Splash — 06_FRONTEND.md: logo + indeterminate loader, native OTA check,
@@ -51,7 +52,12 @@ export function SplashScreen() {
         // and the stored-token check below still runs.
         let version: AppVersionAnswer | null = null;
         try {
-          version = await endpoints.appVersion(import.meta.env.VITE_APP_VERSION, import.meta.env.VITE_APP_VERSION);
+          // `current` is the web bundle built into this APK; `native` is the
+          // APK shell version from Capacitor. Passing the bundle version for
+          // both made the service compare min_native_version against the wrong
+          // number, so compatible shells were told to upgrade their APK.
+          const nativeVersion = (await getAppInfo()).version || import.meta.env.VITE_APP_VERSION;
+          version = await endpoints.appVersion(import.meta.env.VITE_APP_VERSION, nativeVersion);
         } catch (e) {
           if (!cancelled) dispatch(errorRaised(e instanceof Error ? e.message : "version check failed"));
         }

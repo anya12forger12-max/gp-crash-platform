@@ -158,3 +158,83 @@ export function skeletonForPath(pathname: string): SkeletonKind {
 export function routeLabel(pathname: string): string {
   return environmentForPath(pathname).label;
 }
+
+/**
+ * Human, destination-specific titles. Environment labels describe the visual
+ * "world" (Vault, Access terminal, …) and are deliberately not page names.
+ * These titles drive both `document.title` and screen-reader announcements.
+ */
+const ROUTE_TITLES: Record<string, string> = {
+  "/": "Home",
+  "/login": "Sign in",
+  "/register": "Create account",
+  "/forgot": "Reset password",
+  "/vip": "VIP lounge",
+  "/wallet": "Wallet",
+  "/wallet/deposit/crypto": "Crypto deposit",
+  "/wallet/deposit/fiat": "Fiat deposit",
+  "/wallet/withdraw": "Withdraw",
+  "/leaderboard": "Leaderboard",
+  "/referral": "Referral",
+  "/notifications": "Notifications",
+  "/support": "Help & support",
+  "/profile": "Profile",
+  "/settings": "Settings",
+  "/progression": "Progression",
+  "/crash": "Crash",
+  "/roulette": "Roulette",
+  "/blackjack": "Blackjack",
+  "/poker": "Poker",
+  "/slot": "Slot",
+  "/history": "History",
+  "/fairness": "Fairness",
+  "/responsible-gaming": "Responsible gaming",
+  "/legal/terms": "Terms of service",
+  "/legal/privacy": "Privacy policy",
+  "/legal/disclaimer": "Legal disclaimer",
+  "/legal/intellectual-property": "Intellectual property",
+  "/legal/age-verification": "Age verification",
+};
+
+const GAME_TITLES: Record<string, string> = {
+  crash: "Crash",
+  roulette: "Roulette",
+  blackjack: "Blackjack",
+  poker: "Poker",
+  slot: "Slot",
+};
+
+function humanizeSegment(segment: string): string {
+  return segment.replace(/-/g, " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
+}
+
+function isIdentifierSegment(segment: string): boolean {
+  return (
+    /^\d+$/.test(segment) ||
+    /^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(segment) ||
+    /^(?=.*\d)[a-z0-9_-]{4,}$/i.test(segment)
+  );
+}
+
+/** Prefer a named route over the generic environment label. */
+export function pageLabel(pathname: string): string {
+  const normalized = pathname.replace(/\/+$/, "") || "/";
+  const exact = ROUTE_TITLES[normalized];
+  if (exact) return exact;
+
+  const segments = normalized.split("/").filter(Boolean);
+  const first = segments[0];
+  const last = segments.at(-1);
+  if (!first || !last) return environmentForPath(normalized).label;
+
+  if (first === "games") return GAME_TITLES[last] ?? humanizeSegment(last);
+
+  if (isIdentifierSegment(last)) {
+    const namedParent = ROUTE_TITLES[`/${first}`];
+    if (namedParent) return namedParent;
+    const parent = segments.at(-2);
+    return parent ? humanizeSegment(parent) : environmentForPath(normalized).label;
+  }
+
+  return humanizeSegment(last);
+}

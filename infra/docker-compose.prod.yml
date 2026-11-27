@@ -105,6 +105,7 @@ services:
       REDIS_URL: redis://redis:6379
       SEED_ADMIN_EMAIL: ${SEED_ADMIN_EMAIL:?required}
       SEED_ADMIN_PASSWORD: ${SEED_ADMIN_PASSWORD:?required}
+      SEED_ADMIN_TOTP_SECRET: ${SEED_ADMIN_TOTP_SECRET:?required}
       SERVICE_TOKEN: ${SERVICE_TOKEN:?required}
       SUPPORT_URL: ${SUPPORT_URL:?required}
       TRUSTED_PROXY_IPS: 127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,fc00::/7,fe80::/10
@@ -1273,6 +1274,7 @@ services:
       DB_PASSWORD: ${WIN2X_DB_PASSWORD:?required}
       REDIS_HOST: redis
       REDIS_PORT: '6379'
+      GAME_SERVICE_TOKEN: ${WIN2X_GAME_SERVICE_TOKEN:?required}
       WIN2X_ADMINER_ENABLED: ${WIN2X_ADMINER_ENABLED:-false}
     healthcheck:
       test:

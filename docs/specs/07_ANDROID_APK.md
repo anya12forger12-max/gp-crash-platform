@@ -25,6 +25,12 @@ Verify: `pnpm --filter @gp/mobile apk:debug` builds the web bundle with `VITE_AP
 
 Uses the OTA endpoint in `02_API.md` and OTA logic in `05_SERVICE_LOGIC.md`.
 
+> Current status: the publisher, registry, checksum contract and native version
+> gate are implemented, but the installed SPA does **not** fetch `bundleUrl`,
+> verify its bytes, or hand a bundle to a Capacitor updater; no updater plugin is
+> declared. These steps describe the intended client path, not a shipped one.
+> Activating a bundle today does not change installed APKs.
+
 1. Use `@capgo/capacitor-updater` in manual (self-hosted) mode.
 2. On app start and on resume: call `GET /v1/app/version` with current bundle + native version.
 3. If update available: download zip, verify SHA-256 checksum against response, set as next bundle.

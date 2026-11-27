@@ -92,7 +92,7 @@ Unresolved ambiguities and intentional deviations from the specs, recorded per A
   (`node --import tsx` services, `vite build`, `./gradlew assembleRelease`) reads
   only the working tree, so a signed APK was produced from a repository with zero
   commits. What genuinely requires history is the tag-triggered
-  `apk-release.yml` workflow (`apk-v*` tag -> keystore from CI secret ->
+  `android.yml` workflow (`apk-v*` tag -> keystore from CI secret ->
   `assembleRelease` -> `apksigner verify` -> checksummed GitHub Release), because
   a tag cannot point at a commit that does not exist.
 - **Phase 7 security posture is asserted in the built manifest, not just the source**:
@@ -872,3 +872,38 @@ Three go/no-go decisions resolved:
   behaviour. There is no NEXUS assistant route and no player-facing
   `/tournaments` route; support/FAQ, lobby chat and leaderboard are branded
   instead. Full documentation lives in `docs/brand/`.
+
+## Phase 22 — spatial layer rebased onto Phase 53
+- **Only the spatial primitives were carried forward.** The stale
+  `feat/neo-2077-spatial-interface` branch contained 34 commits of superseded
+  gameplay, service and auth work. The PR therefore reapplies just the
+  holographic panel, spatial card, floating navigation, neon indicator,
+  cinematic preview/environment and original SVG scene primitives on top of
+  current `main`, with no soundscape, tournament or invented route.
+- **Phase 53 surfaces remain authoritative.** The landing, dashboard, auth and
+  app shell copy/behaviour are untouched. The spatial layer is additive on game
+  rooms and VIP: backgrounds are `pointer-events: none`, content stays above
+  them with normal pointer events, incoming data and server-authoritative flows
+  are unchanged, and `@gp/ui/brand.css` retunes the edges after the base styles.
+- **Web patch version.** The OTA web bundle moves from `0.1.0` to `0.1.1` for
+  this UI-only change; native APK versioning is unaffected.
+
+## NEON-2077 component system
+- **Tokens are the single source of visual truth.** Every new `ds-*` class in
+  `packages/ui/src/brand.css` and every Tailwind bridge in
+  `packages/ui/tailwind-preset.cjs` resolves through `tokens.css`. No component
+  owns a raw colour, duration, shadow or spacing literal.
+- **Upgrade in place, not a parallel UI.** The system is delivered by expanding
+  the existing `@gp/ui` primitives, so every real screen already importing
+  `Button`, `Card`, `Input`, `Dialog`, etc. inherits it. Only the landing button
+  helper, app-shell chrome and the notification/admin drawers — genuine
+  duplicated implementations — were changed directly.
+- **Menus, toasts, charts and game HUD are reusable and presentational.**
+  `DropdownMenu`, `Toast`, `LineChart`/`BarChart` and the `GameHud` family render
+  only caller-supplied data. No new event, route, balance or payout logic was
+  invented; game components never settle a round.
+- **No new dependencies.** The shared `Icon` library replaces duplicated glyph
+  usage where it was practical; existing `lucide-react` usage in untouched
+  screens remains, but no package was added.
+- **Web patch version.** The OTA web bundle moves from `0.1.1` to `0.1.2` for
+  this UI-only change; native APK versioning is unaffected.

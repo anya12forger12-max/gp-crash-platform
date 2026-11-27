@@ -4,8 +4,8 @@
 
 Please note: This project is open source and intended for community collaboration. I'm unable to provide free bot creation services or individual configuration support due to time constraints. This repository is meant for developers to contribute and learn together.
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![Node.js Version](https://img.shields.io/badge/node-%3E%3D%2014.0.0-brightgreen.svg)](https://nodejs.org/)
+[![License: ISC](https://img.shields.io/badge/License-ISC-yellow.svg)](https://opensource.org/licenses/ISC)
+[![Node.js Version](https://img.shields.io/badge/node-%3E%3D%2022-brightgreen.svg)](https://nodejs.org/)
 [![contributions welcome](https://img.shields.io/badge/contributions-welcome-brightgreen.svg?style=flat)](https://github.com/yourusername/aviator-bot/issues)
 
 An intelligent automation tool for the Aviator game, leveraging Node.js, Puppeteer, and advanced betting strategies. This bot automates the betting process while implementing smart risk management and real-time analytics.
@@ -40,14 +40,13 @@ An intelligent automation tool for the Aviator game, leveraging Node.js, Puppete
 
 ### Advanced Features
 - Multiple pre-configured betting strategies
-- Automatic stop-loss and take-profit
-- Optional web interface for monitoring
-- Database integration for bet history
-- Statistical analysis tools
+- Configurable stop-loss, take-profit, streak and trade-count limits
+- Exact fixed-point (1e-8) money accounting for every stake and payout
+- CLI-only operation: logs go to the console/files, no HTTP API is exposed
 
 ## Requirements
 
-- Node.js (version >= 14.0.0)
+- Node.js (version >= 22)
 - npm (comes with Node.js)
 - MySQL (optional, for database features)
 - Modern web browser
@@ -80,41 +79,57 @@ An intelligent automation tool for the Aviator game, leveraging Node.js, Puppete
 
 4. **Configure (Optional):**
 
-   If you wish to make modifications, edit the configuration file:
-   ```bash
-   # Edit util/config.js with your preferred settings
-   ```
+   Copy `.env.example` values into your environment. In containers there is no
+   TTY, so set `BOT_STRATEGY` (or use `BOT_STRATEGY=CUSTOM` with the
+   `BOT_*` limit variables) to start non-interactively. Invalid custom limits
+   fail immediately, before a browser is launched.
 
 ## Configuration
 
-### Base Configuration
-```javascript
-// util/config.js
-module.exports = {
-    NAVIGATION: {
-        BASE_URL: 'https://spribe.co/welcome',
-        TIMEOUT: 60000
-    },
-    GAME: {
-        POLLING_INTERVAL: 4000,
-        MULTIPLIER_THRESHOLD: 1.50
-    }
-};
-```
+All runtime settings are read from `BOT_*` environment variables with safe
+defaults from `util/config.js`:
 
-### Strategy Configuration
-```javascript
-BETTING_STRATEGIES: {
-    CONSERVATIVE: {
-        initialBet: 1.00,
-        maxBet: 50.00,
-        minBet: 1.00,
-        targetMultiplier: 1.20,
-        stopLoss: 20.00,
-        takeProfit: 40.00
-    }
-    // ... other strategies
-}
+| Variable | Purpose | Default |
+| --- | --- | --- |
+| `BOT_BASE_URL` | Game page to open | `https://spribe.co/welcome` |
+| `BOT_HEADLESS` | Run Chromium without a UI | `false` |
+| `BOT_NAVIGATION_TIMEOUT_MS` | Navigation timeout | `60000` |
+| `BOT_RUN_DURATION_MS` | Automatic shutdown delay | `86400000` |
+| `BOT_STRATEGY` | `CONSERVATIVE`, `MODERATE`, `AGGRESSIVE` or `CUSTOM` | prompt (non-TTY: `MODERATE`) |
+| `BOT_GAME_POLLING_INTERVAL_MS` | Poll and cash-out check interval | `250` |
+| `BOT_GAME_HISTORY_SIZE` | Previous rounds in the average | `3` |
+| `BOT_MULTIPLIER_THRESHOLD` | Fallback for the preset average multiplier threshold | `1.50` |
+| `BOT_CASHOUT_PAYOUT_SELECTOR` | Element with the confirmed payout | `.cashout-payout` |
+| `BOT_CASHOUT_STAKE_SELECTOR` | Element with the confirmed stake | `.cashout-stake` |
+
+Custom strategies (`BOT_STRATEGY=CUSTOM`) accept `BOT_INITIAL_BET`,
+`BOT_MIN_BET`, `BOT_MAX_BET`, `BOT_TARGET_MULTIPLIER`, `BOT_STOP_LOSS`,
+`BOT_TAKE_PROFIT`, `BOT_MARTINGALE_MULTIPLIER`,
+`BOT_AVERAGE_MULTIPLIER_THRESHOLD`, `BOT_MAX_CONSECUTIVE_WINS`,
+`BOT_MAX_CONSECUTIVE_LOSSES` and `BOT_MAX_TRADES`. `Infinity` disables a limit;
+the built-in strategies stop after five consecutive losses by default. When
+`BOT_AVERAGE_MULTIPLIER_THRESHOLD` is not set, `BOT_MULTIPLIER_THRESHOLD` is used
+for the preset average threshold. Invalid numeric values fail at startup.
+
+The optional database integration reads `DATABASE_HOST`, `DATABASE_USER`,
+`DATABASE_PASSWORD` and `DATABASE_NAME`; the defaults are `localhost`, `root`,
+an empty password and `aviatorBot`.
+
+### Money and results
+
+Stakes, payouts and ledger entries are stored as integer 1e-8 units and
+formatted as canonical eight-decimal strings. A cash-out is only booked as a
+win when the server-confirmed payout and stake are present: the multiplier is
+`payout / stake` and the profit is `payout - stake`, never the projected target.
+A crash books exactly the placed stake as a loss. If a cash-out click happens
+but the confirmed result never appears, the placed stake is booked as a
+conservative loss so stop rules cannot be bypassed.
+
+## Development checks
+
+```bash
+npm test    # node --test
+npm run lint
 ```
 
 ## How It Works
@@ -164,16 +179,16 @@ The bot implements a sophisticated betting system:
    ```javascript
    async checkCashout(frame) {
        if (currentMultiplier >= targetMultiplier) {
-           await executeCashout(frame);
+           await executeCashout(frame); // books server-confirmed payout/stake
        }
    }
    ```
 
 ### 3. Risk Management
-- Implements stop-loss
-- Tracks consecutive losses
-- Manages bet sizing
-- Monitors total exposure
+- Stop-loss and take-profit on net cash flow
+- Configurable win/loss streak and maximum trade limits
+- Martingale bet sizing bounded by `minBet`/`maxBet`
+- Exact fixed-point exposure accounting
 
 ## Deprecated Support for Major Betting Sites Like Betika
 
@@ -189,14 +204,14 @@ These features are planned for re-implementation in future releases. If you need
 ## How It Works
 The bot operates in a series of steps as outlined below:
 
-1. **Authentication**: Logs into the betting site using provided credentials.
-2. **Navigation**: Once logged in, it navigates to the Aviator game page.
-3. **Monitoring**: The bot continuously monitors the Aviator values displayed on the page, updating every 4 seconds.
+1. **Navigation**: Opens the configured game page and clicks through the demo/age prompts.
+2. **Game tab handling**: The first game tab becomes the single betting session; additional tabs are ignored.
+3. **Monitoring**: The bot reads the live multiplier every 250ms by default.
 4. **Analysis & Decision Making**: It analyzes the latest win values and decides whether to place a bet based on predefined conditions.
 5. **Betting**: If the conditions are met, the bot places a bet.
 6. **Loop**: The bot repeats the monitoring and betting process, providing real-time feedback and data logging.
 
-> **Note**: The monitoring and betting process will continue indefinitely. To stop the bot, you will need to manually interrupt the script execution using `CTRL + C` in your terminal.
+> **Note**: The bot shuts down automatically after `BOT_RUN_DURATION_MS` (24 hours by default). It also accepts `SIGINT`, `SIGTERM` and `SIGQUIT` for graceful shutdown; `CTRL + C` sends `SIGINT`.
 
 
 ## Future Enhancements
@@ -219,7 +234,7 @@ The bot operates in a series of steps as outlined below:
 ## FAQ
 
 **Q: How do I customize betting strategies?**
-A: Edit the strategy configurations in `util/config.js` or use the interactive prompt when starting the bot.
+A: Set `BOT_STRATEGY=CUSTOM` plus the `BOT_*` limit variables (see above), or use the interactive prompt when starting the bot in a terminal.
 
 **Q: Is this bot guaranteed to make profit?**
 A: No. This is a tool for automation and should be used responsibly with proper risk management.
@@ -240,7 +255,7 @@ This software is provided for **educational and research purposes only**. By usi
 
 ## License
 
-This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
+This project is licensed under the ISC License, as declared in `package.json`.
 
 ## 🤝 Contributing
 

@@ -11,6 +11,7 @@ export class FakeVipRepository implements VipRepository {
   progress = new Map<string, ProgressRow>();
   claims: RakebackClaim[] = [];
   history: TierChange[] = [];
+  processedEvents = new Set<string>();
 
   private row(userId: string): ProgressRow | undefined {
     return this.progress.get(userId);
@@ -52,6 +53,17 @@ export class FakeVipRepository implements VipRepository {
   async addRakeback(userId: string, amount: string) {
     return this.bump(userId, "rakebackAccrued", amount, true);
   }
+  async accrueSettledBet(input: {
+    eventId: string; userId: string; amount: string; rakeback: string; baseTierId: number;
+  }): Promise<boolean> {
+    if (this.processedEvents.has(input.eventId)) return false;
+    this.processedEvents.add(input.eventId);
+    await this.ensureProgress(input.userId, input.baseTierId);
+    await this.bump(input.userId, "totalWagered", input.amount, true);
+    await this.bump(input.userId, "rakebackAccrued", input.rakeback, true);
+    return true;
+  }
+
   async subtractRakebackAccrued(userId: string, amount: string) {
     const row = this.progress.get(userId)!;
     const next = Math.max(0, Number(row.rakebackAccrued) - Number(amount));

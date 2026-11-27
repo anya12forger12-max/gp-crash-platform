@@ -59,10 +59,10 @@ These files are authoritative workspace prompts that ALWAYS apply (read them dur
 | auth | 3001 |
 | wallet | 3002 |
 | game | 3003 |
-| realtime | 3004 |
 | history | 3005 |
 | payment | 3006 |
 | vip | 3007 |
 | referral | 3008 |
 | ota | 3009 |
-| admin-risk | 3010 |
+| realtime | 3010 |
+| admin-risk | 3011 |

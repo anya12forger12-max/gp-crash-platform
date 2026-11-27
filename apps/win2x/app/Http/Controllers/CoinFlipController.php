@@ -131,7 +131,7 @@ class CoinFlipController extends Controller {
 			DB::commit();
 				
 			return response()->json(['type' => 'success', 'msg' => 'The game was created!']);
-        } catch(Exception $e) {
+        } catch(\Exception $e) {
             DB::rollback();
             return [
                 'success' => false,
@@ -336,7 +336,7 @@ class CoinFlipController extends Controller {
 			
 			DB::commit();
 			return response()->json(['type' => 'success', 'msg' => 'You entered the game #'.$room->id.'!']);
-        } catch(Exception $e) {
+        } catch(\Exception $e) {
             DB::rollback();
             return [
                 'success' => false,

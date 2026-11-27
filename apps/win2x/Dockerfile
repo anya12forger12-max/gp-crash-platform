@@ -9,7 +9,8 @@ RUN composer install \
       --prefer-dist \
       --optimize-autoloader
 
-FROM php:8.3-apache
+# composer.lock pins Symfony 8.x packages that require PHP >= 8.4.1.
+FROM php:8.4-apache
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
       git \

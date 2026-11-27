@@ -23,19 +23,44 @@ services:
       timeout: 5s
       retries: 10
 
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    # The legacy bot connects to /var/run/redis/redis.sock on the host. Share
+    # that path so it and Laravel (via REDIS_HOST below) use the same Redis.
+    user: "0:0"
+    entrypoint: ["redis-server"]
+    command:
+      - --appendonly
+      - "yes"
+      - --unixsocket
+      - /var/run/redis/redis.sock
+      - --unixsocketperm
+      - "777"
+    volumes:
+      - win2x-redis:/data
+      - /var/run/redis:/var/run/redis
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
   app:
     build: .
     restart: unless-stopped
     depends_on:
       mysql:
         condition: service_healthy
+      redis:
+        condition: service_healthy
     ports:
       - "${WIN2X_PORT:-8100}:80"
     environment:
       APP_ENV: ${APP_ENV:-local}
-      APP_DEBUG: ${APP_DEBUG:-true}
+      APP_DEBUG: ${APP_DEBUG:-false}
       APP_URL: ${APP_URL:-http://localhost:8100}
-      APP_KEY: ${WIN2X_APP_KEY:-}
+      APP_KEY: ${WIN2X_APP_KEY:?Set WIN2X_APP_KEY to a generated base64 key}
       DB_CONNECTION: mysql
       DB_HOST: mysql
       DB_PORT: 3306
@@ -50,3 +75,4 @@ services:
 
 volumes:
   win2x-mysql:
+  win2x-redis:

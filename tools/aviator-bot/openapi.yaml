@@ -1,71 +1,14 @@
 openapi: 3.0.3
 info:
-  title: Aviator Bot API
+  title: Aviator Bot CLI
   version: 1.0.0
-  description: Automated Aviator betting bot service
-servers:
-  - url: http://localhost:3000
-    description: Local development
-paths:
-  /strategy:
-    get:
-      summary: Get current betting strategy configuration
-      operationId: getStrategy
-      responses:
-        "200":
-          description: Strategy configuration
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  initialBet:
-                    type: number
-                  maxBet:
-                    type: number
-                  minBet:
-                    type: number
-                  targetMultiplier:
-                    type: number
-                  stopLoss:
-                    type: number
-                  takeProfit:
-                    type: number
-                  martingaleMultiplier:
-                    type: number
-  /stats:
-    get:
-      summary: Get betting statistics
-      operationId: getStats
-      responses:
-        "200":
-          description: Betting statistics
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  totalTrades:
-                    type: integer
-                  winRate:
-                    type: number
-                  netProfit:
-                    type: number
-                  totalProfit:
-                    type: number
-                  totalLoss:
-                    type: number
-  /control/start:
-    post:
-      summary: Start the betting bot
-      operationId: startBot
-      responses:
-        "200":
-          description: Bot started
-  /control/stop:
-    post:
-      summary: Stop the betting bot
-      operationId: stopBot
-      responses:
-        "200":
-          description: Bot stopped
+  description: |
+    Automated Aviator betting bot. This package is a command-line process; it
+    does not expose an HTTP API. Configuration comes from environment variables
+    and strategy selection on stdin, and results are written to logs.
+  x-cli:
+    entrypoint: node index.js
+    configuration: .env.example
+    strategyEnv: BOT_STRATEGY
+# No REST routes are implemented by this package.
+paths: {}

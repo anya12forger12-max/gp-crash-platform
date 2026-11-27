@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { Button, Card, Chip, EmptyState, Skeleton } from "@gp/ui";
+import { Badge, Button, Card, EmptyState, Skeleton } from "@gp/ui";
 import { endpoints } from "../../api/client.js";
 import { hapticNotification } from "../../lib/native-bridge.js";
 
@@ -9,32 +9,12 @@ type ProgressItem = { reward: Reward; reached: boolean; status: string; reason: 
 type Claim = { id: string; rewardCode: string; kind: string; amount: string; createdAt: string };
 
 const MISSIONS = [
-  { id: "explore-crash", title: "Ride the curve", description: "Open Aviator Crash and place a demo stake.", route: "/crash", xp: 50 },
-  { id: "explore-roulette", title: "Spin the wheel", description: "Visit Roulette and place a demo bet.", route: "/roulette", xp: 50 },
-  { id: "explore-blackjack", title: "Beat the dealer", description: "Open Blackjack and start a hand.", route: "/blackjack", xp: 50 },
-  { id: "tournament-arena", title: "Enter the arena", description: "Visit the tournament lobby.", route: "/tournaments", xp: 75 },
-  { id: "profile-customize", title: "Shape your identity", description: "Open your profile settings.", route: "/profile", xp: 40 },
-  { id: "leaderboard", title: "Check the ranks", description: "View the live leaderboard.", route: "/leaderboard", xp: 30 },
+  { id: "explore-crash", title: "Ride the curve", description: "Open Aviator Crash and place a demo stake.", route: "/crash" },
+  { id: "explore-roulette", title: "Spin the wheel", description: "Visit Roulette and place a demo bet.", route: "/roulette" },
+  { id: "explore-blackjack", title: "Beat the dealer", description: "Open Blackjack and start a hand.", route: "/blackjack" },
+  { id: "profile-customize", title: "Shape your identity", description: "Open your profile settings.", route: "/profile" },
+  { id: "leaderboard", title: "Check the ranks", description: "View the live leaderboard.", route: "/leaderboard" },
 ];
-
-function xpForMetric(metric: string, value: string, bestMultiplier: string) {
-  const n = Number(value || "0");
-  if (metric === "bets_placed") return n * 10;
-  if (metric === "winning_bets") return n * 25;
-  if (metric === "distinct_games") return n * 100;
-  if (metric === "deposit_count") return n * 50;
-  if (metric === "referrals") return n * 200;
-  if (metric === "total_wagered") return Math.floor(n) * 5;
-  if (metric === "best_multiplier") return Math.floor(Number(bestMultiplier || "0")) * 10;
-  return 0;
-}
-
-function levelFromXp(xp: number) {
-  const level = Math.max(1, Math.floor(Math.sqrt(xp / 100)) + 1);
-  const currentFloor = (level - 1) ** 2 * 100;
-  const nextFloor = level ** 2 * 100;
-  return { level, currentFloor, nextFloor, progress: Math.min(100, ((xp - currentFloor) / (nextFloor - currentFloor)) * 100) };
-}
 
 export function ProgressionScreen() {
   const navigate = useNavigate();
@@ -64,25 +44,11 @@ export function ProgressionScreen() {
     void load();
   }, []);
 
-  const xp = useMemo(() => {
-    if (!progress) return 0;
-    return progress.reduce((total, item) => total + xpForMetric(item.reward.metric, item.reward.target === item.reward.target ? "0" : "0", "0"), 0) + progress.reduce((total, item) => {
-      // use the player's actual stored progress value by reading the reward target threshold only as a floor;
-      // the rewards service exposes reached state, so award XP for reached rewards.
-      return total + (item.reached ? Number(item.reward.target) * 2 : 0);
-    }, 0);
-  }, [progress]);
-
-  // Better XP: derive from progress values is not exposed by the catalogue route, so use reached rewards + claims.
-  const derivedXp = useMemo(() => {
-    const reachedXp = (progress ?? []).reduce((t, i) => t + (i.reached ? Math.max(10, Number(i.reward.target) * 2) : 0), 0);
-    const claimXp = claims.length * 25;
-    return reachedXp + claimXp;
-  }, [progress, claims]);
-
-  const levelInfo = levelFromXp(derivedXp);
-  const completedAchievements = (progress ?? []).filter((p) => p.reached).length;
-  const completionPercent = progress && progress.length > 0 ? Math.round((completedAchievements / progress.length) * 100) : 0;
+  const completedAchievements = (progress ?? []).filter((item) => item.reached).length;
+  const totalAchievements = progress?.length ?? 0;
+  const completionWidth = totalAchievements > 0
+    ? `${(completedAchievements / totalAchievements) * 100}%`
+    : "0%";
 
   const claim = async (code: string) => {
     setClaiming(code);
@@ -111,15 +77,24 @@ export function ProgressionScreen() {
           <div className="flex items-center justify-between">
             <div>
               <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-[var(--accent)]">Player progression</p>
-              <h1 className="font-display text-[var(--text-2xl)] font-extrabold">Level {levelInfo.level}</h1>
+              <h1 className="font-display text-[var(--text-2xl)] font-extrabold">Rewards</h1>
             </div>
-            <Chip active>{derivedXp} XP</Chip>
+            <Badge tone={completedAchievements > 0 ? "success" : "neutral"}>
+              {completedAchievements}/{totalAchievements} unlocked
+            </Badge>
           </div>
-          <div className="h-3 overflow-hidden rounded-full bg-[var(--surface-2)]">
-            <div className="h-full rounded-full bg-brand transition-all duration-slow" style={{ width: `${levelInfo.progress}%` }} />
+          <div
+            className="h-3 overflow-hidden rounded-full bg-[var(--surface-2)]"
+            role="progressbar"
+            aria-label="Achievements unlocked"
+            aria-valuemin={0}
+            aria-valuemax={Math.max(1, totalAchievements)}
+            aria-valuenow={completedAchievements}
+          >
+            <div className="h-full rounded-full bg-brand transition-all duration-slow" style={{ width: completionWidth }} />
           </div>
           <p className="text-[var(--text-sm)] text-[var(--text-muted)]">
-            {Math.round(levelInfo.progress)}% to level {levelInfo.level + 1} · {completedAchievements}/{progress.length} achievements complete ({completionPercent}%)
+            Rewards below come from the server. Unlock achievements to claim them.
           </p>
         </div>
       </Card>
@@ -134,10 +109,7 @@ export function ProgressionScreen() {
                   <p className="font-display font-bold">{mission.title}</p>
                   <p className="text-[var(--text-sm)] text-[var(--text-muted)]">{mission.description}</p>
                 </div>
-                <div className="flex flex-col items-end gap-2">
-                  <span className="text-[var(--text-xs)] font-bold text-[var(--accent)]">+{mission.xp} XP</span>
-                  <Button size="sm" onClick={() => navigate(mission.route)}>Start</Button>
-                </div>
+                <Button size="sm" onClick={() => navigate(mission.route)}>Start</Button>
               </div>
             </Card>
           ))}
@@ -157,7 +129,7 @@ export function ProgressionScreen() {
                     {item.reward.metric.replace(/_/g, " ")} · target {item.reward.target}
                   </p>
                 </div>
-                <Chip active={item.reached}>{item.reached ? "Unlocked" : "Locked"}</Chip>
+                <Badge tone={item.reached ? "success" : "neutral"}>{item.reached ? "Unlocked" : "Locked"}</Badge>
               </div>
               {item.reached && item.reward.kind !== "monetary" ? (
                 <Button

@@ -1,47 +1,327 @@
-import { useId, type InputHTMLAttributes, type ReactNode } from "react";
+import {
+  useId,
+  useState,
+  type ChangeEvent,
+  type InputHTMLAttributes,
+  type ReactNode,
+  type TextareaHTMLAttributes,
+} from "react";
+import { Icon, type IconName } from "./icons.js";
+import { Spinner } from "./button.js";
 
 export interface InputProps extends InputHTMLAttributes<HTMLInputElement> {
   label?: string;
   hint?: string;
+  description?: string;
   error?: string;
+  success?: string;
   suffix?: ReactNode;
+  icon?: IconName;
+  loading?: boolean;
 }
 
-export function Input({ label, hint, error, suffix, className = "", ...rest }: InputProps) {
+export interface TextareaProps extends TextareaHTMLAttributes<HTMLTextAreaElement> {
+  label?: string;
+  hint?: string;
+  error?: string;
+}
+
+function FieldMessage({ id, error, success, hint }: { id: string; error?: string; success?: string; hint?: string }) {
+  if (error) return <span id={id} role="alert" className="ds-error">{error}</span>;
+  if (success) return <span id={id} className="ds-help" style={{ color: "var(--success)" }}>{success}</span>;
+  if (hint) return <span id={id} className="ds-help">{hint}</span>;
+  return null;
+}
+
+export function Input({
+  label,
+  hint,
+  description,
+  error,
+  success,
+  suffix,
+  icon,
+  loading = false,
+  className = "",
+  id,
+  disabled,
+  ...rest
+}: InputProps) {
   const generatedId = useId();
-  const inputId = rest.id ?? generatedId;
-  const hintId = `${inputId}-hint`;
-  const errorId = `${inputId}-error`;
+  const inputId = id ?? generatedId;
+  const message = description ?? hint;
+  const messageId = `${inputId}-message`;
+  const hasMessage = Boolean(error || success || message);
   return (
-    <label className="group flex flex-col gap-1.5">
-      {label ? (
-        <span className="text-[var(--text-xs)] font-bold uppercase tracking-[0.12em] text-[var(--text-muted)] transition-colors group-focus-within:text-[var(--accent)]">
-          {label}
-        </span>
-      ) : null}
+    <div className="ds-field">
+      {label ? <label className="ds-label" htmlFor={inputId}>{label}</label> : null}
       <span className="relative flex items-center">
+        {icon ? (
+          <span aria-hidden className="pointer-events-none absolute left-3 text-[var(--text-muted)]">
+            <Icon name={icon} size={16} />
+          </span>
+        ) : null}
         <input
           {...rest}
           id={inputId}
+          disabled={disabled || loading}
+          aria-busy={loading || undefined}
           aria-invalid={error ? true : undefined}
-          aria-describedby={error ? errorId : hint ? hintId : undefined}
+          aria-describedby={hasMessage ? messageId : undefined}
           className={[
-            "h-12 w-full rounded-[var(--radius-input)] border bg-[var(--surface-2)] px-3",
-            "text-[var(--text-base)] text-[var(--text)] placeholder:text-[color-mix(in_srgb,var(--text-muted)_70%,transparent)]",
-            "shadow-[inset_0_1px_2px_rgba(0,0,0,.18)] transition-all duration-press",
-            "focus:outline-none focus:ring-2 focus:ring-[var(--info)] focus:border-transparent",
-            error ? "border-[var(--danger)]" : "border-[var(--border)] hover:border-[color-mix(in_srgb,var(--primary)_40%,var(--border))]",
+            "ds-control ds-focusable",
+            icon ? "pl-10" : "",
+            suffix ? "pr-10" : "",
             className,
-          ].join(" ")}
+          ].filter(Boolean).join(" ")}
         />
-        {suffix ? <span className="absolute right-3 text-[var(--text-sm)] text-[var(--text-muted)]">{suffix}</span> : null}
+        {loading ? (
+          <span className="absolute right-3 text-[var(--brand-cyan)]"><Spinner size={16} /></span>
+        ) : suffix ? (
+          <span className="absolute right-3 text-[var(--text-sm)] text-[var(--text-muted)]">{suffix}</span>
+        ) : null}
       </span>
-      {error ? (
-        <span id={errorId} role="alert" className="text-[var(--text-xs)] font-semibold text-[var(--danger)]">{error}</span>
-      ) : hint ? (
-        <span id={hintId} className="text-[var(--text-xs)] text-[var(--text-muted)]">{hint}</span>
-      ) : null}
-    </label>
+      {hasMessage ? <FieldMessage id={messageId} error={error} success={success} hint={message} /> : null}
+    </div>
+  );
+}
+
+export function Textarea({
+  label,
+  hint,
+  error,
+  rows = 4,
+  className = "",
+  id,
+  ...rest
+}: TextareaProps) {
+  const generatedId = useId();
+  const fieldId = id ?? generatedId;
+  const messageId = `${fieldId}-message`;
+  const message = hint;
+  return (
+    <div className="ds-field">
+      {label ? <label className="ds-label" htmlFor={fieldId}>{label}</label> : null}
+      <textarea
+        {...rest}
+        id={fieldId}
+        rows={rows}
+        aria-invalid={error ? true : undefined}
+        aria-describedby={error || message ? messageId : undefined}
+        className={`ds-control ds-control--textarea ds-focusable ${className}`.trim()}
+      />
+      {error || message ? <FieldMessage id={messageId} error={error} hint={message} /> : null}
+    </div>
+  );
+}
+
+export function PasswordInput(props: Omit<InputProps, "type" | "suffix">) {
+  const [visible, setVisible] = useState(false);
+  return (
+    <Input
+      {...props}
+      type={visible ? "text" : "password"}
+      suffix={
+        <button
+          type="button"
+          aria-label={visible ? "Hide password" : "Show password"}
+          aria-pressed={visible}
+          onClick={() => setVisible((v) => !v)}
+          className="ds-focusable grid min-h-11 min-w-11 place-items-center rounded-[var(--radius-sm)] text-[var(--text-muted)] hover:text-[var(--text-strong)]"
+        >
+          <Icon name={visible ? "eye-off" : "eye"} size={16} />
+        </button>
+      }
+    />
+  );
+}
+
+export function SearchInput({ onClear, ...props }: Omit<InputProps, "type"> & { onClear?: () => void }) {
+  return (
+    <Input
+      {...props}
+      type="search"
+      icon="search"
+      suffix={
+        props.value && onClear ? (
+          <button
+            type="button"
+            aria-label="Clear search"
+            onClick={onClear}
+            className="ds-focusable grid min-h-11 min-w-11 place-items-center rounded-[var(--radius-sm)] text-[var(--text-muted)] hover:text-[var(--text-strong)]"
+          >
+            <Icon name="close" size={14} />
+          </button>
+        ) : undefined
+      }
+    />
+  );
+}
+
+export function EmailInput(props: Omit<InputProps, "type">) {
+  return <Input {...props} type="email" icon="send" autoComplete="email" />;
+}
+
+export function NumberInput(props: Omit<InputProps, "type">) {
+  return <Input {...props} type="number" inputMode="decimal" />;
+}
+
+export function DateInput(props: Omit<InputProps, "type">) {
+  return <Input {...props} type="date" icon="calendar" />;
+}
+
+export function Checkbox({
+  label,
+  description,
+  className = "",
+  ...rest
+}: Omit<InputHTMLAttributes<HTMLInputElement>, "type"> & { label: string; description?: string }) {
+  const generatedId = useId();
+  const id = rest.id ?? generatedId;
+  return (
+    <div className={`ds-field ${className}`.trim()}>
+      <label className="ds-choice" htmlFor={id}>
+        <input {...rest} id={id} type="checkbox" />
+        <span>{label}</span>
+      </label>
+      {description ? <span className="ds-help">{description}</span> : null}
+    </div>
+  );
+}
+
+export function RadioGroup({
+  label,
+  name,
+  value,
+  options,
+  onChange,
+  disabled,
+}: {
+  label: string;
+  name: string;
+  value: string;
+  options: Array<{ value: string; label: string; description?: string }>;
+  onChange: (value: string) => void;
+  disabled?: boolean;
+}) {
+  return (
+    <fieldset className="ds-field" disabled={disabled}>
+      <legend className="ds-label">{label}</legend>
+      {options.map((option) => (
+        <label key={option.value} className="ds-choice">
+          <input
+            type="radio"
+            name={name}
+            value={option.value}
+            checked={value === option.value}
+            onChange={() => onChange(option.value)}
+          />
+          <span>
+            {option.label}
+            {option.description ? <span className="ds-help ml-2">{option.description}</span> : null}
+          </span>
+        </label>
+      ))}
+    </fieldset>
+  );
+}
+
+export function Slider({
+  label,
+  value,
+  min = 0,
+  max = 100,
+  step = 1,
+  onChange,
+  disabled,
+  description,
+}: {
+  label: string;
+  value: number;
+  min?: number;
+  max?: number;
+  step?: number;
+  onChange: (value: number) => void;
+  disabled?: boolean;
+  description?: string;
+}) {
+  const id = useId();
+  return (
+    <div className="ds-field">
+      <div className="flex items-center justify-between gap-2">
+        <label className="ds-label" htmlFor={id}>{label}</label>
+        <output htmlFor={id} className="ds-numeric text-[var(--text-sm)] font-bold text-[var(--text-strong)]">{value}</output>
+      </div>
+      <input
+        id={id}
+        className="ds-slider ds-focusable"
+        type="range"
+        min={min}
+        max={max}
+        step={step}
+        value={value}
+        disabled={disabled}
+        onChange={(event: ChangeEvent<HTMLInputElement>) => onChange(Number(event.target.value))}
+      />
+      {description ? <span className="ds-help">{description}</span> : null}
+    </div>
+  );
+}
+
+export function OtpInput({
+  length = 6,
+  value,
+  onChange,
+  onComplete,
+  label = "Verification code",
+  disabled,
+  error,
+}: {
+  length?: number;
+  value: string;
+  onChange: (next: string) => void;
+  onComplete?: (code: string) => void;
+  label?: string;
+  disabled?: boolean;
+  error?: string;
+}) {
+  const ids = useId();
+  const digits = Array.from({ length }, (_, i) => value[i] ?? "");
+  const update = (index: number, raw: string) => {
+    const digit = raw.replace(/\D/g, "").slice(-1);
+    const next = [...digits];
+    next[index] = digit;
+    const joined = next.join("");
+    onChange(joined);
+    if (joined.length === length && digit) onComplete?.(joined);
+  };
+  return (
+    <div className="ds-field" role="group" aria-label={label}>
+      <div className="ds-otp">
+        {digits.map((digit, index) => (
+          <input
+            key={`${ids}-${index}`}
+            className="ds-control ds-focusable"
+            inputMode="numeric"
+            autoComplete={index === 0 ? "one-time-code" : "off"}
+            maxLength={1}
+            value={digit}
+            disabled={disabled}
+            aria-label={`${label} digit ${index + 1}`}
+            aria-invalid={error ? true : undefined}
+            onChange={(event) => update(index, event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Backspace" && !digits[index] && index > 0) {
+                const target = document.getElementById(`${ids}-${index - 1}`);
+                target?.focus();
+              }
+            }}
+            id={`${ids}-${index}`}
+          />
+        ))}
+      </div>
+      {error ? <span className="ds-error" role="alert">{error}</span> : null}
+    </div>
   );
 }
 
@@ -132,9 +412,9 @@ export function AmountInput({
           aria-label="Decrease amount"
           disabled={disabled}
           onClick={() => bump(0.5)}
-          className="glass grid h-12 w-12 shrink-0 place-items-center rounded-[var(--radius-input)] text-[var(--text-xl)] font-bold transition-colors hover:border-[var(--primary)] disabled:opacity-50"
+          className="ds-button ds-button--secondary ds-button--icon ds-focusable"
         >
-          −
+          <Icon name="minus" size={18} />
         </button>
         <div className="relative flex-1">
           <input
@@ -143,7 +423,7 @@ export function AmountInput({
             disabled={disabled}
             value={value}
             onChange={(e) => onChange(sanitizeAmountInput(e.target.value))}
-            className="tabular-nums h-14 w-full rounded-[var(--radius-input)] border border-[var(--border)] bg-[var(--surface-2)] px-3 pr-10 text-center font-display text-[var(--text-xl)] font-bold text-[var(--text)] shadow-[inset_0_1px_2px_rgba(0,0,0,.18)] outline-none transition-shadow focus:border-transparent focus:ring-2 focus:ring-[var(--primary)]"
+            className="ds-control ds-focusable ds-numeric h-14 text-center text-[var(--text-xl)] font-bold pr-10"
             aria-label={label}
           />
           <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[var(--text-sm)] text-[var(--text-muted)]">
@@ -155,24 +435,16 @@ export function AmountInput({
           aria-label="Increase amount"
           disabled={disabled}
           onClick={() => bump(2)}
-          className="glass grid h-12 w-12 shrink-0 place-items-center rounded-[var(--radius-input)] text-[var(--text-xl)] font-bold transition-colors hover:border-[var(--primary)] disabled:opacity-50"
+          className="ds-button ds-button--secondary ds-button--icon ds-focusable"
         >
-          +
+          <Icon name="plus" size={18} />
         </button>
       </div>
       <div className="grid grid-cols-4 gap-2">
-        <QuickButton onClick={() => bump(0.5)} disabled={disabled}>
-          ½
-        </QuickButton>
-        <QuickButton onClick={() => bump(2)} disabled={disabled}>
-          ×2
-        </QuickButton>
-        <QuickButton onClick={() => clampTo(min, "min")} disabled={disabled || !min}>
-          Min
-        </QuickButton>
-        <QuickButton onClick={() => clampTo(max, "max")} disabled={disabled || !max}>
-          Max
-        </QuickButton>
+        <QuickButton onClick={() => bump(0.5)} disabled={disabled}>½</QuickButton>
+        <QuickButton onClick={() => bump(2)} disabled={disabled}>×2</QuickButton>
+        <QuickButton onClick={() => clampTo(min, "min")} disabled={disabled || !min}>Min</QuickButton>
+        <QuickButton onClick={() => clampTo(max, "max")} disabled={disabled || !max}>Max</QuickButton>
       </div>
     </div>
   );
@@ -192,7 +464,7 @@ function QuickButton({
       type="button"
       onClick={onClick}
       disabled={disabled}
-      className="min-h-11 rounded-[var(--radius-input)] border border-[var(--border)] bg-[var(--surface)] text-[var(--text-sm)] font-bold text-[var(--text-muted)] transition-all hover:-translate-y-0.5 hover:border-[color-mix(in_srgb,var(--primary)_50%,transparent)] hover:text-[var(--text)] disabled:opacity-50"
+      className="ds-button ds-button--secondary ds-button--sm ds-focusable text-[var(--text-muted)] hover:text-[var(--text-strong)]"
     >
       {children}
     </button>

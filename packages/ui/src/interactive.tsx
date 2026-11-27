@@ -1,4 +1,7 @@
-import { useEffect, useRef, type ReactNode, type RefObject } from "react";
+import { useEffect, useId, useRef, type ReactNode, type RefObject } from "react";
+import { Icon, type IconName } from "./icons.js";
+import { Button } from "./button.js";
+import { useListNavigation } from "./interactions.js";
 
 /** Allow the overlay to be dismissed with Escape, but only while it is open. */
 export function useEscape(onClose: () => void, active: boolean): void {
@@ -65,20 +68,32 @@ export function IconButton({
   children,
   onClick,
   label,
+  icon,
+  variant = "secondary",
+  disabled,
+  className = "",
 }: {
-  children: ReactNode;
+  children?: ReactNode;
   onClick: () => void;
   label: string;
+  icon?: IconName;
+  variant?: "secondary" | "ghost" | "outlined" | "danger";
+  disabled?: boolean;
+  className?: string;
 }) {
   return (
-    <button
+    <Button
       type="button"
       aria-label={label}
       onClick={onClick}
-      className="glass flex min-h-11 min-w-11 items-center justify-center rounded-[var(--radius-input)] text-[var(--text)] transition-colors hover:border-[var(--primary)]"
+      disabled={disabled}
+      variant={variant}
+      iconOnly
+      magnetic={false}
+      className={className}
     >
-      {children}
-    </button>
+      {icon ? <Icon name={icon} size={18} /> : children}
+    </Button>
   );
 }
 
@@ -93,7 +108,7 @@ export function Avatar({
   return (
     <div
       aria-hidden
-      className="grid shrink-0 place-items-center rounded-full font-display font-bold text-white shadow-md ring-2 ring-[color-mix(in_srgb,var(--primary)_35%,transparent)]"
+      className="grid shrink-0 place-items-center rounded-full font-display font-bold text-[var(--text-on-accent)] shadow-md ring-2 ring-[color-mix(in_srgb,var(--primary)_35%,transparent)]"
       style={{
         width: size,
         height: size,
@@ -121,14 +136,52 @@ export function ProgressBar({
       aria-valuenow={Math.round(clamped)}
       aria-valuemin={0}
       aria-valuemax={100}
-      className="relative h-2.5 overflow-hidden rounded-full bg-[var(--surface-2)] ring-1 ring-[var(--hairline)]"
+      className="ds-progress-track"
     >
       <div
-        className="relative h-full overflow-hidden rounded-full transition-[width] duration-slow ease-out"
-        style={{ width: `${clamped}%`, background: "var(--grad-brand)", boxShadow: "0 0 14px color-mix(in srgb, var(--primary) 60%, transparent)" }}
-      >
-        <span aria-hidden className="absolute inset-0 animate-shimmer bg-[linear-gradient(100deg,transparent_30%,rgba(255,255,255,.35)_50%,transparent_70%)] bg-[length:200%_100%]" />
-      </div>
+        className="ds-progress-fill"
+        style={{ width: `${clamped}%` }}
+      />
+    </div>
+  );
+}
+
+export function ProgressRing({
+  percent,
+  label,
+  size = 72,
+}: {
+  percent: number;
+  label?: string;
+  size?: number;
+}) {
+  const clamped = Math.max(0, Math.min(100, percent));
+  const radius = (size - 10) / 2;
+  const circumference = 2 * Math.PI * radius;
+  return (
+    <div
+      role="progressbar"
+      aria-label={label ?? "Progress"}
+      aria-valuenow={Math.round(clamped)}
+      aria-valuemin={0}
+      aria-valuemax={100}
+      style={{ width: size, height: size }}
+    >
+      <svg className="ds-chart" viewBox={`0 0 ${size} ${size}`} width={size} height={size}>
+        <circle cx={size / 2} cy={size / 2} r={radius} fill="none" stroke="var(--surface-sunken)" strokeWidth="6" />
+        <circle
+          cx={size / 2}
+          cy={size / 2}
+          r={radius}
+          fill="none"
+          stroke="var(--brand-cyan)"
+          strokeWidth="6"
+          strokeLinecap="round"
+          strokeDasharray={circumference}
+          strokeDashoffset={circumference * (1 - clamped / 100)}
+          transform={`rotate(-90 ${size / 2} ${size / 2})`}
+        />
+      </svg>
     </div>
   );
 }
@@ -137,28 +190,43 @@ export function Tabs({
   tabs,
   active,
   onChange,
+  label = "Sections",
 }: {
   tabs: Array<{ id: string; label: string }>;
   active: string;
   onChange: (id: string) => void;
+  label?: string;
 }) {
+  const activeIndex = Math.max(0, tabs.findIndex((tab) => tab.id === active));
+  const refs = useRef<Array<HTMLButtonElement | null>>([]);
+  const onKeyDown = useListNavigation(
+    tabs.length,
+    activeIndex,
+    (index) => {
+      const next = tabs[index];
+      if (!next) return;
+      onChange(next.id);
+      refs.current[index]?.focus();
+    },
+    "horizontal",
+  );
   return (
-    <div role="tablist" className="glass flex gap-1 rounded-[var(--radius-chip)] p-1">
-      {tabs.map((t) => (
+    <div role="tablist" aria-label={label} className="ds-nav glass rounded-[var(--radius-chip)] p-1" onKeyDown={onKeyDown}>
+      {tabs.map((tab, index) => (
         <button
-          key={t.id}
+          key={tab.id}
+          ref={(node) => { refs.current[index] = node; }}
           type="button"
           role="tab"
-          aria-selected={active === t.id}
-          onClick={() => onChange(t.id)}
+          tabIndex={index === activeIndex ? 0 : -1}
+          aria-selected={active === tab.id}
+          onClick={() => onChange(tab.id)}
           className={[
-            "min-h-10 flex-1 rounded-[var(--radius-chip)] px-3 text-[var(--text-sm)] font-bold transition-all duration-press ease-out",
-            active === t.id
-              ? "bg-brand text-white shadow-glow"
-              : "text-[var(--text-muted)] hover:text-[var(--text)]",
+            "ds-nav__item ds-focusable min-h-10 flex-1 rounded-[var(--radius-chip)] px-3 text-[var(--text-sm)] font-bold",
+            active === tab.id ? "ds-nav__item--active" : "text-[var(--text-muted)]",
           ].join(" ")}
         >
-          {t.label}
+          {tab.label}
         </button>
       ))}
     </div>
@@ -184,19 +252,13 @@ export function Switch({
       aria-label={label}
       disabled={disabled}
       onClick={() => onChange(!value)}
-      className="relative h-7 w-12 shrink-0 rounded-full border border-[var(--hairline)] transition-all duration-press disabled:cursor-not-allowed disabled:opacity-50"
-      style={{
-        background: value
-          ? "var(--grad-success)"
-          : "var(--surface-2)",
-        boxShadow: value ? "var(--shadow-glow-success)" : "none",
-      }}
+      className={[
+        "ds-switch ds-focusable relative h-7 w-12 shrink-0 rounded-full border transition-all duration-press",
+        value ? "ds-switch--on" : "border-[var(--border)] bg-[var(--surface-sunken)]",
+      ].join(" ")}
     >
-      <span
-        className="absolute top-0.5 grid h-6 w-6 place-items-center rounded-full bg-white text-[9px] shadow-md transition-all duration-press ease-out"
-        style={{ left: value ? 22 : 2 }}
-      >
-        {value ? <span aria-hidden className="text-[var(--success)]">✓</span> : null}
+      <span className="ds-switch__thumb" aria-hidden>
+        {value ? <Icon name="check" size={10} /> : null}
       </span>
     </button>
   );
@@ -207,115 +269,173 @@ export function Select({
   value,
   onChange,
   options,
+  hint,
+  error,
+  disabled,
 }: {
   label?: string;
   value: string;
   onChange: (v: string) => void;
   options: Array<{ value: string; label: string }>;
+  hint?: string;
+  error?: string;
+  disabled?: boolean;
 }) {
+  const generatedId = useId();
+  const id = generatedId;
   return (
-    <label className="flex flex-col gap-1">
-      {label ? (
-        <span className="text-[var(--text-xs)] font-bold uppercase tracking-wide text-[var(--text-muted)]">
-          {label}
-        </span>
-      ) : null}
+    <div className="ds-field">
+      {label ? <label className="ds-label" htmlFor={id}>{label}</label> : null}
       <select
+        id={id}
         value={value}
-        onChange={(e) => onChange(e.target.value)}
-        className="h-12 w-full rounded-[var(--radius-input)] border border-[var(--border)] bg-[var(--surface-2)] px-3 text-[var(--text-base)] text-[var(--text)] transition-shadow focus:outline-none focus:ring-2 focus:ring-[var(--info)]"
+        disabled={disabled}
+        aria-invalid={error ? true : undefined}
+        aria-describedby={error || hint ? `${id}-message` : undefined}
+        onChange={(event) => onChange(event.target.value)}
+        className="ds-control ds-focusable appearance-none pr-10"
       >
-        {options.map((o) => (
-          <option key={o.value} value={o.value}>
-            {o.label}
-          </option>
+        {options.map((option) => (
+          <option key={option.value} value={option.value}>{option.label}</option>
         ))}
       </select>
-    </label>
+      {error ? <span id={`${id}-message`} role="alert" className="ds-error">{error}</span> : hint ? <span id={`${id}-message`} className="ds-help">{hint}</span> : null}
+    </div>
   );
 }
+
+/* ---------- overlays ---------- */
+
+export type DialogVariant =
+  | "standard"
+  | "confirmation"
+  | "auth"
+  | "game"
+  | "transaction"
+  | "vip"
+  | "tournament"
+  | "profile"
+  | "settings"
+  | "immersive";
+export type DialogSize = "sm" | "md" | "lg" | "full";
+
+export interface DialogProps {
+  open: boolean;
+  onClose: () => void;
+  title: string;
+  description?: string;
+  children: ReactNode;
+  actions?: ReactNode;
+  variant?: DialogVariant;
+  size?: DialogSize;
+  className?: string;
+}
+
+const DIALOG_SIZES: Record<DialogSize, string> = {
+  sm: "",
+  md: "ds-dialog--wide",
+  lg: "ds-dialog--wide",
+  full: "ds-dialog--immersive",
+};
+
+export function Dialog({
+  open,
+  onClose,
+  title,
+  description,
+  children,
+  actions,
+  variant = "standard",
+  size = "sm",
+  className = "",
+}: DialogProps) {
+  const ref = useRef<HTMLDivElement>(null);
+  const titleId = useId();
+  useEscape(onClose, open);
+  useScrollLock(open);
+  useFocusTrap(ref, open);
+  if (!open) return null;
+  return (
+    <div className="fixed inset-0 z-[var(--z-modal)] grid place-items-center p-4" role="presentation">
+      <button type="button" aria-label="Close dialog" onClick={onClose} className="ds-backdrop ds-focusable" />
+      <div
+        ref={ref}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        data-variant={variant}
+        className={[
+          "ds-dialog",
+          DIALOG_SIZES[size],
+          variant === "immersive" ? "ds-dialog--immersive" : "",
+          className,
+        ].filter(Boolean).join(" ")}
+      >
+        <div className="ds-dialog__header">
+          <div className="min-w-0">
+            <h2 id={titleId} className="ds-dialog__title">{title}</h2>
+            {description ? <p className="ds-help mt-1">{description}</p> : null}
+          </div>
+          <IconButton label="Close dialog" icon="close" variant="ghost" onClick={onClose} />
+        </div>
+        <div className="ds-dialog__body">{children}</div>
+        {actions ? <div className="ds-dialog__footer">{actions}</div> : null}
+      </div>
+    </div>
+  );
+}
+
+/** Semantic alias for the shared dialog architecture. */
+export function Modal(props: DialogProps) {
+  return <Dialog {...props} />;
+}
+
+export type SheetSide = "bottom" | "left" | "right";
 
 export function Sheet({
   open,
   onClose,
   title,
   children,
+  side = "bottom",
+  id,
+  className = "",
 }: {
   open: boolean;
   onClose: () => void;
   title?: string;
   children: ReactNode;
+  side?: SheetSide;
+  id?: string;
+  className?: string;
 }) {
   const ref = useRef<HTMLDivElement>(null);
+  const titleId = useId();
   useEscape(onClose, open);
   useScrollLock(open);
   useFocusTrap(ref, open);
   if (!open) return null;
   return (
-    <div className="fixed inset-0 z-[var(--z-overlay)]" role="dialog" aria-modal="true" aria-label={title ?? "Sheet"}>
-      <button
-        type="button"
-        aria-label="Close"
-        onClick={onClose}
-        className="absolute inset-0 animate-fade-in bg-black/65 backdrop-blur-sm"
-      />
+    <div className="fixed inset-0 z-[var(--z-modal)]" role="presentation">
+      <button type="button" aria-label="Close panel" onClick={onClose} className="ds-backdrop ds-focusable" />
       <div
         ref={ref}
-        className="safe-bottom glass absolute inset-x-0 bottom-0 max-h-[85vh] overflow-y-auto rounded-t-[var(--radius-xl)] border-t p-4 shadow-lg animate-sheet-in"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={title ? titleId : undefined}
+        aria-label={title ? undefined : "Panel"}
+        data-side={side}
+        id={id}
+        className={`ds-sheet ds-sheet--${side} ds-dialog ds-focusable safe-bottom ${className}`.trim()}
       >
-        <div aria-hidden className="mx-auto mb-3 h-1 w-10 rounded-full bg-[color-mix(in_srgb,var(--text-muted)_40%,transparent)]" />
+        {side === "bottom" ? <div aria-hidden className="mx-auto mb-3 h-1 w-10 rounded-full bg-[var(--border-strong)]" /> : null}
         {title ? (
-          <div className="mb-3 flex items-center justify-between">
-            <h2 className="font-display text-[var(--text-lg)] font-bold text-[var(--text)]">{title}</h2>
-            <button
-              type="button"
-              aria-label="Close sheet"
-              onClick={onClose}
-              className="grid min-h-11 min-w-11 place-items-center rounded-[var(--radius-input)] border border-[var(--border)] bg-[var(--surface-2)]"
-            >
-              ✕
-            </button>
+          <div className="ds-dialog__header">
+            <h2 id={titleId} className="ds-dialog__title">{title}</h2>
+            <IconButton label="Close panel" icon="close" variant="ghost" onClick={onClose} />
           </div>
         ) : null}
-        {children}
-      </div>
-    </div>
-  );
-}
-
-export function Dialog({
-  open,
-  onClose,
-  title,
-  children,
-  actions,
-}: {
-  open: boolean;
-  onClose: () => void;
-  title: string;
-  children: ReactNode;
-  actions?: ReactNode;
-}) {
-  const ref = useRef<HTMLDivElement>(null);
-  useEscape(onClose, open);
-  useScrollLock(open);
-  useFocusTrap(ref, open);
-  if (!open) return null;
-  return (
-    <div className="fixed inset-0 z-[var(--z-overlay)] grid place-items-center p-4" role="dialog" aria-modal="true" aria-label={title}>
-      <button
-        type="button"
-        aria-label="Close"
-        onClick={onClose}
-        className="absolute inset-0 animate-fade-in bg-black/65 backdrop-blur-sm"
-      />
-      <div
-        ref={ref}
-        className="glass relative w-full max-w-md rounded-[var(--radius-lg)] p-5 shadow-lg animate-sheet-in"
-      >
-        <h2 className="mb-2 font-display text-[var(--text-lg)] font-bold text-[var(--text)]">{title}</h2>
-        {children}
-        {actions ? <div className="mt-4 flex gap-2">{actions}</div> : null}
+        <div className="ds-dialog__body">{children}</div>
       </div>
     </div>
   );
@@ -345,33 +465,17 @@ export function ConfirmDialog({
       open={open}
       onClose={onClose}
       title={title}
+      variant="confirmation"
+      size="sm"
       actions={
         <>
-          <button
-            type="button"
-            onClick={onClose}
-            disabled={loading}
-            className="min-h-11 flex-1 rounded-[var(--radius-input)] border border-[var(--border)] bg-[var(--surface-2)] px-3 font-bold disabled:opacity-50"
-          >
-            Cancel
-          </button>
-          <button
-            type="button"
-            onClick={onConfirm}
-            disabled={loading}
-            className="min-h-11 flex-1 rounded-[var(--radius-input)] bg-brand px-3 font-bold text-white shadow-glow disabled:opacity-50"
-          >
-            {loading ? "Working…" : confirmLabel}
-          </button>
+          <Button variant="ghost" onClick={onClose} disabled={loading}>Cancel</Button>
+          <Button variant="danger" onClick={onConfirm} loading={loading} leftIcon="check">{confirmLabel}</Button>
         </>
       }
     >
-      <p className="text-[var(--text-sm)] text-[var(--text-muted)]">{body}</p>
-      {error ? (
-        <p role="alert" className="mt-3 rounded-[var(--radius-input)] border border-[color-mix(in_srgb,var(--danger)_35%,transparent)] bg-[color-mix(in_srgb,var(--danger)_12%,transparent)] p-3 text-[var(--text-sm)] font-semibold text-[var(--danger)]">
-          {error}
-        </p>
-      ) : null}
+      <p className="ds-body">{body}</p>
+      {error ? <p role="alert" className="ds-error mt-3 rounded-[var(--radius-input)] border border-[color-mix(in_srgb,var(--danger)_35%,transparent)] bg-[color-mix(in_srgb,var(--danger)_12%,transparent)] p-3">{error}</p> : null}
     </Dialog>
   );
 }

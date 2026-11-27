@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import { randomUUID } from "node:crypto";
-import type { EventBus } from "@gp/event-bus";
+import type { EventBus, EventEnvelope } from "@gp/event-bus";
 
 import {
   buildTournamentsService,
@@ -86,11 +86,30 @@ class FakeTournamentsRepository implements TournamentsRepository {
     t.prizePool = (Number(t.prizePool) + Number(stake)).toFixed(8);
     return { ok: true as const, entryId: entry.id, entries: mine.length + 1 };
   }
+  async releaseEntry(tournamentId: string, entryId: string) {
+    const index = this.entries.findIndex((e) => e.id === entryId && e.tournamentId === tournamentId);
+    if (index < 0) return false;
+    const [entry] = this.entries.splice(index, 1);
+    const t = this.tournaments.find((x) => x.id === tournamentId);
+    if (t) t.prizePool = (Number(t.prizePool) - Number(entry!.stake)).toFixed(8);
+    return true;
+  }
   async recordPlay(input: { tournamentId: string; userId: string; winnings: string; bestMultiplier: string }) {
     const e = this.entries.find((x) => x.tournamentId === input.tournamentId && x.userId === input.userId);
     if (!e) return;
     e.winnings = (Number(e.winnings) + Number(input.winnings)).toFixed(8);
     e.bestMultiplier = String(Math.max(Number(e.bestMultiplier), Number(input.bestMultiplier)));
+  }
+  async activeTournamentForUser(userId: string): Promise<string | null> {
+    const now = Date.now();
+    const matches = this.entries
+      .filter((e) => e.userId === userId)
+      .map((e) => this.tournaments.find((t) => t.id === e.tournamentId))
+      .filter((t): t is TournamentRow => Boolean(t))
+      .filter((t) => t.status === "open" || t.status === "running")
+      .filter((t) => Date.parse(t.startsAt) <= now && now <= Date.parse(t.endsAt))
+      .sort((a, b) => Date.parse(b.startsAt) - Date.parse(a.startsAt));
+    return matches[0]?.id ?? null;
   }
   async standingsFor(tournamentId: string, limit: number): Promise<Array<Omit<Standing, "rank">>> {
     const byUser = new Map<string, { w: number; b: number }>();
@@ -136,6 +155,7 @@ interface Harness {
   debits: Array<{ userId: string; amount: string; idempotencyKey: string }>;
   credits: Array<{ userId: string; amount: string; idempotencyKey: string }>;
   announcements: string[];
+  settledConsumer: ((envelope: EventEnvelope) => Promise<void>) | null;
   setExcluded(v: boolean): void;
   setUnknown(v: boolean): void;
   setBalance(v: string): void;
@@ -149,13 +169,17 @@ async function harness(
   const debits: Harness["debits"] = [];
   const credits: Harness["credits"] = [];
   const announcements: string[] = [];
+  let settledConsumer: ((envelope: EventEnvelope) => Promise<void>) | null = null;
   let excluded = false;
   let unreachable = false;
   let balance = "1000.00000000";
 
   const bus = {
     publish: async () => undefined,
-    subscribe: async () => async () => undefined,
+    subscribe: async (handler: unknown) => {
+      settledConsumer = handler as (envelope: EventEnvelope) => Promise<void>;
+      return async () => undefined;
+    },
     close: async () => undefined,
   } as unknown as EventBus;
 
@@ -167,6 +191,7 @@ async function harness(
       REDIS_URL: "redis://localhost:6379",
       SERVICE_TOKEN: SERVICE,
       WALLET_URL: "http://wallet:3000",
+      RATELIMIT_MAX_REQUESTS: "10000",
       LOG_LEVEL: "silent",
       ...envOverrides,
     }),
@@ -204,6 +229,7 @@ async function harness(
 
   return {
     app, repo, debits, credits, announcements,
+    get settledConsumer() { return settledConsumer; },
     setExcluded: (v) => { excluded = v; },
     setUnknown: (v) => { unreachable = v; },
     setBalance: (v) => { balance = v; },
@@ -244,6 +270,23 @@ describe("tournaments service", () => {
     expect(h.debits[0]?.amount).toBe("10.00000000");
     // the fee is in the pool, so the prize money is the players' own
     expect(Number(h.repo.tournaments[0]?.prizePool)).toBe(10);
+  });
+
+  it("releases the reservation and credits nothing when the entry debit fails", async () => {
+    h = await harness({}, {
+      wallet: {
+        debit: async () => ({ ok: false, code: "INSUFFICIENT_FUNDS", message: "balance too low" }),
+      },
+    });
+    h.repo.tournaments.push(makeTournament());
+    const res = await h.app.inject({
+      method: "POST", url: "/v1/tournaments/winter-cup/enter", headers: asUser(), payload: {},
+    });
+    expect(res.statusCode).toBe(502);
+    // A failed debit must never mint a balance with a fresh refund key.
+    expect(h.credits).toHaveLength(0);
+    expect(h.repo.entries).toHaveLength(0);
+    expect(Number(h.repo.tournaments[0]?.prizePool)).toBe(0);
   });
 
   it("refuses a second entry from the same player", async () => {
@@ -315,6 +358,23 @@ describe("tournaments service", () => {
   it("requires authentication to enter", async () => {
     const res = await h.app.inject({ method: "POST", url: "/v1/tournaments/winter-cup/enter", payload: {} });
     expect(res.statusCode).toBe(401);
+  });
+
+  it("attributes game settlements to the entered player's live tournament", async () => {
+    await h.repo.tryReserveEntry("t-1", U1, "10.00000000");
+    expect(h.settledConsumer).not.toBeNull();
+
+    // The game service cannot know a tournament id; its event uses `multiplier`.
+    await h.settledConsumer!({
+      id: "01JTOURNAMENTBET0000000001",
+      type: "bet.settled",
+      publishedAt: new Date().toISOString(),
+      payload: { userId: U1, payout: "25.00000000", multiplier: "2.50", status: "cashed_out" },
+    } as never);
+
+    const standings = h.repo.entries.find((e) => e.userId === U1)!;
+    expect(standings.winnings).toBe("25.00000000");
+    expect(standings.bestMultiplier).toBe("2.5");
   });
 
   it("settles a finished tournament and pays the ladder", async () => {
@@ -449,6 +509,19 @@ describe("tournaments service", () => {
     expect(res.statusCode).toBe(401);
   });
 
+  it("rejects a zero entry fee before it reaches the positive-fee database constraint", async () => {
+    const res = await h.app.inject({
+      method: "POST", url: "/internal/tournaments", headers: asService(),
+      payload: {
+        code: "free-invalid", name: "Free Invalid", entryFee: "0.00000000",
+        startsAt: new Date().toISOString(), endsAt: new Date(Date.now() + 60_000).toISOString(),
+        payoutLadder: ["1.0"], maxEntries: 10,
+      },
+    });
+    expect(res.statusCode).toBe(400);
+    expect(h.repo.tournaments.some((t) => t.code === "free-invalid")).toBe(false);
+  });
+
   it("refuses to create a tournament with a fee above the deployment cap", async () => {
     h = await harness({ ENTRY_FEE_CAP: "50.00000000" });
     const res = await h.app.inject({
@@ -467,7 +540,7 @@ describe("tournaments service", () => {
     const res = await h.app.inject({
       method: "POST", url: "/internal/tournaments", headers: asService(),
       payload: {
-        code: "free-only", name: "Free", entryFee: "0.00000000",
+        code: "paid-only", name: "Paid", entryFee: "1.00000000",
         startsAt: new Date().toISOString(), endsAt: new Date(Date.now() + 60_000).toISOString(),
         payoutLadder: ["1.0"], maxEntries: 10,
       },

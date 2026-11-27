@@ -109,20 +109,46 @@ export function findDeployArtifactIssues(root = ROOT) {
   const issues = [];
   const required = {
     "infra/docker-compose.prod.yml": ["127.0.0.1:8080:8080", "IMAGE_TAG"],
-    ".github/workflows/deploy.yml": ["pnpm migrate", "docker-compose.prod.yml", "Rollback on failed smoke test", "apps/admin/Dockerfile"],
+    ".github/workflows/deploy.yml": ["pnpm migrate", "needs: [prepare, build]", "docker-compose.prod.yml", "Rollback on failed smoke test", "apps/admin/Dockerfile", "steps.pull-start.outputs.started == 'true'", "actions/workflows/ci.yml/runs?head_sha="],
     ".github/workflows/ota.yml": ["pnpm ota:publish", "OTA_SERVICE_TOKEN", "VITE_API_URL", "ota-${{ github.repository }}", "semver="],
     ".github/workflows/android.yml": ["verify --verbose", "ANDROID_KEYSTORE_BASE64", "cap add android"],
     ".github/workflows/release.yml": ["prerelease: ${{ contains(github.ref_name, '-') }}"],
     "scripts/k8s-generate.sh": ["infra/k8s", "gp-runtime"],
     "scripts/k8s-render.sh": ["__ADMIN_CIDRS__", "K8S_REDIS_HOST"],
     "scripts/k8s-check.sh": ["k8s-generate.sh", "readinessProbe"],
-    ".github/workflows/deploy-k8s.yml": ["k8s-render.sh", "KUBE_CONFIG", "Roll back on failed rollout", "kubectl apply -n gp", "steps.apply.outputs.started", "kubectl rollout status", "apps/admin/Dockerfile"],
+    ".github/workflows/deploy-k8s.yml": ["k8s-render.sh", "KUBE_CONFIG", "Roll back on failed rollout", "kubectl apply -n gp", "steps.apply.outputs.started", "kubectl rollout status", "needs: [prepare, build]", "apps/admin/Dockerfile", "actions/workflows/ci.yml/runs?head_sha="],
     ".github/workflows/ci.yml": ["git grep -lIE", "gitleaks"],
-    "docs/specs/09_DEPLOYMENT.md": ["kubectl apply -n gp", "kubectl create secret generic gp-runtime -n gp", "VITE_API_URL", "Load balancer → api-gateway (proxies /ws to realtime)", "APK_DOWNLOAD_URL"],
+    "scripts/predeploy/secret-scan.sh": ["git rev-parse --verify -q HEAD", "git grep -q --no-color -E -e", "could not be scanned"],
+    "docs/specs/09_DEPLOYMENT.md": ["kubectl apply -n gp", "kubectl create secret generic gp-runtime -n gp", "VITE_API_URL", "Load balancer → api-gateway (proxies /ws to realtime)", "APK_DOWNLOAD_URL", "scripts/integration-test.sh"],
+    "docs/BRANCH-PROTECTION.md": ["eight job names", '"dependencies"', "It is **not** a", "full-history scan"],
+    "docs/RELEASE.md": ["does **not** run on `v*` tag pushes", "A failed image build therefore cannot mutate the production DB.", "Only the service-side half is implemented"],
+    "docs/RUNBOOK.md": ["client-side bundle application and auto-rollback are"],
+    "docs/specs/06_FRONTEND.md": ["not shipped behaviour", "pnpm --filter @gp/web build"],
+    "docs/OPENCODE_MASTER_APK_PROMPT.md": ["pnpm --filter @gp/web build"],
+    "docs/specs/07_ANDROID_APK.md": ["Activating a bundle today does not change installed APKs"],
+    "docs/DECISIONS.md": ["`android.yml` workflow"],
+    "README.md": ["Player access tokens are short-lived", "The limiter fails closed", "pnpm migrate walks every service", "runs gitleaks on commits in", "pnpm --filter @gp/web dev"],
+    "vercel.json": ["pnpm --filter @gp/web build"],
     "apps/admin/Dockerfile": ["pnpm --filter @gp/admin build"],
     "apps/admin/nginx.conf": ["proxy_pass http://api-gateway:8080"],
-    "infra/k8s/secret-keys.txt": ["JWT_ACCESS_SECRET"],
+    "infra/k8s/secret-keys.txt": ["JWT_ACCESS_SECRET", "SEED_ADMIN_TOTP_SECRET"],
+    ".env.example": ["SEED_ADMIN_TOTP_SECRET"],
+    "services/admin-risk/src/seed.ts": ["SEED_ADMIN_TOTP_SECRET is required", "fromBase32"],
+    "services/admin-risk/src/index.ts": ["seedSuperAdmin(repo, env, app.log)"],
+    "docs/ENV.md": ["SEED_ADMIN_TOTP_SECRET"],
     "infra/k8s/kustomization.yaml": ["deployments.yaml"],
+    "services/promotions/src/index.ts": ["credit-bonus"],
+    "services/promotions/src/repo.ts": ["FOR UPDATE", "releaseClaim"],
+    "services/payment/src/app.ts": ["resolveIdempotencyKey"],
+    "services/rewards/migrations/002_processed_bet_events.cjs": ["processed_bet_events"],
+    "services/rewards/src/repo.ts": ["processed_bet_events"],
+    "services/vip/migrations/004_processed_bet_events.cjs": ["processed_bet_events"],
+    "services/vip/src/consumer.ts": ["accrueSettledBet"],
+    "services/admin-risk/src/app.ts": ["return pub(reply, bundles)", "this.token, bundle, this.fetchImpl"],
+    "services/game/src/app.ts": ["ensureLedgerRound(gameRow.id", "bet-rollback:${deterministicUuid(body.idempotencyKey)}"],
+    "services/tournaments/src/app.ts": ["releaseEntry(t.id, reserved.entryId)"],
+    "services/tournaments/src/repo.ts": ["releaseEntry"],
+    "services/wallet/migrations/006_currency_coin.cjs": ["FOR dup IN"],
   };
   for (const [file, needles] of Object.entries(required)) {
     const full = path.join(root, file);
@@ -140,6 +166,30 @@ export function findDeployArtifactIssues(root = ROOT) {
   const k8sDeploy = path.join(root, ".github/workflows/deploy-k8s.yml");
   if (existsSync(k8sDeploy) && /kubectl wait[^\n]*deployment --all/.test(readFileSync(k8sDeploy, "utf8"))) {
     issues.push("deploy-k8s.yml waits on every Deployment in gp instead of the applied set");
+  }
+  // The standalone great-gatsby stack has its own Dockerfiles. Each build script
+  // reads tsconfig.build.json, and --prod does not install the dev-only tsx loader.
+  const legacy = ["api-gateway", "auth", "chat", "codenames", "game-engine", "gin-rummy", "leaderboard", "pictionary", "realtime"];
+  for (const svc of legacy) {
+    const dockerfile = path.join(root, `great-gatsby/services/${svc}/Dockerfile`);
+    if (!existsSync(dockerfile)) {
+      issues.push(`great-gatsby/services/${svc}/Dockerfile is missing`);
+      continue;
+    }
+    const content = readFileSync(dockerfile, "utf8");
+    if (!content.includes(`COPY services/${svc}/tsconfig.build.json`)) {
+      issues.push(`great-gatsby/services/${svc}/Dockerfile does not copy tsconfig.build.json used by the build script`);
+    }
+    if (!content.includes('CMD ["node", "dist/index.js"]')) {
+      issues.push(`great-gatsby/services/${svc}/Dockerfile must start compiled dist/index.js without tsx`);
+    }
+  }
+  const realtimeDockerfile = path.join(root, "great-gatsby/services/realtime/Dockerfile");
+  if (existsSync(realtimeDockerfile)) {
+    const content = readFileSync(realtimeDockerfile, "utf8");
+    if (!content.includes("pnpm --filter @gg/realtime build") || /^\s*RUN\s+npm\s+ci/m.test(content)) {
+      issues.push("great-gatsby/services/realtime/Dockerfile cannot build: the workspace uses pnpm and has no npm lockfile");
+    }
   }
   return issues;
 }

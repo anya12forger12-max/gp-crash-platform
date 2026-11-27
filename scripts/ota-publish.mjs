@@ -24,6 +24,12 @@ import { fileURLToPath } from "node:url";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, "..");
+// The APK shell's version is the native version; the web package version is a
+// different release train. Hardcoding 1.0.0 here made every bundle from a
+// 0.1.0 shell fail the service's native gate before it could be applied.
+const DEFAULT_MIN_NATIVE_VERSION = JSON.parse(
+  readFileSync(path.join(ROOT, "apps/mobile/package.json"), "utf8"),
+).version;
 
 const CRC_TABLE = (() => {
   const table = new Uint32Array(256);
@@ -170,7 +176,7 @@ export function s3Authorization({ endpoint, bucket, key, region, accessKey, secr
 function parseArgs(argv) {
   const opts = {
     version: "",
-    minNativeVersion: "1.0.0",
+    minNativeVersion: DEFAULT_MIN_NATIVE_VERSION,
     mandatory: false,
     activate: false,
     skipBuild: false,
@@ -202,7 +208,7 @@ function parseArgs(argv) {
 const USAGE = `Usage: pnpm ota:publish [options]
 
   --version <semver>            bundle version (default: apps/web/package.json)
-  --min-native-version <semver> minimum APK version (default: 1.0.0)
+  --min-native-version <semver> minimum APK version (default: apps/mobile/package.json version)
   --mandatory                   mark the bundle as a forced update
   --activate                    activate after registering (default: inactive)
   --skip-build                  publish the existing apps/web/dist

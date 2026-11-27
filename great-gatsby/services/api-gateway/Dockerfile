@@ -11,6 +11,7 @@ COPY services/api-gateway/package.json ./services/api-gateway/package.json
 RUN pnpm install --frozen-lockfile
 
 COPY services/api-gateway/src ./services/api-gateway/src
+COPY services/api-gateway/tsconfig.build.json ./services/api-gateway/tsconfig.build.json
 RUN pnpm --filter @gg/api-gateway build
 
 # Runtime stage

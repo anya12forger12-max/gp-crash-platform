@@ -42,13 +42,10 @@ class AuthController extends Controller {
         $identity = $profile->identity();
         $ids = $profile->lookupIds();
 
-        // Provider ids are only unique per provider, so a bare id must never
-        // be used as a cross-provider account key. Prefer the namespaced
-        // identity; fall back to the legacy bare id only for existing rows.
+        // Provider ids are only unique per provider. Authenticate with the
+        // provider-qualified identity only; legacy bare ids are no longer
+        // trusted because they allow cross-provider account takeover.
         $u = User::where('user_id', $identity)->first();
-        if(!$u && count($ids) > 1) {
-            $u = User::where('user_id', $ids[1])->first();
-        }
 
         $ref_id = Cookie::get('ref');
         $ref = User::where('unique_id', $ref_id)->first();
@@ -65,8 +62,8 @@ class AuthController extends Controller {
         }
 
         if($u) {
-            // Upgrade legacy bare ids to the scoped identity so a different
-            // provider can never resolve to this account in the future.
+            // Keep the stored identity provider-qualified so a different
+            // provider can never resolve to this account.
             User::where('id', $u->id)->update([
                 'user_id'   => $identity,
                 'username'  => $profile->name,

@@ -7,6 +7,7 @@ import { configureStore } from "@reduxjs/toolkit";
 import { SplashScreen } from "../src/features/auth/splash-screen.js";
 import { sessionReducer, feedReducer, sessionEstablished } from "../src/app/store.js";
 import { isApkDownloadUrl, type AppVersionAnswer } from "../src/api/client.js";
+import packageJson from "../package.json";
 
 /**
  * The splash screen is where the mandatory-update gate lives, and it was not a gate.
@@ -25,6 +26,17 @@ const api = vi.hoisted(() => ({
   appVersion: vi.fn(),
   me: vi.fn(),
 }));
+
+const native = vi.hoisted(() => ({
+  appInfo: vi.fn(),
+}));
+
+vi.mock("../src/lib/native-bridge.js", async () => {
+  const actual = await vi.importActual<typeof import("../src/lib/native-bridge.js")>(
+    "../src/lib/native-bridge.js",
+  );
+  return { ...actual, getAppInfo: native.appInfo };
+});
 
 vi.mock("../src/api/client.js", async () => {
   const actual = await vi.importActual<typeof import("../src/api/client.js")>(
@@ -64,6 +76,9 @@ function renderSplash(store = freshStore()) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  // Capacitor's App.getInfo() reports the APK version, which is a separate
+  // release train from apps/web/package.json's bundle version.
+  native.appInfo.mockResolvedValue({ name: "Aviator", version: "1.4.2", build: "42" });
   // the service answers `data: { user }` (services/auth/src/app.ts /v1/auth/me)
   api.me.mockResolvedValue({ user: { id: "u1", username: "tester", role: "player" } });
   localStorage.clear();
@@ -87,6 +102,17 @@ describe("a mandatory update, on the splash screen", () => {
     // ...and, the part that used to be missing, no session was established behind it
     expect(api.me).not.toHaveBeenCalled();
     expect(screen.queryByRole("button", { name: /sign in/i })).toBeNull();
+  });
+
+  it("sends the APK version to the native gate, not the web bundle version", async () => {
+    api.appVersion.mockResolvedValue(answer({ updateAvailable: false, mandatory: false }));
+
+    renderSplash();
+
+    await waitFor(() => expect(api.appVersion).toHaveBeenCalled());
+    const [current, reportedNative] = api.appVersion.mock.calls[0] as [string, string];
+    expect(current).not.toBe("1.4.2");
+    expect(reportedNative).toBe("1.4.2");
   });
 
   it("offers only a reload, because the remedy is the new bundle", async () => {
@@ -113,10 +139,11 @@ describe("a mandatory update, on the splash screen", () => {
     await waitFor(() => expect(api.appVersion).toHaveBeenCalled());
 
     const [current, native] = api.appVersion.mock.calls[0]!;
-    // `0.1.0` is what apps/web/package.json says. Asserting against the manifest is
-    // the point: the literal used to be "1.0.0", so any future bump is covered too.
-    expect(current).toBe("0.1.0");
-    expect(native).toBe("0.1.0");
+    // Asserting against the manifest is the point: the literal used to be
+    // "1.0.0", so any future OTA version bump is covered too. The second
+    // argument is the APK shell version from Capacitor, not this value.
+    expect(current).toBe(packageJson.version);
+    expect(native).toBe("1.4.2");
     expect(current).not.toBe("1.0.0");
   });
 

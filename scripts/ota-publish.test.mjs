@@ -74,6 +74,11 @@ test("dry run produces a checksummed zip without a token or network", async () =
       { OTA_SERVICE_TOKEN: "must-not-be-used" },
     );
     assert.equal(manifest.version, "1.2.3");
+    assert.equal(
+      manifest.minNativeVersion,
+      JSON.parse(readFileSync(path.resolve("apps/mobile/package.json"), "utf8")).version,
+      "the publisher must gate on the APK version, not a hardcoded 1.0.0",
+    );
     assert.equal(manifest.fileCount, 2);
     const zip = readFileSync(path.join(out, manifest.filename));
     assert.equal(manifest.checksum, createHash("sha256").update(zip).digest("hex"));

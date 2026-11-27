@@ -12,10 +12,15 @@ dispatch with an explicit environment.
 
 Deployment order:
 
-1. CI lint/typecheck/test and build one image per service.
-2. `pnpm migrate` using the `DATABASE_URL` secret.
-3. Compose or Kubernetes rollout of the same image tag.
-4. Health smoke test (`/v1/health` on the gateway), then rollback on failure.
+1. `ci.yml` runs lint/typecheck/test and the other gates on `main` pushes and
+   pull requests. It does **not** run on `v*` tag pushes, so tag only a commit
+   whose CI run already passed; branch protection gates merges, not tags.
+2. The deploy workflow builds one image per service, tagged with the git SHA.
+3. `pnpm migrate` runs after the build job succeeds, using the `DATABASE_URL`
+   secret. A failed image build therefore cannot mutate the production DB.
+4. Compose or Kubernetes rollout of the same image tag, after build and
+   migrations both succeed.
+5. Health smoke test (`/v1/health` on the gateway), then rollback on failure.
 
 Rollback redeploys the previously recorded image tag. Do not roll back
 migrations; they are backward compatible by design.
@@ -25,9 +30,11 @@ migrations; they are backward compatible by design.
 `ota.yml` rebuilds `apps/web` with an HTTPS `VITE_API_URL`, zips `dist`,
 computes SHA-256, uploads the exact bytes and registers the version **inactive**.
 Concurrency is keyed by repository so a tag push and a manual dispatch cannot
-race on the same version. QA downloads the bundle, verifies the checksum and
-upgrades a test device before an operator activates it. A bad bundle is
-deactivated in admin; clients fall back automatically.
+race on the same version. Only the service-side half is implemented: installed
+APKs do not yet download, verify or apply bundles, so activation alone does not
+change a device. Keep bundles inactive until the client updater ships; then QA
+must verify the checksummed switch and rollback on a test device before an
+operator activates a version. A bad bundle is deactivated in admin.
 
 The version must be strict semver (`x.y.z` with optional `-+suffix`). Tags like
 `web-v1.2.3.4` are rejected before the build.

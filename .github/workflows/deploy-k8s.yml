@@ -24,6 +24,9 @@ on:
 permissions:
   contents: read
   packages: write
+  # Read-only: the CI gate below only lists workflow runs, it never dispatches
+  # CI (which would recurse) and never writes checks.
+  actions: read
 
 concurrency:
   # main (staging) and v* tags (production) share one kubeconfig/namespace.
@@ -112,6 +115,35 @@ jobs:
           } >> "$GITHUB_OUTPUT"
           echo "target=$target tag=$tag registry=$registry"
 
+      # Branch protection is unavailable on this plan, so ci.yml is advisory:
+      # without this gate a red push could still reach the cluster. Read the CI
+      # run for this exact commit and wait for its conclusion. Nothing is
+      # dispatched here, so this cannot create a recursive trigger. Tags must
+      # point at a commit that already ran CI on main; otherwise fail closed.
+      - name: Require green CI for this commit
+        if: steps.meta.outputs.enabled == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -uo pipefail
+          deadline=$((SECONDS + 1800))
+          while :; do
+            ci="$(gh api --paginate --slurp \
+              -H 'Accept: application/vnd.github+json' \
+              "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?head_sha=${GITHUB_SHA}&per_page=100" \
+              | jq -r 'map(.workflow_runs[]) | sort_by(.id) | last // empty | .status + ":" + (.conclusion // "null")')" || ci="api-error"
+            if [ "$ci" = "completed:success" ]; then
+              echo "CI succeeded for $GITHUB_SHA"
+              exit 0
+            fi
+            if [ "$SECONDS" -ge "$deadline" ]; then
+              echo "::error::CI did not succeed for $GITHUB_SHA (latest run: ${ci:-not started}); refusing to deploy" >&2
+              exit 1
+            fi
+            echo "waiting for CI on $GITHUB_SHA (latest run: ${ci:-not started})"
+            sleep 20
+          done
+
   build:
     name: build ${{ matrix.service.name }}
     needs: prepare
@@ -140,7 +172,9 @@ jobs:
 
   migrate:
     name: apply migrations
-    needs: prepare
+    # A failed image build must not mutate the production database. The deploy
+    # job still waits for both jobs, so rollout happens only after this succeeds.
+    needs: [prepare, build]
     if: needs.prepare.outputs.enabled == 'true'
     runs-on: ubuntu-latest
     env:
@@ -150,7 +184,7 @@ jobs:
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - name: Migrate every service schema

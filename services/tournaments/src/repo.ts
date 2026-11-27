@@ -44,12 +44,22 @@ export interface TournamentsRepository {
     { ok: true; entryId: string; entries: number } | { ok: false; reason: string }
   >;
 
+  /**
+   * Undo a reservation whose fee was never taken. The wallet client cannot know
+   * whether a failed debit committed, so a failed entry must release the seat and
+   * the pool rather than compensate with a fresh credit that mints money.
+   */
+  releaseEntry(tournamentId: string, entryId: string): Promise<boolean>;
+
   recordPlay(input: {
     tournamentId: string;
     userId: string;
     winnings: string;
     bestMultiplier: string;
   }): Promise<void>;
+
+  /** Resolve the tournament an entered player is currently playing. */
+  activeTournamentForUser(userId: string): Promise<string | null>;
 
   standingsFor(tournamentId: string, limit: number): Promise<Array<Omit<Standing, "rank">>>;
   markSettled(tournamentId: string): Promise<boolean>;
@@ -209,6 +219,35 @@ export class PgTournamentsRepository implements TournamentsRepository {
     }
   }
 
+  async releaseEntry(tournamentId: string, entryId: string): Promise<boolean> {
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      const removed = await client.query<{ stake: string }>(
+        `DELETE FROM tournament_entries
+          WHERE id = $1 AND tournament_id = $2 AND winnings = 0 AND paid_out = false
+          RETURNING stake::text AS stake`,
+        [entryId, tournamentId],
+      );
+      const row = removed.rows[0];
+      if (!row) {
+        await client.query("ROLLBACK");
+        return false;
+      }
+      await client.query(
+        `UPDATE tournaments SET prize_pool = prize_pool - $2::numeric WHERE id = $1`,
+        [tournamentId, row.stake],
+      );
+      await client.query("COMMIT");
+      return true;
+    } catch (err) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+
   /**
    * Fold a settled bet into an entry.
    *
@@ -233,6 +272,25 @@ export class PgTournamentsRepository implements TournamentsRepository {
         WHERE tournament_id = $1 AND user_id = $2`,
       [input.tournamentId, input.userId, input.winnings, input.bestMultiplier],
     );
+  }
+
+  async activeTournamentForUser(userId: string): Promise<string | null> {
+    // Game events have no tournament id: the game service does not know which
+    // tournament a stake belongs to. The entry row does, so resolve the live
+    // tournament from the player's entry instead of dropping the settlement
+    // (or paying prizes from arbitrary standings with zero play).
+    const res = await this.pool.query<{ id: string }>(
+      `SELECT t.id
+         FROM tournament_entries e
+         JOIN tournaments t ON t.id = e.tournament_id
+        WHERE e.user_id = $1
+          AND t.status IN ('open', 'running')
+          AND now() BETWEEN t.starts_at AND t.ends_at
+        ORDER BY t.starts_at DESC
+        LIMIT 1`,
+      [userId],
+    );
+    return res.rows[0]?.id ?? null;
   }
 
   async standingsFor(tournamentId: string, limit: number): Promise<Array<Omit<Standing, "rank">>> {

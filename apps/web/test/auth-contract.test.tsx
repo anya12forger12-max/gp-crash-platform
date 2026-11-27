@@ -128,6 +128,25 @@ describe("login screen against the auth contract", () => {
     expect(session.refreshToken).toBe(REFRESH);
     expect(session.user?.username).toBe("contractuser");
   });
+
+  it("submits through a real form so Enter and the submit button share one path", async () => {
+    renderScreen(<LoginScreen />);
+    const signIn = screen.getByRole("button", { name: /sign in/i }) as HTMLButtonElement;
+    expect(signIn.type).toBe("submit");
+    const form = signIn.closest("form");
+    expect(form).not.toBeNull();
+
+    fireEvent.change(screen.getByLabelText(/email, phone or username/i), {
+      target: { value: "contractuser" },
+    });
+    fireEvent.change(screen.getByLabelText(/^password/i), { target: { value: "live-verify-pass1" } });
+    // the browser's implicit submission (Enter) dispatches submit on this form
+    fireEvent.submit(form!);
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    expect(sentBody()).toMatchObject({ login: "contractuser", password: "live-verify-pass1" });
+    await waitFor(() => expect(store.getState().session.status).toBe("authenticated"));
+  });
 });
 
 describe("me() against the auth contract", () => {

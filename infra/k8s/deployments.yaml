@@ -133,6 +133,11 @@ spec:
             secretKeyRef:
               name: gp-runtime
               key: SEED_ADMIN_PASSWORD
+        - name: SEED_ADMIN_TOTP_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: SEED_ADMIN_TOTP_SECRET
         - name: SERVICE_TOKEN
           valueFrom:
             secretKeyRef:
@@ -3826,6 +3831,11 @@ spec:
             secretKeyRef:
               name: gp-runtime
               key: WIN2X_DB_USER
+        - name: GAME_SERVICE_TOKEN
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: WIN2X_GAME_SERVICE_TOKEN
         - name: REDIS_HOST
           valueFrom:
             configMapKeyRef:

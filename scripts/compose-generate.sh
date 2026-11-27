@@ -370,6 +370,7 @@ EXTENSIONS = """
       DB_PASSWORD: "${WIN2X_DB_PASSWORD:-win2x}"
       REDIS_HOST: redis
       REDIS_PORT: "6379"
+      GAME_SERVICE_TOKEN: "${WIN2X_GAME_SERVICE_TOKEN:-}"
       # Off by default: adminer.php exposes the full database and .env secrets.
       WIN2X_ADMINER_ENABLED: "${WIN2X_ADMINER_ENABLED:-false}"
     healthcheck:
@@ -394,7 +395,7 @@ print(f"wrote infra/docker-compose.stack.yml with {len(port_of)} core services +
 prod = yaml.safe_load("\n".join(lines))
 SECRET_KEYS = {
     "SERVICE_TOKEN", "JWT_ACCESS_SECRET", "JWT_REFRESH_SECRET", "ADMIN_JWT_SECRET",
-    "OTP_HMAC_SECRET", "SEED_ADMIN_PASSWORD", "SEED_ADMIN_EMAIL",
+    "OTP_HMAC_SECRET", "SEED_ADMIN_PASSWORD", "SEED_ADMIN_EMAIL", "SEED_ADMIN_TOTP_SECRET",
     "PROTOCOL_API_KEY", "PROTOCOL_API_SECRET",
 }
 OPTIONAL_SECRET_KEYS = {
@@ -473,6 +474,10 @@ for name, service in prod["services"].items():
             env[key] = "false"
         elif name == "win2x" and key in ("APP_KEY", "APP_URL"):
             env[key] = "${WIN2X_" + ("APP_KEY" if key == "APP_KEY" else "APP_URL") + ":?required}"
+        elif name == "win2x" and key == "GAME_SERVICE_TOKEN":
+            # The legacy middleware fails closed; an unset token would make every
+            # internal game-control endpoint unusable in production.
+            env[key] = "${WIN2X_GAME_SERVICE_TOKEN:?required}"
         elif name == "win2x" and key in ("DB_DATABASE", "DB_USERNAME", "DB_PASSWORD"):
             source = {
                 "DB_DATABASE": "WIN2X_DB_NAME",
