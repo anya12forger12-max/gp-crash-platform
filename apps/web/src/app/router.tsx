@@ -60,7 +60,7 @@ function RequireAuth({ children }: { children: ReactNode }) {
 
 export function AppRouter() {
   return (
-    <BrowserRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+    <BrowserRouter>
       {/* One boundary around all routes: lazy legal pages are siblings of the
           authenticated shell and previously had no Suspense at all. */}
       <Suspense fallback={<NotReady />}>
