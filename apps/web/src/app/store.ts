@@ -40,6 +40,33 @@ export interface CrashRound {
   multiplier: number;
 }
 
+/** A settled round as shown in the recent-round strip. */
+export interface RecentRound {
+  roundId: string;
+  crashPoint: number;
+  /** the commitment published before betting closed, never derived from the seed */
+  serverSeedHash?: string;
+}
+
+/** Normalised reconnect payload; the socket converts wire strings to numbers. */
+export interface RoundRestorePayload {
+  roundId: string | null;
+  status: "idle" | "waiting" | "running" | "crashed" | "settled";
+  serverSeedHash?: string;
+  startsAt?: string;
+  startedAt?: string;
+  multiplier?: number;
+  crashPoint?: number;
+  balance?: string;
+  recentHistory?: Array<{
+    roundId: string;
+    status: string;
+    crashPoint?: number;
+    serverSeedHash?: string;
+    endedAt?: string;
+  }>;
+}
+
 interface AuthState {
   status: "idle" | "loading" | "authenticated" | "anonymous";
   user: User | null;
@@ -52,6 +79,8 @@ interface AuthState {
   theme: "dark" | "light" | "system" | "aviator" | "cyberpunk";
   crash: CrashRound;
   recentCrashPoints: number[];
+  /** Same rounds as recentCrashPoints, with the ids needed to open a detail sheet. */
+  recentRounds: RecentRound[];
   lastError: string | null;
 }
 
@@ -148,6 +177,7 @@ const initialState: AuthState = {
   theme: readStoredTheme(),
   crash: { roundId: "", status: "waiting", startedAt: null, multiplier: 1 },
   recentCrashPoints: [],
+  recentRounds: [],
   lastError: null,
 };
 
@@ -219,6 +249,40 @@ const slice = createSlice({
     roundSnapshot(state, action: PayloadAction<Partial<CrashRound>>) {
       state.crash = { ...state.crash, ...action.payload };
     },
+    /**
+     * Full authoritative replace on connect/reconnect. Unlike roundSnapshot,
+     * this must not merge with a round held from before the socket dropped: a
+     * stale crash point or open bet would survive into the new round.
+     */
+    roundRestored(state, action: PayloadAction<RoundRestorePayload>) {
+      const p = action.payload;
+      if (!p.roundId || p.status === "idle") {
+        state.crash = { roundId: "", status: "waiting", startedAt: null, multiplier: 1 };
+      } else {
+        state.crash = {
+          roundId: p.roundId,
+          // The renderer knows waiting/running/crashed; settled is a crashed
+          // round whose bets have all been paid.
+          status: p.status === "settled" ? "crashed" : p.status,
+          startedAt: p.startedAt ? Date.parse(p.startedAt) : null,
+          multiplier: p.multiplier ?? 1,
+          crashPoint: p.crashPoint,
+          serverSeedHash: p.serverSeedHash,
+        };
+      }
+      if (typeof p.balance === "string") state.balance = p.balance;
+      if (p.recentHistory) {
+        const history: RecentRound[] = [];
+        for (const r of p.recentHistory) {
+          if (typeof r.crashPoint === "number") {
+            history.push({ roundId: r.roundId, crashPoint: r.crashPoint, serverSeedHash: r.serverSeedHash });
+          }
+          if (history.length >= 20) break;
+        }
+        state.recentRounds = history;
+        state.recentCrashPoints = history.map((r) => r.crashPoint);
+      }
+    },
     roundTick(
       state,
       // startedAt is optional because the wire format for a tick carries no start
@@ -241,6 +305,14 @@ const slice = createSlice({
         multiplier: action.payload.crashPoint,
       };
       state.recentCrashPoints = [action.payload.crashPoint, ...state.recentCrashPoints].slice(0, 20);
+      // Keep the published hash that was live during the betting window. It is the
+      // only commitment a player can honestly check against the revealed seed.
+      const entry: RecentRound = {
+        roundId: action.payload.roundId,
+        crashPoint: action.payload.crashPoint,
+        serverSeedHash: state.crash.serverSeedHash,
+      };
+      state.recentRounds = [entry, ...state.recentRounds.filter((r) => r.roundId !== entry.roundId)].slice(0, 20);
     },
     errorRaised(state, action: PayloadAction<string | null>) {
       state.lastError = action.payload;
@@ -259,6 +331,7 @@ export const {
   connectivityChanged,
   themeChanged,
   roundSnapshot,
+  roundRestored,
   roundTick,
   roundCrashed,
   errorRaised,

@@ -4,6 +4,7 @@ import {
   sessionEstablished,
   balanceUpdated,
   roundSnapshot,
+  roundRestored,
   roundTick,
   roundCrashed,
   connectivityChanged,
@@ -79,12 +80,37 @@ describe("crash round lifecycle", () => {
   });
 
   it("freezes the displayed multiplier at the crash point", () => {
-    let s = sessionReducer(authed(), roundSnapshot({ roundId: "r1", status: "running", startedAt: 1000 }));
+    let s = sessionReducer(authed(), roundSnapshot({ roundId: "r1", status: "running", startedAt: 1000, serverSeedHash: "published-hash" }));
     s = sessionReducer(s, roundCrashed({ roundId: "r1", crashPoint: 2.47 }));
     expect(s.crash.status).toBe("crashed");
     // the client must never render a value above the server's crash point
     expect(s.crash.multiplier).toBe(2.47);
     expect(s.recentCrashPoints[0]).toBe(2.47);
+    // the chip must carry the commitment published *before* the reveal, or the
+    // verifier would be checking a hash derived from the seed itself
+    expect(s.recentRounds[0]).toMatchObject({ roundId: "r1", crashPoint: 2.47, serverSeedHash: "published-hash" });
+  });
+
+  it("replaces, rather than merges, everything held from the old socket", () => {
+    let s = sessionReducer(authed(), roundSnapshot({ roundId: "stale", status: "crashed", crashPoint: 9.99 }));
+    s = sessionReducer(s, roundRestored({
+      roundId: "fresh",
+      status: "settled",
+      startedAt: "2026-11-27T10:00:00.000Z",
+      crashPoint: 1.8,
+      balance: "42.5",
+      recentHistory: [
+        { roundId: "r1", status: "settled", crashPoint: 1.8, serverSeedHash: "hash-1" },
+        { roundId: "r2", status: "waiting", serverSeedHash: "hash-2" },
+      ],
+    }));
+    expect(s.crash.roundId).toBe("fresh");
+    expect(s.crash.status).toBe("crashed");
+    expect(s.crash.startedAt).toBe(Date.parse("2026-11-27T10:00:00.000Z"));
+    expect(s.balance).toBe("42.5");
+    expect(s.recentRounds).toHaveLength(1);
+    expect(s.recentRounds[0]).toMatchObject({ roundId: "r1", crashPoint: 1.8 });
+    expect(s.recentCrashPoints).toEqual([1.8]);
   });
 
   it("keeps at most 20 recent crash points", () => {

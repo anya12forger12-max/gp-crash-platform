@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import { configureStore } from "@reduxjs/toolkit";
+import type { RoundSnapshotPayload } from "@gp/shared-types";
 
 import { sessionReducer } from "../src/app/store.js";
 import { feedReducer, type FeedEntry } from "../src/realtime/feed-slice.js";
@@ -95,7 +96,7 @@ describe("connect ordering", () => {
     expect(connectIdx).toBeGreaterThan(0);
     // the greeting carries the feed backfill; if it is registered after connect
     // the client silently renders an empty feed on join
-    for (const required of ["connection:ready", "round:start", "round:tick", "round:crash", "feed:all_bets", "feed:live_wins", "wallet:update", "server:ping"]) {
+    for (const required of ["connection:ready", "round:start", "round:tick", "round:crash", "round:snapshot", "feed:all_bets", "feed:live_wins", "wallet:update", "server:ping"]) {
       const idx = socket.ops.indexOf(`on:${required}`);
       expect(idx, `${required} must be registered before connect`).toBeGreaterThanOrEqual(0);
       expect(idx, `${required} must be registered before connect`).toBeLessThan(connectIdx);
@@ -221,6 +222,42 @@ describe("feed wiring", () => {
     const { socket } = connect(store);
     socket.deliver("wallet:update", { balance: "123.45" });
     expect(store.getState().session.balance).toBe("123.45");
+  });
+
+  it("replaces stale round, bets and history from the reconnect snapshot", () => {
+    const { socket } = connect(store);
+    socket.deliver("round:start", { roundId: "old", startedAt: new Date().toISOString() });
+    socket.deliver("bet:accepted", { betId: "stale", amount: "5", balance: "95" });
+    socket.deliver("round:crash", { roundId: "old", crashPoint: "9.99" });
+
+    const payload: RoundSnapshotPayload = {
+      roundId: "fresh",
+      status: "running",
+      serverSeedHash: "c".repeat(64),
+      startedAt: "2026-11-27T10:00:00.000Z",
+      multiplier: "1.33",
+      balance: "80.25",
+      myBets: [{ betId: "live", roundId: "fresh", amount: "20", autoCashout: null, status: "placed", clientSeed: "c1", nonce: 4 }],
+      recentHistory: [
+        { roundId: "settled-1", status: "settled", crashPoint: "2.40", serverSeedHash: "d".repeat(64) },
+        { roundId: "waiting-1", status: "waiting", serverSeedHash: "e".repeat(64) },
+      ],
+      limits: { minBet: "1", maxBet: "1000", maxPayout: "1000", autoCashoutMin: "1.01", autoCashoutMax: "1000" },
+    };
+    socket.deliver("round:snapshot", payload);
+
+    const { session, feed } = store.getState();
+    expect(session.crash.roundId).toBe("fresh");
+    expect(session.crash.status).toBe("running");
+    expect(session.crash.multiplier).toBeCloseTo(1.33);
+    // the old crash point must not survive the replace
+    expect(session.crash.crashPoint).toBeUndefined();
+    expect(session.crash.serverSeedHash).toBe("c".repeat(64));
+    expect(session.balance).toBe("80.25");
+    expect(session.recentRounds).toEqual([{ roundId: "settled-1", crashPoint: 2.4, serverSeedHash: "d".repeat(64) }]);
+    expect(session.recentCrashPoints).toEqual([2.4]);
+    expect(feed.mine.map((b) => b.betId)).toEqual(["live"]);
+    expect(ownBetIds()).toEqual(["live"]);
   });
 
   it("surfaces a bet rejection", () => {

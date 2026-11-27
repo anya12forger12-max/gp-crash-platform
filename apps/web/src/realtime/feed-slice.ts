@@ -22,6 +22,8 @@ export interface OwnBet {
   amount: string;
   balance: string;
   at: number;
+  roundId?: string;
+  status?: string;
 }
 
 interface FeedState {
@@ -83,6 +85,10 @@ const slice = createSlice({
         ...state.mine,
       ]);
     },
+    /** Authoritative full replacement after connect/reconnect. */
+    mineReplaced(state, action: PayloadAction<OwnBet[]>) {
+      state.mine = cap(action.payload);
+    },
     cashedOut(state, action: PayloadAction<{ betId: string }>) {
       state.mine = state.mine.filter((b) => b.betId !== action.payload.betId);
     },
@@ -103,6 +109,7 @@ export const {
   entry,
   win,
   ownBet,
+  mineReplaced,
   cashedOut,
   rejected,
   rejectionCleared,

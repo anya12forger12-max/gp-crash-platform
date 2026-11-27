@@ -6,7 +6,7 @@ import Redis from "ioredis";
 import jwt from "jsonwebtoken";
 
 import { ERROR_CODES, LEGACY_VIEW_TOKEN_TYPE, type InternalEventType } from "@gp/shared-types";
-import { checkResponsibleGaming } from "@gp/config";
+import { checkResponsibleGaming, walletServiceToken } from "@gp/config";
 import type { EventBus, EventEnvelope } from "@gp/event-bus";
 
 import {
@@ -40,6 +40,7 @@ export const SERVER_EVENTS = {
   roundStart: "round:start",
   roundTick: "round:tick",
   roundCrash: "round:crash",
+  roundSnapshot: "round:snapshot",
   betAccepted: "bet:accepted",
   betRejected: "bet:rejected",
   betCashedOut: "bet:cashed_out",
@@ -244,6 +245,7 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
   const { env, game, eventBus } = opts;
   const now = opts.now ?? (() => Date.now());
   const log = opts.logger ?? console;
+  const fetchImpl = opts.fetchImpl ?? fetch;
   const feed = new BoundedFeed(env.FEED_MAX);
   const chatHistory: Array<{ username: string; text: string; at: number }> = [];
   const CHAT_MAX = 100;
@@ -544,6 +546,30 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
     });
     socket.emit(SERVER_EVENTS.chatSnapshot, { messages: [...chatHistory] });
 
+    // An authoritative snapshot for this player, sent on every connect and every
+    // reconnect. A dependency outage must not break the socket: the feed, chat
+    // and error paths still work, and the REST poll can fill in what is missing.
+    void (async () => {
+      try {
+        const snapshot = await game.getSnapshot?.(player.userId);
+        if (!snapshot) return;
+        let balance = snapshot.balance;
+        if (balance === undefined) {
+          const res = await fetchImpl(`${env.WALLET_URL}/internal/wallet/balances/${encodeURIComponent(player.userId)}`, {
+            headers: { "x-service-token": walletServiceToken(env) },
+            signal: AbortSignal.timeout(3000),
+          });
+          if (res.ok) {
+            const body = (await res.json()) as { data?: { balance?: string } };
+            if (typeof body.data?.balance === "string") balance = body.data.balance;
+          }
+        }
+        socket.emit(SERVER_EVENTS.roundSnapshot, { ...snapshot, balance });
+      } catch (err) {
+        log.warn({ err }, "round snapshot hydration failed");
+      }
+    })();
+
     socket.on(CLIENT_EVENTS.pingCheck, (_payload: unknown, ack?: (r: unknown) => void) => {
       lastSeen.at = now();
       if (typeof ack === "function") ack({ ok: true, at: now() });
@@ -800,6 +826,9 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
             io.to(GAME_ROOM).emit(SERVER_EVENTS.roundCrash, {
               roundId: p.roundId,
               crashPoint: p.crashPoint,
+              ...(p.serverSeed ? { serverSeed: p.serverSeed } : {}),
+              ...(p.clientSeed ? { clientSeed: p.clientSeed } : {}),
+              ...(p.nonce !== undefined ? { nonce: Number(p.nonce) } : {}),
             });
             aviator.onCrash(p);
             io.to(GAME_ROOM).emit(SERVER_EVENTS.notificationRoundCrashed, {

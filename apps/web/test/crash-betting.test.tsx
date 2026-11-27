@@ -90,6 +90,25 @@ vi.mock("../src/realtime/socket.js", async () => {
   };
 });
 
+vi.mock("../src/api/client.js", async () => {
+  const actual = await vi.importActual<typeof import("../src/api/client.js")>("../src/api/client.js");
+  return {
+    ...actual,
+    endpoints: {
+      ...actual.endpoints,
+      fairnessVerify: vi.fn(async (roundId: string) => ({
+        roundId,
+        game: "crash",
+        serverSeed: "revealed-seed",
+        clientSeed: "client-salt",
+        nonce: 1,
+        crashPoint: "2.40",
+        verifiedAt: new Date().toISOString(),
+      })),
+    },
+  };
+});
+
 function renderScreen() {
   const store = configureStore({ reducer: { session: sessionReducer, feed: feedReducer, chat: chatReducer } });
   store.dispatch(roundSnapshot({ roundId: "round-1", status: "waiting", serverSeedHash: "a".repeat(64) }));
@@ -305,6 +324,24 @@ describe("placing a real bet", () => {
     renderScreen();
     expect(await screen.findByTestId("offline")).toBeTruthy();
     expect((screen.getByTestId("place-bet") as HTMLButtonElement).disabled).toBe(true);
+  });
+});
+
+describe("recent round disclosure", () => {
+  it("opens a detail sheet from a recent-round chip", async () => {
+    const store = createTestStore();
+    store.dispatch(roundSnapshot({ roundId: "round-1", status: "waiting", serverSeedHash: "published-hash" }));
+    act(() => {
+      store.dispatch(roundCrashed({ roundId: "round-1", crashPoint: 2.4 }));
+    });
+    renderWithStore(store);
+
+    const chip = await screen.findByTestId("recent-round-0");
+    fireEvent.click(chip);
+    expect(await screen.findByRole("dialog")).toBeTruthy();
+    expect(screen.getByText("Round details")).toBeTruthy();
+    expect(await screen.findByTestId("round-detail-commitment")).toBeTruthy();
+    expect(screen.getByTestId("round-detail-commitment").textContent).toBe("published-hash");
   });
 });
 

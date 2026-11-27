@@ -143,6 +143,9 @@ describe("crash engine round lifecycle", () => {
         expect(types).toContain("round.started");
         expect(types).toContain("round.crashed");
         expect(h.published.filter((e) => e.type === "bet.settled").length).toBe(0);
+        const waiting = h.published.find((e) => e.type === "round.waiting")!;
+        expect(waiting.payload).not.toHaveProperty("serverSeed");
+        expect(waiting.payload).not.toHaveProperty("crashPoint");
 
         const rounds = h.repo.rounds;
         expect(rounds.length).toBe(1);
@@ -152,6 +155,19 @@ describe("crash engine round lifecycle", () => {
         expect(round.crashPoint).toBe(expected);
         expect(round.seedHash).toBe(serverSeedHash(serverSeed.seed));
         expect(round.status).toBe("settled");
+
+        // The reveal is published only after the crash, and the active seed has
+        // already been replaced: learning this seed must not predict the next round.
+        const crashed = h.published.find((e) => e.type === "round.crashed")!;
+        expect(crashed.payload).toMatchObject({
+          roundId: round.id,
+          crashPoint: expected,
+          serverSeed: serverSeed.seed,
+          clientSeed: round.clientSeed,
+          nonce: Number(round.nonce),
+        });
+        expect(serverSeed.revealed).toBe(true);
+        expect((await h.repo.getActiveServerSeed())?.seed).not.toBe(serverSeed.seed);
       }
     }
     expect(ran).toBe(true);
@@ -424,6 +440,10 @@ describe("crash settlement durability", () => {
     expect(await engine.reconcileInterruptedRounds()).toBe(true);
     expect((await h.repo.getBet(betId))!.status).toBe("lost");
     expect((await h.repo.getRound(roundId))!.status).toBe("settled");
+    const round = (await h.repo.getRound(roundId))!;
+    const seed = (await h.repo.getServerSeed(round.serverSeedId))!;
+    expect(seed.revealed).toBe(true);
+    expect((await h.repo.getActiveServerSeed())?.id).not.toBe(seed.id);
     const settled = h.published.filter((e) => e.type === "bet.settled");
     expect(settled).toHaveLength(1);
     expect(settled[0]!.payload).toMatchObject({ betId, roundId, status: "lost", multiplier: "2.50" });
@@ -443,6 +463,11 @@ describe("crash settlement durability", () => {
     ]);
     expect((await h.repo.getBet(betId))!.status).toBe("cancelled");
     expect((await h.repo.getRound(roundId))!.status).toBe("settled");
+    // A round that never ran stays masked: revealing its seed would also rotate
+    // the seed still committed to the round about to open.
+    const round = (await h.repo.getRound(roundId))!;
+    expect((await h.repo.getServerSeed(round.serverSeedId))?.revealed).toBe(false);
+    expect((await h.repo.getActiveServerSeed())?.id).toBe(round.serverSeedId);
     expect(h.published.filter((e) => e.type === "bet.settled")).toMatchObject([
       { payload: { status: "cancelled", payout: "0" } },
     ]);
