@@ -3,7 +3,8 @@ import jwt from "jsonwebtoken";
 import Fastify from "fastify";
 import { Server as HttpServer } from "node:http";
 import { io as ioClient, type Socket as ClientSocket } from "socket.io-client";
-import type { EventBus } from "@gp/event-bus";
+import type { EventBus, EventEnvelope } from "@gp/event-bus";
+import type { InternalEventType } from "@gp/shared-types";
 
 import { realtimeEnvSchema, type RealtimeEnv } from "../src/env.js";
 import { AVIATOR_SERVER_EVENTS } from "../src/aviator.js";
@@ -25,12 +26,21 @@ const silentLogger = {
   info: () => undefined, warn: () => undefined, error: () => undefined, debug: () => undefined,
 };
 
+type StreamHandler = (envelope: EventEnvelope & { type: InternalEventType }) => Promise<void> | void;
+
 class FakeBus {
-  async subscribe() { return async () => undefined; }
+  streamHandler: StreamHandler | null = null;
+  async subscribe(handler: StreamHandler) {
+    this.streamHandler = handler;
+    return async () => undefined;
+  }
   async subscribeChannel() { return async () => undefined; }
   async ping() { return true; }
   async close() { /* noop */ }
   asBus(): EventBus { return this as unknown as EventBus; }
+  async emitStream(type: InternalEventType, payload: Record<string, unknown>) {
+    await this.streamHandler?.({ id: "test-event", type, payload, publishedAt: new Date().toISOString() });
+  }
 }
 
 class StubGame implements GameClient {
@@ -52,6 +62,7 @@ function sidToken(userId: string, sessionId: string): string {
 }
 
 let handle: RealtimeHandle | null = null;
+let bus: FakeBus | null = null;
 const sockets: ClientSocket[] = [];
 
 afterEach(async () => {
@@ -59,14 +70,16 @@ afterEach(async () => {
   sockets.length = 0;
   if (handle) await handle.shutdown();
   handle = null;
+  bus = null;
 });
 
 async function start(store: { get(key: string): Promise<string | null> }): Promise<number> {
   const http = Fastify({ logger: false }) as unknown as { server: HttpServer };
+  bus = new FakeBus();
   handle = buildRealtime({
     env,
     game: new StubGame(),
-    eventBus: new FakeBus().asBus(),
+    eventBus: bus.asBus(),
     logger: silentLogger,
     httpServer: http.server,
     checkResponsibleGaming: async () => ({ allowed: true }),
@@ -134,5 +147,36 @@ describe("realtime session revocation", () => {
     expect(ack.ok).toBe(false);
     expect(ack.viewToken).toBeUndefined();
     expect((await error).message).toMatch(/session revoked/);
+  });
+
+  it("emits session:revoked and disconnects the revoked user's live sockets", async () => {
+    const sessions: Record<string, string> = {
+      "session:live-1": "user-1",
+      "session:live-2": "user-1",
+      "session:live-other": "user-2",
+    };
+    const port = await start({ get: async (key) => sessions[key] ?? null });
+    const first = await canonical(sidToken("user-1", "live-1"), port);
+    const second = await canonical(sidToken("user-1", "live-2"), port);
+    const other = await canonical(sidToken("user-2", "live-other"), port);
+    // join() is async on the server; let the connection handler settle first
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    const frames = [first, second].map((socket) =>
+      new Promise<void>((resolve) => socket.once("session:revoked", () => resolve())));
+    const disconnects = [first, second].map((socket) =>
+      new Promise<void>((resolve) => socket.once("disconnect", () => resolve())));
+    let otherRevoked = false;
+    other.on("session:revoked", () => { otherRevoked = true; });
+
+    await bus!.emitStream("session.revoked", { userId: "user-1" });
+    await Promise.all(frames);
+    await Promise.all(disconnects);
+
+    expect(first.connected).toBe(false);
+    expect(second.connected).toBe(false);
+    expect(other.connected).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(otherRevoked).toBe(false);
   });
 });

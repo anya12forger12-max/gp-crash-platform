@@ -2,10 +2,13 @@ node_modules/
 dist/
 build/
 coverage/
+test-results/
+playwright-report/
 *.log
 # Any env file may hold secrets; only the templates are tracked.
 .env*
 !.env.example
+!.env.production.example
 *.tsbuildinfo
 .DS_Store
 # The native Android project is part of the release source: an APK that cannot

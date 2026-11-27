@@ -12,17 +12,19 @@ name: Deploy
 #   Recommended: GP_SSH_KNOWN_HOSTS (pinned host key; without it the first
 #   connection uses accept-new).
 #   GHCR/private registry: GP_REGISTRY, GP_REGISTRY_USER, GP_REGISTRY_TOKEN.
-#   Registry credentials on the VPS belong in GP_APP_DIR/.env.production;
-#   `packages: read` below is for any runner-side registry access.
+#   GP_REGISTRY is the registry namespace (for example ghcr.io/gp); the same
+#   namespace must be set as GP_IMAGE_REGISTRY in the VPS .env.production.
+#   Registry credentials are needed on both the runner (to push the images)
+#   and the VPS (to pull them).
 #
 # GitHub UI settings that YAML cannot express:
 #   Settings -> Environments -> staging and production must both exist.
 #   `production` must have required reviewers enabled: that is the manual
 #   approval gate, and it is evaluated before any step in the deploy job runs.
 #
-# Images must be published under GP_IMAGE_TAG (a commit-SHA-derived or tag
-# value) by the image build pipeline. This workflow deploys that immutable tag;
-# it never builds from the working tree and never deploys a moving tag.
+# This workflow builds and pushes every image with the immutable GP_IMAGE_TAG
+# resolved from the checked-out ref, then deploys exactly that tag. It never
+# deploys a moving tag.
 
 on:
   workflow_run:
@@ -46,7 +48,8 @@ on:
 
 permissions:
   contents: read
-  packages: read
+  # this workflow publishes the images it later deploys
+  packages: write
 
 # One in-flight deployment per environment: a second run waits instead of
 # racing the first through migrations and `docker compose up`.
@@ -78,6 +81,13 @@ jobs:
       GP_REGISTRY: ${{ secrets.GP_REGISTRY }}
       GP_REGISTRY_USER: ${{ secrets.GP_REGISTRY_USER }}
       GP_REGISTRY_TOKEN: ${{ secrets.GP_REGISTRY_TOKEN }}
+      # Public client values are build args, not secrets. Configure them once
+      # per environment; the deployment refuses to publish placeholder origins.
+      GP_IMAGE_REGISTRY: ${{ vars.GP_IMAGE_REGISTRY || secrets.GP_REGISTRY || 'ghcr.io/gp' }}
+      GP_VITE_API_URL: ${{ vars.VITE_API_URL }}
+      GP_VITE_REALTIME_URL: ${{ vars.VITE_REALTIME_URL }}
+      GP_VITE_REALTIME_PATH: ${{ vars.VITE_REALTIME_PATH || '/ws' }}
+      GP_VITE_APP_VERSION: ${{ vars.VITE_APP_VERSION || github.ref_name }}
       GP_TARGET_ENV: ${{ github.event_name == 'workflow_dispatch' && inputs.environment || 'staging' }}
       GP_REF: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || inputs.tag || github.sha }}
     steps:
@@ -128,6 +138,53 @@ jobs:
           release_id="$(bash scripts/release-id.sh)"
           echo "GP_IMAGE_TAG=$tag" >> "$GITHUB_ENV"
           echo "GP_RELEASE_ID=$release_id" >> "$GITHUB_ENV"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build and push immutable images
+        shell: bash
+        run: |
+          set -euo pipefail
+          for name in GP_REGISTRY_USER GP_REGISTRY_TOKEN GP_VITE_API_URL GP_VITE_REALTIME_URL; do
+            if [ -z "${!name:-}" ]; then
+              echo "::error::$name is not configured for this environment"
+              exit 1
+            fi
+          done
+          # Public client origins are embedded in the bundle: fail closed
+          # rather than publishing a SPA that calls an invalid host.
+          [[ "$GP_VITE_API_URL" == https://* ]] || {
+            echo '::error::VITE_API_URL must be an https:// origin'
+            exit 1
+          }
+          [[ "$GP_VITE_REALTIME_URL" == wss://* || "$GP_VITE_REALTIME_URL" == https://* ]] || {
+            echo '::error::VITE_REALTIME_URL must be a wss:// or https:// gateway origin'
+            exit 1
+          }
+          [[ "$GP_VITE_REALTIME_PATH" == /* ]] || {
+            echo '::error::VITE_REALTIME_PATH must start with /'
+            exit 1
+          }
+
+          registry_host="${GP_IMAGE_REGISTRY%%/*}"
+          printf '%s' "$GP_REGISTRY_TOKEN" | docker login "$registry_host" \
+            --username "$GP_REGISTRY_USER" --password-stdin
+
+          mapfile -t dockerfiles < <(find services -mindepth 2 -maxdepth 2 -name Dockerfile -printf '%h\n' | sort)
+          dockerfiles+=(apps/web apps/admin apps/landing)
+          for dir in "${dockerfiles[@]}"; do
+            name="${dir##*/}"
+            echo "building $GP_IMAGE_REGISTRY/$name:$GP_IMAGE_TAG"
+            docker buildx build --pull --push \
+              --file "$dir/Dockerfile" \
+              --tag "$GP_IMAGE_REGISTRY/$name:$GP_IMAGE_TAG" \
+              --build-arg "VITE_API_URL=$GP_VITE_API_URL" \
+              --build-arg "VITE_REALTIME_URL=$GP_VITE_REALTIME_URL" \
+              --build-arg "VITE_REALTIME_PATH=$GP_VITE_REALTIME_PATH" \
+              --build-arg "VITE_APP_VERSION=$GP_VITE_APP_VERSION" \
+              .
+          done
 
       - name: Validate SSH target
         shell: bash

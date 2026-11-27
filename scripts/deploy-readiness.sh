@@ -54,10 +54,15 @@ else
     fi
   done
 
-  if grep -Fq 'packages: read' "$workflow"; then
-    pass 'workflow requests packages: read for registry pulls'
+  if grep -Fq 'packages: write' "$workflow"; then
+    pass 'workflow requests packages: write to publish its images'
   else
-    bad 'workflow is missing packages: read permission'
+    bad 'workflow is missing packages: write permission (it builds and pushes images)'
+  fi
+  if grep -Fq 'docker buildx build' "$workflow" && grep -Fq -- '--push' "$workflow"; then
+    pass 'workflow builds and pushes images before deploy'
+  else
+    bad 'workflow has no image build/push step but the deploy pulls published tags'
   fi
 fi
 
@@ -255,6 +260,39 @@ if [ "$monitoring_found" -eq 1 ]; then
   pass 'monitoring configuration exists'
 else
   bad 'no monitoring config found (expected infra/monitoring/, infra/prometheus/, infra/grafana/, an observability compose file, monitoring services in the stack, or GP_MONITORING_CONFIG)'
+fi
+
+# Every image named by the production compose file must have a Dockerfile.
+# The three app images used to be assumed to come from an external pipeline.
+for app in web admin landing; do
+  if [ -r "apps/$app/Dockerfile" ]; then
+    pass "app image has a Dockerfile: apps/$app"
+    if grep -q '^patchedDependencies:' pnpm-lock.yaml &&
+       grep -q 'pnpm install --frozen-lockfile' "apps/$app/Dockerfile" &&
+       ! grep -qE '^COPY patches( |$)' "apps/$app/Dockerfile"; then
+      bad "apps/$app/Dockerfile installs patched dependencies without COPYing patches/"
+    fi
+  else
+    bad "compose publishes an $app image but apps/$app/Dockerfile is missing"
+  fi
+done
+
+# Host-side backup tools must not be handed an in-network-only hostname.
+if grep -Fq 'GP_DB_ADMIN_URL' .env.production.example &&
+   grep -Fq '127.0.0.1:5432:5432' infra/docker-compose.prod.yml; then
+  pass 'host-side database access is an explicit loopback URL'
+else
+  bad 'backup/restore has no reachable GP_DB_ADMIN_URL or loopback port binding'
+fi
+
+# A whole private range was previously treated as an admin allowlist. Require
+# the operator snippet to stay narrow and end with deny all.
+if [ -r infra/nginx/admin-allowlist.conf ] &&
+   ! grep -Eq '^[[:space:]]*allow[[:space:]]+(0\.0\.0\.0/0|10\.0\.0\.0/8|172\.(1[6-9]|2[0-9]|3[01])\.[0-9]+\.[0-9]+/16)' infra/nginx/admin-allowlist.conf &&
+   grep -Eq '^[[:space:]]*deny[[:space:]]+all;' infra/nginx/admin-allowlist.conf; then
+  pass 'admin allowlist is operator-provided and ends with deny all'
+else
+  bad 'admin allowlist is missing, too broad, or does not deny by default'
 fi
 
 # ---------------------------------------------------------------------------

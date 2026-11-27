@@ -17,9 +17,10 @@
 # unit tests, 98 detection tests, 57 OpenAPI contracts and every other gate, because
 # every one of those exercises code rather than conversations.
 #
-# Matching is deliberately substring-based rather than clever: the aim is that adding a
-# money route without adding coverage is visible in review, not that this script
-# understands routing.
+# Matching is deliberately conservative rather than clever: strip comments, then
+# require the route's final segment in a string literal or method/event name.
+# The aim is that adding a money route without adding coverage is visible in
+# review, not that this script fully understands routing.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
@@ -63,7 +64,10 @@ fi
 
 CORPUS_FILE="$(mktemp)"
 trap 'rm -f "$CORPUS_FILE"' EXIT
-cat tests/integration/*.ts > "$CORPUS_FILE" 2>/dev/null || true
+# Strip comment-only lines: a note describing a route is not coverage. Code
+# lines still count transitively (socket events, client calls, route literals),
+# which is the honest limit of a static gate -- the integration run is proof.
+grep -hEv '^[[:space:]]*(//|#|\*|/\*)' tests/integration/*.ts > "$CORPUS_FILE" 2>/dev/null || true
 [ -s "$CORPUS_FILE" ] || { echo "  tests/integration contains no tests"; exit 1; }
 
 fail=0
@@ -85,7 +89,9 @@ for route in "${MONEY_ROUTES[@]}"; do
   # every route looks uncovered. That false negative was this script's first
   # behaviour, and it is exactly the kind of gate that invents work rather than
   # finding it.
-  if grep -qF "$segment" "$CORPUS_FILE"; then
+  # Require the segment inside a string literal or as a method/event name,
+  # not an arbitrary identifier or a repository/table name.
+  if grep -qE "[\"'\`][^\"'\`]*${segment}" "$CORPUS_FILE" || grep -qE "[.>:]${segment}" "$CORPUS_FILE"; then
     covered=$((covered + 1))
   else
     printf '  %-34s no integration test exercises this money-moving route\n' "$route"

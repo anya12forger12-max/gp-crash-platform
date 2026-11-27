@@ -82,9 +82,9 @@ services:
     restart: unless-stopped
     networks: [gp]
     logging: *monitoring-logging
-    # The textfile collector exposes gp_deployment_timestamp_seconds. CI should
-    # force-recreate this container after each deploy (or set GP_DEPLOY_TIMESTAMP
-    # in the env file) so the deployment-stale alert measures real deploy age.
+    # The textfile collector exposes gp_deployment_timestamp_seconds as an
+    # informational metric only. No alert depends on it: a stable release
+    # must not page simply because it has not changed in 24 hours.
     command:
       - /bin/sh
       - -c

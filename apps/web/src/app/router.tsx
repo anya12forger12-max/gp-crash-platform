@@ -8,6 +8,7 @@ import { LoginScreen, RegisterScreen } from "../features/auth/auth-screens.js";
 import { SplashScreen } from "../features/auth/splash-screen.js";
 import { PublicHome } from "../features/landing/landing-screen.js";
 import { CrashScreen } from "../features/crash/crash-screen.js";
+const AuthenticatedHome = lazy(() => import("../features/lobby/home-screen.js").then(m => ({ default: m.HomeScreen })));
 
 /** Shell, login and crash are eager; everything else is lazy per the spec. */
 const WalletScreen = lazy(() => import("../features/wallet/wallet-screen.js").then(m => ({ default: m.WalletScreen })));
@@ -52,7 +53,7 @@ function RequireAuth({ children }: { children: ReactNode }) {
   const location = useLocation();
   if (status === "idle") return <SplashScreen />;
   if (status === "anonymous") {
-    return <Navigate to="/login" replace state={{ from: location.pathname }} />;
+    return <Navigate to="/login" replace state={{ from: `${location.pathname}${location.search}${location.hash}` }} />;
   }
   return <>{children}</>;
 }
@@ -82,6 +83,7 @@ export function AppRouter() {
               <RequireAuth>
                 <AppShell>
                   <Routes>
+                    <Route path="/lobby" element={<AuthenticatedHome />} />
                     <Route path="/crash" element={<CrashScreen />} />
                     <Route path="/roulette" element={<RouletteScreen />} />
                     {/* the lobby links every non-crash game to /games/<code>; roulette
@@ -114,7 +116,9 @@ export function AppRouter() {
                     <Route path="/wallet/deposit/fiat" element={<FiatDepositScreen />} />
                     <Route path="/wallet/withdraw" element={<WithdrawScreen />} />
                     <Route path="/payments/:id" element={<PaymentStatusScreen />} />
-                    <Route path="*" element={<Navigate to="/" replace />} />
+                    {/* `/` is the public Vegas landing page; signed-in visitors
+                        belong in the authenticated lobby instead. */}
+                    <Route path="*" element={<Navigate to="/lobby" replace />} />
                   </Routes>
                 </AppShell>
               </RequireAuth>

@@ -1,7 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
-import { Button, Card, CopyField, ErrorState, LoadingState, SectionTitle, Select } from "@gp/ui";
+import { useNavigate, useParams } from "react-router-dom";
+import { Button, Card, CopyField, ErrorState, InlineMessage, LoadingState, SectionTitle, Select } from "@gp/ui";
 import { endpoints } from "../../api/client.js";
+
+type IssuedDeposit = {
+  paymentId: string;
+  address: string;
+  qrData: string;
+  requiredConfirmations: number;
+  coin: string;
+  network: string;
+};
 
 export function CryptoDepositScreen() {
   const navigate = useNavigate();
@@ -9,14 +18,28 @@ export function CryptoDepositScreen() {
   const [network, setNetwork] = useState("TRC20");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [deposit, setDeposit] = useState<{ paymentId: string; address: string; qrData: string; requiredConfirmations: number } | null>(null);
+  const [deposit, setDeposit] = useState<IssuedDeposit | null>(null);
+
+  const changeCoin = (next: string) => {
+    setCoin(next);
+    setDeposit(null);
+    setError(null);
+  };
+
+  const changeNetwork = (next: string) => {
+    setNetwork(next);
+    setDeposit(null);
+    setError(null);
+  };
 
   const fetchAddress = async () => {
     setBusy(true);
     setError(null);
     try {
       const r = await endpoints.depositCrypto({ coin, network });
-      setDeposit(r);
+      // Freeze the pair used for this address. Changing either selector clears
+      // the deposit so the warning can never describe a different network.
+      setDeposit({ ...r, coin, network });
     } catch (e) { setError(e instanceof Error ? e.message : "Could not create deposit"); }
     finally { setBusy(false); }
   };
@@ -26,16 +49,16 @@ export function CryptoDepositScreen() {
       <SectionTitle>Crypto deposit</SectionTitle>
       <Card className="flex flex-col gap-3 p-4">
         <div className="grid grid-cols-2 gap-2">
-          <Select label="Coin" value={coin} onChange={setCoin} options={["USDT", "BTC", "ETH", "SOL"].map((c) => ({ value: c, label: c }))} />
-          <Select label="Network" value={network} onChange={setNetwork} options={["TRC20", "ERC20", "BEP20", "SOL"].map((n) => ({ value: n, label: n }))} />
+          <Select label="Coin" value={coin} onChange={changeCoin} disabled={deposit !== null} options={["USDT", "BTC", "ETH", "SOL"].map((c) => ({ value: c, label: c }))} />
+          <Select label="Network" value={network} onChange={changeNetwork} disabled={deposit !== null} options={["TRC20", "ERC20", "BEP20", "SOL"].map((n) => ({ value: n, label: n }))} />
         </div>
         {!deposit ? (
           <Button fullWidth size="lg" loading={busy} onClick={() => void fetchAddress()}>Get deposit address</Button>
         ) : (
           <>
-            <CopyField label={`Send only ${coin} on ${network}`} value={deposit.address} />
+            <CopyField label={`Send only ${deposit.coin} on ${deposit.network}`} value={deposit.address} />
             <p className="text-[var(--text-xs)] text-[var(--text-muted)]">
-              Network warning: send only {coin} on {network}. Requires {deposit.requiredConfirmations} confirmations.
+              Network warning: send only {deposit.coin} on {deposit.network}. Requires {deposit.requiredConfirmations} confirmations.
             </p>
             <p className="rounded-lg bg-[var(--surface-2)] p-2 text-[var(--text-sm)]">Waiting for deposit…</p>
             <Button fullWidth onClick={() => navigate(`/payments/${deposit.paymentId}`)}>View payment status</Button>
@@ -188,13 +211,14 @@ export function WithdrawScreen() {
 
 export function PaymentStatusScreen() {
   const navigate = useNavigate();
+  const { id = "" } = useParams<{ id: string }>();
   const [payment, setPayment] = useState<{
     id: string; direction: string; method: string; currency: string; amount: string;
     status: string; provider: string; txHash?: string; confirmations: number;
     createdAt: string; updatedAt: string;
   } | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const id = window.location.pathname.split("/").pop() ?? "";
+  const [retryKey, setRetryKey] = useState(0);
   const paymentRef = useRef<typeof payment>(null);
   paymentRef.current = payment;
 
@@ -202,31 +226,65 @@ export function PaymentStatusScreen() {
     if (!id) return;
     let stop = false;
     let attempts = 0;
+    const control: { timer?: ReturnType<typeof setInterval> } = {};
     const MAX_ATTEMPTS = 60; // ~5 minutes of polling before giving up
+    const isFinal = (status?: string) => ["completed", "rejected", "failed"].includes(status ?? "");
     const poll = async () => {
       if (stop) return;
       attempts += 1;
       try {
         const r = await endpoints.paymentStatus(id);
-        if (!stop) setPayment(r);
-      } catch (e) { if (!stop) setError(e instanceof Error ? e.message : "Could not load payment"); }
-      if (attempts >= MAX_ATTEMPTS) return;
+        if (stop) return;
+        setPayment(r);
+        setError(null);
+        if (isFinal(r.status)) {
+          stop = true;
+          if (control.timer) clearInterval(control.timer);
+        }
+      } catch (e) {
+        // A transient poll failure must not replace the last known status or
+        // stop the sequence; surface it inline and keep polling.
+        if (!stop) setError(e instanceof Error ? e.message : "Could not load payment");
+      }
+      if (stop || attempts >= MAX_ATTEMPTS) {
+        if (control.timer) clearInterval(control.timer);
+      }
     };
     void poll();
-    const t = setInterval(() => {
+    control.timer = setInterval(() => {
       if (stop) return;
-      if (["completed", "rejected", "failed"].includes(paymentRef.current?.status ?? "")) return;
+      if (isFinal(paymentRef.current?.status)) {
+        stop = true;
+        if (control.timer) clearInterval(control.timer);
+        return;
+      }
       void poll();
     }, 5000);
-    return () => { stop = true; clearInterval(t); };
-  }, [id]);
+    return () => {
+      stop = true;
+      if (control.timer) clearInterval(control.timer);
+    };
+  }, [id, retryKey]);
 
-  if (error) return <ErrorState message={error} onRetry={() => window.location.reload()} />;
-  if (!payment) return <LoadingState label="Loading payment status…" rows={3} />;
+  if (!payment) {
+    return error ? (
+      <ErrorState message={error} onRetry={() => { setError(null); setRetryKey((k) => k + 1); }} />
+    ) : (
+      <LoadingState label="Loading payment status…" rows={3} />
+    );
+  }
 
   return (
     <div className="flex flex-col gap-4 p-3">
       <SectionTitle>Payment status</SectionTitle>
+      {error ? (
+        <InlineMessage tone="error" className="rounded-[var(--radius-input)] bg-[color-mix(in_srgb,var(--danger)_15%,transparent)] px-3 py-2">
+          <span>{error} — showing the last known status.</span>{" "}
+          <Button variant="ghost" size="sm" onClick={() => { setError(null); setRetryKey((k) => k + 1); }}>
+            Retry now
+          </Button>
+        </InlineMessage>
+      ) : null}
       <Card className="flex flex-col gap-2 p-4">
         <Row label="Amount" value={`${payment.amount} ${payment.currency}`} />
         <Row label="Method" value={payment.method} />

@@ -49,13 +49,14 @@ do not invent aliases that nothing reads.
 
 | Group | Variables | Notes |
 |---|---|---|
-| Core | `NODE_ENV`, `PORT`, `DOMAIN`, `CORS_ORIGIN` | CORS is an exact origin list, never `*` in staging/production |
-| Datastores | `DATABASE_URL`, `REDIS_URL`, `POSTGRES_PASSWORD` | Per-service DB users with access only to their own schema |
+| Core | `NODE_ENV`, `PORT`, `DOMAIN`, `CORS_ORIGIN`, `TRUSTED_PROXY_IPS` | CORS is an exact origin list, never `*` in staging/production; only the nginx peer is trusted to resolve forwarded client IPs |
+| Datastores | `DATABASE_URL`, `GP_DB_ADMIN_URL`, `REDIS_URL`, `POSTGRES_PASSWORD` | Services use in-network names; host-side backup/restore uses the explicit loopback admin URL |
 | Internal auth | `SERVICE_TOKEN`, `WALLET_SERVICE_TOKEN`, `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET`, `ADMIN_JWT_SECRET`, `OTP_HASH_KEY` | Independent random values per environment; separate admin JWT secret |
 | Service URLs | `AUTH_URL`, `WALLET_URL`, `GAME_URL`, `REALTIME_URL`, `HISTORY_URL`, `PAYMENT_URL`, `VIP_URL`, `REFERRAL_URL`, `OTA_URL`, `ADMIN_RISK_URL`, `RESPONSIBLE_GAMING_URL`, `REWARDS_URL`, `TOURNAMENTS_URL`, `PROMOTIONS_URL`, `API_GATEWAY_URL` | Internal DNS or container names, not browser-facing hosts |
 | Payment | `CRYPTO_PROVIDER_API_KEY`, `CRYPTO_WEBHOOK_SECRET`, `CRYPTO_PROVIDER_BASE_URL`, `FIAT_PROVIDER_API_KEY`, `FIAT_WEBHOOK_SECRET`, `FIAT_PROVIDER_BASE_URL`, `PAYOUT_API_URL`, `PAYOUT_API_TOKEN` | Empty in demo builds; real keys only after signoff |
 | Object storage / OTA | `S3_ENDPOINT`, `S3_BUCKET`, `S3_KEY`, `S3_SECRET`, `CDN_BASE_URL`, `OTA_INTERNAL_URL`, `OTA_SERVICE_TOKEN`, `OTA_MIN_NATIVE_VERSION` | S3-compatible storage; checksums required for every bundle |
 | Web build-time | `VITE_API_URL`, `VITE_REALTIME_URL`, `VITE_REALTIME_PATH`, `VITE_APP_VERSION` | Public origins only |
+| Backups | `BACKUP_ENCRYPTION_PASSPHRASE`, `BACKUP_S3_BUCKET`, `GP_BACKUP_DIR` | The passphrase encrypts/decrypts custom-format `pg_dump` archives; never store it beside the backups |
 | Admin seed | `SEED_ADMIN_EMAIL`, `SEED_ADMIN_PASSWORD` | Development seed only; rotate before any non-local use |
 
 ## Secret handling and rotation

@@ -87,7 +87,11 @@ describe.skipIf(!connectionString)("wallet-repo (postgres integration)", () => {
       "+100.50000000",
     );
     expect(replay.ok).toBe(true);
-    if (replay.ok) expect(replay.created).toBe(false);
+    if (replay.ok) {
+      expect(replay.created).toBe(false);
+      // canonical, unpadded money string -- the stored NUMERIC is 8dp
+      expect(replay.balance).toBe("100.5");
+    }
 
     const debit = await move(
       { userId, amount: "30.25000000", type: "bet", idempotencyKey: key("bet1") },
@@ -176,5 +180,40 @@ describe.skipIf(!connectionString)("wallet-repo (postgres integration)", () => {
     // the second user's wallet and transaction list are untouched
     expect((await repo.findWalletByUser(userB))?.balance).toBe("0");
     expect(await repo.listTransactions(userB, { limit: 10 })).toMatchObject({ items: [] });
+  }, 15000);
+
+  it("IDEMPOTENCY_CONFLICT when one key is replayed with a different amount", async () => {
+    await repo.createWallet(userId);
+    const first = await move(
+      { userId, amount: "10", type: "deposit", idempotencyKey: key("amount") },
+      "+10",
+    );
+    expect(first.ok).toBe(true);
+    const different = await move(
+      { userId, amount: "20", type: "deposit", idempotencyKey: key("amount") },
+      "+20",
+    );
+    expect(different.ok).toBe(false);
+    if (!different.ok) expect(different.code).toBe("IDEMPOTENCY_CONFLICT");
+    expect((await repo.findWalletByUser(userId))?.balance).toBe("10");
+  }, 15000);
+
+  it("serialises the global key lock when two users race with one idempotency key", async () => {
+    const userB = crypto.randomUUID();
+    userIds.push(userB);
+    await repo.createWallet(userId);
+    await repo.createWallet(userB);
+    const shared = key("race");
+    const results = await Promise.allSettled([
+      move({ userId, amount: "5", type: "deposit", idempotencyKey: shared }, "+5"),
+      move({ userId: userB, amount: "5", type: "deposit", idempotencyKey: shared }, "+5"),
+    ]);
+    const outcomes = results.map((r) => (r.status === "fulfilled" ? r.value : { ok: false, code: "THREW" }));
+    expect(outcomes.filter((r) => r.ok)).toHaveLength(1);
+    expect(outcomes.some((r) => !r.ok && r.code === "IDEMPOTENCY_CONFLICT")).toBe(true);
+
+    const balances = [await repo.findWalletByUser(userId), await repo.findWalletByUser(userB)].map((w) => w?.balance);
+    expect(balances.filter((b) => b === "5")).toHaveLength(1);
+    expect(balances.filter((b) => b === "0")).toHaveLength(1);
   }, 15000);
 });

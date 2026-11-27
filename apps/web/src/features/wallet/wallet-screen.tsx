@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { useSelector } from "react-redux";
-import { Button, Card, Money, Chip, EmptyState, SectionTitle, Badge, MovementAmount, AsyncState, TimeAgo } from "@gp/ui";
+import { useDispatch, useSelector } from "react-redux";
+import { Button, Card, Money, Chip, EmptyState, SectionTitle, Badge, MovementAmount, AsyncState, TimeAgo, InlineMessage } from "@gp/ui";
 import { Bitcoin, Banknote, ArrowDownToLine, ArrowUpFromLine } from "lucide-react";
 import { endpoints } from "../../api/client.js";
-import type { RootState } from "../../app/store.js";
+import { balanceUpdated, type AppDispatch, type RootState } from "../../app/store.js";
 import type { WalletTransaction } from "../../api/client.js";
 
 type Tab = "deposit" | "withdraw" | "transactions";
@@ -18,19 +18,41 @@ const FILTERS = [
 ] as const;
 
 export function WalletScreen() {
+  const dispatch = useDispatch<AppDispatch>();
   const { balance, currency } = useSelector((s: RootState) => s.session);
   const navigate = useNavigate();
   const [tab, setTab] = useState<Tab>("deposit");
   const [method, setMethod] = useState<"crypto" | "fiat">("crypto");
   const [rows, setRows] = useState<WalletTransaction[] | null>(null);
   const [txError, setTxError] = useState<string | null>(null);
+  const [balanceError, setBalanceError] = useState<string | null>(null);
   const [filter, setFilter] = useState<string>("all");
+
+  const loadBalance = useCallback(() => {
+    setBalanceError(null);
+    endpoints.balance()
+      .then((r) => dispatch(balanceUpdated(r.balance)))
+      .catch((e) => setBalanceError(e instanceof Error ? e.message : "Could not refresh balance"));
+  }, [dispatch]);
+
+  // A deep link or refresh can open the wallet before any game/VIP screen has
+  // refreshed the store balance, so load it directly on mount.
+  useEffect(() => {
+    void loadBalance();
+  }, [loadBalance]);
 
   const loadTransactions = useCallback(() => {
     setTxError(null);
+    // Show the skeleton again while retrying, and never leave `rows` null after
+    // a failure: AsyncState checks loading before error, so a null list would
+    // hide the retry button behind a permanent spinner.
+    setRows(null);
     endpoints.transactions(undefined, 50)
       .then((r) => setRows(r.items))
-      .catch((e) => setTxError(e instanceof Error ? e.message : "Could not load transactions"));
+      .catch((e) => {
+        setRows([]);
+        setTxError(e instanceof Error ? e.message : "Could not load transactions");
+      });
   }, []);
 
   useEffect(() => {
@@ -52,6 +74,12 @@ export function WalletScreen() {
           Available
         </p>
         <Money value={balance} currency={currency} size="xl" sign="none" />
+        {balanceError ? (
+          <InlineMessage tone="error" className="mt-2 rounded-[var(--radius-input)] px-3 py-2">
+            <span>{balanceError}</span>{" "}
+            <Button variant="ghost" size="sm" onClick={() => void loadBalance()}>Retry balance</Button>
+          </InlineMessage>
+        ) : null}
         {/* The wallet balance is the spendable balance; the bonus/escrow split
          * is optional server-side and not held in client session state, so no
          * figure is fabricated here. */}
@@ -120,7 +148,7 @@ export function WalletScreen() {
             <AsyncState
               loading={!rows}
               error={txError}
-              onRetry={() => { setTxError(null); void loadTransactions(); }}
+              onRetry={() => void loadTransactions()}
               empty={visibleRows.length === 0}
               emptyIcon="🧾"
               emptyTitle="No transactions yet"

@@ -56,6 +56,13 @@ for svc in "${SERVICES[@]}"; do
   health_port="$(grep -oE 'HEALTHCHECK CMD wget -qO- http://[^ /]*:[0-9]+' "$df" | grep -oE '[0-9]+$' | head -1)"
 
   problems=()
+  # pnpm applies patchedDependencies before resolving the lockfile. An image
+  # that installs with --frozen-lockfile but omits patches/ fails before it can
+  # build its own service, as the app images did during the deployment audit.
+  if grep -q '^patchedDependencies:' pnpm-lock.yaml &&
+     ! grep -qE '^COPY patches( |$)' "$df"; then
+    problems+=("lockfile uses pnpm patches but the image never COPYs patches/")
+  fi
   [[ "$build_target" == "$pkg" ]] || problems+=("builds $build_target, expected $pkg")
   [[ "$copy_target" == "services/$svc" ]] || problems+=("copies $copy_target, expected services/$svc")
   [[ "$run_target" == "$svc" ]] || problems+=("runs $run_target, expected $svc")
@@ -67,6 +74,13 @@ for svc in "${SERVICES[@]}"; do
   # is what has to exist for that dist path to be produced.
   entry_src="services/$svc/src/index.ts"
   [[ -f "$entry_src" ]] || problems+=("no $entry_src, so the CMD target cannot be built")
+  # deploy.sh runs node-pg-migrate from inside the image. A whole-service COPY
+  # already carries migrations; the forked images that copy only src/package
+  # files need an explicit COPY or they start with no schema and fail on rollout.
+  if [[ -d "services/$svc/migrations" && "$copy_target" != "services/$svc" ]]; then
+    grep -qE "^COPY services/${svc}/migrations( |$)" "$df" ||
+      problems+=("owns migrations but the image never COPYs services/$svc/migrations")
+  fi
   [[ -n "$expose" ]] || problems+=("no EXPOSE")
   [[ "$expose" == "$health_port" ]] || problems+=("EXPOSE $expose != healthcheck $health_port")
 

@@ -102,6 +102,7 @@ const REQUIRED = {
 const OPTIONAL_VALIDATED_KEYS = [
   'SUPPORT_URL',
   'NGINX_CERTS_DIR',
+  'GP_DB_ADMIN_URL',
   'GP_IMAGE_REGISTRY',
   'GP_DEPLOY_TIMESTAMP',
   'REDIS_PASSWORD',
@@ -211,13 +212,19 @@ function parseDotEnv(text) {
 }
 
 function isUrlLike(key) {
-  return key === 'DATABASE_URL' || key === 'REDIS_URL' || key === 'CORS_ORIGIN'
-    ? key !== 'CORS_ORIGIN'
-    : key.endsWith('_URL');
+  if (key === 'CORS_ORIGIN') return false;
+  // S3_ENDPOINT is an object-storage URL even though its name has no _URL.
+  return (
+    key === 'DATABASE_URL' ||
+    key === 'GP_DB_ADMIN_URL' ||
+    key === 'REDIS_URL' ||
+    key === 'S3_ENDPOINT' ||
+    key.endsWith('_URL')
+  );
 }
 
 function allowedProtocols(key) {
-  if (key === 'DATABASE_URL') return ['postgres:', 'postgresql:'];
+  if (key === 'DATABASE_URL' || key === 'GP_DB_ADMIN_URL') return ['postgres:', 'postgresql:'];
   if (key === 'REDIS_URL') return ['redis:', 'rediss:'];
   if (WS_KEYS.includes(key)) return ['ws:', 'wss:', 'http:', 'https:'];
   return ['http:', 'https:'];
@@ -371,12 +378,23 @@ function main() {
         fail(key, 'must be an absolute URL with the expected scheme');
       } else if (strict && PUBLIC_HTTPS_KEYS.includes(key) && parsed.protocol !== 'https:') {
         fail(key, 'must use https in this mode');
+      } else if (strict && WS_KEYS.includes(key) && !['wss:', 'https:'].includes(parsed.protocol)) {
+        fail(key, 'must use wss:// or https:// in this mode');
       } else if (
         strict &&
-        (WS_KEYS.includes(key) ? parsed.protocol === 'ws:' : PUBLIC_HTTPS_KEYS.includes(key)) &&
+        (WS_KEYS.includes(key) || PUBLIC_HTTPS_KEYS.includes(key)) &&
         (EXAMPLE_HOST.test(parsed.hostname) || ipLike(parsed.hostname))
       ) {
         fail(key, 'must use a real environment-specific hostname');
+      } else {
+        pass(key);
+      }
+      continue;
+    }
+
+    if (key === 'VITE_REALTIME_PATH') {
+      if (!value.startsWith('/') || (strict && value !== '/ws')) {
+        fail(key, strict ? 'must be /ws in this mode' : 'must start with /');
       } else {
         pass(key);
       }

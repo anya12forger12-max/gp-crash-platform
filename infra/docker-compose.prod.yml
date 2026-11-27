@@ -101,7 +101,10 @@ services:
       POSTGRES_USER: gp
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env.production}
       POSTGRES_DB: gp
-      # No host port: only containers on gp can reach 5432.
+      # Host-side backup/restore tools need pg_dump/psql. Bind loopback only:
+      # containers still reach the service as postgres:5432 on gp.
+    ports:
+      - "127.0.0.1:5432:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -544,6 +547,8 @@ services:
     volumes:
       - ./nginx/prod.conf:/etc/nginx/templates/prod.conf.template:ro
       - ./nginx/security-headers.conf:/etc/nginx/snippets/security-headers.conf:ro
+      - ./nginx/real-ip.conf:/etc/nginx/snippets/real-ip.conf:ro
+      - ./nginx/admin-allowlist.conf:/etc/nginx/snippets/admin-allowlist.conf:ro
       - ${NGINX_CERTS_DIR:-./certs}:/etc/nginx/certs:ro
     environment:
       DOMAIN: ${DOMAIN:?set DOMAIN in .env.production}

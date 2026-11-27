@@ -1,6 +1,7 @@
 FROM node:20-alpine AS build
 WORKDIR /app
 COPY pnpm-lock.yaml package.json pnpm-workspace.yaml tsconfig.base.json ./
+COPY patches ./patches
 COPY packages ./packages
 COPY services/responsible-gaming ./services/responsible-gaming
 RUN corepack enable && pnpm install --frozen-lockfile --filter @gp/responsible-gaming-service...

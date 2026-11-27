@@ -64,13 +64,22 @@ export function onNetworkChange(cb: (status: { connected: boolean }) => void): (
       window.removeEventListener("offline", handler);
     };
   }
+  let cancelled = false;
   let remove: (() => void) | null = null;
   (async () => {
     const { Network } = await import("@capacitor/network");
+    if (cancelled) return;
     const handle = await Network.addListener("networkStatusChange", (s) => cb({ connected: s.connected }));
+    if (cancelled) {
+      handle.remove();
+      return;
+    }
     remove = () => handle.remove();
   })();
-  return () => remove?.();
+  return () => {
+    cancelled = true;
+    remove?.();
+  };
 }
 
 // 3. Clipboard
@@ -86,12 +95,15 @@ export async function readClipboard(): Promise<string> {
 }
 
 export async function writeClipboard(text: string): Promise<void> {
-  if (isNative()) {
-    const { Clipboard } = await import("@capacitor/clipboard");
-    await Clipboard.write({ string: text });
-  } else if (navigator.clipboard) {
-    await navigator.clipboard.writeText(text);
-  }
+  return safe(
+    async () => {
+      const { Clipboard } = await import("@capacitor/clipboard");
+      await Clipboard.write({ string: text });
+    },
+    async () => {
+      if (navigator.clipboard) await navigator.clipboard.writeText(text);
+    },
+  );
 }
 
 // 4. Haptics
@@ -151,21 +163,27 @@ export async function storageGet(key: string): Promise<string | null> {
 }
 
 export async function storageSet(key: string, value: string): Promise<void> {
-  if (isNative()) {
-    const { Preferences } = await import("@capacitor/preferences");
-    await Preferences.set({ key, value });
-  } else {
-    localStorage.setItem(key, value);
-  }
+  return safe(
+    async () => {
+      const { Preferences } = await import("@capacitor/preferences");
+      await Preferences.set({ key, value });
+    },
+    () => {
+      localStorage.setItem(key, value);
+    },
+  );
 }
 
 export async function storageRemove(key: string): Promise<void> {
-  if (isNative()) {
-    const { Preferences } = await import("@capacitor/preferences");
-    await Preferences.remove({ key });
-  } else {
-    localStorage.removeItem(key);
-  }
+  return safe(
+    async () => {
+      const { Preferences } = await import("@capacitor/preferences");
+      await Preferences.remove({ key });
+    },
+    () => {
+      localStorage.removeItem(key);
+    },
+  );
 }
 
 // 7. App info
@@ -182,12 +200,15 @@ export async function getAppInfo(): Promise<{ name: string; version: string; bui
 
 // 8. Browser open
 export async function openBrowser(url: string): Promise<void> {
-  if (isNative()) {
-    const { Browser } = await import("@capacitor/browser");
-    await Browser.open({ url });
-  } else {
-    window.open(url, "_blank");
-  }
+  return safe(
+    async () => {
+      const { Browser } = await import("@capacitor/browser");
+      await Browser.open({ url });
+    },
+    () => {
+      window.open(url, "_blank");
+    },
+  );
 }
 
 // 9. Status bar
@@ -239,9 +260,9 @@ export async function onAppResume(cb: () => void): Promise<() => void> {
     const handle = await App.addListener("resume", cb);
     return () => handle.remove();
   }
-  const handler = () => cb();
-  document.addEventListener("visibilitychange", () => {
+  const handler = () => {
     if (document.visibilityState === "visible") cb();
-  });
+  };
+  document.addEventListener("visibilitychange", handler);
   return () => document.removeEventListener("visibilitychange", handler);
 }

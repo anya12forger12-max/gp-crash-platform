@@ -887,3 +887,42 @@ Three go/no-go decisions resolved:
   two period tabs. Adding category tabs would be an extra feature, so the UI
   keeps the specified variants and a test pins the weekly request to the
   backend-supported `period=weekly` contract.
+
+## Deployment audit fixes (2026-11-26)
+- **The deploy workflow builds the images it deploys.** The previous workflow
+  pulled an externally produced `GP_IMAGE_TAG` while no build/push job existed,
+  so a fresh environment could never deploy. It now builds every service/app
+  image with the immutable SHA-derived tag and pushes it before the SSH deploy.
+  `packages: write` replaces the old read-only permission; the deploy-readiness
+  gate asserts both facts.
+- **App images are built in this repository.** `apps/web`, `apps/admin` and
+  `apps/landing` now have Dockerfiles with SPA history fallback and `/health`
+  probes. The web/admin images accept public `VITE_*` build args only; the
+  landing image reads a mounted signed APK at `/app/release.apk`.
+- **Every frozen Docker install carries `patches/`.** `pnpm-lock.yaml` records a
+  patched `@capacitor/cli`; `pnpm install --frozen-lockfile` fails with `ENOENT`
+  when a builder stage omits the patch file. All service and web/admin images
+  now copy `patches/`, and both static gates assert it. A real `docker build`
+  of all three app images verified the fix.
+- **Host-side database tools use an explicit loopback URL.** `DATABASE_URL` stays
+  in-network for services, while `GP_DB_ADMIN_URL` points at
+  `127.0.0.1:5432` and Compose binds Postgres to loopback only. This keeps
+  `pg_dump`/`pg_restore` reachable from the host without publishing a database
+  port to the network.
+- **The admin allowlist is an operator-owned snippet.** The governing admin
+  prompt's `allow 10.0.0.0/8` was an example, not an exhaustive range: admitting
+  the whole private range would let any container on that network reach the
+  console. `infra/nginx/admin-allowlist.conf` starts with loopback only for SSH
+  port-forward checks, requires the operator to add exact VPN/office CIDRs, and
+  always ends with `deny all`. `infra/nginx/real-ip.conf` similarly trusts no
+  upstream by default, so spoofed forwarding headers cannot influence rate
+  limits or admin session binding until a real CDN/LB CIDR is configured.
+- **Backup encryption uses one validated variable name.** Both `backup-db.sh`
+  and `restore-db.sh` read `BACKUP_ENCRYPTION_PASSPHRASE` (the name already
+  required in staging/production by `validate-env.mjs`). The old
+  `GP_BACKUP_PASSPHRASE` alias was validated nowhere and would silently disable
+  encryption at backup time while making restores impossible.
+- **Deployment freshness is not an alert.** A stable, healthy release must not
+  page after 24 hours. The node-exporter timestamp remains informational and
+  deploy history remains the source of truth; the stale-deployment alert was
+  removed.

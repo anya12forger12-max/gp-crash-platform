@@ -6,11 +6,14 @@ WORKDIR /app
 RUN corepack enable
 
 COPY pnpm-workspace.yaml package.json pnpm-lock.yaml* ./
+COPY patches ./patches
 COPY services/game-engine/package.json ./services/game-engine/package.json
 
 RUN pnpm install --frozen-lockfile
 
 COPY services/game-engine/src ./services/game-engine/src
+# deploy.sh runs node-pg-migrate inside the image; the migrations must ship with it.
+COPY services/game-engine/migrations ./services/game-engine/migrations
 COPY services/game-engine/tsconfig.json services/game-engine/tsconfig.build.json ./services/game-engine/
 RUN pnpm --filter @gg/game-engine build
 

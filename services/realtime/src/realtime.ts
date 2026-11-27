@@ -51,6 +51,8 @@ export const SERVER_EVENTS = {
   hello: "connection:ready",
   chatMessage: "chat:message",
   chatSnapshot: "chat:snapshot",
+  /** Auth publishes `session.revoked`; the app uses this frame to force logout. */
+  sessionRevoked: "session:revoked",
   // In-app notifications: the player-facing twin of the domain frames above.
   // The web client subscribes to these (`notification:*`) to surface what
   // happened to *this* player; the domain frames above carry the same fact to
@@ -878,21 +880,23 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
             // A socket is a live authenticated session too: leaving it connected
             // after revocation let a suspended player keep reading the feed and
             // betting until the JWT expired.
-            const userId = String(p.userId);
+            const userId = String(p.userId ?? "");
+            if (!userId) break;
             // Only the exact revoked sid is poisoned. A permanent user-level
             // block would also refuse a legitimate new login after an unban.
             if (typeof p.sid === "string") revokedSessions.add(p.sid);
+            // The room covers canonical and legacy sockets on every replica via
+            // the Redis adapter; notify first so the client can show a logout.
             const room = `user:${userId}`;
-            const sockets = await io.in(room).fetchSockets();
-            for (const socket of sockets) socket.emit(SERVER_EVENTS.sessionRevoked, {});
-            for (const socket of sockets) socket.disconnect(true);
+            io.to(room).emit(SERVER_EVENTS.sessionRevoked, {});
+            io.to(room).disconnectSockets(true);
             break;
           }
           default:
             break;
         }
       },
-      ["round.waiting", "round.started", "round.crashed", "bet.placed", "bet.settled", "wallet.updated", "poker.table", "poker.hand", "session.revoked"],
+      ["round.waiting", "round.started", "round.crashed", "bet.placed", "bet.settled", "wallet.updated", "session.revoked", "poker.table", "poker.hand"],
       {
         group: eventGroup,
         consumer: `realtime-${now()}`,

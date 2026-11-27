@@ -23,6 +23,8 @@ export interface BuildOptions {
   cache?: DecisionCache;
   /** injectable for tests */
   now?: () => Date;
+  /** injectable for tests; Auth owns session liveness and session.revoked */
+  fetchImpl?: typeof fetch;
 }
 
 const headerString = (v: string | string[] | undefined): string | null => {
@@ -122,6 +124,30 @@ export async function buildResponsibleGamingService(opts: BuildOptions) {
     return true;
   };
 
+  /**
+   * Close sessions already open when an exclusion is created.
+   *
+   * Cache invalidation stops future decisions from being served stale, but a
+   * socket (or an access token) outlives that cache. Auth owns session
+   * liveness and publishes `session.revoked`, which Realtime uses to disconnect
+   * the account's live sockets; this is the link between the two controls.
+   */
+  const revokeUserSessions = async (userId: string): Promise<void> => {
+    const url = `${env.AUTH_URL.replace(/\/$/, "")}/internal/users/${encodeURIComponent(userId)}/logout-all`;
+    try {
+      const res = await (opts.fetchImpl ?? fetch)(url, {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-service-token": env.SERVICE_TOKEN },
+        signal: AbortSignal.timeout(3000),
+      });
+      if (!res.ok) {
+        app.log.error({ userId, status: res.status }, "failed to revoke sessions after exclusion");
+      }
+    } catch (err) {
+      app.log.error({ err, userId }, "failed to revoke sessions after exclusion");
+    }
+  };
+
   /** gather everything the decision needs, in parallel */
   async function gather(userId: string, windowSince: string) {
     const at = nowIso();
@@ -207,6 +233,7 @@ export async function buildResponsibleGamingService(opts: BuildOptions) {
       // drop the cached decision immediately: the player must be locked out now,
       // not in up to DECISION_TTL_SECONDS
       await opts.cache?.invalidate(userId);
+      await revokeUserSessions(userId);
       return reply.code(201).send(success(reply, { exclusion: created }));
     }
 
@@ -227,6 +254,7 @@ export async function buildResponsibleGamingService(opts: BuildOptions) {
         setBy: "player",
       });
       await opts.cache?.invalidate(userId);
+      await revokeUserSessions(userId);
       return reply.code(201).send(success(reply, { exclusion: created }));
     }
 
