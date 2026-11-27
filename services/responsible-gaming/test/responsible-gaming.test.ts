@@ -305,6 +305,44 @@ describe("http surface", () => {
     await app.close();
   });
 
+  it("does not report success when Auth cannot revoke sessions", async () => {
+    // A 201 here would tell an excluded player they are safe while their
+    // socket and JWT stay live. The exclusion row is still committed, so a
+    // retry must be able to finish the revocation via the 409 path.
+    const attempts: number[] = [];
+    const failingFetch = (async () => {
+      attempts.push(1);
+      return new Response("down", { status: 503 });
+    }) as unknown as typeof fetch;
+    const okFetchWithCount = (async () => {
+      attempts.push(1);
+      return new Response(JSON.stringify({ success: true }), {
+        status: 200, headers: { "content-type": "application/json" },
+      });
+    }) as unknown as typeof fetch;
+
+    const id = uuid();
+    const { app } = await build(failingFetch);
+    const first = await app.inject({
+      method: "POST", url: "/v1/player/exclusions", headers: { "x-user-id": id },
+      payload: { type: "self_exclusion" },
+    });
+    expect(first.statusCode).toBe(502);
+    expect(first.json().error.code).toBe("SESSION_REVOCATION_FAILED");
+
+    // Retrying the same exclusion re-attempts revocation (idempotent) and
+    // confirms it completed rather than masking the still-open sessions.
+    const { app: retryApp } = await build(okFetchWithCount);
+    const retry = await retryApp.inject({
+      method: "POST", url: "/v1/player/exclusions", headers: { "x-user-id": id },
+      payload: { type: "self_exclusion" },
+    });
+    expect(retry.statusCode).toBe(409);
+    expect(attempts).toHaveLength(2); // failed once, then retried on the 409 path
+    await retryApp.close();
+    await app.close();
+  });
+
   it("has no route that lifts a self-exclusion", async () => {
     // the one-way property is structural: there is simply no endpoint
     const { app } = await build();
