@@ -1035,3 +1035,10 @@ Three go/no-go decisions resolved:
   verifier check against a real pre-play commitment instead of a digest
   recomputed from the revealed seed. A native `prompt()` was replaced with the
   shared focus-trapped dialog.
+- **Porting to `origin/main` needs a dedicated migration.** An isolated cherry-pick
+  of this tranche onto `origin/main` produced 18 conflicts across 11 files. That
+  lineage also lacks the interrupted-round reconciliation infrastructure and the
+  full in-browser verifier surface this tranche builds on, so forcing the merge
+  would mask cross-lineage incompatibilities rather than preserve working code.
+  No changes were made to `main`; the validated integration is against
+  `feat/aviator-protocol-adapter`.
