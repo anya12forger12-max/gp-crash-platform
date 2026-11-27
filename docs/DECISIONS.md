@@ -973,8 +973,9 @@ Three go/no-go decisions resolved:
   889-file branch from `main` with its own app lineage (win2x, imported
   workflows, 5 reference prompts); folding it into this already-validated
   branch would require a separate migration and validation cycle.
-- **Final QA-time demo URL:** `https://49e5a4c7dd5e4e.app.lhr.life`. The earlier
-  `bb62fa58d3a473` hostname rotated; the APK was rebuilt against the current
-  endpoint and the Settings screen remains the runtime override for future
-  rotations. Final signed APK SHA-256:
-  `0ae9e41d6d5605351419f5c91d2b4acee51dfa1c373040f47866363b8000a296`.
+- **Final QA-time demo URL:** `https://9b19837b525477.app.lhr.life`. Earlier
+  `bb62fa58d3a473` and `49e5a4c7dd5e4e` hostnames rotated while QA was running;
+  the APK was rebuilt against the currently live endpoint and the Settings
+  screen remains the runtime override for later rotations. Final signed APK
+  SHA-256:
+  `f283faca73fbba7ea1436ec1cc820707a3b03c4df8cbe0670cc562a6bf05d2f8`.
