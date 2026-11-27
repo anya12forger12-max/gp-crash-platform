@@ -972,10 +972,22 @@ Three go/no-go decisions resolved:
 - **PR 21 (`fix/api-and-frontend`) was deliberately not merged.** It is an
   889-file branch from `main` with its own app lineage (win2x, imported
   workflows, 5 reference prompts); folding it into this already-validated
-  branch would require a separate migration and validation cycle.
+  branch would require a separate migration and validation cycle. A trial merge
+  in an isolated worktree produced 120 content conflicts; cherry-picking only
+  its five reference-prompt commits still produced 12 conflicts on the first
+  commit, confirming that this needs a dedicated migration, not a drive-by
+  merge. The worktree was removed and the validated branch left untouched.
 - **Final QA-time demo URL:** `https://9b19837b525477.app.lhr.life`. Earlier
   `bb62fa58d3a473` and `49e5a4c7dd5e4e` hostnames rotated while QA was running;
   the APK was rebuilt against the currently live endpoint and the Settings
   screen remains the runtime override for later rotations. Final signed APK
   SHA-256:
   `f283faca73fbba7ea1436ec1cc820707a3b03c4df8cbe0670cc562a6bf05d2f8`.
+- **A stable free tunnel URL is not available without an account.** localhost.run
+  documents that free domains change regularly specifically to prevent phishing
+  sites from establishing themselves; only paid custom domains are stable, and
+  no account credentials or domain were provided. Per `AGENTS.md` ("implement
+  only what the specs describe"), no new endpoint-resolver feature was added to
+  the client: the supported workaround is the existing Settings → Gateway URL
+  override, which survives restarts via stored preferences. A durable public
+  release still requires the domain/VPS/TLS deploy pipeline.
