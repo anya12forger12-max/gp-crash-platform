@@ -155,8 +155,8 @@ if missing_services:
 for name, svc in services.items():
     if "build" in svc:
         problems.append(f"{name}: production image is built on the host instead of pulled")
-    if name not in infra_services | edge_services and "${GP_IMAGE_TAG" not in str(svc.get("image", "")):
-        problems.append(f"{name}: image is not tag-driven (expected ${{GP_IMAGE_TAG...}})")
+    if name not in infra_services | edge_services and "${GP_IMAGE_TAG:?" not in str(svc.get("image", "")):
+        problems.append(f"{name}: image is not tag-driven (expected GP_IMAGE_TAG with a required value)")
     if name != "aviator-bot" and "healthcheck" not in svc:
         problems.append(f"{name}: production healthcheck missing")
     if "deploy" not in svc or "limits" not in (svc.get("deploy", {}).get("resources") or {}):
@@ -245,7 +245,7 @@ printf '%s\n' \
   'CRYPTO_PROVIDER_WEBHOOK_SECRET=example-webhook-secret-0123456789' \
   'FIAT_PROVIDER_WEBHOOK_SECRET=example-webhook-secret-0123456789' \
   'APK_DOWNLOAD_URL=https://example.invalid/gp-crash-release.apk' \
-  'IMAGE_TAG=check-only' >> "$TMP_ENV"
+  'GP_IMAGE_TAG=check-only' >> "$TMP_ENV"
 docker compose --env-file "$TMP_ENV" -f infra/docker-compose.prod.yml config --quiet
 echo "stack check passed: local and production compose files are consistent"
 
