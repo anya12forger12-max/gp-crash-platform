@@ -11,6 +11,7 @@ COPY services/codenames/package.json ./services/codenames/package.json
 RUN pnpm install --frozen-lockfile
 
 COPY services/codenames/src ./services/codenames/src
+COPY services/codenames/tsconfig.build.json ./services/codenames/tsconfig.build.json
 RUN pnpm --filter @gg/codenames build
 
 # Runtime stage
@@ -31,4 +32,4 @@ ENV PORT=3017
 
 EXPOSE 3017
 
-CMD ["node", "--import", "tsx", "great-gatsby/services/codenames/dist/index.js"]
+CMD ["node", "dist/index.js"]

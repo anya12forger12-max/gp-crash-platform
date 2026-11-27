@@ -6,6 +6,7 @@ import RedisMock from "ioredis-mock";
 import { adminRiskEnvSchema, type AdminRiskEnv } from "../src/env.js";
 import { buildAdminService } from "../src/app.js";
 import { FakeAdminRiskRepository } from "./fake-repo.js";
+import { seedSuperAdmin } from "../src/seed.js";
 import { generateTotpSecret, totp } from "../src/totp.js";
 import { mintAdminToken } from "../src/tokens.js";
 
@@ -87,6 +88,39 @@ describe("admin-risk-service", () => {
       const res = await app.inject({ method: "POST", url: "/v1/admin/auth/login", payload: {} });
       expect(res.statusCode).toBe(400);
       expect(res.json().error.code).toBe("VALIDATION_ERROR");
+    });
+
+    it("production seeding uses the operator TOTP secret and the admin can log in", async () => {
+      const secret = generateTotpSecret();
+      await seedSuperAdmin(
+        repo,
+        {
+          SEED_ADMIN_EMAIL: "ops@gp.local",
+          SEED_ADMIN_PASSWORD: "AdminPass_2026!",
+          SEED_ADMIN_TOTP_SECRET: secret,
+        },
+        { info: () => {} },
+        { hashPassword: (password) => bcrypt.hash(password, 4) },
+      );
+
+      const app = await build();
+      const res = await app.inject({
+        method: "POST",
+        url: "/v1/admin/auth/login",
+        payload: { email: "OPS@gp.local", password: "AdminPass_2026!", totp: totp(secret) },
+      });
+      expect(res.statusCode).toBe(200);
+    });
+
+    it("seeding fails fast without an operator TOTP secret", async () => {
+      await expect(
+        seedSuperAdmin(
+          repo,
+          { SEED_ADMIN_EMAIL: "ops@gp.local", SEED_ADMIN_PASSWORD: "AdminPass_2026!" },
+          { info: () => {} },
+        ),
+      ).rejects.toThrow(/SEED_ADMIN_TOTP_SECRET/);
+      expect(repo.admins).toHaveLength(0);
     });
 
     it("login rejects wrong password", async () => {

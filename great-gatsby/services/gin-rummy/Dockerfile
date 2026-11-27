@@ -11,6 +11,7 @@ COPY services/gin-rummy/package.json ./services/gin-rummy/package.json
 RUN pnpm install --frozen-lockfile
 
 COPY services/gin-rummy/src ./services/gin-rummy/src
+COPY services/gin-rummy/tsconfig.build.json ./services/gin-rummy/tsconfig.build.json
 RUN pnpm --filter @gg/gin-rummy build
 
 # Runtime stage
@@ -31,4 +32,4 @@ ENV PORT=3019
 
 EXPOSE 3019
 
-CMD ["node", "--import", "tsx", "great-gatsby/services/gin-rummy/dist/index.js"]
+CMD ["node", "dist/index.js"]

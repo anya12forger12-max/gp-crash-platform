@@ -51,8 +51,10 @@ export interface PromotionsRepository {
   listActive(now: string): Promise<Promotion[]>;
   findByCode(code: string): Promise<Promotion | null>;
   findById(id: string): Promise<Promotion | null>;
-  /** null means the unique (user, promotion) constraint won a concurrent race */
+  /** null means a concurrent claim won, or the last slot was taken */
   createClaim(claim: Omit<Claim, "id">): Promise<Claim | null>;
+  /** undo a reserved claim when the wallet refused payment, so the user can retry */
+  releaseClaim(claim: Claim): Promise<void>;
   findClaimByUserAndPromo(userId: string, promotionId: string): Promise<Claim | null>;
   listClaimsByUser(userId: string): Promise<Claim[]>;
   updateClaimProgress(claimId: string, progress: string): Promise<void>;
@@ -85,11 +87,20 @@ export class InMemoryPromotionsRepository implements PromotionsRepository {
 
   async createClaim(claim: Omit<Claim, "id">): Promise<Claim | null> {
     if (this.claims.some((c) => c.userId === claim.userId && c.promotionId === claim.promotionId)) return null;
+    const p = this.promotions.find((x) => x.id === claim.promotionId);
+    if (!p || p.claimsCount >= p.maxClaims) return null;
     const c: Claim = { id: randomUUID(), ...claim };
     this.claims.push(c);
-    const p = this.promotions.find((x) => x.id === claim.promotionId);
-    if (p) p.claimsCount += 1;
+    p.claimsCount += 1;
     return c;
+  }
+
+  async releaseClaim(claim: Claim): Promise<void> {
+    const index = this.claims.findIndex((c) => c.id === claim.id);
+    if (index < 0) return;
+    this.claims.splice(index, 1);
+    const p = this.promotions.find((x) => x.id === claim.promotionId);
+    if (p && p.claimsCount > 0) p.claimsCount -= 1;
   }
 
   async findClaimByUserAndPromo(userId: string, promotionId: string): Promise<Claim | null> {
@@ -237,6 +248,18 @@ export class PgPromotionsRepository implements PromotionsRepository {
     const client = await this.pool.connect();
     try {
       await client.query("BEGIN");
+      // The service-level maxClaims check happens before any wallet call; two
+      // users racing for the last slot both pass it. Lock the promotion row and
+      // recheck under the lock so only one claim consumes the final slot.
+      const { rows: promoRows } = await client.query<{ claims_count: string; max_claims: number }>(
+        `SELECT claims_count, max_claims FROM promotions.promotions WHERE id = $1 FOR UPDATE`,
+        [claim.promotionId],
+      );
+      const promo = promoRows[0];
+      if (!promo || Number(promo.claims_count) >= promo.max_claims) {
+        await client.query("ROLLBACK");
+        return null;
+      }
       const { rows } = await client.query<ClaimRow>(
         `INSERT INTO promotions.promotion_claims
            (promotion_id, user_id, claimed_at, bonus_amount, wagering_progress, wagering_target, status)
@@ -259,6 +282,31 @@ export class PgPromotionsRepository implements PromotionsRepository {
       );
       await client.query("COMMIT");
       return toClaim(row);
+    } catch (err) {
+      await client.query("ROLLBACK");
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+
+  async releaseClaim(claim: Claim): Promise<void> {
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      const { rowCount } = await client.query(
+        `DELETE FROM promotions.promotion_claims WHERE id = $1 AND status = 'active'`,
+        [claim.id],
+      );
+      if (rowCount) {
+        await client.query(
+          `UPDATE promotions.promotions
+              SET claims_count = GREATEST(claims_count - 1, 0), updated_at = now()
+            WHERE id = $1`,
+          [claim.promotionId],
+        );
+      }
+      await client.query("COMMIT");
     } catch (err) {
       await client.query("ROLLBACK");
       throw err;

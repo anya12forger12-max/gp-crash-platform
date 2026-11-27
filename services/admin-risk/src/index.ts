@@ -1,12 +1,11 @@
 import { Redis } from "ioredis";
 import pg from "pg";
-import bcrypt from "bcryptjs";
 import { loadEnv } from "@gp/config";
 import { EventBus } from "@gp/event-bus";
 import { randomUUID } from "node:crypto";
 import { adminRiskEnvSchema } from "./env.js";
 import { PgAdminRiskRepository } from "./repo.js";
-import { generateTotpSecret } from "./totp.js";
+import { seedSuperAdmin } from "./seed.js";
 import { buildAdminService, AuthInternalClient } from "./app.js";
 import { detectMultiAccountCluster } from "./cluster.js";
 
@@ -20,25 +19,6 @@ const repo = new PgAdminRiskRepository(pool);
 const publish = <T extends string>(type: T, payload: Record<string, unknown>): Promise<unknown> => bus.publish(type as "config.updated", payload);
 
 const authApi = new AuthInternalClient(env.AUTH_URL, env.SERVICE_TOKEN);
-
-async function seedSuperAdmin(): Promise<void> {
-  if (!env.SEED_ADMIN_EMAIL || !env.SEED_ADMIN_PASSWORD) return;
-  const email = env.SEED_ADMIN_EMAIL.toLowerCase().trim();
-  const existing = await repo.findByEmail(email);
-  if (existing) return;
-  const secret = generateTotpSecret();
-  await repo.createAdmin({
-    id: randomUUID(),
-    email,
-    passwordHash: await bcrypt.hash(env.SEED_ADMIN_PASSWORD, 10),
-    role: "superadmin",
-    totpSecret: secret,
-  });
-  // Security: never log the TOTP secret or the current code; the otpauth URI
-  // embeds the secret and is therefore not logged either. The secret stays in
-  // the database and only the enrollment flow consumes it.
-  app.log.info({ event: "admin_totp_enrollment_pending", email }, "admin authenticator enrollment pending");
-}
 
 async function startRiskConsumers(): Promise<Array<() => Promise<void>>> {
   const stops: Array<() => Promise<void>> = [];
@@ -102,7 +82,7 @@ async function startRiskConsumers(): Promise<Array<() => Promise<void>>> {
 const app = await buildAdminService({ env, repo, redis, bus, publish });
 let stopConsumers: Array<() => Promise<void>> = [];
 
-await seedSuperAdmin();
+await seedSuperAdmin(repo, env, app.log);
 
 try {
   stopConsumers = await startRiskConsumers();

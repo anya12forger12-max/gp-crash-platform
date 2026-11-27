@@ -129,8 +129,19 @@ export function findDeployArtifactIssues(root = ROOT) {
     "README.md": ["Player access tokens are short-lived", "The limiter fails closed", "pnpm migrate walks every service", "runs gitleaks on commits in"],
     "apps/admin/Dockerfile": ["pnpm --filter @gp/admin build"],
     "apps/admin/nginx.conf": ["proxy_pass http://api-gateway:8080"],
-    "infra/k8s/secret-keys.txt": ["JWT_ACCESS_SECRET"],
+    "infra/k8s/secret-keys.txt": ["JWT_ACCESS_SECRET", "SEED_ADMIN_TOTP_SECRET"],
+    ".env.example": ["SEED_ADMIN_TOTP_SECRET"],
+    "services/admin-risk/src/seed.ts": ["SEED_ADMIN_TOTP_SECRET is required", "fromBase32"],
+    "services/admin-risk/src/index.ts": ["seedSuperAdmin(repo, env, app.log)"],
+    "docs/ENV.md": ["SEED_ADMIN_TOTP_SECRET"],
     "infra/k8s/kustomization.yaml": ["deployments.yaml"],
+    "services/promotions/src/index.ts": ["credit-bonus"],
+    "services/promotions/src/repo.ts": ["FOR UPDATE", "releaseClaim"],
+    "services/payment/src/app.ts": ["resolveIdempotencyKey"],
+    "services/rewards/migrations/002_processed_bet_events.cjs": ["processed_bet_events"],
+    "services/rewards/src/repo.ts": ["processed_bet_events"],
+    "services/vip/migrations/004_processed_bet_events.cjs": ["processed_bet_events"],
+    "services/vip/src/consumer.ts": ["accrueSettledBet"],
   };
   for (const [file, needles] of Object.entries(required)) {
     const full = path.join(root, file);
@@ -148,6 +159,30 @@ export function findDeployArtifactIssues(root = ROOT) {
   const k8sDeploy = path.join(root, ".github/workflows/deploy-k8s.yml");
   if (existsSync(k8sDeploy) && /kubectl wait[^\n]*deployment --all/.test(readFileSync(k8sDeploy, "utf8"))) {
     issues.push("deploy-k8s.yml waits on every Deployment in gp instead of the applied set");
+  }
+  // The standalone great-gatsby stack has its own Dockerfiles. Each build script
+  // reads tsconfig.build.json, and --prod does not install the dev-only tsx loader.
+  const legacy = ["api-gateway", "auth", "chat", "codenames", "game-engine", "gin-rummy", "leaderboard", "pictionary", "realtime"];
+  for (const svc of legacy) {
+    const dockerfile = path.join(root, `great-gatsby/services/${svc}/Dockerfile`);
+    if (!existsSync(dockerfile)) {
+      issues.push(`great-gatsby/services/${svc}/Dockerfile is missing`);
+      continue;
+    }
+    const content = readFileSync(dockerfile, "utf8");
+    if (!content.includes(`COPY services/${svc}/tsconfig.build.json`)) {
+      issues.push(`great-gatsby/services/${svc}/Dockerfile does not copy tsconfig.build.json used by the build script`);
+    }
+    if (!content.includes('CMD ["node", "dist/index.js"]')) {
+      issues.push(`great-gatsby/services/${svc}/Dockerfile must start compiled dist/index.js without tsx`);
+    }
+  }
+  const realtimeDockerfile = path.join(root, "great-gatsby/services/realtime/Dockerfile");
+  if (existsSync(realtimeDockerfile)) {
+    const content = readFileSync(realtimeDockerfile, "utf8");
+    if (!content.includes("pnpm --filter @gg/realtime build") || /^\s*RUN\s+npm\s+ci/m.test(content)) {
+      issues.push("great-gatsby/services/realtime/Dockerfile cannot build: the workspace uses pnpm and has no npm lockfile");
+    }
   }
   return issues;
 }

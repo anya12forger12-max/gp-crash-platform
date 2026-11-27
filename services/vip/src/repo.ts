@@ -20,6 +20,17 @@ export interface VipRepository {
   addWagered(userId: string, amount: string): Promise<ProgressRow>;
   addRakeback(userId: string, amount: string): Promise<ProgressRow>;
   /**
+   * Claim an event-bus envelope id and accrue its settled bet atomically.
+   * Returns false for a redelivery, which must not advance wagered or rakeback.
+   */
+  accrueSettledBet(input: {
+    eventId: string;
+    userId: string;
+    amount: string;
+    rakeback: string;
+    baseTierId: number;
+  }): Promise<boolean>;
+  /**
    * Subtract an amount from rakeback_accrued, clamped at zero.
    *
    * Replaces setRakebackAccrued(userId, "0"): a concurrent activity report can
@@ -135,6 +146,48 @@ export class PgVipRepository implements VipRepository {
       [userId, amount],
     );
     return PgVipRepository.expect(res.rows, userId, "addRakeback");
+  }
+
+  async accrueSettledBet(input: {
+    eventId: string;
+    userId: string;
+    amount: string;
+    rakeback: string;
+    baseTierId: number;
+  }): Promise<boolean> {
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      const claimed = await client.query(
+        `INSERT INTO processed_bet_events (event_id) VALUES ($1)
+         ON CONFLICT (event_id) DO NOTHING RETURNING event_id`,
+        [input.eventId],
+      );
+      if (!claimed.rows[0]) {
+        await client.query("ROLLBACK");
+        return false;
+      }
+      await client.query(
+        `INSERT INTO vip_progress (user_id, tier_id) VALUES ($1, $2)
+         ON CONFLICT (user_id) DO NOTHING`,
+        [input.userId, input.baseTierId],
+      );
+      await client.query(
+        `UPDATE vip_progress
+            SET total_wagered = total_wagered + $2::numeric,
+                rakeback_accrued = rakeback_accrued + $3::numeric,
+                updated_at = now()
+          WHERE user_id = $1`,
+        [input.userId, input.amount, input.rakeback],
+      );
+      await client.query("COMMIT");
+      return true;
+    } catch (err) {
+      await client.query("ROLLBACK");
+      throw err;
+    } finally {
+      client.release();
+    }
   }
 
   async subtractRakebackAccrued(userId: string, amount: string): Promise<ProgressRow> {

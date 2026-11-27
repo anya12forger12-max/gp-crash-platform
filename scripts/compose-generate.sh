@@ -394,7 +394,7 @@ print(f"wrote infra/docker-compose.stack.yml with {len(port_of)} core services +
 prod = yaml.safe_load("\n".join(lines))
 SECRET_KEYS = {
     "SERVICE_TOKEN", "JWT_ACCESS_SECRET", "JWT_REFRESH_SECRET", "ADMIN_JWT_SECRET",
-    "OTP_HMAC_SECRET", "SEED_ADMIN_PASSWORD", "SEED_ADMIN_EMAIL",
+    "OTP_HMAC_SECRET", "SEED_ADMIN_PASSWORD", "SEED_ADMIN_EMAIL", "SEED_ADMIN_TOTP_SECRET",
     "PROTOCOL_API_KEY", "PROTOCOL_API_SECRET",
 }
 OPTIONAL_SECRET_KEYS = {
