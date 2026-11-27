@@ -89,6 +89,9 @@ beforeAll(async () => {
       REDIS_URL, SERVICE_TOKEN: SERVICE, LOG_LEVEL: "silent",
     }),
     repo: new PgResponsibleGamingRepository(poolFor("responsible_gaming")),
+    // Auth is not part of this integration; exclusion now fails closed if its
+    // logout-all hop cannot be completed, so supply a successful stub here.
+    fetchImpl: (async () => new Response("{}", { status: 200 })) as unknown as typeof fetch,
   });
   rgApp = rgBuilt.app;
   rgUrl = await serve(rgApp as never);
