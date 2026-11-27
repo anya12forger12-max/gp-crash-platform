@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useLocation, useParams } from "react-router-dom";
-import { Card, InlineMessage } from "@gp/ui";
+import { Card, Dialog, InlineMessage } from "@gp/ui";
 
 import { endpoints } from "../../api/client.js";
 import { verifyRound, verifyServerSeed } from "./verify.js";
@@ -52,6 +52,8 @@ export function FairnessScreen() {
   const [publishedCrashPoint, setPublishedCrashPoint] = useState("");
   const [result, setResult] = useState<Verdict | null>(null);
   const [busy, setBusy] = useState(false);
+  const [pasteOpen, setPasteOpen] = useState(false);
+  const [pasted, setPasted] = useState("");
 
   // The house edge is configuration, not a constant copied into the client. The
   // verifier asks the public rules endpoint so an operator change cannot make the
@@ -179,8 +181,8 @@ export function FairnessScreen() {
             type="button"
             className="gp-pressable gp-focus-ring inline-flex min-h-11 items-center rounded-lg border border-[var(--border)] px-3 text-sm disabled:opacity-60"
             onClick={() => {
-              const pasted = prompt("Paste the commitment") ?? "";
-              if (pasted.trim()) setCommitment(pasted.trim());
+              setPasted("");
+              setPasteOpen(true);
             }}
             disabled={busy}
           >
@@ -325,6 +327,52 @@ export function FairnessScreen() {
           </div>
         ) : null}
       </Card>
+
+      <Dialog
+        open={pasteOpen}
+        onClose={() => setPasteOpen(false)}
+        title="Paste the published commitment"
+        actions={
+          <>
+            <button
+              type="button"
+              className="gp-pressable gp-focus-ring inline-flex min-h-11 items-center rounded-lg border border-[var(--border)] px-3 text-sm"
+              onClick={() => setPasteOpen(false)}
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              data-testid="use-pasted-commitment"
+              className="gp-pressable gp-focus-ring inline-flex min-h-11 items-center rounded-lg bg-[var(--primary)] px-3 text-sm font-semibold text-[var(--on-primary)] disabled:opacity-60"
+              onClick={() => {
+                const value = pasted.trim();
+                if (value) setCommitment(value);
+                setPasteOpen(false);
+              }}
+              disabled={!pasted.trim()}
+            >
+              Use commitment
+            </button>
+          </>
+        }
+      >
+        <label className="block text-xs text-[var(--text-muted)]" htmlFor="pasted-commitment">
+          Published commitment
+          <input
+            id="pasted-commitment"
+            data-testid="pasted-commitment"
+            className="gp-input mt-1 h-11 w-full rounded-lg border border-[var(--border)] bg-[var(--surface-2)] px-3 font-mono text-sm"
+            value={pasted}
+            onChange={(e) => setPasted(e.target.value)}
+            autoComplete="off"
+            spellCheck={false}
+          />
+        </label>
+        <p className="mt-2 text-xs text-[var(--text-muted)]">
+          Only paste a hash you recorded before the round settled. A hash copied afterwards cannot prove the outcome.
+        </p>
+      </Dialog>
     </section>
   );
 }

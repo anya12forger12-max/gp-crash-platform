@@ -1,3 +1,4 @@
+import type { RoundSnapshotPayload } from "@gp/shared-types";
 import type { RealtimeEnv } from "./env.js";
 
 /**
@@ -43,6 +44,8 @@ export interface GameClient {
     startedAt?: string;
     crashPoint?: string;
   } | null>;
+  /** Full read model for a reconnecting player. Optional for older fakes. */
+  getSnapshot?(userId: string): Promise<RoundSnapshotPayload | null>;
   placeBet(input: {
     userId: string;
     roundId: string;
@@ -113,6 +116,20 @@ export class HttpGameClient implements GameClient {
         startedAt: state.startedAt,
         crashPoint: state.crashPoint,
       };
+    } catch {
+      return null;
+    }
+  }
+
+  async getSnapshot(userId: string): Promise<RoundSnapshotPayload | null> {
+    const res = await this.fetchImpl(`${this.env.GAME_URL}/internal/snapshot/${encodeURIComponent(userId)}`, {
+      headers: { "x-service-token": this.env.SERVICE_TOKEN },
+      signal: AbortSignal.timeout(this.timeoutMs),
+    });
+    if (!res.ok) return null;
+    try {
+      const body = (await res.json()) as { data?: RoundSnapshotPayload };
+      return body.data ?? null;
     } catch {
       return null;
     }

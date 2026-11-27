@@ -3,6 +3,7 @@ import Fastify from "fastify";
 import { Server as HttpServer } from "node:http";
 import { io as ioClient, type Socket as ClientSocket } from "socket.io-client";
 import type { EventBus, EventEnvelope } from "@gp/event-bus";
+import type { RoundSnapshotPayload } from "@gp/shared-types";
 
 import { realtimeEnvSchema, type RealtimeEnv } from "../src/env.js";
 import { verifyHandshakeToken, secondsUntilExpiry } from "../src/auth.js";
@@ -61,6 +62,13 @@ class StubGame implements GameClient {
   next: BetPlaceResult = { ok: true, betId: "bet_1", amount: "10", balance: "90" };
   cashoutNext: BetPlaceResult | null = null;
   throwOn: string | null = null;
+  snapshot: RoundSnapshotPayload | null = null;
+  snapshotCalls: string[] = [];
+
+  async getSnapshot(userId: string): Promise<RoundSnapshotPayload | null> {
+    this.snapshotCalls.push(userId);
+    return this.snapshot;
+  }
 
   async placeBet(input: unknown): Promise<BetPlaceResult> {
     this.calls.push({ kind: "place", input });
@@ -79,7 +87,12 @@ class StubGame implements GameClient {
   }
 }
 
-function makeHandle(game: GameClient = new StubGame(), bus = new FakeEventBus(), testEnv: RealtimeEnv = env) {
+function makeHandle(
+  game: GameClient = new StubGame(),
+  bus = new FakeEventBus(),
+  testEnv: RealtimeEnv = env,
+  fetchImpl?: typeof fetch,
+) {
   const http = Fastify({ logger: false }) as unknown as { server: HttpServer };
   const handle = buildRealtime({
     env: testEnv,
@@ -87,6 +100,7 @@ function makeHandle(game: GameClient = new StubGame(), bus = new FakeEventBus(),
     eventBus: bus.asBus(),
     logger: silentLogger,
     httpServer: http.server,
+    fetchImpl,
     // the bet path is fail-closed, so this suite must say its player may play.
     // Silence is not "unrestricted", it is "no control", which refuses every bet.
     checkResponsibleGaming: async () => ({ allowed: true }),
@@ -112,7 +126,11 @@ async function listen(http: { server: HttpServer }): Promise<number> {
  * attached synchronously at creation time, which is the constraint this helper
  * exists to model for the real web client.
  */
-function connect(port: number, token: string): Promise<{ socket: ClientSocket; hello: Promise<{ userId: string; feed: unknown[] }> }> {
+function connect(port: number, token: string): Promise<{
+  socket: ClientSocket;
+  hello: Promise<{ userId: string; feed: unknown[] }>;
+  snapshot: Promise<RoundSnapshotPayload>;
+}> {
   return new Promise((resolve, reject) => {
     const socket = ioClient(`http://127.0.0.1:${port}`, {
       auth: { token },
@@ -123,8 +141,13 @@ function connect(port: number, token: string): Promise<{ socket: ClientSocket; h
     const hello = new Promise<{ userId: string; feed: unknown[] }>((res) => {
       socket.on(SERVER_EVENTS.hello, res);
     });
+    // Listener has to exist before connect resolves: the snapshot is emitted as
+    // soon as the Game/Wallet reads finish, which can beat the test's own wait.
+    const snapshot = new Promise<RoundSnapshotPayload>((res) => {
+      socket.once(SERVER_EVENTS.roundSnapshot, res);
+    });
     const timer = setTimeout(() => reject(new Error("connect timeout")), 4000);
-    socket.on("connect", () => { clearTimeout(timer); resolve({ socket, hello }); });
+    socket.on("connect", () => { clearTimeout(timer); resolve({ socket, hello, snapshot }); });
     socket.on("connect_error", (e) => { clearTimeout(timer); reject(e); });
   });
 }
@@ -435,12 +458,17 @@ describe("socket behaviour", () => {
     s.disconnect(); await cleanup();
   });
 
-  it("fans round.crashed out to the game room", async () => {
+  it("fans the post-crash seed reveal out to the game room", async () => {
     const { socket: s } = await connect(port, makeToken(env.JWT_ACCESS_SECRET, "user-1"));
-    const crashed = once<{ crashPoint: string }>(s, SERVER_EVENTS.roundCrash);
+    const crashed = once<{ crashPoint: string; serverSeed?: string; clientSeed?: string; nonce?: number }>(s, SERVER_EVENTS.roundCrash);
     const crashedNotification = once<{ roundId: string; crashPoint: string }>(s, SERVER_EVENTS.notificationRoundCrashed);
-    await bus.streamHandler!({ id: "e1", type: "round.crashed", publishedAt: "", payload: { roundId: "r1", crashPoint: "2.05" } } as never);
-    expect((await crashed).crashPoint).toBe("2.05");
+    await bus.streamHandler!({
+      id: "e1",
+      type: "round.crashed",
+      publishedAt: "",
+      payload: { roundId: "r1", crashPoint: "2.05", serverSeed: "server-1", clientSeed: "client-1", nonce: 7 },
+    } as never);
+    expect(await crashed).toMatchObject({ roundId: "r1", crashPoint: "2.05", serverSeed: "server-1", clientSeed: "client-1", nonce: 7 });
     expect((await crashedNotification).crashPoint).toBe("2.05");
     s.disconnect(); await cleanup();
   });
@@ -656,6 +684,79 @@ describe("poker table rooms", () => {
   it("subscribes to both poker event types", () => {
     expect(bus.subscribed).toContain("poker.table");
     expect(bus.subscribed).toContain("poker.hand");
+  });
+});
+
+describe("reconnect snapshot", () => {
+  const snapshot = (): RoundSnapshotPayload => ({
+    roundId: "r1",
+    status: "running",
+    serverSeedHash: "a".repeat(64),
+    startedAt: new Date().toISOString(),
+    multiplier: "1.42",
+    myBets: [{ betId: "b1", amount: "10", autoCashout: null, status: "placed", clientSeed: "client-1", nonce: 1 }],
+    recentHistory: [{ roundId: "r0", status: "settled", crashPoint: "2.10", serverSeedHash: "b".repeat(64) }],
+    limits: {
+      minBet: "1", maxBet: "1000", maxPayout: "1000", autoCashoutMin: "1.01", autoCashoutMax: "1000",
+    },
+  });
+
+  let http: { server: HttpServer };
+  let handle: ReturnType<typeof buildRealtime>;
+  let game: StubGame;
+  let port: number;
+  let walletFetch: ReturnType<typeof vi.fn>;
+
+  beforeEach(async () => {
+    game = new StubGame();
+    game.snapshot = snapshot();
+    walletFetch = vi.fn(async () => new Response(
+      JSON.stringify({ data: { balance: "77.5" } }),
+      { status: 200, headers: { "content-type": "application/json" } },
+    ));
+    const made = makeHandle(game, new FakeEventBus(), env, walletFetch as unknown as typeof fetch);
+    http = made.http;
+    handle = made.handle;
+    game = made.game;
+    port = await listen(http);
+  });
+
+  const cleanup = async () => {
+    await handle.shutdown();
+    await new Promise((r) => http.server.close(r));
+  };
+
+  it("sends the authoritative round and wallet balance on connect and reconnect", async () => {
+    const first = await connect(port, makeToken(env.JWT_ACCESS_SECRET, "user-1"));
+    expect(await first.snapshot).toMatchObject({
+      roundId: "r1",
+      status: "running",
+      multiplier: "1.42",
+      balance: "77.5",
+      myBets: [{ betId: "b1", status: "placed" }],
+      recentHistory: [{ roundId: "r0", crashPoint: "2.10" }],
+    });
+    // A reconnect snapshot is a read model, not a settlement input.
+    expect(Object.keys(await first.snapshot)).not.toContain("serverSeed");
+    expect(String(walletFetch.mock.calls[0]![0])).toContain("/internal/wallet/balances/user-1");
+    expect(game.snapshotCalls).toEqual(["user-1"]);
+    first.socket.disconnect();
+
+    const second = await connect(port, makeToken(env.JWT_ACCESS_SECRET, "user-1"));
+    expect((await second.snapshot).balance).toBe("77.5");
+    expect(game.snapshotCalls).toEqual(["user-1", "user-1"]);
+    expect(walletFetch).toHaveBeenCalledTimes(2);
+    second.socket.disconnect();
+    await cleanup();
+  });
+
+  it("keeps the socket alive when no snapshot can be loaded", async () => {
+    game.snapshot = null;
+    const { socket } = await connect(port, makeToken(env.JWT_ACCESS_SECRET, "user-1"));
+    expect(socket.connected).toBe(true);
+    expect(walletFetch).not.toHaveBeenCalled();
+    socket.disconnect();
+    await cleanup();
   });
 });
 

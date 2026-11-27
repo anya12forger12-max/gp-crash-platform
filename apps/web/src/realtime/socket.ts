@@ -16,6 +16,7 @@
  */
 
 import { io, type Socket } from "socket.io-client";
+import type { RoundSnapshotPayload } from "@gp/shared-types";
 import { getApiBase } from "../api/config.js";
 import type { PokerTableSnapshot } from "../api/client.js";
 import type { AppDispatch, RootState } from "../app/store.js";
@@ -23,6 +24,7 @@ import {
   balanceUpdated,
   roundCrashed,
   roundSnapshot,
+  roundRestored,
   roundTick,
 } from "../app/store.js";
 import { notificationAdded } from "../app/store.js";
@@ -33,7 +35,8 @@ export interface ServerToClient {
   "round:waiting": (p: { roundId: string; serverSeedHash: string; startsAt: string }) => void;
   "round:start": (p: { roundId: string; startedAt: string }) => void;
   "round:tick": (p: { roundId: string; multiplier: string; elapsedMs: number }) => void;
-  "round:crash": (p: { roundId: string; crashPoint: string }) => void;
+  "round:crash": (p: { roundId: string; crashPoint: string; serverSeed?: string; clientSeed?: string; nonce?: number }) => void;
+  "round:snapshot": (p: RoundSnapshotPayload) => void;
   "bet:accepted": (p: { betId: string; amount: string; balance: string }) => void;
   "bet:rejected": (p: { reason: string; code?: string }) => void;
   "bet:cashed_out": (p: { betId: string; payout: string; balance: string }) => void;
@@ -206,6 +209,41 @@ export function connectRealtime(opts: RealtimeOptions): RealtimeConnection {
 
   socket.on("round:crash", (p) => {
     dispatch(roundCrashed({ roundId: p.roundId, crashPoint: Number(p.crashPoint) }));
+  });
+
+  socket.on("round:snapshot", (p) => {
+    // Replace, do not merge: anything held from the old socket is stale. The
+    // server's myBets list is the authority for which bets are still live.
+    ownBets.clear();
+    for (const bet of p.myBets) ownBets.add(bet.betId);
+    dispatch({
+      type: "feed/mineReplaced",
+      payload: p.myBets.map((bet) => ({
+        betId: bet.betId,
+        amount: bet.amount,
+        balance: "",
+        at: Date.now(),
+        roundId: bet.roundId,
+        status: bet.status,
+      })),
+    });
+    dispatch(roundRestored({
+      roundId: p.roundId,
+      status: p.status,
+      serverSeedHash: p.serverSeedHash,
+      startsAt: p.startsAt,
+      startedAt: p.startedAt,
+      multiplier: p.multiplier !== undefined ? Number(p.multiplier) : undefined,
+      crashPoint: p.crashPoint !== undefined ? Number(p.crashPoint) : undefined,
+      balance: p.balance,
+      recentHistory: p.recentHistory.map((r) => ({
+        roundId: r.roundId,
+        status: r.status,
+        crashPoint: r.crashPoint !== undefined ? Number(r.crashPoint) : undefined,
+        serverSeedHash: r.serverSeedHash,
+        endedAt: r.endedAt,
+      })),
+    }));
   });
 
   socket.on("wallet:update", (p) => {

@@ -298,6 +298,84 @@ describe("game-service routes", () => {
     await app.close();
   });
 
+  it("GET /internal/snapshot/:userId restores a player's view without leaking the live outcome", async () => {
+    const { app } = await buildApp();
+    await seedRunningRound(redis, repo);
+    const seed = repo.serverSeeds[0]!;
+    const roundId = "10101010-0000-4000-8000-000000000001";
+    const round = await repo.createRound({
+      id: roundId,
+      gameId: 1,
+      roundNumber: "1",
+      serverSeedId: seed.id,
+      seedHash: seed.seedHash,
+      clientSeed: "roundsalt",
+      nonce: "1",
+      crashPoint: "2.5",
+    });
+    await repo.setRoundStatus(roundId, "running");
+    const mine = await repo.insertBet({
+      id: randomUUID(),
+      userId: USER_ID,
+      roundId,
+      gameId: 1,
+      amount: "10",
+      autoCashout: null,
+      clientSeed: "mine",
+      nonce: "1",
+      idempotencyKey: "snapshot-mine",
+    });
+    await repo.insertBet({
+      id: randomUUID(),
+      userId: "00000000-0000-4000-8000-000000000009",
+      roundId,
+      gameId: 1,
+      amount: "20",
+      autoCashout: null,
+      clientSeed: "theirs",
+      nonce: "2",
+      idempotencyKey: "snapshot-theirs",
+    });
+
+    const anonymous = await app.inject({ method: "GET", url: `/internal/snapshot/${USER_ID}` });
+    expect(anonymous.statusCode).toBe(401);
+    const asPlayer = await app.inject({ method: "GET", url: `/internal/snapshot/${USER_ID}`, headers: auth });
+    expect(asPlayer.statusCode).toBe(401);
+
+    const res = await app.inject({ method: "GET", url: `/internal/snapshot/${USER_ID}`, headers: svc });
+    expect(res.statusCode).toBe(200);
+    const data = res.json().data;
+    expect(data.roundId).toBe(roundId);
+    expect(data.status).toBe("running");
+    expect(data.serverSeedHash).toBe(seed.seedHash);
+    // The Redis hash holds the outcome for settlement; this read model must not.
+    expect(data.crashPoint).toBeUndefined();
+    expect(data.myBets).toHaveLength(1);
+    expect(data.myBets[0]).toMatchObject({
+      betId: mine.id,
+      roundId,
+      status: "placed",
+      clientSeed: "mine",
+      nonce: 1,
+      autoCashout: null,
+    });
+    expect(data.recentHistory[0]).toMatchObject({ roundId, status: "running", serverSeedHash: seed.seedHash });
+    expect(data.recentHistory[0].crashPoint).toBeUndefined();
+    expect(data.limits).toMatchObject({
+      minBet: "1",
+      maxBet: "1000000",
+      maxPayout: "1000000",
+      autoCashoutMin: "1.01000000",
+      autoCashoutMax: "1000.00000000",
+    });
+    // Game supplies the read model; Realtime adds balance from Wallet. The raw
+    // deciding seed is never part of a reconnect snapshot.
+    expect(data.balance).toBeUndefined();
+    expect(JSON.stringify(data)).not.toContain(seed.seed);
+    expect(round.seedHash).toBe(seed.seedHash);
+    await app.close();
+  });
+
   it("places a bet in WAITING: debits wallet, records bet, publishes bet.placed", async () => {
     wallet = new FakeWalletClient({ [USER_ID]: "100" });
     const { app } = await buildApp(wallet);
