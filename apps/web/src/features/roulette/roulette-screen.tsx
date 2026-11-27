@@ -13,6 +13,7 @@ import {
 import { newIdempotencyKey } from "../../realtime/socket.js";
 import { balanceUpdated, type AppDispatch, type RootState } from "../../app/store.js";
 import { GameGuide } from "../crash/game-guide.js";
+import { EnvironmentBackground } from "../../components/spatial/index.js";
 
 /**
  * Roulette: the player room for the casino engine built on the game-engine seam.
@@ -143,13 +144,15 @@ export function RouletteScreen() {
   }
 
   return (
-    <section className="mx-auto w-full max-w-2xl p-4" aria-labelledby="roulette-heading">
-      <div className="flex items-center justify-between gap-2">
+    <section className="game-stage relative isolate mx-auto w-full max-w-2xl p-4" aria-labelledby="roulette-heading">
+      <EnvironmentBackground scene="roulette" className="game-stage__environment" />
+      <div className="relative z-10">
+      <div className="flex items-baseline justify-between gap-2">
         <h1 id="roulette-heading" className="text-xl font-bold text-[var(--text-2xl)]">
           Roulette
         </h1>
         <div className="flex items-center gap-2">
-          <Link to="/fairness" className="text-[var(--text-sm)] font-semibold text-[var(--primary)]">
+          <Link to="/fairness" className="game-fairness-link text-[var(--text-sm)] font-semibold text-[var(--primary)]">
             Provably fair
           </Link>
           <button
@@ -176,7 +179,7 @@ export function RouletteScreen() {
 
       <Card className="mt-4 p-3">
         <SectionTitle>Wheel</SectionTitle>
-        <div className="mt-3 flex flex-col gap-2">
+        <div className="roulette-board mt-3 flex flex-col gap-2">
           <div className="flex justify-center">
             {zero.map((n) => (
               <button
@@ -339,6 +342,7 @@ export function RouletteScreen() {
           </p>
         }
       />
+      </div>
     </section>
   );
 }
