@@ -33,10 +33,10 @@ const req = (url: string, headers: UpgradeRequestLike["headers"] = {}): UpgradeR
 const quiet = { info: () => undefined, warn: () => undefined, error: () => undefined };
 
 describe("websocket token redaction", () => {
-  it("removes the token parameter from a logged upgrade URL", () => {
+  it("redacts both the access token and the legacy cert in a logged upgrade URL", () => {
     const t = token("redact-me");
-    expect(redactSocketUrl(`/ws?EIO=4&transport=websocket&token=${t}`)).toBe("/ws?EIO=4&transport=websocket");
-    expect(redactSocketUrl("/ws?token=abc&transport=polling")).toBe("/ws?transport=polling");
+    expect(redactSocketUrl(`/ws?EIO=4&transport=websocket&token=${t}`)).toBe("/ws?EIO=4&transport=websocket&token=[redacted]");
+    expect(redactSocketUrl("/socket.io/?token=abc&cert=xyz")).toBe("/socket.io/?token=[redacted]&cert=[redacted]");
   });
 
   it("does not write a refused handshake's JWT into the logger", async () => {
@@ -65,7 +65,7 @@ describe("websocket token redaction", () => {
     await new Promise<void>((r) => gw.close(() => r()));
     expect(warns.length).toBeGreaterThan(0);
     expect(JSON.stringify(warns)).not.toContain(jwt);
-    expect(JSON.stringify(warns)).not.toContain("token=");
+    expect(JSON.stringify(warns)).toContain("[redacted]");
   });
 });
 
@@ -171,6 +171,13 @@ describe("upstream url construction", () => {
      * `/ws` remains the gateway's *public* path; translating it is this gateway's job.
      */
     expect(url.pathname).toBe("/socket.io/");
+  });
+
+  it("can omit the token from the upstream URL so upstream logs stay clean", () => {
+    const t = token("u1");
+    const url = new URL(buildUpstreamUrl("http://realtime:3010", req(`/ws?token=${t}`), t, "/socket.io/", false, false));
+    expect(url.searchParams.get("token")).toBeNull();
+    expect(url.searchParams.get("EIO")).toBeNull();
   });
 
   it("carries any extra handshake params the client sent", () => {

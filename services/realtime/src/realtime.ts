@@ -17,7 +17,7 @@ import {
   type LegacyStateEvent,
   type LegacyStateFanout,
 } from "./aviator.js";
-import { verifyHandshakeToken, sessionStillLive, type SessionStore, type SocketIdentity } from "./auth.js";
+import { tokenFromGatewayHeader, verifyHandshakeToken, sessionStillLive, type SessionStore, type SocketIdentity } from "./auth.js";
 import type { RealtimeEnv } from "./env.js";
 import { HttpGameClient, isValidAmount, isValidBetId, type GameClient } from "./game-client.js";
 
@@ -255,6 +255,9 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
    * so a client that never sends a cert cannot accumulate sockets indefinitely.
    */
   let pendingLegacyCount = 0;
+  // Revoked session ids observed on the durable event stream. A socket that
+  // outlives a logout-all/suspension must not keep reading feeds or betting.
+  const revokedSessions = new Set<string>();
   const releasePendingLegacy = (socket: Socket): void => {
     if (socket.data.legacyPendingCounted !== true) return;
     socket.data.legacyPendingCounted = false;
@@ -284,12 +287,15 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
     fetchImpl: opts.fetchImpl,
     checkResponsibleGaming: opts.checkResponsibleGaming,
     sessionStore: opts.sessionStore,
+    isSessionRevoked: (sessionId) => revokedSessions.has(sessionId),
     stateFanout: opts.stateFanout ?? channelStateFanout(eventBus, log),
   });
 
   // ---- authentication and player-protection on handshake ----
   io.use(async (socket, next) => {
-    const token = socket.handshake.auth?.token ?? socket.handshake.query?.token;
+    const token = socket.handshake.auth?.token
+      ?? socket.handshake.query?.token
+      ?? tokenFromGatewayHeader(socket.handshake.headers as Record<string, unknown>);
     // The marker, not the presence of a token, decides which protocol this
     // socket speaks. A legacy client that echoes a token in its handshake still
     // authenticates with `enterRoom`, like the original app does.
@@ -325,6 +331,9 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
     // suspension delete `session:<sid>`, and a stolen socket token must die
     // with it rather than stay connected for the rest of its TTL.
     if (!(await sessionStillLive(opts.sessionStore, verdict.identity))) {
+      return next(Object.assign(new Error("session revoked"), { data: { code: ERROR_CODES.UNAUTHORIZED } }));
+    }
+    if (verdict.identity.sessionId && revokedSessions.has(verdict.identity.sessionId)) {
       return next(Object.assign(new Error("session revoked"), { data: { code: ERROR_CODES.UNAUTHORIZED } }));
     }
     socket.data.identity = verdict.identity as SocketIdentity;
@@ -852,17 +861,6 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
               at: now(),
             });
             break;
-          case "session.revoked": {
-            // Auth has already revoked the sessions: notify every live socket
-            // first so the client can show a logout, then close them all. The
-            // room covers canonical and legacy sockets on every instance via
-            // the Redis adapter.
-            const userId = String(p.userId ?? "");
-            if (!userId) break;
-            io.to(`user:${userId}`).emit(SERVER_EVENTS.sessionRevoked, {});
-            io.to(`user:${userId}`).disconnectSockets(true);
-            break;
-          }
           case "poker.table":
             // spectator shape only: a room frame reaches every member equally,
             // so it can never carry anyone's hole cards
@@ -876,6 +874,23 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
               view: p.view,
             });
             break;
+          case "session.revoked": {
+            // Auth publishes this on logout-all, suspension and password reset.
+            // A socket is a live authenticated session too: leaving it connected
+            // after revocation let a suspended player keep reading the feed and
+            // betting until the JWT expired.
+            const userId = String(p.userId ?? "");
+            if (!userId) break;
+            // Only the exact revoked sid is poisoned. A permanent user-level
+            // block would also refuse a legitimate new login after an unban.
+            if (typeof p.sid === "string") revokedSessions.add(p.sid);
+            // The room covers canonical and legacy sockets on every replica via
+            // the Redis adapter; notify first so the client can show a logout.
+            const room = `user:${userId}`;
+            io.to(room).emit(SERVER_EVENTS.sessionRevoked, {});
+            io.to(room).disconnectSockets(true);
+            break;
+          }
           default:
             break;
         }

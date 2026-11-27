@@ -92,7 +92,10 @@ async function handleNewTab(target, browser, strategyConfig) {
         if (newPage) {
             try {
                 await newPage.waitForNavigation({ timeout: config.NAVIGATION.TIMEOUT });
-                logger.info(`Navigated to game page: ${await newPage.url()}`);
+                // Log only origin + path: callback URLs can carry `cert` or
+                // `token` query credentials that must not reach log files.
+                const landed = new URL(await newPage.url());
+                logger.info(`Navigated to game page: ${landed.origin}${landed.pathname}`);
 
                 // Pass both page and config to GameMonitor constructor
                 const gameMonitor = new GameMonitor(newPage, config);

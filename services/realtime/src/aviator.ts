@@ -103,6 +103,8 @@ export interface AviatorAdapterOptions {
   checkResponsibleGaming?: typeof checkResponsibleGaming;
   /** Same session-liveness store the canonical handshake uses. */
   sessionStore?: SessionStore;
+  /** Session ids revoked by a logout/suspension event on the durable stream. */
+  isSessionRevoked?: (sessionId: string) => boolean;
   /** Cross-instance replication of the adapter's local view. */
   stateFanout?: LegacyStateFanout;
 }
@@ -437,6 +439,12 @@ export function createAviatorAdapter(opts: AviatorAdapterOptions): AviatorAdapte
       return null;
     }
     if (!(await sessionStillLive(opts.sessionStore, verdict.identity))) {
+      socket.emit(AVIATOR_SERVER_EVENTS.error, { index: "f", message: "session revoked" });
+      return null;
+    }
+    // A legacy socket has no token at handshake, so `enterRoom` is the only
+    // place it can learn about a revocation published after it connected.
+    if (verdict.identity.sessionId && opts.isSessionRevoked?.(verdict.identity.sessionId)) {
       socket.emit(AVIATOR_SERVER_EVENTS.error, { index: "f", message: "session revoked" });
       return null;
     }

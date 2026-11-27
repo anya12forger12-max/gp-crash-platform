@@ -1,5 +1,5 @@
 import { registerErrorHandler, walletServiceToken, clientIpFromRequest, parseTrustedProxies } from "@gp/config";
-import Fastify, { type FastifyInstance, type FastifyReply } from "fastify";
+import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
 import bcrypt from "bcryptjs";
 import { randomUUID } from "node:crypto";
 import type { Redis } from "ioredis";
@@ -8,7 +8,7 @@ import type { InternalEventType } from "@gp/shared-types";
 import { ERROR_CODES } from "@gp/shared-types";
 import type { AdminRiskEnv } from "./env.js";
 import type { AdminRiskRepository, RiskFlagRow, RiskFlagStatus } from "./repo.js";
-import { verifyTotp } from "./totp.js";
+import { totp, verifyTotp } from "./totp.js";
 import { mintAdminToken, verifyAdminToken, type AdminRole } from "./tokens.js";
 
 export interface AdminAppBuildOptions {
@@ -66,14 +66,13 @@ function headerString(headers: Record<string, unknown>, name: string): string | 
 
 export async function buildAdminService(opts: AdminAppBuildOptions): Promise<FastifyInstance> {
   const { env, repo, redis } = opts;
-  void redis;
   const trustedProxies = parseTrustedProxies(env.TRUSTED_PROXY_IPS);
   const bus = opts.bus;
   const publish = opts.publish ?? ((type: InternalEventType, payload: Record<string, unknown>) => new EventBus(env.REDIS_URL).publish(type, payload));
   const app = Fastify({ logger: { level: env.LOG_LEVEL } });
   registerErrorHandler(app);
 
-  const authApi = new AuthInternalClient(env.AUTH_URL, env.SERVICE_TOKEN);
+  const authApi = new AuthInternalClient(env.AUTH_URL, env.SERVICE_TOKEN, opts.fetchImpl ?? fetch);
   const walletApi = env.WALLET_URL ? new WalletInternalClient(env.WALLET_URL, walletServiceToken(env)) : null;
   const gameApi = env.GAME_URL ? new GameInternalClient(env.GAME_URL, env.SERVICE_TOKEN) : null;
   const paymentApi = env.PAYMENT_URL ? new PaymentInternalClient(env.PAYMENT_URL, env.SERVICE_TOKEN, opts.fetchImpl ?? fetch) : null;
@@ -124,6 +123,12 @@ export async function buildAdminService(opts: AdminAppBuildOptions): Promise<Fas
     if (!token) return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "missing bearer token");
     const result = verifyAdminToken(env.ADMIN_JWT_SECRET, token, clientIp(req, trustedProxies), clientUa(req));
     if (!result.ok) return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, result.reason);
+    // A logout deletes the Redis session key, so a copied token cannot outlive
+    // the operator's session even while the JWT itself is still unexpired.
+    if (result.jti) {
+      const live = await redis.get(`admin:session:${result.jti}`).catch(() => null);
+      if (live !== result.adminId) return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "admin session is no longer active");
+    }
     const caretaker = await repo.findById(result.adminId);
     if (!caretaker || !caretaker.active) return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "admin account inactive");
     if (roles !== "all" && !roles.includes(caretaker.role)) {
@@ -134,13 +139,58 @@ export async function buildAdminService(opts: AdminAppBuildOptions): Promise<Fas
       role: caretaker.role,
       ip: clientIp(req, trustedProxies),
       ua: clientUa(req),
+      jti: result.jti ?? null,
     });
     return undefined;
   };
 
-  const adminOf = (req: { headers: Record<string, unknown> }): { id: string; role: AdminRole; ip: string; ua: string } => {
+  const adminOf = (req: { headers: Record<string, unknown> }): { id: string; role: AdminRole; ip: string; ua: string; jti?: string | null } => {
     const raw = req.headers["x-admin"];
-    return typeof raw === "string" ? (JSON.parse(raw) as { id: string; role: AdminRole; ip: string; ua: string }) : { id: "unknown", role: "support" as AdminRole, ip: "unknown", ua: "unknown" };
+    return typeof raw === "string"
+      ? (JSON.parse(raw) as { id: string; role: AdminRole; ip: string; ua: string; jti?: string | null })
+      : { id: "unknown", role: "support" as AdminRole, ip: "unknown", ua: "unknown" };
+  };
+
+  /**
+   * Step-up authentication for actions that move money or change what software
+   * every client runs. A 15-minute JWT proves the operator logged in once; it
+   * does not prove the person at the keyboard still holds their TOTP device.
+   */
+  const requireStepUp = async (req: FastifyRequest, reply: FastifyReply, adminId: string): Promise<boolean> => {
+    const fail = async (status: number, message: string): Promise<boolean> => {
+      await audit(adminId, clientIp(req, trustedProxies), clientUa(req), {
+        action: "STEP_UP_FAILED", required: false,
+        targetResource: "admin", targetId: adminId,
+      });
+      deny(reply, status, status === 429 ? ERROR_CODES.RATE_LIMITED : ERROR_CODES.INVALID_OTP, message);
+      return false;
+    };
+
+    const failKey = `admin:totp:fail:${adminId}`;
+    const failures = await redis.incr(failKey);
+    if (failures === 1) await redis.pexpire(failKey, 15 * 60 * 1000);
+    if (failures > 5) return fail(429, "too many failed step-up codes");
+
+    const admin = await repo.findById(adminId);
+    const code = headerString(req.headers, "x-totp") ?? (req.body as { totp?: string } | undefined)?.totp;
+    const nowMs = Date.now();
+    // A code valid in the ±1 step window can be replayed for up to 90 seconds.
+    // Record the exact step that matched and reject that step (or an older one)
+    // on every later critical action: step-up must be one-time, not a reusable
+    // bearer credential.
+    const offset = admin?.totpSecret && typeof code === "string"
+      ? [-1, 0, 1].find((o) => totp(admin.totpSecret!, nowMs, o) === code)
+      : undefined;
+    if (offset === undefined || !admin?.totpSecret || !verifyTotp(admin.totpSecret, code!, { nowMs })) {
+      return fail(401, "a valid TOTP code is required for this action");
+    }
+    const step = Math.floor(nowMs / 30_000) + offset;
+    const usedKey = `admin:totp:used:${adminId}`;
+    const last = await redis.get(usedKey);
+    if (last !== null && Number(last) >= step) return fail(401, "this TOTP code was already used");
+    await redis.set(usedKey, String(step), "PX", 90_000);
+    await redis.del(failKey);
+    return true;
   };
 
   // ---------- Public: login ----------
@@ -160,7 +210,9 @@ export async function buildAdminService(opts: AdminAppBuildOptions): Promise<Fas
     }
     const ip = clientIp(req, trustedProxies);
     const ua = clientUa(req);
-    const token = mintAdminToken(env.ADMIN_JWT_SECRET, { adminId: caretaker.id, role: caretaker.role, ip, userAgent: ua }, env.ADMIN_JWT_TTL_MS);
+    const jti = randomUUID();
+    const token = mintAdminToken(env.ADMIN_JWT_SECRET, { adminId: caretaker.id, role: caretaker.role, ip, userAgent: ua, jti }, env.ADMIN_JWT_TTL_MS);
+    await redis.set(`admin:session:${jti}`, caretaker.id, "PX", env.ADMIN_JWT_TTL_MS);
     // Deliberately not `required`: an audit-table outage must not lock every
     // operator out of the console. An unrecorded login cannot cause an
     // unrecorded money movement, because every state-changing route below is
@@ -173,6 +225,17 @@ export async function buildAdminService(opts: AdminAppBuildOptions): Promise<Fas
       expiresInMs: env.ADMIN_JWT_TTL_MS,
       admin: { id: caretaker.id, email: caretaker.email, role: caretaker.role },
     });
+  });
+
+  // ---------- Public: logout (revoke this admin session) ----------
+  app.post("/v1/admin/auth/logout", { preHandler: requireRole("all") }, async (req, reply) => {
+    const admin = adminOf(req);
+    if (admin.jti) await redis.del(`admin:session:${admin.jti}`);
+    await audit(admin.id, admin.ip, admin.ua, {
+      action: "ADMIN_LOGOUT", required: false,
+      targetResource: "admin", targetId: admin.id,
+    });
+    return pub(reply, { ok: true });
   });
 
   // ---------- Dashboard ----------
@@ -225,6 +288,7 @@ export async function buildAdminService(opts: AdminAppBuildOptions): Promise<Fas
   app.post("/v1/admin/withdrawals/:id/approve", { preHandler: requireRole(["finance", "superadmin"]) }, async (req, reply) => {
     const admin = adminOf(req);
     const { id } = req.params as { id: string };
+    if (!(await requireStepUp(req, reply, admin.id))) return reply;
     if (!paymentApi) return deny(reply, 503, ERROR_CODES.SERVICE_UNAVAILABLE, "payment service not configured");
     const before = await paymentApi.getWithdrawal(id);
     const res = await paymentApi.approveWithdrawal(id, admin.id);
@@ -249,6 +313,7 @@ export async function buildAdminService(opts: AdminAppBuildOptions): Promise<Fas
   app.post("/v1/admin/withdrawals/:id/reject", { preHandler: requireRole(["finance", "superadmin"]) }, async (req, reply) => {
     const admin = adminOf(req);
     const { id } = req.params as { id: string };
+    if (!(await requireStepUp(req, reply, admin.id))) return reply;
     if (!paymentApi) return deny(reply, 503, ERROR_CODES.SERVICE_UNAVAILABLE, "payment service not configured");
     const before = await paymentApi.getWithdrawal(id);
     const res = await paymentApi.rejectWithdrawal(id, admin.id);
@@ -445,6 +510,7 @@ export async function buildAdminService(opts: AdminAppBuildOptions): Promise<Fas
     if (!/^[A-Za-z0-9._-]{1,128}$/.test(key)) return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "invalid config key");
     if (!("value" in (req.body ?? {}))) return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "value is required");
     const value = (req.body as { value?: unknown }).value;
+    if (!(await requireStepUp(req, reply, admin.id))) return reply;
     const before = await repo.getConfig(key);
     await repo.setConfig({ key, value, updatedBy: admin.id });
     await audit(admin.id, admin.ip, admin.ua, {
@@ -505,6 +571,7 @@ export async function buildAdminService(opts: AdminAppBuildOptions): Promise<Fas
 
   app.post("/v1/admin/bundles", { preHandler: requireRole(["superadmin"]) }, async (req, reply) => {
     const admin = adminOf(req);
+    if (!(await requireStepUp(req, reply, admin.id))) return reply;
     if (!otaApi) return deny(reply, 503, ERROR_CODES.SERVICE_UNAVAILABLE, "ota service not configured");
     const { bundle } = (req.body ?? {}) as { bundle?: unknown };
     if (bundle === undefined) return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "bundle payload is required");
@@ -517,6 +584,7 @@ export async function buildAdminService(opts: AdminAppBuildOptions): Promise<Fas
   app.patch("/v1/admin/bundles/:id", { preHandler: requireRole(["superadmin"]) }, async (req, reply) => {
     const admin = adminOf(req);
     const { id } = req.params as { id: string };
+    if (!(await requireStepUp(req, reply, admin.id))) return reply;
     const { active } = (req.body ?? {}) as { active?: boolean };
     if (typeof active !== "boolean") return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "active must be a boolean");
     if (!otaApi) return deny(reply, 503, ERROR_CODES.SERVICE_UNAVAILABLE, "ota service not configured");
@@ -568,8 +636,19 @@ export async function buildAdminService(opts: AdminAppBuildOptions): Promise<Fas
 
 interface InternalResponse<T> { success?: boolean; data?: T; error?: unknown }
 
+// Peer paths are assembled from operator-supplied identifiers. encodeURIComponent
+// leaves dots untouched, so encode them too to prevent ".." becoming a URL
+// dot-segment once the peer client builds the final URL.
+function peerSegment(value: string): string {
+  return encodeURIComponent(value).replace(/\./g, "%2E");
+}
+
 async function internalRequest<T>(method: "GET" | "POST" | "PATCH", baseUrl: string | undefined, path: string, token: string, body?: unknown, fetchImpl: typeof fetch = fetch): Promise<T | null> {
   if (!baseUrl) return null;
+  // Defence in depth: a peer path must never alter the endpoint structure. The
+  // query string is intentional for ticket filtering, so inspect only the path.
+  const pathname = path.split("?", 1)[0] ?? "";
+  if (/(^|\/)\.\.(\/|$|\\)/.test(pathname) || pathname.includes("\\")) return null;
   const url = `${baseUrl.replace(/\/$/, "")}${path}`;
   try {
     const res = await fetchImpl(url, {
@@ -590,22 +669,26 @@ async function internalRequest<T>(method: "GET" | "POST" | "PATCH", baseUrl: str
 }
 
 export class AuthInternalClient {
-  constructor(private readonly base: string | undefined, private readonly token: string) {}
+  constructor(
+    private readonly base: string | undefined,
+    private readonly token: string,
+    private readonly fetchImpl: typeof fetch = fetch,
+  ) {}
 
   async getUser(id: string): Promise<Record<string, unknown> | null> {
-    return internalRequest<{ user: Record<string, unknown> }>("GET", this.base, `/internal/users/${id}`, this.token).then((d) => d?.user ?? null);
+    return internalRequest<{ user: Record<string, unknown> }>("GET", this.base, `/internal/users/${peerSegment(id)}`, this.token, undefined, this.fetchImpl).then((d) => d?.user ?? null);
   }
   async getUserDevices(id: string): Promise<unknown[]> {
-    return internalRequest<{ devices: unknown[] }>("GET", this.base, `/internal/users/${id}/devices`, this.token).then((d) => d?.devices ?? []);
+    return internalRequest<{ devices: unknown[] }>("GET", this.base, `/internal/users/${peerSegment(id)}/devices`, this.token, undefined, this.fetchImpl).then((d) => d?.devices ?? []);
   }
   async getUserIdsForDevice(deviceId: string): Promise<string[]> {
-    return internalRequest<{ userIds: string[] }>("GET", this.base, `/internal/devices/${deviceId}/users`, this.token).then((d) => d?.userIds ?? []);
+    return internalRequest<{ userIds: string[] }>("GET", this.base, `/internal/devices/${peerSegment(deviceId)}/users`, this.token, undefined, this.fetchImpl).then((d) => d?.userIds ?? []);
   }
   async setUserStatus(id: string, status: string): Promise<boolean> {
-    return (await internalRequest("PATCH", this.base, `/internal/users/${id}/status`, this.token, { status })) !== null;
+    return (await internalRequest("PATCH", this.base, `/internal/users/${peerSegment(id)}/status`, this.token, { status }, this.fetchImpl)) !== null;
   }
   async logoutAll(id: string): Promise<boolean> {
-    return (await internalRequest("POST", this.base, `/internal/users/${id}/logout-all`, this.token)) !== null;
+    return (await internalRequest("POST", this.base, `/internal/users/${peerSegment(id)}/logout-all`, this.token, undefined, this.fetchImpl)) !== null;
   }
 }
 
@@ -613,7 +696,7 @@ export class WalletInternalClient {
   constructor(private readonly base: string, private readonly token: string) {}
 
   async getWallet(userId: string): Promise<Record<string, unknown> | null> {
-    return internalRequest<{ wallet: Record<string, unknown> }>("GET", this.base, `/internal/wallet/${userId}`, this.token).then((d) => d?.wallet ?? null);
+    return internalRequest<{ wallet: Record<string, unknown> }>("GET", this.base, `/internal/wallet/${peerSegment(userId)}`, this.token).then((d) => d?.wallet ?? null);
   }
 }
 
@@ -624,10 +707,10 @@ export class GameInternalClient {
     return internalRequest("GET", this.base, "/internal/stats/live", this.token);
   }
   async getRoundExposure(roundId: string): Promise<string | null> {
-    return internalRequest<{ exposure: string }>("GET", this.base, `/internal/rounds/${roundId}/exposure`, this.token).then((d) => d?.exposure ?? null);
+    return internalRequest<{ exposure: string }>("GET", this.base, `/internal/rounds/${peerSegment(roundId)}/exposure`, this.token).then((d) => d?.exposure ?? null);
   }
   async countRoundBets(roundId: string): Promise<number | null> {
-    return internalRequest<{ count: number }>("GET", this.base, `/internal/rounds/${roundId}/bets/count`, this.token).then((d) => d?.count ?? null);
+    return internalRequest<{ count: number }>("GET", this.base, `/internal/rounds/${peerSegment(roundId)}/bets/count`, this.token).then((d) => d?.count ?? null);
   }
 }
 
@@ -673,7 +756,7 @@ export class OtaInternalClient {
     return (await internalRequest("POST", this.base, "/internal/bundles", this.token, { bundle })) !== null;
   }
   async setBundleActive(id: string, active: boolean): Promise<boolean> {
-    return (await internalRequest("PATCH", this.base, `/internal/bundles/${id}`, this.token, { active })) !== null;
+    return (await internalRequest("PATCH", this.base, `/internal/bundles/${peerSegment(id)}`, this.token, { active })) !== null;
   }
 }
 
@@ -694,29 +777,29 @@ export class SupportInternalClient {
   }
 
   async getTicket(id: string): Promise<{ ticket: unknown; messages: unknown[] } | null> {
-    return internalRequest("GET", this.base, `/internal/tickets/${id}`, this.token, undefined, this.fetchImpl);
+    return internalRequest("GET", this.base, `/internal/tickets/${peerSegment(id)}`, this.token, undefined, this.fetchImpl);
   }
 
   async viewTicket(id: string, justification: string): Promise<{ ticket: unknown; messages: unknown[] } | null> {
-    return internalRequest("POST", this.base, `/internal/tickets/${id}/view`, this.token, { justification }, this.fetchImpl);
+    return internalRequest("POST", this.base, `/internal/tickets/${peerSegment(id)}/view`, this.token, { justification }, this.fetchImpl);
   }
 
   async addReply(id: string, body: string): Promise<{ message: unknown } | null> {
-    return internalRequest("POST", this.base, `/internal/tickets/${id}/reply`, this.token, { body }, this.fetchImpl);
+    return internalRequest("POST", this.base, `/internal/tickets/${peerSegment(id)}/reply`, this.token, { body }, this.fetchImpl);
   }
 
   async assignTicket(id: string, adminId: string): Promise<{ ticket: unknown } | null> {
-    return internalRequest("POST", this.base, `/internal/tickets/${id}/assign`, this.token, { adminId }, this.fetchImpl);
+    return internalRequest("POST", this.base, `/internal/tickets/${peerSegment(id)}/assign`, this.token, { adminId }, this.fetchImpl);
   }
 
   async changeStatus(id: string, status: string, resolutionNote: string): Promise<{ ticket: unknown } | null> {
     const body: Record<string, unknown> = { status };
     if (resolutionNote) body.resolutionNote = resolutionNote;
-    return internalRequest("PATCH", this.base, `/internal/tickets/${id}/status`, this.token, body, this.fetchImpl);
+    return internalRequest("PATCH", this.base, `/internal/tickets/${peerSegment(id)}/status`, this.token, body, this.fetchImpl);
   }
 
   async escalateTicket(id: string, note: string): Promise<{ ticket: unknown } | null> {
-    return internalRequest("POST", this.base, `/internal/tickets/${id}/escalate`, this.token, { note }, this.fetchImpl);
+    return internalRequest("POST", this.base, `/internal/tickets/${peerSegment(id)}/escalate`, this.token, { note }, this.fetchImpl);
   }
 }
 

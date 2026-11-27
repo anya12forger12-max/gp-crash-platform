@@ -187,6 +187,25 @@ describe("Aviator legacy socket transport", () => {
     expect(snapshot).not.toHaveBeenCalled();
   });
 
+  it("refuses enterRoom after an explicit session revocation", async () => {
+    const sid = "user-revoked-legacy";
+    // makeToken binds sid to the userId; that is the session auth deletes.
+    const token = makeToken(env.JWT_ACCESS_SECRET, sid);
+    const bus = new FakeEventBus();
+    const { game, socket } = await setup(new AviatorGame(), bus);
+    await emitEvent(bus, "session.revoked", { userId: sid, sid });
+
+    const error = once<{ index: string; message: string }>(socket, AVIATOR_SERVER_EVENTS.error);
+    const snapshot = vi.fn();
+    socket.on(AVIATOR_SERVER_EVENTS.myInfo, snapshot);
+    socket.emit("enterRoom", { token });
+
+    expect(await error).toMatchObject({ index: "f", message: "session revoked" });
+    await new Promise((r) => setTimeout(r, 30));
+    expect(snapshot).not.toHaveBeenCalled();
+    expect(game.calls).toHaveLength(0);
+  });
+
   it("acks a valid enterRoom with a short-lived, userId-bound view token", async () => {
     const token = makeToken(env.JWT_ACCESS_SECRET, "user-view-token", 3600);
     const { socket, handle } = await setup();

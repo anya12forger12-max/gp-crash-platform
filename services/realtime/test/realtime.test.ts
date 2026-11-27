@@ -482,6 +482,26 @@ describe("socket behaviour", () => {
     a.disconnect(); b.disconnect(); await cleanup();
   });
 
+  it("disconnects revoked users' sockets and tells the client why", async () => {
+    const { socket: s, hello } = await connect(port, makeToken(env.JWT_ACCESS_SECRET, "user-revoked"));
+    await hello;
+    const revoked = once<Record<string, never>>(s, SERVER_EVENTS.sessionRevoked);
+    const disconnected = once(s, "disconnect");
+
+    await bus.streamHandler!({
+      id: "rev-1",
+      type: "session.revoked",
+      publishedAt: "",
+      payload: { userId: "user-revoked" },
+    } as never);
+
+    expect(await revoked).toEqual({});
+    await disconnected;
+    expect(s.connected).toBe(false);
+    expect(bus.subscribed).toContain("session.revoked");
+    await cleanup();
+  });
+
   it("emits live wins only for a settled bet that actually paid", async () => {
     const { socket: s } = await connect(port, makeToken(env.JWT_ACCESS_SECRET, "user-1"));
     let win: unknown = null;

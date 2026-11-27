@@ -4,7 +4,8 @@ import { useEffect, useState } from "react";
 import { Money, OfflineBanner, Badge, useDialogFocus } from "@gp/ui";
 import { Home, Plane, Wallet as WalletIcon, History, Menu as MenuIcon, LogOut, User as UserIcon, Disc, Bell } from "lucide-react";
 import type { RootState, AppDispatch } from "../app/store.js";
-import { connectivityChanged, sessionCleared } from "../app/store.js";
+import { connectivityChanged } from "../app/store.js";
+import { logoutSession } from "../lib/logout.js";
 import { NotificationBell } from "./notification-bell.js";
 import { NotificationPanel } from "./notification-panel.js";
 import { RulesDialog } from "../features/rules/rules-dialog.js";
@@ -247,8 +248,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
             <button
               type="button"
-              onClick={() => {
-                dispatch(sessionCleared());
+              onClick={async () => {
+                await logoutSession(dispatch);
                 setDrawerOpen(false);
                 navigate("/login");
               }}

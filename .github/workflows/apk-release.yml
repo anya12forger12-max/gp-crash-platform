@@ -46,9 +46,14 @@ jobs:
 
       - name: Resolve Android version from the release tag
         shell: bash
+        # Never interpolate workflow inputs/tags into shell source: tag names and
+        # manual inputs can contain command substitutions that execute before the
+        # validation below. Pass untrusted values through the environment instead.
+        env:
+          RAW_VERSION: ${{ github.event_name == 'workflow_dispatch' && inputs.version || github.ref_name }}
         run: |
           set -euo pipefail
-          raw="${{ github.event_name == 'workflow_dispatch' && inputs.version || github.ref_name }}"
+          raw="$RAW_VERSION"
           version="${raw#apk-v}"
           version="${version#v}"
           if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-+][A-Za-z0-9.]+)?$ ]]; then
