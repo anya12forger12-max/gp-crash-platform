@@ -991,12 +991,12 @@ Three go/no-go decisions resolved:
   funded migration that ports the validated security fixes onto its lineage,
   with its own full gate and device-QA cycle. The worktree and temporary branch
   were removed; the validated branch and signed APK were left untouched.
-- **Final QA-time demo URL:** `https://9b19837b525477.app.lhr.life`. Earlier
-  `bb62fa58d3a473` and `49e5a4c7dd5e4e` hostnames rotated while QA was running;
-  the APK was rebuilt against the currently live endpoint and the Settings
-  screen remains the runtime override for later rotations. Final signed APK
-  SHA-256:
-  `f283faca73fbba7ea1436ec1cc820707a3b03c4df8cbe0670cc562a6bf05d2f8`.
+- **Final QA-time demo URL:** `https://2f461218cf838b.app.lhr.life`. Earlier
+  `bb62fa58d3a473`, `49e5a4c7dd5e4e`, `a8857d62d6718f`, `fae53758be6f35`, and
+  `9b19837b525477` hostnames rotated while QA was running; the APK was rebuilt
+  against the currently live endpoint and the Settings screen remains the
+  runtime override for later rotations. Final signed APK SHA-256:
+  `23d8d44cc301c3f103310b474a0c4e26934cd893ce56e63f3e0d7f7752788218`.
 - **A stable free tunnel URL is not available without an account.** localhost.run
   documents that free domains change regularly specifically to prevent phishing
   sites from establishing themselves; only paid custom domains are stable, and
