@@ -1,27 +1,44 @@
 import { forwardRef } from "react";
 import type { ButtonHTMLAttributes, ReactNode } from "react";
 import { useMagnetic } from "./interactions.js";
+import { Icon, type IconName } from "./icons.js";
 
-export type ButtonVariant = "primary" | "success" | "warning" | "ghost" | "danger";
+export type ButtonVariant =
+  | "primary"
+  | "secondary"
+  | "gold"
+  | "ghost"
+  | "outlined"
+  | "holographic"
+  | "danger"
+  | "success"
+  | "warning"
+  | "icon"
+  | "fab"
+  | "cinematic";
+
 export type ButtonSize = "sm" | "md" | "lg";
+export type ButtonFeedback = "success" | "error";
 
 const VARIANTS: Record<ButtonVariant, string> = {
-  primary:
-    "bg-brand text-white shadow-glow hover:brightness-110 hover:-translate-y-0.5 active:brightness-95 active:translate-y-0",
-  success:
-    "bg-success text-[var(--on-success)] shadow-glow-success hover:brightness-110 hover:-translate-y-0.5 active:brightness-95 active:translate-y-0",
-  warning:
-    "bg-warning text-[var(--on-warning)] hover:brightness-110 hover:-translate-y-0.5 active:brightness-95 active:translate-y-0",
-  danger:
-    "bg-[var(--danger)] text-white hover:brightness-110 hover:-translate-y-0.5 active:brightness-95 active:translate-y-0",
-  ghost:
-    "glass text-[var(--text)] hover:border-[color-mix(in_srgb,var(--primary)_45%,transparent)] hover:text-white active:translate-y-0",
+  primary: "ds-button--primary",
+  secondary: "ds-button--secondary",
+  gold: "ds-button--gold",
+  ghost: "ds-button--ghost",
+  outlined: "ds-button--outlined",
+  holographic: "ds-button--outlined",
+  danger: "ds-button--danger",
+  success: "ds-button--success",
+  warning: "ds-button--gold",
+  icon: "ds-button--secondary ds-button--icon",
+  fab: "ds-button--primary ds-button--fab",
+  cinematic: "ds-button--cinematic",
 };
 
 const SIZES: Record<ButtonSize, string> = {
-  sm: "h-11 px-3 text-[var(--text-sm)] rounded-[var(--radius-input)]",
-  md: "h-12 px-4 text-[var(--text-base)] rounded-[var(--radius-input)]",
-  lg: "h-14 px-5 text-[var(--text-lg)] rounded-[var(--radius-lg)]",
+  sm: "ds-button--sm",
+  md: "",
+  lg: "ds-button--lg",
 };
 
 export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
@@ -30,7 +47,31 @@ export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   loading?: boolean;
   fullWidth?: boolean;
   magnetic?: boolean;
+  /** Transient result feedback; the button keeps its original action. */
+  feedback?: ButtonFeedback;
+  /** Optional leading/trailing glyphs from the shared icon library. */
+  leftIcon?: IconName;
+  rightIcon?: IconName;
+  iconOnly?: boolean;
   children?: ReactNode;
+}
+
+/** Shared class builder for links that need the button look without a button element. */
+export function buttonClasses({
+  variant = "primary",
+  size = "md",
+  fullWidth = false,
+  iconOnly = false,
+  className = "",
+}: Pick<ButtonProps, "variant" | "size" | "fullWidth" | "iconOnly" | "className"> = {}): string {
+  return [
+    "ds-button ds-focusable ds-sweep",
+    VARIANTS[iconOnly && variant === "primary" ? "icon" : variant],
+    SIZES[size],
+    iconOnly || variant === "icon" || variant === "fab" ? "ds-button--icon" : "",
+    fullWidth ? "w-full" : "",
+    className,
+  ].filter(Boolean).join(" ");
 }
 
 export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button(
@@ -40,6 +81,10 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
     loading = false,
     fullWidth = false,
     magnetic = true,
+    feedback,
+    leftIcon,
+    rightIcon,
+    iconOnly = false,
     disabled,
     className = "",
     children,
@@ -53,6 +98,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
     if (typeof forwardedRef === "function") forwardedRef(node);
     else if (forwardedRef) forwardedRef.current = node;
   };
+  const resolvedVariant = iconOnly && variant === "primary" ? "icon" : variant;
   return (
     <button
       ref={ref}
@@ -60,25 +106,19 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
       disabled={disabled || loading}
       aria-busy={loading || undefined}
       data-interactive="button"
-      className={[
-        "group relative inline-flex items-center justify-center gap-2 overflow-hidden font-display font-bold tracking-tight select-none",
-        "transition-[filter,transform,box-shadow,border-color] duration-press ease-out",
-        "active:scale-[0.98] disabled:opacity-50 disabled:pointer-events-none",
-        "focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--info)]",
-        VARIANTS[variant],
-        SIZES[size],
-        fullWidth ? "w-full" : "",
-        className,
-      ].join(" ")}
+      data-loading={loading || undefined}
+      data-state={feedback}
+      className={buttonClasses({ variant: resolvedVariant, size, fullWidth, iconOnly: iconOnly || resolvedVariant === "icon" || resolvedVariant === "fab", className })}
       {...rest}
     >
-      <span
-        aria-hidden
-        className="pointer-events-none absolute inset-y-0 -left-full w-1/2 rotate-12 bg-gradient-to-r from-transparent via-white/25 to-transparent transition-[left] duration-slow ease-out group-hover:left-[140%]"
-      />
-      <span className="relative inline-flex items-center gap-2">
+      <span aria-hidden className="ds-button__sheen" />
+      <span className="relative inline-flex items-center justify-center gap-2">
         {loading ? <Spinner size={16} /> : null}
+        {feedback === "success" && !loading ? <Icon name="check" size={16} /> : null}
+        {feedback === "error" && !loading ? <Icon name="alert" size={16} /> : null}
+        {leftIcon ? <Icon name={leftIcon} size={16} /> : null}
         {children}
+        {rightIcon ? <Icon name={rightIcon} size={16} /> : null}
       </span>
     </button>
   );
@@ -90,7 +130,7 @@ export function Spinner({ size = 20, className = "" }: { size?: number; classNam
       role="status"
       aria-label="Loading"
       style={{ width: size, height: size }}
-      className={`inline-block animate-spin rounded-full border-2 border-current border-t-transparent ${className}`}
+      className={`ds-spinner inline-block animate-spin rounded-full border-2 border-current border-t-transparent ${className}`}
     />
   );
 }

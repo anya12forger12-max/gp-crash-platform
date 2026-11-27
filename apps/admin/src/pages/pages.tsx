@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useNavigate, useLocation } from "react-router-dom";
 import { useSelector, useDispatch } from "react-redux";
-import { Badge, BrandBadge, BrandDivider, BrandLogo, Button, Card, Stat, Skeleton, ErrorState, EmptyState, ConfirmDialog, Input, ProgressBar, useEscape, useFocusTrap, useScrollLock } from "@gp/ui";
+import { Badge, BrandBadge, BrandDivider, BrandLogo, Button, Card, Stat, Skeleton, ErrorState, EmptyState, ConfirmDialog, Input, ProgressBar, Icon, IconButton, useEscape, useFocusTrap, useScrollLock } from "@gp/ui";
 import {
   LogOut,
   LayoutDashboard,
@@ -13,9 +13,6 @@ import {
   SlidersHorizontal,
   Package,
   ScrollText,
-  ChevronRight,
-  Menu as MenuIcon,
-  X,
   AlertTriangle,
   Search,
   Radio,
@@ -194,7 +191,7 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
                   {active ? <span aria-hidden className="absolute left-0 top-2 h-7 w-1 rounded-r-full bg-brand" /> : null}
                   <p.icon size={17} className={active ? "text-[var(--primary)]" : "text-[var(--text-muted)] group-hover:text-[var(--text)]"} />
                   <span className="flex-1">{p.label}</span>
-                  {active ? <ChevronRight size={14} className="text-[var(--primary)]" /> : null}
+                  {active ? <Icon name="chevron-right" size={14} className="text-[var(--primary)]" /> : null}
                 </button>
               );
             })}
@@ -262,14 +259,7 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
 
       {/* mobile top bar */}
       <div className="glass sticky top-0 z-30 flex h-14 w-full items-center gap-2 border-b px-3 lg:hidden">
-        <button
-          type="button"
-          aria-label="Open navigation"
-          onClick={() => setMobileOpen(true)}
-          className="grid h-11 w-11 place-items-center rounded-[var(--radius-input)] border border-[var(--hairline)]"
-        >
-          <MenuIcon size={20} />
-        </button>
+        <IconButton label="Open navigation" icon="menu" variant="outlined" onClick={() => setMobileOpen(true)} />
         <BrandLogo variant="horizontal" height={26} tone="auto" decorative />
         <span className="flex-1" />
         <BrandBadge accent={ENV === "PRODUCTION" ? "pink" : "gold"}>{ENV}</BrandBadge>
@@ -281,7 +271,7 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
             type="button"
             aria-label="Close navigation"
             onClick={() => setMobileOpen(false)}
-            className="absolute inset-0 animate-fade-in bg-black/65 backdrop-blur-sm"
+            className="ds-backdrop ds-focusable animate-fade-in"
           />
           <aside
             ref={mobileNavRef}
@@ -293,7 +283,7 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
             <div className="border-b border-[var(--hairline)] p-4">
               <div className="flex items-center justify-between">
                 <BrandLogo variant="horizontal" height={28} tone="auto" decorative />
-                <button type="button" aria-label="Close navigation" onClick={() => setMobileOpen(false)} className="grid h-10 w-10 place-items-center rounded-lg border border-[var(--border)]"><X size={18} /></button>
+                <IconButton label="Close navigation" icon="close" variant="ghost" onClick={() => setMobileOpen(false)} />
               </div>
               <div className="mt-3"><BrandDivider label="Command" /></div>
             </div>
@@ -909,7 +899,7 @@ export function SupportTicketsPage() {
                   {t.userId} · {t.category} · priority {t.priority}
                 </span>
               </span>
-              <ChevronRight size={16} className="text-[var(--text-muted)]" />
+              <Icon name="chevron-right" size={16} className="text-[var(--text-muted)]" />
             </button>
           ))}
         </Card>

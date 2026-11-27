@@ -1,4 +1,11 @@
-import { useEffect, useRef, useState, type MutableRefObject } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type MutableRefObject,
+  type RefObject,
+} from "react";
 import { isFinePointer, matchMediaOrNull, prefersReducedMotion } from "./motion.js";
 
 /** Keep a value subscribed to `prefers-reduced-motion`. */
@@ -93,4 +100,83 @@ export function useTilt(max = 8, enabled = true): MutableRefObject<HTMLElement |
     };
   }, [enabled, max]);
   return ref;
+}
+
+/** Subscribe to any media query with a safe fallback for jsdom/WebViews. */
+export function useMediaQuery(query: string): boolean {
+  const [matches, setMatches] = useState(false);
+  useEffect(() => {
+    const mq = matchMediaOrNull(query);
+    if (!mq) return;
+    const update = () => setMatches(mq.matches);
+    update();
+    mq.addEventListener("change", update);
+    return () => mq.removeEventListener("change", update);
+  }, [query]);
+  return matches;
+}
+
+/** Dismiss overlays and menus without shipping a second implementation. */
+export function useClickOutside<T extends HTMLElement>(
+  ref: RefObject<T>,
+  handler: (event: MouseEvent | TouchEvent) => void,
+  active = true,
+): void {
+  useEffect(() => {
+    if (!active) return;
+    const onPointer = (event: MouseEvent | TouchEvent) => {
+      const node = ref.current;
+      const target = event.target as Node | null;
+      if (node && target && !node.contains(target)) handler(event);
+    };
+    document.addEventListener("mousedown", onPointer);
+    document.addEventListener("touchstart", onPointer);
+    return () => {
+      document.removeEventListener("mousedown", onPointer);
+      document.removeEventListener("touchstart", onPointer);
+    };
+  }, [ref, handler, active]);
+}
+
+/** Shared roving-focus keyboard behaviour for menus, tabs and command lists. */
+export function useListNavigation(
+  count: number,
+  active: number,
+  setActive: (index: number) => void,
+  orientation: "vertical" | "horizontal" | "both" = "vertical",
+): (event: KeyboardEvent<HTMLElement>) => void {
+  return (event) => {
+    const vertical = orientation !== "horizontal";
+    const horizontal = orientation !== "vertical";
+    const next = (delta: number) => setActive((active + delta + count) % count);
+    if (count === 0) return;
+    if (vertical && event.key === "ArrowDown") { event.preventDefault(); next(1); }
+    else if (vertical && event.key === "ArrowUp") { event.preventDefault(); next(-1); }
+    else if (horizontal && event.key === "ArrowRight") { event.preventDefault(); next(1); }
+    else if (horizontal && event.key === "ArrowLeft") { event.preventDefault(); next(-1); }
+    else if (event.key === "Home") { event.preventDefault(); setActive(0); }
+    else if (event.key === "End") { event.preventDefault(); setActive(count - 1); }
+  };
+}
+
+/** Keep an overlay inside the viewport, flipping above the trigger if needed. */
+export function useOverlayPosition(
+  anchor: RefObject<HTMLElement>,
+  open: boolean,
+  size = { width: 260, height: 320 },
+): { top: number; left: number } {
+  const [position, setPosition] = useState({ top: 0, left: 0 });
+  useEffect(() => {
+    if (!open) return;
+    const el = anchor.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const gap = 6;
+    const top = rect.bottom + gap + size.height > window.innerHeight
+      ? Math.max(gap, rect.top - gap - size.height)
+      : rect.bottom + gap;
+    const left = Math.min(Math.max(gap, rect.left), Math.max(gap, window.innerWidth - size.width - gap));
+    setPosition({ top, left });
+  }, [anchor, open, size.width, size.height]);
+  return position;
 }
