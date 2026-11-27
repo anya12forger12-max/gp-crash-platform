@@ -48,6 +48,39 @@ const up = async (pgm) => {
   // keyed by `user_id` (nullable, for system accounts such as PLATFORM_REVENUE) and has no
   // wallet_id, so it is aligned directly.
   await pgm.sql(`UPDATE wallet.wallets SET currency = 'COIN' WHERE currency <> 'COIN'`);
+
+  // 002 backfilled every account in the wallet row's currency (historically INR),
+  // while bonus credits post a separate COIN account. A player can therefore own
+  // both (USER_BONUS, INR) and (USER_BONUS, COIN). Renaming the legacy currency in
+  // place collides with the unique (user_id, account_type, currency) constraint.
+  // Fold the legacy account into the COIN one first, moving its journal lines so
+  // no history is orphaned.
+  await pgm.sql(`
+    DO $$
+    DECLARE
+      dup RECORD;
+    BEGIN
+      FOR dup IN
+        SELECT legacy.id AS legacy_id, coin.id AS coin_id, legacy.balance AS balance
+          FROM wallet.ledger_accounts legacy
+          JOIN wallet.ledger_accounts coin
+            ON coin.user_id IS NOT DISTINCT FROM legacy.user_id
+           AND coin.account_type = legacy.account_type
+           AND coin.currency = 'COIN'
+         WHERE legacy.currency <> 'COIN'
+      LOOP
+        UPDATE wallet.ledger_accounts
+           SET balance = balance + dup.balance, updated_at = now()
+         WHERE id = dup.coin_id;
+        UPDATE wallet.journal_lines
+           SET account_id = dup.coin_id
+         WHERE account_id = dup.legacy_id;
+        DELETE FROM wallet.ledger_accounts
+         WHERE id = dup.legacy_id;
+      END LOOP;
+    END
+    $$;
+  `);
   await pgm.sql(`UPDATE wallet.ledger_accounts SET currency = 'COIN' WHERE currency <> 'COIN'`);
 
   // and the defaults, so rows created from here on agree
