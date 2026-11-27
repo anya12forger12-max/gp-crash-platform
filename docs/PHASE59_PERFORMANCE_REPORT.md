@@ -149,3 +149,70 @@ Follow-up gate attempts on the same date:
 - **OTA publish gate is blocked before it starts:** `package.json` declares `ota:publish` as `node scripts/ota-publish.mjs`, but that script does not exist in `scripts/` or in git. No bundle upload, activation or 10-second rollback was exercised, and no OTA claim is made. The OTA service, its tests and its repository integration remain intact.
 
 Still not verified: a signed release APK, OTA publish/activation and rollback, physical devices, multiple Android versions, and real-GPU WebView frame rate. These remain release gates, not claims of completion.
+
+## 9. Cinematic public homepage re-measurement (2026-11-27)
+
+Scope: the anonymous public homepage was rewritten as a single scroll narrative in `apps/web/src/features/landing/landing-screen.tsx`, with original SVG/CSS city art in `apps/web/src/features/landing/cinematic-city.tsx` and styles in `apps/web/src/styles.css`. No route, auth, game, wallet, payment or server-authoritative logic was changed. `apps/web/src/features/auth/auth-screens.tsx` now consumes an allowlisted internal `from` destination so a landing CTA can return to the protected surface the visitor chose.
+
+### 9.1 Sections and their real destinations
+
+| Section | Story purpose | CTA destination(s) |
+|---|---|---|
+| `#experience` | Neon Las Vegas 2077 city, static pre-paint hero, skyline/air-traffic layers | `/register`; `#games` scroll; `/login` in the floating header |
+| `#entrance` | CSS-perspective casino threshold and real-access explanation | `/register`; `#games` scroll |
+| `#games` | Five editorial room cards with existing WebP art and per-room accents | `/crash`, `/roulette`, `/blackjack`, `/poker`, `/slot` through `/register` with `state.from`; `/discover` |
+| `#rewards` | Honest rewards/progress copy over the licensed casino-interior art | `/rewards` through `/register` |
+| `#vip` | VIP lounge and earned-status narrative | `/vip` through `/register` |
+| `#tournaments` | Arena bracket presentation, explicitly not a live event feed | `/leaderboard` and `/fairness` through `/register` |
+| `#community` | Referrals, in-app notifications and support | `/referral`, `/notifications` through `/register`; public `/support` |
+| `#about` / `#final` | Closing destination, account CTAs and four product principles | `/register`, `/login` |
+| Footer | Section links plus legal/responsible information | `#games`, `#rewards`, `#vip`, `#tournaments`, `#community`, `/legal/terms`, `/legal/privacy`, `/legal/disclaimer`, `/legal/refunds` |
+
+Every destination was checked against `apps/web/src/app/router.tsx`. The auth return helper accepts only known internal route prefixes, so arbitrary `location.state.from` values cannot become open redirects.
+
+### 9.2 Assets, motion and copy
+
+- The hero, five game cards, casino interior and VIP lounge reuse the existing optimised WebP artwork (`hero-vegas-night*`, `art-*`, `casino-interior*`, `vip-lounge*`). No new unlicensed image was introduced.
+- Original code-driven SVG/CSS layers supply the skyline, air traffic, holograms, casino spine, entrance perspective, arena brackets and community network. Image-generation retries still failed with `Invalid credential`; no emoji or placeholder substitutes were used.
+- There is no Three.js scene, video or audio track. Motion is CSS transitions plus a guarded `requestAnimationFrame` parallax; audio cannot autoplay because no audio element exists.
+- The page states “Demo credits only”, “No real-money gambling” and “No deposits or withdrawals” in the hero and footer. The games area is labelled “Editorial showcase · not a live ranking”; the arena says its rankings come from real activity and that no event schedule or entrant count is invented. No fabricated player count, live status, prize or analytics claim was added.
+
+### 9.3 Interaction and accessibility work
+
+The floating header has section links, tool shortcuts, sign-in/register controls and a mobile menu. `IntersectionObserver` tracks the active section; `Reveal` layers use CSS transitions; the city/entrance parallax uses `requestAnimationFrame` and is disabled for touch or reduced-motion users. The first keyboard Tab exposes a visible skip link. All visible interactive targets meet the 44 px minimum on touch viewports, headers and footers include safe-area handling, and the reduced-motion stylesheet forces content visible with no transition.
+
+### 9.4 Seven-viewport browser QA
+
+`/tmp/opencode/qa/cinematic-home-qa.mjs` drove system Chromium through the production build at 3840×2160, 2560×1440, 1920×1080, 1440×900, 768×1024, 390×844 and 360×800. Final artifact: `/tmp/opencode/cinematic-qa/results.json`; 15 screenshots in `/tmp/opencode/cinematic-qa/`.
+
+- 10 checks, **0 problems**: all eight section IDs and in-page anchors resolve; no horizontal overflow; no broken or unlabelled images; no sub-44 px visible targets; no fabricated live copy; mobile menu anchor and CTA `from` values correct; reduced-motion and keyboard checks pass.
+- Maximum horizontal overflow: **0 px**. Maximum layout shift: **0** in the final run.
+- Observer LCP by viewport in the final run: 2,652 / 228 / 76 / 76 / 60 / 52 / 60 ms. The 3840×2160 value is a **measured breach** of the 2.5 s observer target in headless software rasterization; the other six viewports are far below it. An identical earlier run produced 2,564 ms at that viewport.
+- Event-timing samples are proxies, not true INP: maximum 144 ms in the final run and 216 ms in an earlier identical run. No field INP was synthesized.
+- Screenshots were captured for desktop sections, mobile sections and the mobile menu. Automated DOM/layout assertions were used; this environment did not provide a human pixel-review step.
+
+### 9.5 Lighthouse 12.8.2
+
+Home was measured three times on desktop and eight times on mobile with the production build served from `http://127.0.0.1:4210/`. Login used the SPA-fallback server on port 4211 because static file serving alone returns 404 for deep links. Artifacts: `/tmp/opencode/cinematic-lh/`.
+
+| Route / mode | Runs | Performance score | Accessibility | FCP | LCP | TBT | CLS |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Home, desktop | 3 | 100 / 100 / 100 | 100 | 0.3 s | 0.5 / 0.7 / 0.8 s | 0 / 20 / 60 ms | 0 |
+| Home, mobile | 8 | median 98 (range 82–99) | 100 | 1.2–1.5 s | median 2.0 s (range 1.7–2.1 s) | median 95 ms (range 20–700 ms) | 0 |
+| Login, desktop | 1 | 96 | 100 | 0.8 s | 1.2 s | 70 ms | 0 |
+| Login, mobile | 1 | no score | 100 | 3.5 s | `NO_LCP` | — | 0 |
+
+All eight mobile home runs are included; the two lowest scores (82 and 84) came with 700 ms and 570 ms TBT on a contended host, while the remaining six scored 98–99 with 20–150 ms TBT. The Lighthouse simulated LCP target is met on home in every run. `/login` mobile still has no LCP candidate (`LanternError: NO_LCP`), the same tooling limitation noted in §5 and §7.
+
+### 9.6 Gates and bundle
+
+`pnpm -r lint && pnpm -r typecheck && pnpm -r test` passed across the workspace; web has 27 test files / 221 tests, including nine new landing/auth tests in `apps/web/test/landing-cinematic.test.tsx`. `pnpm -r build` passed. Final web output: entry `286,501 B` raw / `94,591 B` gzip, CSS `92,029 B` / `17,615 B`, React vendor `144,245 B` / `46,547 B`, and lazy crash screen `243,860 B` / `79,825 B`. PixiJS remains out of the initial bundle.
+
+### 9.7 Limitations
+
+1. The 3840×2160 headless observer LCP (2,652 ms final run) exceeds the 2.5 s target; Lighthouse's simulated LCP does not. No real-device 4K measurement was made.
+2. True INP remains unmeasured; event-timing duration is only a proxy and varied up to 216 ms in headless runs.
+3. Lighthouse used a static server without the `/v1` gateway, so background `/v1/app/version` checks returned 404 during QA. These were excluded from asset-failure assertions, not hidden from the report.
+4. No 3D, video or audio was added. The cinematic effect is SVG/CSS and is not equivalent to a GPU-rendered scene.
+5. Signed release APK, OTA publish/activation/rollback, physical devices, multiple Android versions and real-GPU WebView frame rate remain blocked or unmeasured as recorded in §8.
+6. Screenshots were captured automatically but not manually reviewed pixel by pixel in this environment.

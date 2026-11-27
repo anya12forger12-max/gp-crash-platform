@@ -23,6 +23,28 @@ import { consumeReferral, pendingReferral } from "../referral/referral-capture.j
 import { endpoints } from "../../api/client.js";
 import { ART, SceneBackdrop } from "../../components/visual-system.js";
 
+/**
+ * Auth-gated landing CTAs and the route guard both hand the auth screens a
+ * `from` destination. Only known internal application routes are accepted: an
+ * arbitrary location state must never become a redirect target.
+ */
+const RETURN_PREFIXES = [
+  "/crash", "/roulette", "/blackjack", "/poker", "/slot", "/games",
+  "/command", "/discover", "/favorites", "/history", "/profile", "/settings",
+  "/fairness", "/responsible-gaming", "/vip", "/referral", "/leaderboard",
+  "/rewards", "/promotions", "/wallet", "/notifications", "/support",
+  "/personalization",
+] as const;
+
+function returnPath(state: unknown): string | null {
+  if (!state || typeof state !== "object") return null;
+  const from = (state as { from?: unknown }).from;
+  if (typeof from !== "string" || !from.startsWith("/")) return null;
+  return RETURN_PREFIXES.some((prefix) => from === prefix || from.startsWith(`${prefix}/`))
+    ? from
+    : null;
+}
+
 /** Stable per-install device id; the gateway forwards it as X-Device-Id. */
 function deviceId(): string {
   const key = "gp.deviceId";
@@ -124,7 +146,9 @@ export function LoginScreen() {
   const dispatch = useDispatch<AppDispatch>();
   const navigate = useNavigate();
   const location = useLocation();
-  const passwordReset = (location.state as { passwordReset?: boolean } | null)?.passwordReset === true;
+  const locationState = location.state as { passwordReset?: boolean } | null;
+  const passwordReset = locationState?.passwordReset === true;
+  const destination = returnPath(location.state);
   const [login, setLogin] = useState("");
   const [password, setPassword] = useState("");
   const [show, setShow] = useState(false);
@@ -151,7 +175,7 @@ export function LoginScreen() {
           refreshToken: res.tokens.refreshToken,
         }),
       );
-      navigate("/");
+      navigate(destination ?? "/");
     } catch (e) {
       const message = e instanceof Error ? e.message : "Could not sign in";
       setError(message);
@@ -169,7 +193,11 @@ export function LoginScreen() {
       footer={
         <>
           New here?{" "}
-          <Link to="/register" className="inline-flex min-h-11 items-center font-bold text-[var(--primary)] hover:underline">
+          <Link
+            to="/register"
+            state={destination ? { from: destination } : undefined}
+            className="inline-flex min-h-11 items-center font-bold text-[var(--primary)] hover:underline"
+          >
             Create an account <ArrowRight size={13} className="inline" />
           </Link>
         </>
@@ -238,6 +266,8 @@ export function LoginScreen() {
 export function RegisterScreen() {
   const dispatch = useDispatch<AppDispatch>();
   const navigate = useNavigate();
+  const location = useLocation();
+  const destination = returnPath(location.state);
   const [username, setUsername] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -291,7 +321,7 @@ export function RegisterScreen() {
           refreshToken: res.tokens.refreshToken,
         }),
       );
-      navigate("/");
+      navigate(destination ?? "/");
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not create the account");
     } finally {
@@ -306,7 +336,11 @@ export function RegisterScreen() {
       footer={
         <>
           Already have an account?{" "}
-          <Link to="/login" className="font-bold text-[var(--primary)] hover:underline">
+          <Link
+            to="/login"
+            state={destination ? { from: destination } : undefined}
+            className="font-bold text-[var(--primary)] hover:underline"
+          >
             Sign in
           </Link>
         </>

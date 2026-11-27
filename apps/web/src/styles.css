@@ -799,7 +799,7 @@
     .reveal-visible {
       opacity: 1;
       transform: none;
-      transition: none;
+      transition: none !important;
     }
   }
 
@@ -886,6 +886,223 @@
   .orbit-ring {
     border: 1px dashed color-mix(in srgb, var(--cyan) 38%, transparent);
     border-radius: 999px;
+  }
+
+  /*
+   * Cinematic public homepage. The scene accent follows the section currently
+   * in view; art is original SVG plus the existing owned WebP scenes. Motion is
+   * CSS-only and never hijacks scrolling.
+   */
+  .landing {
+    --landing-accent: var(--cyan);
+    --landing-accent-2: var(--pink);
+    position: relative;
+    isolation: isolate;
+    overflow-x: clip;
+  }
+  .landing[data-scene="entrance"] { --landing-accent: var(--gold); --landing-accent-2: var(--cyan); }
+  .landing[data-scene="games"] { --landing-accent: var(--cyan); --landing-accent-2: var(--purple); }
+  .landing[data-scene="rewards"] { --landing-accent: var(--gold); --landing-accent-2: var(--cyan); }
+  .landing[data-scene="vip"] { --landing-accent: var(--gold); --landing-accent-2: var(--pink); }
+  .landing[data-scene="tournaments"] { --landing-accent: var(--pink); --landing-accent-2: var(--gold); }
+  .landing[data-scene="community"] { --landing-accent: var(--purple); --landing-accent-2: var(--cyan); }
+  .landing[data-scene="about"] { --landing-accent: var(--cyan); --landing-accent-2: var(--gold); }
+
+  .landing-header {
+    border-color: color-mix(in srgb, var(--text) 10%, transparent);
+    transition: background-color 260ms var(--ease), box-shadow 260ms var(--ease), border-color 260ms var(--ease);
+  }
+  .landing-header[data-scrolled="true"] {
+    background: color-mix(in srgb, var(--surface) 88%, transparent);
+    border-color: color-mix(in srgb, var(--landing-accent) 22%, transparent);
+    box-shadow: var(--shadow-lg), inset 0 1px 0 color-mix(in srgb, var(--text) 8%, transparent);
+  }
+  .landing-nav-link[aria-current="location"] { color: var(--text); }
+  .landing-nav-link[aria-current="location"]::after {
+    content: "";
+    display: block;
+    height: 2px;
+    margin-top: 4px;
+    border-radius: 999px;
+    background: linear-gradient(90deg, var(--landing-accent), transparent);
+  }
+  .brand-mark {
+    background: var(--grad-brand);
+    color: #fff;
+  }
+  .cinematic-cta {
+    box-shadow: 0 0 0 1px color-mix(in srgb, var(--landing-accent) 34%, transparent),
+      0 14px 34px -18px color-mix(in srgb, var(--landing-accent) 80%, transparent);
+  }
+
+  .cinematic-label {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.24em;
+    text-transform: uppercase;
+    color: var(--text-muted);
+  }
+  .cinematic-label__index { color: var(--landing-accent); }
+  .cinematic-label__line {
+    width: 30px;
+    height: 1px;
+    background: linear-gradient(90deg, var(--landing-accent), transparent);
+  }
+
+  .cinematic-hero {
+    display: flex;
+    align-items: center;
+    min-height: min(900px, 100svh);
+  }
+  .cinematic-hero__scrim {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background:
+      linear-gradient(90deg, color-mix(in srgb, var(--bg) 68%, transparent) 0%, transparent 74%),
+      linear-gradient(0deg, var(--bg) 0%, transparent 48%);
+  }
+  .cinematic-title {
+    font-size: clamp(48px, 7.2vw, 124px);
+    line-height: 0.94;
+    letter-spacing: -0.06em;
+  }
+  .cinematic-scroll-cue__line {
+    width: 46px;
+    height: 1px;
+    background: linear-gradient(90deg, var(--cyan), transparent);
+  }
+
+  /* Original SVG city: translucent so the pre-painted hero stays the LCP image. */
+  .cinematic-city {
+    position: absolute;
+    inset: 0;
+    z-index: -10;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+    opacity: 0.9;
+  }
+  .cinematic-city__far,
+  .cinematic-city__towers,
+  .cinematic-city__holograms,
+  .cinematic-city__casino {
+    transform-box: fill-box;
+    transition: transform 180ms linear;
+    will-change: transform;
+  }
+  .cinematic-city__far { transform: translate3d(0, var(--city-far-y, 0px), 0); }
+  .cinematic-city__towers { transform: translate3d(var(--city-mid-x, 0px), var(--city-mid-y, 0px), 0); }
+  .cinematic-city__holograms { transform: translate3d(var(--city-holo-x, 0px), var(--city-holo-y, 0px), 0); }
+  .cinematic-city__casino { transform: translate3d(var(--city-gate-x, 0px), var(--city-gate-y, 0px), 0); }
+  .cinematic-city__vehicle {
+    animation: city-fly var(--vehicle-duration, 24s) linear var(--vehicle-delay, 0s) infinite;
+  }
+  .cinematic-city__holograms { animation: holo-breathe 8s ease-in-out infinite; }
+  .cinematic-city__casino { animation: gate-breathe 7s ease-in-out infinite; }
+  @keyframes city-fly {
+    from { transform: translateX(-360px); }
+    to { transform: translateX(1720px); }
+  }
+  @keyframes holo-breathe {
+    0%, 100% { opacity: 0.62; }
+    50% { opacity: 1; }
+  }
+  @keyframes gate-breathe {
+    0%, 100% { opacity: 0.75; }
+    50% { opacity: 1; }
+  }
+
+  .cinematic-entrance { perspective: 1200px; }
+  .cinematic-entrance__art {
+    display: block;
+    width: 100%;
+    height: 100%;
+    transform: rotateX(var(--gate-x, 0deg)) rotateY(var(--gate-y, 0deg));
+    transform-origin: center;
+    transition: transform 320ms var(--ease);
+  }
+  .cinematic-entrance__sign { animation: holo-breathe 6s ease-in-out infinite; }
+
+  .showcase-card,
+  .community-card {
+    transition: transform var(--dur-sheet) var(--ease), border-color var(--dur-sheet) var(--ease),
+      box-shadow var(--dur-sheet) var(--ease), background-color var(--dur-sheet) var(--ease);
+  }
+  .showcase-card:hover,
+  .showcase-card:focus-visible,
+  .community-card:hover,
+  .community-card:focus-visible {
+    transform: translateY(-4px);
+    border-color: color-mix(in srgb, var(--card-accent, var(--cyan)) 52%, transparent);
+    box-shadow: var(--shadow-lg);
+  }
+  .showcase-card .art-img {
+    transition: transform 600ms var(--ease);
+  }
+  .showcase-card:hover .art-img,
+  .showcase-card:focus-visible .art-img {
+    transform: scale(1.04);
+  }
+
+  .arena-panel {
+    --holo-accent: var(--gold);
+    min-height: 320px;
+  }
+  .arena-bracket span {
+    position: absolute;
+    border: 1px solid color-mix(in srgb, var(--gold) 44%, transparent);
+    border-radius: 8px;
+    opacity: 0.6;
+  }
+  .arena-bracket span:nth-child(1) { left: 4%; top: 16%; width: 20%; height: 20%; border-right: 0; }
+  .arena-bracket span:nth-child(2) { right: 4%; top: 16%; width: 20%; height: 20%; border-left: 0; }
+  .arena-bracket span:nth-child(3) { left: 24%; top: 44%; width: 20%; height: 18%; border-right: 0; }
+  .arena-bracket span:nth-child(4) { right: 24%; top: 44%; width: 20%; height: 18%; border-left: 0; }
+  .arena-bracket span:nth-child(5) { left: 44%; top: 70%; width: 12%; height: 16%; border-top: 0; }
+  .arena-bracket span:nth-child(6) { left: 50%; top: 8%; width: 1px; height: 90%; border: 0; background: color-mix(in srgb, var(--cyan) 30%, transparent); }
+
+  .community-network { opacity: 0.75; }
+  .final-stage {
+    background:
+      linear-gradient(135deg, color-mix(in srgb, var(--gold) 9%, transparent), transparent 44%),
+      linear-gradient(315deg, color-mix(in srgb, var(--cyan) 8%, transparent), transparent 46%),
+      var(--glass-strong);
+  }
+
+  @media (max-width: 640px) {
+    .cinematic-hero { min-height: 720px; }
+    .cinematic-title { font-size: clamp(42px, 12vw, 64px); line-height: 0.98; }
+    .cinematic-city { opacity: 0.72; }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .cinematic-city__vehicle,
+    .cinematic-city__holograms,
+    .cinematic-city__casino,
+    .cinematic-entrance__sign {
+      animation: none !important;
+    }
+    .cinematic-city__far,
+    .cinematic-city__towers,
+    .cinematic-city__holograms,
+    .cinematic-city__casino {
+      transform: none !important;
+      transition: none !important;
+    }
+    .cinematic-entrance__art {
+      transform: none !important;
+      transition: none !important;
+    }
+    .showcase-card,
+    .showcase-card .art-img,
+    .community-card,
+    .landing-header {
+      transition: none !important;
+    }
   }
 }
 
