@@ -19,6 +19,8 @@ export interface PaymentRow {
   firstApproverId: string | null;
   secondApproverId: string | null;
   idempotencyKey: string | null;
+  /** SHA-256 of the canonical request payload; null on legacy rows. */
+  idempotencyFingerprint: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -36,6 +38,7 @@ export interface CreatePaymentInput {
   cryptoAddress?: string | null;
   destination?: Record<string, unknown> | null;
   idempotencyKey?: string | null;
+  idempotencyFingerprint?: string | null;
 }
 
 export interface RecordWebhookInput {
@@ -149,7 +152,8 @@ const COLUMNS = `id, user_id AS "userId", direction, method, currency, amount::t
                  provider, provider_ref AS "providerRef", crypto_address AS "cryptoAddress",
                  tx_hash AS "txHash", confirmations, destination, reviewed_by AS "reviewedBy",
                  first_approver_id AS "firstApproverId", second_approver_id AS "secondApproverId",
-                 idempotency_key AS "idempotencyKey", created_at AS "createdAt", updated_at AS "updatedAt"`;
+                 idempotency_key AS "idempotencyKey", idempotency_fingerprint AS "idempotencyFingerprint",
+                 created_at AS "createdAt", updated_at AS "updatedAt"`;
 
 export class PgPaymentRepository implements PaymentRepository {
   constructor(private readonly pool: Pool) {}
@@ -161,8 +165,8 @@ export class PgPaymentRepository implements PaymentRepository {
     const res = await this.pool.query<PaymentRow>(
       `INSERT INTO payments
          (id, user_id, direction, method, currency, amount, status, provider, provider_ref,
-          crypto_address, destination, idempotency_key)
-       VALUES (COALESCE($1::uuid, gen_random_uuid()), $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+          crypto_address, destination, idempotency_key, idempotency_fingerprint)
+       VALUES (COALESCE($1::uuid, gen_random_uuid()), $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
        ON CONFLICT (idempotency_key) DO NOTHING
        RETURNING ${COLUMNS}`,
       [
@@ -178,6 +182,7 @@ export class PgPaymentRepository implements PaymentRepository {
         input.cryptoAddress ?? null,
         input.destination ? JSON.stringify(input.destination) : null,
         input.idempotencyKey ?? null,
+        input.idempotencyFingerprint ?? null,
       ],
     );
     if (res.rows[0]) return res.rows[0]!;

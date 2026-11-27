@@ -4,7 +4,7 @@ import cors, { type FastifyCorsOptions } from "@fastify/cors";
 import { randomUUID } from "node:crypto";
 import { Redis } from "ioredis";
 import { Readable } from "node:stream";
-import { ERROR_CODES, idSchema, type ApiErrorResponse, type ApiSuccessResponse, type InternalEventType, serviceTokenOk, toDecimal } from "@gp/shared-types";
+import { ERROR_CODES, idSchema, type ApiErrorResponse, type ApiSuccessResponse, type InternalEventType, checkMoney, describeMoneyProblem, serviceTokenOk, toDecimal } from "@gp/shared-types";
 import type { PaymentEnv } from "./env.js";
 import { confirmationRequirements } from "./env.js";
 import type { PaymentRepository, PaymentRow, WithdrawalRiskStats } from "./repo.js";
@@ -14,7 +14,6 @@ import {
   isFullyConfirmed,
   isPaymentStatus,
   type PaymentStatus,
-  isPositiveAmount,
   normaliseAmount,
   resolveNetwork,
   verifyWebhookSignature,
@@ -29,6 +28,7 @@ import {
   withdrawalReversalKey,
 } from "./payment.js";
 import { scoreWithdrawal } from "./risk.js";
+import { idempotencyFingerprint, idempotencyMatches, type IdempotencyPayload } from "./idempotency.js";
 
 declare module "fastify" {
   interface FastifyRequest {
@@ -72,6 +72,21 @@ function deny(reply: FastifyReply, status: number, code: string, message: string
   const requestId = String(reply.getHeader("x-request-id") ?? "");
   const body: ApiErrorResponse = { request_id: requestId, error: { code, message, ...(details ? { details } : {}) } };
   return reply.code(status).send(body);
+}
+
+/**
+ * Money crosses service boundaries as a decimal string. Validate at the edge,
+ * then normalise: `normaliseAmount` alone truncates a 9th decimal and accepts
+ * exponent notation, which would silently change the value being moved.
+ */
+function ingressAmount(value: unknown): { ok: true; amount: string } | { ok: false; message: string } {
+  const checked = checkMoney(value);
+  if (!checked.ok) return { ok: false, message: describeMoneyProblem(checked.problem) };
+  return { ok: true, amount: normaliseAmount(String(value)) };
+}
+
+function conflictDeny(reply: FastifyReply): FastifyReply {
+  return deny(reply, 409, ERROR_CODES.IDEMPOTENCY_CONFLICT, "Idempotency-Key was used with a different payload");
 }
 
 /** A fiat callback can only describe a deposit's settlement, not a review stage. */
@@ -355,14 +370,23 @@ export async function buildPaymentService(deps: PaymentAppDeps): Promise<Fastify
     req.payment = { userId };
   };
 
-  /** Replay-safe: the same Idempotency-Key returns the original payment. */
+  /**
+   * Replay-safe: the same key returns the original payment *only* when the
+   * request payload is unchanged. `null` means conflict; callers deny 409 before
+   * doing any downstream money work.
+   */
   const withIdempotency = async (
     key: string | null,
+    expected: IdempotencyPayload,
     build: () => Promise<PaymentRow>,
-  ): Promise<PaymentRow> => {
+  ): Promise<PaymentRow | null> => {
     if (!key) return build();
     const existing = await repo.findByIdempotencyKey(key);
-    return existing ?? build();
+    if (existing) return idempotencyMatches(existing, expected) ? existing : null;
+    const created = await build();
+    // A concurrent request may have won the unique-key race with a different
+    // payload. Its row is the one committed, so compare that, not our input.
+    return idempotencyMatches(created, expected) ? created : null;
   };
 
   app.get("/health", async () => ({ status: "ok", service: "payment" }));
@@ -389,36 +413,56 @@ export async function buildPaymentService(deps: PaymentAppDeps): Promise<Fastify
       if (!resolved) {
         return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "unsupported coin or network");
       }
-      // One locked step: reserve the index, derive the address from it, and store
-      // it. Splitting these is the race that handed two concurrent deposits the
-      // same address, which the unique constraint then turned into an unhandled 500.
-      const { address } = await repo.allocateAddress(
-        { userId: req.payment!.userId, ...resolved },
-        (index) => deriveDepositAddress(req.payment!.userId, resolved.coin, resolved.network, index, seed),
-      );
+      const userId = req.payment!.userId;
+      const expected: IdempotencyPayload = {
+        userId,
+        direction: "deposit",
+        method: "crypto",
+        currency: resolved.coin,
+        amount: "0", // the real amount arrives with the confirmed tx
+        provider: "crypto",
+      };
+      // Look before allocating: a retry that lost the first response must be
+      // told to fund the address attached to the original payment, not a fresh
+      // one the webhook would later reject as an address mismatch.
+      const prior = idempotencyKey ? await repo.findByIdempotencyKey(idempotencyKey) : null;
+      if (prior && !idempotencyMatches(prior, expected)) return conflictDeny(reply);
 
-      const payment = await withIdempotency(idempotencyKey, () =>
+      let address = prior?.cryptoAddress ?? null;
+      if (!address) {
+        // One locked step: reserve the index, derive the address from it, and
+        // store it. Splitting these is the race that handed two concurrent
+        // deposits the same address.
+        const issued = await repo.allocateAddress(
+          { userId, ...resolved },
+          (index) => deriveDepositAddress(userId, resolved.coin, resolved.network, index, seed),
+        );
+        address = issued.address;
+      }
+
+      const payment = await withIdempotency(idempotencyKey, expected, () =>
         repo.create({
-          userId: req.payment!.userId,
+          userId,
           direction: "deposit",
           method: "crypto",
           currency: resolved.coin,
-          amount: "0", // the real amount arrives with the confirmed tx
+          amount: expected.amount,
           status: "pending",
           provider: "crypto",
           cryptoAddress: address,
-          // must be persisted, otherwise the replay lookup finds nothing and a
-          // retry mints a second payment (and a second address)
           idempotencyKey,
+          idempotencyFingerprint: idempotencyFingerprint(expected),
         }),
       );
+      if (!payment) return conflictDeny(reply);
+      const issuedAddress = payment.cryptoAddress ?? address;
       return reply.code(201).send(
         success(
           {
             paymentId: payment.id,
-            address,
+            address: issuedAddress,
             // QR payload: coin + network + address, so a wallet can pre-fill
-            qrData: `${resolved.coin}:${resolved.network}:${address}`,
+            qrData: `${resolved.coin}:${resolved.network}:${issuedAddress}`,
             requiredConfirmations: required[canonicalNetwork(resolved.network)] ?? 3,
             expiresInSeconds: 3600,
           },
@@ -438,10 +482,9 @@ export async function buildPaymentService(deps: PaymentAppDeps): Promise<Fastify
       if (invalidHeader) {
         return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "Idempotency-Key header must be a UUID");
       }
-      const amount = normaliseAmount(String(body.amount ?? "0"));
-      if (!isPositiveAmount(amount)) {
-        return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "amount must be positive");
-      }
+      const parsed = ingressAmount(body.amount);
+      if (!parsed.ok) return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, parsed.message);
+      const amount = parsed.amount;
       const provider = resolveFiatProvider(body.provider ?? "p2p");
       if (!provider) {
         return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "unsupported fiat provider");
@@ -450,18 +493,23 @@ export async function buildPaymentService(deps: PaymentAppDeps): Promise<Fastify
       if (!currency) {
         return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "unsupported fiat currency");
       }
-      const payment = await withIdempotency(idempotencyKey, () =>
+      const expected: IdempotencyPayload = {
+        userId: req.payment!.userId,
+        direction: "deposit",
+        method: "fiat",
+        currency,
+        amount,
+        provider,
+      };
+      const payment = await withIdempotency(idempotencyKey, expected, () =>
         repo.create({
-          userId: req.payment!.userId,
-          direction: "deposit",
-          method: "fiat",
-          currency,
-          amount,
+          ...expected,
           status: "pending",
-          provider,
           idempotencyKey,
+          idempotencyFingerprint: idempotencyFingerprint(expected),
         }),
       );
+      if (!payment) return conflictDeny(reply);
       return reply.code(201).send(
         success(
           {
@@ -485,10 +533,9 @@ export async function buildPaymentService(deps: PaymentAppDeps): Promise<Fastify
       if (invalidHeader) {
         return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "Idempotency-Key header must be a UUID");
       }
-      const amount = normaliseAmount(String(body.amount ?? "0"));
-      if (!isPositiveAmount(amount)) {
-        return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "amount must be positive");
-      }
+      const parsed = ingressAmount(body.amount);
+      if (!parsed.ok) return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, parsed.message);
+      const amount = parsed.amount;
       if (!body.destination || typeof body.destination !== "object") {
         return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "destination is required");
       }
@@ -497,6 +544,15 @@ export async function buildPaymentService(deps: PaymentAppDeps): Promise<Fastify
       if (!currency) {
         return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "unsupported currency for withdrawal method");
       }
+      const expected: IdempotencyPayload = {
+        userId: req.payment!.userId,
+        direction: "withdrawal",
+        method,
+        currency,
+        amount,
+        provider: method,
+        destination: body.destination as Record<string, unknown>,
+      };
       // amount above the threshold waits for the risk engine / admin review
       const baseStatus = withdrawalStatus(amount, env.WITHDRAW_REVIEW_THRESHOLD);
 
@@ -508,6 +564,7 @@ export async function buildPaymentService(deps: PaymentAppDeps): Promise<Fastify
       try {
         const existing = idempotencyKey ? await repo.findByIdempotencyKey(idempotencyKey) : null;
         if (existing) {
+          if (!idempotencyMatches(existing, expected)) return conflictDeny(reply);
           let status = existing.status;
           // A crash after the row was written but before the provider call left
           // an `approved` withdrawal: resume it with the same stable keys.
@@ -599,20 +656,15 @@ export async function buildPaymentService(deps: PaymentAppDeps): Promise<Fastify
           return deny(reply, 422, taken.code ?? ERROR_CODES.INSUFFICIENT_FUNDS, taken.message ?? "withdrawal could not be taken");
         }
       }
-      let payment: PaymentRow;
+      let payment: PaymentRow | null;
       try {
-        payment = await withIdempotency(idempotencyKey, () =>
+        payment = await withIdempotency(idempotencyKey, expected, () =>
           repo.create({
             id: paymentId,
-            userId: req.payment!.userId,
-            direction: "withdrawal",
-            method,
-            currency,
-            amount,
+            ...expected,
             status,
-            provider: method,
-            destination: body.destination ?? null,
             idempotencyKey,
+            idempotencyFingerprint: idempotencyFingerprint(expected),
           }),
         );
       } catch (err) {
@@ -623,6 +675,14 @@ export async function buildPaymentService(deps: PaymentAppDeps): Promise<Fastify
           await releaseProvisionalDebit(paymentId, amount, req.payment!.userId, req);
         }
         throw err;
+      }
+      if (!payment) {
+        // A conflicting concurrent replay won the key after our provisional
+        // debit; give that debit back instead of leaving an orphan charge.
+        if (isAutoApproved(status)) {
+          await releaseProvisionalDebit(paymentId, amount, req.payment!.userId, req);
+        }
+        return conflictDeny(reply);
       }
       if (payment.id !== paymentId && isAutoApproved(status)) {
         // A concurrent request with the same idempotency key won the race. Our
@@ -729,10 +789,11 @@ export async function buildPaymentService(deps: PaymentAppDeps): Promise<Fastify
     if (body.currency && body.currency.trim().toUpperCase() !== row.currency) {
       return ignored("currency_mismatch");
     }
-    const amount = normaliseAmount(String(body.amount ?? ""));
-    if (!isPositiveAmount(amount)) {
-      return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "provider-confirmed amount is required");
+    const parsedAmount = ingressAmount(body.amount);
+    if (!parsedAmount.ok) {
+      return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, `provider-confirmed ${parsedAmount.message}`);
     }
+    const amount = parsedAmount.amount;
     if (!Number.isInteger(body.confirmations) || (body.confirmations as number) < 0) {
       return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "confirmations must be a non-negative integer");
     }
@@ -876,10 +937,11 @@ export async function buildPaymentService(deps: PaymentAppDeps): Promise<Fastify
     }
     // The client chose `amount` at checkout; the provider's callback is the only
     // trustworthy figure at credit time. Missing or malformed means no credit.
-    const amount = normaliseAmount(String(body.amount ?? ""));
-    if (!isPositiveAmount(amount)) {
-      return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "provider-confirmed amount is required");
+    const parsedAmount = ingressAmount(body.amount);
+    if (!parsedAmount.ok) {
+      return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, `provider-confirmed ${parsedAmount.message}`);
     }
+    const amount = parsedAmount.amount;
     if (body.providerRef) {
       const duplicate = await repo.findByProviderRef(body.providerRef);
       if (duplicate && duplicate.id !== row.id) return ignored("duplicate_provider_ref");
