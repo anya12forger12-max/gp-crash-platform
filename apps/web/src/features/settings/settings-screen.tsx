@@ -93,8 +93,8 @@ export function SettingsScreen() {
       <Card className="flex flex-col gap-3 p-3">
         <SectionTitle>Connection</SectionTitle>
         <p className="text-[var(--text-sm)] leading-relaxed text-[var(--text-muted)]">
-          Address of the game server. Change it if the server moves to a different device or network — no
-          new APK is needed. Use <code>https://</code> for an installed app.
+          Address of the game server. The app checks the published address at startup; saving a custom
+          value here overrides it permanently. Use <code>https://</code> for an installed app.
         </p>
         <Input
           label="Gateway URL"

@@ -88,6 +88,83 @@ export async function loadApiBase(): Promise<string> {
 }
 
 /**
+ * Stable pointer to the *current* gateway origin.
+ *
+ * A Quick Tunnel URL changes whenever the tunnel or machine restarts. Baking it
+ * into the APK meant a restart made every installed app stale until the user
+ * found the new URL in Settings. This file lives on a permanent public branch,
+ * so the app can refresh its in-memory origin at boot without a new APK.
+ * A value the player saved in Settings is an explicit override and always wins.
+ */
+export const GATEWAY_INDEX_URL =
+  (import.meta.env.VITE_GATEWAY_INDEX_URL as string | undefined) ??
+  "https://raw.githubusercontent.com/anya12forger12-max/aviator-crash/apk-release/gateway-url.txt";
+
+const GATEWAY_INDEX_TIMEOUT_MS = 3000;
+const GATEWAY_INDEX_MAX_BYTES = 4096;
+
+type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
+
+function isLocalDebugOrigin(value: string): boolean {
+  try {
+    return DEBUG_HTTP_HOSTS.includes(new URL(value).hostname);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Refresh the gateway from the published pointer unless the player has set one.
+ *
+ * The value is deliberately *not* persisted: saving it would turn the pointer
+ * into a permanent override and defeat future updates. REST and realtime both
+ * read `getApiBase()`, so changing this one value keeps them in step. Any
+ * network/parse failure leaves the build-time default untouched and boot never
+ * waits longer than the abort timeout.
+ */
+export async function bootstrapApiBase(
+  fetchImpl: FetchLike = globalThis.fetch,
+  indexUrl: string = GATEWAY_INDEX_URL,
+): Promise<string> {
+  // A local emulator/debug APK must keep talking to its local gateway instead
+  // of silently switching to the public one.
+  const current = getApiBase();
+  if (!current || isLocalDebugOrigin(current)) return current;
+
+  try {
+    const saved = await storageGet(API_BASE_KEY);
+    if (saved && validateApiBase(saved)) return getApiBase();
+  } catch {
+    // Preferences unavailable: fall through to the published pointer.
+  }
+
+  if (typeof fetchImpl !== "function") return current;
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), GATEWAY_INDEX_TIMEOUT_MS);
+  try {
+    const res = await fetchImpl(indexUrl, {
+      cache: "no-store",
+      credentials: "omit",
+      signal: controller.signal,
+    });
+    if (!res.ok) return getApiBase();
+    const text = await res.text();
+    if (text.length > GATEWAY_INDEX_MAX_BYTES) return getApiBase();
+    const candidate = text.trim();
+    // One URL per line only: a HTML error page or concatenated values must not
+    // become a gateway origin, even if `new URL` would tolerate them.
+    if (!candidate || /\s/.test(candidate)) return getApiBase();
+    setApiBase(candidate);
+    return getApiBase();
+  } catch {
+    return getApiBase();
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
  * Persist a new origin so it survives an app restart.
  *
  * Storage is written FIRST. The old code mutated `apiBase` before awaiting

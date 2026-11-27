@@ -3,7 +3,7 @@ import { createRoot } from "react-dom/client";
 import { AppProviders } from "./app/providers.js";
 import { AppRouter } from "./app/router.js";
 import { bindApi } from "./api/client.js";
-import { loadApiBase } from "./api/config.js";
+import { bootstrapApiBase, loadApiBase } from "./api/config.js";
 import { initReferralCapture } from "./features/referral/referral-capture.js";
 import { notifyOtaReady, otaEventReporter, startOtaResumeCheck } from "./native/ota.js";
 import { store } from "./app/store.js";
@@ -36,6 +36,9 @@ void (async () => {
   // A gateway URL saved in Settings must be applied before the first request
   // or socket connection, otherwise the build-time default wins for that boot.
   await loadApiBase();
+  // Refresh the ephemeral tunnel origin from its permanent public pointer.
+  // A value saved in Settings is an explicit override and is not touched.
+  await bootstrapApiBase();
 
   // let the api client read tokens from the store without a circular import
   bindApi(store);

@@ -19,6 +19,7 @@ vi.mock("../src/lib/native-bridge.js", () => ({
 
 import {
   API_BASE_KEY,
+  bootstrapApiBase,
   getApiBase,
   httpGatewayAllowed,
   isGatewayOriginAllowed,
@@ -99,5 +100,54 @@ describe("saving a gateway", () => {
     bridge.storageGet.mockRejectedValueOnce(new Error("locked down"));
     expect(await loadApiBase()).toBe(initial);
     expect(getApiBase()).toBe(initial);
+  });
+});
+
+describe("published gateway bootstrap", () => {
+  const pointerUrl = "https://gateway.example.test/gateway-url.txt";
+
+  function response(text: string, ok = true): Response {
+    return { ok, text: async () => text } as Response;
+  }
+
+  it("refreshes an un-overridden release build without persisting the pointer", async () => {
+    const fetchMock = vi.fn(async () => response("https://moved.example.test/\n"));
+
+    expect(await bootstrapApiBase(fetchMock, pointerUrl)).toBe("https://moved.example.test");
+    expect(fetchMock).toHaveBeenCalledWith(
+      pointerUrl,
+      expect.objectContaining({ cache: "no-store", credentials: "omit" }),
+    );
+    expect(getApiBase()).toBe("https://moved.example.test");
+    expect(bridge.storageSet).not.toHaveBeenCalled();
+  });
+
+  it("never overrides a gateway the player saved in Settings", async () => {
+    bridge.storageGet.mockResolvedValue("https://manual.example.test");
+    // Boot order in main.tsx: apply the saved value, then refresh the pointer.
+    expect(await loadApiBase()).toBe("https://manual.example.test");
+    const fetchMock = vi.fn(async () => response("https://moved.example.test"));
+
+    expect(await bootstrapApiBase(fetchMock, pointerUrl)).toBe("https://manual.example.test");
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(getApiBase()).toBe("https://manual.example.test");
+  });
+
+  it("keeps the current gateway when the pointer fails or is malformed", async () => {
+    const failed = vi.fn(async () => response("not found", false));
+    expect(await bootstrapApiBase(failed, pointerUrl)).toBe(initial);
+    expect(getApiBase()).toBe(initial);
+
+    const malformed = vi.fn(async () => response("<html>error</html>\nhttps://moved.example.test"));
+    expect(await bootstrapApiBase(malformed, pointerUrl)).toBe(initial);
+    expect(getApiBase()).toBe(initial);
+  });
+
+  it("keeps a local debug gateway instead of switching to the public one", async () => {
+    expect(setApiBase("http://10.0.2.2:8080")).toBe(true);
+    const fetchMock = vi.fn(async () => response("https://moved.example.test"));
+
+    expect(await bootstrapApiBase(fetchMock, pointerUrl)).toBe("http://10.0.2.2:8080");
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });
