@@ -65,7 +65,6 @@ export const SERVER_EVENTS = {
   notificationWalletUpdate: "notification:wallet.update",
   notificationVipClaimed: "notification:vip.claimed",
   notificationResponsibleGaming: "notification:responsible-gambling",
-  sessionRevoked: "session:revoked",
 } as const;
 
 export const CLIENT_EVENTS = {
