@@ -2,11 +2,15 @@
   "name": "aviatorbot",
   "version": "1.0.0",
   "description": "",
-  "main": "main.js",
+  "main": "index.js",
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
     "start": "node index.js",
     "dev": "node index.js",
-    "test": "node --test"
+    "test": "node --test",
+    "lint": "node scripts/lint.js"
   },
   "keywords": [
     "betting",

@@ -281,3 +281,26 @@ describe("between hands", () => {
     expect(screen.queryByText("You won")).toBeNull();
   });
 });
+
+describe("poker game guide", () => {
+  it("opens from a visible Rules button and explains the table", () => {
+    renderPage();
+    const button = screen.getByTestId("game-guide-open");
+    expect(button.textContent).toBe("? Rules");
+    expect(button.getAttribute("aria-label")).toBe("How to play Poker");
+    fireEvent.click(button);
+    expect(screen.getByRole("dialog", { name: /how to play poker/i })).toBeTruthy();
+    expect(screen.getByTestId("guide-how-to-play").textContent).toMatch(/private hole cards/i);
+    expect(screen.getByTestId("guide-rules").textContent).toMatch(/split the pot/i);
+    fireEvent.click(screen.getByTestId("guide-close-action"));
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("closes the guide on Escape", () => {
+    renderPage();
+    fireEvent.click(screen.getByTestId("game-guide-open"));
+    expect(screen.getByRole("dialog")).toBeTruthy();
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+});

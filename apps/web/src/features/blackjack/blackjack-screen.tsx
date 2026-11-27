@@ -13,6 +13,7 @@ import {
 } from "../../api/client.js";
 import { newIdempotencyKey } from "../../realtime/socket.js";
 import { balanceUpdated, type AppDispatch, type RootState } from "../../app/store.js";
+import { GameGuide } from "../crash/game-guide.js";
 
 /**
  * Blackjack: the first multi-step player room.
@@ -75,6 +76,7 @@ export function BlackjackScreen() {
   const [payoutDelivered, setPayoutDelivered] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [guideOpen, setGuideOpen] = useState(false);
   // stable across a retry of the same deal; replaced only by "new hand"
   const [dealKey, setDealKey] = useState(() => newIdempotencyKey());
 
@@ -156,13 +158,24 @@ export function BlackjackScreen() {
 
   return (
     <section className="mx-auto w-full max-w-2xl p-4" aria-labelledby="blackjack-heading">
-      <div className="flex items-baseline justify-between">
+      <div className="flex items-center justify-between gap-2">
         <h1 id="blackjack-heading" className="text-xl font-bold text-[var(--text-2xl)]">
           Blackjack
         </h1>
-        <Link to="/fairness" className="text-[var(--text-sm)] font-semibold text-[var(--primary)]">
-          Provably fair
-        </Link>
+        <div className="flex items-center gap-2">
+          <Link to="/fairness" className="text-[var(--text-sm)] font-semibold text-[var(--primary)]">
+            Provably fair
+          </Link>
+          <button
+            type="button"
+            onClick={() => setGuideOpen(true)}
+            aria-label="How to play Blackjack"
+            data-testid="game-guide-open"
+            className="glass min-h-11 min-w-11 rounded-[var(--radius-chip)] px-3 text-[var(--text-xs)] font-bold text-[var(--text)] transition-colors hover:border-[var(--primary)]"
+          >
+            ? Rules
+          </button>
+        </div>
       </div>
       <p className="mt-2 text-sm text-[var(--text-muted)]">
         Dealer stands on all 17s. A natural pays 3:2, a win pays 1:1, a tie returns your stake.
@@ -312,6 +325,31 @@ export function BlackjackScreen() {
           ) : null}
         </Card>
       ) : null}
+      <GameGuide
+        open={guideOpen}
+        onClose={() => setGuideOpen(false)}
+        eyebrow="Blackjack"
+        title="How to play Blackjack"
+        howToPlay={[
+          "Place a stake to be dealt two cards; the dealer is dealt two as well, with the hole card hidden.",
+          "While it is your turn, choose Hit or Stand. The server holds the shoe and decides every card.",
+          "A stand, bust or natural settles the hand; the result panel shows the outcome, payout and balance the server wrote.",
+        ]}
+        rules={[
+          "The dealer stands on all 17s, including soft 17.",
+          "A natural pays 3:2, a win pays 1:1 and equal totals push; the stake is returned.",
+          "There is no split, double down, insurance or surrender in this room.",
+          "The shoe is committed before the first card; the hole card stays hidden until the hand is settled.",
+          "Only confirmed server results change your balance; a payout that has not reached the wallet is logged for reconciliation.",
+          "Play responsibly: limits, cooling-off and self-exclusion are under Play Responsibly. 18+ only.",
+        ]}
+        footer={
+          <p className="rounded-[var(--radius-input)] border border-[var(--border)] bg-[var(--surface-2)] p-3 text-[var(--text-muted)]">
+            Need the math? Open <strong>Provably Fair</strong> from the header link to verify the
+            committed shoe, client seed and nonce.
+          </p>
+        }
+      />
     </section>
   );
 }

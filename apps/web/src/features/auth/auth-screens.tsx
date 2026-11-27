@@ -1,6 +1,6 @@
-import { useEffect, useState, type ReactNode } from "react";
-import { useNavigate, useLocation, Link } from "react-router-dom";
-import { useDispatch } from "react-redux";
+import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { Navigate, useNavigate, useLocation, Link } from "react-router-dom";
+import { useDispatch, useSelector } from "react-redux";
 import { Button, Card, Input, BrandBadge, BrandFrame, BrandLogo } from "@gp/ui";
 import {
   ShieldCheck,
@@ -16,8 +16,9 @@ import {
   MailCheck,
   ArrowLeft,
 } from "lucide-react";
-import type { AppDispatch } from "../../app/store.js";
+import type { AppDispatch, RootState } from "../../app/store.js";
 import { sessionEstablished, errorRaised } from "../../app/store.js";
+import { SplashScreen } from "./splash-screen.js";
 import { consumeReferral, pendingReferral } from "../referral/referral-capture.js";
 import { endpoints } from "../../api/client.js";
 
@@ -38,17 +39,49 @@ function deviceId(): string {
   return id;
 }
 
+/** The destination RequireAuth stashed before bouncing an anonymous visitor. */
+export function authReturnPath(state: unknown): string | null {
+  const from = (state as { from?: unknown } | null)?.from;
+  if (typeof from !== "string" || !from.startsWith("/")) return null;
+  // A stale state pointing at an auth screen would only create a redirect loop.
+  if (from === "/login" || from === "/register" || from === "/forgot") return null;
+  return from;
+}
+
+export function RequireAuth({ children }: { children: ReactNode }) {
+  const status = useSelector((s: RootState) => s.session.status);
+  const location = useLocation();
+  if (status === "idle") return <SplashScreen />;
+  if (status === "anonymous") {
+    return <Navigate to="/login" replace state={{ from: location.pathname }} />;
+  }
+  return <>{children}</>;
+}
+
+/** Keep signed-in players out of the auth screens without stranding them there. */
+export function GuestOnly({ children }: { children: ReactNode }) {
+  const status = useSelector((s: RootState) => s.session.status);
+  const location = useLocation();
+  if (status === "idle") return <SplashScreen />;
+  if (status === "authenticated") {
+    return <Navigate to={authReturnPath(location.state) ?? "/"} replace />;
+  }
+  return <>{children}</>;
+}
+
 /** Shared cinematic frame: brand story on the left, form on the right. */
 function AuthFrame({
   title,
   subtitle,
   children,
   footer,
+  onSubmit,
 }: {
   title: string;
   subtitle: string;
   children: ReactNode;
   footer: ReactNode;
+  onSubmit?: (event: FormEvent<HTMLFormElement>) => void;
 }) {
   return (
     <div className="app-atmosphere relative min-h-full">
@@ -93,7 +126,13 @@ function AuthFrame({
             {subtitle}
           </p>
           <Card className="p-5 shadow-lg sm:p-6">
-            <div className="flex flex-col gap-4">{children}</div>
+            {onSubmit ? (
+              <form onSubmit={onSubmit} className="flex flex-col gap-4">
+                {children}
+              </form>
+            ) : (
+              <div className="flex flex-col gap-4">{children}</div>
+            )}
           </Card>
           <div className="mt-5 text-center text-[var(--text-sm)] text-[var(--text-muted)]">{footer}</div>
           <p className="mt-6 flex items-center justify-center gap-1.5 text-center text-[var(--text-xs)] text-[var(--text-muted)]">
@@ -119,6 +158,7 @@ export function LoginScreen() {
   const navigate = useNavigate();
   const location = useLocation();
   const passwordReset = (location.state as { passwordReset?: boolean } | null)?.passwordReset === true;
+  const from = authReturnPath(location.state);
   const [login, setLogin] = useState("");
   const [password, setPassword] = useState("");
   const [show, setShow] = useState(false);
@@ -145,7 +185,8 @@ export function LoginScreen() {
           refreshToken: res.tokens.refreshToken,
         }),
       );
-      navigate("/");
+      // replace keeps the auth screen out of the back/forward history
+      navigate(from ?? "/", { replace: true });
     } catch (e) {
       const message = e instanceof Error ? e.message : "Could not sign in";
       setError(message);
@@ -156,14 +197,24 @@ export function LoginScreen() {
     }
   };
 
+  const onSubmit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    void submit();
+  };
+
   return (
     <AuthFrame
       title="Welcome back"
       subtitle="Sign in to pick up where you left off."
+      onSubmit={onSubmit}
       footer={
         <>
           New here?{" "}
-          <Link to="/register" className="font-bold text-[var(--primary)] hover:underline">
+          <Link
+            to="/register"
+            state={from ? { from } : undefined}
+            className="font-bold text-[var(--primary)] hover:underline"
+          >
             Create an account <ArrowRight size={13} className="inline" />
           </Link>
         </>
@@ -180,9 +231,6 @@ export function LoginScreen() {
         value={login}
         autoComplete="username"
         onChange={(e) => setLogin(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === "Enter") void submit();
-        }}
         placeholder="you@example.com"
       />
       <div className="relative">
@@ -192,9 +240,6 @@ export function LoginScreen() {
           value={password}
           autoComplete="current-password"
           onChange={(e) => setPassword(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter") void submit();
-          }}
           suffix={
             <button
               type="button"
@@ -210,12 +255,16 @@ export function LoginScreen() {
 
       {error ? <ErrorNotice message={error} /> : null}
 
-      <Button size="lg" fullWidth loading={busy} disabled={!login || !password} onClick={() => void submit()}>
+      <Button type="submit" size="lg" fullWidth loading={busy} disabled={!login || !password}>
         Sign in <ArrowRight size={17} />
       </Button>
 
       <div className="flex items-center justify-between border-t border-[var(--hairline)] pt-4 text-[var(--text-sm)]">
-        <Link to="/forgot" className="font-semibold text-[var(--info)] transition-colors hover:underline">
+        <Link
+          to="/forgot"
+          state={from ? { from } : undefined}
+          className="font-semibold text-[var(--info)] transition-colors hover:underline"
+        >
           Forgot password?
         </Link>
         <Link to="/support" className="font-semibold text-[var(--text-muted)] transition-colors hover:text-[var(--primary)]">
@@ -232,6 +281,8 @@ export function LoginScreen() {
 export function RegisterScreen() {
   const dispatch = useDispatch<AppDispatch>();
   const navigate = useNavigate();
+  const location = useLocation();
+  const from = authReturnPath(location.state);
   const [username, setUsername] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -290,7 +341,8 @@ export function RegisterScreen() {
           refreshToken: res.tokens.refreshToken,
         }),
       );
-      navigate("/");
+      // replace keeps the auth screen out of the back/forward history
+      navigate(from ?? "/", { replace: true });
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not create the account");
     } finally {
@@ -298,14 +350,24 @@ export function RegisterScreen() {
     }
   };
 
+  const onSubmit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    void submit();
+  };
+
   return (
     <AuthFrame
       title="Create your account"
       subtitle="A few details and you're in the game."
+      onSubmit={onSubmit}
       footer={
         <>
           Already have an account?{" "}
-          <Link to="/login" className="font-bold text-[var(--primary)] hover:underline">
+          <Link
+            to="/login"
+            state={from ? { from } : undefined}
+            className="font-bold text-[var(--primary)] hover:underline"
+          >
             Sign in
           </Link>
         </>
@@ -323,9 +385,6 @@ export function RegisterScreen() {
         type="password"
         value={password}
         onChange={(e) => setPassword(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === "Enter") void submit();
-        }}
       />
       {password ? (
         <div className="flex items-center gap-2">
@@ -368,7 +427,7 @@ export function RegisterScreen() {
 
       {error ? <ErrorNotice message={error} /> : null}
 
-      <Button size="lg" fullWidth loading={busy} disabled={!username || !password || !ageConfirmed} onClick={() => void submit()}>
+      <Button type="submit" size="lg" fullWidth loading={busy} disabled={!username || !password || !ageConfirmed}>
         <Gift size={17} /> Sign up <ArrowRight size={17} />
       </Button>
       <p className="flex items-center justify-center gap-1.5 text-[var(--text-xs)] text-[var(--text-muted)]">
@@ -381,6 +440,8 @@ export function RegisterScreen() {
 /** Public OTP reset flow required by 06_FRONTEND.md and 02_API.md. */
 export function ForgotPasswordScreen() {
   const navigate = useNavigate();
+  const location = useLocation();
+  const from = authReturnPath(location.state);
   const [step, setStep] = useState<"request" | "reset">("request");
   const [login, setLogin] = useState("");
   const [otp, setOtp] = useState("");
@@ -408,12 +469,22 @@ export function ForgotPasswordScreen() {
     setError(null);
     try {
       await endpoints.resetPassword({ login: login.trim(), otp, newPassword: password });
-      navigate("/login", { replace: true, state: { passwordReset: true } });
+      // carry the original destination through the mandatory sign-in step
+      navigate("/login", {
+        replace: true,
+        state: { passwordReset: true, ...(from ? { from } : {}) },
+      });
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not reset your password");
     } finally {
       setBusy(false);
     }
+  };
+
+  const onSubmit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (step === "request") void requestCode();
+    else void reset();
   };
 
   return (
@@ -424,8 +495,13 @@ export function ForgotPasswordScreen() {
           ? "We will send a one-time code to the email or phone on your account."
           : "A six-digit code was sent. It expires shortly."
       }
+      onSubmit={onSubmit}
       footer={
-        <Link to="/login" className="inline-flex items-center gap-1 font-bold text-[var(--primary)] hover:underline">
+        <Link
+          to="/login"
+          state={from ? { from } : undefined}
+          className="inline-flex items-center gap-1 font-bold text-[var(--primary)] hover:underline"
+        >
           <ArrowLeft size={13} /> Back to sign in
         </Link>
       }
@@ -439,9 +515,6 @@ export function ForgotPasswordScreen() {
         autoComplete="username"
         disabled={step === "reset"}
         onChange={(e) => setLogin(e.target.value)}
-        onKeyDown={(e) => {
-          if (step === "request" && e.key === "Enter") void requestCode();
-        }}
       />
       {step === "reset" ? (
         <>
@@ -451,9 +524,6 @@ export function ForgotPasswordScreen() {
             inputMode="numeric"
             maxLength={6}
             onChange={(e) => setOtp(e.target.value.replace(/\D/g, "").slice(0, 6))}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") void reset();
-            }}
             hint="Check your email or messages"
           />
           <Input
@@ -462,9 +532,6 @@ export function ForgotPasswordScreen() {
             value={password}
             autoComplete="new-password"
             onChange={(e) => setPassword(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") void reset();
-            }}
             hint="At least 8 characters"
           />
         </>
@@ -473,16 +540,16 @@ export function ForgotPasswordScreen() {
       {error ? <ErrorNotice message={error} /> : null}
 
       {step === "request" ? (
-        <Button size="lg" fullWidth loading={busy} disabled={!login.trim()} onClick={() => void requestCode()}>
+        <Button type="submit" size="lg" fullWidth loading={busy} disabled={!login.trim()}>
           <MailCheck size={17} /> Send reset code
         </Button>
       ) : (
         <Button
+          type="submit"
           size="lg"
           fullWidth
           loading={busy}
           disabled={!/^\d{6}$/.test(otp) || password.length < 8}
-          onClick={() => void reset()}
         >
           <KeyRound size={17} /> Reset password
         </Button>

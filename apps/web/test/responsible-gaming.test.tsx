@@ -194,15 +194,50 @@ describe("responsible-gambling controls", () => {
     expect(screen.getByTestId("exclusion-list").textContent).toMatch(/cooling off until 2026-12-03/i);
   });
 
-  it("offers a permanent self-exclusion with no end date", async () => {
+  it("requires an explicit confirmation before a permanent exclusion is sent", async () => {
     renderPage();
     await waitFor(() => expect(screen.getByTestId("exclude-permanent")).toBeTruthy());
     fireEvent.click(screen.getByTestId("exclude-permanent"));
+
+    expect(await screen.findByRole("dialog")).toBeTruthy();
+    expect(createExclusion).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
     await waitFor(() => expect(createExclusion).toHaveBeenCalledWith());
 
     exclusions.mockResolvedValue([{ type: "self_exclusion", startsAt: "2026-11-26T12:00:00.000Z", endsAt: null }]);
     renderPage();
     expect(await screen.findByText(/self-exclusion is active/i)).toBeTruthy();
     expect(screen.getByTestId("exclusion-list").textContent).toMatch(/permanent/i);
+  });
+
+  it("keeps a timed cooling-off immediate, without a confirmation dialog", async () => {
+    renderPage();
+    await waitFor(() => expect(screen.getByTestId("exclude-1")).toBeTruthy());
+    fireEvent.click(screen.getByTestId("exclude-1"));
+    await waitFor(() => expect(createExclusion).toHaveBeenCalledWith(1));
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("cancels a pending permanent exclusion without calling the endpoint", async () => {
+    renderPage();
+    await waitFor(() => expect(screen.getByTestId("exclude-permanent")).toBeTruthy());
+    fireEvent.click(screen.getByTestId("exclude-permanent"));
+    expect(await screen.findByRole("dialog")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(createExclusion).not.toHaveBeenCalled();
+  });
+
+  it("retries a failed load instead of leaving limits unknown forever", async () => {
+    limits.mockRejectedValueOnce(new Error("gateway unavailable"));
+    renderPage();
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toMatch(/gateway unavailable/i);
+    expect(screen.queryByTestId("current-limits")).toBeNull();
+
+    fireEvent.click(screen.getByTestId("load-retry"));
+    expect(await screen.findByTestId("current-limits")).toBeTruthy();
+    expect(limits).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 });

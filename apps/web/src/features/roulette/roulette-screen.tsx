@@ -12,6 +12,7 @@ import {
 } from "../../api/client.js";
 import { newIdempotencyKey } from "../../realtime/socket.js";
 import { balanceUpdated, type AppDispatch, type RootState } from "../../app/store.js";
+import { GameGuide } from "../crash/game-guide.js";
 
 /**
  * Roulette: the player room for the casino engine built on the game-engine seam.
@@ -94,6 +95,7 @@ export function RouletteScreen() {
   // after a spin cannot relabel the result that is on screen
   const [resultWager, setResultWager] = useState<RouletteWager | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [guideOpen, setGuideOpen] = useState(false);
 
   const amountValid = useMemo(() => {
     const n = Number(amount);
@@ -142,13 +144,24 @@ export function RouletteScreen() {
 
   return (
     <section className="mx-auto w-full max-w-2xl p-4" aria-labelledby="roulette-heading">
-      <div className="flex items-baseline justify-between">
+      <div className="flex items-center justify-between gap-2">
         <h1 id="roulette-heading" className="text-xl font-bold text-[var(--text-2xl)]">
           Roulette
         </h1>
-        <Link to="/fairness" className="text-[var(--text-sm)] font-semibold text-[var(--primary)]">
-          Provably fair
-        </Link>
+        <div className="flex items-center gap-2">
+          <Link to="/fairness" className="text-[var(--text-sm)] font-semibold text-[var(--primary)]">
+            Provably fair
+          </Link>
+          <button
+            type="button"
+            onClick={() => setGuideOpen(true)}
+            aria-label="How to play Roulette"
+            data-testid="game-guide-open"
+            className="glass min-h-11 min-w-11 rounded-[var(--radius-chip)] px-3 text-[var(--text-xs)] font-bold text-[var(--text)] transition-colors hover:border-[var(--primary)]"
+          >
+            ? Rules
+          </button>
+        </div>
       </div>
       <p className="mt-2 text-sm text-[var(--text-muted)]">
         Pick a bet, set a stake and spin. The number is drawn from the same committed seed the
@@ -301,6 +314,31 @@ export function RouletteScreen() {
           ) : null}
         </Card>
       ) : null}
+      <GameGuide
+        open={guideOpen}
+        onClose={() => setGuideOpen(false)}
+        eyebrow="Roulette"
+        title="How to play Roulette"
+        howToPlay={[
+          "Pick a straight number (0–36) or an outside bet, set your stake, then spin.",
+          "One request draws the number from the server's committed seed and settles the wager; there is no cash-out step.",
+          "The result panel shows the drawn number, your wager and the server's payout status.",
+        ]}
+        rules={[
+          "Straight bets pick one number; outside bets cover red/black, odd/even, 1–18/19–36, a dozen or a column.",
+          "Zero is not covered by any outside bet, so 0 loses those wagers.",
+          "Columns are interleaved: 1, 4, 7…; 2, 5, 8…; and 3, 6, 9… — not bands of twelve.",
+          "The server commits to the draw and settles it; your device cannot change the number or the result.",
+          "Only confirmed server results change your balance; a payout that has not reached the wallet is logged for reconciliation.",
+          "Play responsibly: limits, cooling-off and self-exclusion are under Play Responsibly. 18+ only.",
+        ]}
+        footer={
+          <p className="rounded-[var(--radius-input)] border border-[var(--border)] bg-[var(--surface-2)] p-3 text-[var(--text-muted)]">
+            Need the math? Open <strong>Provably Fair</strong> from the header link to verify the
+            committed seed, client seed and nonce.
+          </p>
+        }
+      />
     </section>
   );
 }

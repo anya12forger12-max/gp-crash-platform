@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Badge, Button, Card, SectionTitle } from "@gp/ui";
+import { Badge, Button, Card, ConfirmDialog, SectionTitle } from "@gp/ui";
 
 import {
   endpoints,
@@ -60,6 +60,7 @@ export function ResponsibleGamingScreen() {
   const [exclusions, setExclusions] = useState<Exclusion[]>([]);
   const [attested, setAttested] = useState<AttestationView | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [confirmPermanent, setConfirmPermanent] = useState(false);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -152,6 +153,7 @@ export function ResponsibleGamingScreen() {
     setNotice(null);
     try {
       await endpoints.createSelfExclusion();
+      setConfirmPermanent(false);
       setNotice("You are now permanently self-excluded. Betting is refused on this account.");
       await load();
     } catch (err) {
@@ -175,9 +177,17 @@ export function ResponsibleGamingScreen() {
       </p>
 
       {loadError ? (
-        <p role="alert" className="mt-3 rounded-lg bg-[color-mix(in_srgb,var(--danger)_10%,transparent)] p-3 text-sm text-[var(--danger)]">
-          {loadError}
-        </p>
+        <div role="alert" data-testid="load-error" className="mt-3 rounded-lg bg-[color-mix(in_srgb,var(--danger)_10%,transparent)] p-3 text-sm text-[var(--danger)]">
+          <span>{loadError}</span>
+          <Button
+            size="sm"
+            className="ml-3"
+            data-testid="load-retry"
+            onClick={() => void load()}
+          >
+            Retry
+          </Button>
+        </div>
       ) : null}
       {error ? (
         <p role="alert" className="mt-3 text-sm text-[var(--danger)]">
@@ -328,12 +338,24 @@ export function ResponsibleGamingScreen() {
             variant="danger"
             disabled={busy}
             data-testid="exclude-permanent"
-            onClick={() => void excludePermanently()}
+            onClick={() => setConfirmPermanent(true)}
           >
             Exclude myself permanently
           </Button>
         </div>
       </Card>
+
+      <div data-testid="permanent-exclusion-dialog">
+        <ConfirmDialog
+          open={confirmPermanent}
+          onClose={() => { if (!busy) setConfirmPermanent(false); }}
+          onConfirm={() => void excludePermanently()}
+          title="Confirm permanent self-exclusion"
+          body="This permanently refuses every bet on this account. It cannot be undone from this screen — there is no route to lift it here."
+          loading={busy}
+          error={error}
+        />
+      </div>
     </section>
   );
 }

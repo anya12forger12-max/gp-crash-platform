@@ -16,7 +16,7 @@ import {
 } from "react";
 import { useLocation } from "react-router-dom";
 import { FEEDBACK_MOTION, SURFACE_MOTION, useReducedMotion } from "@gp/ui";
-import { environmentForPath, routeLabel, type EnvironmentDefinition } from "../../app/environments.js";
+import { environmentForPath, pageLabel, type EnvironmentDefinition } from "../../app/environments.js";
 import { transitionAudio, type TransitionCue } from "../../lib/audio.js";
 
 interface TransitionContextValue {
@@ -54,6 +54,7 @@ function cueForEnvironment(environment: EnvironmentDefinition): TransitionCue {
 export function TransitionEngine({ children }: { children: ReactNode }) {
   const location = useLocation();
   const environment = useMemo(() => environmentForPath(location.pathname), [location.pathname]);
+  const label = useMemo(() => pageLabel(location.pathname), [location.pathname]);
   const previousPath = useRef(location.pathname);
   const focusPath = useRef(location.pathname);
   const [announcement, setAnnouncement] = useState("");
@@ -62,12 +63,18 @@ export function TransitionEngine({ children }: { children: ReactNode }) {
     transitionAudio.setEnvironment(environment.id);
   }, [environment.id]);
 
+  // The browser tab always names the destination, not the environment "world".
+  // This runs on first mount as well as on navigation.
+  useEffect(() => {
+    document.title = `${label} | Aviator`;
+  }, [label]);
+
   useEffect(() => {
     if (previousPath.current === location.pathname) return;
     previousPath.current = location.pathname;
     transitionAudio.play(cueForEnvironment(environment));
-    setAnnouncement(`${routeLabel(location.pathname)} ready`);
-  }, [location.pathname, environment]);
+    setAnnouncement(`${label} ready`);
+  }, [location.pathname, label, environment]);
 
   // Keyboard and screen-reader users land at the new content after a route
   // change. Focus is left alone when it lives outside the page (e.g. on the

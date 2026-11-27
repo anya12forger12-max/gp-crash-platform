@@ -1,28 +1,92 @@
-const puppeteer = require('puppeteer');
+'use strict';
+
 const config = require('./util/config');
 const logger = require('./util/logger');
 const GameMonitor = require('./game/gameMonitor');
 const BettingStrategy = require('./game/strategies');
-const readline = require('readline');
+const readline = require('node:readline');
 
-// Create readline interface for user input
-const rl = readline.createInterface({
-    input: process.stdin,
-    output: process.stdout
-});
+let rl = null;
+function getReadline() {
+    if (!rl) {
+        rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+    }
+    return rl;
+}
 
-// Function to get user input
-const askQuestion = (query) => new Promise((resolve) => rl.question(query, resolve));
+function closeReadline() {
+    if (rl) {
+        rl.close();
+        rl = null;
+    }
+}
+
+const askQuestion = (query) => new Promise((resolve) => getReadline().question(query, resolve));
+
+const CUSTOM_ENV_FIELDS = {
+    BOT_INITIAL_BET: 'initialBet',
+    BOT_MAX_BET: 'maxBet',
+    BOT_MIN_BET: 'minBet',
+    BOT_TARGET_MULTIPLIER: 'targetMultiplier',
+    BOT_STOP_LOSS: 'stopLoss',
+    BOT_TAKE_PROFIT: 'takeProfit',
+    BOT_MARTINGALE_MULTIPLIER: 'martingaleMultiplier',
+    BOT_AVERAGE_MULTIPLIER_THRESHOLD: 'averageMultiplierThreshold',
+    BOT_MAX_CONSECUTIVE_WINS: 'maxConsecutiveWins',
+    BOT_MAX_CONSECUTIVE_LOSSES: 'maxConsecutiveLosses',
+    BOT_MAX_TRADES: 'maxTrades'
+};
+
+function validateStrategy(values) {
+    // Throws before any browser is started when limits are missing/invalid.
+    return new BettingStrategy(values);
+}
+
+function customStrategyFromEnv() {
+    const values = { ...config.BETTING_STRATEGIES.MODERATE };
+    for (const [envName, field] of Object.entries(CUSTOM_ENV_FIELDS)) {
+        if (process.env[envName] === undefined || process.env[envName] === '') continue;
+        const raw = process.env[envName];
+        values[field] = raw.toUpperCase() === 'INFINITY' ? Infinity : Number(raw);
+        if (Number.isNaN(values[field])) {
+            throw new TypeError(`${envName} must be a number`);
+        }
+    }
+    validateStrategy(values);
+    return values;
+}
+
+async function customStrategySetup() {
+    if (!process.stdin.isTTY) return customStrategyFromEnv();
+
+    const strategy = {
+        initialBet: Number(await askQuestion('Initial bet amount: ')),
+        maxBet: Number(await askQuestion('Maximum bet amount: ')),
+        minBet: Number(await askQuestion('Minimum bet amount: ')),
+        targetMultiplier: Number(await askQuestion('Target multiplier (e.g., 1.5): ')),
+        stopLoss: Number(await askQuestion('Stop loss amount: ')),
+        takeProfit: Number(await askQuestion('Take profit amount: ')),
+        martingaleMultiplier: Number(await askQuestion('Martingale multiplier (e.g., 2): '))
+    };
+
+    return validateStrategy(strategy);
+}
 
 async function selectStrategy() {
-    // A container has no TTY. BOT_STRATEGY makes startup deterministic without
-    // waiting on stdin, which would close immediately and kill the process.
     const preset = (process.env.BOT_STRATEGY || '').toUpperCase();
-    if (preset && config.BETTING_STRATEGIES[preset] && preset !== 'CUSTOM') {
+    if (preset === 'CUSTOM') {
+        logger.info('Strategy selected from BOT_STRATEGY: CUSTOM');
+        return customStrategySetup();
+    }
+    if (preset && config.BETTING_STRATEGIES[preset]) {
         logger.info(`Strategy selected from BOT_STRATEGY: ${preset}`);
         return config.BETTING_STRATEGIES[preset];
     }
-    if (preset === 'CUSTOM') return await customStrategySetup();
+
+    if (!process.stdin.isTTY) {
+        logger.info('No TTY available; using Moderate strategy');
+        return config.BETTING_STRATEGIES.MODERATE;
+    }
 
     console.log('\nAvailable Strategies:');
     console.log('1. Conservative (Lower risk, smaller profits)');
@@ -32,7 +96,7 @@ async function selectStrategy() {
 
     const choice = await askQuestion('Select strategy (1-4): ');
 
-    switch (choice) {
+    switch (choice.trim()) {
         case '1':
             return config.BETTING_STRATEGIES.CONSERVATIVE;
         case '2':
@@ -40,40 +104,22 @@ async function selectStrategy() {
         case '3':
             return config.BETTING_STRATEGIES.AGGRESSIVE;
         case '4':
-            return await customStrategySetup();
+            return customStrategySetup();
         default:
             logger.warn('Invalid choice, using Moderate strategy');
             return config.BETTING_STRATEGIES.MODERATE;
     }
 }
 
-async function customStrategySetup() {
-    const strategy = {
-        initialBet: parseFloat(await askQuestion('Initial bet amount: ')),
-        maxBet: parseFloat(await askQuestion('Maximum bet amount: ')),
-        minBet: parseFloat(await askQuestion('Minimum bet amount: ')),
-        targetMultiplier: parseFloat(await askQuestion('Target multiplier (e.g., 1.5): ')),
-        stopLoss: parseFloat(await askQuestion('Stop loss amount: ')),
-        takeProfit: parseFloat(await askQuestion('Take profit amount: ')),
-        martingaleMultiplier: parseFloat(await askQuestion('Martingale multiplier (e.g., 2): '))
-    };
-
-    // Validate inputs
-    if (Object.values(strategy).some(isNaN)) {
-        logger.error('Invalid input detected, using Moderate strategy');
-        return config.BETTING_STRATEGIES.MODERATE;
-    }
-
-    return strategy;
-}
-
 async function initializeBrowser() {
+    // Puppeteer is a heavy optional runtime dependency; load it only when the
+    // CLI actually starts a browser so tests can import this module cheaply.
+    const puppeteer = require('puppeteer');
     const headless = config.HEADLESS;
     const browser = await puppeteer.launch({
         headless,
         defaultViewport: headless ? undefined : null,
         args: headless
-            // Chromium in a container has no user namespace or /dev/shm budget.
             ? ['--no-sandbox', '--disable-dev-shm-usage', '--disable-gpu']
             : ['--start-maximized']
     });
@@ -90,7 +136,6 @@ async function navigateInitialPages(page) {
             await page.waitForSelector(selector, { timeout: config.NAVIGATION.TIMEOUT });
             await page.click(selector);
             logger.info(`Clicked ${name}`);
-            // Add small delay between clicks
             await new Promise(r => setTimeout(r, 1000));
         } catch (error) {
             logger.error(`Failed to click ${name}: ${error.message}`);
@@ -100,104 +145,82 @@ async function navigateInitialPages(page) {
 }
 
 async function handleNewTab(target, browser, strategyConfig) {
-    if (target.type() === 'page') {
-        const newPage = await target.page();
-        if (newPage) {
-            try {
-                await newPage.waitForNavigation({ timeout: config.NAVIGATION.TIMEOUT });
-                const landedUrl = new URL(await newPage.url());
-                // Log only origin + path: callback/session params must never be persisted.
-                logger.info(`Navigated to game page: ${landedUrl.origin}${landedUrl.pathname}`);
+    if (target.type() !== 'page') return;
 
-                // Pass both page and config to GameMonitor constructor
-                const gameMonitor = new GameMonitor(newPage, config);
+    const newPage = await target.page();
+    if (!newPage) return;
 
-                // If you have a strategyConfig, update the strategy
-                if (strategyConfig) {
-                    gameMonitor.strategy = new BettingStrategy(strategyConfig);
-                }
+    try {
+        await newPage.waitForNavigation({ timeout: config.NAVIGATION.TIMEOUT });
+        const landedUrl = new URL(await newPage.url());
+        // Log only origin + path: callback/session params must never be persisted.
+        logger.info(`Navigated to game page: ${landedUrl.origin}${landedUrl.pathname}`);
 
-                // Setup page error handling
-                newPage.on('error', error => {
-                    logger.error(`Page error: ${error.message}`);
-                });
+        const gameMonitor = new GameMonitor(newPage, config, strategyConfig);
+        const strategy = gameMonitor.strategy;
 
-                newPage.on('pageerror', error => {
-                    logger.error(`Page error: ${error.message}`);
-                });
+        newPage.on('error', error => logger.error(`Page error: ${error.message}`));
+        newPage.on('pageerror', error => logger.error(`Page error: ${error.message}`));
 
-                gameMonitor.startMonitoring();
+        gameMonitor.startMonitoring();
 
-                // Log strategy info
-                logger.info('Strategy Configuration:');
-                logger.info(`Initial Bet: ${strategyConfig.initialBet}`);
-                logger.info(`Target Multiplier: ${strategyConfig.targetMultiplier}`);
-                logger.info(`Stop Loss: ${strategyConfig.stopLoss}`);
-                logger.info(`Take Profit: ${strategyConfig.takeProfit}`);
-            } catch (error) {
-                logger.error(`Error in new tab: ${error.message}`);
-                await newPage.close();
-            }
-        }
+        logger.info('Strategy Configuration:');
+        logger.info(`Initial Bet: ${strategy.initialBet}`);
+        logger.info(`Target Multiplier: ${strategy.targetMultiplier}`);
+        logger.info(`Stop Loss: ${strategy.stopLoss}`);
+        logger.info(`Take Profit: ${strategy.takeProfit}`);
+    } catch (error) {
+        logger.error(`Error in new tab: ${error.message}`);
+        await newPage.close();
     }
 }
 
 async function setupGracefulShutdown(browser) {
     const signals = ['SIGINT', 'SIGTERM', 'SIGQUIT'];
 
-    signals.forEach(signal => {
+    for (const signal of signals) {
         process.on(signal, async () => {
             logger.info(`Received ${signal}, shutting down gracefully...`);
-
             try {
                 await browser.close();
-                // database.disconnect();
                 logger.info('Cleanup completed');
-                rl.close();
+                closeReadline();
                 process.exit(0);
             } catch (error) {
                 logger.error(`Error during shutdown: ${error.message}`);
                 process.exit(1);
             }
         });
-    });
+    }
 }
 
 async function main() {
     try {
         logger.info('Starting Aviator Bot...');
 
-        // Get strategy configuration from user
+        // Validate the selected strategy (including custom limits) first.
         const strategyConfig = await selectStrategy();
+        validateStrategy(strategyConfig);
         logger.info('Strategy selected, initializing bot...');
-
-        // Initialize database if needed
-        // database.connect();
 
         const { browser, page } = await initializeBrowser();
         logger.info('Browser initialized');
 
-        // Setup graceful shutdown
         await setupGracefulShutdown(browser);
-
         await navigateInitialPages(page);
 
-        // Setup new tab handling with selected strategy
         browser.on('targetcreated', (target) => handleNewTab(target, browser, strategyConfig));
 
-        // Set up cleanup
         setTimeout(async () => {
             await browser.close();
-            // database.disconnect();
             logger.info('Bot shutdown completed');
-            rl.close();
+            closeReadline();
             process.exit(0);
         }, config.NAVIGATION.RUN_DURATION);
-
     } catch (error) {
         logger.error(`Bot initialization error: ${error.message}`);
-        rl.close();
-        process.exit(1);
+        closeReadline();
+        throw error;
     }
 }
 
@@ -205,14 +228,28 @@ process.on('unhandledRejection', (reason, promise) => {
     logger.error('Unhandled Rejection at:', promise, 'reason:', reason);
 });
 
-process.on('uncaughtException', (error) => {
-    logger.error('Uncaught Exception:', error);
-    process.exit(1);
-});
+if (require.main === module) {
+    process.on('uncaughtException', (error) => {
+        logger.error('Uncaught Exception:', error);
+        process.exit(1);
+    });
 
-main().then(() => {
-    logger.info('Bot initialization completed');
-}).catch(error => {
-    logger.error(`Failed to start bot: ${error.message}`);
-    process.exit(1);
-});
+    main().then(() => {
+        logger.info('Bot initialization completed');
+    }).catch(error => {
+        logger.error(`Failed to start bot: ${error.message}`);
+        process.exit(1);
+    });
+}
+
+module.exports = {
+    selectStrategy,
+    customStrategySetup,
+    customStrategyFromEnv,
+    validateStrategy,
+    initializeBrowser,
+    navigateInitialPages,
+    handleNewTab,
+    setupGracefulShutdown,
+    main
+};

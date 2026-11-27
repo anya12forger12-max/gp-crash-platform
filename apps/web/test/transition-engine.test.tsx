@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { MemoryRouter, useNavigate } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { environmentForPath, skeletonForPath } from "../src/app/environments.js";
+import { environmentForPath, pageLabel, skeletonForPath } from "../src/app/environments.js";
 import { BootSequence } from "../src/components/boot/boot-sequence.js";
 import { NeoLoader, RouteSkeleton } from "../src/components/loading/loader.js";
 import { RouteStage, TransitionEngine } from "../src/components/transition/transition-engine.js";
@@ -12,6 +12,7 @@ import { transitionAudio } from "../src/lib/audio.js";
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  document.title = "";
   localStorage.clear();
   // The boot test below installs an own property to model a desktop machine.
   // Removing it restores jsdom's prototype value for every other test.
@@ -72,6 +73,57 @@ describe("environment orchestration", () => {
 
     expect(await screen.findByText("VIP lounge ready")).toBeTruthy();
     await waitFor(() => expect(document.activeElement?.id).toBe("main-content"));
+  });
+});
+
+describe("route-specific page identity", () => {
+  it("prefers human route titles over generic environment labels", () => {
+    expect(pageLabel("/")).toBe("Home");
+    expect(pageLabel("/vip")).toBe("VIP lounge");
+    expect(pageLabel("/crash")).toBe("Crash");
+    expect(pageLabel("/games/roulette")).toBe("Roulette");
+    expect(pageLabel("/legal/terms")).toBe("Terms of service");
+    expect(pageLabel("/history/abc123")).toBe("History");
+
+    // "Vault" describes the environment; "Wallet" names the page.
+    expect(pageLabel("/wallet")).toBe("Wallet");
+    expect(pageLabel("/wallet")).not.toBe(environmentForPath("/wallet").label);
+  });
+
+  it("sets a route-specific document title on first render and after navigation", async () => {
+    function Go() {
+      const navigate = useNavigate();
+      return <button type="button" onClick={() => navigate("/crash")}>Open crash</button>;
+    }
+
+    render(
+      <MemoryRouter initialEntries={["/"]}>
+        <TransitionEngine>
+          <RouteStage>
+            <main id="main-content">
+              <Go />
+            </main>
+          </RouteStage>
+        </TransitionEngine>
+      </MemoryRouter>,
+    );
+
+    expect(document.title).toBe("Home | Aviator");
+    fireEvent.click(screen.getByRole("button", { name: /open crash/i }));
+    expect(await screen.findByText("Crash ready")).toBeTruthy();
+    expect(document.title).toBe("Crash | Aviator");
+  });
+
+  it("keeps the VIP lounge announcement and tab title", () => {
+    render(
+      <MemoryRouter initialEntries={["/vip"]}>
+        <TransitionEngine>
+          <p>VIP content</p>
+        </TransitionEngine>
+      </MemoryRouter>,
+    );
+
+    expect(document.title).toBe("VIP lounge | Aviator");
   });
 });
 

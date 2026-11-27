@@ -1,19 +1,27 @@
-const BettingStrategy = require("./strategies");
-const StatsTracker = require("./statsTracker");
-const BetManager = require("./betManager");
-const FrameHelper = require("../util/frameHelper");
-const logger = require("../util/logger");
+'use strict';
+
+const BettingStrategy = require('./strategies');
+const StatsTracker = require('./statsTracker');
+const BetManager = require('./betManager');
+const FrameHelper = require('../util/frameHelper');
+const logger = require('../util/logger');
+const money = require('../util/money');
 
 class GameMonitor {
-    constructor(page, config) {
+    constructor(page, config, strategy = null) {
         this.page = page;
         this.config = config;
-        this.strategy = new BettingStrategy(config.BETTING_STRATEGIES.AGGRESSIVE);
+        // The selected strategy is injected once and shared with the bet
+        // manager; mutating strategy after construction cannot desync them.
+        this.strategy = strategy instanceof BettingStrategy
+            ? strategy
+            : new BettingStrategy(strategy || config.BETTING_STRATEGIES.AGGRESSIVE);
         this.statsTracker = new StatsTracker();
         this.betManager = new BetManager(config, this.strategy, this.statsTracker);
         this.previousMultiplier = null;
         this.multiplierHistory = [];
         this.historySize = config.GAME.HISTORY_SIZE;
+        this.stopped = false;
         this.gameState = {
             inProgress: false,
             lastCrashPoint: null,
@@ -23,14 +31,9 @@ class GameMonitor {
 
     isGameEnd(currentMultiplier) {
         if (!currentMultiplier || !this.previousMultiplier) return false;
-
-        // If current multiplier is different from previous, game has ended
         return currentMultiplier !== this.previousMultiplier;
     }
 
-    /**
-     * Calculate the average multiplier from the last N games
-     */
     calculateAverageMultiplier() {
         if (this.multiplierHistory.length === 0) return 0;
         const sum = this.multiplierHistory.reduce((acc, val) => acc + val, 0);
@@ -39,7 +42,6 @@ class GameMonitor {
 
     async getGameState(frame) {
         try {
-            // Get multiplier value
             const bubbleValue = await frame.evaluate((selector) => {
                 const bubbleMultipliers = document.querySelectorAll(selector);
                 const latestBubbleMultiplier = bubbleMultipliers[0];
@@ -48,7 +50,6 @@ class GameMonitor {
                 return value ? parseFloat(value.slice(0, -1)) : null;
             }, this.config.SELECTORS.GAME.BUBBLE_MULTIPLIER);
 
-            // Check for bet button
             const betButton = await frame.evaluate((selector) => {
                 const button = document.querySelector(selector);
                 if (!button) return { exists: false };
@@ -61,7 +62,6 @@ class GameMonitor {
                 };
             }, this.config.SELECTORS.GAME.BET_BUTTON);
 
-            // Get balance
             const balance = await frame.evaluate((selector) => {
                 const el = document.querySelector(selector);
                 return el ? parseFloat(el.textContent.replace(/,/g, '')) : null;
@@ -89,16 +89,14 @@ class GameMonitor {
             const gameState = await this.getGameState(frame);
             if (!gameState) return;
 
-            // Detect game end based on multiplier change
             if (this.isGameEnd(gameState.multiplier)) {
                 logger.info(`Game ended at ${this.previousMultiplier}x, new game starting at ${gameState.multiplier}x`);
 
-                // Handle bet result first
                 if (this.betManager.isWaitingForResult) {
-                    this.betManager.handleGameCrash(this.previousMultiplier);
+                    const crash = this.betManager.handleGameCrash(this.previousMultiplier);
+                    if (crash) logger.info(`Recorded crash loss of ${crash.loss}`);
                 }
 
-                // Update history with the completed game
                 if (this.previousMultiplier) {
                     this.multiplierHistory.unshift(this.previousMultiplier);
                     if (this.multiplierHistory.length > this.historySize) {
@@ -112,26 +110,36 @@ class GameMonitor {
                 this.gameState.betPlaced = false;
             }
 
-            // Calculate average including current game's multiplier
-            let currentHistory = [...this.multiplierHistory];
+            const currentHistory = [...this.multiplierHistory];
             if (gameState.multiplier) {
                 currentHistory.unshift(gameState.multiplier);
-                if (currentHistory.length > this.historySize) {
-                    currentHistory.pop();
-                }
+                if (currentHistory.length > this.historySize) currentHistory.pop();
             }
-            const avgMultiplier = currentHistory.reduce((acc, val) => acc + val, 0) / currentHistory.length;
+            const avgMultiplier = this.calculateAverageMultiplierFor(currentHistory);
             const averageThreshold = this.strategy.averageMultiplierThreshold;
 
-            logger.info(`Current game: ${gameState.multiplier}x | History: [${currentHistory.join(', ')}] | Average: ${avgMultiplier.toFixed(2)}x vs threshold: ${averageThreshold}`);
+            logger.info(
+                `Current game: ${gameState.multiplier}x | History: [${currentHistory.join(', ')}] | `
+                + `Average: ${avgMultiplier.toFixed(2)}x vs threshold: ${averageThreshold}`
+            );
 
-            // Check if we should place a bet based on current conditions
-            if (!this.gameState.betPlaced &&
-                gameState.betButton.exists &&
-                gameState.betButton.visible &&
-                !gameState.betButton.disabled &&
-                this.multiplierHistory.length >= (this.historySize - 1) &&
-                avgMultiplier <= averageThreshold) {
+            const stats = this.statsTracker.getStats();
+            if (this.strategy.shouldStopTrading(stats)) {
+                if (!this.stopped) {
+                    logger.info(`Stop rule reached after ${stats.totalTrades} trades (net ${stats.netProfit}); no more bets`);
+                }
+                this.stopped = true;
+            } else {
+                this.stopped = false;
+            }
+
+            if (!this.stopped
+                && !this.gameState.betPlaced
+                && gameState.betButton.exists
+                && gameState.betButton.visible
+                && !gameState.betButton.disabled
+                && this.multiplierHistory.length >= this.historySize - 1
+                && avgMultiplier <= averageThreshold) {
 
                 logger.info(`Bet opportunity detected (Avg: ${avgMultiplier.toFixed(2)} <= ${averageThreshold})`);
                 const success = await this.betManager.placeBet(this.page);
@@ -141,32 +149,33 @@ class GameMonitor {
                 }
             }
 
-            // Check for cashout if we have an active bet
             if (this.betManager.isWaitingForResult && gameState.multiplier) {
                 await this.betManager.checkCashout(frame);
             }
 
             this.previousMultiplier = gameState.multiplier;
 
-            // Log status
-            const stats = this.statsTracker.getStats();
             logger.info(
-                `Multiplier: ${gameState.multiplier || 0}x | ` +
-                `Balance: ${gameState.formattedBalance} | ` +
-                `Profit: ${stats.netProfit.toFixed(2)} | ` +
-                `Win Rate: ${stats.winRate.toFixed(1)}% | ` +
-                `Trades: ${stats.totalTrades} | ` +
-                `Can Bet: ${gameState.betButton.exists && !this.gameState.betPlaced}`
+                `Multiplier: ${gameState.multiplier || 0}x | `
+                + `Balance: ${gameState.formattedBalance} | `
+                + `Net: ${money.toNumber(stats.netProfit).toFixed(2)} | `
+                + `Win Rate: ${stats.winRate.toFixed(1)}% | `
+                + `Trades: ${stats.totalTrades} | `
+                + `Can Bet: ${gameState.betButton.exists && !this.gameState.betPlaced && !this.stopped}`
             );
-
         } catch (error) {
             logger.error(`Game monitoring error: ${error.message}`);
         }
     }
 
+    calculateAverageMultiplierFor(history) {
+        if (!history.length) return 0;
+        return history.reduce((acc, val) => acc + val, 0) / history.length;
+    }
+
     startMonitoring() {
-        logger.info('Starting game monitoring with aggressive strategy...');
-        setInterval(() => this.monitorGame(), this.config.GAME.POLLING_INTERVAL);
+        logger.info('Starting game monitoring...');
+        return setInterval(() => this.monitorGame(), this.config.GAME.POLLING_INTERVAL);
     }
 }
 

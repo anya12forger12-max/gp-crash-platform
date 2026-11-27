@@ -220,6 +220,8 @@ export interface CrashRoundState {
   serverSeedHash?: string;
   startsAt?: string | null;
   crashPoint?: string | null;
+  /** Present only in a waiting snapshot; the client must never invent one. */
+  nextRoundIn?: number;
 }
 
 /** The player record the auth service returns under `profile`. */

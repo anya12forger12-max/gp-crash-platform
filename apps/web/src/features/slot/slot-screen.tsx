@@ -6,6 +6,7 @@ import { AmountInput, Badge, Button, Card, Money, SectionTitle } from "@gp/ui";
 import { ApiError, endpoints, type InstantBetResult } from "../../api/client.js";
 import { newIdempotencyKey } from "../../realtime/socket.js";
 import { balanceUpdated, type AppDispatch, type RootState } from "../../app/store.js";
+import { GameGuide } from "../crash/game-guide.js";
 
 /**
  * Reel Slots: the player room for the casino engine built on the game-engine
@@ -52,6 +53,7 @@ export function SlotScreen() {
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<InstantBetResult | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [guideOpen, setGuideOpen] = useState(false);
 
   const amountValid = useMemo(() => {
     const n = Number(amount);
@@ -95,13 +97,24 @@ export function SlotScreen() {
 
   return (
     <section className="mx-auto w-full max-w-2xl p-4" aria-labelledby="slot-heading">
-      <div className="flex items-baseline justify-between">
+      <div className="flex items-center justify-between gap-2">
         <h1 id="slot-heading" className="text-xl font-bold text-[var(--text-2xl)]">
           Reel Slots
         </h1>
-        <Link to="/fairness" className="text-[var(--text-sm)] font-semibold text-[var(--primary)]">
-          Provably fair
-        </Link>
+        <div className="flex items-center gap-2">
+          <Link to="/fairness" className="text-[var(--text-sm)] font-semibold text-[var(--primary)]">
+            Provably fair
+          </Link>
+          <button
+            type="button"
+            onClick={() => setGuideOpen(true)}
+            aria-label="How to play Reel Slots"
+            data-testid="game-guide-open"
+            className="glass min-h-11 min-w-11 rounded-[var(--radius-chip)] px-3 text-[var(--text-xs)] font-bold text-[var(--text)] transition-colors hover:border-[var(--primary)]"
+          >
+            ? Rules
+          </button>
+        </div>
       </div>
       <p className="mt-2 text-sm text-[var(--text-muted)]">
         Set your stake and spin. Three reels, each stopping on a random symbol —
@@ -219,6 +232,30 @@ export function SlotScreen() {
           ) : null}
         </Card>
       ) : null}
+      <GameGuide
+        open={guideOpen}
+        onClose={() => setGuideOpen(false)}
+        eyebrow="Reel Slots"
+        title="How to play Reel Slots"
+        howToPlay={[
+          "Set your stake, then spin. One request draws three server-side reels and settles the result.",
+          "The reels shown are the symbols the service reported, not symbols calculated in your browser.",
+          "The result panel shows the server's status, multiplier and payout; a recorded win that has not reached your wallet is flagged for reconciliation.",
+        ]}
+        rules={[
+          "There is no timer and no cash-out: a spin is one complete round.",
+          "The server draws and settles each spin; your device only displays the result.",
+          "Each spin uses a committed seed and nonce, so it can be checked from the fairness page.",
+          "An unmatched spin loses the stake; a recorded payout is only confirmed when the wallet reflects it.",
+          "Play responsibly: limits, cooling-off and self-exclusion are under Play Responsibly. 18+ only.",
+        ]}
+        footer={
+          <p className="rounded-[var(--radius-input)] border border-[var(--border)] bg-[var(--surface-2)] p-3 text-[var(--text-muted)]">
+            Need the math? Open <strong>Provably Fair</strong> from the header link to verify the
+            committed seed, client seed and nonce.
+          </p>
+        }
+      />
     </section>
   );
 }

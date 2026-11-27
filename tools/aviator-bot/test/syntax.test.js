@@ -2,7 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { execFileSync } = require('node:child_process');
 const { readdirSync, statSync } = require('node:fs');
-const { join, relative } = require('node:path');
+const { join } = require('node:path');
 
 function jsFiles(dir) {
   const out = [];
