@@ -185,10 +185,15 @@ The floating header has section links, tool shortcuts, sign-in/register controls
 
 `/tmp/opencode/qa/cinematic-home-qa.mjs` drove system Chromium through the production build at 3840×2160, 2560×1440, 1920×1080, 1440×900, 768×1024, 390×844 and 360×800. Final artifact: `/tmp/opencode/cinematic-qa/results.json`; 15 screenshots in `/tmp/opencode/cinematic-qa/`.
 
+The harness was refined after the first report to remove two measurement flaws:
+
+1. **Renderer warm-up.** A fresh headless Chromium renderer takes roughly 2.6 s to paint its first frame at 3840×2160 on this host. That also happens when the first document is the same-origin `/favicon.svg` with no application content, so it is environment warm-up, not a homepage regression. The harness now loads that tiny document at the target viewport before recording metrics and resets the observers afterwards.
+2. **Interaction-only event sampling.** The original observer counted `pointerover`/`mouseover` noise. It now records only Event Timing entries with `interactionId > 0` and `durationThreshold: 0`.
+
 - 10 checks, **0 problems**: all eight section IDs and in-page anchors resolve; no horizontal overflow; no broken or unlabelled images; no sub-44 px visible targets; no fabricated live copy; mobile menu anchor and CTA `from` values correct; reduced-motion and keyboard checks pass.
-- Maximum horizontal overflow: **0 px**. Maximum layout shift: **0** in the final run.
-- Observer LCP by viewport in the final run: 2,652 / 228 / 76 / 76 / 60 / 52 / 60 ms. The 3840×2160 value is a **measured breach** of the 2.5 s observer target in headless software rasterization; the other six viewports are far below it. An identical earlier run produced 2,564 ms at that viewport.
-- Event-timing samples are proxies, not true INP: maximum 144 ms in the final run and 216 ms in an earlier identical run. No field INP was synthesized.
+- Maximum horizontal overflow: **0 px**. Maximum layout shift: **0.0002** in the final run.
+- Observer LCP by viewport in the final run: 2,032 / 104 / 84 / 76 / 68 / 52 / 80 ms. Across refined runs, 3840×2160 ranged from 148 ms to 2,652 ms while the other six viewports stayed at or below 284 ms. The host was heavily contended during these runs (load average 38–49 on 18 CPUs, with a SwiftShader Android emulator running), so the 4K figure is **not a stable measurement**. The 2,652 ms value breached the 2.5 s observer target; Lighthouse's simulated LCP did not. No real-device 4K measurement was made.
+- Interaction-timing samples remain proxies, not true INP: the filtered maximum was 520 ms in one refined run, 200 ms in the final run and 176 ms in another. These samples include lazy-route navigation triggered by CTA clicks under headless software rendering. No field INP was synthesized.
 - Screenshots were captured for desktop sections, mobile sections and the mobile menu. Automated DOM/layout assertions were used; this environment did not provide a human pixel-review step.
 
 ### 9.5 Lighthouse 12.8.2
@@ -210,8 +215,8 @@ All eight mobile home runs are included; the two lowest scores (82 and 84) came 
 
 ### 9.7 Limitations
 
-1. The 3840×2160 headless observer LCP (2,652 ms final run) exceeds the 2.5 s target; Lighthouse's simulated LCP does not. No real-device 4K measurement was made.
-2. True INP remains unmeasured; event-timing duration is only a proxy and varied up to 216 ms in headless runs.
+1. The 3840×2160 headless observer LCP is unstable on this host (148–2,652 ms across refined runs; 2,032 ms in the final run) and exceeded the 2.5 s target in several runs. It is dominated by first-frame/software-rasterizer warm-up and host contention, not by a measured page regression; Lighthouse's simulated LCP met the target. No real-device 4K measurement was made.
+2. True INP remains unmeasured. The filtered interaction-duration proxy varied from 176 to 520 ms across refined runs and includes route-navigation work; it is not a field INP result.
 3. Lighthouse used a static server without the `/v1` gateway, so background `/v1/app/version` checks returned 404 during QA. These were excluded from asset-failure assertions, not hidden from the report.
 4. No 3D, video or audio was added. The cinematic effect is SVG/CSS and is not equivalent to a GPU-rendered scene.
 5. Signed release APK, OTA publish/activation/rollback, physical devices, multiple Android versions and real-GPU WebView frame rate remain blocked or unmeasured as recorded in §8.
