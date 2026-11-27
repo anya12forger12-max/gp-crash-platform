@@ -1,10 +1,11 @@
 # NEO-2077 Cinematic Motion Engine — Completion Report
 
-Branch: `feat/neo-2077-motion-engine`, rebased by cherry-pick onto merged
-`main` (`8d82a5e`, PR #27 component system). PR #28 is targeted at `main`.
-Scope: presentation layer only. Routes, REST/WebSocket contracts, game logic,
-money strings and backend connections are unchanged; PR #21 remains limited to
-the five Aviator PDF prompts and is not part of this branch.
+Branch: `feat/neo-2077-motion-engine`, integrated by cherry-pick onto merged
+`main` (`8d82a5e`, PR #27 component system). PR #28 is targeted at `main` and
+reports MERGEABLE. Scope: presentation layer only. Routes, REST/WebSocket
+contracts, game logic, money strings and backend connections are unchanged;
+PR #21 remains limited to the five Aviator PDF prompts and is not part of this
+branch.
 
 ## Architecture
 
@@ -62,21 +63,27 @@ layer directly and gains no Framer dependency.
 
 ## Performance
 
-Measured with `pnpm --filter @gp/web build` on the same tree (work stashed for
-baseline, restored for current). Vite-reported sizes:
+Measured with real Vite builds of the merged component-system baseline
+(`8d82a5e`) and this branch in separate worktrees sharing the installed
+workspace dependencies:
 
-| Asset | Baseline | Motion engine | Delta |
+| Asset | `main` baseline | Motion engine | Delta |
 |---|---:|---:|---:|
-| Web main JS (raw) | 884.01 kB | 919.11 kB | +35.10 kB (+3.97%) |
-| Web main JS (gzip) | 292.94 kB | 302.88 kB | +9.94 kB (+3.39%) |
-| Web CSS (raw) | 59.90 kB | 65.16 kB | +5.26 kB (+8.78%) |
-| Web CSS (gzip) | 12.18 kB | 13.15 kB | +0.97 kB (+7.96%) |
+| Web main JS (raw) | 958.91 kB | 986.51 kB | +27.60 kB (+2.88%) |
+| Web main JS (gzip) | 321.72 kB | 329.85 kB | +8.13 kB (+2.53%) |
+| Web CSS (raw) | 115.06 kB | 119.57 kB | +4.51 kB (+3.92%) |
+| Web CSS (gzip) | 21.75 kB | 22.63 kB | +0.88 kB (+4.05%) |
+| Admin main JS (raw) | 270.94 kB | 271.02 kB | +0.08 kB (+0.03%) |
+| Admin main JS (gzip) | 86.09 kB | 86.11 kB | +0.02 kB (+0.02%) |
+| Admin CSS (raw) | 70.30 kB | 73.98 kB | +3.68 kB (+5.23%) |
+| Admin CSS (gzip) | 13.63 kB | 14.44 kB | +0.81 kB (+5.94%) |
 
-The >500 kB main-chunk warning is pre-existing (Pixi/Framer/React) and remains.
-`pnpm -r build` reported a slightly different hash/size (920.46 kB raw /
-303.39 kB gzip) because workspace packages build before the web app; both
-numbers are from real builds, not estimates. Admin build: 259.36 kB JS /
-80.73 kB gzip, 42.29 kB CSS / 9.06 kB gzip.
+The >500 kB web main-chunk warning is pre-existing (Pixi/Framer/React) and
+remains. Repeated full `pnpm -r build` runs produced web main JS between
+986.51 and 987.49 kB raw / 329.85 and 330.14 kB gzip; CSS and admin sizes were
+stable. Vite's chunk output varies slightly by invocation, so the table is a
+representative measured comparison rather than a claim of byte-identical
+builds. All figures are measured build outputs, not estimates.
 
 Pointer/scroll work uses motion values and one passive listener set per scene,
 removed on unmount. Spatial effects are disabled on touch, reduced-motion and
@@ -92,7 +99,8 @@ FPS claim is made.
   parallax listener lifecycle on fine-pointer and touch/reduced devices, and
   immediate unmount of state-driven feedback.
 - Existing route, betting, money, socket, OTA and UI suites were not weakened.
-  The newer merged splash test is kept intact: it reads the OTA version from
+  The integrated web suite passes 31 files / 285 tests. The newer merged splash
+  test is kept intact: it reads the OTA version from
   `apps/web/package.json` while separately asserting the `1.4.2` APK version
   from the native bridge mock, so the `0.1.2 → 0.2.0` web bump stays covered.
 - Exact full gates passed:
