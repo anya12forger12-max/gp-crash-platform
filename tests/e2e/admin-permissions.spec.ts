@@ -68,7 +68,13 @@ test.describe('admin dashboard role gate', () => {
     await expect(page).toHaveURL(/\/$/);
 
     await expect(page.getByRole('link', { name: 'Config' })).toHaveCount(0);
-    await page.goto('/config');
+    // The admin session is intentionally in-memory only. A full page.goto
+    // would clear the Redux role before the gate runs and exercise the
+    // unauthenticated redirect instead of the role check under test.
+    await page.evaluate(() => {
+      window.history.pushState({}, '', '/config');
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    });
     await expect(page).toHaveURL(/\/$/);
   });
 });
