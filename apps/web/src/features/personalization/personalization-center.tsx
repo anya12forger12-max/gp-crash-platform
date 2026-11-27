@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { usePersonalization } from "../../lib/personalization/personalization-engine.js";
-import { Badge, Card, SectionTitle } from "@gp/ui";
+import { Badge, Card, SectionTitle, useAsyncAction } from "@gp/ui";
 import {
   Palette, Layout, Bell, Eye, EyeOff, RotateCcw,
   Gamepad2, Sparkles, Shield, Trophy, Users,
@@ -18,27 +18,32 @@ export function PersonalizationCenter() {
   } = usePersonalization();
 
   const [activeTab, setActiveTab] = useState<"appearance" | "content" | "notifications" | "privacy">("appearance");
+  const resetAction = useAsyncAction();
 
   const confirmReset = () => {
-    if (window.confirm("Reset all personalization choices stored in this browser?")) resetPreferences();
+    if (window.confirm("Reset all personalization choices stored in this browser?")) {
+      void resetAction.run(() => resetPreferences());
+    }
   };
 
   const confirmWidgetReset = () => {
-    if (window.confirm("Reset the dashboard widget layout on this browser?")) resetWidgets();
+    if (window.confirm("Reset the dashboard widget layout on this browser?")) {
+      void resetAction.run(() => resetWidgets());
+    }
   };
 
   const accentColors = [
-    { id: "cyan", label: "Cyan", color: "#00E5FF" },
-    { id: "purple", label: "Purple", color: "#985BFF" },
-    { id: "pink", label: "Pink", color: "#FF2DAA" },
-    { id: "gold", label: "Gold", color: "#D8B56A" },
+    { id: "cyan", label: "Cyan", color: "var(--cyan)" },
+    { id: "purple", label: "Purple", color: "var(--purple)" },
+    { id: "pink", label: "Pink", color: "var(--pink)" },
+    { id: "gold", label: "Gold", color: "var(--gold)" },
   ];
 
   return (
     <div className="relative min-h-screen overflow-hidden bg-[var(--bg)] text-[var(--text)]">
       <div className="pointer-events-none fixed inset-0" aria-hidden>
         <div className="absolute inset-0 bg-gradient-to-b from-[var(--bg)] via-[var(--bg-secondary)] to-[var(--bg)]" />
-        <div className="absolute left-1/2 top-0 h-96 w-96 -translate-x-1/2 rounded-full bg-[#985BFF] opacity-5 blur-[120px]" />
+        <div className="absolute left-1/2 top-0 h-96 w-96 -translate-x-1/2 rounded-full bg-[var(--purple)] opacity-5 blur-[120px]" />
       </div>
 
       <header className="relative z-10 flex items-center justify-between border-b border-[var(--border)] bg-[var(--surface)] px-4 py-3">
@@ -54,11 +59,17 @@ export function PersonalizationCenter() {
       </header>
 
       <main className="relative z-10 flex flex-col gap-6 px-4 py-8 sm:px-6">
-        <div className="flex flex-col gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="glass-depth flex flex-col gap-2 rounded-[var(--radius-card)] p-4 sm:flex-row sm:items-center sm:justify-between" {...resetAction.statusProps}>
           <Badge tone="info">Local only — not synced</Badge>
           <p className="text-xs text-[var(--text-muted)]">
-            These choices stay in this browser. This preview makes no personalization service call and does not change your server-side account.
+            These choices stay in this browser. This preview makes no personalization service call; appearance and atmosphere controls apply here immediately.
           </p>
+          {resetAction.status === "success" ? (
+            <p role="status" className="text-xs font-bold text-[var(--success)]">Saved locally</p>
+          ) : null}
+          {resetAction.error ? (
+            <p role="alert" className="text-xs font-bold text-[var(--danger)]">{resetAction.error}</p>
+          ) : null}
         </div>
 
         {/* Tabs */}
@@ -74,7 +85,7 @@ export function PersonalizationCenter() {
               onClick={() => setActiveTab(tab.id as any)}
               className={`inline-flex min-h-[44px] shrink-0 items-center gap-2 rounded-full px-4 py-2 text-xs font-bold tracking-wider transition ${
                 activeTab === tab.id
-                  ? "bg-[#985BFF]/15 text-[#985BFF] border border-[#985BFF]/30"
+                  ? "bg-[color-mix(in_srgb,var(--purple)_15%,transparent)] text-[var(--purple)] border border-[color-mix(in_srgb,var(--purple)_30%,transparent)]"
                   : "border border-[var(--border)] text-[var(--text-muted)] hover:text-[var(--text)]"
               }`}
             >
@@ -96,7 +107,7 @@ export function PersonalizationCenter() {
                     onClick={() => updatePreference("themeIntensity", level)}
                     className={`min-h-[44px] flex-1 rounded-xl border px-3 py-2 text-xs font-bold uppercase transition ${
                       preferences.themeIntensity === level
-                        ? "border-[#985BFF]/50 bg-[#985BFF]/10 text-[#985BFF]"
+                        ? "border-[color-mix(in_srgb,var(--purple)_50%,transparent)] bg-[color-mix(in_srgb,var(--purple)_10%,transparent)] text-[var(--purple)]"
                         : "border-[var(--border)] text-[var(--text-muted)] hover:text-[var(--text)]"
                     }`}
                   >
@@ -135,7 +146,7 @@ export function PersonalizationCenter() {
                     onClick={() => updatePreference("animationIntensity", level)}
                     className={`min-h-[44px] flex-1 rounded-xl border px-3 py-2 text-xs font-bold uppercase transition ${
                       preferences.animationIntensity === level
-                        ? "border-[#985BFF]/50 bg-[#985BFF]/10 text-[#985BFF]"
+                        ? "border-[color-mix(in_srgb,var(--purple)_50%,transparent)] bg-[color-mix(in_srgb,var(--purple)_10%,transparent)] text-[var(--purple)]"
                         : "border-[var(--border)] text-[var(--text-muted)] hover:text-[var(--text)]"
                     }`}
                   >
@@ -154,7 +165,7 @@ export function PersonalizationCenter() {
                     onClick={() => updatePreference("backgroundAtmosphere", level)}
                     className={`min-h-[44px] flex-1 rounded-xl border px-3 py-2 text-xs font-bold uppercase transition ${
                       preferences.backgroundAtmosphere === level
-                        ? "border-[#985BFF]/50 bg-[#985BFF]/10 text-[#985BFF]"
+                        ? "border-[color-mix(in_srgb,var(--purple)_50%,transparent)] bg-[color-mix(in_srgb,var(--purple)_10%,transparent)] text-[var(--purple)]"
                         : "border-[var(--border)] text-[var(--text-muted)] hover:text-[var(--text)]"
                     }`}
                   >
@@ -184,7 +195,7 @@ export function PersonalizationCenter() {
                         aria-label={`${widget.visible ? "Hide" : "Show"} ${widget.title}`}
                         aria-pressed={widget.visible}
                         className={`grid h-11 w-11 shrink-0 place-items-center rounded-lg transition ${
-                          widget.visible ? "bg-[#985BFF]/20 text-[#985BFF]" : "bg-[var(--surface-2)] text-[var(--text-muted)]"
+                          widget.visible ? "bg-[color-mix(in_srgb,var(--purple)_20%,transparent)] text-[var(--purple)]" : "bg-[var(--surface-2)] text-[var(--text-muted)]"
                         }`}
                       >
                         {widget.visible ? <Eye size={12} /> : <EyeOff size={12} />}
@@ -209,14 +220,14 @@ export function PersonalizationCenter() {
                 <button
                   onClick={() => updatePreference("showRecommendations", !preferences.showRecommendations)}
                   className={`flex min-h-[44px] items-center justify-between rounded-xl border p-3 transition ${
-                    preferences.showRecommendations ? "border-[#985BFF]/30 bg-[#985BFF]/5" : "border-[var(--border)]"
+                    preferences.showRecommendations ? "border-[color-mix(in_srgb,var(--purple)_30%,transparent)] bg-[color-mix(in_srgb,var(--purple)_5%,transparent)]" : "border-[var(--border)]"
                   }`}
                 >
                   <div className="flex items-center gap-3">
-                    <Sparkles size={16} className="text-[#985BFF]" />
+                    <Sparkles size={16} className="text-[var(--purple)]" />
                     <span className="text-sm text-[var(--text)]">Show Recommendations</span>
                   </div>
-                  <span className={`text-xs font-bold ${preferences.showRecommendations ? "text-[#22C55E]" : "text-[var(--text-muted)]"}`}>
+                  <span className={`text-xs font-bold ${preferences.showRecommendations ? "text-[var(--success)]" : "text-[var(--text-muted)]"}`}>
                     {preferences.showRecommendations ? "ON" : "OFF"}
                   </span>
                 </button>
@@ -255,15 +266,15 @@ export function PersonalizationCenter() {
                   }}
                   className={`flex min-h-[44px] items-center justify-between rounded-xl border p-3 transition ${
                     preferences.notificationTypes.includes(type.id)
-                      ? "border-[#985BFF]/30 bg-[#985BFF]/5"
+                      ? "border-[color-mix(in_srgb,var(--purple)_30%,transparent)] bg-[color-mix(in_srgb,var(--purple)_5%,transparent)]"
                       : "border-[var(--border)]"
                   }`}
                 >
                   <div className="flex items-center gap-3">
-                    <type.icon size={16} className="text-[#985BFF]" />
+                    <type.icon size={16} className="text-[var(--purple)]" />
                     <span className="text-sm text-[var(--text)]">{type.label}</span>
                   </div>
-                  <span className={`text-xs font-bold ${preferences.notificationTypes.includes(type.id) ? "text-[#22C55E]" : "text-[var(--text-muted)]"}`}>
+                  <span className={`text-xs font-bold ${preferences.notificationTypes.includes(type.id) ? "text-[var(--success)]" : "text-[var(--text-muted)]"}`}>
                     {preferences.notificationTypes.includes(type.id) ? "ON" : "OFF"}
                   </span>
                 </button>
@@ -277,7 +288,7 @@ export function PersonalizationCenter() {
                       onClick={() => updatePreference("notificationFrequency", freq)}
                       className={`min-h-[44px] flex-1 rounded-xl border px-3 py-2 text-xs font-bold uppercase transition ${
                         preferences.notificationFrequency === freq
-                          ? "border-[#985BFF]/50 bg-[#985BFF]/10 text-[#985BFF]"
+                          ? "border-[color-mix(in_srgb,var(--purple)_50%,transparent)] bg-[color-mix(in_srgb,var(--purple)_10%,transparent)] text-[var(--purple)]"
                           : "border-[var(--border)] text-[var(--text-muted)] hover:text-[var(--text)]"
                       }`}
                     >
@@ -299,14 +310,14 @@ export function PersonalizationCenter() {
                 <button
                   onClick={() => updatePreference("personalizationEnabled", !preferences.personalizationEnabled)}
                   className={`flex min-h-[44px] items-center justify-between rounded-xl border p-3 transition ${
-                    preferences.personalizationEnabled ? "border-[#985BFF]/30 bg-[#985BFF]/5" : "border-[var(--border)]"
+                    preferences.personalizationEnabled ? "border-[color-mix(in_srgb,var(--purple)_30%,transparent)] bg-[color-mix(in_srgb,var(--purple)_5%,transparent)]" : "border-[var(--border)]"
                   }`}
                 >
                   <div className="flex items-center gap-3">
-                    <Sparkles size={16} className="text-[#985BFF]" />
+                    <Sparkles size={16} className="text-[var(--purple)]" />
                     <span className="text-sm text-[var(--text)]">Personalization Enabled</span>
                   </div>
-                  <span className={`text-xs font-bold ${preferences.personalizationEnabled ? "text-[#22C55E]" : "text-[var(--text-muted)]"}`}>
+                  <span className={`text-xs font-bold ${preferences.personalizationEnabled ? "text-[var(--success)]" : "text-[var(--text-muted)]"}`}>
                     {preferences.personalizationEnabled ? "ON" : "OFF"}
                   </span>
                 </button>
@@ -321,7 +332,7 @@ export function PersonalizationCenter() {
               <div className="mt-4 flex flex-col gap-3">
                 <button
                   onClick={confirmReset}
-                  className="flex min-h-[44px] items-center gap-3 rounded-xl border border-[#FF3B5C]/30 bg-[#FF3B5C]/5 p-3 text-sm text-[#FF3B5C] transition hover:bg-[#FF3B5C]/10"
+                  className="flex min-h-[44px] items-center gap-3 rounded-xl border border-[color-mix(in_srgb,var(--danger)_30%,transparent)] bg-[color-mix(in_srgb,var(--danger)_5%,transparent)] p-3 text-sm text-[var(--danger)] transition hover:bg-[color-mix(in_srgb,var(--danger)_10%,transparent)]"
                 >
                   <RotateCcw size={16} />
                   Reset All Preferences

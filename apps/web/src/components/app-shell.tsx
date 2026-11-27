@@ -38,19 +38,18 @@ import { CommandPalette } from "./command-palette.js";
 import { exitApp, onBackButton, setStatusBarStyle } from "../lib/native-bridge.js";
 import { DOUBLE_BACK_WINDOW_MS, resolveBackAction } from "../lib/back-button.js";
 import { logoutSession } from "../lib/logout.js";
+import { useEnvironment } from "../lib/environment/use-environment.js";
+import { EnvironmentLayer } from "./environment-layer.js";
 import { ART, SceneBackdrop, type Artwork } from "./visual-system.js";
 
-/** Each area gets its own environment; artwork never repeats across game rooms. */
-function routeArt(path: string): Artwork {
-  if (path.startsWith("/crash")) return ART.crash;
-  if (path.startsWith("/roulette")) return ART.roulette;
-  if (path.startsWith("/blackjack")) return ART.blackjack;
-  if (path.startsWith("/poker")) return ART.poker;
-  if (path.startsWith("/slot")) return ART.slot;
-  if (["/vip", "/rewards", "/promotions", "/leaderboard"].some((p) => path.startsWith(p))) return ART.vip;
-  if (path === "/") return ART.casino;
-  if (["/discover", "/favorites", "/personalization", "/wallet", "/history", "/command"].some((p) => path.startsWith(p))) return ART.casino;
-  return ART.hero;
+/**
+ * Scene artwork is now owned by the pure environment map. This helper keeps
+ * the page-level backdrop in sync with the full-screen layer so a room's art
+ * never contradicts its lighting identity.
+ */
+function routeArt(sceneId: string): Artwork {
+  const key = sceneId as keyof typeof ART;
+  return ART[key] ?? ART.casino;
 }
 
 const NAV = [
@@ -128,6 +127,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const lastHomeBackRef = useRef(0);
   const exitPromptTimerRef = useRef<number | null>(null);
   const navigate = useNavigate();
+  const environment = useEnvironment(
+    location.pathname,
+    drawerOpen || notificationsOpen || commandOpen,
+  );
 
   // The command bar is reachable from anywhere in the authenticated app.
   useEffect(() => {
@@ -224,7 +227,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       const resolved = theme === "system" ? (media.matches ? "light" : "dark") : theme;
       document.documentElement.dataset.theme = resolved;
       document.querySelector('meta[name="theme-color"]')
-        ?.setAttribute("content", resolved === "light" ? "#F3F6FC" : resolved === "aviator" ? "#07162D" : "#07090D");
+        ?.setAttribute("content", resolved === "light" ? "#F5F7FB" : resolved === "aviator" ? "#07162D" : "#07090D");
       void setStatusBarStyle(resolved === "light" ? "dark" : "light");
     };
     apply();
@@ -239,10 +242,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   return (
     <div className="relative flex h-full flex-col bg-transparent">
-      <div className="app-atmosphere" aria-hidden>
-        <span className="aurora-orb left-[-10%] top-[8%] h-64 w-64 bg-[var(--blue)]" />
-        <span className="aurora-orb bottom-[6%] right-[-12%] h-72 w-72 bg-[var(--purple)]" />
-      </div>
+      <EnvironmentLayer
+        identity={environment.identity}
+        quality={environment.quality}
+        paused={environment.paused}
+        visible={environment.visible}
+      />
 
       <a
         href="#main-content"
@@ -328,7 +333,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         className="page-enter relative z-10 mx-auto w-full max-w-6xl flex-1 overflow-y-auto pb-[calc(var(--bottomnav-h)+env(safe-area-inset-bottom,0px)+20px)]"
       >
         <div aria-hidden className="pointer-events-none absolute inset-x-0 top-0 -z-10 h-72 overflow-hidden opacity-25">
-          <SceneBackdrop artwork={routeArt(location.pathname)} scrim="strong" />
+          <SceneBackdrop artwork={routeArt(environment.identity.artKey)} scrim="strong" />
         </div>
         {children}
       </main>

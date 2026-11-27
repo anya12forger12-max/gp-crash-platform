@@ -3,37 +3,49 @@
  * page and the installed app read as one product.
  */
 :root {
-  --bg: #0b0e14;
-  --surface: #141923;
-  --surface-2: #1c2330;
-  --border: #262f3f;
-  --text: #e8ecf2;
-  --text-muted: #8a94a6;
-  --primary: #e5383b;
-  --success: #22c55e;
-  --warning: #f59e0b;
-  --danger: #ef4444;
-  --info: #3b82f6;
-  --mult-low: #3b82f6;
-  --mult-mid: #a855f7;
-  --mult-high: #ec4899;
-  --radius-input: 8px;
-  --radius-card: 12px;
+  /* Shared NEO-2077 foundations; the page keeps its own Aviator copy. */
+  --bg: #07090d;
+  --surface: #10141c;
+  --surface-2: #171d29;
+  --border: #232c3b;
+  --text: #f3f6fc;
+  --text-muted: #a5afbf;
+  --primary: #ff2daa;
+  --success: #2bd98c;
+  --warning: #e8b65a;
+  --danger: #ff3b5c;
+  --info: #00e5ff;
+  --cyan: #00e5ff;
+  --purple: #9b5cff;
+  --pink: #ff2daa;
+  --gold: #d8b56a;
+  --mult-low: #397bff;
+  --mult-mid: #9b5cff;
+  --mult-high: #ff2daa;
+  --radius-input: 10px;
+  --radius-card: 16px;
   --ease: cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 [data-theme="light"] {
-  --bg: #f5f7fa;
+  --bg: #f5f7fb;
   --surface: #ffffff;
-  --surface-2: #eef1f5;
-  --border: #dce1e8;
+  --surface-2: #eef1f6;
+  --border: #d9e0ea;
   --text: #111827;
   --text-muted: #5b6472;
-  --primary: #d62828;
+  --primary: #d81b7f;
   --success: #16a34a;
-  --warning: #d97706;
+  --warning: #b7791f;
   --danger: #dc2626;
-  --info: #2563eb;
+  --info: #0891b2;
+  --cyan: #0891b2;
+  --purple: #7c3aed;
+  --pink: #d81b7f;
+  --gold: #a8843c;
+  --mult-low: #2563eb;
+  --mult-mid: #7c3aed;
+  --mult-high: #d81b7f;
 }
 
 * { box-sizing: border-box; }
@@ -50,8 +62,12 @@ body {
 
 /* soft colour wash behind the hero */
 .glow { position: fixed; border-radius: 50%; filter: blur(90px); opacity: 0.22; pointer-events: none; z-index: 0; }
-.glow-a { width: 420px; height: 420px; background: var(--primary); top: -140px; right: -120px; }
-.glow-b { width: 380px; height: 380px; background: var(--mult-high); bottom: -160px; left: -140px; }
+.glow-a { width: 420px; height: 420px; background: var(--cyan); top: -140px; right: -120px; }
+.glow-b { width: 380px; height: 380px; background: var(--purple); bottom: -160px; left: -140px; }
+
+:focus-visible { outline: 2px solid var(--cyan); outline-offset: 3px; border-radius: 6px; }
+:where(button, a.cta, a.brand, .link-btn):active { transform: scale(0.985); }
+[aria-busy="true"] { cursor: progress; opacity: 0.7; pointer-events: none; }
 
 header, main, footer { position: relative; z-index: 1; }
 
@@ -64,7 +80,8 @@ header, main, footer { position: relative; z-index: 1; }
 .brand b { color: var(--primary); }
 .brand-mark {
   display: grid; place-items: center; width: 38px; height: 38px; border-radius: 12px; font-size: 19px;
-  background: linear-gradient(135deg, var(--primary), var(--mult-high));
+  background: linear-gradient(135deg, var(--primary), var(--purple));
+  color: #07090d;
 }
 .icon-btn {
   min-width: 44px; min-height: 44px; border-radius: var(--radius-input);
@@ -81,7 +98,7 @@ main { max-width: 720px; margin: 0 auto; padding: 8px 20px 40px; display: flex; 
 }
 h1 { margin: 0 0 12px; font-size: clamp(30px, 8vw, 46px); line-height: 1.08; letter-spacing: -0.02em; }
 .grad {
-  background: linear-gradient(135deg, var(--primary), var(--mult-high));
+  background: linear-gradient(135deg, var(--primary), var(--cyan));
   -webkit-background-clip: text; background-clip: text; color: transparent;
 }
 .lede { margin: 0 auto 20px; max-width: 46ch; color: var(--text-muted); font-size: 15px; }
@@ -99,8 +116,8 @@ h1 { margin: 0 0 12px; font-size: clamp(30px, 8vw, 46px); line-height: 1.08; let
 .cta {
   display: flex; align-items: center; justify-content: center; gap: 12px;
   min-height: 60px; margin: 0 auto; max-width: 420px; padding: 12px 22px;
-  border-radius: var(--radius-card); text-decoration: none; color: #fff;
-  background: linear-gradient(135deg, var(--primary), var(--mult-high));
+  border-radius: var(--radius-card); text-decoration: none; color: #07090d;
+  background: linear-gradient(135deg, var(--primary), var(--purple));
   box-shadow: 0 10px 30px -12px color-mix(in srgb, var(--primary) 70%, transparent);
   transition: transform 150ms var(--ease), filter 150ms var(--ease);
 }

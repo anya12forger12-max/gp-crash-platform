@@ -17,7 +17,7 @@ import {
 } from "lucide-react";
 import { LeaderboardScreen } from "../leaderboard/leaderboard-screen.js";
 import type { RootState, AppDispatch } from "../../app/store.js";
-import { balanceUpdated } from "../../app/store.js";
+import { balanceUpdated, favoriteToggled } from "../../app/store.js";
 import { endpoints } from "../../api/client.js";
 import {
   ART,
@@ -50,12 +50,17 @@ const greeting = () => {
 export function HomeScreen() {
   const dispatch = useDispatch<AppDispatch>();
   const { balance, currency, user, online } = useSelector((s: RootState) => s.session);
+  const favorites = useSelector((s: RootState) => s.preferences.favorites);
   const feedWins = useSelector((s: RootState) => s.feed.wins);
   const crashStatus = useSelector((s: RootState) => s.session.crash.status);
   const crashNextIn = useSelector((s: RootState) => s.session.crash.nextRoundIn);
   const navigate = useNavigate();
   const [games, setGames] = useState<Game[] | null>(null);
+  const [opening, setOpening] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  // Returning to the lobby always clears a previous route-transition state.
+  useEffect(() => setOpening(null), []);
   const [stats, setStats] = useState<{ betsToday: number; biggestWin: string } | null>(null);
   const [vipStatus, setVipStatus] = useState<{ tier: { name: string }; percentToNext: number } | null>(null);
 
@@ -256,7 +261,13 @@ export function HomeScreen() {
                   code={g.code}
                   name={g.name}
                   enabled={g.enabled}
-                  onClick={() => navigate(g.code === "crash" ? "/crash" : `/games/${g.code}`)}
+                  busy={opening === g.code}
+                  favorite={favorites.includes(g.code)}
+                  onFavoriteToggle={() => dispatch(favoriteToggled(g.code))}
+                  onClick={() => {
+                    setOpening(g.code);
+                    navigate(g.code === "crash" ? "/crash" : `/games/${g.code}`);
+                  }}
                   featured={g.code === "crash"}
                 />
               ))}

@@ -84,7 +84,7 @@
   }
 
   :focus-visible {
-    outline: 2px solid var(--cyan);
+    outline: 2px solid var(--env-user-accent, var(--cyan));
     outline-offset: 3px;
     border-radius: 4px;
   }
@@ -152,6 +152,249 @@
     animation: float-slow 16s ease-in-out infinite;
   }
 
+  /*
+   * NEO-2077 environment engine.
+   *
+   * One fixed layer owns the whole backdrop. Scene identity, saved intensity,
+   * atmosphere, contrast and motion state arrive as data attributes from
+   * `useEnvironment`; this CSS never guesses a route or reads a second store.
+   * Nothing here is focusable or interactive, and every animation is CSS-only.
+   */
+  :root {
+    --env-accent: var(--cyan);
+    --env-accent-2: var(--purple);
+    --env-user-accent: var(--cyan);
+    --env-art-opacity: 0.2;
+    --env-fog-opacity: 0.35;
+    --env-grid-opacity: 0.12;
+    --env-particle-opacity: 0.3;
+    --env-parallax: 12px;
+    --env-speed: 28s;
+    --env-atmosphere-scale: 1;
+    --env-art-factor: calc(var(--env-art-opacity) * var(--env-atmosphere-scale));
+    --env-fog-factor: calc(var(--env-fog-opacity) * var(--env-atmosphere-scale));
+    --env-shift-x: 0px;
+    --env-shift-y: 0px;
+    --env-scroll: 0px;
+    --env-grid-size: 56px;
+  }
+
+  /* Distinct room signatures. Only token colour and a few layer weights vary. */
+  [data-env-scene="skyline"] { --env-grid-size: 64px; }
+  [data-env-scene="command"] { --env-grid-size: 34px; }
+  [data-env-scene="district"] { --env-grid-size: 48px; }
+  [data-env-scene="lounge"] { --env-grid-size: 72px; }
+  [data-env-scene="cardroom"] { --env-grid-size: 68px; }
+  [data-env-scene="arena"] { --env-grid-size: 44px; }
+  [data-env-scene="arcade"] { --env-grid-size: 38px; }
+  [data-env-scene="launch"] { --env-grid-size: 46px; }
+  [data-env-scene="penthouse"] { --env-grid-size: 80px; }
+  [data-env-scene="tournament"] { --env-grid-size: 52px; }
+  [data-env-scene="quiet"] { --env-grid-size: 88px; }
+
+  .env-layer {
+    position: fixed;
+    inset: 0;
+    z-index: 0;
+    overflow: hidden;
+    pointer-events: none;
+    background:
+      radial-gradient(78% 56% at 10% -12%, color-mix(in srgb, var(--env-accent) 16%, transparent), transparent 68%),
+      radial-gradient(66% 58% at 102% 104%, color-mix(in srgb, var(--env-accent-2) 14%, transparent), transparent 70%),
+      var(--bg);
+  }
+
+  .env-layer__art {
+    position: absolute;
+    inset: -7%;
+    opacity: var(--env-art-factor);
+    transform: translate3d(
+      calc(var(--env-shift-x) * 0.3),
+      calc(var(--env-shift-y) * 0.3 + var(--env-scroll)),
+      0
+    ) scale(1.05);
+    transition: opacity var(--dur-slow) var(--ease);
+  }
+  .env-layer__art .art-img {
+    object-fit: cover;
+    filter: saturate(1.12) contrast(1.04);
+  }
+
+  .env-layer__wash {
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(
+      160deg,
+      color-mix(in srgb, var(--bg) 32%, transparent),
+      color-mix(in srgb, var(--bg) 62%, transparent) 58%,
+      color-mix(in srgb, var(--bg) 88%, transparent)
+    );
+  }
+
+  .env-layer__grid {
+    position: absolute;
+    inset: -30%;
+    opacity: var(--env-grid-opacity);
+    background-image:
+      linear-gradient(color-mix(in srgb, var(--env-accent) 38%, transparent) 1px, transparent 1px),
+      linear-gradient(90deg, color-mix(in srgb, var(--env-accent) 38%, transparent) 1px, transparent 1px);
+    background-size: var(--env-grid-size) var(--env-grid-size);
+    mask-image: radial-gradient(ellipse 58% 48% at 50% 42%, black, transparent 100%);
+    transform: translate3d(var(--env-shift-x), var(--env-shift-y), 0);
+  }
+
+  .env-layer__haze {
+    position: absolute;
+    inset: -10%;
+    opacity: var(--env-fog-factor);
+    background:
+      radial-gradient(42% 32% at 18% 72%, color-mix(in srgb, var(--env-accent) 22%, transparent), transparent 100%),
+      radial-gradient(48% 28% at 82% 18%, color-mix(in srgb, var(--env-accent-2) 20%, transparent), transparent 100%);
+    filter: blur(24px);
+    transform: translate3d(calc(var(--env-shift-x) * -0.5), calc(var(--env-shift-y) * -0.5), 0);
+  }
+
+  .env-layer__light {
+    position: absolute;
+    width: min(46vw, 620px);
+    aspect-ratio: 1;
+    border-radius: 999px;
+    filter: blur(78px);
+    opacity: calc(0.2 * var(--env-atmosphere-scale));
+    animation: float-slow var(--env-speed) ease-in-out infinite alternate;
+    transform: translate3d(var(--env-shift-x), var(--env-shift-y), 0);
+  }
+  .env-layer__light--a {
+    top: -24%;
+    left: -12%;
+    background: var(--env-accent);
+  }
+  .env-layer__light--b {
+    right: -18%;
+    bottom: -26%;
+    background: var(--env-accent-2);
+    animation-delay: calc(var(--env-speed) / -3);
+  }
+
+  /* Moving city lights: a slow, GPU-composited strip, not a canvas loop. */
+  .env-layer__streaks {
+    position: absolute;
+    inset-inline: -20%;
+    bottom: 18%;
+    height: 22%;
+    opacity: calc(0.14 * var(--env-atmosphere-scale));
+    background-image: repeating-linear-gradient(
+      90deg,
+      transparent 0 72px,
+      color-mix(in srgb, var(--env-accent) 55%, transparent) 72px 74px,
+      transparent 74px 148px
+    );
+    mask-image: linear-gradient(to top, black, transparent);
+    animation: env-streaks calc(var(--env-speed) * 2) linear infinite;
+  }
+  [data-env-scene="command"] .env-layer__streaks,
+  [data-env-scene="service"] .env-layer__streaks,
+  [data-env-scene="quiet"] .env-layer__streaks { display: none; }
+
+  /* HUD reticle only on the command deck; a quiet detail, never an obstacle. */
+  .env-layer__reticle { display: none; }
+  [data-env-scene="command"] .env-layer__reticle {
+    display: block;
+    position: absolute;
+    inset: 14% 12%;
+    opacity: 0.16;
+    border: 1px solid color-mix(in srgb, var(--env-accent) 40%, transparent);
+    clip-path: polygon(0 0, 16% 0, 16% 2%, 2% 2%, 2% 16%, 0 16%, 0 0, 100% 0, 100% 16%, 98% 16%, 98% 2%, 84% 2%, 84% 0, 100% 0, 100% 100%, 84% 100%, 84% 98%, 98% 98%, 98% 84%, 100% 84%, 100% 100%, 0 100%, 0 84%, 2% 84%, 2% 98%, 16% 98%, 16% 100%, 0 100%);
+  }
+
+  .env-layer__particles {
+    position: absolute;
+    inset: 0;
+    opacity: calc(var(--env-particle-opacity) * var(--env-atmosphere-scale));
+  }
+  .env-layer__particle {
+    position: absolute;
+    left: var(--px);
+    top: var(--py);
+    width: var(--ps);
+    height: var(--ps);
+    border-radius: 999px;
+    background: var(--env-accent);
+    box-shadow: 0 0 8px color-mix(in srgb, var(--env-accent) 70%, transparent);
+    animation: env-drift var(--pt) ease-in-out var(--pd) infinite alternate;
+  }
+  /* Room-specific particle silhouettes: all still plain CSS, no images. */
+  [data-env-particle="cards"] .env-layer__particle {
+    border-radius: 1px;
+    width: calc(var(--ps) * 2.4);
+    height: calc(var(--ps) * 3.4);
+    background: color-mix(in srgb, var(--text) 78%, transparent);
+    box-shadow: 0 0 6px color-mix(in srgb, var(--env-accent) 45%, transparent);
+  }
+  [data-env-particle="data"] .env-layer__particle {
+    border-radius: 0;
+    width: calc(var(--ps) * 3);
+    height: 1px;
+    background: var(--env-accent);
+  }
+  [data-env-particle="city"] .env-layer__particle {
+    background: var(--gold);
+    box-shadow: 0 0 10px color-mix(in srgb, var(--gold) 70%, transparent);
+  }
+
+  .env-layer__vignette {
+    position: absolute;
+    inset: 0;
+    background: radial-gradient(125% 95% at 50% 42%, transparent 40%, color-mix(in srgb, var(--bg) 92%, transparent) 100%);
+  }
+
+  @keyframes env-drift {
+    from { transform: translate3d(0, 0, 0); opacity: 0.25; }
+    to { transform: translate3d(var(--pdx), -42px, 0); opacity: 1; }
+  }
+  @keyframes env-streaks {
+    from { transform: translate3d(0, 0, 0); }
+    to { transform: translate3d(-148px, 0, 0); }
+  }
+
+  /* Low-power and hidden/overlaid states stop all decorative animation. */
+  [data-env-quality="low"] .env-layer__light { filter: blur(40px); }
+  [data-env-quality="low"] .env-layer__haze { filter: blur(12px); }
+  [data-env-quality="low"] .env-layer__particles,
+  [data-env-quality="off"] .env-layer__particles,
+  [data-env-quality="off"] .env-layer__streaks,
+  [data-env-quality="off"] .env-layer__haze,
+  [data-env-quality="off"] .env-layer__light { display: none; }
+  [data-env-quality="off"] .env-layer__art { opacity: 0.06; }
+  [data-env-paused="true"] .env-layer *,
+  [data-env-visible="false"] .env-layer * { animation-play-state: paused !important; }
+
+  /* Explicit accessibility choices from the local personalization screen. */
+  [data-env-contrast="high"] .env-layer__art,
+  [data-env-contrast="high"] .env-layer__haze { opacity: 0.06; }
+  [data-env-contrast="high"] .env-layer__grid,
+  [data-env-contrast="high"] .env-layer__particles { opacity: 0.05; }
+  [data-env-contrast="high"] .env-layer__wash {
+    background: color-mix(in srgb, var(--bg) 82%, transparent);
+  }
+  [data-env-font="small"] {
+    --text-xs: 11px; --text-sm: 13px; --text-base: 15px; --text-lg: 18px;
+    --text-xl: 22px; --text-2xl: 29px; --text-3xl: 36px;
+  }
+  [data-env-font="large"] {
+    --text-xs: 13px; --text-sm: 15px; --text-base: 17px; --text-lg: 21px;
+    --text-xl: 26px; --text-2xl: 34px; --text-3xl: 42px;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .env-layer *,
+    .env-layer *::before,
+    .env-layer *::after {
+      animation: none !important;
+      transition: none !important;
+    }
+  }
+
   /* Frosted panel used by headers, cards and sheets */
   .glass {
     background: var(--glass);
@@ -181,6 +424,210 @@
     backdrop-filter: blur(24px) saturate(150%);
     -webkit-backdrop-filter: blur(24px) saturate(150%);
     box-shadow: var(--shadow-md), inset 0 1px 0 color-mix(in srgb, var(--text) 9%, transparent);
+  }
+
+  /*
+   * Spatial glass: a lit top edge, a recessed body and a scene-tinted reflection.
+   * It deepens the existing surfaces without adding a second visual language.
+   */
+  .glass-depth {
+    position: relative;
+    background:
+      linear-gradient(135deg, color-mix(in srgb, var(--env-accent, var(--cyan)) 8%, transparent), transparent 42%),
+      var(--glass-strong);
+    border: 1px solid var(--hairline);
+    box-shadow: var(--shadow-md), var(--inset-highlight), inset 0 -1px 0 color-mix(in srgb, var(--bg) 60%, transparent);
+    backdrop-filter: blur(22px) saturate(145%);
+    -webkit-backdrop-filter: blur(22px) saturate(145%);
+    isolation: isolate;
+  }
+  .glass-depth::before {
+    content: "";
+    position: absolute;
+    inset-inline: 12%;
+    top: 0;
+    height: 1px;
+    pointer-events: none;
+    background: linear-gradient(90deg, transparent, var(--env-user-accent, var(--cyan)), transparent);
+    opacity: 0.7;
+  }
+
+  /* Deliberate typographic hierarchy, built only on the existing scale. */
+  .type-hero {
+    font-family: var(--font-display);
+    font-size: var(--text-5xl);
+    font-weight: 700;
+    line-height: 0.98;
+    letter-spacing: -0.05em;
+  }
+  .type-title {
+    font-family: var(--font-display);
+    font-size: var(--text-3xl);
+    font-weight: 700;
+    line-height: 1.06;
+    letter-spacing: -0.045em;
+  }
+  .type-label {
+    font-size: var(--text-xs);
+    font-weight: 700;
+    letter-spacing: 0.18em;
+    text-transform: uppercase;
+    color: var(--text-muted);
+  }
+  .type-lede {
+    font-size: var(--text-base);
+    line-height: 1.65;
+    color: var(--text-muted);
+  }
+  .type-mono {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+
+  /*
+   * Shared interaction contract. Every control — buttons, cards, nav, inputs,
+   * tabs, filters, modals and game controls — gets the same press, busy and
+   * result feedback from these attribute selectors. Real actions stay owned
+   * by the components; this layer only describes their states.
+   */
+  :where(button, [role="button"], [role="tab"], [role="option"], a:not(.no-interaction)) {
+    transition: transform var(--dur-press) var(--ease), border-color var(--dur-press) var(--ease),
+      background-color var(--dur-press) var(--ease), box-shadow var(--dur-press) var(--ease),
+      filter var(--dur-press) var(--ease);
+  }
+  :where(button, [role="button"], [role="tab"]):active:not(:disabled) {
+    transform: scale(0.985);
+  }
+  :where(button, [role="button"], input, select, textarea)[aria-busy="true"] {
+    cursor: progress;
+    opacity: 0.7;
+    pointer-events: none;
+  }
+  [data-status="success"] {
+    border-color: color-mix(in srgb, var(--success) 45%, transparent) !important;
+    box-shadow: 0 0 0 1px color-mix(in srgb, var(--success) 18%, transparent);
+  }
+  [data-status="error"] {
+    border-color: color-mix(in srgb, var(--danger) 55%, transparent) !important;
+    box-shadow: 0 0 0 1px color-mix(in srgb, var(--danger) 18%, transparent);
+  }
+  :where(input, select, textarea, [role="combobox"]):focus-visible {
+    border-color: color-mix(in srgb, var(--env-user-accent, var(--cyan)) 70%, transparent);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--env-user-accent, var(--cyan)) 14%, transparent);
+  }
+
+  /*
+   * Game cards: real artwork, a scene-matched accent, a pointer-following
+   * spotlight and restrained depth. Metadata animates in on hover/focus only;
+   * the play and favourite actions remain visible and usable by touch.
+   */
+  .game-tile {
+    position: relative;
+    isolation: isolate;
+    overflow: hidden;
+    border-radius: var(--radius-card);
+    border: 1px solid var(--hairline);
+    background: var(--surface);
+    box-shadow: var(--shadow-sm);
+    transform: perspective(1000px) rotateX(var(--tilt-x, 0deg)) rotateY(var(--tilt-y, 0deg))
+      translate3d(0, var(--lift, 0px), 0);
+    transition: transform 240ms var(--ease), border-color 240ms var(--ease), box-shadow 240ms var(--ease);
+    --card-accent: var(--cyan);
+  }
+  .game-tile::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    pointer-events: none;
+    opacity: 0;
+    background: radial-gradient(
+      240px circle at var(--spot-x, 50%) var(--spot-y, 50%),
+      color-mix(in srgb, var(--card-accent) 26%, transparent),
+      transparent 72%
+    );
+    transition: opacity 240ms var(--ease);
+  }
+  .game-tile:hover,
+  .game-tile:focus-within {
+    --lift: -4px;
+    border-color: color-mix(in srgb, var(--card-accent) 55%, transparent);
+    box-shadow: var(--shadow-lg), inset 0 1px 0 color-mix(in srgb, var(--text) 14%, transparent);
+  }
+  .game-tile:hover::after,
+  .game-tile:focus-within::after { opacity: 1; }
+  .game-tile[data-pressed="true"] { --lift: -1px; }
+  .game-tile[aria-busy="true"] { opacity: 0.72; pointer-events: none; }
+  .game-tile__play {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    padding: 0;
+    text-align: left;
+    border: 0;
+    background: transparent;
+    color: var(--text);
+  }
+  .game-tile__fav {
+    position: absolute;
+    z-index: 3;
+    top: 8px;
+    right: 8px;
+    display: grid;
+    min-width: var(--tap-min);
+    min-height: var(--tap-min);
+    place-items: center;
+    border-radius: 999px;
+    border: 1px solid color-mix(in srgb, var(--text) 22%, transparent);
+    background: color-mix(in srgb, var(--bg) 68%, transparent);
+    color: var(--text);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+  }
+  .game-tile__fav[aria-pressed="true"] {
+    color: var(--gold);
+    border-color: color-mix(in srgb, var(--gold) 65%, transparent);
+    background: color-mix(in srgb, var(--gold) 14%, color-mix(in srgb, var(--bg) 72%, transparent));
+  }
+  .game-tile__meta {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.16em;
+    text-transform: uppercase;
+    color: var(--text);
+  }
+  .game-tile__meta-dot {
+    width: 5px;
+    height: 5px;
+    border-radius: 999px;
+    background: var(--card-accent);
+    box-shadow: 0 0 8px var(--card-accent);
+  }
+  .game-tile__cta {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: var(--text-xs);
+    font-weight: 700;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: var(--card-accent);
+    opacity: 0;
+    transform: translateY(6px);
+    transition: opacity 220ms var(--ease), transform 220ms var(--ease);
+  }
+  .game-tile:hover .game-tile__cta,
+  .game-tile:focus-within .game-tile__cta,
+  .game-tile[data-touch="true"] .game-tile__cta {
+    opacity: 1;
+    transform: translateY(0);
+  }
+  @media (hover: none) {
+    .game-tile__cta { opacity: 1; transform: none; }
   }
 
   /*

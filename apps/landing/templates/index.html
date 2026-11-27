@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <meta name="theme-color" content="#0B0E14" />
+    <meta name="theme-color" content="#07090D" />
     <meta name="description" content="Aviator — provably fair crash game. Download the Android APK and verify its checksum." />
     <title>Aviator — Download for Android</title>
     <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}" />
@@ -17,7 +17,7 @@
             : saved;
           document.documentElement.dataset.theme = resolved;
           var m = document.querySelector('meta[name="theme-color"]');
-          if (m) m.setAttribute("content", resolved === "light" ? "#F5F7FA" : "#0B0E14");
+          if (m) m.setAttribute("content", resolved === "light" ? "#F5F7FB" : "#07090D");
         } catch (e) {}
       })();
     </script>

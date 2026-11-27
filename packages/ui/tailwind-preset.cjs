@@ -44,6 +44,8 @@ module.exports = {
         xl: "var(--text-xl)",
         "2xl": "var(--text-2xl)",
         "3xl": "var(--text-3xl)",
+        "4xl": "var(--text-4xl)",
+        "5xl": "var(--text-5xl)",
         multiplier: "var(--text-multiplier)",
       },
       spacing: { 1: "4px", 2: "8px", 3: "12px", 4: "16px", 6: "24px", 8: "32px" },

@@ -5,9 +5,10 @@
  * and a single lit edge per section. Components here are presentation-only —
  * all data and actions remain owned by the screens that use them.
  */
-import { useEffect, useRef, useState, type CSSProperties, type HTMLAttributes, type ReactNode } from "react";
-import { AlertTriangle, Inbox, LoaderCircle, Sparkles } from "lucide-react";
+import { useEffect, useRef, useState, type CSSProperties, type HTMLAttributes, type PointerEvent, type ReactNode } from "react";
+import { AlertTriangle, Inbox, LoaderCircle, Sparkles, Star } from "lucide-react";
 import { useReducedMotion } from "../lib/reduced-motion.js";
+import { sceneForGame } from "../lib/environment/environments.js";
 
 export type Artwork = {
   src: string;
@@ -347,51 +348,133 @@ export function DemoCreditNote({ className = "" }: { className?: string }) {
   );
 }
 
-/** Art-forward game tile. Artwork is unique per game and input is never a URL. */
+/**
+ * Art-forward game card. Artwork is unique per game, input is never a URL, and
+ * the room accent comes from the same environment map as the room backdrop.
+ * Favorites are the player's persisted Redux choice — never inferred.
+ */
 export function GameTile({
   code,
   name,
   enabled,
   onClick,
   featured = false,
+  favorite = false,
+  onFavoriteToggle,
+  busy = false,
 }: {
   code: string;
   name: string;
   enabled: boolean;
   onClick: () => void;
   featured?: boolean;
+  favorite?: boolean;
+  onFavoriteToggle?: () => void;
+  busy?: boolean;
 }) {
   const artwork = gameArt(code);
+  const scene = sceneForGame(code);
+  const reduce = useReducedMotion();
+  const tileRef = useRef<HTMLDivElement>(null);
+  const frameRef = useRef<number | null>(null);
+
+  useEffect(() => () => {
+    if (frameRef.current !== null) cancelAnimationFrame(frameRef.current);
+  }, []);
+
+  const onMove = (event: PointerEvent<HTMLDivElement>) => {
+    if (reduce || busy || event.pointerType === "touch") return;
+    const { clientX, clientY } = event;
+    if (frameRef.current !== null) cancelAnimationFrame(frameRef.current);
+    frameRef.current = requestAnimationFrame(() => {
+      frameRef.current = null;
+      const el = tileRef.current;
+      if (!el) return;
+      const rect = el.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      const px = (clientX - rect.left) / rect.width;
+      const py = (clientY - rect.top) / rect.height;
+      el.style.setProperty("--spot-x", `${(px * 100).toFixed(1)}%`);
+      el.style.setProperty("--spot-y", `${(py * 100).toFixed(1)}%`);
+      el.style.setProperty("--tilt-y", `${((px - 0.5) * 5).toFixed(2)}deg`);
+      el.style.setProperty("--tilt-x", `${((0.5 - py) * 4).toFixed(2)}deg`);
+    });
+  };
+
+  const clearMotion = () => {
+    if (frameRef.current !== null) {
+      cancelAnimationFrame(frameRef.current);
+      frameRef.current = null;
+    }
+    const el = tileRef.current;
+    if (!el) return;
+    el.style.setProperty("--tilt-x", "0deg");
+    el.style.setProperty("--tilt-y", "0deg");
+    el.removeAttribute("data-pressed");
+  };
+
+  const onDown = (event: PointerEvent<HTMLDivElement>) => {
+    if (event.pointerType === "touch") tileRef.current?.setAttribute("data-touch", "true");
+    tileRef.current?.setAttribute("data-pressed", "true");
+  };
+
   return (
-    <button
-      type="button"
-      onClick={onClick}
-      disabled={!enabled}
-      aria-label={`Play ${name}`}
-      className={`group relative flex overflow-hidden rounded-[var(--radius-card)] border border-[var(--hairline)] bg-[var(--surface)] text-left shadow-sm transition-all duration-sheet ease-out hover:-translate-y-1 hover:border-[color-mix(in_srgb,var(--cyan)_45%,transparent)] hover:shadow-md active:translate-y-0 disabled:cursor-not-allowed disabled:opacity-55 ${
-        featured ? "min-h-[260px]" : "min-h-[196px]"
-      }`}
+    <div
+      ref={tileRef}
+      className={`game-tile ${featured ? "min-h-[260px]" : "min-h-[196px]"}`}
+      style={{ "--card-accent": `var(${scene.accent})` } as CSSProperties}
+      aria-busy={busy || undefined}
+      data-scene={scene.id}
+      onPointerMove={onMove}
+      onPointerDown={onDown}
+      onPointerUp={clearMotion}
+      onPointerCancel={clearMotion}
+      onPointerLeave={clearMotion}
     >
-      <div aria-hidden className="absolute inset-0">
-        <ArtImage artwork={artwork} />
-        <div className="absolute inset-0 bg-gradient-to-t from-[var(--bg)] via-[color-mix(in_srgb,var(--bg)_45%,transparent)] to-transparent" />
-      </div>
-      <div className="relative flex flex-1 flex-col justify-end p-4">
-        <span className="mb-2 w-fit rounded-full border border-[color-mix(in_srgb,var(--text)_24%,transparent)] bg-[color-mix(in_srgb,var(--bg)_60%,transparent)] px-2.5 py-1 text-[10px] font-bold uppercase tracking-[0.16em] text-[var(--text)] backdrop-blur-sm">
-          {enabled ? "Available" : "Coming soon"}
-        </span>
-        <div className="flex items-end justify-between gap-2">
-          <span className={`font-display font-bold text-[var(--text)] ${featured ? "text-[var(--text-2xl)]" : "text-[var(--text-lg)]"}`}>
-            {name}
-          </span>
-          {enabled ? (
-            <span aria-hidden className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-[var(--cyan)] text-[var(--bg)] shadow-[0_0_20px_color-mix(in_srgb,var(--cyan)_45%,transparent)] transition-transform group-hover:translate-x-0.5">
-              →
-            </span>
-          ) : null}
+      <button
+        type="button"
+        className="game-tile__play"
+        onClick={onClick}
+        disabled={!enabled || busy}
+        aria-label={`Play ${name}`}
+      >
+        <div aria-hidden className="absolute inset-0">
+          <ArtImage artwork={artwork} />
+          <div className="absolute inset-0 bg-gradient-to-t from-[var(--bg)] via-[color-mix(in_srgb,var(--bg)_48%,transparent)] to-transparent" />
         </div>
-      </div>
-    </button>
+        <div className="relative flex h-full flex-col justify-end p-4">
+          <span className="game-tile__meta mb-2 w-fit rounded-full border border-[color-mix(in_srgb,var(--text)_24%,transparent)] bg-[color-mix(in_srgb,var(--bg)_64%,transparent)] px-2.5 py-1 backdrop-blur-sm">
+            <span aria-hidden className="game-tile__meta-dot" />
+            {busy ? "Opening" : enabled ? "Available" : "Coming soon"}
+          </span>
+          <div className="flex items-end justify-between gap-2">
+            <span className={`font-display font-bold text-[var(--text)] ${featured ? "text-[var(--text-2xl)]" : "text-[var(--text-lg)]"}`}>
+              {name}
+            </span>
+            {enabled ? (
+              <span aria-hidden className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-[color-mix(in_srgb,var(--card-accent)_90%,transparent)] text-[var(--bg)] shadow-[0_0_20px_color-mix(in_srgb,var(--card-accent)_45%,transparent)]">
+                {busy ? <LoaderCircle size={17} className="animate-spin" /> : "→"}
+              </span>
+            ) : null}
+          </div>
+          <span className="game-tile__cta mt-2" aria-hidden>
+            {scene.label} <span>↗</span>
+          </span>
+        </div>
+      </button>
+      {onFavoriteToggle ? (
+        <button
+          type="button"
+          className="game-tile__fav"
+          onClick={onFavoriteToggle}
+          aria-pressed={favorite}
+          aria-label={`${favorite ? "Remove" : "Add"} ${name} ${favorite ? "from" : "to"} favorites`}
+          disabled={busy}
+        >
+          <Star size={17} fill={favorite ? "currentColor" : "none"} aria-hidden />
+        </button>
+      ) : null}
+    </div>
   );
 }
 
