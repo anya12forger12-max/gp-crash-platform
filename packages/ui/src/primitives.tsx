@@ -1,39 +1,97 @@
 import { forwardRef } from "react";
-import type { HTMLAttributes, ReactNode } from "react";
+import type { CSSProperties, HTMLAttributes, ReactNode } from "react";
 import { useTilt } from "./interactions.js";
+import { Icon, type IconName } from "./icons.js";
+import { Button } from "./button.js";
 
 /* ---------- surfaces ---------- */
 
-export function Card({
-  className = "",
-  interactive = false,
-  children,
-  ...rest
-}: HTMLAttributes<HTMLDivElement> & { interactive?: boolean; children?: ReactNode }) {
+export type CardVariant =
+  | "standard"
+  | "glass"
+  | "holographic"
+  | "elevated"
+  | "cinematic"
+  | "game"
+  | "vip"
+  | "tournament"
+  | "stats"
+  | "notification"
+  | "profile"
+  | "promotional"
+  | "widget";
+
+export type CardAccent = "cyan" | "blue" | "purple" | "pink" | "gold";
+
+const CARD_VARIANTS: Record<CardVariant, string> = {
+  standard: "",
+  glass: "",
+  holographic: "ds-card--holographic",
+  elevated: "ds-card--elevated",
+  cinematic: "ds-card--cinematic",
+  game: "ds-card--game",
+  vip: "ds-card--vip",
+  tournament: "ds-card--tournament",
+  stats: "ds-card--stats",
+  notification: "ds-card--notification",
+  profile: "ds-card--profile",
+  promotional: "ds-card--promotional",
+  widget: "ds-card--widget",
+};
+
+export interface CardProps extends HTMLAttributes<HTMLDivElement> {
+  variant?: CardVariant;
+  accent?: CardAccent;
+  interactive?: boolean;
+  children?: ReactNode;
+}
+
+export const Card = forwardRef<HTMLDivElement, CardProps>(function Card(
+  { className = "", variant = "standard", accent, interactive = false, children, style, ...rest },
+  forwardedRef,
+) {
   const tiltRef = useTilt(7, interactive);
   const ref = (node: HTMLDivElement | null) => {
     tiltRef.current = node;
+    if (typeof forwardedRef === "function") forwardedRef(node);
+    else if (forwardedRef) forwardedRef.current = node;
   };
+  const accentStyle = accent
+    ? ({ "--ds-card-accent": `var(--brand-${accent})`, ...style } as CSSProperties)
+    : style;
   return (
     <div
       ref={ref}
       data-interactive={interactive ? "card" : undefined}
-      className={`panel relative overflow-hidden rounded-[var(--radius-card)] transition-[transform,box-shadow,border-color] duration-press ease-out ${interactive ? "neo-interactive-card cursor-pointer hover:shadow-md" : ""} ${className}`}
+      className={[
+        "panel ds-card ds-focusable",
+        CARD_VARIANTS[variant],
+        variant === "glass" ? "glass" : "",
+        interactive ? "ds-card--interactive ds-sweep" : "",
+        className,
+      ]
+        .filter(Boolean)
+        .join(" ")}
+      style={accentStyle}
       {...rest}
     >
-      {interactive ? (
-        <span
-          aria-hidden
-          className="pointer-events-none absolute inset-0 opacity-0 transition-opacity duration-press neo-card-glare"
-          style={{
-            background:
-              "radial-gradient(circle at var(--glare-x, 50%) var(--glare-y, 50%), color-mix(in srgb, white 18%, transparent), transparent 42%)",
-          }}
-        />
-      ) : null}
+      {interactive ? <span aria-hidden className="ds-sweep" /> : null}
       {children}
     </div>
   );
+});
+
+export function CardHeader({ className = "", children, ...rest }: HTMLAttributes<HTMLDivElement>) {
+  return <div className={`ds-card__header ${className}`.trim()} {...rest}>{children}</div>;
+}
+export function CardBody({ className = "", children, ...rest }: HTMLAttributes<HTMLDivElement>) {
+  return <div className={`ds-card__body ${className}`.trim()} {...rest}>{children}</div>;
+}
+export function CardFooter({ className = "", children, ...rest }: HTMLAttributes<HTMLDivElement>) {
+  return <div className={`ds-card__footer ${className}`.trim()} {...rest}>{children}</div>;
+}
+export function CardMedia({ className = "", children, ...rest }: HTMLAttributes<HTMLDivElement>) {
+  return <div className={`ds-card__media ${className}`.trim()} {...rest}>{children}</div>;
 }
 
 export function SectionTitle({
@@ -48,10 +106,8 @@ export function SectionTitle({
   return (
     <div className="mb-3 flex items-end justify-between gap-3">
       <div className="min-w-0">
-        {eyebrow ? (
-          <p className="mb-1 text-[10px] font-bold uppercase tracking-[0.18em] text-[var(--accent)]">{eyebrow}</p>
-        ) : null}
-        <h2 className="flex items-center gap-2 font-display text-[var(--text-lg)] font-bold tracking-tight text-[var(--text)]">
+        {eyebrow ? <p className="ds-meta mb-1" style={{ color: "var(--accent)" }}>{eyebrow}</p> : null}
+        <h2 className="ds-heading flex items-center gap-2 text-[var(--text-strong)]">
           <span aria-hidden className="h-4 w-1 rounded-full bg-brand" />
           {children}
         </h2>
@@ -96,7 +152,7 @@ export function Badge({
         <span className="relative flex h-2 w-2">
           <span
             className={`absolute inline-flex h-full w-full rounded-full bg-[var(--danger)] ${
-              pulse ? "animate-ping" : ""
+              pulse && !prefersReducedMotionSync() ? "animate-ping" : ""
             }`}
           />
           <span className="relative inline-flex h-2 w-2 rounded-full bg-[var(--danger)]" />
@@ -105,6 +161,12 @@ export function Badge({
       {children}
     </span>
   );
+}
+
+function prefersReducedMotionSync(): boolean {
+  return typeof window !== "undefined" && typeof window.matchMedia === "function"
+    ? window.matchMedia("(prefers-reduced-motion: reduce)").matches
+    : false;
 }
 
 export function Chip({
@@ -119,11 +181,10 @@ export function Chip({
       aria-pressed={active}
       data-interactive="chip"
       className={[
-        "min-h-11 shrink-0 rounded-[var(--radius-chip)] border px-3 text-[var(--text-sm)] font-semibold",
-        "transition-all duration-press ease-out active:scale-[0.97]",
+        "ds-button ds-button--sm ds-focusable min-h-11 shrink-0 rounded-[var(--radius-chip)]",
         active
-          ? "border-transparent bg-brand text-white shadow-glow"
-          : "border-[var(--border)] bg-[var(--surface-2)] text-[var(--text-muted)] hover:border-[color-mix(in_srgb,var(--primary)_45%,transparent)] hover:text-[var(--text)]",
+          ? "ds-button--primary"
+          : "ds-button--secondary text-[var(--text-muted)]",
         className,
       ].join(" ")}
       {...rest}
@@ -135,28 +196,81 @@ export function Chip({
 
 /* ---------- states ---------- */
 
-export function Skeleton({ className = "" }: { className?: string }) {
-  return <div aria-hidden className={`skeleton-shimmer rounded-[var(--radius-input)] ${className}`} />;
+export function Skeleton({
+  className = "",
+  width,
+  height,
+  circle = false,
+}: {
+  className?: string;
+  width?: number | string;
+  height?: number | string;
+  circle?: boolean;
+}) {
+  return (
+    <div
+      aria-hidden
+      className={`ds-skeleton ${circle ? "rounded-full" : ""} ${className}`.trim()}
+      style={{ width, height }}
+    />
+  );
+}
+
+export function SkeletonText({ lines = 3, className = "" }: { lines?: number; className?: string }) {
+  return (
+    <div className={`flex flex-col gap-2 ${className}`.trim()} aria-hidden>
+      {Array.from({ length: lines }, (_, i) => (
+        <Skeleton key={i} height={12} width={i === lines - 1 ? "62%" : "100%"} />
+      ))}
+    </div>
+  );
+}
+
+export function DashboardSkeleton({ cards = 3 }: { cards?: number }) {
+  return (
+    <div className="flex flex-col gap-[var(--space-4)]" role="status" aria-label="Loading dashboard">
+      <div className="grid gap-[var(--space-3)] sm:grid-cols-2 xl:grid-cols-3">
+        {Array.from({ length: cards }, (_, i) => (
+          <Card key={i} variant="widget"><Skeleton height={18} width="60%" /><SkeletonText lines={2} /></Card>
+        ))}
+      </div>
+      <Card variant="stats"><Skeleton height={140} /></Card>
+    </div>
+  );
+}
+
+export function ImagePlaceholder({ label = "Loading image", className = "" }: { label?: string; className?: string }) {
+  return (
+    <div role="status" aria-label={label} className={`ds-skeleton grid place-items-center ${className}`.trim()}>
+      <Icon name="spark" size={24} />
+    </div>
+  );
+}
+
+export function StateArt({ name = "spark", tone = "default" }: { name?: IconName; tone?: "default" | "error" }) {
+  return (
+    <div className={`ds-state__art ${tone === "error" ? "text-[var(--danger)]" : ""}`.trim()}>
+      <Icon name={name} size={28} />
+    </div>
+  );
 }
 
 export function EmptyState({
-  icon = "🎲",
+  icon,
   title,
   message,
   action,
 }: {
-  icon?: string;
+  icon?: ReactNode;
   title: string;
   message?: string;
   action?: ReactNode;
 }) {
   return (
-    <div className="flex flex-col items-center gap-2 px-6 py-10 text-center animate-fade-up">
-      <div aria-hidden className="grid h-16 w-16 place-items-center rounded-2xl bg-[var(--grad-glass)] text-3xl shadow-md ring-1 ring-[var(--hairline)]">
-        {icon}
-      </div>
-      <p className="mt-1 font-display text-[var(--text-base)] font-bold text-[var(--text)]">{title}</p>
-      {message ? <p className="max-w-xs text-[var(--text-sm)] text-[var(--text-muted)]">{message}</p> : null}
+    <div className="ds-state animate-fade-up">
+      {icon === undefined ? <StateArt name="spark" /> : typeof icon === "string" ? <span aria-hidden className="text-3xl">{icon}</span> : icon}
+      <p className="ds-state__title">{title}</p>
+      {message ? <p className="ds-state__body">{message}</p> : null}
       {action ? <div className="mt-2">{action}</div> : null}
     </div>
   );
@@ -164,20 +278,44 @@ export function EmptyState({
 
 export function ErrorState({ message, onRetry }: { message: string; onRetry?: () => void }) {
   return (
-    <div role="alert" className="flex flex-col items-center gap-3 px-6 py-10 text-center animate-fade-up">
-      <div aria-hidden className="grid h-16 w-16 place-items-center rounded-2xl bg-[color-mix(in_srgb,var(--danger)_14%,transparent)] text-3xl ring-1 ring-[color-mix(in_srgb,var(--danger)_30%,transparent)]">
-        ⚠️
-      </div>
-      <p className="max-w-sm text-[var(--text-sm)] text-[var(--text-muted)]">{message}</p>
+    <div role="alert" className="ds-state ds-state--error animate-fade-up">
+      <StateArt name="alert" tone="error" />
+      <p className="ds-state__body">{message}</p>
       {onRetry ? (
-        <button
-          type="button"
-          onClick={onRetry}
-          className="min-h-11 rounded-[var(--radius-input)] border border-[var(--border)] bg-[var(--surface-2)] px-4 text-[var(--text-sm)] font-bold text-[var(--text)] transition-colors hover:border-[var(--primary)]"
-        >
-          Retry
-        </button>
+        <Button variant="secondary" size="sm" onClick={onRetry} leftIcon="refresh">Retry</Button>
       ) : null}
+    </div>
+  );
+}
+
+export function LoadingState({ label = "Loading", detail }: { label?: string; detail?: string }) {
+  return (
+    <div role="status" aria-live="polite" className="ds-state">
+      <StateArt name="bolt" />
+      <p className="ds-state__title">{label}</p>
+      {detail ? <p className="ds-state__body">{detail}</p> : null}
+    </div>
+  );
+}
+
+export function ConnectionState({
+  online,
+  reconnecting = false,
+  onRetry,
+}: {
+  online: boolean;
+  reconnecting?: boolean;
+  onRetry?: () => void;
+}) {
+  if (online) return null;
+  return (
+    <div role="status" className="flex flex-col items-center gap-2 px-4 py-3 text-center">
+      <div className="flex items-center gap-2 text-[var(--text-sm)] font-bold text-[var(--warning)]">
+        <Icon name="offline" size={18} />
+        {reconnecting ? "Reconnecting…" : "You are offline"}
+      </div>
+      <p className="ds-state__body">Actions are paused until the connection is restored.</p>
+      {onRetry ? <Button variant="secondary" size="sm" onClick={onRetry} leftIcon="refresh">Try again</Button> : null}
     </div>
   );
 }
@@ -189,7 +327,7 @@ export function OfflineBanner({ online }: { online: boolean }) {
       role="status"
       className="flex items-center justify-center gap-2 bg-warning px-3 py-1.5 text-[var(--text-xs)] font-bold text-[var(--on-warning)]"
     >
-      <span aria-hidden>📡</span> You&apos;re offline — actions are paused until you reconnect
+      <Icon name="offline" size={14} /> You&apos;re offline — actions are paused until you reconnect
     </div>
   );
 }

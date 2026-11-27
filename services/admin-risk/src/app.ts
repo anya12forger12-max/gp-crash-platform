@@ -70,7 +70,7 @@ export async function buildAdminService(opts: AdminAppBuildOptions): Promise<Fas
   const walletApi = env.WALLET_URL ? new WalletInternalClient(env.WALLET_URL, env.SERVICE_TOKEN) : null;
   const gameApi = env.GAME_URL ? new GameInternalClient(env.GAME_URL, env.SERVICE_TOKEN) : null;
   const paymentApi = env.PAYMENT_URL ? new PaymentInternalClient(env.PAYMENT_URL, env.SERVICE_TOKEN, opts.fetchImpl ?? fetch) : null;
-  const otaApi = env.OTA_URL ? new OtaInternalClient(env.OTA_URL, env.SERVICE_TOKEN) : null;
+  const otaApi = env.OTA_URL ? new OtaInternalClient(env.OTA_URL, env.SERVICE_TOKEN, opts.fetchImpl ?? fetch) : null;
   const supportApi = env.SUPPORT_URL ? new SupportInternalClient(env.SUPPORT_URL, env.SERVICE_TOKEN, opts.fetchImpl ?? fetch) : null;
 
   /**
@@ -587,7 +587,9 @@ export async function buildAdminService(opts: AdminAppBuildOptions): Promise<Fas
     const bundles = await otaApi.listBundles();
     if (bundles === null) return deny(reply, 502, ERROR_CODES.SERVICE_UNAVAILABLE, "ota service unreachable");
     await audit(admin.id, admin.ip, admin.ua, { action: "BUNDLE_LIST", targetResource: "bundle" });
-    return pub(reply, { bundles });
+    // OTA already returns `data: { items }`. Re-wrapping it left the admin page
+    // reading `r.items === undefined` and stuck on its loading skeleton.
+    return pub(reply, bundles);
   });
 
   app.post("/v1/admin/bundles", { preHandler: requireRole(["superadmin"]) }, async (req, reply) => {
@@ -749,16 +751,19 @@ export class PaymentInternalClient {
 }
 
 export class OtaInternalClient {
-  constructor(private readonly base: string, private readonly token: string) {}
+  constructor(private readonly base: string, private readonly token: string, private readonly fetchImpl: typeof fetch = fetch) {}
 
-  async listBundles(): Promise<unknown> {
-    return internalRequest("GET", this.base, "/internal/bundles", this.token);
+  async listBundles(): Promise<{ items: unknown[] } | null> {
+    return internalRequest<{ items: unknown[] }>("GET", this.base, "/internal/bundles", this.token, undefined, this.fetchImpl);
   }
   async publishBundle(bundle: unknown): Promise<boolean> {
-    return (await internalRequest("POST", this.base, "/internal/bundles", this.token, { bundle })) !== null;
+    // admin-risk already unwrapped the operator's `{ bundle }` body. OTA's
+    // /internal/bundles validates flat fields; wrapping again produced a 400
+    // that internalRequest turned into a permanent 502 at the admin boundary.
+    return (await internalRequest("POST", this.base, "/internal/bundles", this.token, bundle, this.fetchImpl)) !== null;
   }
   async setBundleActive(id: string, active: boolean): Promise<boolean> {
-    return (await internalRequest("PATCH", this.base, `/internal/bundles/${id}`, this.token, { active })) !== null;
+    return (await internalRequest("PATCH", this.base, `/internal/bundles/${id}`, this.token, { active }, this.fetchImpl)) !== null;
   }
 }
 

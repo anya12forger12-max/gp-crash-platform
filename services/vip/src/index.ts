@@ -6,7 +6,7 @@ import { EventBus } from "@gp/event-bus";
 import { vipEnvSchema } from "./env.js";
 import { PgVipRepository } from "./repo.js";
 import { buildVipService } from "./app.js";
-import { rakebackFor } from "./vip.js";
+import { createBetSettledConsumer } from "./consumer.js";
 
 const env = loadEnv(vipEnvSchema);
 const pool = new pg.Pool({ connectionString: env.DATABASE_URL, max: 5 });
@@ -42,22 +42,7 @@ const app = await buildVipService({ env, repo, wallet, publish: (t, p) => bus.pu
  * the balance moves when the player claims, so an outage never silently pays out.
  */
 const stopConsuming = await bus.subscribe(
-  async (envelope) => {
-    const p = envelope.payload as { userId?: string; amount?: string; status?: string; multiplier?: string };
-    if (!p.userId || p.status !== "cashed_out") return;
-    const tiers = await repo.listTiers();
-    if (tiers.length === 0) return;
-    const existing = await repo.getProgress(p.userId);
-    if (!existing) await repo.ensureProgress(p.userId, tiers[0]!.id);
-    const { currentTier } = await import("./vip.js");
-    const progress = (await repo.getProgress(p.userId))!;
-    const tier = currentTier(tiers, progress.totalWagered);
-    await repo.addWagered(p.userId, p.amount ?? "0");
-    const rakeback = rakebackFor(p.amount ?? "0", tier.rakebackPercent);
-    if (new (await import("decimal.js")).Decimal(rakeback).gt(0)) {
-      await repo.addRakeback(p.userId, rakeback);
-    }
-  },
+  createBetSettledConsumer(repo),
   ["bet.settled"],
   { group: "vip-consumers", consumer: `vip-${process.pid}`, maxRetries: 5, blockMs: 5000 },
 );

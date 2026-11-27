@@ -7,6 +7,7 @@ import {
   Trophy, Gift, Flame, Wallet, ChevronRight, Plane, Spade, Club,
   CircleDot, Coins, Rocket, BadgeCheck
 } from "lucide-react";
+import { buttonClasses } from "@gp/ui";
 import { AppShell } from "../../components/app-shell.js";
 import { SplashScreen } from "../auth/splash-screen.js";
 import type { RootState } from "../../app/store.js";
@@ -69,12 +70,15 @@ function JackpotCounter() {
 }
 
 function NeonButton({ children, variant = "primary", onClick, href, className = "" }: { children: React.ReactNode; variant?: "primary" | "ghost"; onClick?: () => void; href?: string; className?: string }) {
-  const base = "inline-flex items-center justify-center gap-2 rounded-xl px-6 py-3 font-display text-sm font-bold tracking-wide transition-all duration-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#38BDF8]";
-  const styles = variant === "primary"
-    ? "bg-[linear-gradient(135deg,#0EA5E9,#1E3A8A)] text-white shadow-[0_0_24px_rgba(14,165,233,.35)] hover:shadow-[0_0_36px_rgba(14,165,233,.55)] hover:-translate-y-0.5"
-    : "glass-panel text-white hover:border-[#38BDF8]/60 hover:shadow-[0_0_24px_rgba(56,189,248,.2)] hover:-translate-y-0.5";
-  if (href) return <a href={href} className={`${base} ${styles} ${className}`}>{children}</a>;
-  return <button type="button" onClick={onClick} className={`${base} ${styles} ${className}`}>{children}</button>;
+  const classes = buttonClasses({ variant: variant === "ghost" ? "ghost" : "cinematic", size: "md", className });
+  const content = (
+    <>
+      <span aria-hidden className="ds-button__sheen" />
+      <span className="relative inline-flex items-center gap-2">{children}</span>
+    </>
+  );
+  if (href) return <a href={href} className={classes}>{content}</a>;
+  return <button type="button" onClick={onClick} className={classes}>{content}</button>;
 }
 
 function SectionHeading({ eyebrow, title, body, align = "center" }: { eyebrow: string; title: string; body: string; align?: "center" | "left" }) {
@@ -113,22 +117,26 @@ export function LandingScreen() {
   };
 
   return (
-    <div className="min-h-full bg-[#07070D] text-white">
+    <div id="main" className="min-h-full bg-[var(--bg)] text-[var(--text)]">
+      <a href="#main" className="sr-only min-h-[var(--tap-min)] items-center focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[80] focus:inline-flex focus:rounded-lg focus:bg-[var(--surface-2)] focus:px-4 focus:py-2 focus:font-bold focus:text-[var(--text)]">
+        Skip to content
+      </a>
+
       {toast && (
         <div
           role="status"
           aria-live="polite"
           aria-atomic="true"
-          className="pointer-events-none fixed right-4 top-4 z-[70] glass-panel neon-border-cyan rounded-xl px-4 py-3 text-sm font-semibold text-[#38BDF8] shadow-lg"
+          className="pointer-events-none fixed right-4 top-4 z-[70] glass-panel neon-border-cyan rounded-xl px-4 py-3 text-sm font-semibold text-[var(--cyan)] shadow-lg"
         >
           {toast}
         </div>
       )}
 
       {/* NAV */}
-      <header className="fixed inset-x-0 top-0 z-50 border-b border-white/10 bg-[#07070D]/65 backdrop-blur-xl">
+      <header className="fixed inset-x-0 top-0 z-50 border-b border-[var(--hairline)] bg-[color-mix(in_srgb,var(--bg)_62%,transparent)] backdrop-blur-xl">
         <div className="mx-auto flex max-w-7xl items-center justify-between px-4 py-3 sm:px-6">
-          <a href="#home" aria-label="Aviator home" className="flex items-center gap-3">
+          <a href="#home" aria-label="Aviator home" className="flex min-h-[var(--tap-min)] items-center gap-3 rounded-lg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--cyan)]">
             <span className="relative grid h-10 w-10 place-items-center rounded-xl bg-[linear-gradient(135deg,#0EA5E9,#1E3A8A)] shadow-[0_0_24px_rgba(14,165,233,.45)]">
               <Plane size={20} />
               <span className="absolute inset-0 rounded-xl ring-1 ring-white/30" />
@@ -138,28 +146,28 @@ export function LandingScreen() {
               <div className="text-[10px] tracking-[0.28em] text-[#38BDF8]">CRASH DEMO</div>
             </div>
           </a>
-          <nav className="hidden items-center gap-6 lg:flex">
+          <nav aria-label="Primary" className="hidden items-center gap-6 lg:flex">
             {NAV.map((item) => (
-              <a key={item.label} href={item.href} className="group relative text-xs font-bold tracking-[0.2em] text-white/80 hover:text-white">
+              <a key={item.label} href={item.href} className="group relative inline-flex min-h-[var(--tap-min)] items-center rounded text-xs font-bold tracking-[0.2em] text-[var(--text-muted)] hover:text-[var(--text)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[var(--cyan)]">
                 {item.label}
-                <span className="absolute -bottom-2 left-0 h-[2px] w-0 bg-[linear-gradient(90deg,#38BDF8,#FFD700)] transition-all duration-300 group-hover:w-full" />
+                <span className="absolute -bottom-2 left-0 h-[2px] w-0 bg-[var(--grad-signature)] transition-all duration-300 group-hover:w-full group-focus-visible:w-full" />
               </a>
             ))}
           </nav>
           <div className="hidden items-center gap-3 lg:flex">
-            <div className="glass-panel rounded-xl px-3 py-2 text-xs font-bold text-[#FFD700]"><Wallet size={14} className="mr-1 inline" />{demoCredits.toLocaleString()} DEMO</div>
-            <button onClick={() => navigate("/login")} className="rounded-xl px-4 py-2 text-sm font-bold text-white/85 hover:text-white">LOGIN</button>
+            <div className="glass-panel inline-flex min-h-[var(--tap-min)] items-center rounded-xl px-3 py-2 text-xs font-bold text-[var(--warning)]"><Wallet size={14} className="mr-1 inline" />{demoCredits.toLocaleString()} DEMO</div>
+            <button onClick={() => navigate("/login")} className="inline-flex min-h-[var(--tap-min)] items-center rounded-xl px-4 py-2 text-sm font-bold text-[var(--text)] hover:text-[var(--cyan)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--cyan)]">LOGIN</button>
             <NeonButton onClick={() => navigate("/register")} className="!px-4 !py-2">SIGN UP</NeonButton>
           </div>
-          <button className="lg:hidden glass-panel rounded-lg p-2" onClick={() => setMenuOpen((v) => !v)} aria-label="Toggle menu">
+          <button className="lg:hidden glass-panel inline-flex min-h-[var(--tap-min)] min-w-[var(--tap-min)] items-center justify-center rounded-lg p-2" onClick={() => setMenuOpen((v) => !v)} aria-label="Toggle menu">
             {menuOpen ? <X size={20} /> : <Menu size={20} />}
           </button>
         </div>
         {menuOpen && (
           <div className="glass-panel mx-4 mb-4 grid gap-2 rounded-2xl p-4 lg:hidden">
-            {NAV.map((item) => <a key={item.label} href={item.href} onClick={() => setMenuOpen(false)} className="rounded-lg px-3 py-2 text-sm font-bold tracking-wider hover:bg-white/5">{item.label}</a>)}
+            {NAV.map((item) => <a key={item.label} href={item.href} onClick={() => setMenuOpen(false)} className="inline-flex min-h-[var(--tap-min)] items-center rounded-lg px-3 py-2 text-sm font-bold tracking-wider hover:bg-[color-mix(in_srgb,var(--text)_6%,transparent)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--cyan)]">{item.label}</a>)}
             <div className="mt-2 grid grid-cols-2 gap-2">
-              <button onClick={() => navigate("/login")} className="glass-panel rounded-xl px-4 py-2 text-sm font-bold">LOGIN</button>
+              <button onClick={() => navigate("/login")} className="glass-panel inline-flex min-h-[var(--tap-min)] items-center justify-center rounded-xl px-4 py-2 text-sm font-bold focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--cyan)]">LOGIN</button>
               <NeonButton onClick={() => navigate("/register")} className="!px-4 !py-2">SIGN UP</NeonButton>
             </div>
           </div>
@@ -271,7 +279,7 @@ export function LandingScreen() {
                   <p className="mt-3 min-h-[72px] text-sm leading-relaxed text-[var(--text-muted)]">{game.desc}</p>
                   <div className="mt-5 flex items-center justify-between">
                     <div className="flex gap-1">{[0,1,2,3,4].map((s) => <span key={s} className="h-1.5 w-6 rounded-full" style={{ background: s < 4 ? game.color : 'rgba(255,255,255,.12)' }} />)}</div>
-                    <button onClick={() => { notify(`${game.title} demo loaded. Simulated credits only.`); claimDemo(); }} className="inline-flex items-center gap-2 rounded-xl border px-4 py-2 text-xs font-bold tracking-wider transition hover:text-black" style={{ borderColor: `${game.color}66`, color: game.color }} onMouseEnter={(e) => { e.currentTarget.style.background = game.color; e.currentTarget.style.color = '#07070D'; }} onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent'; e.currentTarget.style.color = game.color; }}>
+                    <button onClick={() => { notify(`${game.title} demo loaded. Simulated credits only.`); claimDemo(); }} className="inline-flex min-h-[var(--tap-min)] items-center gap-2 rounded-xl border px-4 py-2 text-xs font-bold tracking-wider transition hover:text-black focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--cyan)]" style={{ borderColor: `${game.color}66`, color: game.color }} onMouseEnter={(e) => { e.currentTarget.style.background = game.color; e.currentTarget.style.color = '#07070D'; }} onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent'; e.currentTarget.style.color = game.color; }}>
                       <Play size={14} /> PLAY DEMO
                     </button>
                   </div>
@@ -298,7 +306,7 @@ export function LandingScreen() {
                     <p className="text-[11px] font-bold tracking-[0.28em]" style={{ color: promo.accent }}>DEMO BONUS</p>
                     <h3 className="mt-2 font-display text-2xl font-extrabold">{promo.title}</h3>
                     <p className="mt-3 text-sm leading-relaxed text-[var(--text-muted)]">{promo.body}</p>
-                    <button onClick={() => { claimDemo(); notify(`${promo.title} activated (demo).`); }} className="mt-5 inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-bold tracking-wider text-[#07070D] transition hover:-translate-y-0.5" style={{ background: promo.accent, boxShadow: `0 0 24px ${promo.accent}44` }}>
+                    <button onClick={() => { claimDemo(); notify(`${promo.title} activated (demo).`); }} className="mt-5 inline-flex min-h-[var(--tap-min)] items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-bold tracking-wider text-[#07070D] transition hover:-translate-y-0.5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--cyan)]" style={{ background: promo.accent, boxShadow: `0 0 24px ${promo.accent}44` }}>
                       {promo.cta} <ArrowRight size={14} />
                     </button>
                   </div>
@@ -326,7 +334,7 @@ export function LandingScreen() {
                     <li key={perk} className="flex items-start gap-2 text-sm text-[var(--text-muted)]"><span className="mt-1 h-1.5 w-1.5 rounded-full" style={{ background: tier.color }} />{perk}</li>
                   ))}
                 </ul>
-                <button onClick={() => notify(`${tier.name} preview unlocked (demo).`)} className="mt-6 w-full rounded-xl border px-4 py-2.5 text-xs font-bold tracking-wider transition hover:-translate-y-0.5" style={{ borderColor: `${tier.color}55`, color: tier.color }}>
+                <button onClick={() => notify(`${tier.name} preview unlocked (demo).`)} className="mt-6 inline-flex min-h-[var(--tap-min)] w-full items-center justify-center rounded-xl border px-4 py-2.5 text-xs font-bold tracking-wider transition hover:-translate-y-0.5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--cyan)]" style={{ borderColor: `${tier.color}55`, color: tier.color }}>
                   VIEW TIER
                 </button>
               </motion.div>
@@ -372,13 +380,24 @@ export function LandingScreen() {
             <div className="font-display text-lg font-extrabold tracking-[0.08em]">AVIATOR</div>
             <div className="mt-1 text-xs text-[var(--text-muted)]">© Aviator Demo. Fictional experience with simulated credits. No real-money gambling, deposits, withdrawals, or payment processing.</div>
           </div>
-          <div className="flex flex-wrap gap-4 text-xs font-semibold text-white/65">
-            <a href="#games" className="hover:text-[#38BDF8]">Games</a>
-            <a href="#promotions" className="hover:text-[#38BDF8]">Rewards</a>
-            <a href="#vip" className="hover:text-[#38BDF8]">VIP</a>
-            <Link to="/legal/terms" className="hover:text-[#38BDF8]">Terms</Link>
-            <Link to="/legal/privacy" className="hover:text-[#38BDF8]">Privacy</Link>
-          </div>
+          <nav aria-label="Footer" className="flex flex-wrap items-center gap-4 text-xs font-semibold text-[var(--text-muted)]">
+            {[
+              { label: "Games", to: "#games" },
+              { label: "Rewards", to: "#promotions" },
+              { label: "VIP", to: "#vip" },
+              { label: "Terms", to: "/legal/terms" },
+              { label: "Privacy", to: "/legal/privacy" },
+              { label: "Play responsibly", to: "/legal/age-verification" },
+            ].map((link) => (
+              <Link
+                key={link.label}
+                to={link.to}
+                className="inline-flex min-h-[var(--tap-min)] min-w-[var(--tap-min)] items-center justify-center rounded hover:text-[var(--cyan)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--cyan)]"
+              >
+                {link.label}
+              </Link>
+            ))}
+          </nav>
         </div>
       </footer>
     </div>

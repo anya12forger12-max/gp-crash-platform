@@ -2,7 +2,7 @@ import { registerErrorHandler } from "@gp/config";
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
 import cors from "@fastify/cors";
 import { randomUUID } from "node:crypto";
-import { ERROR_CODES, moneyMul, toMoney, serviceTokenOk } from "@gp/shared-types";
+import { ERROR_CODES, moneyMul, toMoney, serviceTokenOk, stableRef } from "@gp/shared-types";
 import type { PromotionsEnv } from "./env.js";
 import type {
   PromotionsRepository,
@@ -70,8 +70,12 @@ export interface PromotionsAppDeps {
   repo: PromotionsRepository;
   /** optional: responsible-gaming check */
   rg?: { check(userId: string, action: string, amount?: string): Promise<{ allowed: boolean; reason?: string }> } | null;
-  /** optional: wallet credit */
-  wallet?: { credit(input: { userId: string; amount: string; type: string; referenceType: string; referenceId: string; idempotencyKey: string }): Promise<boolean> } | null;
+  /**
+   * Bonus ledger. `/internal/wallet/credit` rejects `type: "bonus"` (walletCreditSchema
+   * has no such type), so the old caller always got a 400 and threw the result away.
+   * The bonus route journals against a stable reference and is idempotent.
+   */
+  wallet?: { creditBonus(input: { userId: string; amount: string; rewardId: string; reason: string }): Promise<{ ok: boolean; code?: string; message?: string }> } | null;
   publish?: (type: string, payload: Record<string, unknown>) => Promise<unknown>;
 }
 
@@ -160,6 +164,11 @@ export async function buildPromotionsService(deps: PromotionsAppDeps): Promise<F
         return deny(reply, 403, ERROR_CODES.VALIDATION_ERROR, check.reason ?? "not eligible");
       }
     }
+    // Every promotion carries a bonusAmount. Without a wallet there is no way
+    // to honour it; recording an unpaid claim would silently owe the player money.
+    if (!deps.wallet) {
+      return deny(reply, 503, ERROR_CODES.SERVICE_UNAVAILABLE, "wallet unavailable");
+    }
     // decimal.js, not a JS float: a float here would round a bonus differently
     // from the DB NUMERIC and the ledger would drift on every claim.
     const claim = await repo.createClaim({
@@ -171,20 +180,25 @@ export async function buildPromotionsService(deps: PromotionsAppDeps): Promise<F
       wageringTarget: moneyMul(promo.bonusAmount, promo.wageringRequirement),
       status: "active",
     });
-    // The unique (user, promotion) constraint settles concurrent double taps.
-    // A null here means another request won; never credit a wallet for it.
+    // The unique (user, promotion) constraint settles concurrent double taps,
+    // and the repository rechecks maxClaims under a row lock. A null here means
+    // another request won or the promotion just filled up; never credit for it.
     if (!claim) {
-      return deny(reply, 409, ERROR_CODES.IDEMPOTENCY_CONFLICT, "already claimed");
+      return deny(reply, 409, ERROR_CODES.IDEMPOTENCY_CONFLICT, "promotion already claimed or fully claimed");
     }
-    if (deps.wallet) {
-      await deps.wallet.credit({
-        userId,
-        amount: claim.bonusAmount,
-        type: "bonus",
-        referenceType: "admin",
-        referenceId: claim.id,
-        idempotencyKey: `promo-claim-${claim.id}`,
-      });
+    // The reference is derived from the player and the promotion, not the claim
+    // id: if the wallet call times out after committing, a retry with a fresh
+    // claim replays the same journal reference instead of paying twice.
+    const paid = await deps.wallet.creditBonus({
+      userId,
+      amount: claim.bonusAmount,
+      rewardId: stableRef("promo-claim", userId, promo.id),
+      reason: `promotion:${promo.code}`,
+    });
+    if (!paid.ok) {
+      await repo.releaseClaim(claim);
+      req.log.error({ promotion: promo.code, code: paid.code }, "promotion bonus payment failed");
+      return deny(reply, 502, ERROR_CODES.SERVICE_UNAVAILABLE, paid.message ?? "bonus payment failed");
     }
     if (deps.publish) {
       await deps.publish("config.updated" as any, { userId, promotionId: promo.id, amount: claim.bonusAmount });

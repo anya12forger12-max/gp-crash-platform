@@ -887,3 +887,23 @@ Three go/no-go decisions resolved:
   are unchanged, and `@gp/ui/brand.css` retunes the edges after the base styles.
 - **Web patch version.** The OTA web bundle moves from `0.1.0` to `0.1.1` for
   this UI-only change; native APK versioning is unaffected.
+
+## NEON-2077 component system
+- **Tokens are the single source of visual truth.** Every new `ds-*` class in
+  `packages/ui/src/brand.css` and every Tailwind bridge in
+  `packages/ui/tailwind-preset.cjs` resolves through `tokens.css`. No component
+  owns a raw colour, duration, shadow or spacing literal.
+- **Upgrade in place, not a parallel UI.** The system is delivered by expanding
+  the existing `@gp/ui` primitives, so every real screen already importing
+  `Button`, `Card`, `Input`, `Dialog`, etc. inherits it. Only the landing button
+  helper, app-shell chrome and the notification/admin drawers — genuine
+  duplicated implementations — were changed directly.
+- **Menus, toasts, charts and game HUD are reusable and presentational.**
+  `DropdownMenu`, `Toast`, `LineChart`/`BarChart` and the `GameHud` family render
+  only caller-supplied data. No new event, route, balance or payout logic was
+  invented; game components never settle a round.
+- **No new dependencies.** The shared `Icon` library replaces duplicated glyph
+  usage where it was practical; existing `lucide-react` usage in untouched
+  screens remains, but no package was added.
+- **Web patch version.** The OTA web bundle moves from `0.1.1` to `0.1.2` for
+  this UI-only change; native APK versioning is unaffected.
