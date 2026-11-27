@@ -90,6 +90,9 @@ beforeAll(async () => {
       REDIS_URL, SERVICE_TOKEN: SERVICE, LOG_LEVEL: "silent",
     }),
     repo: new PgResponsibleGamingRepository(poolFor("responsible_gaming")),
+    // Exclusion fails closed when Auth cannot revoke sessions; this suite has
+    // no Auth service, so stand in for the idempotent logout-all call.
+    fetchImpl: (async () => new Response("{}", { status: 200 })) as unknown as typeof fetch,
   });
   rgApp = rgBuilt.app;
   rgUrl = await serve(rgApp as never);
