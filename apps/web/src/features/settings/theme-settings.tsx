@@ -63,7 +63,7 @@ export function ThemeSettings() {
             type="button"
             onClick={() => set(id)}
             aria-pressed={theme === id}
-            className="flex min-h-[var(--tap-min)] flex-col items-center justify-center gap-1 rounded-[var(--radius-input)] border text-[var(--text-sm)] font-semibold transition-colors"
+            className="flex min-h-[var(--tap-min)] flex-col items-center justify-center gap-1 rounded-[var(--radius-input)] border text-[var(--text-sm)] font-semibold transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--border-focus)]"
             style={{
               borderColor: theme === id ? "var(--primary)" : "var(--border)",
               background: theme === id ? "color-mix(in srgb, var(--primary) 16%, var(--surface-2))" : "var(--surface-2)",

@@ -7,7 +7,7 @@ import {
   Trophy, Gift, Flame, Wallet, ChevronRight, Plane, Spade, Club,
   CircleDot, Coins, Rocket, BadgeCheck
 } from "lucide-react";
-import { buttonClasses } from "@gp/ui";
+import { ToastViewport, buttonClasses, type NotificationData } from "@gp/ui";
 import { AppShell } from "../../components/app-shell.js";
 import { SplashScreen } from "../auth/splash-screen.js";
 import type { RootState } from "../../app/store.js";
@@ -96,18 +96,15 @@ export function LandingScreen() {
   const reduce = useReducedMotion();
   const [menuOpen, setMenuOpen] = useState(false);
   const [demoCredits, setDemoCredits] = useState(5000);
-  const [toast, setToast] = useState<string | null>(null);
+  const [toasts, setToasts] = useState<NotificationData[]>([]);
 
-  const notify = (msg: string) => setToast(msg);
+  const notify = (msg: string) =>
+    setToasts((current) => [
+      { id: `${Date.now()}-${Math.random().toString(36).slice(2)}`, tone: "information" as const, title: msg },
+      ...current,
+    ].slice(0, 3));
+  const dismissToast = (id: string) => setToasts((current) => current.filter((toast) => toast.id !== id));
   const claimDemo = () => { setDemoCredits((c) => c + 500); notify("+500 demo credits added. Simulated only."); };
-
-  // Messages are announced once and never take focus. The timer is tied to the
-  // visible message so it cannot set state after unmount or clear a newer one.
-  useEffect(() => {
-    if (!toast) return;
-    const id = window.setTimeout(() => setToast(null), 2400);
-    return () => window.clearTimeout(id);
-  }, [toast]);
 
   const motionDuration = reduce ? 0 : 0.55;
   const cardDuration = reduce ? 0 : 0.45;
@@ -122,16 +119,7 @@ export function LandingScreen() {
         Skip to content
       </a>
 
-      {toast && (
-        <div
-          role="status"
-          aria-live="polite"
-          aria-atomic="true"
-          className="pointer-events-none fixed right-4 top-4 z-[70] glass-panel neon-border-cyan rounded-xl px-4 py-3 text-sm font-semibold text-[var(--cyan)] shadow-lg"
-        >
-          {toast}
-        </div>
-      )}
+      <ToastViewport toasts={toasts} onDismiss={dismissToast} duration={2400} />
 
       {/* NAV */}
       <header className="fixed inset-x-0 top-0 z-50 border-b border-[var(--hairline)] bg-[color-mix(in_srgb,var(--bg)_62%,transparent)] backdrop-blur-xl">

@@ -47,7 +47,7 @@ export interface CardProps extends HTMLAttributes<HTMLDivElement> {
 }
 
 export const Card = forwardRef<HTMLDivElement, CardProps>(function Card(
-  { className = "", variant = "standard", accent, interactive = false, children, style, ...rest },
+  { className = "", variant = "standard", accent, interactive = false, children, style, role, tabIndex, onKeyDown, ...rest },
   forwardedRef,
 ) {
   const tiltRef = useTilt(7, interactive);
@@ -74,6 +74,19 @@ export const Card = forwardRef<HTMLDivElement, CardProps>(function Card(
         .join(" ")}
       style={accentStyle}
       {...rest}
+      role={interactive ? role ?? "button" : role}
+      tabIndex={interactive ? tabIndex ?? 0 : tabIndex}
+      onKeyDown={
+        interactive
+          ? (event) => {
+              onKeyDown?.(event);
+              if (!event.defaultPrevented && (event.key === "Enter" || event.key === " ")) {
+                event.preventDefault();
+                event.currentTarget.click();
+              }
+            }
+          : onKeyDown
+      }
     >
       {interactive ? <span aria-hidden className="ds-sweep" /> : null}
       {children}

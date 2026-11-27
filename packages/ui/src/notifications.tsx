@@ -154,22 +154,26 @@ export interface ToastViewportProps {
   toasts: NotificationData[];
   onDismiss: NotificationIdHandler;
   position?: ToastPosition;
+  /** Milliseconds before a toast auto-dismisses; 0 keeps it until dismissed. */
+  duration?: number;
 }
 
-/** Renders only the notifications supplied by the caller; it owns no queue. */
-export function ToastViewport({ toasts, onDismiss, position = "top-right" }: ToastViewportProps) {
+/**
+ * Renders only the notifications supplied by the caller; it owns no queue.
+ * Each Toast carries its own `role="status"`/`role="alert"` so the viewport
+ * deliberately does not add a competing `aria-live` region.
+ */
+export function ToastViewport({ toasts, onDismiss, position = "top-right", duration = 0 }: ToastViewportProps) {
   return (
     <div
       role="region"
       aria-label="Notifications"
-      aria-live="polite"
-      aria-relevant="additions"
       className="pointer-events-none fixed z-[var(--z-toast)] flex max-w-md flex-col gap-[var(--space-3)]"
       style={POSITION_STYLES[position]}
     >
       {toasts.map((notification) => (
         <div key={notification.id} className="pointer-events-auto">
-          <Toast notification={notification} onDismiss={onDismiss} />
+          <Toast notification={notification} onDismiss={onDismiss} duration={duration} />
         </div>
       ))}
     </div>
@@ -211,7 +215,8 @@ export function NotificationCenter({
               return (
                 <li
                   key={notification.id}
-                  className="flex items-start gap-[var(--space-3)] border-b border-[var(--border-subtle)] pb-[var(--space-3)] last:border-0 last:pb-0"
+                  data-tone={notification.tone}
+                  className={`flex items-start gap-[var(--space-3)] border-b border-[var(--border-subtle)] pb-[var(--space-3)] last:border-0 last:pb-0 ${TONE_CLASS[notification.tone]}`}
                 >
                   {unread ? (
                     <>
@@ -221,6 +226,9 @@ export function NotificationCenter({
                   ) : (
                     <span aria-hidden className="mt-[var(--space-2)] w-[var(--space-2)] shrink-0" />
                   )}
+                  <span aria-hidden className="mt-[var(--space-1)] shrink-0 text-[var(--ds-toast-accent)]">
+                    <Icon name={notification.icon ?? TONE_ICON[notification.tone]} size={18} />
+                  </span>
                   <div className="min-w-0 flex-1">
                     <p className="ds-toast__title">{notification.title}</p>
                     {notification.body ? <p className="ds-toast__body">{notification.body}</p> : null}

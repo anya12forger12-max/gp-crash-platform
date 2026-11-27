@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { Button, Card, Chip, EmptyState, Skeleton } from "@gp/ui";
+import { Button, Card, Chip, EmptyState, ProgressBar, Skeleton } from "@gp/ui";
 import { endpoints } from "../../api/client.js";
 import { hapticNotification } from "../../lib/native-bridge.js";
 
@@ -115,9 +115,7 @@ export function ProgressionScreen() {
             </div>
             <Chip active>{derivedXp} XP</Chip>
           </div>
-          <div className="h-3 overflow-hidden rounded-full bg-[var(--surface-2)]">
-            <div className="h-full rounded-full bg-brand transition-all duration-slow" style={{ width: `${levelInfo.progress}%` }} />
-          </div>
+          <ProgressBar percent={levelInfo.progress} label={`Progress to level ${levelInfo.level + 1}`} />
           <p className="text-[var(--text-sm)] text-[var(--text-muted)]">
             {Math.round(levelInfo.progress)}% to level {levelInfo.level + 1} · {completedAchievements}/{progress.length} achievements complete ({completionPercent}%)
           </p>

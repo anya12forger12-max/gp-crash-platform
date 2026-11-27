@@ -5,11 +5,12 @@ export const EASE = {
   spring: "cubic-bezier(0.34, 1.56, 0.64, 1)",
 } as const;
 
+/** Mirrors `--dur-*` in tokens.css; JS and CSS must not disagree. */
 export const DURATION = {
-  press: 120,
+  press: 150,
   hover: 180,
-  sheet: 280,
-  slow: 420,
+  sheet: 250,
+  slow: 600,
   cinematic: 720,
 } as const;
 

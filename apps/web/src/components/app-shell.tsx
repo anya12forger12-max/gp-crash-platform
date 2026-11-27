@@ -84,7 +84,7 @@ function Breadcrumbs() {
   if (segments.length === 0) return null;
   return (
     <nav aria-label="Breadcrumb" className="neo-breadcrumb mb-3 flex flex-wrap items-center gap-1 text-[var(--text-xs)] text-[var(--text-muted)]">
-      <NavLink to="/" className="transition-colors hover:text-[var(--text)]">
+      <NavLink to="/" className="inline-flex min-h-[var(--tap-min)] items-center transition-colors hover:text-[var(--text)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--border-focus)]">
         Home
       </NavLink>
       {segments.map((segment, index) => {
