@@ -32,7 +32,8 @@ not do that.
 | [03-LOGO-FAMILY.md](./03-LOGO-FAMILY.md) | Emblem, wordmark variants, clear space, usage rules |
 | [04-MOTIF-AND-ELEMENTS.md](./04-MOTIF-AND-ELEMENTS.md) | Prism motif, frames, dividers, badges, loaders, motion |
 | [05-BRAND-VOICE.md](./05-BRAND-VOICE.md) | Tone, vocabulary, microcopy patterns, examples |
-| [06-COMPONENTS.md](./06-COMPONENTS.md) | Shared component API and design-system usage rules |
+| [06-COMPONENTS.md](./06-COMPONENTS.md) | Brand primitives and design-system usage rules |
+| [07-NEON-2077-COMPONENTS.md](./07-NEON-2077-COMPONENTS.md) | Full token/component system, rollout and verification |
 
 ## Implementation map
 

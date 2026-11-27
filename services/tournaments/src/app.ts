@@ -347,8 +347,8 @@ export async function buildTournamentsService(
 
     // The slot is taken first, under a lock, so the capacity check and the pool
     // growth are consistent. Money is only taken once there is an entry to pay
-    // for; if the debit then fails the entry is refunded by the wallet's own
-    // compensating path rather than left here as a free seat.
+    // for; if the debit then fails the reservation is released rather than left
+    // here as a free seat.
     const reserved = await opts.repo.tryReserveEntry(t.id, userId, fee);
     if (!reserved.ok) return deny(reply, 409, ERROR_CODES.IDEMPOTENCY_CONFLICT, reserved.reason);
 
@@ -360,14 +360,14 @@ export async function buildTournamentsService(
     });
     if (!paid.ok) {
       req.log.error({ tournament: t.code, code: paid.code }, "entry fee debit failed");
-      // refund the fee the wallet never took, and be explicit that the seat is
-      // gone, so a retry is a fresh entry rather than a silent double charge
-      await wallet.credit({
-        userId,
-        amount: fee,
-        type: "bet_refund",
-        idempotencyKey: `tournament-entry-refund:${t.code}:${userId}`,
-      });
+      // A debit failure may mean "insufficient funds", a validation error, or a
+      // wallet outage where nothing committed. Crediting here minted a fee the
+      // player never paid. Release the reserved seat and pool instead; the
+      // wallet's own idempotency key still records any debit that did commit.
+      const released = await opts.repo.releaseEntry(t.id, reserved.entryId);
+      if (!released) {
+        req.log.error({ tournament: t.code, entryId: reserved.entryId }, "failed entry reservation could not be released");
+      }
       return deny(reply, 502, ERROR_CODES.SERVICE_UNAVAILABLE, "entry fee could not be taken");
     }
 
@@ -493,11 +493,10 @@ export async function buildTournamentsService(
     if (name.length < 3 || name.length > 128) {
       return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "name must be 3-128 characters");
     }
-    // allowZero: a free tournament is a legitimate thing to run. Validating the
-    // fee without it made "0.00000000" a 400, so the deployment's cap was never
-    // consulted for exactly the entries an operator uses to switch paid
-    // tournaments off.
-    const fee = checkMoney(body.entryFee, { allowZero: true });
+    // The schema enforces entry_fee > 0 and entry mechanics reject zero. Letting
+    // a zero fee through here only moved the failure to the INSERT, where it
+    // surfaced as a database error instead of a validation response.
+    const fee = checkMoney(body.entryFee);
     if (!fee.ok) return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "entryFee must be a money string");
     if (fee.value!.gt(toDecimal(env.ENTRY_FEE_CAP))) {
       return deny(reply, 422, "ENTRY_FEE_ABOVE_CAP", `entry fee exceeds the cap of ${env.ENTRY_FEE_CAP}`);

@@ -314,9 +314,13 @@ describe("the ledger invariants, in the database", () => {
          VALUES (gen_random_uuid(), 'BAD', 'unbalanced-probe', 'should not commit')
          RETURNING id`,
       );
+      // System accounts are unique per (type, currency); creating a second
+      // PLATFORM_REVENUE row would itself violate the invariant this probe is
+      // not testing. Reuse the seeded contra account for the unbalanced line.
       const account = await client.query<{ id: string }>(
-        `INSERT INTO ledger_accounts (user_id, account_type, currency, balance)
-         VALUES (NULL, 'PLATFORM_REVENUE', 'COIN', 0) RETURNING id`,
+        `SELECT id FROM ledger_accounts
+          WHERE user_id IS NULL AND account_type = 'PLATFORM_REVENUE' AND currency = 'COIN'
+          LIMIT 1`,
       );
       await client.query(
         `INSERT INTO journal_lines (journal_entry_id, account_id, amount)

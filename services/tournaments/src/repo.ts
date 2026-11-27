@@ -44,6 +44,13 @@ export interface TournamentsRepository {
     { ok: true; entryId: string; entries: number } | { ok: false; reason: string }
   >;
 
+  /**
+   * Undo a reservation whose fee was never taken. The wallet client cannot know
+   * whether a failed debit committed, so a failed entry must release the seat and
+   * the pool rather than compensate with a fresh credit that mints money.
+   */
+  releaseEntry(tournamentId: string, entryId: string): Promise<boolean>;
+
   recordPlay(input: {
     tournamentId: string;
     userId: string;
@@ -204,6 +211,35 @@ export class PgTournamentsRepository implements TournamentsRepository {
       );
       await client.query("COMMIT");
       return { ok: true, entryId: id, entries: entries + 1 };
+    } catch (err) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+
+  async releaseEntry(tournamentId: string, entryId: string): Promise<boolean> {
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      const removed = await client.query<{ stake: string }>(
+        `DELETE FROM tournament_entries
+          WHERE id = $1 AND tournament_id = $2 AND winnings = 0 AND paid_out = false
+          RETURNING stake::text AS stake`,
+        [entryId, tournamentId],
+      );
+      const row = removed.rows[0];
+      if (!row) {
+        await client.query("ROLLBACK");
+        return false;
+      }
+      await client.query(
+        `UPDATE tournaments SET prize_pool = prize_pool - $2::numeric WHERE id = $1`,
+        [tournamentId, row.stake],
+      );
+      await client.query("COMMIT");
+      return true;
     } catch (err) {
       await client.query("ROLLBACK").catch(() => undefined);
       throw err;

@@ -144,6 +144,11 @@ export function findDeployArtifactIssues(root = ROOT) {
     "services/rewards/src/repo.ts": ["processed_bet_events"],
     "services/vip/migrations/004_processed_bet_events.cjs": ["processed_bet_events"],
     "services/vip/src/consumer.ts": ["accrueSettledBet"],
+    "services/admin-risk/src/app.ts": ["return pub(reply, bundles)", "this.token, bundle, this.fetchImpl"],
+    "services/game/src/app.ts": ["ensureLedgerRound(gameRow.id", "bet-rollback:${deterministicUuid(body.idempotencyKey)}"],
+    "services/tournaments/src/app.ts": ["releaseEntry(t.id, reserved.entryId)"],
+    "services/tournaments/src/repo.ts": ["releaseEntry"],
+    "services/wallet/migrations/006_currency_coin.cjs": ["FOR dup IN"],
   };
   for (const [file, needles] of Object.entries(required)) {
     const full = path.join(root, file);
