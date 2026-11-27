@@ -961,3 +961,20 @@ Three go/no-go decisions resolved:
   connection can drop. The URL recorded at QA time is valid only while that SSH
   process is alive. A stable public deployment still needs a real domain, VPS,
   TLS and the full `scripts/deploy.sh` pipeline; this tunnel is only for demos.
+
+## Open-PR integration and final demo artifact (2026-11-27)
+- **Integrated open fixes into `feat/aviator-protocol-adapter`:** fail-closed
+  session revocation on self-exclusion (PR 22), protocol-adapter security
+  hardening (PR 13), the restored production-compose port gate (PR 18, adapted
+  to this branch's single-VPS topology where nginx is the only public edge),
+  admin favicon and Vite `optimizeDeps` target fixes (PR 4), and README status
+  corrections. PR 14's peer-path encoding fix was already present via PR 13.
+- **PR 21 (`fix/api-and-frontend`) was deliberately not merged.** It is an
+  889-file branch from `main` with its own app lineage (win2x, imported
+  workflows, 5 reference prompts); folding it into this already-validated
+  branch would require a separate migration and validation cycle.
+- **Final QA-time demo URL:** `https://49e5a4c7dd5e4e.app.lhr.life`. The earlier
+  `bb62fa58d3a473` hostname rotated; the APK was rebuilt against the current
+  endpoint and the Settings screen remains the runtime override for future
+  rotations. Final signed APK SHA-256:
+  `0ae9e41d6d5605351419f5c91d2b4acee51dfa1c373040f47866363b8000a296`.
