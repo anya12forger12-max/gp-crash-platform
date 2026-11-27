@@ -5,7 +5,7 @@ import { EventBus } from "@gp/event-bus";
 import { historyEnvSchema } from "./env.js";
 import { PgHistoryRepository } from "./repo.js";
 import { buildHistoryService } from "./app.js";
-import { isBetStatus } from "./history.js";
+import { recordSettlement } from "./ingest.js";
 
 const env = loadEnv(historyEnvSchema);
 const { PORT, DATABASE_URL } = env;
@@ -23,29 +23,7 @@ const app = await buildHistoryService({ env, repo });
  */
 const stopConsuming = await bus.subscribe(
   async (envelope) => {
-    const p = envelope.payload as {
-      betId?: string;
-      userId?: string;
-      username?: string;
-      roundId?: string;
-      game?: string;
-      amount?: string;
-      multiplier?: string;
-      payout?: string;
-      status?: string;
-    };
-    if (!p.betId || !p.userId || !p.roundId || !isBetStatus(p.status)) return;
-    await repo.record({
-      betId: p.betId,
-      userId: p.userId,
-      username: p.username ?? null,
-      roundId: p.roundId,
-      game: p.game ?? "crash",
-      amount: p.amount ?? "0",
-      multiplier: p.multiplier ?? null,
-      payout: p.payout ?? "0",
-      status: p.status,
-    });
+    await recordSettlement(repo, envelope);
   },
   ["bet.settled"],
   { group: "history-consumers", consumer: `history-${process.pid}`, maxRetries: 5, blockMs: 5000 },
