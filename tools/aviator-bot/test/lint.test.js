@@ -24,6 +24,11 @@ test('lint entry point has a node --check fallback', () => {
   assert.match(script, /require\('eslint'\)/);
 });
 
+test('eslint is a declared dev dependency so CI does not silently downgrade lint', () => {
+  const pkg = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'));
+  assert.match(pkg.devDependencies.eslint, /^9\./);
+});
+
 test('all collected JavaScript files pass syntax checking', () => {
   const files = collectFiles();
   assert.deepEqual(lintWithNode(files), { errors: 0, warnings: 0 });

@@ -45,7 +45,7 @@ class WheelController extends Controller {
 			]);
 			
 			DB::commit();
-		} catch(Exception $e) {
+		} catch(\Exception $e) {
 			DB::rollback();
 			return [
 				'success' => false,
@@ -135,7 +135,7 @@ class WheelController extends Controller {
 			}
 			
 			DB::commit();
-		} catch(Exception $e) {
+		} catch(\Exception $e) {
 			DB::rollback();
 			return response()->json(['type' => 'error', 'msg' => 'Unknown error!']);
 		}
@@ -191,7 +191,7 @@ class WheelController extends Controller {
 			$this->game->save();
 			
 			DB::commit();
-		} catch(Exception $e) {
+		} catch(\Exception $e) {
 			DB::rollback();
 			return response()->json(['type' => 'error', 'msg' => 'Unknown error!']);
 		}
@@ -296,7 +296,7 @@ class WheelController extends Controller {
 			$this->game->save();
 			
 			DB::commit();
-		} catch(Exception $e) {
+		} catch(\Exception $e) {
 			DB::rollback();
 			return [
 				'success' => false,

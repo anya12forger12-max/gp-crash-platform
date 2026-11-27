@@ -883,13 +883,21 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
     const nonce = await repo.nextUserSeedNonce(body.userId, seed.id);
 
     const betId = randomUUID();
+    // Derive the wallet key from the client's idempotency key. A fresh UUID here
+    // let two concurrent requests both pass the lookup above, debit twice, and
+    // then collide on the bet row -- leaving the player charged with no bet.
+    const walletKey = `bet:${deterministicUuid(body.idempotencyKey)}`;
     const wm = await wallet.debit({
       userId: body.userId,
       amount,
       type: "bet",
-      idempotencyKey: `bet:${betId}`,
+      idempotencyKey: walletKey,
     });
     if (!wm.ok) {
+      if (wm.code === "IDEMPOTENCY_CONFLICT") {
+        const settled = await findReplayBet(repo, body.idempotencyKey);
+        if (settled) return pub(reply, { bet: settled, replay: true, balance: null });
+      }
       const status =
         wm.code === "INSUFFICIENT_FUNDS" ? 422 : wm.code === "IDEMPOTENCY_CONFLICT" ? 409 : 500;
       return denom(reply, status, (wm.code ?? ERROR_CODES.SERVICE_UNAVAILABLE) as string, wm.message ?? "wallet debit failed");
@@ -923,24 +931,34 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
     }, wager);
     const payout = outcome.status === "lost" ? "0.00000000" : stakePayout(amount, outcome.multiplier);
 
-    const bet = await repo.insertBet({
-      id: betId,
-      userId: body.userId,
-      // An instant game has no round of its own, so the bet is recorded against the
-      // most recent round *of that same game* purely so the row satisfies its NOT NULL
-      // constraint and history queries keep working; the round is not part of the
-      // outcome. It must be that round's **id** (bets.round_id is a uuid FK to
-      // game_rounds(id)) and it must be the slot game's round, not crash's: passing
-      // game.id here recorded every slot bet against a crash round, so any consumer
-      // joining bets -> game_rounds -> games read the spin as a crash bet.
-      roundId: latestRoundId,
-      gameId: gameRow.id,
-      amount,
-      autoCashout: null,
-      clientSeed,
-      nonce,
-      idempotencyKey: body.idempotencyKey,
-    });
+    let bet;
+    try {
+      bet = await repo.insertBet({
+        id: betId,
+        userId: body.userId,
+        // An instant game has no round of its own, so the bet is recorded against the
+        // most recent round *of that same game* purely so the row satisfies its NOT NULL
+        // constraint and history queries keep working; the round is not part of the
+        // outcome. It must be that round's **id** (bets.round_id is a uuid FK to
+        // game_rounds(id)) and it must be the slot game's round, not crash's: passing
+        // game.id here recorded every slot bet against a crash round, so any consumer
+        // joining bets -> game_rounds -> games read the spin as a crash bet.
+        roundId: latestRoundId,
+        gameId: gameRow.id,
+        amount,
+        autoCashout: null,
+        clientSeed,
+        nonce,
+        idempotencyKey: body.idempotencyKey,
+      });
+    } catch (err) {
+      // The wallet key is stable now, so the loser of a duplicate request loses
+      // the wallet race before reaching this point. A unique-constraint collision
+      // here still means a twin owns the bet; replay it instead of 500ing.
+      const settled = await findReplayBet(repo, body.idempotencyKey);
+      if (settled) return pub(reply, { bet: settled, replay: true, balance: null });
+      throw err;
+    }
 
     let paidBalance: string | null = null;
     let payoutDelivered = false;
@@ -1835,6 +1853,9 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
     if (body.autoCashout) {
       autoCashout = toMoney(body.autoCashout);
       if (toDecimal(autoCashout).lte(1)) return denom(reply, 422, ERROR_CODES.VALIDATION_ERROR, "autoCashout must be above 1");
+      if (toDecimal(moneyMul(amount, autoCashout)).gt(toDecimal(config.maxPayout))) {
+        return denom(reply, 422, ERROR_CODES.BET_LIMIT, "auto-cashout payout exceeds max payout");
+      }
     }
 
     /**
@@ -2031,7 +2052,7 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
     }
 
     try {
-      await engine.cashOutBet(current.roundId, { betId: bet.id, userId: bet.userId, amount: bet.amount, autoCashout: bet.autoCashout, status: "placed" }, claim.payout, claim.cashoutMultiplier);
+      await engine.cashOutBet(current.roundId, { betId: bet.id, userId: bet.userId, amount: bet.amount, autoCashout: bet.autoCashout, status: "placed" }, claim.payout, claim.cashoutMultiplier, true);
     } catch (err) {
       /**
        * The settlement is already committed in the DB (claimBetCashout) and the

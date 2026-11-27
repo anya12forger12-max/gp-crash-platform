@@ -22,7 +22,9 @@ type SettledBet = {
 export function createBetSettledConsumer(repo: VipRepository) {
   return async (envelope: EventEnvelope): Promise<void> => {
     const p = envelope.payload as SettledBet | null;
-    if (!p?.userId || p.status !== "cashed_out") return;
+    // 05_SERVICE_LOGIC.md accrues wagering on every settled stake except
+    // cancellations. A lost stake still wagered money and must move tiers.
+    if (!p?.userId || !p.status || p.status === "cancelled") return;
     const tiers = await repo.listTiers();
     if (tiers.length === 0) return;
 

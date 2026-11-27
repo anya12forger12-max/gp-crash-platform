@@ -34,6 +34,59 @@ test('game settings and payout selectors are environment-overridable', () => {
   assert.equal(payout, '.confirmed-payout');
 });
 
+test('database credentials are read from the documented environment variables', () => {
+  const output = execFileSync(process.execPath, [
+    '-e', "const c = require('./util/config'); console.log(JSON.stringify(c.DATABASE));"
+  ], {
+    cwd: ROOT,
+    encoding: 'utf8',
+    env: {
+      ...process.env,
+      DATABASE_HOST: 'db.internal',
+      DATABASE_USER: 'bot',
+      DATABASE_PASSWORD: 'secret',
+      DATABASE_NAME: 'telemetry'
+    }
+  });
+
+  assert.deepEqual(JSON.parse(output), {
+    host: 'db.internal',
+    user: 'bot',
+    password: 'secret',
+    database: 'telemetry'
+  });
+});
+
+test('invalid numeric environment values fail fast', () => {
+  assert.throws(() => execFileSync(process.execPath, [
+    '-e', "require('./util/config')"
+  ], {
+    cwd: ROOT,
+    encoding: 'utf8',
+    env: {
+      ...process.env,
+      BOT_GAME_POLLING_INTERVAL_MS: '-1'
+    }
+  }), error => /must be a positive integer/.test(String(error.stderr)));
+});
+
+test('BOT_MULTIPLIER_THRESHOLD feeds the preset average threshold', () => {
+  const output = execFileSync(process.execPath, [
+    '-e',
+    "const c = require('./util/config'); console.log(c.BETTING_STRATEGIES.MODERATE.averageMultiplierThreshold)"
+  ], {
+    cwd: ROOT,
+    encoding: 'utf8',
+    env: {
+      ...process.env,
+      BOT_MULTIPLIER_THRESHOLD: '1.75',
+      BOT_AVERAGE_MULTIPLIER_THRESHOLD: ''
+    }
+  });
+
+  assert.equal(output.trim(), '1.75');
+});
+
 test('OpenAPI document describes CLI-only behavior', () => {
   const spec = read('openapi.yaml');
   assert.match(spec, /^paths:\s*\{\}\s*$/m);

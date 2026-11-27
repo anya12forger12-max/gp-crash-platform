@@ -40,9 +40,11 @@ abstract class CPHelper
 	{
 		$data = $this->createProperties($fields);
 
-		$text = '<form action="'.$this->endpoint.'" method="post" id="coinPayForm">';
+		$text = '<form action="'.htmlspecialchars((string)$this->endpoint, ENT_QUOTES, 'UTF-8').'" method="post" id="coinPayForm">';
 
 		foreach($data as $name => $value) {
+			$name = htmlspecialchars((string)$name, ENT_QUOTES, 'UTF-8');
+			$value = htmlspecialchars((string)$value, ENT_QUOTES, 'UTF-8');
 			$text .= '<input type="hidden" name="'.$name.'" value="'.$value.'">';
 		}
 

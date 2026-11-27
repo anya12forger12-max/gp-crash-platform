@@ -298,7 +298,7 @@ class PagesController extends Controller
             ]);
 
             DB::commit();
-        } catch(Exception $e) {
+        } catch(\Exception $e) {
             DB::rollBack();
             return response()->json(['success' => false, 'msg' => 'Something went wrong...', 'type' => 'error']);
         }
@@ -321,7 +321,7 @@ class PagesController extends Controller
 			$this->user->save();
 			
 			DB::commit();
-		} catch(Exception $e) {
+		} catch(\Exception $e) {
             DB::rollback();
 			return ['msg' => 'Something went wrong...', 'type' => 'error'];
         }
@@ -680,10 +680,10 @@ class PagesController extends Controller
 	}
 	
 	public function createForm($endpoint, $fields) {
-		$text = '<form action="'.$endpoint.'" method="post" id="coinPayForm">';
+		$text = '<form action="'.e((string)$endpoint).'" method="post" id="coinPayForm">';
 
 		foreach($fields as $name => $value) {
-			$text .= '<input type="hidden" name="'.$name.'" value="'.$value.'">';
+			$text .= '<input type="hidden" name="'.e((string)$name).'" value="'.e((string)$value).'">';
 		}
 
 		return $text.'</form>';

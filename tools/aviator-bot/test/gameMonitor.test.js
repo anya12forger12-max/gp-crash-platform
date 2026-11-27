@@ -92,3 +92,17 @@ test('a new game after a crash books exactly the pending stake as a loss', async
   assert.equal(monitor.statsTracker.getStats().totalLoss, '-1.00000000');
   assert.equal(bets(), 0);
 });
+
+test('cash-out is checked even when the crash bubble is absent', async () => {
+  const { monitor } = monitorWith(fakePage({ multiplier: null }));
+  let checks = 0;
+  monitor.betManager.isWaitingForResult = true;
+  monitor.betManager.checkCashout = async () => {
+    checks++;
+    return false;
+  };
+
+  await monitor.monitorGame();
+
+  assert.equal(checks, 1);
+});

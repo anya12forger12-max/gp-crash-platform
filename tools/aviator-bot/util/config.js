@@ -2,15 +2,37 @@
 
 // Container-overridable settings. Locally the bot still prompts for a strategy;
 // in a container stdin is closed, so BOT_STRATEGY selects one non-interactively.
+// Invalid values fail fast instead of silently falling back to a default that
+// can extend a run or enlarge a stake beyond the operator's intent.
+const readEnv = (name) => {
+    const raw = process.env[name];
+    return raw === undefined || raw === '' ? undefined : raw;
+};
+
 const envInt = (name, fallback) => {
-    const value = Number(process.env[name]);
-    return Number.isSafeInteger(value) && value > 0 ? value : fallback;
+    const raw = readEnv(name);
+    if (raw === undefined) return fallback;
+    const value = Number(raw);
+    if (!Number.isSafeInteger(value) || value <= 0) {
+        throw new TypeError(`${name} must be a positive integer (received ${raw})`);
+    }
+    return value;
 };
 
 const envNumber = (name, fallback) => {
-    const value = Number(process.env[name]);
-    return Number.isFinite(value) && value > 0 ? value : fallback;
+    const raw = readEnv(name);
+    if (raw === undefined) return fallback;
+    const value = Number(raw);
+    if (!Number.isFinite(value) || value <= 0) {
+        throw new TypeError(`${name} must be a positive number (received ${raw})`);
+    }
+    return value;
 };
+
+// BOT_MULTIPLIER_THRESHOLD is the fallback for the average-round threshold.
+// The strategy-specific variable wins when both are supplied.
+const averageThreshold = (fallback) =>
+    envNumber('BOT_AVERAGE_MULTIPLIER_THRESHOLD', envNumber('BOT_MULTIPLIER_THRESHOLD', fallback));
 
 const config = {
     NAVIGATION: {
@@ -20,7 +42,9 @@ const config = {
     },
     HEADLESS: /^(1|true|yes)$/i.test(process.env.BOT_HEADLESS || ''),
     GAME: {
-        POLLING_INTERVAL: envInt('BOT_GAME_POLLING_INTERVAL_MS', 4000),
+        // A 4s loop can miss a round that crosses the target and crashes
+        // between polls. Keep the cash-out check in the same tight loop.
+        POLLING_INTERVAL: envInt('BOT_GAME_POLLING_INTERVAL_MS', 250),
         MULTIPLIER_THRESHOLD: envNumber('BOT_MULTIPLIER_THRESHOLD', 1.50),
         HISTORY_SIZE: envInt('BOT_GAME_HISTORY_SIZE', 3)
     },
@@ -43,10 +67,10 @@ const config = {
         }
     },
     DATABASE: {
-        host: 'localhost',
-        user: 'root',
-        password: '',
-        database: 'aviatorBot'
+        host: process.env.DATABASE_HOST || 'localhost',
+        user: process.env.DATABASE_USER || 'root',
+        password: process.env.DATABASE_PASSWORD ?? '',
+        database: process.env.DATABASE_NAME || 'aviatorBot'
     },
     BETTING_STRATEGIES: {
         CONSERVATIVE: {
@@ -57,7 +81,7 @@ const config = {
             stopLoss: 20.00,
             takeProfit: 40.00,
             martingaleMultiplier: 1.5,
-            averageMultiplierThreshold: 1.50,
+            averageMultiplierThreshold: averageThreshold(1.50),
             maxConsecutiveWins: Infinity,
             maxConsecutiveLosses: 5,
             maxTrades: Infinity
@@ -70,7 +94,7 @@ const config = {
             stopLoss: 50.00,
             takeProfit: 100.00,
             martingaleMultiplier: 2,
-            averageMultiplierThreshold: 2.00,
+            averageMultiplierThreshold: averageThreshold(2.00),
             maxConsecutiveWins: Infinity,
             maxConsecutiveLosses: 5,
             maxTrades: Infinity
@@ -83,7 +107,7 @@ const config = {
             stopLoss: 100.00,
             takeProfit: 300.00,
             martingaleMultiplier: 2.5,
-            averageMultiplierThreshold: 3.00,
+            averageMultiplierThreshold: averageThreshold(3.00),
             maxConsecutiveWins: Infinity,
             maxConsecutiveLosses: 5,
             maxTrades: Infinity

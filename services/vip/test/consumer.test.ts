@@ -32,12 +32,21 @@ describe("VIP settled-bet consumer", () => {
     expect(repo.processedEvents.size).toBe(1);
   });
 
-  it("ignores unsettled bets", async () => {
+  it("accrues wagering for losing bets, but ignores cancellations", async () => {
     const repo = new FakeVipRepository();
-    await createBetSettledConsumer(repo)({
-      ...envelope("01JUNSETTLED00000000000001"),
+    const consume = createBetSettledConsumer(repo);
+
+    await consume({
+      ...envelope("01JLOSTBET000000000000001"),
       payload: { ...envelope("x").payload, status: "lost" },
     });
-    expect(repo.progress.size).toBe(0);
+    expect(repo.progress.get(envelope("x").payload.userId)?.totalWagered).toBe("100.00000000");
+
+    const cancelledUser = "bbbbbbbb-1111-4111-8111-bbbbbbbb1111";
+    await consume({
+      ...envelope("01JCANCELLED00000000000001"),
+      payload: { userId: cancelledUser, amount: "100.00000000", status: "cancelled" },
+    });
+    expect(repo.progress.has(cancelledUser)).toBe(false);
   });
 });

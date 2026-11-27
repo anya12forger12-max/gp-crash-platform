@@ -41,3 +41,11 @@ test('compares values exactly', () => {
 test('toNumber is only used at the display boundary', () => {
   assert.equal(money.toNumber(money.parse('2.50000000')), 2.5);
 });
+
+test('parses exponential notation without recursing or drifting', () => {
+  assert.equal(money.format(money.parse('1e21')), '1000000000000000000000.00000000');
+  assert.equal(money.format(money.parse('1e-8')), '0.00000001');
+  assert.equal(money.format(money.parse('1.5e2')), '150.00000000');
+  assert.equal(money.format(money.fromNumber(1e21)), '1000000000000000000000.00000000');
+  assert.throws(() => money.parse('1e1000'), TypeError);
+});

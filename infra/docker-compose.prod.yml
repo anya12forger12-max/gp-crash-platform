@@ -1274,6 +1274,7 @@ services:
       DB_PASSWORD: ${WIN2X_DB_PASSWORD:?required}
       REDIS_HOST: redis
       REDIS_PORT: '6379'
+      GAME_SERVICE_TOKEN: ${WIN2X_GAME_SERVICE_TOKEN:?required}
       WIN2X_ADMINER_ENABLED: ${WIN2X_ADMINER_ENABLED:-false}
     healthcheck:
       test:

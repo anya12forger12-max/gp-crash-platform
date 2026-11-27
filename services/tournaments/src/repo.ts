@@ -51,6 +51,9 @@ export interface TournamentsRepository {
     bestMultiplier: string;
   }): Promise<void>;
 
+  /** Resolve the tournament an entered player is currently playing. */
+  activeTournamentForUser(userId: string): Promise<string | null>;
+
   standingsFor(tournamentId: string, limit: number): Promise<Array<Omit<Standing, "rank">>>;
   markSettled(tournamentId: string): Promise<boolean>;
   isSettled(tournamentId: string): Promise<boolean>;
@@ -233,6 +236,25 @@ export class PgTournamentsRepository implements TournamentsRepository {
         WHERE tournament_id = $1 AND user_id = $2`,
       [input.tournamentId, input.userId, input.winnings, input.bestMultiplier],
     );
+  }
+
+  async activeTournamentForUser(userId: string): Promise<string | null> {
+    // Game events have no tournament id: the game service does not know which
+    // tournament a stake belongs to. The entry row does, so resolve the live
+    // tournament from the player's entry instead of dropping the settlement
+    // (or paying prizes from arbitrary standings with zero play).
+    const res = await this.pool.query<{ id: string }>(
+      `SELECT t.id
+         FROM tournament_entries e
+         JOIN tournaments t ON t.id = e.tournament_id
+        WHERE e.user_id = $1
+          AND t.status IN ('open', 'running')
+          AND now() BETWEEN t.starts_at AND t.ends_at
+        ORDER BY t.starts_at DESC
+        LIMIT 1`,
+      [userId],
+    );
+    return res.rows[0]?.id ?? null;
   }
 
   async standingsFor(tournamentId: string, limit: number): Promise<Array<Omit<Standing, "rank">>> {

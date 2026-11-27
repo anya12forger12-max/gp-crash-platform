@@ -70,20 +70,28 @@ jobs:
           fi
           activate="${INPUT_ACTIVATE:-false}"
 
+          # OTA_BUNDLE_DIR writes to a path on this runner, but the service
+          # registers a CDN URL. Publishing there produces a manifest for a
+          # bundle nobody can download, so fail closed rather than report
+          # success. It is only usable outside CI where that path is served.
+          if [ -n "${OTA_BUNDLE_DIR:-}" ]; then
+            echo "OTA_BUNDLE_DIR cannot be used by ota.yml; configure S3/R2 upload secrets instead." >&2
+            exit 1
+          fi
+
           configured=false
           # OTA_SERVICE_TOKEN is sent in a header, and the bundle bakes its API
           # origin into the JS at build time. Neither may be handed a plaintext
           # or missing endpoint; the publisher's local defaults are dev-only.
           if [[ "${OTA_URL:-}" == https://* ]] && [[ "${VITE_API_URL:-}" == https://* ]] && \
              [ -n "${OTA_SERVICE_TOKEN:-}" ] && \
-             { [ -n "${OTA_BUNDLE_DIR:-}" ] || \
-               { [ -n "${OTA_S3_ENDPOINT:-}" ] && [ -n "${OTA_S3_BUCKET:-}" ] && \
-                 [ -n "${OTA_S3_ACCESS_KEY_ID:-}" ] && [ -n "${OTA_S3_SECRET_ACCESS_KEY:-}" ]; }; }; then
+             [ -n "${OTA_S3_ENDPOINT:-}" ] && [ -n "${OTA_S3_BUCKET:-}" ] && \
+             [ -n "${OTA_S3_ACCESS_KEY_ID:-}" ] && [ -n "${OTA_S3_SECRET_ACCESS_KEY:-}" ]; then
             configured=true
           fi
           echo "configured=$configured" >&2
           if [ "$configured" != true ]; then
-            echo "OTA_URL and VITE_API_URL must be HTTPS, and OTA_SERVICE_TOKEN / upload target must be configured; skipping publish."
+            echo "OTA_URL and VITE_API_URL must be HTTPS, and OTA_SERVICE_TOKEN plus an S3/R2 upload target must be configured; skipping publish."
           fi
           {
             echo "enabled=$configured"
@@ -105,7 +113,9 @@ jobs:
       OTA_S3_ACCESS_KEY_ID: ${{ secrets.OTA_S3_ACCESS_KEY_ID }}
       OTA_S3_SECRET_ACCESS_KEY: ${{ secrets.OTA_S3_SECRET_ACCESS_KEY }}
       OTA_S3_REGION: ${{ vars.OTA_S3_REGION }}
-      OTA_BUNDLE_DIR: ${{ vars.OTA_BUNDLE_DIR }}
+      # Never hand the runner a local bundle directory: even if one were set at
+      # a higher workflow level, the registered CDN URL still needs S3/R2.
+      OTA_BUNDLE_DIR: ""
       # ota-publish.mjs rebuilds apps/web; without these the bundle silently
       # hardcodes an empty REST base and a localhost socket URL.
       VITE_API_URL: ${{ secrets.VITE_API_URL }}

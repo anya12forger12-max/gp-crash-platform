@@ -140,7 +140,7 @@ docker compose -f infra/docker-compose.stack.yml ps    # wait for "healthy"
 | Component | URL | Notes |
 |---|---|---|
 | API gateway (only API entry point) | `http://localhost:8080` | Auth, wallet, game, realtime |
-| Web client | `http://localhost:5173` | `pnpm --filter web dev` |
+| Web client | `http://localhost:5173` | `pnpm --filter @gp/web dev` |
 | Aviator client (imported) | `http://localhost:4000` | Static SPA; nginx proxies `/api/*` and `/socket.io/*` to the gateway |
 | Win2x (imported) | `http://localhost:8100` | Laravel + its own MySQL container; schema imported once on first boot |
 | aviator-bot (imported) | — | Headless companion; exits if `BOT_BASE_URL` is unreachable, never restart-loops |

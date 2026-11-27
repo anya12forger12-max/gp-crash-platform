@@ -414,6 +414,12 @@ export async function buildPaymentService(deps: PaymentAppDeps): Promise<Fastify
       if (resolvedKey.invalid) {
         return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, `idempotencyKey must be at most ${IDEMPOTENCY_KEY_MAX} characters`);
       }
+      // A withdrawal takes real money. Without a caller-owned key a retry after
+      // a lost response creates a second payment and a second wallet debit.
+      // Deposits can derive their key from the created row; withdrawals cannot.
+      if (!resolvedKey.key) {
+        return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "idempotencyKey is required for withdrawals");
+      }
       const idempotencyKey = resolvedKey.key;
       const expectedInput: CreatePaymentInput = {
         userId: req.payment!.userId,
@@ -491,9 +497,9 @@ export async function buildPaymentService(deps: PaymentAppDeps): Promise<Fastify
        * they had paid out.
        *
        * Charged *before* the row is written so a later failure leaves no approved withdrawal
-       * the operator might pay out against a balance that was never touched. The key is
-       * provisional here and replaced with the payment's own key below; the request-level
-       * idempotency key wraps the pair, so a retry cannot charge twice either way.
+       * the operator might pay out against a balance that was never touched. The debit key
+       * is derived from the caller's required idempotency key, so a lost-response retry
+       * resolves to the same wallet move and cannot charge twice.
        */
       if (isAutoApproved(status)) {
         if (!deps.wallet) {
@@ -503,7 +509,7 @@ export async function buildPaymentService(deps: PaymentAppDeps): Promise<Fastify
           userId: req.payment!.userId,
           amount,
           type: "withdrawal",
-          idempotencyKey: withdrawalDebitKey(`requested:${idempotencyKey ?? randomUUID()}`),
+          idempotencyKey: withdrawalDebitKey(`requested:${idempotencyKey}`),
         });
         if (!taken.ok) {
           // the money stays with the player and no withdrawal is recorded, so this cannot

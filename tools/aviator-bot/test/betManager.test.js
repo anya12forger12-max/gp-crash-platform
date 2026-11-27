@@ -26,12 +26,19 @@ function setup() {
   return { manager, strategy, stats };
 }
 
-function frameWith({ payout = '₹3.75', stake = '1.50000000' } = {}) {
+function frameWith({ payout = '₹3.75', stake = '1.50000000', click = { clicked: true, reason: null }, cashoutMultiplier = 2.5, bubble = null } = {}) {
+  let clicks = 0;
   return {
     evaluate: async (fn, ...args) => {
-      if (args.length === 2) return { payout, stake };
-      if (args[0] === config.SELECTORS.GAME.CASHOUT_BUTTON) return true;
-      if (args[0] === config.SELECTORS.GAME.CASHOUT_MULTIPLIER) return 2.5;
+      if (args.length === 2) {
+        return clicks > 0 ? { payout, stake } : { payout: null, stake: null };
+      }
+      if (args[0] === config.SELECTORS.GAME.CASHOUT_BUTTON) {
+        clicks++;
+        return click;
+      }
+      if (args[0] === config.SELECTORS.GAME.CASHOUT_MULTIPLIER) return cashoutMultiplier;
+      if (args[0] === config.SELECTORS.GAME.BUBBLE_MULTIPLIER) return bubble;
       throw new Error(`Unexpected selector: ${args[0]}`);
     }
   };
@@ -49,13 +56,25 @@ test('cash-out books the confirmed payout and stake, not the projection', async 
   assert.equal(manager.isWaitingForResult, false);
 });
 
-test('missing confirmed payout records no trade', async () => {
-  const { manager, stats } = setup();
+test('missing confirmed payout records a conservative loss and clears the pending bet', async () => {
+  const { manager, strategy, stats } = setup();
   const trade = await manager.executeCashout(frameWith({ payout: null }));
 
-  assert.equal(trade, null);
-  assert.equal(stats.getStats().totalTrades, 0);
+  assert.equal(trade.won, false);
+  assert.equal(trade.unconfirmed, true);
+  assert.equal(stats.getStats().totalTrades, 1);
+  assert.equal(stats.getStats().netProfit, '-1.50000000');
+  assert.equal(strategy.consecutiveLosses, 1);
   assert.equal(manager.isWaitingForResult, false);
+});
+
+test('a disabled cash-out button is not clicked and does not book a trade', async () => {
+  const { manager, stats } = setup();
+  const trade = await manager.executeCashout(frameWith({ click: { clicked: false, reason: 'disabled' } }));
+
+  assert.equal(trade, false);
+  assert.equal(stats.getStats().totalTrades, 0);
+  assert.equal(manager.isWaitingForResult, true);
 });
 
 test('payout below stake is recorded as a loss', async () => {
@@ -84,6 +103,7 @@ test('checkCashout waits for the strategy target multiplier', async () => {
   const frame = frameWith();
   frame.evaluate = async (fn, ...args) => {
     if (args[0] === config.SELECTORS.GAME.CASHOUT_MULTIPLIER) return 1.9;
+    if (args[0] === config.SELECTORS.GAME.BUBBLE_MULTIPLIER) return null;
     throw new Error('cash-out should not have executed');
   };
   assert.equal(await below.manager.checkCashout(frame), false);
@@ -92,4 +112,16 @@ test('checkCashout waits for the strategy target multiplier', async () => {
   const atTarget = setup();
   const trade = await atTarget.manager.checkCashout(frameWith());
   assert.equal(trade.multiplier, '2.50000000');
+});
+
+test('the bubble multiplier is a fallback when the cash-out label is absent', async () => {
+  const { manager } = setup();
+  const trade = await manager.checkCashout(frameWith({
+    cashoutMultiplier: null,
+    bubble: '2.75x',
+    payout: '4.12500000',
+    stake: '1.50000000'
+  }));
+
+  assert.equal(trade.multiplier, '2.75000000');
 });

@@ -202,7 +202,14 @@ type WithdrawalRequest = {
   method: "crypto";
   amount: string;
   destination: { address: string };
+  idempotencyKey: string;
 };
+
+/** One key per user-visible withdrawal attempt, reused unchanged by Retry. */
+function withdrawalKey(): string {
+  if (typeof crypto !== "undefined" && "randomUUID" in crypto) return crypto.randomUUID();
+  return `wd-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+}
 
 export function WithdrawScreen() {
   const navigate = useNavigate();
@@ -304,6 +311,7 @@ export function WithdrawScreen() {
                     method: "crypto",
                     amount,
                     destination: { address: destination },
+                    idempotencyKey: withdrawalKey(),
                   };
                   lastRequest.current = request;
                   void submit(request);

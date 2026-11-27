@@ -4,6 +4,19 @@ const logger = require('../util/logger');
 const FrameHelper = require('../util/frameHelper');
 const money = require('../util/money');
 
+const CASHOUT_RESULT_TIMEOUT_MS = 2000;
+const CASHOUT_RESULT_POLL_MS = 100;
+
+const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms));
+
+function parseDisplayedMultiplier(raw) {
+    if (raw === null || raw === undefined) return null;
+    const match = String(raw).trim().match(/(\d+(?:\.\d+)?)/);
+    if (!match) return null;
+    const value = Number(match[1]);
+    return Number.isFinite(value) ? value : null;
+}
+
 class BetManager {
     constructor(config, strategy, statsTracker) {
         this.config = config;
@@ -71,16 +84,34 @@ class BetManager {
         }
     }
 
+    /**
+     * Read the live multiplier. The cash-out label is authoritative when it is
+     * present; the bubble is a fallback because it can be absent mid-round.
+     */
+    async readLiveMultiplier(frame) {
+        for (const selector of [
+            this.config.SELECTORS.GAME.CASHOUT_MULTIPLIER,
+            this.config.SELECTORS.GAME.BUBBLE_MULTIPLIER
+        ]) {
+            if (!selector) continue;
+            const raw = await frame.evaluate((itemSelector) => {
+                const element = document.querySelector(itemSelector);
+                if (!element) return null;
+                return element.value ?? element.textContent ?? null;
+            }, selector);
+            const multiplier = parseDisplayedMultiplier(raw);
+            if (multiplier !== null) return multiplier;
+        }
+        return null;
+    }
+
     async checkCashout(frame) {
         if (!this.isWaitingForResult) return false;
 
         try {
-            const multiplier = await frame.evaluate((selector) => {
-                const element = document.querySelector(selector);
-                return element ? parseFloat(element.textContent) : null;
-            }, this.config.SELECTORS.GAME.CASHOUT_MULTIPLIER);
+            const multiplier = await this.readLiveMultiplier(frame);
 
-            if (multiplier !== null && Number.isFinite(multiplier)
+            if (multiplier !== null
                 && money.gte(money.fromNumber(multiplier), this.strategy.targetMultiplierUnits)) {
                 logger.info(`Target multiplier reached: ${multiplier}x >= ${this.strategy.targetMultiplier}x`);
                 return this.executeCashout(frame);
@@ -110,20 +141,71 @@ class BetManager {
         this.config.SELECTORS.GAME.CASHOUT_STAKE);
     }
 
-    async executeCashout(frame) {
-        try {
-            const clicked = await frame.evaluate((selector) => {
-                const button = document.querySelector(selector);
-                if (button) {
-                    button.click();
-                    return true;
-                }
-                return false;
-            }, this.config.SELECTORS.GAME.CASHOUT_BUTTON);
+    async clickCashout(frame) {
+        return frame.evaluate((selector) => {
+            const button = document.querySelector(selector);
+            if (!button) return { clicked: false, reason: 'missing' };
+            if (button.disabled || button.getAttribute('aria-disabled') === 'true') {
+                return { clicked: false, reason: 'disabled' };
+            }
+            const style = getComputedStyle(button);
+            const box = button.getBoundingClientRect();
+            if (style.display === 'none' || style.visibility === 'hidden'
+                || box.width === 0 || box.height === 0) {
+                return { clicked: false, reason: 'not-visible' };
+            }
+            button.click();
+            return { clicked: true, reason: null };
+        }, this.config.SELECTORS.GAME.CASHOUT_BUTTON);
+    }
 
-            if (!clicked) return false;
-
+    async waitForConfirmedResult(frame, before) {
+        const deadline = Date.now() + CASHOUT_RESULT_TIMEOUT_MS;
+        while (Date.now() < deadline) {
             const result = await this.readCashoutResult(frame);
+            const changed = result.payout !== before.payout || result.stake !== before.stake;
+            if (changed && result.payout && result.stake) return result;
+            await sleep(CASHOUT_RESULT_POLL_MS);
+        }
+        return null;
+    }
+
+    recordUnconfirmedLoss() {
+        if (!this.currentBet) {
+            this.finishBet();
+            return null;
+        }
+        const stake = money.parse(this.currentBet.amount);
+        const trade = {
+            betAmount: money.format(stake),
+            multiplier: '0.00000000',
+            profit: money.format(0n),
+            loss: money.format(-stake),
+            timestamp: Date.now(),
+            won: false,
+            unconfirmed: true
+        };
+        logger.error('Cashout result was not confirmed; booking the placed stake as a conservative loss');
+        this.statsTracker.addTrade(trade);
+        this.strategy.recordResult(false);
+        this.finishBet();
+        return trade;
+    }
+
+    async executeCashout(frame) {
+        let clicked = false;
+        try {
+            const before = await this.readCashoutResult(frame);
+            const clickResult = await this.clickCashout(frame);
+            if (!clickResult || !clickResult.clicked) {
+                logger.debug(`Cash-out button unavailable: ${clickResult?.reason || 'unknown'}`);
+                return false;
+            }
+            clicked = true;
+
+            const result = await this.waitForConfirmedResult(frame, before);
+            if (!result) return this.recordUnconfirmedLoss();
+
             const placedAmount = this.currentBet ? this.currentBet.amount : null;
             let payout;
             try {
@@ -131,13 +213,6 @@ class BetManager {
             } catch {
                 payout = null;
             }
-            if (payout === null) {
-                // No confirmed payout: do not invent a win from the target.
-                logger.error('Cashout clicked but no confirmed payout was available');
-                this.finishBet();
-                return null;
-            }
-
             let stake;
             try {
                 stake = money.parse(result.stake);
@@ -145,10 +220,8 @@ class BetManager {
                 stake = null;
             }
             if (stake === null && placedAmount) stake = money.parse(placedAmount);
-            if (stake === null || money.lte(stake, 0n)) {
-                logger.error('Cashout clicked but no valid stake was available');
-                this.finishBet();
-                return null;
+            if (payout === null || stake === null || money.lte(payout, 0n) || money.lte(stake, 0n)) {
+                return this.recordUnconfirmedLoss();
             }
 
             const multiplier = money.divide(payout, stake);
@@ -171,6 +244,9 @@ class BetManager {
             return trade;
         } catch (error) {
             logger.error(`Error executing cashout: ${error.message}`);
+            // A failed DOM read after the click must not strand the bet or let
+            // a later crash booking double-count it.
+            if (clicked) return this.recordUnconfirmedLoss();
             return false;
         }
     }

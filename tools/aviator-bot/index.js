@@ -23,6 +23,10 @@ function closeReadline() {
 
 const askQuestion = (query) => new Promise((resolve) => getReadline().question(query, resolve));
 
+// Exactly one active game page may own a betting session. Separate monitors
+// would keep independent stop-loss/streak counters and defeat global limits.
+const activeGamePages = new Set();
+
 const CUSTOM_ENV_FIELDS = {
     BOT_INITIAL_BET: 'initialBet',
     BOT_MAX_BET: 'maxBet',
@@ -144,17 +148,59 @@ async function navigateInitialPages(page) {
     }
 }
 
+function isGameUrl(rawUrl) {
+    try {
+        const url = new URL(rawUrl);
+        return url.protocol === 'http:' || url.protocol === 'https:';
+    } catch {
+        return false;
+    }
+}
+
+/**
+ * A `targetcreated` event can fire after the new page has already committed
+ * its navigation, so waitForNavigation() would time out on a valid game tab.
+ * Poll the target URL instead.
+ */
+async function waitForGamePageUrl(page) {
+    const deadline = Date.now() + config.NAVIGATION.TIMEOUT;
+    while (Date.now() < deadline) {
+        const url = page.url();
+        if (isGameUrl(url)) return url;
+        await new Promise(resolve => setTimeout(resolve, 100));
+    }
+    throw new Error(`Game page did not navigate within ${config.NAVIGATION.TIMEOUT}ms`);
+}
+
+function registerGameTabListener(browser, strategyConfig, onNewTab = handleNewTab) {
+    const onTargetCreated = (target) => {
+        if (target.type && target.type() !== 'page') return;
+        Promise.resolve(onNewTab(target, browser, strategyConfig))
+            .catch(error => logger.error(`Error in new tab: ${error.message}`));
+    };
+    browser.on('targetcreated', onTargetCreated);
+    return () => browser.off('targetcreated', onTargetCreated);
+}
+
 async function handleNewTab(target, browser, strategyConfig) {
     if (target.type() !== 'page') return;
 
     const newPage = await target.page();
     if (!newPage) return;
 
+    const existing = [...activeGamePages][0];
+    if (existing && !existing.isClosed()) {
+        logger.warn('Ignoring an additional game tab; only one betting session is allowed');
+        await newPage.close().catch(error => logger.debug(`Could not close duplicate tab: ${error.message}`));
+        return;
+    }
+    if (existing) activeGamePages.delete(existing);
+
     try {
-        await newPage.waitForNavigation({ timeout: config.NAVIGATION.TIMEOUT });
-        const landedUrl = new URL(await newPage.url());
+        const landedUrl = await waitForGamePageUrl(newPage);
+        const url = new URL(landedUrl);
         // Log only origin + path: callback/session params must never be persisted.
-        logger.info(`Navigated to game page: ${landedUrl.origin}${landedUrl.pathname}`);
+        logger.info(`Navigated to game page: ${url.origin}${url.pathname}`);
 
         const gameMonitor = new GameMonitor(newPage, config, strategyConfig);
         const strategy = gameMonitor.strategy;
@@ -162,6 +208,8 @@ async function handleNewTab(target, browser, strategyConfig) {
         newPage.on('error', error => logger.error(`Page error: ${error.message}`));
         newPage.on('pageerror', error => logger.error(`Page error: ${error.message}`));
 
+        activeGamePages.add(newPage);
+        newPage.on('close', () => activeGamePages.delete(newPage));
         gameMonitor.startMonitoring();
 
         logger.info('Strategy Configuration:');
@@ -171,17 +219,18 @@ async function handleNewTab(target, browser, strategyConfig) {
         logger.info(`Take Profit: ${strategy.takeProfit}`);
     } catch (error) {
         logger.error(`Error in new tab: ${error.message}`);
-        await newPage.close();
+        await newPage.close().catch(closeError => logger.debug(`Could not close tab: ${closeError.message}`));
     }
 }
 
-async function setupGracefulShutdown(browser) {
+async function setupGracefulShutdown(browser, cleanup = () => {}) {
     const signals = ['SIGINT', 'SIGTERM', 'SIGQUIT'];
 
     for (const signal of signals) {
         process.on(signal, async () => {
             logger.info(`Received ${signal}, shutting down gracefully...`);
             try {
+                cleanup();
                 await browser.close();
                 logger.info('Cleanup completed');
                 closeReadline();
@@ -206,12 +255,15 @@ async function main() {
         const { browser, page } = await initializeBrowser();
         logger.info('Browser initialized');
 
-        await setupGracefulShutdown(browser);
+        // Register before clicking through the welcome flow: those clicks can
+        // create the game tab synchronously, before a later listener could see
+        // the targetcreated event.
+        const unregisterGameTabs = registerGameTabListener(browser, strategyConfig);
+        await setupGracefulShutdown(browser, unregisterGameTabs);
         await navigateInitialPages(page);
 
-        browser.on('targetcreated', (target) => handleNewTab(target, browser, strategyConfig));
-
         setTimeout(async () => {
+            unregisterGameTabs();
             await browser.close();
             logger.info('Bot shutdown completed');
             closeReadline();
@@ -225,12 +277,13 @@ async function main() {
 }
 
 process.on('unhandledRejection', (reason, promise) => {
-    logger.error('Unhandled Rejection at:', promise, 'reason:', reason);
+    const detail = reason instanceof Error ? reason.stack : String(reason);
+    logger.error(`Unhandled rejection: ${detail} (promise: ${String(promise)})`);
 });
 
 if (require.main === module) {
     process.on('uncaughtException', (error) => {
-        logger.error('Uncaught Exception:', error);
+        logger.error(`Uncaught exception: ${error instanceof Error ? error.stack : String(error)}`);
         process.exit(1);
     });
 
@@ -250,6 +303,8 @@ module.exports = {
     initializeBrowser,
     navigateInitialPages,
     handleNewTab,
+    registerGameTabListener,
+    waitForGamePageUrl,
     setupGracefulShutdown,
     main
 };

@@ -6,17 +6,26 @@ let logger;
 try {
     const winston = require('winston');
     const { format } = winston;
+    const timestamp = () => format.timestamp({ format: 'YYYY-MM-DD HH:mm:ss' });
+    const plainMessage = format.printf(({ timestamp: time, level, stack, message }) =>
+        `[${time}] ${level}: ${stack || message}`);
+
     logger = winston.createLogger({
         level: 'info',
-        format: format.combine(
-            format.timestamp({ format: 'YYYY-MM-DD HH:mm:ss' }),
-            format.colorize(),
-            format.printf(({ timestamp, level, message }) => `[${timestamp}] ${level}: ${message}`)
-        ),
         transports: [
-            new winston.transports.Console(),
-            new winston.transports.File({ filename: 'logs/error.log', level: 'error' }),
-            new winston.transports.File({ filename: 'logs/combined.log' })
+            new winston.transports.Console({
+                format: format.combine(timestamp(), format.colorize(), plainMessage())
+            }),
+            // File logs must stay greppable: no ANSI colour codes.
+            new winston.transports.File({
+                filename: 'logs/error.log',
+                level: 'error',
+                format: format.combine(timestamp(), plainMessage())
+            }),
+            new winston.transports.File({
+                filename: 'logs/combined.log',
+                format: format.combine(timestamp(), plainMessage())
+            })
         ]
     });
 } catch {

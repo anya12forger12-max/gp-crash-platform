@@ -227,13 +227,19 @@ export async function buildTournamentsService(
         tournamentId?: string;
         payout?: string;
         bestMultiplier?: string;
+        multiplier?: string;
       };
-      if (!p.userId || !p.tournamentId) return;
+      if (!p.userId) return;
+      // Game services cannot know a tournament id, so an entered player's live
+      // entry is the authoritative association when the event omits one.
+      const tournamentId = p.tournamentId ?? (await opts.repo.activeTournamentForUser(p.userId));
+      if (!tournamentId) return;
       await opts.repo.recordPlay({
-        tournamentId: p.tournamentId,
+        tournamentId,
         userId: p.userId,
         winnings: p.payout ?? "0",
-        bestMultiplier: p.bestMultiplier ?? "0",
+        // Crash publishes `multiplier`, not `bestMultiplier`.
+        bestMultiplier: p.bestMultiplier ?? p.multiplier ?? "0",
       });
     },
     ["bet.settled" as never],

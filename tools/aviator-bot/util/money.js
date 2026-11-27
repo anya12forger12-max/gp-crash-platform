@@ -24,22 +24,29 @@ function parseDecimal(text) {
         throw new TypeError(`Invalid money value: ${text}`);
     }
 
-    if (/[eE]/.test(cleaned)) {
-        const number = Number(cleaned);
-        if (!Number.isFinite(number)) throw new TypeError(`Invalid money value: ${text}`);
-        return fromNumber(number);
+    const negative = cleaned.startsWith('-');
+    const [mantissa, exponentText] = cleaned.split(/[eE]/);
+    const unsigned = mantissa.replace(/^[+-]/, '');
+    const [whole, fraction = ''] = unsigned.split('.');
+    const digits = (whole + fraction).replace(/^0+(?=\d)/, '') || '0';
+    const exponent = exponentText === undefined ? 0 : Number(exponentText);
+
+    if (!Number.isSafeInteger(exponent) || Math.abs(exponent) > DECIMALS * 12) {
+        throw new TypeError(`Money exponent is out of range: ${text}`);
     }
 
-    const negative = cleaned.startsWith('-');
-    const unsigned = cleaned.replace(/^[+-]/, '');
-    const [whole, fraction = ''] = unsigned.split('.');
-    const padded = (fraction + '0'.repeat(DECIMALS)).slice(0, DECIMALS);
-    const extra = fraction.slice(DECIMALS);
-    if (/[1-9]/.test(extra)) {
-        const units = BigInt(whole || '0') * SCALE + BigInt(padded || '0') + (extra[0] >= '5' ? 1n : 0n);
-        return negative ? -units : units;
+    // scaleExponent is the power of ten needed to express the value in 1e-8
+    // units. Handling it with BigInt avoids both float drift and the infinite
+    // recursion that used to happen for values >= 1e21, where toFixed()
+    // returns exponential notation.
+    const scaleExponent = exponent - fraction.length + DECIMALS;
+    let units;
+    if (scaleExponent >= 0) {
+        units = BigInt(digits) * (10n ** BigInt(scaleExponent));
+    } else {
+        const divisor = 10n ** BigInt(-scaleExponent);
+        units = (BigInt(digits) + divisor / 2n) / divisor;
     }
-    const units = BigInt(whole || '0') * SCALE + BigInt(padded || '0');
     return negative ? -units : units;
 }
 

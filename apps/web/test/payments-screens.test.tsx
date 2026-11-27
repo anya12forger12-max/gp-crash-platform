@@ -164,7 +164,12 @@ describe("withdrawal submission", () => {
     fireEvent.click(screen.getByTestId("withdraw-review"));
     fireEvent.click(screen.getByTestId("withdraw-confirm"));
 
-    const expected = { method: "crypto", amount: "10", destination: { address: "T-destination" } };
+    const expected = {
+      method: "crypto",
+      amount: "10",
+      destination: { address: "T-destination" },
+      idempotencyKey: expect.any(String),
+    };
     await waitFor(() => expect(createWithdrawal).toHaveBeenCalledWith(expected));
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toMatch(/gateway timeout/i);
@@ -176,6 +181,10 @@ describe("withdrawal submission", () => {
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     await waitFor(() => expect(createWithdrawal).toHaveBeenCalledTimes(2));
     expect(createWithdrawal).toHaveBeenNthCalledWith(2, expected);
+    // Retry must reuse the caller-owned key; a fresh one would debit twice.
+    expect(createWithdrawal.mock.calls[1]![0].idempotencyKey).toBe(
+      createWithdrawal.mock.calls[0]![0].idempotencyKey,
+    );
   });
 });
 

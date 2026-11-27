@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import { randomUUID } from "node:crypto";
-import type { EventBus } from "@gp/event-bus";
+import type { EventBus, EventEnvelope } from "@gp/event-bus";
 
 import {
   buildTournamentsService,
@@ -92,6 +92,17 @@ class FakeTournamentsRepository implements TournamentsRepository {
     e.winnings = (Number(e.winnings) + Number(input.winnings)).toFixed(8);
     e.bestMultiplier = String(Math.max(Number(e.bestMultiplier), Number(input.bestMultiplier)));
   }
+  async activeTournamentForUser(userId: string): Promise<string | null> {
+    const now = Date.now();
+    const matches = this.entries
+      .filter((e) => e.userId === userId)
+      .map((e) => this.tournaments.find((t) => t.id === e.tournamentId))
+      .filter((t): t is TournamentRow => Boolean(t))
+      .filter((t) => t.status === "open" || t.status === "running")
+      .filter((t) => Date.parse(t.startsAt) <= now && now <= Date.parse(t.endsAt))
+      .sort((a, b) => Date.parse(b.startsAt) - Date.parse(a.startsAt));
+    return matches[0]?.id ?? null;
+  }
   async standingsFor(tournamentId: string, limit: number): Promise<Array<Omit<Standing, "rank">>> {
     const byUser = new Map<string, { w: number; b: number }>();
     for (const e of this.entries.filter((x) => x.tournamentId === tournamentId)) {
@@ -136,6 +147,7 @@ interface Harness {
   debits: Array<{ userId: string; amount: string; idempotencyKey: string }>;
   credits: Array<{ userId: string; amount: string; idempotencyKey: string }>;
   announcements: string[];
+  settledConsumer: ((envelope: EventEnvelope) => Promise<void>) | null;
   setExcluded(v: boolean): void;
   setUnknown(v: boolean): void;
   setBalance(v: string): void;
@@ -149,13 +161,17 @@ async function harness(
   const debits: Harness["debits"] = [];
   const credits: Harness["credits"] = [];
   const announcements: string[] = [];
+  let settledConsumer: ((envelope: EventEnvelope) => Promise<void>) | null = null;
   let excluded = false;
   let unreachable = false;
   let balance = "1000.00000000";
 
   const bus = {
     publish: async () => undefined,
-    subscribe: async () => async () => undefined,
+    subscribe: async (handler: unknown) => {
+      settledConsumer = handler as (envelope: EventEnvelope) => Promise<void>;
+      return async () => undefined;
+    },
     close: async () => undefined,
   } as unknown as EventBus;
 
@@ -167,6 +183,7 @@ async function harness(
       REDIS_URL: "redis://localhost:6379",
       SERVICE_TOKEN: SERVICE,
       WALLET_URL: "http://wallet:3000",
+      RATELIMIT_MAX_REQUESTS: "10000",
       LOG_LEVEL: "silent",
       ...envOverrides,
     }),
@@ -204,6 +221,7 @@ async function harness(
 
   return {
     app, repo, debits, credits, announcements,
+    get settledConsumer() { return settledConsumer; },
     setExcluded: (v) => { excluded = v; },
     setUnknown: (v) => { unreachable = v; },
     setBalance: (v) => { balance = v; },
@@ -315,6 +333,23 @@ describe("tournaments service", () => {
   it("requires authentication to enter", async () => {
     const res = await h.app.inject({ method: "POST", url: "/v1/tournaments/winter-cup/enter", payload: {} });
     expect(res.statusCode).toBe(401);
+  });
+
+  it("attributes game settlements to the entered player's live tournament", async () => {
+    await h.repo.tryReserveEntry("t-1", U1, "10.00000000");
+    expect(h.settledConsumer).not.toBeNull();
+
+    // The game service cannot know a tournament id; its event uses `multiplier`.
+    await h.settledConsumer!({
+      id: "01JTOURNAMENTBET0000000001",
+      type: "bet.settled",
+      publishedAt: new Date().toISOString(),
+      payload: { userId: U1, payout: "25.00000000", multiplier: "2.50", status: "cashed_out" },
+    } as never);
+
+    const standings = h.repo.entries.find((e) => e.userId === U1)!;
+    expect(standings.winnings).toBe("25.00000000");
+    expect(standings.bestMultiplier).toBe("2.5");
   });
 
   it("settles a finished tournament and pays the ladder", async () => {

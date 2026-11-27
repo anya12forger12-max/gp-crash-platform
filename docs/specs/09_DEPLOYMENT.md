@@ -162,7 +162,9 @@ server {
     proxy_pass http://api_gateway;
     proxy_set_header Host $host;
     proxy_set_header X-Real-IP $remote_addr;
-    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    # Overwrite, never append: the gateway trusts configured proxy peers and
+    # reads the leftmost forwarded IP, so a client-supplied header must not pass.
+    proxy_set_header X-Forwarded-For $remote_addr;
     proxy_set_header X-Forwarded-Proto https;
   }
 }
@@ -206,7 +208,7 @@ Document every variable in docs/ENV.md. Minimum set:
 | FIAT_PROVIDER_API_KEY / _WEBHOOK_SECRET | payment | from provider |
 | DEPOSIT_CONFIRMATIONS | payment | 3 |
 | OTA_S3_ENDPOINT, OTA_S3_BUCKET, OTA_S3_ACCESS_KEY_ID, OTA_S3_SECRET_ACCESS_KEY, OTA_S3_REGION | ota:publish | bundle storage (SigV4; R2/S3-compatible) |
-| OTA_BUNDLE_DIR | ota:publish | local bundle directory instead of object storage |
+| OTA_BUNDLE_DIR | ota:publish (local runs only) | local bundle directory instead of object storage; rejected by hosted `ota.yml`, which registers CDN URLs |
 | OTA_SERVICE_TOKEN | ota:publish | transient internal token; never commit it |
 | CDN_BASE_URL | ota | https://cdn.<domain> |
 | APK_DOWNLOAD_URL | ota | https://app.<domain>/download/app-<version>.apk (HTTPS required) |
@@ -239,10 +241,11 @@ ota.yml — on tag web-v*
 Build apps/web with HTTPS `VITE_API_URL` (and optional `VITE_REALTIME_URL` /
 `VITE_REALTIME_PATH`); without it the bundle hardcodes an empty REST base and a
 localhost socket URL
-`pnpm ota:publish` zips dist, computes SHA-256, uploads to S3/R2 or a mounted
-directory and registers the bundle inactive; pass `--activate` only after QA.
-It reads `OTA_URL`, a transient `OTA_SERVICE_TOKEN`, and OTA_S3_* credentials
-from the environment. Never place the token in the repo or in the bundle manifest.
+`pnpm ota:publish` zips dist, computes SHA-256, uploads to S3/R2 (required in
+hosted CI; a runner-local directory is not a CDN target) and registers the
+bundle inactive; pass `--activate` only after QA. It reads `OTA_URL`, a transient
+`OTA_SERVICE_TOKEN`, and OTA_S3_* credentials from the environment. Never place
+the token in the repo or in the bundle manifest.
 android.yml — on tag apk-v*
 Build web with HTTPS `VITE_API_URL`, `pnpm --filter @gp/mobile apk:release`
 Decode the release keystore from `ANDROID_KEYSTORE_BASE64`, sign the APK with
@@ -254,7 +257,7 @@ Required GitHub secrets/variables (none are needed for CI or local development):
 | DEPLOY_HOST, DEPLOY_USER, DEPLOY_SSH_KEY, DEPLOY_PATH | deploy.yml | SSH target and checkout directory |
 | DATABASE_URL | deploy.yml + runtime | single base DSN for migrations; runtime DSNs derive their `search_path` from it |
 | OTA_URL, OTA_SERVICE_TOKEN, OTA_S3_*, VITE_API_URL | ota.yml | OTA registration, bundle upload and HTTPS API origin baked into the bundle |
-| OTA_BUNDLE_DIR, OTA_S3_REGION, VITE_REALTIME_URL, VITE_REALTIME_PATH | ota.yml | optional local upload target / S3 region and realtime overrides |
+| OTA_BUNDLE_DIR, OTA_S3_REGION, VITE_REALTIME_URL, VITE_REALTIME_PATH | ota.yml | OTA_BUNDLE_DIR is local-only and rejected here; S3 region and realtime overrides |
 | ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD, VITE_API_URL | android.yml | signed release build |
 10. Zero-Downtime & Rollback
 Rolling updates: maxUnavailable: 0, maxSurge: 1

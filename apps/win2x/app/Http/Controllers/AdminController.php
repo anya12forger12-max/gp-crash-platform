@@ -492,7 +492,7 @@ class AdminController extends Controller {
             $fresh->requery += $withdraw->value;
             $fresh->save();
             DB::commit();
-        } catch(Exception $e) {
+        } catch(\Exception $e) {
             DB::rollBack();
             DB::table('withdraw')->where('id', $id)->where('status', 2)->update(['status' => 0]);
             return redirect()->route('admin.withdraws')->with('error', 'Something went wrong...');

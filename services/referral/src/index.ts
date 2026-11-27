@@ -116,8 +116,9 @@ const stopConsuming = await bus.subscribe(
     };
     if (!payload.betId || !payload.userId || !payload.amount) return;
 
-    // only a settled (cash-out) bet pays commission; a lost stake has no yield
-    if (payload.status !== "cashed_out") return;
+    // A lost stake still wagered money and earns referral commission per
+    // 05_SERVICE_LOGIC.md; only cancelled bets never settled.
+    if (!payload.status || payload.status === "cancelled") return;
 
     const relations = await repo.listRelations(payload.userId);
     for (const relation of relations) {

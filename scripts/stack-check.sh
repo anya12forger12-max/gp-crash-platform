@@ -115,7 +115,13 @@ BAD_NUMERIC = {
 if set(services) != set(stack["services"]):
     problems.append("production compose does not cover every stack service")
 
+if "local-db" not in (services.get("postgres", {}).get("profiles") or []):
+    problems.append("production Postgres is not opt-in via the local-db profile")
+if "APK_DOWNLOAD_URL" not in (services.get("ota", {}).get("environment") or {}):
+    problems.append("ota has no APK_DOWNLOAD_URL in the production environment")
+
 for name, svc in services.items():
+    env = svc.get("environment") or {}
     if "build" in svc:
         problems.append(f"{name}: production image is built on the host instead of pulled")
     if name not in ("postgres", "redis", "mysql") and "${IMAGE_TAG:?required}" not in str(svc.get("image", "")):
@@ -125,21 +131,19 @@ for name, svc in services.items():
     if "deploy" not in svc or "limits" not in (svc.get("deploy", {}).get("resources") or {}):
         problems.append(f"{name}: no resource limits")
     if name != "postgres":
-        env = svc.get("environment") or {}
         if "DATABASE_URL" in env:
             dsn = str(env["DATABASE_URL"])
             if "@postgres:5432" in dsn or "${DATABASE_URL:?required}" not in dsn:
                 problems.append(f"{name}: DATABASE_URL does not derive from the same DATABASE_URL CI migrates")
         if "postgres" in (svc.get("depends_on") or {}):
             problems.append(f"{name}: production runtime still depends on the in-stack Postgres")
-if "local-db" not in (services.get("postgres", {}).get("profiles") or []):
-    problems.append("production Postgres is not opt-in via the local-db profile")
-if "APK_DOWNLOAD_URL" not in (services.get("ota", {}).get("environment") or {}):
-    problems.append("ota has no APK_DOWNLOAD_URL in the production environment")
+    # These apply to every service, not just whichever service was last bound
+    # to a leaked loop variable. APK_DOWNLOAD_URL is always interpolated by the
+    # prod compose file, so gating on its absence made all of them unreachable.
     for port in svc.get("ports") or []:
         if not str(port).startswith("127.0.0.1:"):
             problems.append(f"{name}: port {port} is not bound to loopback")
-    for key, value in (svc.get("environment") or {}).items():
+    for key, value in env.items():
         if key in {
             "SERVICE_TOKEN", "JWT_ACCESS_SECRET", "JWT_REFRESH_SECRET", "ADMIN_JWT_SECRET",
             "OTP_HMAC_SECRET", "SEED_ADMIN_PASSWORD", "SEED_ADMIN_EMAIL", "APP_KEY",
@@ -155,7 +159,7 @@ if "APK_DOWNLOAD_URL" not in (services.get("ota", {}).get("environment") or {}):
         if key in {"CRYPTO_WEBHOOK_SECRET", "FIAT_WEBHOOK_SECRET"} and ":?required" not in str(value):
             problems.append(f"{name}: {key} allows an empty webhook secret in production")
     for key in BAD_NUMERIC:
-        if key in (svc.get("environment") or {}) and str((svc["environment"])[key]).strip("'\"") == "1":
+        if key in env and str(env[key]).strip("'\"") == "1":
             problems.append(f"{name}: {key}=1 is the broken numeric-default fallback")
 
 # More generally, any copied numeric default written with underscores or JS
@@ -202,9 +206,10 @@ fi
 # must reject, but a config parse check needs syntactically valid stand-ins.
 TMP_ENV="$(mktemp)"
 trap 'rm -f "$TMP_ENV"' EXIT
-grep -vE '^(WIN2X_APP_KEY|CRYPTO_PROVIDER_WEBHOOK_SECRET|FIAT_PROVIDER_WEBHOOK_SECRET)=' .env.example > "$TMP_ENV"
+grep -vE '^(WIN2X_APP_KEY|WIN2X_GAME_SERVICE_TOKEN|CRYPTO_PROVIDER_WEBHOOK_SECRET|FIAT_PROVIDER_WEBHOOK_SECRET)=' .env.example > "$TMP_ENV"
 printf '%s\n' \
   'WIN2X_APP_KEY=base64:example-key-for-config-check' \
+  'WIN2X_GAME_SERVICE_TOKEN=example-service-token-for-config-check' \
   'CRYPTO_PROVIDER_WEBHOOK_SECRET=example-webhook-secret-0123456789' \
   'FIAT_PROVIDER_WEBHOOK_SECRET=example-webhook-secret-0123456789' \
   'IMAGE_TAG=check-only' >> "$TMP_ENV"

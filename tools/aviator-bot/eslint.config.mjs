@@ -6,6 +6,7 @@ const nodeGlobals = {
     process: 'readonly',
     setTimeout: 'readonly',
     clearTimeout: 'readonly',
+    setImmediate: 'readonly',
     setInterval: 'readonly',
     clearInterval: 'readonly',
     require: 'readonly',
@@ -47,7 +48,8 @@ export default [
             globals: {
                 ...nodeGlobals,
                 document: 'readonly',
-                Event: 'readonly'
+                Event: 'readonly',
+                getComputedStyle: 'readonly'
             }
         }
     },

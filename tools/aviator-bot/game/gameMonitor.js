@@ -81,9 +81,11 @@ class GameMonitor {
 
     async monitorGame() {
         try {
+            // The bet button is present across rounds; the crash bubble can be
+            // absent while a live multiplier is already displayed.
             const frame = await FrameHelper.waitForSelectorInFrames(
                 this.page,
-                this.config.SELECTORS.GAME.BUBBLE_MULTIPLIER
+                this.config.SELECTORS.GAME.BET_BUTTON
             );
 
             const gameState = await this.getGameState(frame);
@@ -149,7 +151,9 @@ class GameMonitor {
                 }
             }
 
-            if (this.betManager.isWaitingForResult && gameState.multiplier) {
+            // Do not gate cash-out on the bubble value: the live multiplier may
+            // be available even when the bubble has not rendered yet.
+            if (this.betManager.isWaitingForResult) {
                 await this.betManager.checkCashout(frame);
             }
 

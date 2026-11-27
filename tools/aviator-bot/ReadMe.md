@@ -4,7 +4,7 @@
 
 Please note: This project is open source and intended for community collaboration. I'm unable to provide free bot creation services or individual configuration support due to time constraints. This repository is meant for developers to contribute and learn together.
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
+[![License: ISC](https://img.shields.io/badge/License-ISC-yellow.svg)](https://opensource.org/licenses/ISC)
 [![Node.js Version](https://img.shields.io/badge/node-%3E%3D%2022-brightgreen.svg)](https://nodejs.org/)
 [![contributions welcome](https://img.shields.io/badge/contributions-welcome-brightgreen.svg?style=flat)](https://github.com/yourusername/aviator-bot/issues)
 
@@ -96,9 +96,9 @@ defaults from `util/config.js`:
 | `BOT_NAVIGATION_TIMEOUT_MS` | Navigation timeout | `60000` |
 | `BOT_RUN_DURATION_MS` | Automatic shutdown delay | `86400000` |
 | `BOT_STRATEGY` | `CONSERVATIVE`, `MODERATE`, `AGGRESSIVE` or `CUSTOM` | prompt (non-TTY: `MODERATE`) |
-| `BOT_GAME_POLLING_INTERVAL_MS` | Poll interval | `4000` |
+| `BOT_GAME_POLLING_INTERVAL_MS` | Poll and cash-out check interval | `250` |
 | `BOT_GAME_HISTORY_SIZE` | Previous rounds in the average | `3` |
-| `BOT_MULTIPLIER_THRESHOLD` | Fallback multiplier threshold | `1.50` |
+| `BOT_MULTIPLIER_THRESHOLD` | Fallback for the preset average multiplier threshold | `1.50` |
 | `BOT_CASHOUT_PAYOUT_SELECTOR` | Element with the confirmed payout | `.cashout-payout` |
 | `BOT_CASHOUT_STAKE_SELECTOR` | Element with the confirmed stake | `.cashout-stake` |
 
@@ -107,7 +107,13 @@ Custom strategies (`BOT_STRATEGY=CUSTOM`) accept `BOT_INITIAL_BET`,
 `BOT_TAKE_PROFIT`, `BOT_MARTINGALE_MULTIPLIER`,
 `BOT_AVERAGE_MULTIPLIER_THRESHOLD`, `BOT_MAX_CONSECUTIVE_WINS`,
 `BOT_MAX_CONSECUTIVE_LOSSES` and `BOT_MAX_TRADES`. `Infinity` disables a limit;
-the built-in strategies stop after five consecutive losses by default.
+the built-in strategies stop after five consecutive losses by default. When
+`BOT_AVERAGE_MULTIPLIER_THRESHOLD` is not set, `BOT_MULTIPLIER_THRESHOLD` is used
+for the preset average threshold. Invalid numeric values fail at startup.
+
+The optional database integration reads `DATABASE_HOST`, `DATABASE_USER`,
+`DATABASE_PASSWORD` and `DATABASE_NAME`; the defaults are `localhost`, `root`,
+an empty password and `aviatorBot`.
 
 ### Money and results
 
@@ -115,7 +121,9 @@ Stakes, payouts and ledger entries are stored as integer 1e-8 units and
 formatted as canonical eight-decimal strings. A cash-out is only booked as a
 win when the server-confirmed payout and stake are present: the multiplier is
 `payout / stake` and the profit is `payout - stake`, never the projected target.
-A crash books exactly the placed stake as a loss.
+A crash books exactly the placed stake as a loss. If a cash-out click happens
+but the confirmed result never appears, the placed stake is booked as a
+conservative loss so stop rules cannot be bypassed.
 
 ## Development checks
 
@@ -196,14 +204,14 @@ These features are planned for re-implementation in future releases. If you need
 ## How It Works
 The bot operates in a series of steps as outlined below:
 
-1. **Authentication**: Logs into the betting site using provided credentials.
-2. **Navigation**: Once logged in, it navigates to the Aviator game page.
-3. **Monitoring**: The bot continuously monitors the Aviator values displayed on the page, updating every 4 seconds.
+1. **Navigation**: Opens the configured game page and clicks through the demo/age prompts.
+2. **Game tab handling**: The first game tab becomes the single betting session; additional tabs are ignored.
+3. **Monitoring**: The bot reads the live multiplier every 250ms by default.
 4. **Analysis & Decision Making**: It analyzes the latest win values and decides whether to place a bet based on predefined conditions.
 5. **Betting**: If the conditions are met, the bot places a bet.
 6. **Loop**: The bot repeats the monitoring and betting process, providing real-time feedback and data logging.
 
-> **Note**: The monitoring and betting process will continue indefinitely. To stop the bot, you will need to manually interrupt the script execution using `CTRL + C` in your terminal.
+> **Note**: The bot shuts down automatically after `BOT_RUN_DURATION_MS` (24 hours by default). It also accepts `SIGINT`, `SIGTERM` and `SIGQUIT` for graceful shutdown; `CTRL + C` sends `SIGINT`.
 
 
 ## Future Enhancements
@@ -247,7 +255,7 @@ This software is provided for **educational and research purposes only**. By usi
 
 ## License
 
-This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
+This project is licensed under the ISC License, as declared in `package.json`.
 
 ## 🤝 Contributing
 
