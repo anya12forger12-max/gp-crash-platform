@@ -133,6 +133,11 @@ spec:
             secretKeyRef:
               name: gp-runtime
               key: SEED_ADMIN_PASSWORD
+        - name: SEED_ADMIN_TOTP_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: SEED_ADMIN_TOTP_SECRET
         - name: SERVICE_TOKEN
           valueFrom:
             secretKeyRef:

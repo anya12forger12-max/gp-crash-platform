@@ -11,6 +11,7 @@ COPY services/chat/package.json ./services/chat/package.json
 RUN pnpm install --frozen-lockfile
 
 COPY services/chat/src ./services/chat/src
+COPY services/chat/tsconfig.build.json ./services/chat/tsconfig.build.json
 RUN pnpm --filter @gg/chat build
 
 # Runtime stage
@@ -31,4 +32,4 @@ ENV PORT=3016
 
 EXPOSE 3016
 
-CMD ["node", "--import", "tsx", "great-gatsby/services/chat/dist/index.js"]
+CMD ["node", "dist/index.js"]

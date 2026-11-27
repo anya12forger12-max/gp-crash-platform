@@ -71,7 +71,8 @@ pnpm install
 pnpm dev            # starts Postgres/Redis and all services in dev mode
 pnpm migrate        # applies every service migration (run once after infra is up)
 pnpm seed           # applies migrations, then verifies games/vip_tiers/platform_config;
-                    # the superadmin is seeded by admin-risk at startup from SEED_ADMIN_*
+                    # the superadmin is seeded by admin-risk at startup from
+                    # SEED_ADMIN_EMAIL / PASSWORD / TOTP_SECRET (operator-supplied)
 Android emulator reaches the backend at http://10.0.2.2:8080.
 5. Production Deployment Options
 Option A — Docker Compose on VPS (simpler)

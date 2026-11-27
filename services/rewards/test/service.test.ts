@@ -36,6 +36,7 @@ class FakeRewardsRepository implements RewardsRepository {
   progress = new Map<string, PlayerProgress>();
   claims: RewardClaimRow[] = [];
   metrics: BetMetricsEvent[] = [];
+  processedEvents = new Set<string>();
 
   async listActiveRewards() {
     return this.rewards.filter((r) => r.active);
@@ -54,6 +55,11 @@ class FakeRewardsRepository implements RewardsRepository {
     );
   }
   async applyBetMetrics(event: BetMetricsEvent) {
+    // mirrors the production transaction: one envelope id advances progress once
+    if (event.eventId) {
+      if (this.processedEvents.has(event.eventId)) return false;
+      this.processedEvents.add(event.eventId);
+    }
     this.metrics.push(event);
     const p = await this.getProgress(event.userId);
     p.values.bets_placed = String(Number(p.values.bets_placed) + 1);
@@ -493,6 +499,40 @@ describe("rewards service", () => {
     expect(applied[0]?.userId).toBe(USER);
     expect(applied[0]?.amount).toBe("10.00000000");
     void app;
+  });
+
+  it("skips redelivered bet.settled envelopes so progress is not inflated", async () => {
+    type Handler = (e: { id: string; payload: Record<string, unknown> }) => Promise<void>;
+    let handler: Handler | null = null;
+    const bus = {
+      publish: async () => undefined,
+      close: async () => undefined,
+      subscribe: vi.fn(async (h: Handler) => {
+        handler = h;
+        return async () => undefined;
+      }),
+    } as unknown as EventBus;
+    const repo = new FakeRewardsRepository();
+
+    await buildRewardsService({
+      env: rewardsEnvSchema.parse({
+        NODE_ENV: "test", PORT: "3013",
+        DATABASE_URL: "postgres://u:p@localhost:5432/db",
+        REDIS_URL: "redis://localhost:6379", SERVICE_TOKEN: SERVICE, LOG_LEVEL: "silent",
+      }),
+      repo,
+      bus,
+    });
+    expect(handler).not.toBeNull();
+    const envelope = {
+      id: "01JREPLAYENVELOPE0000001",
+      payload: { userId: USER, game: "crash", amount: "10.00000000", payout: "0", won: false },
+    };
+    await handler!(envelope);
+    await handler!(envelope);
+    expect(repo.metrics).toHaveLength(1);
+    expect(repo.metrics[0]?.eventId).toBe(envelope.id);
+    expect(repo.progress.get(USER)?.values.total_wagered).toBe("10");
   });
 });
 
