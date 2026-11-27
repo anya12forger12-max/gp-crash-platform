@@ -397,8 +397,13 @@ export function registerAviatorWalletRoutes(app: FastifyInstance, opts: Register
     if (prior.kind === "conflict") return conflict(req, reply, "txId already used for a different request");
     if (prior.kind === "hit") return ok(reply, prior.response);
 
-    // A completed rollback is its own replay record, even across restarts.
-    const refund = await loadEntry(rollbackKey(body.txId));
+    // Refund state belongs to the *original debit*, not the rollback txId.
+    // Keying it by the rollback txId let an operator replay one debit with any
+    // number of fresh txIds and credit the player every time. move() takes the
+    // wallet row lock before probing this key, so the ledger itself becomes the
+    // single-use marker for the debit.
+    const refundKey = rollbackKey(body.originalTxId);
+    const refund = await loadEntry(refundKey);
     if (refund) {
       const response: SuccessBody = { status: "OK", txId: body.txId, balance: pad8(refund.balanceAfter) };
       remember(body.txId, fp, response, await resolveUserId(refund, body.txId, req.body));
@@ -416,7 +421,7 @@ export function registerAviatorWalletRoutes(app: FastifyInstance, opts: Register
       return apply({
         req, reply, txId: body.txId, fp, userId, type: "bet_refund",
         referenceId: original.referenceId, amount: magnitude,
-        signed: toMoney(magnitude), key: rollbackKey(body.txId),
+        signed: toMoney(magnitude), key: refundKey,
       });
     }
 

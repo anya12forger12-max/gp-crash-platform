@@ -294,6 +294,28 @@ describe("Aviator ?v=1 socket dialect", () => {
     expect(game.calls.filter((c) => c.kind === "place")).toHaveLength(1);
   });
 
+  it("serialises concurrent bets so racing intents cannot exceed the combined cap", async () => {
+    const { game, port } = await setup();
+    const client = await connectV1(port);
+    sockets.push(client.socket);
+
+    // Two distinct reqIds at exactly the cap. Before the per-player/round lock,
+    // both handlers evaluated stakedThisRound() before either async debit
+    // recorded its bet and both were accepted (combined 1000 over a 500 cap).
+    const outcomes = waitForFrame(
+      client.socket,
+      (f) => (f.t === "bet_ok" || f.t === "bet_err") && (f.reqId === "race-1" || f.reqId === "race-2"),
+      2,
+    );
+    client.socket.emit("bet", { t: "bet", reqId: "race-1", panel: 1, amount: "500.00000000" });
+    client.socket.emit("bet", { t: "bet", reqId: "race-2", panel: 2, amount: "500.00000000" });
+
+    const frames = await outcomes;
+    expect(frames.filter((f) => f.t === "bet_ok")).toHaveLength(1);
+    expect(frames.filter((f) => f.t === "bet_err")).toHaveLength(1);
+    expect(game.calls.filter((c) => c.kind === "place")).toHaveLength(1);
+  });
+
   it("runs server-owned auto bets through the normal bet path and applies stop rules", async () => {
     const { game, bus, port } = await setup();
     const client = await connectV1(port);

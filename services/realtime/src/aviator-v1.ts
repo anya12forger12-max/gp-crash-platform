@@ -593,6 +593,25 @@ export function createAviatorV1(opts: AviatorV1Options): AviatorV1Adapter {
   }
 
   /**
+   * Serialise check-plus-debit for one player in one round. The cap used to be
+   * evaluated in process-local memory before an async GameClient call, so two
+   * concurrent intents with different reqIds both saw the pre-bet total and
+   * both debited. `myBets` is this process's authority for the cap, so the
+   * queue that guards it must live in the same process.
+   */
+  const betLocks = new Map<string, Promise<unknown>>();
+  function withBetLock<T>(key: string, fn: () => Promise<T>): Promise<T> {
+    const previous = betLocks.get(key) ?? Promise.resolve();
+    const result = previous.then(fn, fn);
+    const tail = result.then(() => undefined, () => undefined);
+    betLocks.set(key, tail);
+    void tail.then(() => {
+      if (betLocks.get(key) === tail) betLocks.delete(key);
+    });
+    return result;
+  }
+
+  /**
    * The single money path shared by direct `bet` intents and server-owned auto
    * bets. Both go through the same responsible-gaming check, phase check and
    * GameClient call; only the caller decides which socket receives the reply.
@@ -628,39 +647,44 @@ export function createAviatorV1(opts: AviatorV1Options): AviatorV1Adapter {
       return betFailure(AVIATOR_ERROR_CODES.NOT_IN_BETTING_PHASE, "betting is closed");
     }
     const limit = money8(env.AVIATOR_MAX_BET);
-    if (stakedThisRound(input.userId, round.roundId).plus(input.amount).gt(limit)) {
-      return betFailure(AVIATOR_ERROR_CODES.BET_LIMIT_EXCEEDED, "combined stake exceeds the per-round limit");
-    }
+    const roundId = round.roundId;
+    // The cap check and the debit must be one critical section per player/round;
+    // otherwise two concurrent intents both observe the pre-bet total.
+    return withBetLock(`${input.userId}:${roundId}`, async () => {
+      if (stakedThisRound(input.userId, roundId).plus(input.amount).gt(limit)) {
+        return betFailure(AVIATOR_ERROR_CODES.BET_LIMIT_EXCEEDED, "combined stake exceeds the per-round limit");
+      }
 
-    try {
-      // No second money path: the canonical GameClient / wallet flow is reused.
-      const result = await game.placeBet({
-        userId: input.userId,
-        roundId: round.roundId,
-        amount: input.amount,
-        autoCashout: input.autoCashout ? money8(input.autoCashout) : undefined,
-        // The stable reqId is the idempotency key: a direct retry and an auto
-        // retry for the same round cannot produce a second debit.
-        idempotencyKey: `aviator-v1:${input.reqId}`,
-      });
-      if (!result.ok) return betFailure(result.code ?? AVIATOR_ERROR_CODES.INTERNAL, result.reason);
+      try {
+        // No second money path: the canonical GameClient / wallet flow is reused.
+        const result = await game.placeBet({
+          userId: input.userId,
+          roundId,
+          amount: input.amount,
+          autoCashout: input.autoCashout ? money8(input.autoCashout) : undefined,
+          // The stable reqId is the idempotency key: a direct retry and an auto
+          // retry for the same round cannot produce a second debit.
+          idempotencyKey: `aviator-v1:${input.reqId}`,
+        });
+        if (!result.ok) return betFailure(result.code ?? AVIATOR_ERROR_CODES.INTERNAL, result.reason);
 
-      const own = myBets.get(input.userId) ?? new Map<string, MyBet>();
-      own.set(result.betId, {
-        betId: result.betId,
-        roundId: round.roundId,
-        panel: input.panel,
-        amount: input.amount,
-        autoCashout: input.autoCashout ? money8(input.autoCashout) : null,
-        status: "placed",
-      });
-      myBets.set(input.userId, own);
-      announceKey(result.betId);
-      return { ok: true, result };
-    } catch (err) {
-      log.error({ err, userId: input.userId }, "aviator v1 bet failed");
-      return betFailure(AVIATOR_ERROR_CODES.WALLET_UNAVAILABLE, "could not place bet");
-    }
+        const own = myBets.get(input.userId) ?? new Map<string, MyBet>();
+        own.set(result.betId, {
+          betId: result.betId,
+          roundId,
+          panel: input.panel,
+          amount: input.amount,
+          autoCashout: input.autoCashout ? money8(input.autoCashout) : null,
+          status: "placed",
+        });
+        myBets.set(input.userId, own);
+        announceKey(result.betId);
+        return { ok: true, result };
+      } catch (err) {
+        log.error({ err, userId: input.userId }, "aviator v1 bet failed");
+        return betFailure(AVIATOR_ERROR_CODES.WALLET_UNAVAILABLE, "could not place bet");
+      }
+    });
   }
 
   function betOkFrame(

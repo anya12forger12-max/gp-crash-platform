@@ -227,13 +227,22 @@ describe("signed operator wallet adapter", () => {
     expect(first.json()).toEqual({ status: "OK", txId: "rb-0001", balance: "100.00000000" });
     expect(aviatorWalletResponseSchema.safeParse(first.json()).success).toBe(true);
 
-    const refund = await repo.getTransactionByIdempotencyKey("aviator-rollback:rb-0001");
+    const refund = await repo.getTransactionByIdempotencyKey("aviator-rollback:bet-0001");
     expect(refund).toMatchObject({ type: "bet_refund", amount: "25" });
 
     const replay = await post(app, "/v1/operator/wallet/rollback", rollback);
     expect(replay.statusCode).toBe(200);
     expect(replay.json()).toEqual(first.json());
-    expect(repo.txs.filter((t) => t.idempotencyKey === "aviator-rollback:rb-0001")).toHaveLength(1);
+    expect(repo.txs.filter((t) => t.idempotencyKey === "aviator-rollback:bet-0001")).toHaveLength(1);
+
+    // A different rollback txId naming the SAME debit must not credit twice.
+    const second = await post(app, "/v1/operator/wallet/rollback", {
+      txId: "rb-0001-b", originalTxId: "bet-0001", reason: "replay with fresh txId",
+    });
+    expect(second.statusCode).toBe(200);
+    expect(second.json()).toEqual({ status: "OK", txId: "rb-0001-b", balance: "100.00000000" });
+    expect(repo.txs.filter((t) => t.type === "bet_refund")).toHaveLength(1);
+    expect((await repo.findWalletByUser(PLAYER))?.balance).toBe("100");
     await app.close();
   });
 
