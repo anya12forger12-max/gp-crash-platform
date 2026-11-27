@@ -14,6 +14,7 @@ import { newIdempotencyKey } from "../../realtime/socket.js";
 import { balanceUpdated, type AppDispatch, type RootState } from "../../app/store.js";
 import { GameGuide } from "../crash/game-guide.js";
 import { EnvironmentBackground } from "../../components/spatial/index.js";
+import { MotionFeedback } from "../../motion/index.js";
 
 /**
  * Roulette: the player room for the casino engine built on the game-engine seam.
@@ -268,6 +269,7 @@ export function RouletteScreen() {
       </Card>
 
       {result ? (
+        <MotionFeedback state={JSON.stringify(result)} role="status" ariaLive="polite">
         <Card className="mt-3 p-3" data-testid="result">
           <SectionTitle
             action={
@@ -316,6 +318,7 @@ export function RouletteScreen() {
             </p>
           ) : null}
         </Card>
+        </MotionFeedback>
       ) : null}
       <GameGuide
         open={guideOpen}

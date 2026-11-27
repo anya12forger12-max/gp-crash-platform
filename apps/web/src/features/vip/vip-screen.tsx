@@ -5,6 +5,7 @@ import { useDispatch } from "react-redux";
 import { balanceUpdated } from "../../app/store.js";
 import type { AppDispatch } from "../../app/store.js";
 import { EnvironmentBackground, HolographicPanel, NeonIndicator } from "../../components/spatial/index.js";
+import { MotionFeedback } from "../../motion/index.js";
 
 type Status = {
   tier: { id: number; name: string; level: number; rakebackPercent?: string };
@@ -50,7 +51,7 @@ export function VipScreen() {
   return (
     <div className="game-stage relative isolate p-3">
       <EnvironmentBackground scene="vip" className="game-stage__environment" />
-      <div className="relative z-10 flex flex-col gap-4">
+      <div className="motion-enter relative z-10 flex flex-col gap-4">
       <SectionTitle>VIP Club</SectionTitle>
       <HolographicPanel tone="gold" className="flex flex-col gap-3 p-4">
         <div className="flex items-center gap-3">
@@ -81,7 +82,11 @@ export function VipScreen() {
           <Button fullWidth size="sm" loading={claiming} disabled={!hasRakeback} onClick={() => void claim()} className="mt-2">
             Claim
           </Button>
-          {claimed ? <p role="status" className="mt-1 text-center text-[var(--text-xs)] text-[var(--success)]">Claimed {claimed} ✓</p> : null}
+          {claimed ? (
+            <MotionFeedback state={claimed} role="status" ariaLive="polite" className="mt-1 text-center text-[var(--text-xs)] text-[var(--success)]">
+              Claimed {claimed} ✓
+            </MotionFeedback>
+          ) : null}
         </HolographicPanel>
         <HolographicPanel tone="cyan" className="p-3">
           <p className="text-[var(--text-xs)] text-[var(--text-muted)]">Loyalty coins</p>

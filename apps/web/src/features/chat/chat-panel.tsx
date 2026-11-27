@@ -4,6 +4,7 @@ import { Send } from "lucide-react";
 import { EmptyState, MaskedName } from "@gp/ui";
 import type { RootState } from "../../app/store.js";
 import { realtimeSocket } from "../../realtime/socket.js";
+import { MotionFeedback } from "../../motion/index.js";
 
 /**
  * Lobby chat panel (spec 06 Part 3): auto-scroll unless the user scrolled up,
@@ -70,13 +71,15 @@ export function ChatPanel() {
           </p>
         ))}
         {newCount > 0 ? (
-          <button
-            type="button"
-            onClick={() => { setNewCount(0); setStuckUp(false); if (listRef.current) listRef.current.scrollTop = listRef.current.scrollHeight; }}
-            className="sticky bottom-0 mx-auto rounded-full bg-[var(--primary)] px-3 py-1 text-[var(--text-xs)] font-bold text-white"
-          >
-            {newCount} new
-          </button>
+          <MotionFeedback state={newCount} className="sticky bottom-0 mx-auto w-fit">
+            <button
+              type="button"
+              onClick={() => { setNewCount(0); setStuckUp(false); if (listRef.current) listRef.current.scrollTop = listRef.current.scrollHeight; }}
+              className="rounded-full bg-[var(--primary)] px-3 py-1 text-[var(--text-xs)] font-bold text-white"
+            >
+              {newCount} new
+            </button>
+          </MotionFeedback>
         ) : null}
         {error ? (
           <p role="alert" className="sticky bottom-0 mx-auto w-full rounded-lg bg-[color-mix(in_srgb,var(--danger)_10%,transparent)] px-3 py-1 text-center text-[var(--text-xs)] text-[var(--danger)]">

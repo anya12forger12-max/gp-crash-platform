@@ -184,7 +184,7 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
                   className={[
                     "group relative flex min-h-11 items-center gap-3 rounded-[var(--radius-input)] px-3 text-left text-[var(--text-sm)] font-semibold transition-all duration-press",
                     active
-                      ? "bg-[color-mix(in_srgb,var(--primary)_18%,transparent)] text-[var(--text)] shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--primary)_30%,transparent)]"
+                      ? "motion-nav-active bg-[color-mix(in_srgb,var(--primary)_18%,transparent)] text-[var(--text)] shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--primary)_30%,transparent)]"
                       : "text-[var(--text-muted)] hover:bg-[color-mix(in_srgb,var(--text)_6%,transparent)] hover:text-[var(--text)]",
                   ].join(" ")}
                 >
@@ -278,7 +278,7 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
             role="dialog"
             aria-modal="true"
             aria-label="Admin navigation"
-            className="glass absolute inset-y-0 left-0 flex w-[86%] max-w-xs animate-drawer-in flex-col border-r shadow-lg"
+            className="motion-drawer glass absolute inset-y-0 left-0 flex w-[86%] max-w-xs flex-col border-r shadow-lg"
           >
             <div className="border-b border-[var(--hairline)] p-4">
               <div className="flex items-center justify-between">
@@ -300,7 +300,12 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
               <AlertTriangle size={16} /> Production environment — every change is written to the audit log.
             </div>
           ) : null}
-          {children}
+          {/* CSS-only page choreography: admin has no Framer Motion dependency.
+              The key remounts the surface on route change; reduced motion is
+              handled by the shared stylesheet. */}
+          <div key={location.pathname} className="motion-enter">
+            {children}
+          </div>
         </div>
       </main>
     </div>

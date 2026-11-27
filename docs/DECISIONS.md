@@ -905,5 +905,54 @@ Three go/no-go decisions resolved:
 - **No new dependencies.** The shared `Icon` library replaces duplicated glyph
   usage where it was practical; existing `lucide-react` usage in untouched
   screens remains, but no package was added.
-- **Web patch version.** The OTA web bundle moves from `0.1.1` to `0.1.2` for
-  this UI-only change; native APK versioning is unaffected.
+- **Web patch version.** The OTA web bundle moved from `0.1.1` to `0.1.2` for
+  this UI-only change; the motion layer below bumps it to `0.2.0`. Native APK
+  versioning is unaffected.
+
+## NEO-2077 Motion Engine (16_MOTION_ENGINE)
+- **PR #27 is already merged; this is a follow-on layer, not a pending integration.**
+  The component-system section above records its shipped state (OTA `0.1.1 →
+  0.1.2`). The motion engine is integrated on top of that tree, so the observed
+  OTA chain is `0.1.2 → 0.2.0`. The `0.1.0 → 0.2.0` wording and older branch
+  base in `docs/specs/16_MOTION_ENGINE.md` / `docs/NEO_2077_MOTION_REPORT.md`
+  are historical. No component-system decision, `ds-*` class, `@gp/ui/brand.css`
+  export or Tailwind bridge is removed by this layer.
+- **`@gp/ui` stays the shared motion vocabulary.** The component-system tokens
+  in `packages/ui/src/motion.ts` are the single source for durations and
+  easings; the player app derives its Framer Motion seconds and bezier tuples
+  from them. `motion.css` only adds the page/sheet/reveal and cursor custom
+  properties the CSS layer needs; every other value is an alias from
+  `tokens.css`, and `@gp/ui/brand.css` still loads last.
+- **Route choreography has one owner.** `TransitionEngine`/`RouteStage` remains
+  responsible for route identity, focus, announcements and page entrance;
+  `MotionPage` is the reusable app-level surface used inside those stages and
+  on full-page cinematic surfaces. Overlays keep their shared overlay/drawer
+  variants. No route is animated twice.
+- **Framer Motion only, plus a shared CSS layer.** The repo already depends on
+  `framer-motion`. GSAP would be a second animation runtime with no capability
+  the brief requires; no new animation package was added. `apps/admin`
+  consumes `packages/ui/src/motion.css` instead of taking a Framer dependency.
+- **The halo cursor is opt-in and desktop-only.** It replaces the old always-on
+  `NeoCursor`, is off by default, `pointer-events: none`, and is removed
+  entirely on coarse pointers, reduced motion and low-hint hardware. Native
+  pointer remains available for text fields and every control, so no
+  interaction depends on the effect.
+- **Reduced motion keeps every state visible.** `staticVariants()` maps all
+  variant states to `opacity: 1` with zero duration rather than hiding the
+  `hidden` state. This avoids content that only becomes visible if an
+  IntersectionObserver fires, while still removing translation and loops.
+- **No exit animation on game results.** `MotionFeedback` deliberately omits
+  `AnimatePresence`: the server clears settled results and existing
+  betting/poker tests assert that the node is gone. Entrance motion is driven
+  by real state only; no fake win or payout animation was added.
+- **One listener set per parallax scene.** Pointer/scroll values are motion
+  values consumed by layers, so no React state update happens per pixel. The
+  shell keeps a persistent scroll container and restores `POP` positions,
+  which lets only page content transition without breaking back/forward.
+- **Motion settings are local device preferences.** They live in
+  `gp.motion.v1`, never in the backend session or money path. The OS setting
+  always wins; the ambient switch is a convenience, not a new permission.
+- **Performance reporting is honest about the environment.** Bundle sizes and
+  gate results are measured; device FPS/CPU/memory cannot be profiled in this
+  hermetic workspace, so the report separates measured data from unmeasured
+  runtime smoothness.

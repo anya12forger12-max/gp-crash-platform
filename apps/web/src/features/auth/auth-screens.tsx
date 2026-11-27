@@ -87,7 +87,7 @@ function AuthFrame({
     <div className="app-atmosphere relative min-h-full">
       <div className="pointer-events-auto relative z-10 mx-auto flex min-h-full w-full max-w-5xl flex-col items-center justify-center gap-8 px-4 py-8 lg:grid lg:grid-cols-[1fr_1fr] lg:gap-14 lg:px-6">
         {/* brand panel */}
-        <div className="animate-fade-up hidden lg:block">
+        <div className="motion-enter hidden lg:block">
           <div className="mb-7 flex items-center gap-3">
             <BrandLogo variant="icon" height={48} tone="auto" decorative />
             <BrandLogo variant="horizontal" height={40} tone="auto" />
@@ -114,7 +114,7 @@ function AuthFrame({
         </div>
 
         {/* form */}
-        <div className="w-full max-w-md animate-fade-up" style={{ animationDelay: "100ms" }}>
+        <div className="motion-enter w-full max-w-md" style={{ animationDelay: "100ms" }}>
           <div className="mx-auto mb-6 flex w-fit flex-col items-center gap-2 lg:hidden">
             <BrandLogo variant="icon" height={44} tone="auto" decorative />
             <BrandLogo variant="horizontal" height={30} tone="auto" />

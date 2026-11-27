@@ -10,6 +10,7 @@ import { store } from "./app/store.js";
 import "@fontsource-variable/inter/wght.css";
 import "@fontsource-variable/space-grotesk/wght.css";
 import "@gp/ui/tokens.css";
+import "@gp/ui/motion.css";
 import "./styles.css";
 import "@gp/ui/brand.css";
 

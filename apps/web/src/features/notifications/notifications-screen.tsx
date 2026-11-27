@@ -17,7 +17,7 @@ export function NotificationsScreen() {
   }, [dispatch]);
 
   return (
-    <div className="flex min-h-full flex-col gap-4 p-3 sm:p-4">
+    <div className="motion-enter flex min-h-full flex-col gap-4 p-3 sm:p-4">
       <SectionTitle eyebrow="Your activity">Notifications</SectionTitle>
       <Card className="flex min-h-[60vh] flex-1 flex-col overflow-hidden p-0">
         <NotificationList />

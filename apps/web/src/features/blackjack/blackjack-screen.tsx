@@ -15,6 +15,7 @@ import { newIdempotencyKey } from "../../realtime/socket.js";
 import { balanceUpdated, type AppDispatch, type RootState } from "../../app/store.js";
 import { GameGuide } from "../crash/game-guide.js";
 import { EnvironmentBackground } from "../../components/spatial/index.js";
+import { MotionFeedback } from "../../motion/index.js";
 
 /**
  * Blackjack: the first multi-step player room.
@@ -293,6 +294,7 @@ export function BlackjackScreen() {
       )}
 
       {settled && result ? (
+        <MotionFeedback state={`${result}:${payout}`} role="status" ariaLive="polite">
         <Card className="mt-3 p-3" data-testid="result">
           <SectionTitle
             action={
@@ -327,6 +329,7 @@ export function BlackjackScreen() {
             </p>
           ) : null}
         </Card>
+        </MotionFeedback>
       ) : null}
       <GameGuide
         open={guideOpen}

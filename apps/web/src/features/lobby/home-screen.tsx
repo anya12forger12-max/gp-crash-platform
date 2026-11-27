@@ -44,6 +44,7 @@ import { TopWinsPanel } from "../crash/top-wins-panel.js";
 import type { RootState, AppDispatch } from "../../app/store.js";
 import { balanceUpdated } from "../../app/store.js";
 import { endpoints } from "../../api/client.js";
+import { StaggerGroup, StaggerItem, TiltCard } from "../../motion/index.js";
 
 interface Game {
   code: string;
@@ -137,7 +138,7 @@ export function HomeScreen() {
   return (
     <div className="flex flex-col gap-5 p-3 sm:p-4">
       {/* greeting */}
-      <div className="flex flex-wrap items-center gap-3 animate-fade-up">
+      <div className="flex flex-wrap items-center gap-3 motion-enter">
         <Avatar name={user?.username ?? "Player"} size={44} />
         <div className="min-w-0 flex-1">
           <p className="text-[var(--text-xs)] font-semibold text-[var(--text-muted)]">{greeting()},</p>
@@ -150,6 +151,7 @@ export function HomeScreen() {
           <button
             type="button"
             onClick={() => navigate("/profile")}
+            data-cursor="profile"
             className="flex min-h-11 items-center gap-1.5 rounded-xl border border-[var(--hairline)] bg-[var(--glass)] px-3 text-[var(--text-xs)] font-bold text-[var(--text-muted)] transition-colors hover:text-[var(--cyan)]"
           >
             <UserRound size={13} /> Profile
@@ -160,7 +162,7 @@ export function HomeScreen() {
       {/* balance hero */}
       <BrandFrame
         accent="gold"
-        className="animate-fade-up p-5 sm:p-6"
+        className="motion-enter p-5 sm:p-6"
         style={{ animationDelay: "60ms", background: "var(--grad-hero)" }}
       >
         <div aria-hidden className="pointer-events-none absolute -right-10 -top-16 h-56 w-56 rounded-full bg-[var(--primary)] opacity-20 blur-3xl" />
@@ -191,7 +193,7 @@ export function HomeScreen() {
       </BrandFrame>
 
       {stats ? (
-        <div className="grid grid-cols-2 gap-2 animate-fade-up" style={{ animationDelay: "100ms" }}>
+        <div className="grid grid-cols-2 gap-2 motion-enter" style={{ animationDelay: "100ms" }}>
           <Stat icon="◆" label="Bets today" value={<span className="tabular-nums">{stats.betsToday}</span>} />
           <Stat
             icon="◇"
@@ -208,12 +210,15 @@ export function HomeScreen() {
       ) : null}
 
       {/* featured game */}
-      <section className="animate-fade-up" style={{ animationDelay: "140ms" }}>
+      <section className="motion-enter" style={{ animationDelay: "140ms" }}>
         <SectionTitle eyebrow="Featured">Play the original</SectionTitle>
-        <BrandFrame accent="pink" className="overflow-hidden" data-scene="crash">
+        <TiltCard cursorLabel="play" maxDegrees={4} className="relative">
+          <BrandFrame accent="pink" className="overflow-hidden" data-scene="crash">
           <button
             type="button"
             onClick={() => navigate("/crash")}
+            data-cursor="play"
+            data-magnetic
             className="group relative w-full overflow-hidden rounded-[var(--radius-xl)] p-5 text-left shadow-md transition-all duration-press hover:-translate-y-0.5 hover:shadow-lg"
             style={{ background: "var(--grad-hero)" }}
           >
@@ -241,11 +246,12 @@ export function HomeScreen() {
               </span>
             </div>
           </button>
-        </BrandFrame>
+          </BrandFrame>
+        </TiltCard>
       </section>
 
       {/* games */}
-      <section className="animate-fade-up" style={{ animationDelay: "180ms" }}>
+      <section className="motion-enter" style={{ animationDelay: "180ms" }}>
         <SectionTitle eyebrow="The floor" action={online ? <Badge tone="live" pulse>Live</Badge> : <Badge tone="warning">Offline</Badge>}>
           Games
         </SectionTitle>
@@ -258,15 +264,16 @@ export function HomeScreen() {
             ))}
           </div>
         ) : (
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+          <StaggerGroup className="grid grid-cols-2 gap-3 sm:grid-cols-3">
             {games.map((g) => {
               const art = ART[g.code] ?? { icon: Gamepad2, gradient: "var(--grad-signature)", tag: "Game", scene: "slots" };
               const Icon = art.icon;
               const live = g.enabled;
               return (
+                <StaggerItem key={g.code}>
                 <button
-                  key={g.code}
                   data-scene={art.scene}
+                  data-cursor={live ? "play" : "soon"}
                   type="button"
                   disabled={!live}
                   onClick={() => navigate(g.code === "crash" ? "/crash" : `/games/${g.code}`)}
@@ -297,14 +304,15 @@ export function HomeScreen() {
                     {live ? "Play now" : "Coming soon"}
                   </span>
                 </button>
+                </StaggerItem>
               );
             })}
-          </div>
+          </StaggerGroup>
         )}
       </section>
 
       {/* quick nav */}
-      <section className="animate-fade-up" style={{ animationDelay: "220ms" }}>
+      <section className="motion-enter" style={{ animationDelay: "220ms" }}>
         <SectionTitle eyebrow="Shortcuts">Quick nav</SectionTitle>
         <div className="grid grid-cols-3 gap-2">
           {[
@@ -316,6 +324,7 @@ export function HomeScreen() {
               key={q.label}
               type="button"
               onClick={() => navigate(q.to)}
+              data-cursor="jump"
               className="glass flex min-h-16 flex-col items-center justify-center gap-1 rounded-[var(--radius-card)] p-2 transition-all hover:-translate-y-0.5 hover:border-[var(--primary)]"
             >
               <q.icon size={18} style={{ color: q.tint }} />
@@ -327,7 +336,7 @@ export function HomeScreen() {
       </section>
 
       {/* live wins */}
-      <section className="animate-fade-up" style={{ animationDelay: "260ms" }}>
+      <section className="motion-enter" style={{ animationDelay: "260ms" }}>
         <SectionTitle eyebrow="From the floor" action={<Badge tone="live" pulse>Live</Badge>}>
           Live wins
         </SectionTitle>
@@ -355,7 +364,7 @@ export function HomeScreen() {
       </section>
 
       {/* Aviator Top tab: a REST feed of the biggest single wins */}
-      <section className="animate-fade-up" style={{ animationDelay: "280ms" }}>
+      <section className="motion-enter" style={{ animationDelay: "280ms" }}>
         <SectionTitle eyebrow="Aviator Top" action={<Badge tone="warning">Day / Month / Year</Badge>}>
           Top wins
         </SectionTitle>
@@ -365,7 +374,7 @@ export function HomeScreen() {
       </section>
 
       {/* vip */}
-      <section className="animate-fade-up" style={{ animationDelay: "300ms" }}>
+      <section className="motion-enter" style={{ animationDelay: "300ms" }}>
         <SectionTitle eyebrow="Loyalty">Your progress</SectionTitle>
         <Card className="p-4">
           <div className="flex items-center justify-between text-[var(--text-sm)]">
@@ -389,7 +398,7 @@ export function HomeScreen() {
         </Card>
       </section>
 
-      <section className="animate-fade-up" style={{ animationDelay: "340ms" }}>
+      <section className="motion-enter" style={{ animationDelay: "340ms" }}>
         <SectionTitle eyebrow="Top players">Leaderboard</SectionTitle>
         <LeaderboardScreen compact />
       </section>
@@ -397,6 +406,7 @@ export function HomeScreen() {
       <button
         type="button"
         onClick={() => navigate("/crash")}
+        data-cursor="play"
         className="group flex min-h-14 items-center justify-center gap-2 rounded-[var(--radius-lg)] bg-[var(--grad-brand)] font-display text-[var(--text-lg)] font-extrabold text-[var(--brand-text)] shadow-glow transition-transform hover:-translate-y-0.5 active:translate-y-0"
       >
         <Rocket size={19} /> Play Crash <ArrowUpRight size={17} className="transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />

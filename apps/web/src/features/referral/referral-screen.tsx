@@ -73,7 +73,7 @@ export function ReferralScreen() {
   if (error) return <ErrorState message={error} onRetry={load} />;
 
   return (
-    <div className="flex flex-col gap-4 p-3">
+    <div className="motion-enter flex flex-col gap-4 p-3">
       <Card
         className="flex flex-col gap-3 p-4"
         style={{ background: "linear-gradient(135deg, color-mix(in srgb, var(--success) 16%, var(--surface)), var(--surface))" }}

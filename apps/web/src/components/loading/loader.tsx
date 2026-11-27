@@ -177,9 +177,10 @@ export function RouteSkeleton({ pathname }: { pathname?: string }) {
   const path = pathname ?? globalThis.location?.pathname ?? "/";
   return (
     <div
+      role="status"
       aria-busy="true"
       aria-label="Loading page"
-      className="neo-route-skeleton min-h-[60vh] w-full p-4"
+      className="neo-route-skeleton motion-enter min-h-[60vh] w-full p-4"
       data-skeleton={skeletonForPath(path)}
     >
       <SkeletonFor kind={skeletonForPath(path)} />
