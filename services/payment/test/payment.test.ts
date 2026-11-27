@@ -563,6 +563,48 @@ describe("payment service HTTP", () => {
     await app.close();
   });
 
+  it("honours the documented Idempotency-Key header on withdrawals", async () => {
+    const app = await build();
+    const headers = { ...user, "Idempotency-Key": "wd-header-key" };
+    const payload = { method: "crypto", amount: "50", destination: { address: "TXYZ" } };
+    const first = await app.inject({ method: "POST", url: "/v1/payments/withdraw", headers, payload });
+    expect(first.statusCode).toBe(201);
+    const second = await app.inject({ method: "POST", url: "/v1/payments/withdraw", headers, payload });
+    expect(second.statusCode).toBe(200);
+    expect(second.json().data.paymentId).toBe(first.json().data.paymentId);
+    expect(debits).toHaveLength(1);
+    await app.close();
+  });
+
+  it("prefers the Idempotency-Key header over a conflicting body key", async () => {
+    const app = await build();
+    const headers = { ...user, "Idempotency-Key": "wd-header-wins" };
+    const first = await app.inject({
+      method: "POST", url: "/v1/payments/withdraw", headers,
+      payload: { method: "crypto", amount: "50", destination: { address: "TXYZ" }, idempotencyKey: "body-one" },
+    });
+    expect(first.statusCode).toBe(201);
+    const second = await app.inject({
+      method: "POST", url: "/v1/payments/withdraw", headers,
+      payload: { method: "crypto", amount: "50", destination: { address: "TXYZ" }, idempotencyKey: "body-two" },
+    });
+    expect(second.statusCode).toBe(200);
+    expect(second.json().data.paymentId).toBe(first.json().data.paymentId);
+    expect(debits).toHaveLength(1);
+    await app.close();
+  });
+
+  it("rejects an oversized idempotency key before it reaches the varchar(120) column", async () => {
+    const app = await build();
+    const res = await app.inject({
+      method: "POST", url: "/v1/payments/withdraw", headers: { ...user, "Idempotency-Key": "x".repeat(121) },
+      payload: { method: "crypto", amount: "50", destination: { address: "TXYZ" } },
+    });
+    expect(res.statusCode).toBe(400);
+    expect(debits).toHaveLength(0);
+    await app.close();
+  });
+
   it("rejects a withdrawal idempotency replay that names a different amount", async () => {
     const app = await build();
     const first = await app.inject({

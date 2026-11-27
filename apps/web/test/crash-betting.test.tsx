@@ -7,7 +7,7 @@ import { configureStore } from "@reduxjs/toolkit";
 
 import { CrashScreen } from "../src/features/crash/crash-screen.js";
 import { RealtimeContext, type RealtimeApi } from "../src/realtime/RealtimeProvider.js";
-import { sessionReducer, roundSnapshot, roundCrashed } from "../src/app/store.js";
+import { sessionReducer, roundSnapshot, roundCrashed, type CrashRound } from "../src/app/store.js";
 import { feedReducer } from "../src/realtime/feed-slice.js";
 import { chatReducer } from "../src/realtime/chat-slice.js";
 import type { BetResult } from "../src/realtime/RealtimeProvider.js";
@@ -92,37 +92,53 @@ vi.mock("../src/realtime/socket.js", async () => {
   };
 });
 
-function renderScreen() {
+function renderScreen(snapshot: Partial<CrashRound> = {}) {
   const store = configureStore({ reducer: { session: sessionReducer, feed: feedReducer, chat: chatReducer } });
-  store.dispatch(roundSnapshot({ roundId: "round-1", status: "waiting", serverSeedHash: "a".repeat(64) }));
-  expect(store.getState().session.crash.status).toBe("waiting");
+  store.dispatch(roundSnapshot({
+    roundId: "round-1",
+    status: "waiting",
+    serverSeedHash: "a".repeat(64),
+    ...snapshot,
+  }));
+  expect(store.getState().session.crash.status).toBe(snapshot.status ?? "waiting");
   const value: RealtimeApi = {
     connected: api.connected,
     placeBet: api.placeBet as unknown as RealtimeApi["placeBet"],
     cashout: api.cashout as unknown as RealtimeApi["cashout"],
     cancel: api.cancel as unknown as RealtimeApi["cancel"],
   };
-  return render(
-    <Provider store={store}>
-      <RealtimeContext.Provider value={value}>
-        <MemoryRouter>
-          <CrashScreen />
-        </MemoryRouter>
-      </RealtimeContext.Provider>
-    </Provider>,
-  );
+  return {
+    ...render(
+      <Provider store={store}>
+        <RealtimeContext.Provider value={value}>
+          <MemoryRouter>
+            <CrashScreen />
+          </MemoryRouter>
+        </RealtimeContext.Provider>
+      </Provider>,
+    ),
+    store,
+  };
 }
+
+/** Restore jsdom's own clipboard property after the seed-copy test. */
+const originalClipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
 
 beforeEach(() => {
   vi.clearAllMocks();
   api.connected = true;
   api.placeBet.mockResolvedValue({ ok: true, betId: "bet-1" } as BetResult);
   api.cashout.mockResolvedValue({ ok: true });
+  // Keep the REST snapshot from racing a test's explicit round state. The
+  // countdown and cash-out tests must see only the state they dispatched.
+  vi.spyOn(endpoints, "crashCurrent").mockReturnValue(new Promise(() => {}) as never);
 });
 
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  if (originalClipboard) Object.defineProperty(navigator, "clipboard", originalClipboard);
+  else Reflect.deleteProperty(navigator, "clipboard");
 });
 
 describe("placing a real bet", () => {
@@ -503,5 +519,112 @@ describe("placing a real bet", () => {
     fireEvent.click(screen.getByTestId("place-bet"));
     await waitFor(() => expect(api.placeBet).toHaveBeenCalledTimes(1));
     expect(api.placeBet.mock.calls[0]![0].autoCashout).toBe("1.5");
+  });
+});
+
+describe("Aviator crash UX", () => {
+  it("loads Top through the server wins panel only while that tab is active", async () => {
+    const topWins = vi.spyOn(endpoints, "topWins").mockResolvedValue({
+      period: "day",
+      from: "2026-11-26T00:00:00.000Z",
+      to: "2026-11-27T00:00:00.000Z",
+      entries: [{
+        username: "a***e",
+        amount: "10",
+        multiplier: "9.90",
+        win: "99",
+        settledAt: new Date().toISOString(),
+      }],
+    });
+    renderScreen();
+    expect(topWins).not.toHaveBeenCalled();
+
+    for (const name of [/🎰 All/, /✨ Wins/, /🎯 Mine/, /💬 Chat/]) {
+      fireEvent.click(screen.getByRole("tab", { name }));
+      expect(topWins).not.toHaveBeenCalled();
+    }
+
+    fireEvent.click(screen.getByRole("tab", { name: /🏆 Top/ }));
+    expect(await screen.findByTestId("top-wins-panel")).toBeTruthy();
+    expect(await screen.findByText("a***e")).toBeTruthy();
+    expect(topWins).toHaveBeenCalledWith("day");
+  });
+
+  it("uses tablist semantics and arrow/Home/End keyboard navigation", () => {
+    renderScreen();
+    expect(screen.getByRole("tablist", { name: "Crash feed" })).toBeTruthy();
+    expect(screen.getAllByRole("tab")).toHaveLength(5);
+
+    const all = screen.getByRole("tab", { name: /🎰 All/ });
+    const wins = screen.getByRole("tab", { name: /✨ Wins/ });
+    const top = screen.getByRole("tab", { name: /🏆 Top/ });
+    expect(all.getAttribute("aria-selected")).toBe("true");
+    expect(all.getAttribute("aria-pressed")).toBeNull();
+    expect(all.getAttribute("aria-controls")).toBe("crash-feed-panel");
+    expect(all.tabIndex).toBe(0);
+    expect(wins.tabIndex).toBe(-1);
+    expect(screen.getByRole("tabpanel", { name: /🎰 All/ }).getAttribute("id")).toBe("crash-feed-panel");
+
+    fireEvent.keyDown(all, { key: "ArrowRight" });
+    expect(wins.getAttribute("aria-selected")).toBe("true");
+    expect(document.activeElement).toBe(wins);
+
+    fireEvent.keyDown(wins, { key: "End" });
+    expect(top.getAttribute("aria-selected")).toBe("true");
+    expect(document.activeElement).toBe(top);
+
+    fireEvent.keyDown(top, { key: "Home" });
+    expect(all.getAttribute("aria-selected")).toBe("true");
+    expect(document.activeElement).toBe(all);
+
+    // ArrowLeft wraps from the first tab to the last one.
+    fireEvent.keyDown(all, { key: "ArrowLeft" });
+    expect(top.getAttribute("aria-selected")).toBe("true");
+    expect(document.activeElement).toBe(top);
+  });
+
+  it("shows only the server countdown and announces server crash facts politely", async () => {
+    const { store } = renderScreen({ status: "waiting", nextRoundIn: 5 });
+    expect(screen.getByText(/Next round in 5s/i)).toBeTruthy();
+    const live = screen.getByTestId("crash-live-region");
+    expect(live.getAttribute("aria-live")).toBe("polite");
+    expect(live.textContent).toContain("5");
+    expect(live.textContent).not.toMatch(/%/);
+
+    act(() => {
+      store.dispatch(roundCrashed({ roundId: "round-1", crashPoint: 2.34 }));
+    });
+    await waitFor(() => expect(live.textContent).toContain("2.34"));
+    expect(live.textContent).not.toMatch(/%/);
+  });
+
+  it("shows and copies the committed server seed hash and keeps Fairness reachable", async () => {
+    const seed = "b".repeat(64);
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText },
+    });
+
+    renderScreen({ serverSeedHash: seed });
+    expect(screen.getByTestId("server-seed-hash").textContent).toContain(seed);
+    fireEvent.click(screen.getByTestId("copy-seed-hash"));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith(seed));
+    expect(screen.getByTestId("fairness-link").getAttribute("aria-label")).toBe("Verify fairness");
+  });
+
+  it("labels cash out with the server-confirmed multiplier, not a computed payout", async () => {
+    const { store } = renderScreen();
+    fireEvent.click(screen.getByTestId("place-bet"));
+    expect(await screen.findByTestId("cancel-bet")).toBeTruthy();
+
+    act(() => {
+      store.dispatch(roundSnapshot({ roundId: "round-1", status: "running", multiplier: 3.75 }));
+    });
+    const cashout = await screen.findByTestId("cash-out");
+    expect(cashout.textContent).toContain("3.75×");
+    expect(cashout.textContent).not.toMatch(/₹/);
+    fireEvent.click(cashout);
+    await waitFor(() => expect(api.cashout).toHaveBeenCalledWith("bet-1"));
   });
 });

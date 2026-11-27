@@ -70,9 +70,9 @@ spec:
         pathType: Prefix
         backend:
           service:
-            name: admin-risk
+            name: admin
             port:
-              number: 3011
+              number: 80
 
 ---
 apiVersion: networking.k8s.io/v1
@@ -99,6 +99,6 @@ spec:
         pathType: Prefix
         backend:
           service:
-            name: realtime
+            name: api-gateway
             port:
-              number: 3010
+              number: 8080

@@ -36,7 +36,7 @@ export type ExcludedCode =
  * what stops a value the evaluator does not recognise from being silently
  * treated as `play` -- which would skip the deposit checks entirely.
  */
-export const DECISION_ACTIONS = ["play", "deposit", "withdraw", "read"] as const;
+export const DECISION_ACTIONS = ["play", "deposit", "withdraw", "read", "control"] as const;
 
 export type DecisionAction = (typeof DECISION_ACTIONS)[number];
 
@@ -54,8 +54,10 @@ export interface DecisionInput {
   };
   /** what is being attempted */
   action: DecisionAction;
-  /** for a deposit, the amount requested */
+  /** for a deposit or a bet, the amount requested */
   amount?: string;
+  /** login session start, from auth.sessions.created_at via the caller's sid */
+  sessionStartedAt?: string | null;
   /** window start for the rolling deposit/loss figures */
   windowSince: string;
   /** rolling figures, already summed */
@@ -90,7 +92,20 @@ export function effectiveLossLimit(
   return toDecimal(account).lt(toDecimal(input.defaults.lossLimit)) ? account : input.defaults.lossLimit;
 }
 
+export function effectiveSessionLimitMinutes(
+  input: { limits: Limits | null; defaults: Pick<DecisionInput["defaults"], "sessionLimitMinutes"> },
+): number {
+  const account = input.limits?.sessionLimitMinutes ?? null;
+  if (account === null) return input.defaults.sessionLimitMinutes;
+  return Math.min(account, input.defaults.sessionLimitMinutes);
+}
+
 export function evaluate(input: DecisionInput): Decision {
+  // 0. control reads are how an excluded player sees and sets the controls that
+  //    apply to them. Refusing these would leave the strongest refusal with no
+  //    explanation and no way to reach responsible-gaming help.
+  if (input.action === "control") return { allowed: true };
+
   // 1. exclusion, before anything else. A self-excluded account must not be able
   //    to read, bet, deposit, or withdraw -- not even to see its own balance.
   if (input.exclusion) {
@@ -124,10 +139,39 @@ export function evaluate(input: DecisionInput): Decision {
 
   if (input.action === "read") return { allowed: true };
 
-  // 3. loss limit, checked before a deposit too: a player who has hit their loss
-  //    cap must not be able to keep topping the balance up.
+  // 3. session limit. The login's own start is authoritative: refreshing the
+  //    refresh token keeps the sid, so rotating credentials cannot reset the
+  //    clock. A caller without a session id cannot be checked against this
+  //    control; the gateway and realtime always supply one for player actions.
+  if (input.sessionStartedAt) {
+    const started = Date.parse(input.sessionStartedAt);
+    const nowMs = Date.parse(input.now);
+    const limitMinutes = effectiveSessionLimitMinutes(input);
+    if (
+      Number.isFinite(started) &&
+      Number.isFinite(nowMs) &&
+      nowMs - started >= limitMinutes * 60_000
+    ) {
+      return {
+        allowed: false,
+        code: "SESSION_LIMIT_REACHED",
+        message: `Your session limit of ${limitMinutes} minutes has been reached. Sign in again to continue.`,
+      };
+    }
+  }
+
+  // 4. loss limit, checked before a deposit too: a player who has hit their loss
+  //    cap must not be able to keep topping the balance up. For a bet, the stake
+  //    is projected: waiting until the cap is already crossed would let the bet
+  //    that crosses it through.
   const lossLimit = effectiveLossLimit(input);
-  if (toDecimal(input.netLossInWindow).gte(toDecimal(lossLimit))) {
+  const stake = input.action === "play" && input.amount !== undefined && checkMoney(input.amount).ok
+    ? toDecimal(input.amount)
+    : toDecimal(0);
+  if (
+    toDecimal(input.netLossInWindow).gte(toDecimal(lossLimit)) ||
+    toDecimal(input.netLossInWindow).plus(stake).gt(toDecimal(lossLimit))
+  ) {
     return {
       allowed: false,
       code: "LOSS_LIMIT_REACHED",

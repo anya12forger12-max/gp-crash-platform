@@ -1,13 +1,18 @@
-import { Suspense, lazy, type ReactNode } from "react";
-import { BrowserRouter, Routes, Route, Navigate, useLocation } from "react-router-dom";
-import { useSelector } from "react-redux";
-import { Spinner } from "@gp/ui";
-import type { RootState } from "./store.js";
+import { Suspense, lazy } from "react";
+import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
 import { AppShell } from "../components/app-shell.js";
-import { LoginScreen, RegisterScreen, ForgotPasswordScreen } from "../features/auth/auth-screens.js";
-import { SplashScreen } from "../features/auth/splash-screen.js";
+import {
+  LoginScreen,
+  RegisterScreen,
+  ForgotPasswordScreen,
+  GuestOnly,
+  RequireAuth,
+} from "../features/auth/auth-screens.js";
+export { GuestOnly, RequireAuth, authReturnPath } from "../features/auth/auth-screens.js";
 import { PublicHome } from "../features/landing/landing-screen.js";
 import { CrashScreen } from "../features/crash/crash-screen.js";
+import { TransitionEngine, RouteStage } from "../components/transition/transition-engine.js";
+import { RouteSkeleton } from "../components/loading/loader.js";
 
 /** Shell, login and crash are eager; everything else is lazy per the spec. */
 const WalletScreen = lazy(() => import("../features/wallet/wallet-screen.js").then(m => ({ default: m.WalletScreen })));
@@ -38,29 +43,17 @@ const LegalDisclaimerScreen = lazy(() => import("../features/legal/legal-disclai
 const IntellectualPropertyPolicyScreen = lazy(() => import("../features/legal/intellectual-property-screen.js").then(m => ({ default: m.IntellectualPropertyPolicyScreen })));
 const AgeVerificationPolicyScreen = lazy(() => import("../features/legal/age-verification-policy-screen.js").then(m => ({ default: m.AgeVerificationPolicyScreen })));
 
-const NotReady = () => (
-  <div className="grid min-h-[60vh] place-items-center text-[var(--text-muted)]">
-    <Spinner size={28} />
-  </div>
-);
-
-function RequireAuth({ children }: { children: ReactNode }) {
-  const status = useSelector((s: RootState) => s.session.status);
-  const location = useLocation();
-  if (status === "idle") return <SplashScreen />;
-  if (status === "anonymous") {
-    return <Navigate to="/login" replace state={{ from: location.pathname }} />;
-  }
-  return <>{children}</>;
-}
+const NotReady = () => <RouteSkeleton />;
 
 export function AppRouter() {
   return (
     <BrowserRouter>
-      <Routes>
-        <Route path="/login" element={<LoginScreen />} />
-        <Route path="/register" element={<RegisterScreen />} />
-        <Route path="/forgot" element={<ForgotPasswordScreen />} />
+      <TransitionEngine>
+        <RouteStage>
+          <Routes>
+        <Route path="/login" element={<GuestOnly><LoginScreen /></GuestOnly>} />
+        <Route path="/register" element={<GuestOnly><RegisterScreen /></GuestOnly>} />
+        <Route path="/forgot" element={<GuestOnly><ForgotPasswordScreen /></GuestOnly>} />
         <Route path="/" element={<PublicHome />} />
         {/* Informational pages must be reachable before sign-in. The old landing
             links pointed at auth-gated routes and bounced to /login. */}
@@ -125,7 +118,9 @@ export function AppRouter() {
             </RequireAuth>
           }
         />
-      </Routes>
+          </Routes>
+        </RouteStage>
+      </TransitionEngine>
     </BrowserRouter>
   );
 }

@@ -133,6 +133,11 @@ spec:
             secretKeyRef:
               name: gp-runtime
               key: SEED_ADMIN_PASSWORD
+        - name: SEED_ADMIN_TOTP_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: SEED_ADMIN_TOTP_SECRET
         - name: SERVICE_TOKEN
           valueFrom:
             secretKeyRef:
@@ -1466,6 +1471,11 @@ spec:
             secretKeyRef:
               name: gp-runtime
               key: JWT_REFRESH_SECRET
+        - name: LEADERBOARD_MASK
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: HISTORY_LEADERBOARD_MASK
         - name: NODE_ENV
           valueFrom:
             configMapKeyRef:
@@ -1728,6 +1738,11 @@ spec:
             configMapKeyRef:
               name: gp-config
               key: OTA_ADMIN_RISK_URL
+        - name: APK_DOWNLOAD_URL
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: APK_DOWNLOAD_URL
         - name: AUTH_URL
           valueFrom:
             configMapKeyRef:
@@ -1803,6 +1818,11 @@ spec:
             configMapKeyRef:
               name: gp-config
               key: OTA_REDIS_URL
+        - name: REQUIRE_BUNDLE_CHECKSUM
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: OTA_REQUIRE_BUNDLE_CHECKSUM
         - name: SERVICE_TOKEN
           valueFrom:
             secretKeyRef:
@@ -3543,6 +3563,11 @@ spec:
             configMapKeyRef:
               name: gp-config
               key: WALLET_REDIS_URL
+        - name: RESPONSIBLE_GAMING_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: WALLET_RESPONSIBLE_GAMING_URL
         - name: SERVICE_TOKEN
           valueFrom:
             secretKeyRef:
@@ -3577,6 +3602,72 @@ spec:
         readinessProbe:
           httpGet:
             path: /ready
+            port: http
+            scheme: HTTP
+          initialDelaySeconds: 5
+          periodSeconds: 5
+          timeoutSeconds: 3
+          failureThreshold: 3
+
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: admin
+  labels:
+    app.kubernetes.io/name: gp
+    app.kubernetes.io/component: admin
+spec:
+  replicas: 1
+  revisionHistoryLimit: 5
+  minReadySeconds: 5
+  progressDeadlineSeconds: 600
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: gp
+      app.kubernetes.io/component: admin
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: gp
+        app.kubernetes.io/component: admin
+    spec:
+      terminationGracePeriodSeconds: 30
+      imagePullSecrets:
+      - name: ghcr-creds
+      containers:
+      - name: admin
+        image: __REGISTRY__/admin:__IMAGE_TAG__
+        imagePullPolicy: IfNotPresent
+        ports:
+        - name: http
+          containerPort: 80
+          protocol: TCP
+        env: []
+        resources:
+          requests:
+            cpu: '0.5'
+            memory: 128M
+          limits:
+            cpu: '0.5'
+            memory: 512M
+        livenessProbe:
+          httpGet:
+            path: /
+            port: http
+            scheme: HTTP
+          initialDelaySeconds: 15
+          periodSeconds: 15
+          timeoutSeconds: 3
+          failureThreshold: 3
+        readinessProbe:
+          httpGet:
+            path: /
             port: http
             scheme: HTTP
           initialDelaySeconds: 5

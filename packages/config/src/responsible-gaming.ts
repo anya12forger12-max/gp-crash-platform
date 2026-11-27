@@ -21,6 +21,8 @@ export interface RgDecision {
   message?: string;
 }
 
+export type RgAction = "read" | "play" | "deposit" | "withdraw" | "control";
+
 export interface CheckOptions {
   /**
    * Cache for the decision, and optional.
@@ -46,6 +48,13 @@ export interface CheckOptions {
    * and both checks silently pass, so the limit is not a control.
    */
   amount?: string;
+  /** the login session whose start is compared with the session limit */
+  sessionId?: string;
+  /**
+   * Explicit action for internal callers (e.g. the wallet's universal money
+   * gate). Route classification stays the default for HTTP callers.
+   */
+  action?: RgAction;
   /** override for tests */
   fetchImpl?: typeof fetch;
   now?: () => number;
@@ -62,6 +71,9 @@ const ALLOWED_WHEN_EXCLUDED = new Set([
   "/v1/player/exclusions",
   "/v1/player/limits",
   "/v1/player/attestation",
+  // a blocked player must be able to submit the age declaration that starts
+  // verification, otherwise the refusal has no way to be resolved
+  "/v1/player/age-verification",
   "/v1/auth/me",
   "/v1/health",
 ]);
@@ -73,8 +85,8 @@ const ALLOWED_WHEN_EXCLUDED = new Set([
  * once it is classified -- so the conservative default is to NOT let it move
  * money, which is why anything touching a payment path maps to deposit/play.
  */
-export function classify(method: string, path: string): "read" | "play" | "deposit" | "withdraw" {
-  if (ALLOWED_WHEN_EXCLUDED.has(path)) return "read";
+export function classify(method: string, path: string): RgAction {
+  if (ALLOWED_WHEN_EXCLUDED.has(path)) return "control";
   if (path.startsWith("/v1/payments/") && path.includes("withdraw")) return "withdraw";
   if (path.startsWith("/v1/payments/") && (method === "POST" || method === "PATCH")) return "deposit";
   /**
@@ -125,11 +137,13 @@ export async function checkResponsibleGaming(opts: CheckOptions): Promise<RgDeci
     return { allowed: false, code: "RG_UNAVAILABLE", message: "responsible gaming enforcement is not configured" };
   }
 
-  const action = classify(method, path);
-  // The decision depends on the action and (for deposits) the amount. A single
-  // `rg:gw:{userId}` key made a deposit-limit denial block an unrelated read for
-  // 15s, and made an allow for one amount stand in for every later amount.
-  const key = `rg:gw:${userId}:${action}${action === "deposit" ? `:${opts.amount ?? "none"}` : ""}`;
+  const action = opts.action ?? classify(method, path);
+  // One prefix for the whole family lets the RG service invalidate every cached
+  // view of a player the moment a control changes. The action/amount suffix
+  // keeps a deposit denial from blocking an unrelated read for 15 seconds.
+  const key = `rg:decision:${userId}:${action}${
+    action === "deposit" || action === "play" ? `:${opts.amount ?? "none"}` : ""
+  }${opts.sessionId ? `:${opts.sessionId}` : ""}`;
   try {
     const cached = await redis?.get(key);
     if (cached) {
@@ -148,7 +162,12 @@ export async function checkResponsibleGaming(opts: CheckOptions): Promise<RgDeci
     const res = await fetchImpl(`${url}/v1/internal/check`, {
       method: "POST",
       headers: { "content-type": "application/json", "x-service-token": serviceToken },
-      body: JSON.stringify({ userId, action, ...(opts.amount !== undefined ? { amount: opts.amount } : {}) }),
+      body: JSON.stringify({
+        userId,
+        action,
+        ...(opts.amount !== undefined ? { amount: opts.amount } : {}),
+        ...(opts.sessionId ? { sessionId: opts.sessionId } : {}),
+      }),
       signal: AbortSignal.timeout(3000),
     });
     if (!res.ok) {
@@ -179,7 +198,7 @@ export async function checkResponsibleGaming(opts: CheckOptions): Promise<RgDeci
   // several deposits through a limit that the service would have refused. Only
   // reads get cached allows; money routes re-check every time. Denials are safe
   // to cache briefly under their action/amount-scoped key.
-  if (!decision.allowed || action === "read") {
+  if (!decision.allowed || action === "read" || action === "control") {
     try {
       await redis?.set(key, JSON.stringify(decision), "EX", TTL_SECONDS);
     } catch {
@@ -214,6 +233,7 @@ const MESSAGES: Record<string, string> = {
   DEPOSIT_LIMIT_REACHED: "Your deposit limit for this period has been reached.",
   DEPOSIT_LIMIT_EXCEEDED: "This deposit exceeds your limit.",
   LOSS_LIMIT_REACHED: "Your loss limit for this period has been reached.",
+  SESSION_LIMIT_REACHED: "Your session limit has been reached. Sign in again to continue.",
 };
 
 function withMessage(d: RgDecision): RgDecision {

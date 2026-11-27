@@ -3,6 +3,7 @@ import { Provider, useStore } from "react-redux";
 import { store } from "./store.js";
 import { RealtimeProvider } from "../realtime/RealtimeProvider.js";
 import { NeoCursor } from "../components/interaction/cursor.js";
+import { BootSequence } from "../components/boot/boot-sequence.js";
 
 export function AppProviders({ children }: { children: ReactNode }) {
   return (
@@ -12,6 +13,7 @@ export function AppProviders({ children }: { children: ReactNode }) {
       <RealtimeProvider>
         {children}
         <NeoCursor />
+        <BootSequence />
       </RealtimeProvider>
     </Provider>
   );

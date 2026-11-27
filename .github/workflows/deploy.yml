@@ -26,7 +26,10 @@ permissions:
   packages: write
 
 concurrency:
-  group: deploy-${{ github.ref }}
+  # Staging (main) and production (v* tags) use the same deploy host and
+  # secrets. Serialize by repository so two refs cannot write .deployed-tag
+  # and roll out competing images at the same time.
+  group: deploy-${{ github.repository }}
   cancel-in-progress: false
 
 jobs:
@@ -78,12 +81,13 @@ jobs:
           out = []
           for df in sorted(pathlib.Path("services").glob("*/Dockerfile")):
               out.append({"name": df.parent.name, "context": ".", "dockerfile": str(df)})
-          for name, context in (
-              ("aviator-crash", "apps/aviator-crash"),
-              ("win2x", "apps/win2x"),
-              ("aviator-bot", "tools/aviator-bot"),
+          for name, context, dockerfile in (
+              ("admin", ".", "apps/admin/Dockerfile"),
+              ("aviator-crash", "apps/aviator-crash", "apps/aviator-crash/Dockerfile"),
+              ("win2x", "apps/win2x", "apps/win2x/Dockerfile"),
+              ("aviator-bot", "tools/aviator-bot", "tools/aviator-bot/Dockerfile"),
           ):
-              out.append({"name": name, "context": context, "dockerfile": f"{context}/Dockerfile"})
+              out.append({"name": name, "context": context, "dockerfile": dockerfile})
           print(json.dumps(out, separators=(",", ":")))
           PY
           )"
@@ -125,7 +129,9 @@ jobs:
 
   migrate:
     name: apply migrations
-    needs: prepare
+    # A failed image build must not mutate the production database. The deploy
+    # job still waits for both jobs, so rollout happens only after this succeeds.
+    needs: [prepare, build]
     if: needs.prepare.outputs.enabled == 'true'
     runs-on: ubuntu-latest
     env:
@@ -135,7 +141,7 @@ jobs:
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - name: Migrate every service schema

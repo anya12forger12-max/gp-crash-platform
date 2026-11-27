@@ -16,7 +16,19 @@ const env = {
   WALLET_URL: undefined,
 } as any;
 
-const makeApp = (repo: InMemoryPromotionsRepository) => buildPromotionsService({ env, repo });
+const makeWallet = (results: boolean[] = [true]) => {
+  const calls: Array<{ userId: string; amount: string; rewardId: string; reason: string }> = [];
+  return {
+    calls,
+    creditBonus: async (input: { userId: string; amount: string; rewardId: string; reason: string }) => {
+      calls.push(input);
+      return { ok: results.shift() ?? true };
+    },
+  };
+};
+
+const makeApp = (repo: InMemoryPromotionsRepository, wallet = makeWallet()) =>
+  buildPromotionsService({ env, repo, wallet });
 
 const promo = (overrides: Record<string, unknown> = {}) => ({
   id: "p1",
@@ -65,6 +77,55 @@ describe("promotions service smoke", () => {
     });
     expect(res.statusCode).toBe(201);
     expect(res.json().data.claim.wageringTarget).toBe("0.3");
+    await app.close();
+  });
+
+  it("does not record an unpaid claim, and retries with the same bonus reference", async () => {
+    const repo = new InMemoryPromotionsRepository();
+    repo.seed([promo()]);
+    const wallet = makeWallet([false, true]);
+    const app = await makeApp(repo, wallet);
+    const headers = { "x-user-id": "user-claim" };
+    const failed = await app.inject({ method: "POST", url: "/v1/promotions/WELCOME/claim", headers });
+    expect(failed.statusCode).toBe(502);
+    expect(repo.claims).toHaveLength(0);
+    expect(repo.promotions[0]!.claimsCount).toBe(0);
+
+    const retried = await app.inject({ method: "POST", url: "/v1/promotions/WELCOME/claim", headers });
+    expect(retried.statusCode).toBe(201);
+    expect(repo.claims).toHaveLength(1);
+    expect(wallet.calls).toHaveLength(2);
+    expect(wallet.calls[1]!.rewardId).toBe(wallet.calls[0]!.rewardId);
+    await app.close();
+  });
+
+  it("refuses to claim when no wallet is configured", async () => {
+    const repo = new InMemoryPromotionsRepository();
+    repo.seed([promo()]);
+    const app = await buildPromotionsService({ env, repo, wallet: null });
+    const res = await app.inject({
+      method: "POST", url: "/v1/promotions/WELCOME/claim", headers: { "x-user-id": "user-no-wallet" },
+    });
+    expect(res.statusCode).toBe(503);
+    expect(repo.claims).toHaveLength(0);
+    await app.close();
+  });
+
+  it("does not hand out more claims than maxClaims", async () => {
+    const repo = new InMemoryPromotionsRepository();
+    repo.seed([promo({ maxClaims: 1 })]);
+    const app = await makeApp(repo);
+    const first = await app.inject({
+      method: "POST", url: "/v1/promotions/WELCOME/claim", headers: { "x-user-id": "user-first" },
+    });
+    expect(first.statusCode).toBe(201);
+    const second = await app.inject({
+      method: "POST", url: "/v1/promotions/WELCOME/claim", headers: { "x-user-id": "user-second" },
+    });
+    // the pre-check sees the first claim's incremented counter and refuses it
+    expect(second.statusCode).toBe(400);
+    expect(repo.claims).toHaveLength(1);
+    expect(repo.promotions[0]!.claimsCount).toBe(1);
     await app.close();
   });
 

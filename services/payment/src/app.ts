@@ -41,6 +41,22 @@ function headerString(headers: Record<string, unknown>, name: string): string | 
   return typeof value === "string" && value.length > 0 ? value : null;
 }
 
+/** payments.idempotency_key is varchar(120); never let an oversized key reach PG. */
+const IDEMPOTENCY_KEY_MAX = 120;
+/**
+ * openapi.yaml declares Idempotency-Key as a *header* on deposit and withdrawal,
+ * so a caller following the contract must get the same replay protection as a
+ * caller sending it in the body. Header wins when both are present.
+ */
+function resolveIdempotencyKey(req: FastifyRequest, bodyKey: unknown): { key: string | null; invalid: boolean } {
+  const raw = headerString(req.headers, "idempotency-key") ?? (typeof bodyKey === "string" ? bodyKey : "");
+  const key = raw.trim();
+  if (!key) return { key: null, invalid: false };
+  return key.length <= IDEMPOTENCY_KEY_MAX
+    ? { key, invalid: false }
+    : { key: null, invalid: true };
+}
+
 function success<T>(data: T, requestId: string): ApiSuccessResponse<T> {
   return { request_id: requestId, success: true, data };
 }
@@ -268,7 +284,11 @@ export async function buildPaymentService(deps: PaymentAppDeps): Promise<Fastify
       if (!resolved) {
         return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "unsupported coin or network");
       }
-      const idempotencyKey = body.idempotencyKey ?? null;
+      const resolvedKey = resolveIdempotencyKey(req, body.idempotencyKey);
+      if (resolvedKey.invalid) {
+        return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, `idempotencyKey must be at most ${IDEMPOTENCY_KEY_MAX} characters`);
+      }
+      const idempotencyKey = resolvedKey.key;
       const baseInput: CreatePaymentInput = {
         userId: req.payment!.userId,
         direction: "deposit",
@@ -344,6 +364,10 @@ export async function buildPaymentService(deps: PaymentAppDeps): Promise<Fastify
         return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "amount must be positive");
       }
       const provider = String(body.provider ?? "p2p");
+      const resolvedKey = resolveIdempotencyKey(req, body.idempotencyKey);
+      if (resolvedKey.invalid) {
+        return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, `idempotencyKey must be at most ${IDEMPOTENCY_KEY_MAX} characters`);
+      }
       const created = await createIdempotent({
         userId: req.payment!.userId,
         direction: "deposit",
@@ -352,7 +376,7 @@ export async function buildPaymentService(deps: PaymentAppDeps): Promise<Fastify
         amount,
         status: "pending",
         provider,
-        idempotencyKey: body.idempotencyKey ?? null,
+        idempotencyKey: resolvedKey.key,
       });
       if ("conflict" in created) {
         return deny(reply, 409, ERROR_CODES.IDEMPOTENCY_CONFLICT, "idempotency key belongs to a different payment");
@@ -386,7 +410,11 @@ export async function buildPaymentService(deps: PaymentAppDeps): Promise<Fastify
       }
       const method = body.method === "fiat" ? "fiat" : "crypto";
       const currency = String(body.currency ?? "INR").toUpperCase();
-      const idempotencyKey = body.idempotencyKey ?? null;
+      const resolvedKey = resolveIdempotencyKey(req, body.idempotencyKey);
+      if (resolvedKey.invalid) {
+        return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, `idempotencyKey must be at most ${IDEMPOTENCY_KEY_MAX} characters`);
+      }
+      const idempotencyKey = resolvedKey.key;
       const expectedInput: CreatePaymentInput = {
         userId: req.payment!.userId,
         direction: "withdrawal",
@@ -475,7 +503,7 @@ export async function buildPaymentService(deps: PaymentAppDeps): Promise<Fastify
           userId: req.payment!.userId,
           amount,
           type: "withdrawal",
-          idempotencyKey: withdrawalDebitKey(`requested:${String(body.idempotencyKey ?? randomUUID())}`),
+          idempotencyKey: withdrawalDebitKey(`requested:${idempotencyKey ?? randomUUID()}`),
         });
         if (!taken.ok) {
           // the money stays with the player and no withdrawal is recorded, so this cannot

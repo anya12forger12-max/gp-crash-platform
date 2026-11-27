@@ -47,8 +47,10 @@ class FakeTournamentsRepository implements TournamentsRepository {
   tournaments: TournamentRow[] = [];
   entries: EntryRow[] = [];
   settledMarks: string[] = [];
+  failReads = false;
 
   async listTournaments(filter: { status?: TournamentStatus; limit: number }) {
+    if (this.failReads) throw new Error("database unavailable");
     return this.tournaments
       .filter((t) => (filter.status ? t.status === filter.status : true))
       .slice(0, filter.limit);
@@ -83,6 +85,14 @@ class FakeTournamentsRepository implements TournamentsRepository {
     this.entries.push(entry);
     t.prizePool = (Number(t.prizePool) + Number(stake)).toFixed(8);
     return { ok: true as const, entryId: entry.id, entries: mine.length + 1 };
+  }
+  async releaseEntry(tournamentId: string, entryId: string) {
+    const index = this.entries.findIndex((e) => e.id === entryId && e.tournamentId === tournamentId);
+    if (index < 0) return false;
+    const [entry] = this.entries.splice(index, 1);
+    const t = this.tournaments.find((x) => x.id === tournamentId);
+    if (t) t.prizePool = (Number(t.prizePool) - Number(entry!.stake)).toFixed(8);
+    return true;
   }
   async recordPlay(input: { tournamentId: string; userId: string; winnings: string; bestMultiplier: string }) {
     const e = this.entries.find((x) => x.tournamentId === input.tournamentId && x.userId === input.userId);
@@ -222,6 +232,17 @@ describe("tournaments service", () => {
     expect((await h.app.inject({ method: "GET", url: "/health" })).statusCode).toBe(200);
   });
 
+  it("reports readiness only while its database is readable", async () => {
+    const ready = await h.app.inject({ method: "GET", url: "/ready" });
+    expect(ready.statusCode).toBe(200);
+    expect(ready.json()).toEqual({ status: "ready" });
+
+    h.repo.failReads = true;
+    const notReady = await h.app.inject({ method: "GET", url: "/ready" });
+    expect(notReady.statusCode).toBe(503);
+    expect(notReady.json()).toEqual({ status: "not_ready", reason: "database unavailable" });
+  });
+
   it("takes the entry fee exactly once and credits the pool", async () => {
     const res = await h.app.inject({
       method: "POST", url: "/v1/tournaments/winter-cup/enter", headers: asUser(), payload: {},
@@ -231,6 +252,23 @@ describe("tournaments service", () => {
     expect(h.debits[0]?.amount).toBe("10.00000000");
     // the fee is in the pool, so the prize money is the players' own
     expect(Number(h.repo.tournaments[0]?.prizePool)).toBe(10);
+  });
+
+  it("releases the reservation and credits nothing when the entry debit fails", async () => {
+    h = await harness({}, {
+      wallet: {
+        debit: async () => ({ ok: false, code: "INSUFFICIENT_FUNDS", message: "balance too low" }),
+      },
+    });
+    h.repo.tournaments.push(makeTournament());
+    const res = await h.app.inject({
+      method: "POST", url: "/v1/tournaments/winter-cup/enter", headers: asUser(), payload: {},
+    });
+    expect(res.statusCode).toBe(502);
+    // A failed debit must never mint a balance with a fresh refund key.
+    expect(h.credits).toHaveLength(0);
+    expect(h.repo.entries).toHaveLength(0);
+    expect(Number(h.repo.tournaments[0]?.prizePool)).toBe(0);
   });
 
   it("refuses a second entry from the same player", async () => {
@@ -436,6 +474,19 @@ describe("tournaments service", () => {
     expect(res.statusCode).toBe(401);
   });
 
+  it("rejects a zero entry fee before it reaches the positive-fee database constraint", async () => {
+    const res = await h.app.inject({
+      method: "POST", url: "/internal/tournaments", headers: asService(),
+      payload: {
+        code: "free-invalid", name: "Free Invalid", entryFee: "0.00000000",
+        startsAt: new Date().toISOString(), endsAt: new Date(Date.now() + 60_000).toISOString(),
+        payoutLadder: ["1.0"], maxEntries: 10,
+      },
+    });
+    expect(res.statusCode).toBe(400);
+    expect(h.repo.tournaments.some((t) => t.code === "free-invalid")).toBe(false);
+  });
+
   it("refuses to create a tournament with a fee above the deployment cap", async () => {
     h = await harness({ ENTRY_FEE_CAP: "50.00000000" });
     const res = await h.app.inject({
@@ -454,7 +505,7 @@ describe("tournaments service", () => {
     const res = await h.app.inject({
       method: "POST", url: "/internal/tournaments", headers: asService(),
       payload: {
-        code: "free-only", name: "Free", entryFee: "0.00000000",
+        code: "paid-only", name: "Paid", entryFee: "1.00000000",
         startsAt: new Date().toISOString(), endsAt: new Date(Date.now() + 60_000).toISOString(),
         payoutLadder: ["1.0"], maxEntries: 10,
       },

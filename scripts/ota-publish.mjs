@@ -17,13 +17,19 @@
  *   pnpm ota:publish --version 1.2.3 --min-native-version 1.0.0 --activate
  */
 import { createHash, createHmac } from "node:crypto";
-import { copyFileSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, "..");
+// The APK shell's version is the native version; the web package version is a
+// different release train. Hardcoding 1.0.0 here made every bundle from a
+// 0.1.0 shell fail the service's native gate before it could be applied.
+const DEFAULT_MIN_NATIVE_VERSION = JSON.parse(
+  readFileSync(path.join(ROOT, "apps/mobile/package.json"), "utf8"),
+).version;
 
 const CRC_TABLE = (() => {
   const table = new Uint32Array(256);
@@ -155,7 +161,10 @@ export function s3Authorization({ endpoint, bucket, key, region, accessKey, secr
   const signingKey = hmac(hmac(hmac(hmac(`AWS4${secretKey}`, dateStamp), region), "s3"), "aws4_request");
   const signature = hmac(signingKey, stringToSign).toString("hex");
   return {
-    url: `${endpoint.replace(/\/$/, "")}${uri}`,
+    // `uri` already contains the endpoint's pathname. Using the raw endpoint
+    // here duplicated a path prefix (`/s3/s3/bundles/...`) and sent the PUT
+    // somewhere the signature was never computed for.
+    url: `${url.origin}${uri}`,
     headers: {
       "x-amz-content-sha256": payloadHash,
       "x-amz-date": amzDate,
@@ -167,7 +176,7 @@ export function s3Authorization({ endpoint, bucket, key, region, accessKey, secr
 function parseArgs(argv) {
   const opts = {
     version: "",
-    minNativeVersion: "1.0.0",
+    minNativeVersion: DEFAULT_MIN_NATIVE_VERSION,
     mandatory: false,
     activate: false,
     skipBuild: false,
@@ -199,7 +208,7 @@ function parseArgs(argv) {
 const USAGE = `Usage: pnpm ota:publish [options]
 
   --version <semver>            bundle version (default: apps/web/package.json)
-  --min-native-version <semver> minimum APK version (default: 1.0.0)
+  --min-native-version <semver> minimum APK version (default: apps/mobile/package.json version)
   --mandatory                   mark the bundle as a forced update
   --activate                    activate after registering (default: inactive)
   --skip-build                  publish the existing apps/web/dist
@@ -219,7 +228,7 @@ async function uploadBundle(zip, filename, env) {
   const bundleDir = env.OTA_BUNDLE_DIR;
   if (bundleDir) {
     mkdirSync(bundleDir, { recursive: true });
-    copyFileSync(zip, path.join(bundleDir, filename));
+    writeFileSync(path.join(bundleDir, filename), zip);
     return `local directory ${bundleDir}`;
   }
 
@@ -338,7 +347,9 @@ export async function run(argv = process.argv.slice(2), env = process.env) {
     return manifest;
   }
 
-  const uploadedTo = await uploadBundle(zipPath, filename, env);
+  // Upload the ZIP bytes, not zipPath: the registered checksum and the SigV4
+  // payload hash are both computed over the buffer we actually send.
+  const uploadedTo = await uploadBundle(zip, filename, env);
   const state = await registerBundle(manifest, env, opts.activate);
   console.log(`OTA bundle ${version}: uploaded to ${uploadedTo}, ${state}; sha256 ${checksum}`);
   return manifest;

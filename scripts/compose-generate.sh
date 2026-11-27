@@ -83,13 +83,47 @@ def base_keys():
             for m in re.finditer(r"^\s{2}([A-Z][A-Z0-9_]*):\s*(.+?),?$", block, re.M)}
 
 def schema_keys(svc):
+    # A key's zod expression is often wrapped across lines, e.g.
+    #   APK_DOWNLOAD_URL: z
+    #     .union([z.string().url(), z.literal("")])
+    #     .default("")
+    # Reading only the first line silently omitted the key from Compose and
+    # Kubernetes, so operators could not configure it at all. Join indented
+    # continuation lines before deciding whether the key belongs to the schema.
     src = pathlib.Path(f"services/{svc}/src/env.ts").read_text()
-    out = []
+    entries = []
+    current = None
     for line in src.splitlines():
-        m = re.match(r"^  ([A-Z][A-Z0-9_]*):\s*(.+?),?$", line)
-        if m and m.group(2).lstrip().startswith("z."):
-            out.append((m.group(1), m.group(2)))
-    return out
+        m = re.match(r"^  ([A-Z][A-Z0-9_]*):\s*(.*)$", line)
+        if m:
+            if current:
+                entries.append(current)
+            current = (m.group(1), m.group(2).strip())
+        elif current and line.startswith("    "):
+            stripped = line.strip()
+            if stripped and not stripped.startswith(("//", "*")):
+                current = (current[0], current[1] + " " + stripped)
+    if current:
+        entries.append(current)
+    # `APK_DOWNLOAD_URL: z` puts the dot on the next continuation line, so the
+    # joined rule starts with `z .union(...)`, not `z.union(...)`.
+    return [(key, rule.rstrip(",")) for key, rule in entries if re.match(r"^z\s*\.", rule.lstrip())]
+
+def numeric_default(expr):
+    """Evaluate the plain integer arithmetic JS uses in schema defaults.
+
+    Zod defaults such as `60_000` and `15 * 60 * 1000` are common here. Parsing
+    only the leading digits used to turn a minute into `60` (and, via the
+    generic positive-number fallback, into `1`), which silently broke token
+    lifetimes, rate-limit windows and tournament capacity.
+    """
+    compact = expr.replace("_", "")
+    if not re.fullmatch(r"\d+(?:\s*\*\s*\d+)*", compact):
+        return None
+    value = 1
+    for factor in compact.split("*"):
+        value *= int(factor.strip())
+    return str(value)
 
 def value_for(key, rule):
     """A value that satisfies the zod rule beside the key."""
@@ -111,6 +145,11 @@ def value_for(key, rule):
     dm = re.search(r"\.default\(\s*([\"'])(.*?)\1\s*\)", rule)
     if dm:
         return dm.group(2)
+    dm = re.search(r"\.default\(\s*([^)]+)\s*\)", rule)
+    if dm:
+        n = numeric_default(dm.group(1))
+        if n is not None:
+            return n
     dm = re.search(r"\.default\(\s*(-?\d+(?:\.\d+)?|true|false)\s*\)", rule)
     if dm:
         return dm.group(1)
@@ -230,6 +269,27 @@ for svc in sorted(port_of):
 # their own MySQL instance are published/created.
 EXTENSIONS = """
   # --- Imported gaming extensions -------------------------------------------
+  # Admin dashboard: static SPA on nginx. The documented admin.<domain> host
+  # must reach the dashboard, not admin-risk's JSON API. /v1/admin/* calls are
+  # proxied to the gateway by apps/admin/nginx.conf.
+  admin:
+    build:
+      context: ..
+      dockerfile: apps/admin/Dockerfile
+    image: gp/admin:local
+    restart: unless-stopped
+    networks: [gp]
+    ports: ["5174:80"]
+    depends_on:
+      api-gateway:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1/ >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+
   # Aviator client: static SPA on nginx. Its nginx config proxies the legacy
   # /api/* and /socket.io/* surfaces to the gateway, so the browser only ever
   # talks to one origin and never sees a service token.
@@ -320,11 +380,11 @@ EXTENSIONS = """
       start_period: 30s
 """
 lines[2] = ("# The whole platform as one stack: 21 core services, Postgres, Redis and "
-            "3 imported extensions.")
+            "4 static/bot extensions.")
 lines += [EXTENSIONS]
 lines += ["volumes:", "  pgdata:", "  win2x-mysql:", ""]
 pathlib.Path("infra/docker-compose.stack.yml").write_text("\n".join(lines))
-print(f"wrote infra/docker-compose.stack.yml with {len(port_of)} core services + 3 extensions")
+print(f"wrote infra/docker-compose.stack.yml with {len(port_of)} core services + 4 static/bot extensions")
 
 # A production companion, derived from the same generated graph. The local stack
 # deliberately bakes in development secrets and publishes every service port; a
@@ -334,7 +394,7 @@ print(f"wrote infra/docker-compose.stack.yml with {len(port_of)} core services +
 prod = yaml.safe_load("\n".join(lines))
 SECRET_KEYS = {
     "SERVICE_TOKEN", "JWT_ACCESS_SECRET", "JWT_REFRESH_SECRET", "ADMIN_JWT_SECRET",
-    "OTP_HMAC_SECRET", "SEED_ADMIN_PASSWORD", "SEED_ADMIN_EMAIL",
+    "OTP_HMAC_SECRET", "SEED_ADMIN_PASSWORD", "SEED_ADMIN_EMAIL", "SEED_ADMIN_TOTP_SECRET",
     "PROTOCOL_API_KEY", "PROTOCOL_API_SECRET",
 }
 OPTIONAL_SECRET_KEYS = {
@@ -348,7 +408,7 @@ RENAMED_ENV = {
 }
 # Local-stack placeholders that must never survive into a production compose file.
 REQUIRED_ENV = {
-    "CDN_BASE_URL", "CORS_ORIGIN", "SUPPORT_URL",
+    "CDN_BASE_URL", "CORS_ORIGIN", "SUPPORT_URL", "APK_DOWNLOAD_URL",
     "CRYPTO_PROVIDER_BASE_URL", "FIAT_PROVIDER_BASE_URL",
 }
 LOOPBACK_PORTS = {"api-gateway", "aviator-crash", "win2x"}
@@ -362,13 +422,22 @@ for name, service in prod["services"].items():
     if name not in INFRA_IMAGES:
         service["image"] = (
             "${REGISTRY:-ghcr.io/anya12forger12-max/gp-crash-platform}/"
-            f"{name}:${{IMAGE_TAG:-latest}}"
+            f"{name}:${{IMAGE_TAG:?required}}"
         )
     if name == "aviator-bot":
         # A tool that drives an external site, not a public API. Deploy it only
         # when explicitly requested with --profile tools.
         service["profiles"] = ["tools"]
         service["restart"] = "no"
+    if name == "postgres":
+        # Runtime DSNs now come from DATABASE_URL (the same managed database CI
+        # migrates). Keep the local Postgres for dev parity, but never start it
+        # in a production `up` unless explicitly requested.
+        service["profiles"] = ["local-db"]
+    if name != "postgres" and "depends_on" in service:
+        service["depends_on"].pop("postgres", None)
+        if not service["depends_on"]:
+            service.pop("depends_on")
     service.pop("ports", None)
     if name in LOOPBACK_PORTS:
         published = "8080:8080" if name == "api-gateway" else ("4000:80" if name == "aviator-crash" else "8100:80")
@@ -412,7 +481,11 @@ for name, service in prod["services"].items():
             }[key]
             env[key] = "${" + source + ":?required}"
         elif key in RENAMED_ENV:
-            env[key] = "${" + RENAMED_ENV[key] + ":-}"
+            # The service marks these optional for dev/test, but payment hard-fails
+            # in production when a webhook secret is missing. An explicit empty
+            # value (`:-`) fails schema parsing before that error can be reported,
+            # so production Compose must require a real value.
+            env[key] = "${" + RENAMED_ENV[key] + ":?required}"
         elif key in SECRET_KEYS:
             env[key] = "${" + key + ":?required}"
         elif key in OPTIONAL_SECRET_KEYS:
@@ -420,11 +493,13 @@ for name, service in prod["services"].items():
         elif key in REQUIRED_ENV:
             env[key] = "${" + key + ":?required}"
         elif key == "DATABASE_URL":
-            env[key] = re.sub(
-                r"postgres://gp:gp_dev_password@postgres:5432/gp",
-                "postgres://${POSTGRES_USER:?required}:${POSTGRES_PASSWORD:?required}@postgres:5432/${POSTGRES_DB:-gp}",
-                text,
-            )
+            # CI migrates with secrets.DATABASE_URL. Runtime pods must reach
+            # that same managed database, not the in-stack dev Postgres, and
+            # only need to add their own search_path to the base DSN.
+            schema = re.search(r"search_path(?:%3D|=)([A-Za-z0-9_]+)", text)
+            if not schema:
+                raise SystemExit(f"{name}: DATABASE_URL has no search_path: {text}")
+            env[key] = "${DATABASE_URL:?required}?options=-csearch_path%3D" + schema.group(1)
         elif key == "REDIS_URL":
             env[key] = "redis://redis:6379"
     if env:
@@ -437,13 +512,20 @@ prod_header = """# GENERATED by scripts/compose-generate.sh -- do not hand-edit.
 # databases and internal services are not published, and only the three public
 # entrypoints bind to 127.0.0.1 for a host reverse proxy.
 #
+# DATABASE_URL is the single base DSN: CI uses it for migrations and each
+# runtime service derives its own search_path from it. The local Postgres
+# service is kept only under the `local-db` profile and is not started by a
+# normal production `up`.
+#
 # Usage:
 #   set -a; . ./.env; set +a
 #   docker compose --env-file .env -f infra/docker-compose.prod.yml pull
 #   docker compose --env-file .env -f infra/docker-compose.prod.yml up -d
 #
-# REGISTRY and IMAGE_TAG select the pushed image tag; every :?required variable
-# must be present or Compose fails before starting anything.
+# REGISTRY and IMAGE_TAG select the pushed image tag. IMAGE_TAG is required:
+# CI never publishes a :latest alias, so a missing tag must fail before a pull
+# silently targets a stale or non-existent image. Every other :?required
+# variable must be present or Compose fails before starting anything.
 """
 prod_path = pathlib.Path("infra/docker-compose.prod.yml")
 prod_path.write_text(prod_header + "\n" + yaml.safe_dump(prod, sort_keys=False, default_flow_style=False))

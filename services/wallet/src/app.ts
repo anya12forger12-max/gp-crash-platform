@@ -23,6 +23,25 @@ import type { WalletRepository, WalletTxRow, WalletRow } from "./repo.js";
 
 export type PublishEvent = (type: InternalEventType, payload: Record<string, unknown>) => Promise<unknown>;
 
+export interface RgMoneyVerdict {
+  allowed: boolean;
+  code?: string;
+  message?: string;
+}
+
+/**
+ * The wallet's last-mile responsible-gaming check. In production this is the
+ * shared checker against the RG service; tests inject a deterministic stub.
+ * Release movements (payouts, refunds, reversals) deliberately do not call it:
+ * money already owed to a player must not be trapped by a new exclusion.
+ */
+export type RgMoneyCheck = (input: {
+  userId: string;
+  action: "play" | "deposit" | "withdraw";
+  amount: string;
+  sessionId?: string;
+}) => Promise<RgMoneyVerdict>;
+
 export interface WalletBuildOptions {
   env: WalletEnv;
   repo: WalletRepository;
@@ -34,6 +53,8 @@ export interface WalletBuildOptions {
    * reward programme cannot credit a bonus without it.
    */
   ledger?: DoubleEntryLedger;
+  /** injected by the entrypoint from RESPONSIBLE_GAMING_URL; fail-closed there */
+  checkRg?: RgMoneyCheck;
 }
 
 function toLedgerEntry(row: WalletTxRow): LedgerEntry {
@@ -75,6 +96,27 @@ async function buildWalletService(opts: WalletBuildOptions): Promise<WalletServi
 
   const serviceAuthed = (req: { headers: Record<string, unknown> }): boolean => {
     return serviceTokenOk(req.headers, env.SERVICE_TOKEN);
+  };
+
+  const guardMoney = async (
+    reply: FastifyReply,
+    input: { userId: string; amount: string; type: MovementType; sessionId?: string },
+  ): Promise<boolean> => {
+    const action =
+      input.type === "bet" ? "play"
+        : input.type === "withdrawal" ? "withdraw"
+          : input.type === "deposit" ? "deposit"
+            : null;
+    // Payouts/refunds/adjustments release money that is already owed. Gating
+    // them on an exclusion would trap funds and turn a safety control into a
+    // custody failure, so only new money entering or leaving is checked.
+    if (!action || !opts.checkRg) return true;
+    const verdict = await opts.checkRg({
+      userId: input.userId, action, amount: input.amount, sessionId: input.sessionId,
+    });
+    if (verdict.allowed) return true;
+    deny(reply, 403, verdict.code ?? "BLOCKED", verdict.message ?? "Blocked by a responsible gaming control.");
+    return false;
   };
 
   const publicSend = (req: { headers: Record<string, unknown> }, data: Record<string, unknown>): Record<string, unknown> => ({
@@ -175,6 +217,7 @@ async function buildWalletService(opts: WalletBuildOptions): Promise<WalletServi
     const parsed = walletDebitSchema.safeParse(req.body);
     if (!parsed.success) return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "invalid debit payload");
     const body = parsed.data;
+    if (!(await guardMoney(reply, { ...body, sessionId: body.sessionId }))) return reply;
     const result = await move(
       {
         userId: body.userId,
@@ -201,6 +244,7 @@ async function buildWalletService(opts: WalletBuildOptions): Promise<WalletServi
     const parsed = walletCreditSchema.safeParse(req.body);
     if (!parsed.success) return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "invalid credit payload");
     const body = parsed.data;
+    if (!(await guardMoney(reply, { ...body, sessionId: body.sessionId }))) return reply;
     const result = await move(
       {
         userId: body.userId,

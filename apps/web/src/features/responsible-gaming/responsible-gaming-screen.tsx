@@ -1,7 +1,12 @@
 import { useCallback, useEffect, useState } from "react";
-import { Badge, Button, Card, SectionTitle } from "@gp/ui";
+import { Badge, Button, Card, ConfirmDialog, SectionTitle } from "@gp/ui";
 
-import { endpoints } from "../../api/client.js";
+import {
+  endpoints,
+  type AttestationView,
+  type PlayerLimits,
+  type PlayerLimitsResponse,
+} from "../../api/client.js";
 
 /**
  * Responsible gambling: the controls a player is told to use.
@@ -23,8 +28,22 @@ import { endpoints } from "../../api/client.js";
  * so before the player commits, rather than after.
  */
 
-type Limits = { depositLimit?: string; lossLimit?: string; sessionLimitMinutes?: number } | null;
+type Limits = PlayerLimits | null;
 type Exclusion = { id?: string; type: string; reason?: string | null; startsAt?: string; endsAt?: string | null };
+
+/** The service nests personal limits under `limits`; older fixtures were flat. */
+function normalizeLimits(value: PlayerLimitsResponse | PlayerLimits): Limits {
+  if (value && typeof value === "object" && "limits" in value) return value.limits ?? null;
+  return (value as PlayerLimits) ?? null;
+}
+
+/** The service returns statuses, never `verifiedAt`; boolean fixtures stay valid. */
+function normalizeAttestation(value: AttestationView | boolean | null): AttestationView | null {
+  if (typeof value === "boolean") {
+    return { verified: value, ageStatus: null, kycStatus: null, ageBand: null, kycReference: null, updatedAt: null };
+  }
+  return value ?? null;
+}
 
 const DURATIONS = [
   { days: 1, label: "24 hours" },
@@ -39,8 +58,9 @@ export function ResponsibleGamingScreen() {
   // would tell a player their exposure is unbounded when it is merely unknown.
   const [loaded, setLoaded] = useState(false);
   const [exclusions, setExclusions] = useState<Exclusion[]>([]);
-  const [attested, setAttested] = useState<boolean | null>(null);
+  const [attested, setAttested] = useState<AttestationView | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [confirmPermanent, setConfirmPermanent] = useState(false);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -48,6 +68,7 @@ export function ResponsibleGamingScreen() {
   const [depositLimit, setDepositLimit] = useState("");
   const [lossLimit, setLossLimit] = useState("");
   const [sessionMinutes, setSessionMinutes] = useState("");
+  const [dateOfBirth, setDateOfBirth] = useState("");
 
   const load = useCallback(async () => {
     setLoadError(null);
@@ -57,9 +78,9 @@ export function ResponsibleGamingScreen() {
         endpoints.playerExclusions(),
         endpoints.playerAttestation(),
       ]);
-      setLimits(l);
+      setLimits(normalizeLimits(l));
       setExclusions(x);
-      setAttested(a);
+      setAttested(normalizeAttestation(a));
       setLoaded(true);
     } catch (err) {
       // deliberately not silent: an unreachable control must not look like "no limits
@@ -91,6 +112,23 @@ export function ResponsibleGamingScreen() {
     }
   }
 
+  async function verifyAge(): Promise<void> {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(dateOfBirth) || busy) return;
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      await endpoints.startAgeVerification(dateOfBirth);
+      setDateOfBirth("");
+      setNotice("Age declaration recorded as pending. Identity verification must still be completed.");
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "the age declaration could not be recorded");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function exclude(days: number): Promise<void> {
     setBusy(true);
     setError(null);
@@ -98,9 +136,25 @@ export function ResponsibleGamingScreen() {
     try {
       await endpoints.createSelfExclusion(days);
       setNotice(
-        `You are now self-excluded for ${days} day${days === 1 ? "" : "s"}. ` +
+        `You are taking a cooling-off break for ${days} day${days === 1 ? "" : "s"}. ` +
           `Betting is refused until it lapses.`,
       );
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "the cooling-off period could not be applied");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function excludePermanently(): Promise<void> {
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      await endpoints.createSelfExclusion();
+      setConfirmPermanent(false);
+      setNotice("You are now permanently self-excluded. Betting is refused on this account.");
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : "self-exclusion could not be applied");
@@ -110,6 +164,7 @@ export function ResponsibleGamingScreen() {
   }
 
   const active = exclusions.length > 0;
+  const permanent = exclusions.some((x) => x.type === "self_exclusion");
 
   return (
     <section className="mx-auto w-full max-w-2xl p-4" aria-labelledby="rg-heading">
@@ -122,9 +177,17 @@ export function ResponsibleGamingScreen() {
       </p>
 
       {loadError ? (
-        <p role="alert" className="mt-3 rounded-lg bg-[color-mix(in_srgb,var(--danger)_10%,transparent)] p-3 text-sm text-[var(--danger)]">
-          {loadError}
-        </p>
+        <div role="alert" data-testid="load-error" className="mt-3 rounded-lg bg-[color-mix(in_srgb,var(--danger)_10%,transparent)] p-3 text-sm text-[var(--danger)]">
+          <span>{loadError}</span>
+          <Button
+            size="sm"
+            className="ml-3"
+            data-testid="load-retry"
+            onClick={() => void load()}
+          >
+            Retry
+          </Button>
+        </div>
       ) : null}
       {error ? (
         <p role="alert" className="mt-3 text-sm text-[var(--danger)]">
@@ -140,7 +203,7 @@ export function ResponsibleGamingScreen() {
       {active ? (
         <Card className="mt-4 border-[var(--danger)] p-4">
           <div className="flex items-center gap-2">
-            <SectionTitle>Self-exclusion is active</SectionTitle>
+            <SectionTitle>{permanent ? "Self-exclusion is active" : "Cooling off is active"}</SectionTitle>
             <Badge tone="danger">Betting refused</Badge>
           </div>
           <ul className="mt-2 space-y-1 text-sm" data-testid="exclusion-list">
@@ -181,8 +244,33 @@ export function ResponsibleGamingScreen() {
           </p>
         )}
         <p className="mt-2 text-xs text-[var(--text-muted)]">
-          Age attestation: {!loaded || attested === null ? "unknown" : attested ? "recorded" : "not recorded"}
+          Age attestation:{" "}
+          {!loaded || attested === null ? "unknown" : attested.verified ? "recorded" : "not recorded"}
         </p>
+        <p className="mt-1 text-xs text-[var(--text-muted)]" data-testid="age-status">
+          Verification status: {!loaded || attested === null ? "unknown" : attested.ageStatus ?? "unverified"}
+        </p>
+
+        <div className="mt-3 flex flex-wrap items-end gap-2 rounded-lg border border-[var(--border)] bg-[var(--surface-2)] p-3">
+          <label className="text-xs text-[var(--text-muted)]">
+            Date of birth
+            <input
+              data-testid="date-of-birth"
+              type="date"
+              className="mt-1 block rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 font-mono text-sm"
+              value={dateOfBirth}
+              onChange={(e) => setDateOfBirth(e.target.value)}
+              disabled={busy}
+            />
+          </label>
+          <Button data-testid="verify-age" size="sm" disabled={busy || !dateOfBirth} onClick={() => void verifyAge()}>
+            Submit age declaration
+          </Button>
+          <p className="w-full text-xs text-[var(--text-muted)]">
+            Checked on the server; the date is never stored. A declaration starts verification but is not identity
+            evidence — play stays blocked until a verified outcome arrives.
+          </p>
+        </div>
 
         <div className="mt-3 grid gap-2 sm:grid-cols-3">
           <label className="text-xs text-[var(--text-muted)]">
@@ -230,8 +318,9 @@ export function ResponsibleGamingScreen() {
       <Card className="mt-4 p-4">
         <SectionTitle>Take a break</SectionTitle>
         <p className="mt-1 text-sm text-[var(--text-muted)]">
-          Self-exclusion refuses every bet on this account immediately. It is the strongest control here, and
-          it cannot be undone from this screen — there is no route to lift one, by design.
+          A timed break refuses every bet until it lapses automatically. Permanent self-exclusion is the
+          strongest control here: it refuses every bet and cannot be undone from this screen — there is no
+          route to lift one, by design.
         </p>
         <div className="mt-3 flex flex-wrap gap-2">
           {DURATIONS.map((d) => (
@@ -245,8 +334,28 @@ export function ResponsibleGamingScreen() {
               Exclude myself for {d.label}
             </Button>
           ))}
+          <Button
+            variant="danger"
+            disabled={busy}
+            data-testid="exclude-permanent"
+            onClick={() => setConfirmPermanent(true)}
+          >
+            Exclude myself permanently
+          </Button>
         </div>
       </Card>
+
+      <div data-testid="permanent-exclusion-dialog">
+        <ConfirmDialog
+          open={confirmPermanent}
+          onClose={() => { if (!busy) setConfirmPermanent(false); }}
+          onConfirm={() => void excludePermanently()}
+          title="Confirm permanent self-exclusion"
+          body="This permanently refuses every bet on this account. It cannot be undone from this screen — there is no route to lift it here."
+          loading={busy}
+          error={error}
+        />
+      </div>
     </section>
   );
 }

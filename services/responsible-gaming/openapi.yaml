@@ -74,11 +74,17 @@ paths:
                 userId: { type: string, format: uuid }
                 action:
                   type: string
-                  enum: [read, play, deposit, withdraw]
+                  enum: [read, play, deposit, withdraw, control]
+                  description: control routes stay reachable for an excluded account
                 amount:
                   type: string
                   description: canonical 8dp decimal string; numbers are rejected
                   example: "25.00000000"
+                sessionId:
+                  type: string
+                  minLength: 8
+                  maxLength: 128
+                  description: login sid whose created_at starts the session-limit clock
       responses:
         "200":
           description: The decision, allow or refuse
@@ -264,6 +270,40 @@ paths:
         "401":
           $ref: "#/components/responses/Unauthorized"
 
+  /v1/player/age-verification:
+    post:
+      summary: Start age verification with a date-of-birth declaration
+      description: |
+        The server checks age without storing the date of birth and records a
+        `pending` attestation. This is not identity evidence: play remains
+        refused until an operator/vendor callback records a verified outcome.
+      operationId: startAgeVerification
+      tags: [attestation]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [dateOfBirth]
+              properties:
+                dateOfBirth: { type: string, format: date, example: "1990-01-01" }
+      responses:
+        "200":
+          description: Pending verification status
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      attestation: { $ref: "#/components/schemas/Attestation" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
   /v1/player/attestation:
     get:
       summary: Your verification status

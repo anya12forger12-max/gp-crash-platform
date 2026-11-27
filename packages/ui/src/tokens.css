@@ -1,32 +1,69 @@
 /*
- * Design tokens — Cyberpunk Las Vegas 2077.
+ * Design tokens — NEON EMPIRE brand system (Phase 53).
  *
- * Dark is the default. `[data-theme="light"]` and `[data-theme="aviator"]`
- * override semantic colours only; type/spacing/radius/motion stay identical so
- * the product feels like the same product in every theme, and multiplier hues
- * remain fixed per the spec.
+ * Dark is the default. The brand primitives below are the single source of
+ * truth for the cinematic identity; semantic tokens alias them so gameplay,
+ * forms and admin surfaces inherit the same disciplined palette.
+ *
+ * Product name remains Aviator for legal/native compatibility. NEON EMPIRE is
+ * the cinematic masterbrand layer used on public and player-facing surfaces.
  */
 :root {
   color-scheme: dark;
 
-  /* ---- semantic palette (cyberpunk vegas) ---- */
-  --bg: #07070d;
-  --surface: #171720;
-  --surface-2: #190d2e;
-  --border: #2a2140;
-  --text: #f4efff;
-  --text-muted: #9a93b5;
+  /* ---- brand primitives: the only decorative colours in the system ---- */
+  --brand-void: #07090d;
+  --brand-obsidian: #0b1018;
+  --brand-graphite: #10141c;
+  --brand-elevated: #171d29;
+  --brand-cyan: #00e5ff;
+  --brand-blue: #397bff;
+  --brand-purple: #9b5cff;
+  --brand-pink: #ff2daa;
+  --brand-gold: #d8b56a;
+  --brand-text: #f3f6fc;
+  --brand-text-muted: #a5afbf;
 
-  --primary: #ff00a8;
+  /* ---- semantic palette ---- */
+  --bg: var(--brand-void);
+  --surface: var(--brand-obsidian);
+  --surface-2: var(--brand-elevated);
+  --surface-raised: color-mix(in srgb, var(--brand-elevated) 82%, var(--brand-text) 18%);
+  --surface-sunken: color-mix(in srgb, var(--brand-void) 72%, var(--brand-graphite));
+  --surface-glass: color-mix(in srgb, var(--brand-obsidian) 78%, transparent);
+  --surface-glass-strong: color-mix(in srgb, var(--brand-obsidian) 92%, transparent);
+  --border: color-mix(in srgb, var(--brand-text-muted) 18%, var(--brand-graphite));
+  --border-subtle: color-mix(in srgb, var(--brand-text) 8%, transparent);
+  --border-strong: color-mix(in srgb, var(--brand-text) 24%, transparent);
+  --border-accent: color-mix(in srgb, var(--brand-cyan) 46%, transparent);
+  --border-glass: color-mix(in srgb, var(--brand-text) 12%, transparent);
+  --border-focus: var(--brand-cyan);
+  --text: var(--brand-text);
+  --text-strong: var(--brand-text);
+  --text-muted: var(--brand-text-muted);
+  --text-subtle: color-mix(in srgb, var(--brand-text-muted) 74%, transparent);
+  --text-disabled: color-mix(in srgb, var(--brand-text-muted) 42%, transparent);
+  --text-on-accent: var(--brand-void);
+
+  --primary: var(--brand-blue);
+  --secondary: var(--brand-purple);
+  --tertiary: var(--brand-pink);
+  --luxury: var(--brand-gold);
   --success: #22c55e;
-  --warning: #ffd700;
-  --danger: #ff1744;
-  --info: #00f5ff;
+  --warning: var(--brand-gold);
+  --danger: #ff4d6d;
+  --info: var(--brand-cyan);
+
+  /* accent aliases keep decorative colour inside the brand palette */
+  --accent-primary: var(--brand-blue);
+  --accent-secondary: var(--brand-purple);
+  --accent-tertiary: var(--brand-pink);
+  --accent-luxury: var(--brand-gold);
 
   /* crash multiplier ranges — fixed for gameplay readability */
-  --mult-low: #00f5ff;
-  --mult-mid: #8b35ff;
-  --mult-high: #ff00a8;
+  --mult-low: var(--brand-cyan);
+  --mult-mid: var(--brand-purple);
+  --mult-high: var(--brand-pink);
 
   /* ---- type scale: 12 / 14 / 16 / 20 / 24 / 32 / 40 / 56 ---- */
   --text-xs: 12px;
@@ -38,149 +75,286 @@
   --text-3xl: 40px;
   --text-multiplier: 56px;
 
+  --font-weight-regular: 400;
+  --font-weight-medium: 500;
+  --font-weight-semibold: 600;
+  --font-weight-bold: 700;
+  --font-weight-black: 800;
+  --leading-tight: 1.12;
+  --leading-normal: 1.45;
+  --leading-relaxed: 1.65;
+
   /* ---- 4px grid ---- */
   --space-1: 4px;
   --space-2: 8px;
   --space-3: 12px;
   --space-4: 16px;
+  --space-5: 20px;
   --space-6: 24px;
   --space-8: 32px;
+  --space-10: 40px;
+  --space-12: 48px;
+  --space-16: 64px;
 
+  /* semantic spacing used by every component */
+  --space-card: var(--space-4);
+  --space-section: var(--space-6);
+  --space-grid: var(--space-3);
+  --space-control-x: var(--space-4);
+  --space-control-y: var(--space-2);
+
+  --radius-sm: 6px;
   --radius-input: 8px;
+  --radius-md: 10px;
   --radius-card: 12px;
   --radius-chip: 999px;
   --radius-lg: 18px;
   --radius-xl: 24px;
+  --radius-full: 999px;
 
-  --dur-press: 150ms;
-  --dur-sheet: 250ms;
-  --dur-slow: 600ms;
-  --ease: cubic-bezier(0.16, 1, 0.3, 1);
-
+  /* component dimensions */
+  --control-h-sm: 44px;
+  --control-h-md: 48px;
+  --control-h-lg: 56px;
+  --icon-sm: 16px;
+  --icon-md: 20px;
+  --icon-lg: 24px;
+  --avatar-sm: 32px;
+  --avatar-md: 40px;
+  --avatar-lg: 56px;
+  --card-min-w: 280px;
+  --nav-rail-w: 220px;
   --topbar-h: 56px;
   --bottomnav-h: 64px;
   --tap-min: 44px;
 
-  /* plane/curve accents used by the crash canvas */
+  /* motion: one duration/easing vocabulary for all interactions */
+  --dur-instant: 80ms;
+  --dur-press: 150ms;
+  --dur-fast: 180ms;
+  --dur-base: 220ms;
+  --dur-sheet: 250ms;
+  --dur-slow: 600ms;
+  --dur-cinematic: 720ms;
+  --ease-standard: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --ease-emphasized: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --ease: var(--ease-emphasized);
+
+  /* focus and stacking are reserved, never ad-hoc */
+  --focus-width: 2px;
+  --focus-offset: 2px;
+  --focus-ring: 0 0 0 var(--focus-offset) var(--surface), 0 0 0 calc(var(--focus-offset) + var(--focus-width)) var(--border-focus);
+  --z-base: 0;
+  --z-raised: 10;
+  --z-sticky: 20;
+  --z-header: 30;
+  --z-nav: 30;
+  --z-dropdown: 40;
+  --z-overlay: 50;
+  --z-modal: 60;
+  --z-toast: 70;
+  --z-tooltip: 80;
+
+  /* crash canvas curve/grid accents */
   --curve-glow: color-mix(in srgb, var(--primary) 55%, transparent);
   --grid-line: color-mix(in srgb, var(--text) 8%, transparent);
 
-  /* ---- gp extensions: aliases that close real gaps in the spec layer ---- */
+  /* ---- aliases used by existing components ---- */
   --text-secondary: var(--text-muted);
   --on-primary: #ffffff;
   --on-success: #04220f;
-  --on-warning: #2a1a00;
+  --on-warning: #241a05;
 
-  --accent: #ffd700;
-  --accent-2: #8b35ff;
-  --cyan: #00f5ff;
-  --neon-pink: #ff00a8;
-  --neon-purple: #8b35ff;
-  --neon-cyan: #00f5ff;
-  --neon-gold: #ffd700;
-  --neon-red: #ff1744;
-  --metal: #171720;
+  --accent: var(--brand-gold);
+  --accent-2: var(--brand-purple);
+  --cyan: var(--brand-cyan);
+  --blue: var(--brand-blue);
+  --purple: var(--brand-purple);
+  --pink: var(--brand-pink);
+  --gold: var(--brand-gold);
+  --neon-pink: var(--brand-pink);
+  --neon-purple: var(--brand-purple);
+  --neon-cyan: var(--brand-cyan);
+  --neon-gold: var(--brand-gold);
+  --neon-red: #ff4d6d;
+  --metal: var(--brand-graphite);
 
-  --font-display: "Space Grotesk Variable", "Space Grotesk", ui-sans-serif, system-ui, sans-serif;
+  /* self-hosted variable fonts; fallbacks stay intentional and offline-safe */
+  --font-display: "Space Grotesk Variable", "Space Grotesk", "Inter Variable", ui-sans-serif, system-ui, sans-serif;
   --font-body: "Inter Variable", "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
   --font-mono: ui-monospace, "SFMono-Regular", "JetBrains Mono", Menlo, Consolas, monospace;
+  --font-numeric: var(--font-display);
 
-  --grad-brand: linear-gradient(135deg, #ff00a8 0%, #8b35ff 52%, #00f5ff 100%);
-  --grad-success: linear-gradient(135deg, #34d399, var(--success) 60%, #059669);
-  --grad-warning: linear-gradient(135deg, #ffe066, var(--warning) 60%, #ff8c00);
-  --grad-hero: radial-gradient(120% 120% at 12% 0%, color-mix(in srgb, var(--primary) 28%, transparent) 0%, transparent 55%),
-    radial-gradient(90% 90% at 100% 100%, color-mix(in srgb, var(--accent-2) 26%, transparent) 0%, transparent 60%),
-    radial-gradient(80% 60% at 75% 20%, color-mix(in srgb, var(--cyan) 18%, transparent) 0%, transparent 55%);
-  --grad-surface: linear-gradient(160deg, color-mix(in srgb, var(--surface-2) 82%, var(--accent-2) 18%), var(--surface) 65%);
-  --grad-glass: linear-gradient(135deg, color-mix(in srgb, var(--text) 10%, transparent), color-mix(in srgb, var(--text) 2%, transparent));
+  /* brand typography details */
+  --tracking-display: -0.045em;
+  --tracking-heading: -0.02em;
+  --tracking-label: 0.18em;
+  --tracking-micro: 0.28em;
+
+  /* ---- signature gradients: brand-derived only ---- */
+  --grad-brand: linear-gradient(135deg, var(--brand-purple), color-mix(in srgb, var(--brand-purple) 52%, var(--brand-blue)) 55%, var(--brand-blue));
+  --grad-signature: linear-gradient(120deg, var(--brand-cyan), var(--brand-blue) 38%, var(--brand-purple) 70%, var(--brand-pink));
+  --grad-cyan: linear-gradient(135deg, color-mix(in srgb, var(--brand-cyan) 78%, var(--brand-blue)), var(--brand-cyan));
+  --grad-blue: linear-gradient(135deg, color-mix(in srgb, var(--brand-blue) 80%, var(--brand-cyan)), var(--brand-blue));
+  --grad-purple: linear-gradient(135deg, var(--brand-purple), color-mix(in srgb, var(--brand-purple) 62%, var(--brand-pink)));
+  --grad-pink: linear-gradient(135deg, var(--brand-pink), color-mix(in srgb, var(--brand-pink) 60%, var(--brand-purple)));
+  --grad-gold: linear-gradient(135deg, color-mix(in srgb, var(--brand-gold) 70%, var(--brand-text)), var(--brand-gold) 55%, color-mix(in srgb, var(--brand-gold) 62%, var(--brand-graphite)));
+  --grad-success: linear-gradient(135deg, color-mix(in srgb, var(--success) 72%, var(--brand-cyan)), var(--success) 60%, color-mix(in srgb, var(--success) 65%, var(--brand-graphite)));
+  --grad-warning: linear-gradient(135deg, color-mix(in srgb, var(--brand-gold) 72%, var(--brand-text)), var(--brand-gold) 60%, color-mix(in srgb, var(--brand-gold) 62%, var(--brand-graphite)));
+  --grad-danger: linear-gradient(135deg, var(--danger), color-mix(in srgb, var(--danger) 62%, var(--brand-graphite)));
+  --grad-info: linear-gradient(135deg, var(--brand-cyan), var(--brand-blue));
+  --grad-hero: radial-gradient(120% 120% at 12% 0%, color-mix(in srgb, var(--brand-cyan) 22%, transparent) 0%, transparent 55%),
+    radial-gradient(90% 90% at 100% 100%, color-mix(in srgb, var(--brand-purple) 26%, transparent) 0%, transparent 60%),
+    radial-gradient(80% 60% at 75% 20%, color-mix(in srgb, var(--brand-pink) 12%, transparent) 0%, transparent 55%);
+  --grad-surface: linear-gradient(160deg, color-mix(in srgb, var(--brand-elevated) 86%, var(--brand-purple) 14%), var(--brand-obsidian) 70%);
+  --grad-glass: linear-gradient(135deg, color-mix(in srgb, var(--brand-text) 9%, transparent), color-mix(in srgb, var(--brand-text) 2%, transparent));
+  --grad-hairline: linear-gradient(90deg, transparent, var(--border-strong), transparent);
+  --grad-sheen: linear-gradient(100deg, transparent 32%, color-mix(in srgb, var(--brand-text) 24%, transparent) 50%, transparent 68%);
+  --grad-scrim: linear-gradient(180deg, color-mix(in srgb, var(--brand-void) 92%, transparent), color-mix(in srgb, var(--brand-void) 62%, transparent));
+  --grad-overlay: radial-gradient(90% 80% at 50% 0%, color-mix(in srgb, var(--brand-purple) 18%, transparent), transparent 70%),
+    color-mix(in srgb, var(--brand-void) 88%, transparent);
+  --grad-progress: linear-gradient(90deg, var(--brand-cyan), var(--brand-blue) 45%, var(--brand-purple) 78%, var(--brand-pink));
 
   --glass: color-mix(in srgb, var(--surface) 78%, transparent);
   --glass-strong: color-mix(in srgb, var(--surface) 92%, transparent);
+  --glass-blur: 16px;
+  --glass-saturation: 135%;
   --hairline: color-mix(in srgb, var(--text) 10%, transparent);
+  --brand-edge: color-mix(in srgb, var(--brand-cyan) 42%, transparent);
 
-  --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.28), 0 4px 12px rgb(0 0 0 / 0.18);
-  --shadow-md: 0 8px 24px rgb(0 0 0 / 0.32), 0 2px 6px rgb(0 0 0 / 0.2);
-  --shadow-lg: 0 24px 70px rgb(0 0 0 / 0.5), 0 4px 16px rgb(0 0 0 / 0.3);
-  --shadow-glow: 0 0 0 1px color-mix(in srgb, var(--primary) 40%, transparent), 0 10px 32px color-mix(in srgb, var(--primary) 28%, transparent);
+  --shadow-press: 0 1px 2px rgb(0 0 0 / 0.4);
+  --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.32), 0 4px 12px rgb(0 0 0 / 0.22);
+  --shadow-md: 0 8px 24px rgb(0 0 0 / 0.42), 0 2px 6px rgb(0 0 0 / 0.24);
+  --shadow-lg: 0 24px 70px rgb(0 0 0 / 0.58), 0 4px 16px rgb(0 0 0 / 0.34);
+  --shadow-float: 0 18px 44px rgb(0 0 0 / 0.52), 0 2px 8px rgb(0 0 0 / 0.3);
+  --shadow-glow: 0 0 0 1px color-mix(in srgb, var(--brand-cyan) 34%, transparent), 0 10px 32px color-mix(in srgb, var(--brand-blue) 24%, transparent);
   --shadow-glow-success: 0 10px 32px color-mix(in srgb, var(--success) 26%, transparent);
-  --inset-highlight: inset 0 1px 0 color-mix(in srgb, var(--text) 12%, transparent);
-
-  --z-header: 30;
-  --z-nav: 30;
-  --z-overlay: 50;
-  --z-toast: 60;
+  --shadow-glow-cyan: 0 0 22px color-mix(in srgb, var(--brand-cyan) 30%, transparent);
+  --shadow-glow-blue: 0 0 24px color-mix(in srgb, var(--brand-blue) 32%, transparent);
+  --shadow-glow-purple: 0 0 24px color-mix(in srgb, var(--brand-purple) 34%, transparent);
+  --shadow-glow-pink: 0 0 24px color-mix(in srgb, var(--brand-pink) 32%, transparent);
+  --shadow-glow-gold: 0 0 24px color-mix(in srgb, var(--brand-gold) 30%, transparent);
+  --shadow-focus: var(--focus-ring);
+  --shadow-danger: 0 10px 28px color-mix(in srgb, var(--danger) 26%, transparent);
+  --inset-highlight: inset 0 1px 0 color-mix(in srgb, var(--brand-text) 12%, transparent);
+  --inset-highlight-strong: inset 0 1px 0 color-mix(in srgb, var(--brand-text) 22%, transparent);
 }
 
 [data-theme="light"] {
   color-scheme: light;
 
-  --bg: #f5f7fa;
+  --bg: #f3f6fc;
   --surface: #ffffff;
-  --surface-2: #eef1f5;
-  --border: #dce1e8;
-  --text: #111827;
-  --text-muted: #5b6472;
+  --surface-2: #e8edf5;
+  --border: #d6dee9;
+  --text: #10141c;
+  --text-muted: #4c586b;
 
-  --primary: #d62828;
+  --primary: #2d5fd9;
   --success: #16a34a;
-  --warning: #d97706;
-  --danger: #dc2626;
-  --info: #2563eb;
+  --warning: #8a6a2e;
+  --danger: #c92a48;
+  --info: #2d5fd9;
 
-  --accent: #e11d48;
-  --accent-2: #7c3aed;
-  --cyan: #0891b2;
+  --accent: #8a6a2e;
+  --accent-2: #6d3bd1;
+  --cyan: #007f96;
+  --blue: #2d5fd9;
+  --purple: #6d3bd1;
+  --pink: #b41f7d;
+  --gold: #8a6a2e;
+  --neon-pink: #b41f7d;
+  --neon-purple: #6d3bd1;
+  --neon-cyan: #007f96;
+  --neon-gold: #8a6a2e;
 
-  --grad-brand: linear-gradient(135deg, #f43f5e 0%, var(--primary) 55%, #9d174d 100%);
+  --grad-brand: linear-gradient(135deg, var(--brand-purple) 0%, #6d3bd1 55%, #2d5fd9 100%);
+  --grad-signature: linear-gradient(120deg, #007f96, #2d5fd9 42%, #6d3bd1 72%, #b41f7d);
+  --grad-gold: linear-gradient(135deg, #b58b3f, #d8b56a 55%, #8a6a2e);
   --grad-success: linear-gradient(135deg, #4ade80, var(--success) 60%, #15803d);
-  --grad-warning: linear-gradient(135deg, #fbbf24, var(--warning) 60%, #b45309);
-  --grad-hero: radial-gradient(120% 120% at 12% 0%, color-mix(in srgb, var(--primary) 14%, transparent) 0%, transparent 55%),
-    radial-gradient(90% 90% at 100% 100%, color-mix(in srgb, var(--accent-2) 12%, transparent) 0%, transparent 60%);
+  --grad-warning: linear-gradient(135deg, #f1dca3, #b58b3f);
+  --grad-hero: radial-gradient(120% 120% at 12% 0%, color-mix(in srgb, #007f96 12%, transparent), transparent 55%),
+    radial-gradient(90% 90% at 100% 100%, color-mix(in srgb, #6d3bd1 12%, transparent), transparent 60%);
   --grad-surface: linear-gradient(160deg, #ffffff, var(--surface-2) 80%);
-  --grad-glass: linear-gradient(135deg, rgb(255 255 255 / 0.85), rgb(255 255 255 / 0.45));
+  --grad-glass: linear-gradient(135deg, rgb(255 255 255 / 0.88), rgb(255 255 255 / 0.48));
 
-  --glass: rgb(255 255 255 / 0.78);
+  --glass: rgb(255 255 255 / 0.8);
   --glass-strong: rgb(255 255 255 / 0.94);
-  --hairline: rgb(17 24 39 / 0.08);
+  --hairline: rgb(16 20 28 / 0.1);
+  --brand-edge: color-mix(in srgb, #007f96 38%, transparent);
+  --grid-line: rgb(16 20 28 / 0.06);
 
   --shadow-sm: 0 1px 2px rgb(15 23 42 / 0.06), 0 4px 12px rgb(15 23 42 / 0.05);
   --shadow-md: 0 8px 24px rgb(15 23 42 / 0.09), 0 2px 6px rgb(15 23 42 / 0.06);
   --shadow-lg: 0 24px 60px rgb(15 23 42 / 0.16), 0 4px 16px rgb(15 23 42 / 0.08);
   --inset-highlight: inset 0 1px 0 rgb(255 255 255 / 0.9);
+
+  --surface-raised: #ffffff;
+  --surface-sunken: var(--surface-2);
+  --surface-glass: rgb(255 255 255 / 0.8);
+  --surface-glass-strong: rgb(255 255 255 / 0.94);
+  --border-subtle: rgb(16 20 28 / 0.08);
+  --border-strong: rgb(16 20 28 / 0.18);
+  --border-accent: color-mix(in srgb, var(--brand-cyan) 46%, transparent);
+  --border-glass: rgb(16 20 28 / 0.12);
+  --text-strong: #10141c;
+  --text-subtle: color-mix(in srgb, var(--text-muted) 78%, transparent);
+  --text-disabled: color-mix(in srgb, var(--text-muted) 42%, transparent);
+  /* light-theme primary/signature gradients are dark purple/blue: white text */
+  --text-on-accent: #ffffff;
+  --accent-primary: #2d5fd9;
+  --accent-secondary: #6d3bd1;
+  --accent-tertiary: #b41f7d;
+  --accent-luxury: #8a6a2e;
+  --glass-blur: 12px;
+  --focus-ring: 0 0 0 var(--focus-offset) var(--surface), 0 0 0 calc(var(--focus-offset) + var(--focus-width)) var(--primary);
+  --shadow-press: 0 1px 2px rgb(15 23 42 / 0.1);
+  --shadow-float: 0 18px 44px rgb(15 23 42 / 0.16), 0 2px 8px rgb(15 23 42 / 0.08);
 }
 
 /*
- * Aviator theme — airline cockpit palette. Only the semantic colours and the
- * brand gradients change; type scale, spacing, radii, motion and the fixed
- * multiplier hues are inherited so gameplay reads identically.
+ * Aviator theme — the original night-flight variant, now aligned to the
+ * NEON EMPIRE primitives: void background, gold cockpit accent, blue telemetry.
+ * Type scale, spacing, radii, motion and fixed multiplier hues are inherited.
  */
 [data-theme="aviator"] {
   color-scheme: dark;
 
-  --bg: #07162d;
-  --surface: #0f2343;
-  --surface-2: #17335c;
-  --border: #274a7d;
-  --text: #eef4ff;
-  --text-muted: #93a7c6;
+  --bg: var(--brand-void);
+  --surface: var(--brand-obsidian);
+  --surface-2: var(--brand-graphite);
+  --border: color-mix(in srgb, var(--brand-gold) 22%, var(--brand-graphite));
+  --text: var(--brand-text);
+  --text-muted: var(--brand-text-muted);
 
-  --primary: #f5a623;
+  --primary: var(--brand-gold);
   --success: #22c55e;
-  --warning: #f59e0b;
-  --danger: #ef4444;
-  --info: #60a5fa;
+  --warning: var(--brand-gold);
+  --danger: #ff4d6d;
+  --info: var(--brand-blue);
 
-  --accent: #ffb84d;
-  --accent-2: #38bdf8;
-  --cyan: #38bdf8;
+  --accent: var(--brand-gold);
+  --accent-2: var(--brand-blue);
+  --accent-primary: var(--brand-gold);
+  --accent-secondary: var(--brand-blue);
+  --accent-tertiary: var(--brand-pink);
+  --accent-luxury: var(--brand-gold);
+  --cyan: var(--brand-cyan);
+  --blue: var(--brand-blue);
+  --purple: var(--brand-purple);
+  --pink: var(--brand-pink);
+  --gold: var(--brand-gold);
+  --neon-gold: var(--brand-gold);
+  --neon-cyan: var(--brand-cyan);
+  --neon-purple: var(--brand-purple);
 
-  --grad-brand: linear-gradient(135deg, #ffd166 0%, var(--primary) 50%, #ff7a45 100%);
-  --grad-success: linear-gradient(135deg, #34d399, var(--success) 60%, #059669);
-  --grad-warning: linear-gradient(135deg, #fcd34d, var(--warning) 60%, #d97706);
-  --grad-hero: radial-gradient(120% 120% at 12% 0%, color-mix(in srgb, var(--primary) 24%, transparent) 0%, transparent 55%),
-    radial-gradient(90% 90% at 100% 100%, color-mix(in srgb, var(--cyan) 22%, transparent) 0%, transparent 60%);
-  --grad-surface: linear-gradient(160deg, color-mix(in srgb, var(--surface-2) 85%, var(--cyan) 15%), var(--surface) 70%);
-  --grad-glass: linear-gradient(135deg, rgb(147 167 198 / 0.14), rgb(147 167 198 / 0.04));
-  --curve-glow: color-mix(in srgb, var(--primary) 60%, transparent);
-  --grid-line: color-mix(in srgb, var(--text) 9%, transparent);
+  --grad-brand: linear-gradient(135deg, var(--brand-gold), #b58b3f);
+  --grad-signature: linear-gradient(120deg, var(--brand-cyan), var(--brand-blue) 45%, var(--brand-gold));
+  --grad-hero: radial-gradient(120% 120% at 12% 0%, color-mix(in srgb, var(--brand-blue) 22%, transparent), transparent 55%),
+    radial-gradient(90% 90% at 100% 100%, color-mix(in srgb, var(--brand-gold) 18%, transparent), transparent 60%);
+  --grad-surface: linear-gradient(160deg, color-mix(in srgb, var(--brand-graphite) 88%, var(--brand-blue) 12%), var(--brand-obsidian) 70%);
+  --grad-glass: linear-gradient(135deg, rgb(216 181 106 / 0.12), rgb(216 181 106 / 0.02));
+  --curve-glow: color-mix(in srgb, var(--brand-gold) 60%, transparent);
+  --grid-line: color-mix(in srgb, var(--brand-text) 9%, transparent);
 }

@@ -43,8 +43,14 @@ jobs:
           if [ "$enabled" != true ]; then
             echo "Signing secrets or an HTTPS VITE_API_URL are not configured; skipping release build."
           fi
-          version="${GITHUB_REF_NAME#apk-v}"
-          [[ "$version" == apk-v* ]] && version="${GITHUB_SHA:0:7}"
+          # Only tags carry apk-v<N>; a manual dispatch runs on a branch, so
+          # derive its artifact name from the commit instead of allowing
+          # `main` or a slash-containing branch name into the version.
+          if [[ "$GITHUB_REF" == refs/tags/apk-v* ]]; then
+            version="${GITHUB_REF_NAME#apk-v}"
+          else
+            version="${GITHUB_SHA:0:7}"
+          fi
           if [[ ! "$version" =~ ^[0-9A-Za-z._-]+$ ]]; then
             echo "invalid release version: $version" >&2
             exit 1
@@ -69,7 +75,7 @@ jobs:
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: pnpm
       - uses: actions/setup-java@v4
         with:
@@ -78,6 +84,18 @@ jobs:
       - uses: android-actions/setup-android@v3
 
       - run: pnpm install --frozen-lockfile
+
+      - name: Generate the gitignored Capacitor Android project
+        working-directory: apps/mobile
+        run: |
+          set -euo pipefail
+          # Only generated web assets are tracked under android/; the native
+          # project is gitignored and absent on a clean checkout. Capacitor
+          # refuses to `add` when any android/ directory exists, so clear the
+          # tracked overlay before generating the real Gradle project.
+          rm -rf android
+          NODE_OPTIONS="--require $(pwd)/scripts/capacitor-tar-compat.cjs" pnpm exec cap add android
+          test -x android/gradlew
 
       - name: Decode release keystore
         env:
@@ -91,7 +109,7 @@ jobs:
       - name: Build web bundle and assemble release
         run: |
           set -euo pipefail
-          chmod +x apps/mobile/android/gradlew
+          test -x apps/mobile/android/gradlew
           pnpm --filter @gp/mobile apk:release
 
       - name: Sign and verify APK

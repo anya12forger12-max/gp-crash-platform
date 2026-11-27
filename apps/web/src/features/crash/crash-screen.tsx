@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { useNavigate } from "react-router-dom";
 import { useBetting, type BetResult } from "../../realtime/RealtimeProvider.js";
 import { realtimeSocket } from "../../realtime/socket.js";
@@ -14,7 +14,8 @@ import { GameGuide } from "./game-guide.js";
 import type { RootState, AppDispatch } from "../../app/store.js";
 import { balanceUpdated, roundSnapshot } from "../../app/store.js";
 import { endpoints } from "../../api/client.js";
-import { hapticNotification } from "../../lib/native-bridge.js";
+import { hapticNotification, writeClipboard } from "../../lib/native-bridge.js";
+import { TopWinsPanel } from "./top-wins-panel.js";
 
 /** One rendered feed row. `username` is already a server-side pseudonym. */
 interface FeedRow {
@@ -23,6 +24,22 @@ interface FeedRow {
   amount: string;
   multiplier?: string;
   payout?: string;
+}
+
+type FeedTab = "all" | "wins" | "mine" | "chat" | "top";
+
+const FEED_TABS = [
+  ["all", "🎰 All"],
+  ["wins", "✨ Wins"],
+  ["mine", "🎯 Mine"],
+  ["chat", "💬 Chat"],
+  ["top", "🏆 Top"],
+] as const;
+
+const CRASH_FEED_PANEL_ID = "crash-feed-panel";
+
+function feedTabId(tab: FeedTab): string {
+  return `crash-feed-tab-${tab}`;
 }
 
 /**
@@ -167,7 +184,7 @@ export function CrashScreen() {
   const recent = useSelector((s: RootState) => s.session.recentCrashPoints);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const rendererRef = useRef<CrashRenderer | null>(null);
-  const [tab, setTab] = useState<"all" | "wins" | "mine" | "chat">("all");
+  const [tab, setTab] = useState<FeedTab>("all");
   const [guideOpen, setGuideOpen] = useState(false);
   const [autoplay, setAutoplay] = useState<AutoPlayConfig>(DEFAULT_AUTOPLAY);
   const [autoplayRemaining, setAutoplayRemaining] = useState<number | null>(null);
@@ -209,6 +226,8 @@ export function CrashScreen() {
   // the three tabs are three views of the same live stream, normalised to one
   // row shape so the renderer does not need per-tab field handling
   const rows = useMemo<FeedRow[]>(() => {
+    // The Top tab is server-rendered by TopWinsPanel, not by this live feed.
+    if (tab === "top") return [];
     if (tab === "wins") {
       return feed.wins.map((w, idx) => ({ key: `w${idx}-${w.at}`, username: w.username, amount: w.amount, multiplier: w.multiplier, payout: w.payout }));
     }
@@ -378,16 +397,23 @@ export function CrashScreen() {
         // *string* ("2.03") -- read as an object it was undefined, and read as a
         // number it was a string, so the ticker multiplied by "2.03"
         const state = snap.state;
+        const status = state.status as "waiting" | "running" | "crashed";
         const crashPoint = state.crashPoint != null ? Number(state.crashPoint) : undefined;
         dispatch(
           roundSnapshot({
             roundId: state.roundId,
-            status: state.status as "waiting" | "running" | "crashed",
+            status,
             startedAt: state.startsAt ? Date.parse(state.startsAt) : null,
             crashPoint,
-            serverSeedHash: state.serverSeedHash,
-            nextRoundIn: undefined,
-            multiplier: crashPoint ?? 1,
+            // An absent field is not an empty commitment: keep the last server
+            // hash instead of clearing the fairness panel on every poll.
+            ...(state.serverSeedHash !== undefined ? { serverSeedHash: state.serverSeedHash } : {}),
+            // The countdown belongs to the server. Never overwrite a fresh
+            // snapshot with an invented one when the REST answer has none.
+            ...(state.nextRoundIn !== undefined ? { nextRoundIn: state.nextRoundIn } : {}),
+            // A running poll has no crash point: keep the last tick the server
+            // confirmed instead of resetting the HUD and cash-out label to 1×.
+            ...(status === "running" ? {} : { multiplier: crashPoint ?? 1 }),
           }),
         );
       } catch {
@@ -498,6 +524,41 @@ export function CrashScreen() {
   const running = crash.status === "running";
   const waiting = crash.status === "waiting";
   const canBetNow = (running || waiting) && !openBet && !placing && betting.connected;
+
+  /** The cash-out label may only quote a multiplier the server last confirmed. */
+  const confirmedMultiplier = Number.isFinite(crash.multiplier) ? crash.multiplier.toFixed(2) : null;
+  const seedHash = crash.serverSeedHash;
+  /** Announce only server facts: no local percentages, timers or predictions. */
+  const liveMessage =
+    crash.status === "crashed" && crash.crashPoint !== undefined
+      ? `Round crashed at ${crash.crashPoint}×.`
+      : waiting
+        ? crash.nextRoundIn !== undefined
+          ? `Next round in ${crash.nextRoundIn} seconds.`
+          : "Waiting for the next round."
+        : running
+          ? "Round is live."
+          : "";
+
+  function onFeedTabKeyDown(event: ReactKeyboardEvent<HTMLButtonElement>, current: FeedTab): void {
+    const index = FEED_TABS.findIndex(([value]) => value === current);
+    let nextIndex = index;
+    if (event.key === "ArrowRight" || event.key === "ArrowDown") {
+      nextIndex = (index + 1) % FEED_TABS.length;
+    } else if (event.key === "ArrowLeft" || event.key === "ArrowUp") {
+      nextIndex = (index - 1 + FEED_TABS.length) % FEED_TABS.length;
+    } else if (event.key === "Home") {
+      nextIndex = 0;
+    } else if (event.key === "End") {
+      nextIndex = FEED_TABS.length - 1;
+    } else {
+      return;
+    }
+    event.preventDefault();
+    const next = FEED_TABS[nextIndex]![0];
+    setTab(next);
+    document.getElementById(feedTabId(next))?.focus();
+  }
 
   async function cancelBet(): Promise<void> {
     if (!openBet) return;
@@ -819,6 +880,41 @@ export function CrashScreen() {
             ))}
           </>
         )}
+        {seedHash ? (
+          <div
+            className="flex shrink-0 items-center gap-2 border-l border-[var(--hairline)] pl-2"
+            data-testid="server-seed-hash"
+          >
+            <span
+              className="max-w-[18rem] truncate text-[10px] font-semibold text-[var(--text-muted)]"
+              title={seedHash}
+            >
+              Server seed: {seedHash}
+            </span>
+            <button
+              type="button"
+              data-testid="copy-seed-hash"
+              aria-label="Copy server seed hash"
+              className="glass rounded-[var(--radius-chip)] px-2 py-1 text-[10px] font-bold text-[var(--text)] transition-colors hover:border-[var(--primary)]"
+              onClick={() => {
+                // The bridge owns the platform clipboard; a denied permission
+                // must not turn into an unhandled rejection.
+                void writeClipboard(seedHash).catch(() => {});
+              }}
+            >
+              Copy
+            </button>
+            <button
+              type="button"
+              data-testid="fairness-link"
+              aria-label="Verify fairness"
+              className="glass rounded-[var(--radius-chip)] px-2 py-1 text-[10px] font-bold text-[var(--text)] transition-colors hover:border-[var(--primary)]"
+              onClick={() => navigate("/fairness")}
+            >
+              Fairness
+            </button>
+          </div>
+        ) : null}
       </div>
 
       {/* canvas + flight HUD */}
@@ -865,14 +961,27 @@ export function CrashScreen() {
             <Multiplier value={crash.multiplier} crashed={crash.status === "crashed"} size="md" />
           </div>
           <p className="text-right text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-            {crash.status === "running"
-              ? "Cash out before it flies"
-              : crash.status === "crashed"
-                ? "Next round starting soon"
-                : "Place your stake to join"}
+            {waiting && crash.nextRoundIn !== undefined
+              ? `Next round in ${crash.nextRoundIn}s`
+              : crash.status === "running"
+                ? confirmedMultiplier
+                  ? `${confirmedMultiplier}× confirmed — cash out before it flies`
+                  : "Cash out before it flies"
+                : crash.status === "crashed"
+                  ? "Next round starting soon"
+                  : "Place your stake to join"}
           </p>
         </div>
       </div>
+      <p
+        role="status"
+        aria-live="polite"
+        aria-atomic="true"
+        data-testid="crash-live-region"
+        className="sr-only"
+      >
+        {liveMessage}
+      </p>
 
       {betError ? (
         <p
@@ -968,7 +1077,7 @@ export function CrashScreen() {
             </Button>
           ) : (
             <Button variant="success" size="lg" fullWidth loading={cancelling} onClick={() => void cashOut()} data-testid="cash-out">
-              💰 Cash out {running ? `@ ${crash.multiplier.toFixed(2)}×` : "this bet"}
+              💰 Cash out {running && confirmedMultiplier ? `@ ${confirmedMultiplier}×` : "this bet"}
             </Button>
           )
         ) : running && !queued ? (
@@ -1067,7 +1176,7 @@ export function CrashScreen() {
               </Button>
             ) : (
               <Button variant="success" size="lg" fullWidth loading={secondCancelling} onClick={() => void cashOutSecond()} data-testid="cash-out-second">
-                💰 Cash out second {running ? `@ ${crash.multiplier.toFixed(2)}×` : "this bet"}
+                💰 Cash out second {running && confirmedMultiplier ? `@ ${confirmedMultiplier}×` : "this bet"}
               </Button>
             )
           ) : running && !secondQueued ? (
@@ -1123,59 +1232,86 @@ export function CrashScreen() {
 
       {/* tabs */}
       <Card className="flex flex-col shadow-md">
-        <div className="no-scrollbar flex gap-2 overflow-x-auto border-b border-[var(--hairline)] p-2">
-          {([["all", "🎰 All"], ["wins", "✨ Wins"], ["mine", "🎯 Mine"], ["chat", "💬 Chat"]] as const).map(([t, label]) => (
-            <Chip key={t} active={tab === t} onClick={() => setTab(t)} className="flex-1">
+        <div
+          role="tablist"
+          aria-label="Crash feed"
+          aria-orientation="horizontal"
+          className="no-scrollbar flex gap-2 overflow-x-auto border-b border-[var(--hairline)] p-2"
+        >
+          {FEED_TABS.map(([t, label]) => (
+            <Chip
+              key={t}
+              id={feedTabId(t)}
+              role="tab"
+              aria-selected={tab === t}
+              aria-controls={CRASH_FEED_PANEL_ID}
+              // Tabs are not toggle buttons; aria-selected owns their state.
+              aria-pressed={undefined}
+              tabIndex={tab === t ? 0 : -1}
+              active={tab === t}
+              onClick={() => setTab(t)}
+              onKeyDown={(event) => onFeedTabKeyDown(event, t)}
+              className="flex-1"
+            >
               {label}
             </Chip>
           ))}
         </div>
-        {tab === "chat" ? (
-          <ChatPanel />
-        ) : rows.length === 0 ? (
-          <EmptyState
-            icon={tab === "mine" ? "🎯" : "🎰"}
-            title={
-              tab === "mine"
-                ? "No bets this round"
-                : tab === "wins"
-                  ? "No wins yet"
-                  : "Waiting for bets"
-            }
-            message={
-              tab === "mine"
-                ? "Place a bet to see it listed here with live cash-out."
-                : tab === "wins"
-                  ? "Winning bets appear here the moment they cash out."
-                  : "Bets from every player appear here in real time."
-            }
-          />
-        ) : (
-          <ul className="flex max-h-64 flex-col divide-y divide-[var(--border)] overflow-y-auto">
-            {rows.map((row) => (
-              <li
-                key={row.key}
-                className="flex items-center justify-between gap-3 px-3 py-2 text-sm"
-              >
-                <span className="truncate text-[var(--text-muted)]">
-                  {tab === "mine" ? "Your bet" : row.username}
-                </span>
-                <span className="tabular-nums font-display font-bold text-[var(--text-base)]">
-                  {row.amount}
-                </span>
-                {row.multiplier ? <Multiplier value={Number(row.multiplier)} /> : null}
-                {row.payout && Number(row.payout) > 0 ? (
-                  <Badge tone="success">{row.payout}</Badge>
-                ) : null}
-              </li>
-            ))}
-          </ul>
-        )}
-        {feedStatus === "disconnected" ? (
-          <p className="px-3 py-2 text-xs text-[var(--text-muted)]">
-            Reconnecting to the live feed…
-          </p>
-        ) : null}
+        <div
+          role="tabpanel"
+          id={CRASH_FEED_PANEL_ID}
+          aria-labelledby={feedTabId(tab)}
+          tabIndex={0}
+        >
+          {tab === "top" ? (
+            <TopWinsPanel />
+          ) : tab === "chat" ? (
+            <ChatPanel />
+          ) : rows.length === 0 ? (
+            <EmptyState
+              icon={tab === "mine" ? "🎯" : "🎰"}
+              title={
+                tab === "mine"
+                  ? "No bets this round"
+                  : tab === "wins"
+                    ? "No wins yet"
+                    : "Waiting for bets"
+              }
+              message={
+                tab === "mine"
+                  ? "Place a bet to see it listed here with live cash-out."
+                  : tab === "wins"
+                    ? "Winning bets appear here the moment they cash out."
+                    : "Bets from every player appear here in real time."
+              }
+            />
+          ) : (
+            <ul className="flex max-h-64 flex-col divide-y divide-[var(--border)] overflow-y-auto">
+              {rows.map((row) => (
+                <li
+                  key={row.key}
+                  className="flex items-center justify-between gap-3 px-3 py-2 text-sm"
+                >
+                  <span className="truncate text-[var(--text-muted)]">
+                    {tab === "mine" ? "Your bet" : row.username}
+                  </span>
+                  <span className="tabular-nums font-display font-bold text-[var(--text-base)]">
+                    {row.amount}
+                  </span>
+                  {row.multiplier ? <Multiplier value={Number(row.multiplier)} /> : null}
+                  {row.payout && Number(row.payout) > 0 ? (
+                    <Badge tone="success">{row.payout}</Badge>
+                  ) : null}
+                </li>
+              ))}
+            </ul>
+          )}
+          {feedStatus === "disconnected" ? (
+            <p className="px-3 py-2 text-xs text-[var(--text-muted)]">
+              Reconnecting to the live feed…
+            </p>
+          ) : null}
+        </div>
       </Card>
       <GameGuide open={guideOpen} onClose={() => setGuideOpen(false)} />
     </div>
