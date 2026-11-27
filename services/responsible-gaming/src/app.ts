@@ -131,20 +131,38 @@ export async function buildResponsibleGamingService(opts: BuildOptions) {
    * socket (or an access token) outlives that cache. Auth owns session
    * liveness and publishes `session.revoked`, which Realtime uses to disconnect
    * the account's live sockets; this is the link between the two controls.
+   *
+   * This call MUST NOT be best-effort. Swallowing a failed revocation and
+   * returning 201 tells the player they are excluded while their socket stays
+   * live and their JWT can still open new sessions. Throw so the route can
+   * report the incomplete operation and the client can retry (Auth's
+   * logout-all is idempotent).
    */
   const revokeUserSessions = async (userId: string): Promise<void> => {
     const url = `${env.AUTH_URL.replace(/\/$/, "")}/internal/users/${encodeURIComponent(userId)}/logout-all`;
+    const res = await (opts.fetchImpl ?? fetch)(url, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-service-token": env.SERVICE_TOKEN },
+      signal: AbortSignal.timeout(3000),
+    });
+    if (!res.ok) {
+      throw new Error(`Auth session revocation returned ${res.status}`);
+    }
+  };
+
+  /**
+   * The exclusion row is committed before revocation is attempted. If Auth is
+   * unavailable the caller must be told, and a retry must be able to finish
+   * the operation: the usual 409 ALREADY_EXCLUDED path therefore also retries
+   * revocation before answering.
+   */
+  const revokeAfterExclusion = async (userId: string): Promise<boolean> => {
     try {
-      const res = await (opts.fetchImpl ?? fetch)(url, {
-        method: "POST",
-        headers: { "content-type": "application/json", "x-service-token": env.SERVICE_TOKEN },
-        signal: AbortSignal.timeout(3000),
-      });
-      if (!res.ok) {
-        app.log.error({ userId, status: res.status }, "failed to revoke sessions after exclusion");
-      }
+      await revokeUserSessions(userId);
+      return true;
     } catch (err) {
-      app.log.error({ err, userId }, "failed to revoke sessions after exclusion");
+      app.log.error({ err, userId }, "exclusion created but Auth session revocation failed");
+      return false;
     }
   };
 
@@ -215,9 +233,16 @@ export async function buildResponsibleGamingService(opts: BuildOptions) {
     if (!userId) return reply;
     const body = (req.body ?? {}) as { type?: string; reason?: string; days?: number };
 
-    // refusing when already excluded, rather than stacking records
+    // refusing when already excluded, rather than stacking records. A player
+    // who sees 409 after a failed revocation must still be able to finish the
+    // operation: Auth's logout-all is idempotent, so retry it here and report
+    // a failure only if it is still unavailable.
     const existing = await repo.activeExclusion(userId, nowIso());
     if (existing) {
+      const revoked = await revokeAfterExclusion(userId);
+      if (!revoked) {
+        return deny(reply, 502, "SESSION_REVOCATION_FAILED", "exclusion is active but sessions could not be revoked; please retry");
+      }
       return deny(reply, 409, "ALREADY_EXCLUDED", "this account is already excluded");
     }
 
@@ -233,7 +258,9 @@ export async function buildResponsibleGamingService(opts: BuildOptions) {
       // drop the cached decision immediately: the player must be locked out now,
       // not in up to DECISION_TTL_SECONDS
       await opts.cache?.invalidate(userId);
-      await revokeUserSessions(userId);
+      if (!(await revokeAfterExclusion(userId))) {
+        return deny(reply, 502, "SESSION_REVOCATION_FAILED", "exclusion saved but open sessions could not be revoked; please retry");
+      }
       return reply.code(201).send(success(reply, { exclusion: created }));
     }
 
@@ -254,7 +281,9 @@ export async function buildResponsibleGamingService(opts: BuildOptions) {
         setBy: "player",
       });
       await opts.cache?.invalidate(userId);
-      await revokeUserSessions(userId);
+      if (!(await revokeAfterExclusion(userId))) {
+        return deny(reply, 502, "SESSION_REVOCATION_FAILED", "exclusion saved but open sessions could not be revoked; please retry");
+      }
       return reply.code(201).send(success(reply, { exclusion: created }));
     }
 

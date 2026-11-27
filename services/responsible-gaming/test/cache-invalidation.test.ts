@@ -69,6 +69,9 @@ describe("responsible-gaming mutations invalidate the gateway decision cache", (
       repo,
       cache: new DecisionCache(redis, 15),
       now: () => new Date("2026-09-20T12:00:00.000Z"),
+      // Exclusions now fail closed when Auth cannot revoke sessions, so the
+      // tests that exercise cache invalidation need a successful Auth hop.
+      fetchImpl: (async () => new Response("{}", { status: 200 })) as unknown as typeof fetch,
     }));
     for (const key of gatewayKeys()) await redis.set(key, JSON.stringify({ allowed: true }), "EX", 15);
   });
