@@ -43,9 +43,21 @@ function deviceId(): string {
 export function authReturnPath(state: unknown): string | null {
   const from = (state as { from?: unknown } | null)?.from;
   if (typeof from !== "string" || !from.startsWith("/")) return null;
+  // `//host` is a network-path reference: React Router hands it to the History
+  // API and the browser leaves the app's origin after login. Backslashes and
+  // control characters are normalized the same way by browsers.
+  if (from.startsWith("//") || /[\\\u0000-\u001F\u007F]/.test(from)) return null;
   // A stale state pointing at an auth screen would only create a redirect loop.
   if (from === "/login" || from === "/register" || from === "/forgot") return null;
-  return from;
+  try {
+    const base = typeof window === "undefined" ? "http://localhost" : window.location.origin;
+    const url = new URL(from, base);
+    if (url.origin !== base) return null;
+    // Return a normalized same-origin path, preserving query and hash.
+    return `${url.pathname}${url.search}${url.hash}`;
+  } catch {
+    return null;
+  }
 }
 
 export function RequireAuth({ children }: { children: ReactNode }) {
