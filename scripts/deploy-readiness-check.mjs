@@ -191,6 +191,7 @@ export function findDeployArtifactIssues(root = ROOT) {
     // Win2x ships `max_dep` in data.sql and exposes it in admin settings. The
     // deposit endpoint must enforce it; a settings-only cap is not a control.
     "apps/win2x/app/Http/Controllers/PagesController.php": ["settings->max_dep"],
+    "apps/win2x/app/Http/Controllers/AdminController.php": ["new Process(['pm2'"],
   };
   for (const [file, needles] of Object.entries(required)) {
     const full = path.join(root, file);
@@ -201,6 +202,19 @@ export function findDeployArtifactIssues(root = ROOT) {
     const content = readFileSync(full, "utf8");
     for (const needle of needles) {
       if (!content.includes(needle)) issues.push(`${file} does not contain ${needle}`);
+    }
+  }
+  // symfony/process v8 is pinned in apps/win2x/composer.lock and its constructor
+  // takes an array. A string command throws TypeError at runtime, so admin
+  // actions return 500 while PHP lint and every JS check stay green.
+  const win2xControllers = path.join(root, "apps/win2x/app/Http/Controllers");
+  if (existsSync(win2xControllers)) {
+    for (const entry of readdirSync(win2xControllers, { withFileTypes: true })) {
+      if (!entry.isFile() || !entry.name.endsWith(".php")) continue;
+      const full = path.join(win2xControllers, entry.name);
+      if (/new\s+Process\(\s*['"]/.test(readFileSync(full, "utf8"))) {
+        issues.push(`apps/win2x/app/Http/Controllers/${entry.name}: Process() requires an array command (symfony/process v8)`);
+      }
     }
   }
   // `deployment --all` makes one broken unrelated workload fail this deploy and

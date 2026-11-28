@@ -1,4 +1,7 @@
 // @vitest-environment jsdom
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 
@@ -35,5 +38,16 @@ describe("menu and navigation regressions", () => {
     expect(document.activeElement).toBe(links[2]);
     fireEvent.keyDown(links[2]!, { key: "ArrowDown" });
     expect(document.activeElement).toBe(links[0]);
+  });
+});
+
+describe("numeric Input styling", () => {
+  it("does not pass dead [&_input] selectors to Input", () => {
+    // Input puts className on the <input> itself, so a descendant selector
+    // never matches and the numeric HUD silently lost its alignment/weight.
+    const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "src", "features");
+    for (const file of ["crash/autoplay-controls.tsx", "crash/crash-screen.tsx"]) {
+      expect(readFileSync(path.join(root, file), "utf8"), file).not.toMatch(/\[&_input\]/);
+    }
   });
 });
