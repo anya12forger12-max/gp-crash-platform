@@ -2,7 +2,7 @@ import { describe, it, expect, beforeAll, afterAll, beforeEach } from "vitest";
 import { Pool } from "pg";
 import { randomUUID } from "node:crypto";
 
-import { PgAdminRiskRepository, auditHash } from "../../services/admin-risk/src/repo.js";
+import { PgAdminRiskRepository, auditHash, auditPayload } from "../../services/admin-risk/src/repo.js";
 
 /**
  * The admin audit trail, against a real database.
@@ -54,6 +54,7 @@ async function chain() {
             target_resource AS "targetResource", target_id AS "targetId",
             before_state AS "beforeState", after_state AS "afterState",
             previous_hash AS "previousHash", current_hash AS "currentHash", created_at AS "createdAt"
+
        FROM audit_logs ORDER BY sequence_number ASC`,
   );
   return rows;
@@ -62,6 +63,7 @@ async function chain() {
 /** The hash the entry should carry, recomputed from what is actually stored. */
 const recompute = (e: Omit<Parameters<typeof auditHash>[0], "createdAt"> & { createdAt: Date }): string =>
   auditHash({ ...e, createdAt: new Date(e.createdAt).toISOString() });
+
 
 async function makeAdmin(suffix: string): Promise<string> {
   const id = randomUUID();

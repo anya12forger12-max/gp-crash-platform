@@ -15,6 +15,7 @@ import {
   createAviatorAdapter,
   type AviatorAdapter,
 } from "./aviator.js";
+import { createAviatorV1, isAviatorV1Handshake } from "./aviator-v1.js";
 import { tokenFromGatewayHeader, verifyHandshakeToken, type SocketIdentity } from "./auth.js";
 import { realtimeCorsOrigins, type RealtimeEnv } from "./env.js";
 import { HttpGameClient, isValidAmount, isValidBetId, type GameClient } from "./game-client.js";
@@ -241,6 +242,20 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
     isSessionRevoked: (sid) => revokedSessions.has(sid),
   });
 
+  /**
+   * The `?v=1` adapter is additive: it only ever attaches to sockets that opt
+   * in and emits on its own event/rooms, so neither canonical nor legacy frames
+   * change for anyone else.
+   */
+  const aviatorV1 = createAviatorV1({
+    env,
+    game,
+    now,
+    logger: log,
+    fetchImpl: opts.fetchImpl,
+    checkResponsibleGaming: opts.checkResponsibleGaming,
+  });
+
   // ---- authentication and player-protection on handshake ----
   io.use((socket, next) => {
     const token =
@@ -342,7 +357,10 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
         socket.disconnect(true);
         return;
       }
-      socket.emit("server:ping", { at: now() });
+      // A `?v=1` socket speaks only `t`-typed frames; its own ping/pong handler
+      // answers with `pong` and serverTime, so the canonical heartbeat here
+      // would violate its wire contract.
+      if (socket.data.aviatorV1 !== true) socket.emit("server:ping", { at: now() });
     }, env.HEARTBEAT_MS);
 
     socket.on("disconnect", () => {
@@ -427,6 +445,17 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
         void aviator.cashOut(socket, legacyIdentity, raw);
       });
 
+      return;
+    }
+
+    /**
+     * Opt-in compact dialect. It is authenticated on handshake exactly like a
+     * canonical client, but joins v1-only rooms and registers only v1 handlers,
+     * so a v1 socket never receives a colon-separated frame (and a canonical
+     * socket never receives a `t`-typed one).
+     */
+    if (isAviatorV1Handshake(socket)) {
+      if (identity) aviatorV1.attach(socket, identity);
       return;
     }
 
@@ -672,6 +701,7 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
   void eventBus.subscribeChannel("round.tick", (message) => {
     io.to(GAME_ROOM).emit(SERVER_EVENTS.roundTick, message);
     aviator.onTick(message as Record<string, unknown>);
+    aviatorV1.onTick(message as Record<string, unknown>);
   }).then((stop) => stops.push(stop)).catch((err) => log.error({ err }, "round.tick channel subscribe failed"));
 
   void eventBus
@@ -686,10 +716,12 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
               startsAt: p.startsAt,
             });
             aviator.onRoundWaiting(p);
+            aviatorV1.onRoundWaiting(p);
             break;
           case "round.started":
             io.to(GAME_ROOM).emit(SERVER_EVENTS.roundStart, { roundId: p.roundId, startedAt: p.startedAt });
             aviator.onRoundStarted(p);
+            aviatorV1.onRoundStarted(p);
             break;
           case "round.crashed":
             io.to(GAME_ROOM).emit(SERVER_EVENTS.roundCrash, {
@@ -697,6 +729,7 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
               crashPoint: p.crashPoint,
             });
             aviator.onCrash(p);
+            aviatorV1.onCrash(p);
             io.to(GAME_ROOM).emit(SERVER_EVENTS.notificationRoundCrashed, {
               id: String(p.roundId ?? ""),
               roundId: p.roundId,
@@ -714,6 +747,7 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
             feed.push(entry);
             io.to(GAME_ROOM).emit(SERVER_EVENTS.feedAllBets, entry);
             aviator.onBetPlaced(p);
+            aviatorV1.onBetPlaced(p);
             break;
           }
           case "bet.settled": {
@@ -738,10 +772,12 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
               });
             }
             aviator.onBetSettled(p);
+            aviatorV1.onBetSettled(p);
             break;
           }
           case "wallet.updated":
             aviator.onWalletUpdated(p);
+            aviatorV1.onWalletUpdated(p);
             io.to(`user:${String(p.userId)}`).emit(SERVER_EVENTS.walletUpdate, { balance: p.balance });
             io.to(`user:${String(p.userId)}`).emit(SERVER_EVENTS.notificationWalletUpdate, {
               id: String(p.userId),
@@ -777,6 +813,8 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
             const sockets = await io.in(room).fetchSockets();
             for (const socket of sockets) socket.emit(SERVER_EVENTS.sessionRevoked, {});
             for (const socket of sockets) socket.disconnect(true);
+            // v1 sockets live in their own rooms, but revocation applies to them too.
+            aviatorV1.disconnectUser(userId);
             break;
           }
           default:

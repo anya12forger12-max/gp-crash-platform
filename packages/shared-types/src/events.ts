@@ -34,6 +34,7 @@ export type InternalEvent =
   | { type: "round.started"; payload: { roundId: string; startedAt: string } }
   | { type: "round.tick"; payload: { roundId: string; multiplier: Money; elapsedMs: number } }
   | { type: "round.crashed"; payload: { roundId: string; crashPoint: Money } }
+  | { type: "round.settled"; payload: { roundId: string; game: string; voided?: boolean } }
   | {
       type: "bet.placed";
       payload: { betId: string; userId: string; username: string; roundId: string; game: string; amount: Money };
@@ -55,6 +56,7 @@ export type InternalEvent =
   | { type: "poker.table"; payload: { tableId: string; view: PokerTableSnapshot } }
   | { type: "poker.hand"; payload: { tableId: string; userId: string; view: PokerTableSnapshot } }
   | { type: "wallet.updated"; payload: { userId: string; balance: Money } }
+  | { type: "wallet.closed"; payload: { userId: string } }
   | { type: "payment.confirmed"; payload: { paymentId: string; userId: string; direction: string; amount: Money; currency: string } }
   | { type: "withdrawal.reviewed"; payload: { paymentId: string; decision: "approved" | "rejected"; adminId: string } }
   | { type: "config.updated"; payload: { key: string; value: unknown } };

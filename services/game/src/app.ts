@@ -19,6 +19,7 @@ import {
 import { createHash, randomUUID } from "node:crypto";
 import { EventBus } from "@gp/event-bus";
 import type { GameEnv } from "./env.js";
+import { registerAviatorAdapterRoutes } from "./aviator-adapter.js";
 import type { GameRepository, BetRow, RoundRow, ServerSeedRow, BlackjackHandRow, PokerTableRow } from "./repo.js";
 import type { CrashRoundEngine, PublishEvent } from "./engine.js";
 import { pad8, stakePayout, type GameRegistry } from "./engines/index.js";
@@ -121,7 +122,7 @@ function idempotentBody(req: FastifyRequest, raw: unknown): { ok: true; body: un
   const key = typeof raw === "object" && raw !== null
     ? (raw as Record<string, unknown>).idempotencyKey
     : undefined;
-  // same bounds as the body schemas; the schema still re-checks every other field
+  // same bounds as betPlacementBodySchema; the schema still re-checks it
   return typeof key === "string" && key.length >= 8 && key.length <= 128
     ? { ok: true, body: raw, key }
     : { ok: false };
@@ -902,7 +903,8 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
     // A migrated database registers slot and roulette in `games` but starts no
     // round producer for them. Waiting for a round made every advertised instant
     // bet return 503; create the ledger round lazily instead, as the other
-    // non-crash games already do.
+    // non-crash games already do. Resolve it before the wallet is touched so a
+    // bet can never be debited without a round to record it against.
     const roundId = await ensureLedgerRound(gameRow.id, `${code}-ledger`);
 
     // The wager is validated before it reaches the wallet. An unusable bet must
@@ -923,9 +925,8 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
     const nonce = await repo.nextUserSeedNonce(body.userId, seed.id);
 
     const betId = randomUUID();
-    // Both money movements must derive from the client's key. A random betId here
-    // made concurrent replays debit under different wallet keys, so the wallet
-    // could not dedupe them and both requests took the stake.
+    // Both money movements derive from the client's key, not the random bet id,
+    // so two concurrent requests with the same key cannot debit or credit twice.
     const walletKey = `bet:${deterministicUuid(idem.key)}`;
     const payoutKey = `instant-payout:${deterministicUuid(idem.key)}`;
     const wm = await wallet.debit({
@@ -975,16 +976,19 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
     }, wager);
     const payout = outcome.status === "lost" ? "0.00000000" : stakePayout(amount, outcome.multiplier);
 
-    let bet;
+    let bet: BetRow;
     try {
       bet = await repo.insertBet({
         id: betId,
         userId: body.userId,
-        // An instant game has no round of its own, so the bet is recorded against a
-        // ledger round of that same game purely so the row satisfies its NOT NULL
-        // constraint; the round is not part of the outcome. It must be that round's
-        // **id**, and it must belong to this game, not crash.
-        roundId,
+        // An instant game has no round of its own, so the bet is recorded against the
+        // most recent round *of that same game* purely so the row satisfies its NOT NULL
+        // constraint and history queries keep working; the round is not part of the
+        // outcome. It must be that round's **id** (bets.round_id is a uuid FK to
+        // game_rounds(id)) and it must be the slot game's round, not crash's: passing
+        // game.id here recorded every slot bet against a crash round, so any consumer
+        // joining bets -> game_rounds -> games read the spin as a crash bet.
+        roundId: roundId,
         gameId: gameRow.id,
         amount,
         autoCashout: null,
@@ -993,18 +997,20 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
         idempotencyKey: idem.key,
       });
     } catch (err) {
+      // A unique violation means a concurrent twin won the insert race. The
+      // deterministic wallet key already deduped the debit, so replay the
+      // winner's row instead of returning a 500 and leaving the stake held
+      // against a bet we refuse to name.
       if (isUniqueViolation(err)) {
-        // The unique key is the last defence against two concurrent requests. The
-        // wallet key is derived from the same client key, so the stake was taken
-        // once; replay the winner instead of charging again or refunding a bet
-        // that actually exists.
-        const settled = await findReplayBet(repo, idem.key, body.userId);
-        if (settled) return pub(reply, { bet: settled, replay: true, balance: null });
+        const twin = await findReplayBet(repo, idem.key, body.userId);
+        if (twin) return pub(reply, { bet: twin, replay: true, balance: null });
+        // The debit was deduped under the same key but the row is not visible
+        // yet; never refund or report a bet we cannot name.
         return denom(reply, 409, ERROR_CODES.IDEMPOTENCY_CONFLICT, "concurrent bet is still being recorded");
       }
-      // A real insert failure means no bet exists, but the stake is already held.
-      // Return it with a refund key derived from the same client key so the
-      // compensation is itself replayable.
+      // A real insert failure means no bet exists, but the stake is already
+      // held. Refund under a deterministic key so the compensation is itself
+      // replayable and a retry cannot credit twice.
       await wallet.credit({
         userId: body.userId,
         amount,
@@ -1013,6 +1019,7 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
       });
       throw err;
     }
+
 
     let paidBalance: string | null = null;
     let payoutDelivered = false;
@@ -1048,7 +1055,7 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
       // the round this bet was recorded against. History drops a settlement
       // whose roundId is absent (`if (!p.roundId ...) return`), so without
       // this the spin never reached the ledger even though it was paid.
-      roundId,
+      roundId: roundId,
       game: code,
       amount,
       // History also requires a valid `status` and records the payout verbatim.
@@ -1922,9 +1929,6 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
     if (body.autoCashout) {
       autoCashout = toMoney(body.autoCashout);
       if (toDecimal(autoCashout).lte(1)) return denom(reply, 422, ERROR_CODES.VALIDATION_ERROR, "autoCashout must be above 1");
-      if (toDecimal(moneyMul(amount, autoCashout)).gt(toDecimal(config.maxPayout))) {
-        return denom(reply, 422, ERROR_CODES.BET_LIMIT, "auto-cashout payout exceeds max payout");
-      }
     }
 
     /**
@@ -2182,6 +2186,22 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
     return pub(reply, { betId: bet.id, balance: wm.balance });
   });
 
+  const aviatorConfig = await loadConfig();
+  registerAviatorAdapterRoutes({
+    app,
+    repo,
+    engine,
+    wallet: opts.wallet,
+    redis,
+    config: {
+      minBet: aviatorConfig.minBet,
+      maxBet: aviatorConfig.maxBet,
+      maxPayout: aviatorConfig.maxPayout,
+      houseEdge: aviatorConfig.houseEdge,
+      serviceToken: env.SERVICE_TOKEN,
+    },
+  });
+
   app.get("/internal/stats/live", async (req, reply) => {
     if (!serviceAuthed(req)) return denom(reply, 401, ERROR_CODES.UNAUTHORIZED, "invalid service token");
     const current = await engine.readCurrentRound();
@@ -2190,7 +2210,9 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
       roundId: current?.roundId ?? null,
       status: current?.status ?? "idle",
       multiplier: current?.multiplier ?? null,
-      crashPoint: current?.crashPoint ?? null,
+      // The outcome is not risk input: only the live multiplier and exposure
+      // are. Keep the secret out of an internal response that several operators
+      // and downstream jobs can read.
       totalExposure: exposure,
     });
   });

@@ -82,7 +82,7 @@ paths:
               properties:
                 amount: { $ref: "#/components/schemas/Money" }
                 currency: { type: string, example: INR }
-                provider: { type: string, example: p2p }
+                provider: { type: string, enum: [p2p, upi], default: p2p, example: p2p }
       responses:
         "201":
           description: Deposit created

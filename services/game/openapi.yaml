@@ -719,6 +719,170 @@ paths:
                 $ref: "#/components/schemas/ApiSuccess"
         "401":
           description: Bad service token
+  # Prompt 1 player REST adapter. The public gateway exposes these under
+  # /v1/me, /v1/rounds, ... and rewrites them to this internal prefix.
+  /v1/aviator/me:
+    get:
+      tags: [aviator]
+      summary: Current player's balance, limits and settings
+      security: [{ GatewayUserHeader: [] }]
+      operationId: aviatorMe
+      responses:
+        "200":
+          description: Player snapshot
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiSuccess" }
+        "401":
+          description: Missing x-user-id
+  /v1/aviator/rounds:
+    get:
+      tags: [aviator]
+      summary: Cursor-paginated round history
+      security: [{ GatewayUserHeader: [] }]
+      operationId: aviatorListRounds
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 50 } }
+        - { name: cursor, in: query, schema: { type: string, maxLength: 256 } }
+      responses:
+        "200":
+          description: Rounds
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiSuccess" }
+        "422":
+          description: Cursor belongs to another collection or is malformed
+  /v1/aviator/rounds/{roundId}:
+    get:
+      tags: [aviator]
+      summary: One round; seeds and crash point only after settlement
+      security: [{ GatewayUserHeader: [] }]
+      operationId: aviatorGetRound
+      parameters:
+        - { name: roundId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: Round view
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiSuccess" }
+        "404":
+          description: Round not found
+  /v1/aviator/bets:
+    get:
+      tags: [aviator]
+      summary: Cursor-paginated bets belonging to the caller
+      security: [{ GatewayUserHeader: [] }]
+      operationId: aviatorListBets
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 50 } }
+        - { name: cursor, in: query, schema: { type: string, maxLength: 256 } }
+      responses:
+        "200":
+          description: Bets
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiSuccess" }
+  /v1/aviator/bets/{betId}:
+    get:
+      tags: [aviator]
+      summary: One bet owned by the caller
+      security: [{ GatewayUserHeader: [] }]
+      operationId: aviatorGetBet
+      parameters:
+        - { name: betId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: Bet view
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiSuccess" }
+        "404":
+          description: Bet not found or owned by another player
+  /v1/aviator/stats/top:
+    get:
+      tags: [aviator]
+      summary: Top settled wins, pseudonymous
+      security: [{ GatewayUserHeader: [] }]
+      operationId: aviatorTopWins
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 50 } }
+      responses:
+        "200":
+          description: Top wins
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiSuccess" }
+  /v1/aviator/fairness/verify:
+    post:
+      tags: [aviator]
+      summary: Recompute a settled crash point from the published seeds
+      security: [{ GatewayUserHeader: [] }]
+      operationId: aviatorVerifyFairness
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [serverSeed, clientSeed]
+              properties:
+                serverSeed: { type: string, minLength: 16, maxLength: 128 }
+                clientSeed: { type: string, minLength: 1, maxLength: 128 }
+                nonce: { type: integer, minimum: 0 }
+      responses:
+        "200":
+          description: Recomputed result
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiSuccess" }
+        "422":
+          description: Invalid seed pair
+  /v1/aviator/rules:
+    get:
+      tags: [aviator]
+      summary: Display-only game rules and limits
+      security: [{ GatewayUserHeader: [] }]
+      operationId: aviatorRules
+      responses:
+        "200":
+          description: Rules
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiSuccess" }
+  /v1/aviator/settings:
+    get:
+      tags: [aviator]
+      summary: Reference settings surface (sound, language, theme)
+      security: [{ GatewayUserHeader: [] }]
+      operationId: aviatorGetSettings
+      responses:
+        "200":
+          description: Current settings
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiSuccess" }
+    put:
+      tags: [aviator]
+      summary: Update the reference settings surface
+      security: [{ GatewayUserHeader: [] }]
+      operationId: aviatorPutSettings
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                sound: { type: boolean }
+                language: { type: string, minLength: 2, maxLength: 10 }
+                theme: { type: string, maxLength: 32 }
+      responses:
+        "200":
+          description: Updated settings
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiSuccess" }
 components:
   securitySchemes:
     ServiceToken:

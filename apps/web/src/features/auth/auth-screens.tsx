@@ -21,7 +21,7 @@ import type { AppDispatch, RootState } from "../../app/store.js";
 import { sessionEstablished, errorRaised } from "../../app/store.js";
 import { SplashScreen } from "./splash-screen.js";
 import { consumeReferral, pendingReferral } from "../referral/referral-capture.js";
-import { endpoints } from "../../api/client.js";
+import { ApiError, endpoints, secureRandomId } from "../../api/client.js";
 import { ART, SceneBackdrop } from "../../components/visual-system.js";
 
 /** Stable per-install device id; the gateway forwards it as X-Device-Id. */
@@ -29,13 +29,7 @@ function deviceId(): string {
   const key = "gp.deviceId";
   let id = localStorage.getItem(key);
   if (!id) {
-    // Math.random is not cryptographically strong, so build the id from the
-    // browser's crypto API when available and fall back deterministically.
-    const randomPart =
-      typeof crypto !== "undefined" && "randomUUID" in crypto
-        ? crypto.randomUUID().replace(/-/g, "").slice(0, 16)
-        : Math.random().toString(36).slice(2, 18);
-    id = `web-${randomPart}-${Date.now().toString(36)}`;
+    id = `web-${secureRandomId(16)}-${Date.now().toString(36)}`;
     localStorage.setItem(key, id);
   }
   return id;
@@ -204,6 +198,8 @@ export function LoginScreen() {
   const [login, setLogin] = useState("");
   const [password, setPassword] = useState("");
   const [show, setShow] = useState(false);
+  const [code, setCode] = useState("");
+  const [needsCode, setNeedsCode] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -217,6 +213,7 @@ export function LoginScreen() {
         password,
         deviceId: deviceId(),
         appVersion: import.meta.env.VITE_APP_VERSION,
+        ...(needsCode ? { code } : {}),
       });
       dispatch(
         sessionEstablished({
@@ -231,6 +228,7 @@ export function LoginScreen() {
       navigate(from ?? "/", { replace: true });
     } catch (e) {
       const message = e instanceof Error ? e.message : "Could not sign in";
+      if (e instanceof ApiError && e.code === "MFA_REQUIRED") setNeedsCode(true);
       setError(message);
       dispatch(errorRaised(message));
     } finally {
@@ -295,9 +293,30 @@ export function LoginScreen() {
         />
       </div>
 
+      {needsCode ? (
+        <Input
+          label="Authenticator code"
+          value={code}
+          inputMode="numeric"
+          autoComplete="one-time-code"
+          maxLength={6}
+          placeholder="6-digit code"
+          onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") void submit();
+          }}
+        />
+      ) : null}
+
       {error ? <ErrorNotice message={error} /> : null}
 
-      <Button type="submit" size="lg" fullWidth loading={busy} disabled={!login || !password}>
+      <Button
+        type="submit"
+        size="lg"
+        fullWidth
+        loading={busy}
+        disabled={!login || !password || (needsCode && !/^\d{6}$/.test(code))}
+      >
         Sign in <ArrowRight size={17} />
       </Button>
 

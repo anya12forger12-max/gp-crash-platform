@@ -75,7 +75,20 @@ export function NotificationList({ onNavigate }: { onNavigate?: () => void }) {
   const open = (n: AppNotification) => {
     dispatch(notificationRead({ id: n.id }));
     onNavigate?.();
-    if (n.link && isRegisteredRoute(n.link)) navigate(n.link);
+    if (!n.link) return;
+    // Links arrive from server events. Resolve against our own origin, refuse
+    // off-site destinations, and only navigate to a registered in-app route.
+    let target: URL;
+    try {
+      target = new URL(n.link, globalThis.location?.origin ?? "http://localhost");
+    } catch {
+      return;
+    }
+    if (target.origin !== globalThis.location?.origin) return;
+    const route = `${target.pathname}${target.search}${target.hash}`;
+    // The registry owns pathnames; query/hash params stay client-local so a
+    // deep link like /wallet?tab=history#top is still an in-app navigation.
+    if (isRegisteredRoute(target.pathname) || isRegisteredRoute(route)) navigate(route);
   };
 
   return (

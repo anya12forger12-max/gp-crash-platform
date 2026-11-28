@@ -126,3 +126,44 @@ export async function verifyServerSeed(serverSeed: string, commitment: string): 
 
   return { ok: computed === expected, computed, expected };
 }
+
+const TWO_POW_52 = 1n << 52n;
+const CRASH_MAX_CENTS = 1_000_000n; // 10000.00x, the shared cap
+
+function centsToMoney(cents: bigint): string {
+  return `${cents / 100n}.${(cents % 100n).toString().padStart(2, "0")}`;
+}
+
+/**
+ * Recompute a crash point in the browser with Web Crypto.
+ *
+ * This mirrors `computeCrashPoint` from `@gp/shared-types` without importing it:
+ * that module uses `node:crypto`, which cannot be bundled into a player client.
+ * The 52-bit read is the leading 13 hex characters; the division is done in
+ * BigInt so the 2-decimal floor is exact. Both implementations are cross-checked
+ * in `fairness-verify.test.ts`.
+ */
+export async function computeCrashPointBrowser(
+  serverSeed: string,
+  clientSeed: string,
+  nonce: number | string,
+  houseEdge = 0.01,
+): Promise<string> {
+  if (!/^\d+$/.test(String(nonce))) {
+    throw new Error("nonce must be a non-negative integer");
+  }
+  if (!Number.isFinite(houseEdge) || houseEdge < 0 || houseEdge >= 1) {
+    throw new Error("house edge must be in [0,1)");
+  }
+  if (serverSeed.trim() === "") {
+    throw new Error("cannot HMAC with an empty key");
+  }
+  const digest = await hmacSha256Hex(serverSeed, `${clientSeed}:${nonce}`);
+  const bits = BigInt(`0x${digest.slice(0, 13)}`);
+  const edgeBps = BigInt(Math.round((1 - houseEdge) * 10_000));
+  const denominator = TWO_POW_52 - bits;
+  const cents = (edgeBps * TWO_POW_52) / (100n * denominator);
+  if (cents < 100n) return "1.00";
+  if (cents > CRASH_MAX_CENTS) return centsToMoney(CRASH_MAX_CENTS);
+  return centsToMoney(cents);
+}

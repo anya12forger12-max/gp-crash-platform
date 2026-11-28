@@ -56,6 +56,7 @@ beforeAll(async () => {
       REDIS_URL,
       JWT_ACCESS_SECRET: "integration-jwt-secret-0123456789",
       JWT_REFRESH_SECRET: "integration-refresh-secret-12",
+      OTP_HMAC_SECRET: "integration-otp-hmac-key-0123456789",
       SERVICE_TOKEN: "local-internal-service-token-0123456789",
       CDN_BASE_URL: "http://cdn:9000",
       LOG_LEVEL: "silent",
@@ -100,7 +101,7 @@ async function seedReset(username: string): Promise<{ userId: string; resetId: s
      * it never verifies anything -- produces a hash that can never match. Seeding with
      * the real primitive is the only version of this row the route can accept.
      */
-    otpHash: hashOtp(REAL_OTP),
+    otpHash: hashOtp(REAL_OTP, "integration-otp-hmac-key-0123456789"),
     expiresAt: new Date(Date.now() + 600_000).toISOString(),
   });
   return { userId, resetId };

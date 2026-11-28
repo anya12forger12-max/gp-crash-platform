@@ -88,7 +88,11 @@ export function decideUpgrade(
   // `enterRoom`; that upgrade is allowed through, but the realtime service will
   // not put the socket in any room until the cert verifies.
   const legacy = path === "/socket.io" || path.startsWith("/socket.io/");
-  if (!legacy && (!req.url || !req.url.startsWith("/ws"))) {
+  // `/v1/ws` is the reference prompt's public socket path; `/ws` remains the
+  // platform's canonical alias. Both translate to the same upstream mount.
+  const canonicalSocket = path === "/ws" || path.startsWith("/ws/") ||
+    path === "/v1/ws" || path.startsWith("/v1/ws/");
+  if (!legacy && !canonicalSocket) {
     return { action: "refuse", status: 404, reason: "not a websocket path" };
   }
   if (legacy) return { action: "proxy", userId: "", legacy: true };

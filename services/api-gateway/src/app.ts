@@ -1,5 +1,6 @@
-import { canonicalClientIp, parseTrustedProxies, registerErrorHandler, fetchWithTimeout } from "@gp/config";
-import { randomUUID } from "node:crypto";
+import { canonicalClientIp, parseTrustedProxies, registerErrorHandler, fetchWithTimeout, CircuitBreaker } from "@gp/config";
+import { isIP } from "node:net";
+import { createHash, randomUUID } from "node:crypto";
 import { Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { parse as parseYaml } from "yaml";
@@ -17,6 +18,17 @@ import {
   ADMIN_TOKEN_ISSUER,
   ADMIN_TOKEN_TYPE,
   ERROR_CODES,
+  AVIATOR_ERROR_CODES,
+  idSchema,
+  aviatorOperatorLaunchSchema,
+  aviatorOperatorLimitsSchema,
+  aviatorOperatorBlockSchema,
+  aviatorOperatorConfigSchema,
+  aviatorOperatorFreebetSchema,
+  aviatorOperatorRoundsQuerySchema,
+  aviatorPaginationSchema,
+  safeEqual,
+  verifyAviatorSignature,
   isAdminRole,
   type AdminRole,
   type ApiErrorResponse,
@@ -26,7 +38,9 @@ import {
 declare module "fastify" {
   interface FastifyRequest {
     gateway?: GatewayContext;
-    /** Exact provider bytes for HMAC-authenticated payment webhooks. */
+    /** Signed prompt-1 operator call, authenticated without a player bearer token. */
+    operator?: { keyHash: string; role: "operator" };
+    /** Exact provider/operator bytes for HMAC-authenticated requests. */
     rawBody?: string;
   }
 }
@@ -35,11 +49,13 @@ const PUBLIC_PATHS = new Set<string>([
   "/v1/auth/register",
   "/v1/auth/login",
   "/v1/auth/refresh",
-  // Password recovery is explicitly unauthenticated (02_API.md / 06_FRONTEND.md):
-  // a logged-out player has no bearer token to present here.
+  // Password recovery is explicitly unauthenticated (02_API.md L166-167 and
+  // 06_FRONTEND.md): a logged-out player cannot present a bearer token here.
   "/v1/auth/password/forgot",
   "/v1/auth/password/reset",
   "/v1/app/version",
+  // REST DoD #4: API documentation is a public developer surface.
+  "/docs",
   "/v1/payments/webhook/crypto",
   "/v1/payments/webhook/fiat",
   // Admin login mints the admin JWT from email+password+TOTP (no bearer yet).
@@ -52,9 +68,6 @@ const PUBLIC_PATHS = new Set<string>([
   "/api/get-year-history",
   "/socket.io",
   "/socket.io/",
-  // Documented public contract endpoint (docs/specs/02_API.md); it contains no
-  // player data. A bearer gate here made the published API surface unreadable.
-  "/docs",
 ]);
 
 /**
@@ -150,7 +163,17 @@ function matchOrigin(cfg: CorsConfig) {
 function isPublic(path: string): boolean {
   // Socket.IO may append a namespace/engine segment after the mount point;
   // the auth hook must not turn those polling calls into 401s.
-  return PUBLIC_PATHS.has(path) || path === "/socket.io" || path.startsWith("/socket.io/");
+  if (path === "/socket.io" || path.startsWith("/socket.io/")) return true;
+  /**
+   * `/api/*` is a fixed four-path compatibility surface, not a wildcard proxy.
+   * Three history reads are anonymous; `my-info` is bound to the JWT subject.
+   * Every other path is public *to the auth hook* so the route handler can
+   * answer its deliberate 404 instead of an unrelated 401. The allowlist in
+   * `aviatorApiTarget()` remains the only thing that decides what is mapped.
+   */
+  if (path === "/api/my-info") return false;
+  if (path === "/api" || path.startsWith("/api/")) return true;
+  return PUBLIC_PATHS.has(path);
 }
 
 function extractBearer(authorization: string | undefined): string | null {
@@ -248,6 +271,103 @@ function deny(
   return reply.code(status).send(body);
 }
 
+/**
+ * Prompt 1's Aviator errors keep the reference code visible to the caller while
+ * preserving the platform envelope. Canonical metrics keep one vocabulary via
+ * `details.platformCode`.
+ */
+function denyAviator(
+  reply: FastifyReply,
+  status: number,
+  code: string,
+  message: string,
+  platformCode: string,
+): FastifyReply {
+  return reply.code(status).send({
+    request_id: String(reply.getHeader("x-request-id") ?? ""),
+    error: { code, message, details: { platformCode } },
+  });
+}
+
+function ipv4ToInt(value: string): number | null {
+  const parts = value.split(".");
+  if (parts.length !== 4) return null;
+  let result = 0;
+  for (const part of parts) {
+    const octet = Number(part);
+    if (!Number.isInteger(octet) || octet < 0 || octet > 255) return null;
+    result = result * 256 + octet;
+  }
+  return result >>> 0;
+}
+
+/** Exact IPs plus IPv4 CIDRs; IPv6 is matched only as an exact address. */
+function operatorIpAllowed(ip: string, allowlist: string): boolean {
+  const entries = allowlist.split(",").map((entry) => entry.trim()).filter(Boolean);
+  if (entries.length === 0) return true;
+  // CIDR masking is IPv4-only; an IPv6 peer may only appear as an exact entry.
+  if (isIP(ip) === 6) return entries.includes(ip);
+  return entries.some((entry) => {
+    if (!entry.includes("/")) return entry === ip;
+    const [network, bitsRaw] = entry.split("/");
+    if (!network || !bitsRaw) return false;
+    const ipValue = ipv4ToInt(ip);
+    const netValue = ipv4ToInt(network);
+    const bits = Number(bitsRaw);
+    if (ipValue === null || netValue === null || !Number.isInteger(bits) || bits < 0 || bits > 32) return false;
+    if (bits === 0) return true;
+    const mask = (0xffffffff << (32 - bits)) >>> 0;
+    return (ipValue & mask) === (netValue & mask);
+  });
+}
+
+/** Launch tickets are opaque, short-lived, and never carry a signing secret. */
+function launchTicket(): { token: string; expiresAt: string } {
+  return {
+    token: randomUUID().replace(/-/g, ""),
+    expiresAt: new Date(Date.now() + 300_000).toISOString(),
+  };
+}
+
+/**
+ * Public prompt-1 REST paths → Game adapter paths. The adapter is deliberately
+ * mounted under its own prefix inside Game so canonical `/v1/games/*` routes
+ * cannot be affected by the reference contract.
+ */
+function aviatorPlayerTarget(path: string, search: string): string | null {
+  const fixed: Record<string, string> = {
+    "/v1/me": "/v1/aviator/me",
+    "/v1/rounds": "/v1/aviator/rounds",
+    "/v1/bets": "/v1/aviator/bets",
+    "/v1/stats/top": "/v1/aviator/stats/top",
+    "/v1/fairness/verify": "/v1/aviator/fairness/verify",
+    "/v1/rules": "/v1/aviator/rules",
+    "/v1/settings": "/v1/aviator/settings",
+  };
+  if (fixed[path]) return `${fixed[path]}${search}`;
+  if (path.startsWith("/v1/rounds/")) return `/v1/aviator/rounds/${path.slice("/v1/rounds/".length)}${search}`;
+  if (path.startsWith("/v1/bets/")) return `/v1/aviator/bets/${path.slice("/v1/bets/".length)}${search}`;
+  return null;
+}
+
+function proxyResponseHeaders(headers: Headers): Record<string, string> {
+  const safe: Record<string, string> = {};
+  for (const name of [
+    "content-type",
+    "cache-control",
+    "content-language",
+    "etag",
+    "last-modified",
+    "location",
+    "retry-after",
+    "set-cookie",
+  ]) {
+    const value = headers.get(name);
+    if (value !== null) safe[name] = value;
+  }
+  return safe;
+}
+
 interface OpenApiDoc {
   openapi?: string;
   info?: Record<string, unknown>;
@@ -260,30 +380,34 @@ interface OpenApiDoc {
 let openApiJson: Promise<Record<string, unknown>> | null = null;
 
 /**
- * docs/specs/02_API.md requires one OpenAPI document at `/docs`. The per-service
- * YAML files are the source of truth; merge them instead of duplicating a spec
- * that drifts the moment an endpoint changes. Resolve paths from this module,
- * not process.cwd(): the image runs from /app while tests run from the package.
+ * REST DoD #4 wants one OpenAPI JSON document at `:8080/docs`. The per-service
+ * YAML files are the source of truth; merge them here instead of maintaining a
+ * second hand-written contract that would drift the moment a service changes.
+ * Paths merge by method so two services cannot silently overwrite each other's
+ * operations on a shared path.
  */
 async function consolidatedOpenApi(): Promise<Record<string, unknown>> {
   if (openApiJson) return openApiJson;
   openApiJson = (async () => {
     const { readdir, readFile } = await import("node:fs/promises");
     const { join } = await import("node:path");
+    // Resolve from this module, not process.cwd(): tests run from the package
+    // directory while the container runs from the workspace root.
     const root = fileURLToPath(new URL("../../..", import.meta.url));
     const merged: Required<Pick<OpenApiDoc, "openapi" | "info" | "servers" | "paths" | "components" | "tags">> = {
       openapi: "3.0.3",
       info: {
         title: "GP Platform API",
         version: "0.1.0",
-        description: "Consolidated gateway and service API surface; per-service openapi.yaml files remain authoritative.",
+        description: "Consolidated gateway and service API surface. Individual service specs remain authoritative for implementation details.",
       },
       servers: [{ url: "http://localhost:8080" }],
       paths: {},
       components: {},
       tags: [],
     };
-    for (const entry of await readdir(join(root, "services"), { withFileTypes: true })) {
+    const entries = await readdir(join(root, "services"), { withFileTypes: true });
+    for (const entry of entries) {
       if (!entry.isDirectory()) continue;
       let text: string;
       try {
@@ -314,13 +438,31 @@ async function consolidatedOpenApi(): Promise<Record<string, unknown>> {
   return openApiJson;
 }
 
+/**
+ * One breaker per upstream origin: a dead auth service must not stop the
+ * gateway from serving wallet traffic. Injected proxies in tests bypass this
+ * (they are the unit under test), but every real outbound call is protected.
+ */
+const upstreamBreakers = new Map<string, CircuitBreaker>();
+function breakerFor(url: string, kind: string): CircuitBreaker {
+  const key = `${new URL(url).origin}:${kind}`;
+  let breaker = upstreamBreakers.get(key);
+  if (!breaker) {
+    breaker = new CircuitBreaker(5, 10_000);
+    upstreamBreakers.set(key, breaker);
+  }
+  return breaker;
+}
+
 /** Outbound fetch-based proxy (overridable in tests via opts.proxy). */
 async function defaultProxy(
   url: string,
   init: RequestInit,
 ): Promise<{ status: number; headers: Headers; body: string }> {
-  const res = await fetchWithTimeout(url, { ...init, timeoutMs: 2000 });
-  return { status: res.status, headers: res.headers, body: await res.text() };
+  return breakerFor(url, "api").call(async () => {
+    const res = await fetchWithTimeout(url, { ...init, timeoutMs: 2000 });
+    return { status: res.status, headers: res.headers, body: await res.text() };
+  });
 }
 
 type ProxyResult = { status: number; headers: Headers; body: string };
@@ -361,8 +503,10 @@ function buildAviatorPollingUrl(realtimeUrl: string, reqUrl: string): string {
 
 /** Socket.IO long polls stay open for seconds; the generic 2s API budget is too tight. */
 async function defaultSocketProxy(url: string, init: RequestInit): Promise<ProxyResult> {
-  const res = await fetchWithTimeout(url, { ...init, timeoutMs: 30_000 });
-  return { status: res.status, headers: res.headers, body: await res.text() };
+  return breakerFor(url, "socket").call(async () => {
+    const res = await fetchWithTimeout(url, { ...init, timeoutMs: 30_000 });
+    return { status: res.status, headers: res.headers, body: await res.text() };
+  });
 }
 
 export interface GatewayBuildOptions {
@@ -442,7 +586,8 @@ export async function buildGateway(opts: GatewayBuildOptions): Promise<FastifyIn
    * of the same stream back to Fastify's normal JSON parser.
    */
   app.addHook("preParsing", async (req, _reply, payload) => {
-    if (!req.url?.startsWith("/v1/payments/webhook/")) return payload;
+    const path = req.url?.split("?")[0] ?? "";
+    if (!path.startsWith("/v1/payments/webhook/") && !path.startsWith("/v1/operator/")) return payload;
     if (!payload) return payload;
     const chunks: Buffer[] = [];
     if (typeof payload === "string") {
@@ -508,6 +653,55 @@ export async function buildGateway(opts: GatewayBuildOptions): Promise<FastifyIn
         reply.header("retry-after", String(Math.ceil(decision.retryAfterMs / 1000)));
         return deny(reply, 429, ERROR_CODES.RATE_LIMITED, "rate limit exceeded", decision.retryAfterMs);
       }
+      return;
+    }
+
+    /**
+     * Prompt 1 operator integration is machine-to-machine: API key + timestamped
+     * HMAC over the exact raw bytes, with NO player bearer token. It is a
+     * separate authentication class and must be decided before the player-JWT
+     * branch below, which would otherwise reject every signed operator call.
+     */
+    if (path.startsWith("/v1/operator/")) {
+      if (!env.OPERATOR_API_KEY || !env.OPERATOR_WEBHOOK_SECRET) {
+        return denyAviator(reply, 503, AVIATOR_ERROR_CODES.INTERNAL, "operator api not configured", ERROR_CODES.SERVICE_UNAVAILABLE);
+      }
+      if (!operatorIpAllowed(req.ip, env.OPERATOR_IP_ALLOWLIST)) {
+        return denyAviator(reply, 403, AVIATOR_ERROR_CODES.FORBIDDEN, "operator ip not allowed", ERROR_CODES.FORBIDDEN);
+      }
+      // The reference prompt sends the key as `Authorization: Bearer ...`.
+      // Accept it as well as X-API-Key, but never forward it to a player route.
+      const bearerKey = extractBearer(req.headers.authorization);
+      const apiKey = typeof req.headers["x-api-key"] === "string"
+        ? req.headers["x-api-key"]
+        : bearerKey;
+      if (typeof apiKey !== "string" || !safeEqual(apiKey, env.OPERATOR_API_KEY)) {
+        return denyAviator(reply, 401, AVIATOR_ERROR_CODES.UNAUTHORIZED, "invalid operator api key", ERROR_CODES.UNAUTHORIZED);
+      }
+      const timestamp = req.headers["x-timestamp"];
+      const signature = req.headers["x-signature"];
+      if (!verifyAviatorSignature({
+        rawBody: req.rawBody ?? "",
+        timestamp: typeof timestamp === "string" ? timestamp : undefined,
+        signature: typeof signature === "string" ? signature : undefined,
+        secret: env.OPERATOR_WEBHOOK_SECRET,
+      })) {
+        return denyAviator(reply, 401, AVIATOR_ERROR_CODES.UNAUTHORIZED, "invalid or stale operator signature", ERROR_CODES.UNAUTHORIZED);
+      }
+      const keyHash = createHash("sha256").update(apiKey).digest("hex").slice(0, 32);
+      const decision = await checkRateLimit(
+        redis,
+        `operator:${keyHash}:${req.ip}`,
+        req.ip,
+        env.OPERATOR_RATE_LIMIT_MAX_REQUESTS,
+        env.OPERATOR_RATE_LIMIT_WINDOW_MS,
+        "gateway",
+      );
+      if (!decision.allowed) {
+        reply.header("retry-after", String(Math.ceil(decision.retryAfterMs / 1000)));
+        return denyAviator(reply, 429, AVIATOR_ERROR_CODES.RATE_LIMITED, "operator rate limit exceeded", ERROR_CODES.RATE_LIMITED);
+      }
+      req.operator = { keyHash, role: "operator" };
       return;
     }
 
@@ -632,6 +826,18 @@ export async function buildGateway(opts: GatewayBuildOptions): Promise<FastifyIn
     // RG service's `maxSingleDeposit` and projected-total rules need the value
     // being moved. Money crosses service boundaries as a string, so normalise a
     // numeric JSON field here (the RG schema validates it again).
+    // Operator-imposed blocks (prompt 1 `/v1/operator/players/:id/block`) are
+    // checked here, next to the self-exclusion gate, so a blocked player cannot
+    // slip through by using a different client. The signed write stores this key.
+    try {
+      const blocked = await redis.get(`aviator:operator:block:${verified.userId}`);
+      if (blocked) {
+        return deny(reply, 403, AVIATOR_ERROR_CODES.PLAYER_BLOCKED, blocked);
+      }
+    } catch {
+      return deny(reply, 503, ERROR_CODES.SERVICE_UNAVAILABLE, "player block store unavailable");
+    }
+
     const rgBody = req.body as { amount?: unknown; stake?: unknown } | undefined;
     const candidate = rgBody?.amount ?? rgBody?.stake;
     const rgAmount =
@@ -669,7 +875,8 @@ export async function buildGateway(opts: GatewayBuildOptions): Promise<FastifyIn
   app.get("/ready", healthHandler);
   app.get("/v1/health", healthHandler);
 
-  // Consolidated OpenAPI spec (REST DoD #4), assembled from the service specs.
+  // Consolidated OpenAPI spec (REST DoD #4): JSON, public, and assembled from
+  // the service specs rather than duplicated by hand.
   app.get("/docs", async (_req, reply) => {
     try {
       const spec = await consolidatedOpenApi();
@@ -768,10 +975,242 @@ export async function buildGateway(opts: GatewayBuildOptions): Promise<FastifyIn
     }
   });
 
+  const sendUpstream = (reply: FastifyReply, res: { status: number; headers: Headers; body: string }) =>
+    reply.code(res.status).headers(proxyResponseHeaders(res.headers)).send(res.body);
+
+  const operatorForwardHeaders = (req: FastifyRequest): Record<string, string> => {
+    const headers: Record<string, string> = {
+      "x-request-id": String(req.headers["x-request-id"] ?? ""),
+      "x-forwarded-for": canonicalClientIp(
+        req.headers as Record<string, unknown>,
+        req.socket.remoteAddress ?? undefined,
+        parseTrustedProxies(env.TRUSTED_PROXY_IPS),
+      ),
+    };
+    const contentType = req.headers["content-type"];
+    if (typeof contentType === "string") headers["content-type"] = contentType;
+    for (const name of ["x-api-key", "x-timestamp", "x-signature"]) {
+      const value = req.headers[name];
+      if (typeof value === "string") headers[name] = value;
+    }
+    return headers;
+  };
+
   app.all("/v1/*", async (req, reply) => {
     const requestedUrl = new URL(req.url, "http://gateway.invalid");
     const path = requestedUrl.pathname;
+    const search = requestedUrl.search;
     if (path === "/v1/health") return;
+
+    /**
+     * Prompt 1 operator surface. Security is decided in the preHandler branch;
+     * this block only decides which upstream (if any) receives the call. The
+     * wallet sub-namespace is split out here because the generic route map can
+     * only look at the first path segment, which is `operator` for both the
+     * wallet and the integration APIs.
+     */
+    if (path.startsWith("/v1/operator/")) {
+      const headers = operatorForwardHeaders(req);
+      const rawBody = req.rawBody ?? (req.body === undefined ? undefined : JSON.stringify(req.body));
+
+      if (path.startsWith("/v1/operator/wallet/")) {
+        if (!env.WALLET_URL) {
+          return denyAviator(reply, 503, AVIATOR_ERROR_CODES.WALLET_UNAVAILABLE, "wallet upstream not configured", ERROR_CODES.SERVICE_UNAVAILABLE);
+        }
+        try {
+          const target = new URL(`${env.WALLET_URL}${path}${search}`);
+          return sendUpstream(reply, await proxy(target.toString(), {
+            method: req.method,
+            headers,
+            body: ["GET", "HEAD"].includes(req.method) ? undefined : rawBody,
+          }));
+        } catch {
+          return denyAviator(reply, 502, AVIATOR_ERROR_CODES.WALLET_UNAVAILABLE, "wallet unreachable", ERROR_CODES.SERVICE_UNAVAILABLE);
+        }
+      }
+
+      if (path === "/v1/operator/launch" && req.method === "POST") {
+        const parsed = aviatorOperatorLaunchSchema.safeParse(req.body);
+        if (!parsed.success) {
+          return denyAviator(reply, 422, AVIATOR_ERROR_CODES.VALIDATION_FAILED, "invalid launch payload", ERROR_CODES.VALIDATION_ERROR);
+        }
+        const ticket = launchTicket();
+        // An opaque ticket, not a bearer token: demo launches never reach the
+        // wallet and play launches still go through the normal auth flow when
+        // the SPA redeems the ticket.
+        await redis.set(
+          `aviator:launch:${ticket.token}`,
+          JSON.stringify({ ...parsed.data, operatorKeyHash: req.operator?.keyHash ?? "" }),
+          "EX",
+          300,
+        );
+        const url = new URL(env.OPERATOR_LAUNCH_BASE_URL);
+        url.searchParams.set("launch", ticket.token);
+        if (parsed.data.mode === "demo") url.searchParams.set("demo", "1");
+        return reply.code(201).send(success({
+          launchUrl: url.toString(),
+          expiresAt: ticket.expiresAt,
+        }, String(req.headers["x-request-id"])));
+      }
+
+      if (path === "/v1/operator/rounds" && req.method === "GET") {
+        if (!env.GAME_URL) return denyAviator(reply, 503, AVIATOR_ERROR_CODES.INTERNAL, "game upstream not configured", ERROR_CODES.SERVICE_UNAVAILABLE);
+        const parsed = aviatorOperatorRoundsQuerySchema.safeParse(Object.fromEntries(requestedUrl.searchParams));
+        if (!parsed.success) {
+          return denyAviator(reply, 422, AVIATOR_ERROR_CODES.VALIDATION_FAILED, "invalid rounds query", ERROR_CODES.VALIDATION_ERROR);
+        }
+        const params = new URLSearchParams();
+        params.set("limit", String(parsed.data.limit));
+        if (parsed.data.cursor) params.set("cursor", parsed.data.cursor);
+        const target = new URL(`${env.GAME_URL}/v1/aviator/rounds?${params.toString()}`);
+        try {
+          return sendUpstream(reply, await proxy(target.toString(), { method: "GET", headers }));
+        } catch {
+          return denyAviator(reply, 502, AVIATOR_ERROR_CODES.INTERNAL, "game unreachable", ERROR_CODES.SERVICE_UNAVAILABLE);
+        }
+      }
+
+      const playerBets = path.match(/^\/v1\/operator\/players\/([^/]+)\/bets$/);
+      if (playerBets && req.method === "GET") {
+        if (!idSchema.safeParse(playerBets[1]).success) {
+          return denyAviator(reply, 422, AVIATOR_ERROR_CODES.VALIDATION_FAILED, "invalid player id", ERROR_CODES.VALIDATION_ERROR);
+        }
+        const parsed = aviatorPaginationSchema.safeParse(Object.fromEntries(requestedUrl.searchParams));
+        if (!parsed.success) {
+          return denyAviator(reply, 422, AVIATOR_ERROR_CODES.VALIDATION_FAILED, "invalid pagination", ERROR_CODES.VALIDATION_ERROR);
+        }
+        if (!env.GAME_URL) return denyAviator(reply, 503, AVIATOR_ERROR_CODES.INTERNAL, "game upstream not configured", ERROR_CODES.SERVICE_UNAVAILABLE);
+        const params = new URLSearchParams({ limit: String(parsed.data.limit) });
+        if (parsed.data.cursor) params.set("cursor", parsed.data.cursor);
+        const target = new URL(`${env.GAME_URL}/internal/aviator/players/${playerBets[1]}/bets?${params.toString()}`);
+        try {
+          return sendUpstream(reply, await proxy(target.toString(), {
+            method: "GET",
+            headers: { ...headers, "x-service-token": env.SERVICE_TOKEN },
+          }));
+        } catch {
+          return denyAviator(reply, 502, AVIATOR_ERROR_CODES.INTERNAL, "game unreachable", ERROR_CODES.SERVICE_UNAVAILABLE);
+        }
+      }
+
+      if (path === "/v1/operator/limits") {
+        const scope = (req.body as { playerId?: string } | undefined)?.playerId ?? "global";
+        const key = `aviator:operator:limits:${scope}`;
+        if (req.method === "GET") {
+          const stored = await redis.get(key);
+          return reply.send(success({ limits: stored ? JSON.parse(stored) : {} }, String(req.headers["x-request-id"])));
+        }
+        if (req.method === "PUT" || req.method === "POST") {
+          const parsed = aviatorOperatorLimitsSchema.safeParse(req.body);
+          if (!parsed.success) {
+            return denyAviator(reply, 422, AVIATOR_ERROR_CODES.VALIDATION_FAILED, "invalid limits payload", ERROR_CODES.VALIDATION_ERROR);
+          }
+          await redis.set(key, JSON.stringify(parsed.data));
+          return reply.send(success({ limits: parsed.data }, String(req.headers["x-request-id"])));
+        }
+      }
+
+      if (path === "/v1/operator/config") {
+        const key = "aviator:operator:config:global";
+        if (req.method === "GET") {
+          const stored = await redis.get(key);
+          return reply.send(success({ config: stored ? JSON.parse(stored) : {} }, String(req.headers["x-request-id"])));
+        }
+        if (req.method === "PUT" || req.method === "POST") {
+          const parsed = aviatorOperatorConfigSchema.safeParse(req.body);
+          if (!parsed.success) {
+            return denyAviator(reply, 422, AVIATOR_ERROR_CODES.VALIDATION_FAILED, "invalid config payload", ERROR_CODES.VALIDATION_ERROR);
+          }
+          await redis.set(key, JSON.stringify(parsed.data));
+          return reply.send(success({ config: parsed.data }, String(req.headers["x-request-id"])));
+        }
+      }
+
+      const blockMatch = path.match(/^\/v1\/operator\/players\/([^/]+)\/block$/);
+      if (blockMatch && req.method === "POST") {
+        if (!idSchema.safeParse(blockMatch[1]).success) {
+          return denyAviator(reply, 422, AVIATOR_ERROR_CODES.VALIDATION_FAILED, "invalid player id", ERROR_CODES.VALIDATION_ERROR);
+        }
+        const parsed = aviatorOperatorBlockSchema.safeParse(req.body);
+        if (!parsed.success) {
+          return denyAviator(reply, 422, AVIATOR_ERROR_CODES.VALIDATION_FAILED, "invalid block payload", ERROR_CODES.VALIDATION_ERROR);
+        }
+        const key = `aviator:operator:block:${blockMatch[1]}`;
+        const until = parsed.data.until ? Date.parse(parsed.data.until) : Number.NaN;
+        if (Number.isFinite(until) && until > Date.now()) {
+          await redis.set(key, parsed.data.reason, "EX", Math.ceil((until - Date.now()) / 1000));
+        } else {
+          // selfExclusion is permanent; all other reasons without a valid
+          // future `until` are also kept until an operator clears them.
+          await redis.set(key, parsed.data.reason);
+        }
+        return reply.code(201).send(success({ playerId: blockMatch[1], blocked: true }, String(req.headers["x-request-id"])));
+      }
+
+      if (path === "/v1/operator/freebets" && req.method === "POST") {
+        const parsed = aviatorOperatorFreebetSchema.safeParse(req.body);
+        if (!parsed.success) {
+          return denyAviator(reply, 422, AVIATOR_ERROR_CODES.VALIDATION_FAILED, "invalid freebet payload", ERROR_CODES.VALIDATION_ERROR);
+        }
+        if (!env.WALLET_URL) return denyAviator(reply, 503, AVIATOR_ERROR_CODES.WALLET_UNAVAILABLE, "wallet upstream not configured", ERROR_CODES.SERVICE_UNAVAILABLE);
+        const rewardId = parsed.data.promoCode
+          ?? createHash("sha256").update(JSON.stringify(parsed.data)).digest("hex").slice(0, 32);
+        const target = new URL(`${env.WALLET_URL}/internal/wallet/credit-bonus`);
+        try {
+          const res = await proxy(target.toString(), {
+            method: "POST",
+            headers: { ...headers, "x-service-token": env.SERVICE_TOKEN },
+            body: JSON.stringify({
+              userId: parsed.data.playerId,
+              amount: parsed.data.amount,
+              rewardId,
+              reason: "operator freebet (play money)",
+            }),
+          });
+          return sendUpstream(reply, res);
+        } catch {
+          return denyAviator(reply, 502, AVIATOR_ERROR_CODES.WALLET_UNAVAILABLE, "wallet unreachable", ERROR_CODES.SERVICE_UNAVAILABLE);
+        }
+      }
+
+      return denyAviator(reply, 404, "NOT_FOUND", "unknown operator route", ERROR_CODES.NOT_FOUND);
+    }
+
+    // Root-level prompt 1 player REST paths are rewritten to the Game adapter.
+    // The JWT/session gate above has already run, so the identity headers below
+    // are the same ones canonical player routes receive.
+    const playerTarget = aviatorPlayerTarget(path, search);
+    if (playerTarget && env.GAME_URL) {
+      const headers: Record<string, string> = {
+        "x-request-id": String(req.headers["x-request-id"] ?? ""),
+        "authorization": req.headers.authorization ?? "",
+      };
+      if (req.gateway) {
+        headers["x-user-id"] = req.gateway.userId;
+        headers["x-device-id"] = req.gateway.deviceId ?? "";
+        if (req.gateway.sessionId) headers["x-session-id"] = req.gateway.sessionId;
+        headers["x-user-role"] = req.gateway.role;
+      }
+      const contentType = req.headers["content-type"];
+      if (typeof contentType === "string") headers["content-type"] = contentType;
+      const idempotencyKey = req.headers["idempotency-key"];
+      if (typeof idempotencyKey === "string" && idempotencyKey.length > 0) headers["idempotency-key"] = idempotencyKey;
+      headers["x-forwarded-for"] = canonicalClientIp(
+        req.headers as Record<string, unknown>,
+        req.socket.remoteAddress ?? undefined,
+        parseTrustedProxies(env.TRUSTED_PROXY_IPS),
+      );
+      try {
+        return sendUpstream(reply, await proxy(new URL(`${env.GAME_URL}${playerTarget}`).toString(), {
+          method: req.method,
+          headers,
+          body: ["GET", "HEAD"].includes(req.method) || req.body === undefined ? undefined : JSON.stringify(req.body),
+        }));
+      } catch {
+        return deny(reply, 502, ERROR_CODES.SERVICE_UNAVAILABLE, "upstream unreachable");
+      }
+    }
+
     const [, , prefix] = path.split("/");
     if (prefix && ROUTE_MAP[prefix] && env[ROUTE_MAP[prefix]]) {
       const upstream = env[ROUTE_MAP[prefix]];
@@ -789,18 +1228,20 @@ export async function buildGateway(opts: GatewayBuildOptions): Promise<FastifyIn
         ...(req.headers["x-totp"] ? { "x-totp": String(req.headers["x-totp"]) } : {}),
       };
       /**
-       * Balance-changing routes carry their replay key in the standard header.
-       * The strict whitelist otherwise drops it, leaving services to fall back
-       * to the legacy body field -- which a retry can change. Forward it
-       * verbatim; the receiving service owns UUIDv4 validation and replay.
+       * REST prompt §1 / 02_API.md: balance-changing requests carry the
+       * standard `Idempotency-Key` header. The gateway proxies a strict header
+       * whitelist, so without this line the key never reached a service even
+       * when the client sent it; the service fell back to a body field, which
+       * is not the contract. Each service validates the value (UUIDv4) and
+       * uses it for replay protection.
        */
       const idempotencyKey = req.headers["idempotency-key"];
       if (typeof idempotencyKey === "string" && idempotencyKey.length > 0) {
         headers["idempotency-key"] = idempotencyKey;
       }
-      // Provider webhooks authenticate with an HMAC in these headers. The
-      // normal strict whitelist must not drop them for the payment service's
-      // signature check, or legitimate callbacks can never credit a deposit.
+      // Provider webhooks authenticate with an HMAC in these headers. A strict
+      // whitelist is correct for normal traffic, but dropping them here meant
+      // Payment could never verify a single callback through the gateway.
       if (path.startsWith("/v1/payments/webhook/")) {
         for (const name of ["x-signature", "x-provider-signature"]) {
           const value = req.headers[name];
@@ -813,6 +1254,13 @@ export async function buildGateway(opts: GatewayBuildOptions): Promise<FastifyIn
       if (req.gateway && !isAdminPath) {
         headers["x-user-id"] = req.gateway.userId;
         headers["x-device-id"] = req.gateway.deviceId ?? "";
+        // Best-effort browser fingerprint from the SPA, forwarded verbatim only
+        // when it is a fixed-length digest: downstream risk checks cluster on
+        // it, but it must never become a second token-carrying header.
+        const fingerprint = req.headers["x-device-fingerprint"];
+        if (typeof fingerprint === "string" && /^[a-f0-9]{8,64}$/i.test(fingerprint)) {
+          headers["x-device-fingerprint"] = fingerprint;
+        }
         // Auth's `/v1/auth/logout` revokes only this session when the id is
         // present; without it it fell back to revoking every session of the
         // player, so signing out one device signed out all of them.

@@ -9,6 +9,7 @@ import {
   RequireAuth,
 } from "../features/auth/auth-screens.js";
 export { GuestOnly, RequireAuth, authReturnPath } from "../features/auth/auth-screens.js";
+import { UpdateGate } from "../features/auth/update-gate.js";
 import { PublicHome } from "../features/landing/landing-screen.js";
 import { TransitionEngine, RouteStage } from "../components/transition/transition-engine.js";
 import { RouteSkeleton } from "../components/loading/loader.js";
@@ -63,15 +64,20 @@ const page = (node: ReactNode) => <MotionPage className="min-h-full">{node}</Mot
 export function AppRouter() {
   return (
     <BrowserRouter>
-      <TransitionEngine>
-        <RouteStage>
-          <Routes>
-        <Route path="/login" element={page(<GuestOnly><LoginScreen /></GuestOnly>)} />
-        <Route path="/register" element={page(<GuestOnly><RegisterScreen /></GuestOnly>)} />
-        <Route path="/forgot" element={page(<GuestOnly><ForgotPasswordScreen /></GuestOnly>)} />
-        {/* The public hero owns its own static LCP paint; a motion wrapper here
-            would add main-thread work before the first interaction. */}
-        <Route path="/" element={<PublicHome />} />
+      {/* Every entry point -- /login, /register, legal pages, deep links --
+          passes the same mandatory-update decision. Keeping the gate inside
+          the splash let a deep link to /login establish a session on a build
+          the OTA service had marked mandatory. */}
+      <UpdateGate>
+        <TransitionEngine>
+          <RouteStage>
+            <Routes>
+              <Route path="/login" element={page(<GuestOnly><LoginScreen /></GuestOnly>)} />
+              <Route path="/register" element={page(<GuestOnly><RegisterScreen /></GuestOnly>)} />
+              <Route path="/forgot" element={page(<GuestOnly><ForgotPasswordScreen /></GuestOnly>)} />
+              {/* The public hero owns its own static LCP paint; a motion wrapper here
+                  would add main-thread work before the first interaction. */}
+              <Route path="/" element={<PublicHome />} />
         {/* Informational pages must be reachable before sign-in. The old landing
             links pointed at auth-gated routes and bounced to /login. */}
         <Route
@@ -142,9 +148,10 @@ export function AppRouter() {
             </RequireAuth>
           }
         />
-          </Routes>
-        </RouteStage>
-      </TransitionEngine>
+            </Routes>
+          </RouteStage>
+        </TransitionEngine>
+      </UpdateGate>
     </BrowserRouter>
   );
 }

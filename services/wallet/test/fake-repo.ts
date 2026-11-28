@@ -31,6 +31,19 @@ export class FakeWalletRepository implements WalletRepository {
     return this.wallets.find((w) => w.userId === userId) ?? null;
   }
 
+  closedUserIds = new Set<string>();
+
+  async closeWallet(userId: string): Promise<boolean> {
+    const wallet = await this.findWalletByUser(userId);
+    if (!wallet) return false;
+    this.closedUserIds.add(userId);
+    return true;
+  }
+
+  async isWalletClosed(userId: string): Promise<boolean> {
+    return this.closedUserIds.has(userId);
+  }
+
   /**
    * Written by the ledger stand-in, because the real `postMovement` writes the
    * transaction row inside the same transaction as the journal. A stand-in that
@@ -40,6 +53,7 @@ export class FakeWalletRepository implements WalletRepository {
    */
   async recordMovementRow(
     userId: string, type: string, signed: Decimal, balanceAfter: Decimal, idempotencyKey: string,
+    referenceType = "bet", referenceId: string | null = null,
   ): Promise<void> {
     const wallet = this.wallets.find((w) => w.userId === userId);
     if (!wallet) throw new Error(`no wallet for ${userId}`);
@@ -50,8 +64,8 @@ export class FakeWalletRepository implements WalletRepository {
       type: type as WalletTxRow["type"],
       amount: toMoney(signed),
       balanceAfter: toMoney(balanceAfter),
-      referenceType: "bet",
-      referenceId: null,
+      referenceType,
+      referenceId,
       idempotencyKey,
       createdAt: new Date().toISOString(),
     });
@@ -59,6 +73,10 @@ export class FakeWalletRepository implements WalletRepository {
 
   async getTransactionByIdempotencyKey(key: string): Promise<WalletTxRow | null> {
     return this.txs.find((t) => t.idempotencyKey === key) ?? null;
+  }
+
+  async findUserByWalletId(walletId: string): Promise<string | null> {
+    return this.wallets.find((w) => w.id === walletId)?.userId ?? null;
   }
 
   async applyMovement(input: WalletMovementInput, signed: Money): Promise<WalletMovementResult> {
