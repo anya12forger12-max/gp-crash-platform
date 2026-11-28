@@ -1,9 +1,85 @@
-import { defineConfig, type ServerOptions } from "vite";
+import { defineConfig, type Plugin, type ServerOptions } from "vite";
 import react from "@vitejs/plugin-react";
 import javascriptObfuscator from "vite-plugin-javascript-obfuscator";
 import { readFileSync } from "node:fs";
 
 const gateway = process.env.VITE_API_URL ?? "http://localhost:8080";
+
+type HostHeader = string | string[] | undefined;
+type GuardRequest = { headers?: { host?: HostHeader } };
+type GuardResponse = {
+  statusCode: number;
+  setHeader(name: string, value: string): unknown;
+  end(body?: string): unknown;
+};
+type GuardSocket = { write(data: string): unknown; destroy(): unknown };
+
+/**
+ * Normalise a Host header to a bare lowercase hostname (IPv6 brackets and an
+ * optional port removed) so comparison with the single tunnel hostname is
+ * exact. Array-valued headers are not meaningful for Host, but taking the
+ * first entry keeps this fail-closed rather than throwing.
+ */
+export function requestHostAllowed(hostHeader: HostHeader, allowedHosts?: string[]): boolean {
+  const raw = Array.isArray(hostHeader) ? hostHeader[0] ?? "" : hostHeader ?? "";
+  const host = raw.trim().toLowerCase().replace(/:\d+$/, "").replace(/^\[/, "").replace(/\]$/, "");
+  // Local development is always legitimate; DNS rebinding uses the attacker's
+  // own hostname, which can never be one of these.
+  if (host === "localhost" || host === "127.0.0.1" || host === "::1") return true;
+  return Boolean(host && allowedHosts?.includes(host));
+}
+
+/**
+ * This repo pins Vite 5.4.8. `server.allowedHosts` only exists from 5.4.12 /
+ * 6.0.9 (GHSA-vg6x-rcgg-rjx6); on 5.4.8 the key is silently ignored, so the
+ * config object alone does not stop a rebinding attack. Enforce it on the
+ * actual HTTP request path.
+ */
+export function demoHostGuardMiddleware(allowedHosts?: string[]) {
+  return (req: GuardRequest, res: GuardResponse, next: () => void): void => {
+    if (requestHostAllowed(req.headers?.host, allowedHosts)) {
+      next();
+      return;
+    }
+    res.statusCode = 403;
+    res.setHeader("Content-Type", "text/plain; charset=utf-8");
+    res.end("Forbidden: unexpected Host header\n");
+  };
+}
+
+/**
+ * Connect middlewares never see HTTP `upgrade` requests, so the HMR and /ws
+ * WebSockets need the same check on the raw server. `prependListener` puts this
+ * ahead of Vite's own upgrade listeners, so a rejected socket is closed before
+ * either HMR or the gateway proxy can accept it.
+ */
+export function demoHostGuardUpgrade(allowedHosts?: string[]) {
+  return (req: GuardRequest, socket: GuardSocket): boolean => {
+    if (requestHostAllowed(req.headers?.host, allowedHosts)) return false;
+    socket.write("HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
+    socket.destroy();
+    return true;
+  };
+}
+
+function demoHostGuardPlugin(allowedHosts?: string[]): Plugin {
+  return {
+    name: "gp-demo-host-guard",
+    apply: "serve",
+    configureServer(server) {
+      server.middlewares.use(demoHostGuardMiddleware(allowedHosts));
+      const httpServer = server.httpServer;
+      if (httpServer) {
+        const guard = demoHostGuardUpgrade(allowedHosts);
+        httpServer.prependListener("upgrade", (req, socket) => {
+          guard(req, socket);
+        });
+      }
+    },
+  };
+}
+
+const demoTunnelHosts = demoTunnelAllowedHosts();
 
 /**
  * A demo tunnel must name exactly one concrete hostname.
@@ -115,7 +191,9 @@ const server: ServerOptions & { allowedHosts?: string[] | true } = {
   // Demo tunnels (localhost.run, Serveo) reach the dev server through a
   // generated hostname. Allow only that exact host when explicitly opted in;
   // `true` would accept any Host header and reintroduce DNS rebinding.
-  allowedHosts: demoTunnelAllowedHosts(),
+  // Kept for Vite versions that implement it; the plugin below enforces the
+  // same rule on the pinned 5.4.8 runtime.
+  allowedHosts: demoTunnelHosts,
   proxy: {
     // dev server talks to the api-gateway so the player app uses one origin.
     // Strip client-supplied forwarding headers on both routes: the gateway
@@ -131,6 +209,7 @@ const server: ServerOptions & { allowedHosts?: string[] | true } = {
 export default defineConfig({
   plugins: [
     react(),
+    demoHostGuardPlugin(demoTunnelHosts),
     ...(process.env.VITEST !== "true"
       ? [
           javascriptObfuscator({
