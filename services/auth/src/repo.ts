@@ -262,9 +262,12 @@ export class PgAuthRepository implements AuthRepository {
     // GDPR right-to-erasure: anonymise PII, revoke all sessions/devices/resets,
     // and mark the account closed. Financial ledger rows are retained (with
     // user_id retained for audit) — only the identity data is erased.
-    await this.pool.query("DELETE FROM auth_sessions WHERE user_id = $1", [userId]);
-    await this.pool.query("DELETE FROM auth_devices WHERE user_id = $1", [userId]);
-    await this.pool.query("DELETE FROM auth_password_resets WHERE user_id = $1", [userId]);
+    // The auth schema creates `sessions`, `devices` and `password_resets`;
+    // the auth_* names never existed, so the first DELETE threw and account
+    // closure returned 500 with the player's identity data still intact.
+    await this.pool.query("DELETE FROM sessions WHERE user_id = $1", [userId]);
+    await this.pool.query("DELETE FROM devices WHERE user_id = $1", [userId]);
+    await this.pool.query("DELETE FROM password_resets WHERE user_id = $1", [userId]);
     await this.pool.query(
       "UPDATE users SET status = 'deleted', username = NULL, email = NULL, phone = NULL, avatar_url = NULL, updated_at = now() WHERE id = $1",
       [userId],

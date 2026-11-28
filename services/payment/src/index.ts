@@ -61,6 +61,8 @@ const wallet = env.WALLET_URL
         userId: string;
         amount: string;
         type: string;
+        referenceType: string;
+        referenceId: string;
         idempotencyKey: string;
       }): Promise<{ ok: boolean; code?: string; message?: string }> => {
         try {

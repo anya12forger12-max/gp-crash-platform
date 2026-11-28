@@ -5,7 +5,7 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { findDeployArtifactIssues, findEnvExampleIssues, findMissingScripts } from "./deploy-readiness-check.mjs";
+import { findDeployArtifactIssues, findEnvExampleIssues, findMissingScripts, findServiceEnvExampleIssues } from "./deploy-readiness-check.mjs";
 
 test("package scripts must point at files that exist and use Compose v2", () => {
   const root = mkdtempSync(path.join(tmpdir(), "gp-deploy-check-"));
@@ -80,6 +80,29 @@ test(".env.example matches local Postgres and the real OTA/web variables", () =>
 test("the committed .env.example is consistent with the committed setup", () => {
   const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
   assert.deepEqual(findEnvExampleIssues(root), []);
+});
+
+test("service env templates match their image port and env schema", () => {
+  const root = mkdtempSync(path.join(tmpdir(), "gp-service-env-check-"));
+  try {
+    assert.deepEqual(findServiceEnvExampleIssues(root), []);
+    const dir = path.join(root, "services", "chat");
+    mkdirSync(dir, { recursive: true });
+    mkdirSync(path.join(dir, "src"));
+    writeFileSync(path.join(dir, "Dockerfile"), "ENV PORT=3016\n");
+    writeFileSync(path.join(dir, "src", "env.ts"), "DATABASE_URL: z.string().url(),\n");
+    writeFileSync(path.join(dir, ".env.example"), "PORT=3002\n");
+    const issues = findServiceEnvExampleIssues(root);
+    assert.ok(issues.some((issue) => issue.includes("PORT 3002 does not match Dockerfile PORT 3016")));
+    assert.ok(issues.some((issue) => issue.includes("missing DATABASE_URL")));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("the committed service env templates are smoke-testable", () => {
+  const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+  assert.deepEqual(findServiceEnvExampleIssues(root), []);
 });
 
 test("production deploy artifacts exist and are wired to real commands", () => {

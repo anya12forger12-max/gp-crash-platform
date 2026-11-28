@@ -104,6 +104,38 @@ export function findEnvExampleIssues(root = ROOT) {
   return issues;
 }
 
+/**
+ * Service-level env examples are passed straight to `docker run --env-file` by
+ * scripts/image-smoke-check.sh. A stale PORT makes the probe the Dockerfile
+ * healthcheck cannot reach, and a missing DATABASE_URL makes env parsing fail
+ * before the service boots. Compare each template with its own schema and image.
+ */
+export function findServiceEnvExampleIssues(root = ROOT) {
+  const issues = [];
+  const dir = path.join(root, "services");
+  if (!existsSync(dir)) return issues;
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    const svc = entry.name;
+    const example = path.join(dir, svc, ".env.example");
+    if (!existsSync(example)) continue;
+    const text = readFileSync(example, "utf8");
+    const dockerfile = path.join(dir, svc, "Dockerfile");
+    if (existsSync(dockerfile)) {
+      const imagePort = readFileSync(dockerfile, "utf8").match(/^ENV PORT=(\d+)/m);
+      const examplePort = text.match(/^PORT=(\d+)/m);
+      if (imagePort && examplePort && imagePort[1] !== examplePort[1]) {
+        issues.push(`${svc}/.env.example PORT ${examplePort[1]} does not match Dockerfile PORT ${imagePort[1]}`);
+      }
+    }
+    const schema = path.join(dir, svc, "src", "env.ts");
+    if (existsSync(schema) && /^\s*DATABASE_URL:\s*z\./m.test(readFileSync(schema, "utf8")) && !/^DATABASE_URL=/m.test(text)) {
+      issues.push(`${svc}/.env.example is missing DATABASE_URL required by its env schema`);
+    }
+  }
+  return issues;
+}
+
 /** Keep the documented deployment surface present and wired to real commands. */
 export function findDeployArtifactIssues(root = ROOT) {
   const issues = [];
@@ -149,6 +181,13 @@ export function findDeployArtifactIssues(root = ROOT) {
     "services/tournaments/src/app.ts": ["releaseEntry(t.id, reserved.entryId)"],
     "services/tournaments/src/repo.ts": ["releaseEntry"],
     "services/wallet/migrations/006_currency_coin.cjs": ["FOR dup IN"],
+    "services/payment/src/app.ts": ["referenceId: paymentId", "referenceType: \"payment\""],
+    "services/payment/src/index.ts": ["referenceId: string"],
+    "services/auth/src/repo.ts": ["DELETE FROM sessions", "DELETE FROM password_resets"],
+    "services/auth/migrations/003_anonymisable_username.cjs": ["notNull: false"],
+    "services/api-gateway/src/app.ts": ["\"/docs\",", "consolidatedOpenApi()"],
+    "services/api-gateway/Dockerfile": ["COPY services ./services"],
+    "services/api-gateway/package.json": ["\"yaml\": \"2.9.1\""],
   };
   for (const [file, needles] of Object.entries(required)) {
     const full = path.join(root, file);
@@ -196,7 +235,7 @@ export function findDeployArtifactIssues(root = ROOT) {
 
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isMain) {
-  const issues = [...findMissingScripts(), ...findEnvExampleIssues(), ...findDeployArtifactIssues()];
+  const issues = [...findMissingScripts(), ...findEnvExampleIssues(), ...findServiceEnvExampleIssues(), ...findDeployArtifactIssues()];
   if (issues.length) {
     for (const item of issues) console.error(`deploy-readiness issue: ${item}`);
     process.exitCode = 1;
