@@ -10,6 +10,29 @@ const DATABASE_URL = process.env.DATABASE_URL;
 const enabled = Boolean(DATABASE_URL);
 
 describe.skipIf(!enabled)("auth repo (integration)", () => {
+  it("claims cross-identifier registrations atomically under concurrency", async () => {
+    const pool = new pg.Pool({ connectionString: DATABASE_URL });
+    const repo = new PgAuthRepository(pool);
+    const suffix = Math.random().toString(36).slice(2, 8);
+    const phone = "+1 (415) 555-" + suffix.padStart(4, "0");
+    const digits = phone.replace(/[^0-9]/g, "");
+    const passwordHash = await hashPassword("integrationpass1");
+    const results = await Promise.all([
+      repo.createUserIfUnused({
+        id: newUuid(), username: digits, email: null, phone: null,
+        passwordHash, language: "en", theme: "dark",
+      }),
+      repo.createUserIfUnused({
+        id: newUuid(), username: "phoner_" + suffix, email: null, phone,
+        passwordHash, language: "en", theme: "dark",
+      }),
+    ]);
+    expect(results.filter((r) => r !== null)).toHaveLength(1);
+    const winner = results.find((r) => r !== null)!;
+    await pool.query("DELETE FROM users WHERE id = $1", [winner.id]);
+    await pool.end();
+  });
+
   it("upserts a device (conflict -> update, same row), links a session, and deletes cleanly", async () => {
     const pool = new pg.Pool({ connectionString: DATABASE_URL });
     const repo = new PgAuthRepository(pool);

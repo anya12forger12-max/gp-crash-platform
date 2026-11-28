@@ -535,6 +535,23 @@ describe("auth-service", () => {
     await app.close();
   });
 
+  it("lets only one of two concurrent cross-identifier registrations win", async () => {
+    const app = await buildApp();
+    const [first, second] = await Promise.all([
+      app.inject({
+        method: "POST", url: "/v1/auth/register",
+        payload: { ...registerBody, username: "14155550100" },
+      }),
+      app.inject({
+        method: "POST", url: "/v1/auth/register",
+        payload: { ...registerBody, username: "phoner", phone: "+1 (415) 555-0100" },
+      }),
+    ]);
+    expect([first.statusCode, second.statusCode].sort()).toEqual([201, 409]);
+    expect(repo.users).toHaveLength(1);
+    await app.close();
+  });
+
   it("resolves a login shared by a username and another account's email by explicit priority", async () => {
     const app = await buildApp();
     await app.inject({

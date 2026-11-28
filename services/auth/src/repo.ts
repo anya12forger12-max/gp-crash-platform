@@ -75,6 +75,16 @@ export interface AuthRepository {
     language: string;
     theme: string;
   }): Promise<AuthUserRow>;
+  /** Atomically claim all three identifiers; returns null if any is in use. */
+  createUserIfUnused(input: {
+    id: string;
+    username: string;
+    email: string | null;
+    phone: string | null;
+    passwordHash: string;
+    language: string;
+    theme: string;
+  }): Promise<AuthUserRow | null>;
   updatePassword(userId: string, passwordHash: string): Promise<void>;
   updateProfile(userId: string, patch: { username?: string; avatarUrl?: string | null }): Promise<AuthUserRow | null>;
   updateSettings(userId: string, patch: { language?: string; theme?: string }): Promise<AuthUserRow | null>;
@@ -238,6 +248,56 @@ export class PgAuthRepository implements AuthRepository {
       ],
     );
     return rowToUser(res.rows[0] as Record<string, unknown>);
+  }
+
+  async createUserIfUnused(input: {
+    id: string;
+    username: string;
+    email: string | null;
+    phone: string | null;
+    passwordHash: string;
+    language: string;
+    theme: string;
+  }): Promise<AuthUserRow | null> {
+    const username = canonicalUsername(input.username);
+    const email = input.email === null ? null : canonicalEmail(input.email);
+    const phone = input.phone === null ? null : canonicalPhone(input.phone);
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      // Advisory locks are keyed by the canonical identifier itself, so a
+      // username and another account's formatted phone contend on the same
+      // key. Sort to give concurrent registrations a stable lock order.
+      const identifiers = [...new Set([username, email, phone].filter((v): v is string => Boolean(v)))].sort();
+      for (const identifier of identifiers) {
+        await client.query("SELECT pg_advisory_xact_lock(hashtext($1))", [identifier]);
+      }
+      const collision = await client.query(
+        `SELECT 1 FROM users
+          WHERE username = $1
+             OR (email IS NOT NULL AND lower(email) = $2)
+             OR (phone IS NOT NULL AND ${normalizedPhoneSql("phone")} = ${normalizedPhoneSql("$3")})
+          LIMIT 1`,
+        [username, email ?? "", phone ?? ""],
+      );
+      if (collision.rowCount) {
+        await client.query("ROLLBACK");
+        return null;
+      }
+      const res = await client.query(
+        `INSERT INTO users (id, username, email, phone, password_hash, status, role, language, theme, avatar_url, created_at, updated_at)
+         VALUES ($1,$2,$3,$4,$5,'active','player',$6,$7,NULL,now(),now())
+         RETURNING ${ROW_USER}`,
+        [input.id, username, email, phone, input.passwordHash, input.language, input.theme],
+      );
+      await client.query("COMMIT");
+      return rowToUser(res.rows[0] as Record<string, unknown>);
+    } catch (err) {
+      await client.query("ROLLBACK");
+      throw err;
+    } finally {
+      client.release();
+    }
   }
 
   async updatePassword(userId: string, passwordHash: string): Promise<void> {

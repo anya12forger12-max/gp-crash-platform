@@ -242,7 +242,11 @@ export async function buildAuthService(opts: AuthBuildOptions): Promise<FastifyI
       return deny(reply, 409, ERROR_CODES.DUPLICATE, "an account with those details already exists");
     }
 
-    const user = await repo.createUser({
+    // The preflight checks above give a fast, non-enumerating 409, but only
+    // this transactionally locked claim is authoritative: a concurrent pair of
+    // registrations can otherwise both pass the checks and create a username
+    // that shadows another account's phone login.
+    const user = await repo.createUserIfUnused({
       id: newUuid(),
       username: body.username,
       email: body.email ?? null,
@@ -251,6 +255,9 @@ export async function buildAuthService(opts: AuthBuildOptions): Promise<FastifyI
       language: "en",
       theme: "dark",
     });
+    if (!user) {
+      return deny(reply, 409, ERROR_CODES.DUPLICATE, "an account with those details already exists");
+    }
 
     const issued = await issueTokens(user, body.deviceId, req.ip, body.appVersion);
 
