@@ -1,0 +1,13 @@
+[Unit]
+Description=GP Crash audit runtime (services, public listener, gateway watchdog)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+KillMode=none
+ExecStart=/home/anya/gp-start-runtime.sh
+
+[Install]
+WantedBy=default.target

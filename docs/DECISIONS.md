@@ -1047,3 +1047,28 @@ Three go/no-go decisions resolved:
   trust model). The payment-event and admin-audit patches conflict with this
   branch's stricter, independently tested implementations and were not forced.
   The divergent aviator/win2x product commits remain out of scope.
+
+## Operational automation snapshot (2026-11-28)
+- **Runtime fixes are versioned as documentation, not as executable secrets.**
+  The tunnel refresh/watchdog, cold-start wrapper, hardened nginx listener,
+  payment activation helper, physical-device verifier, systemd unit, and public
+  APK record are copied into `ops/` as a deployment snapshot. Host-specific
+  absolute paths are retained so the copy matches the live audit runtime, but
+  the launcher is sanitized to `REPLACE_WITH_*` placeholders and the real
+  launcher, `.env` files, signing keystore, and payout credentials remain
+  outside git. This keeps the recovery procedure reviewable without making the
+  public source branch a secret store.
+- **The ops snapshot documents the pointer-based deployment.** The published v7
+  APKs were built from `fix/audit-findings` and read `gateway-url.txt`; this
+  feature branch uses the newer `VITE_GATEWAY_MANIFEST_URL` gist manifest. The
+  two discovery mechanisms are deliberately not mixed in one build, and
+  `ops/README.md` states which deployment each applies to.
+- **Gateway rotation is automated end to end.** Quick Tunnel publishes the
+  replacement origin before retiring the old one, keeps the old tunnel alive
+  for the raw CDN's five-minute cache window, verifies the new value through
+  the GitHub API, and is retried by a PID-validated watchdog every 45 seconds.
+  A systemd user unit with lingering restarts the whole chain after a reboot,
+  so tunnel or machine restarts need no manual pointer edit or APK rebuild.
+- **Payment remains fail-closed in the snapshot.** The helper only starts the
+  payment service from a mode-600 env file with a real HTTPS payout provider;
+  localhost and placeholder URLs are refused. No dummy payout rail was added.
