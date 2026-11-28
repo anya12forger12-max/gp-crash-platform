@@ -211,11 +211,27 @@ export function findDeployArtifactIssues(root = ROOT) {
     "apps/win2x/app/Http/Controllers/PagesController.php": ["settings->max_dep"],
     "apps/win2x/app/Http/Controllers/AdminController.php": ["new Process(['pm2'"],
     // A claim and the batch timer select uncredited commissions before calling
-    // the wallet. Without one shared per-referrer queue their idempotency keys
-    // describe different id sets and the wallet pays the same rows twice.
-    "services/referral/src/credit-lock.ts": ["tails.get(referrerId) === tail"],
-    "services/referral/src/app.ts": ["withReferrerCreditLock(userId", "const wallet = deps.wallet"],
-    "services/referral/src/batch.ts": ["withReferrerCreditLock(referrerId"],
+    // the wallet. An in-process queue cannot serialise two pods during a
+    // rolling deploy, so production must use the shared Redis lock with a
+    // compare-and-delete release and both callers must re-read under it.
+    "services/referral/src/credit-lock.ts": [
+      "export class RedisCreditLock implements CreditLock",
+      "referral:credit-lock:",
+      'redis.call("get", KEYS[1]) == ARGV[1]',
+      "export function defaultCreditLock()",
+    ],
+    "services/referral/src/app.ts": [
+      "deps.creditLock ?? defaultCreditLock()",
+      "creditLock.withReferrerLock(userId",
+    ],
+    "services/referral/src/batch.ts": [
+      "creditLock.withReferrerLock(referrerId",
+      "repo.listUncreditedForReferrer(referrerId",
+    ],
+    "services/referral/src/index.ts": [
+      "new RedisCreditLock(redis)",
+      "runBatchCredit(repo, wallet, creditLock)",
+    ],
     // prependListener only closes the client socket: every other upgrade
     // listener still runs. Vite also adds its /ws proxy listener after these
     // hooks, so the guard has to intercept emit for all current/future listeners.

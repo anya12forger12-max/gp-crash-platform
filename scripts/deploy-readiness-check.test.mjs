@@ -122,22 +122,37 @@ test("Win2x Process calls use the symfony/process v8 array constructor", () => {
   }
 });
 
-test("referral claim and batch share the per-referrer credit lock", () => {
+test("referral claim and batch share the cross-pod Redis credit lock", () => {
   const root = mkdtempSync(path.join(tmpdir(), "gp-referral-lock-"));
   try {
     const dir = path.join(root, "services", "referral", "src");
     mkdirSync(dir, { recursive: true });
-    writeFileSync(path.join(dir, "credit-lock.ts"), "if (tails.get(referrerId) === tail) tails.delete(referrerId);");
-    writeFileSync(path.join(dir, "app.ts"), "const wallet = deps.wallet;\nreturn withReferrerCreditLock(userId, async () => wallet.credit());");
-    writeFileSync(path.join(dir, "batch.ts"), "await withReferrerCreditLock(referrerId, async () => wallet.credit());");
+    writeFileSync(path.join(dir, "credit-lock.ts"), [
+      "export class RedisCreditLock implements CreditLock {}",
+      "const key = `referral:credit-lock:${referrerId}`;",
+      'redis.call("get", KEYS[1]) == ARGV[1]',
+      "export function defaultCreditLock() {}",
+    ].join("\n"));
+    writeFileSync(path.join(dir, "app.ts"), [
+      "const creditLock = deps.creditLock ?? defaultCreditLock();",
+      "await creditLock.withReferrerLock(userId, async () => wallet.credit());",
+    ].join("\n"));
+    writeFileSync(path.join(dir, "batch.ts"), [
+      "await creditLock.withReferrerLock(referrerId, async () =>",
+      "  repo.listUncreditedForReferrer(referrerId, 500));",
+    ].join("\n"));
+    writeFileSync(path.join(dir, "index.ts"), [
+      "const creditLock = new RedisCreditLock(redis);",
+      "await runBatchCredit(repo, wallet, creditLock);",
+    ].join("\n"));
     const good = findDeployArtifactIssues(root);
-    assert.ok(!good.some((issue) => issue.includes("does not contain withReferrerCreditLock")));
+    assert.ok(!good.some((issue) => issue.includes("services/referral/src/")));
 
     writeFileSync(path.join(dir, "app.ts"), "const wallet = deps.wallet;\nreturn wallet.credit();");
     writeFileSync(path.join(dir, "batch.ts"), "await wallet.credit();");
     const bad = findDeployArtifactIssues(root);
-    assert.ok(bad.some((issue) => issue.includes("app.ts does not contain withReferrerCreditLock(userId")));
-    assert.ok(bad.some((issue) => issue.includes("batch.ts does not contain withReferrerCreditLock(referrerId")));
+    assert.ok(bad.some((issue) => issue.includes("app.ts does not contain creditLock.withReferrerLock(userId")));
+    assert.ok(bad.some((issue) => issue.includes("batch.ts does not contain creditLock.withReferrerLock(referrerId")));
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
