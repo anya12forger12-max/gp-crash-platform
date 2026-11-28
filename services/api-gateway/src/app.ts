@@ -35,6 +35,51 @@ import {
   type ApiSuccessResponse,
 } from "@gp/shared-types";
 
+/**
+ * Matches Fastify's default `bodyLimit` (1 MiB). Fastify enforces that limit in
+ * the content-type parser, which runs *after* `preParsing`. The raw-body hook
+ * therefore needs its own bound, or an unauthenticated chunked request can
+ * drain an unbounded amount into memory before any 413 is produced.
+ */
+const WEBHOOK_RAW_BODY_LIMIT = 1024 * 1024;
+
+function oversizedRawBody(payload: unknown): Error {
+  // Stop the incoming stream as well, so a slow chunked sender cannot keep a
+  // socket open while the error response is written.
+  const stream = payload as { destroy?: (error?: Error) => void } | null | undefined;
+  stream?.destroy?.();
+  const error = new Error("Request body is too large") as Error & { statusCode: number; code: string };
+  error.statusCode = 413;
+  error.code = "FST_ERR_CTP_BODY_TOO_LARGE";
+  return error;
+}
+
+/**
+ * Read the exact signed bytes, but never buffer more than `limit`. Exported so
+ * the chunked-read cap can be tested without a real socket (test clients
+ * otherwise synthesise a Content-Length for stream payloads).
+ */
+export async function captureRawSignedBody(
+  payload: string | Buffer | AsyncIterable<Buffer>,
+  limit = WEBHOOK_RAW_BODY_LIMIT,
+): Promise<Buffer> {
+  const chunks: Buffer[] = [];
+  let received = 0;
+  const append = (chunk: Buffer): void => {
+    received += chunk.length;
+    if (received > limit) throw oversizedRawBody(payload);
+    chunks.push(chunk);
+  };
+  if (typeof payload === "string") {
+    append(Buffer.from(payload, "utf8"));
+  } else if (Buffer.isBuffer(payload)) {
+    append(payload);
+  } else {
+    for await (const chunk of payload) append(Buffer.from(chunk));
+  }
+  return Buffer.concat(chunks);
+}
+
 declare module "fastify" {
   interface FastifyRequest {
     gateway?: GatewayContext;
@@ -586,15 +631,16 @@ export async function buildGateway(opts: GatewayBuildOptions): Promise<FastifyIn
     const path = req.url?.split("?")[0] ?? "";
     if (!path.startsWith("/v1/payments/webhook/") && !path.startsWith("/v1/operator/")) return payload;
     if (!payload) return payload;
-    const chunks: Buffer[] = [];
-    if (typeof payload === "string") {
-      chunks.push(Buffer.from(payload, "utf8"));
-    } else if (Buffer.isBuffer(payload)) {
-      chunks.push(payload);
-    } else {
-      for await (const chunk of payload as AsyncIterable<Buffer>) chunks.push(Buffer.from(chunk));
+
+    // A declared length is checked before reading anything. Chunked requests
+    // have no length, so the per-chunk cap in captureRawSignedBody is the real
+    // defence.
+    const declaredLength = Number(req.headers["content-length"]);
+    if (Number.isFinite(declaredLength) && declaredLength > WEBHOOK_RAW_BODY_LIMIT) {
+      throw oversizedRawBody(payload);
     }
-    const raw = Buffer.concat(chunks);
+
+    const raw = await captureRawSignedBody(payload as string | Buffer | AsyncIterable<Buffer>);
     req.rawBody = raw.toString("utf8");
     return Readable.from([raw]);
   });

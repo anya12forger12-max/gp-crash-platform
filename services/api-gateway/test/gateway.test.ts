@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import jwt from "jsonwebtoken";
 import Redis from "ioredis-mock";
 import { gatewayEnvSchema } from "../src/env.js";
-import { buildGateway, socketUpgradeRateLimit } from "../src/app.js";
+import { buildGateway, captureRawSignedBody, socketUpgradeRateLimit } from "../src/app.js";
 
 const ADMIN_JWT_SECRET = "fedcba9876543210";
 
@@ -575,6 +575,22 @@ describe("api-gateway", () => {
       await app.close();
     });
 
+    it("rejects an oversized signed body before buffering it", async () => {
+      const proxy = fakeUpstream({ body: JSON.stringify({ success: true }) });
+      const app = await buildGateway({ responsibleGaming: async () => ({ allowed: true }), env, redis: new Redis(), proxy });
+      for (const url of ["/v1/payments/webhook/crypto", "/v1/operator/config"]) {
+        const res = await app.inject({
+          method: "POST",
+          url,
+          headers: { "content-type": "application/json" },
+          payload: "A".repeat(1024 * 1024 + 1),
+        });
+        expect(res.statusCode).toBe(413);
+      }
+      expect(proxy).not.toHaveBeenCalled();
+      await app.close();
+    });
+
     it("does not rate limit /v1/app/version (unauthenticated, NAT fan-out)", async () => {
       const proxy = fakeUpstream({ body: JSON.stringify({ version: "1.0.0" }) });
       const app = await buildGateway({ responsibleGaming: async () => ({ allowed: true }), env: { ...env, PUBLIC_RATE_LIMIT_MAX_REQUESTS: 2 },
@@ -946,5 +962,27 @@ describe("api-gateway", () => {
     expect((await limit("198.51.100.1")).allowed).toBe(false);
     // a different client must not inherit the first client's exhausted budget
     expect((await limit("198.51.100.2")).allowed).toBe(true);
+  });
+});
+
+describe("raw signed body buffering", () => {
+  it("preserves the exact bytes of a normal body", async () => {
+    const raw = '{ "eventId": "evt-2", "memo": "café" }';
+    expect((await captureRawSignedBody(raw)).toString("utf8")).toBe(raw);
+    expect((await captureRawSignedBody(Buffer.from(raw))).toString("utf8")).toBe(raw);
+  });
+
+  it("stops reading a chunked stream as soon as the cap is exceeded", async () => {
+    let chunksRead = 0;
+    async function* chunked(): AsyncGenerator<Buffer> {
+      chunksRead++;
+      yield Buffer.alloc(600, 65);
+      chunksRead++;
+      yield Buffer.alloc(600, 66);
+      chunksRead++;
+      yield Buffer.alloc(600, 67); // must never be consumed
+    }
+    await expect(captureRawSignedBody(chunked(), 1000)).rejects.toMatchObject({ statusCode: 413 });
+    expect(chunksRead).toBe(2);
   });
 });
