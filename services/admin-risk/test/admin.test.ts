@@ -4,7 +4,7 @@ import bcrypt from "bcryptjs";
 import TypeRedis from "ioredis";
 import RedisMock from "ioredis-mock";
 import { adminRiskEnvSchema, type AdminRiskEnv } from "../src/env.js";
-import { buildAdminService } from "../src/app.js";
+import { AuthInternalClient, buildAdminService } from "../src/app.js";
 import { FakeAdminRiskRepository } from "./fake-repo.js";
 import { seedSuperAdmin } from "../src/seed.js";
 import { generateTotpSecret, totp } from "../src/totp.js";
@@ -745,6 +745,49 @@ describe("admin-risk-service", () => {
       } finally {
         repo.audit = realAudit;
       }
+    });
+  });
+
+  describe("internal peer path encoding", () => {
+    const okResponse = (): Response =>
+      ({ ok: true, status: 200, json: async () => ({ success: true, data: {} }) }) as unknown as Response;
+
+    const captureUrls = () => {
+      const urls: string[] = [];
+      const fetchImpl = (async (url: string | URL | Request) => {
+        urls.push(String(url));
+        return okResponse();
+      }) as unknown as typeof fetch;
+      return { urls, fetchImpl };
+    };
+
+    it("cannot redirect logout-all to the auth dormancy endpoint", async () => {
+      const { urls, fetchImpl } = captureUrls();
+      const app = await build({ fetchImpl });
+      const seed = await seedAdmin(repo, { role: "risk" });
+      const res = await app.inject({
+        method: "POST",
+        url: "/v1/admin/users/..%2Fdormancy%2Frun%3Fx/logout-all",
+        headers: { authorization: `Bearer ${tokenFor(seed.id, "risk")}` },
+      });
+      expect(res.statusCode).toBe(200);
+      expect(urls).toEqual([
+        `${env.AUTH_URL}/internal/users/%2E%2E%2Fdormancy%2Frun%3Fx/logout-all`,
+      ]);
+      expect(urls[0]).not.toContain("/internal/dormancy/run");
+      await app.close();
+    });
+
+    it("encodes dot segments and preserves ordinary UUID identifiers", async () => {
+      const { urls, fetchImpl } = captureUrls();
+      const api = new AuthInternalClient("http://auth:3001", "service-token", fetchImpl);
+      expect(await api.logoutAll("..")).toBe(true);
+      expect(urls[0]).toBe("http://auth:3001/internal/users/%2E%2E/logout-all");
+
+      urls.length = 0;
+      const id = "22222222-0000-4000-8000-000000000001";
+      expect(await api.logoutAll(id)).toBe(true);
+      expect(urls[0]).toBe(`http://auth:3001/internal/users/${id}/logout-all`);
     });
   });
 });
