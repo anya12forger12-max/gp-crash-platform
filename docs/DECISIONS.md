@@ -1083,6 +1083,8 @@ Three go/no-go decisions resolved:
   `keep-aviator-private.timer` was flipping `aviator-crash` back to private
   every 10 seconds, which made both raw APK URLs and `gateway-url.txt` return
   404 and caused pointer publication to fail. It is stopped and disabled rather
-  than deleted, and the conflict is recorded in `ops/PUBLIC-APK-LINK.md`. The
-  public download requirement is explicit, so a private-only policy cannot stay
-  enabled on the same host.
+  than deleted, and the conflict is recorded in `ops/PUBLIC-APK-LINK.md`. It was
+  re-enabled once by other local automation, so a systemd drop-in now replaces
+  its `ExecStart` with `/bin/true`; re-enabling the timer alone can no longer
+  reverse public visibility. The public download requirement is explicit, so a
+  private-only policy cannot stay effective on the same host.

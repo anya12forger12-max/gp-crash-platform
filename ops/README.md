@@ -50,3 +50,7 @@ a stale CDN response cannot trigger a restart loop.
   name, and retires a stale master before starting a new one. The user unit
   retries on failure, so an interrupted boot cannot leave the runtime failed
   until someone logs in.
+- A conflicting private-only timer was re-enabled once after being disabled, so
+  its action is now neutralized by
+  `systemd/keep-aviator-private.service.d/override.conf`. Re-enabling the timer
+  alone can no longer make the APK repo private again.

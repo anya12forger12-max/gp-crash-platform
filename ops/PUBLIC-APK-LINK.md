@@ -77,8 +77,10 @@ gh api -X PATCH repos/anya12forger12-max/aviator-crash -f private=false
   watchdog. Check with `systemctl --user status gp-runtime.service`.
 - A conflicting `keep-aviator-private.timer` had been forcing this repository
   back to private every 10 seconds, which broke raw APK and pointer downloads.
-  It is stopped and disabled; the gateway refresh also retries the idempotent
-  `private=false` PATCH even when the visibility read fails.
+  It is stopped and disabled, and a systemd drop-in replaces its action with
+  `/bin/true` so a re-enabled timer cannot reverse visibility. The gateway
+  refresh also retries the idempotent `private=false` PATCH even when the
+  visibility read fails.
 - Quick tunnel targets hardened nginx port 8444: `/health`, REST, `/socket.io/`,
   and `/ws/` are reachable, while `/v1/admin`, `/api/v1/admin`, and case
   variants such as `/V1/admin` return 403. Realtime CORS only allows the local
