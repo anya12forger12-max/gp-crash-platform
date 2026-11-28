@@ -42,7 +42,8 @@ Unresolved ambiguities and intentional deviations from the specs, recorded per A
 - **Bet placement is a wallet debit, cashout a wallet credit, both idempotent**: place debits `bet:{betId}` and inserts the bet row; cashout credits `cashout:{betId}`; cancel refunds as type `bet_refund` keyed `cancel:{betId}` — all through the wallet internal API (single source of truth for balances), so a retried place/cashout/cancel idempotently replays instead of double-moving.
 - **Cashout/credit timing**: a wallet credit is applied immediately at cashout time; on crash, remaining bets are settled. Auto-cashout credit failures are logged as `WALLET_UNAVAILABLE` and the bet stays `placed` for later reconciliation rather than silently dropped; the round still settles. `payout > maxPayout` → `422 BET_LIMIT`; other-user access → `403 FORBIDDEN`; betting while RUNNING → `422 BET_WINDOW_CLOSED`.
 - **Seed rotation is service-token only**: the task allowed a service token *or* an admin JWT; the service token alone is the simplest gate and matches 01_ARCHITECTURE.md's internal-auth contract. A player's `x-user-id` header can no longer reveal the global previous server seed.
-- **Settlement fan-out failure uses a Redis list outbox**: when `engine.cashOutBet` throws after the DB claim + wallet credit, the settled payload is pushed to `outbox:settlements` and an immediate `bet.settled` publish is attempted. The entry stays until `POST /internal/outbox/replay` republishes it and removes it with `lrem`; consumers dedupe by `betId`, so the fast-path publish plus a later replay is safe. Replay never re-credits the wallet — the payment is already final.
+- **Settlement fan-out failure uses a Redis list outbox**: the leader lease is checked *before* the terminal DB claim and wallet credit, never after them. Once a settlement is final, a failure updating live Redis or publishing `bet.settled` pushes the payload to `outbox:settlements` and attempts an immediate republish; it never throws back over the committed claim. The entry stays until `POST /internal/outbox/replay` republishes it and removes it with `lrem`; consumers dedupe by `betId`, so the fast-path publish plus a later replay is safe. Reconciliation also reannounces already-final bets, so a former leader that lost its lease between the claim and the fan-out cannot silently drop the event. Replay never re-credits the wallet — the payment is already final.
+- **A closed bet window writes a terminal `bet_rollbacks` row before refunding**: a debit can commit while the leader moves the round from WAITING to RUNNING, so the insert is refused. A one-shot credit left no durable evidence: a failed credit stranded the stake, and a successful one let a same-key retry replay the spent wallet debit into a later round as a free bet. The row is keyed by the client idempotency key, every retry receives the same terminal answer before touching the wallet, and the leader retries pending rows with the stored refund key. Migration `20261126130000_bet_rollbacks.sql` owns the table.
 - **`bet.placed` / `bet.settled` publish no username** (only IDs + amounts) — username joins are a consumer/history concern, matching the fixed-size event payload decision in the auth service.
 - **Config is hot-reloadable**: engine subscribes to the shared `config.updated` stream and hot-applies `minBet/maxBet/maxPayout/houseEdge/bettingWindowMs/tickIntervalMs` via `updateConfig` at the next idle boundary; per-round config is snapshotted at round start so a mid-round change never mutates an active round's odds.
 - **Engine is a `stopped = false` loop under a leader lock** (`game:lock`, `SET NX`): the active host schedules to the next boundary (`bettingWindowMs` then `tickIntervalMs`), other hosts idle. `readCurrentRound()` / `currentRound` getter is the public state read (tests use it, not private members). Per-round Redis keys: `round:current` (JSON), `round:{id}:bets` (hash), `round:{id}:exposure`.
@@ -173,6 +174,8 @@ Unresolved ambiguities and intentional deviations from the specs, recorded per A
 - **A withdrawal is not `completed` until a provider payout succeeds**: 05_SERVICE_LOGIC.md's "Approved → provider payout → `completed`" is implemented literally. `PAYOUT_API_URL` is required, the second approval claims the row atomically, the wallet is debited with `withdrawal:<id>`, and the provider is called with `payout:<id>`; only then is the row completed. A provider failure credits the money back with `withdrawal-reversal:<id>` and records `failed`, so nothing looks paid when it was not. If the debit is refused or the rail is not configured, the claim returns to `awaiting_second_approval`. `approved` is therefore an *in-flight* state, not a settled one: a retry of the idempotent withdrawal request or of `/internal/payments/:id/approve` resumes the payout with the same keys after a crash. A provisional debit whose row never persisted is similarly reversed with `withdrawal-reversal:<provisional-id>`.
 - **Admin calls the spec's peer routes, not a generic `/review`**: 02_API.md names `POST /internal/payments/:id/approve` and `/reject`; admin-risk now calls those with the operator's `adminId`. The two-step dual-control state machine lives behind `/approve` (first call records the approver, second executes the payout), so no duplicate legacy route was added.
 - **Risk stats are currency-scoped**: an INR deposit is not turnover cover for a USDT withdrawal. Both rails resolve `currency` against an allowlist before scoring or settlement, so a client string cannot split one balance into unrelated buckets.
+- **Withdrawal authority uses the numeric amount in the single platform denomination**: the governing prompt's finance ceiling (`up to $5,000`; superadmin above) is enforced in admin-risk before the payment peer is called. The wallet is single-currency (`COIN`) and there is no FX service, so no exchange-rate conversion is invented; a missing or malformed amount fails closed. Dual control still lives in payment, so a superadmin cannot approve a large withdrawal alone.
+- **An `Idempotency-Key` identifies a payload, not just a string**: payment stores a canonical SHA-256 fingerprint of owner, direction, method, currency, amount, provider and destination. Replaying the key with any of those changed returns `409 IDEMPOTENCY_CONFLICT`; a crypto-deposit replay returns the original address instead of allocating a new one. Legacy rows without a fingerprint are compared field-by-field, so old keys keep working.
 - **Withdrawal destination is never returned in a read response** — a `destination` may hold bank details, so `publicPayment()` omits it. Another user's payment returns 404, not 403, so its existence is not confirmed.
 - **The leaderboard window includes the current day**: `periodWindow()` anchors `to` at *tomorrow* 00:00 UTC. Anchoring it at today's start produced `[today, today)` — an empty range, so the daily leaderboard could never return a row. Only settled `cashed_out` bets rank, usernames are masked by default, and ties break on best multiplier then userId so the ordering cannot flicker between refreshes.
 
@@ -917,6 +920,30 @@ Three go/no-go decisions resolved:
   always ends with `deny all`. `infra/nginx/real-ip.conf` similarly trusts no
   upstream by default, so spoofed forwarding headers cannot influence rate
   limits or admin session binding until a real CDN/LB CIDR is configured.
+- **The admin API is denied on public nginx hosts.** Both `infra/nginx/default.conf`
+  and `infra/nginx/prod.conf` answer `403` for `/v1/admin` and `/v1/admin/*`
+  before the general `/v1/` proxy. RBAC and IP-bound JWTs are application
+  controls, not a network boundary; the operator allowlist on `admin.<domain>`
+  remains the only path to admin routes. Guarded by
+  `scripts/predeploy/nginx-admin-isolation-check.sh`.
+- **Manual deploys need the same CI evidence as automatic ones.** `workflow_run`
+  already checks CI's conclusion, but `workflow_dispatch` could name any tag or
+  SHA. The deploy job now resolves the checked-out commit and queries CI runs
+  for that exact SHA before building or pushing anything; a ref with no
+  successful push/PR CI run is rejected. Production reviewers remain a separate
+  GitHub environment gate.
+- **Playwright runs in CI, but as a demo-mode contract suite.** `tests/e2e`
+  stubs every `/v1/*` response and forbids money-moving requests, so it is a
+  real browser check of routing/rendering without provider credentials. The
+  full-stack walkthrough in `08_TESTING.md` still needs a provisioned staging
+  stack; neither substitutes for the other.
+- **OTA releases use the socket variables the client reads and fail on version
+  drift.** `ota-publish.yml` now supplies `VITE_REALTIME_URL` /
+  `VITE_REALTIME_PATH` (the old `VITE_WS_URL` was ignored by Vite) and derives
+  `OTA_VERSION` from the `web-v*` tag or the manual input. The resolved version
+  must equal `apps/web/package.json`, which remains the Web SPA version source
+  in the version-control prompt; publishing a tag with a stale manifest would
+  make the zip, release notes and embedded client version disagree.
 - **Backup encryption uses one validated variable name.** Both `backup-db.sh`
   and `restore-db.sh` read `BACKUP_ENCRYPTION_PASSPHRASE` (the name already
   required in staging/production by `validate-env.mjs`). The old
@@ -1106,3 +1133,93 @@ Three go/no-go decisions resolved:
   removed, and `keep-aviator-private.timer` is active. `aviator-crash` is
   private; the public artifact is the backend-free static demo repo
   `gp-city-of-lights-demo`, whose README is shipped from `apps/web/public/`.
+
+## Expert audit remediation (2026-11-26)
+
+Decisions behind the release-blocking fixes; the corresponding code changes carry
+regression tests. Details that remain operational rather than architectural are
+recorded in `PUBLIC-APK-LINK.md` outside the repository. Distribution details
+below reflect the November 26 audit runtime; the 2026-11-28 decision above is the
+current public-artifact policy.
+
+- **Public distribution used raw GitHub URLs on a public `apk-release` branch.**
+  A private repository cannot serve an Android-download link to an arbitrary
+  phone browser: raw asset requests follow redirects that drop the Authorization
+  header and return 404. At the time of the audit the signed and debug APKs were
+  therefore public, with SHA-256 pins in `SHA256SUMS.txt`; the signing keystore
+  itself is never tracked and release signing is configured only through
+  `GP_RELEASE_*` env vars. The later privacy decision replaces the public-repo
+  policy, not these signing and checksum rules.
+- **The newly signed release has a new signing identity.** `CN=Aviator, O=GP,
+  C=US` replaces the old keystore whose password/alias were unavailable. Android
+  treats it as a different app, so existing installs must be uninstalled before
+  the signed APK can be installed. Debug builds keep the debug signature.
+- **The gateway is an HTTPS origin, with a per-install override.** The APK bakes
+  the currently reachable gateway URL, but the in-app setting can replace it at
+  runtime; REST and Socket.IO share the same value. For native/release builds
+  the override accepts HTTPS only — plain HTTP is a debug-only exception —
+  because WebView would otherwise mix secure and cleartext traffic.
+- **A named Cloudflare tunnel was not available.** The account has no zones and
+  its API token is expired. Serveo tunnels expired within minutes, and Cloudflare
+  Quick Tunnel was intermittently blocked by QUIC timeouts; the current
+  HTTP/2-only Quick Tunnel is used until a permanent domain/tunnel is supplied.
+  The app's runtime gateway setting decouples APK lifetime from tunnel lifetime.
+- **The private CA is bundled for release builds only.** The local HTTPS stack
+  uses a private certificate; trusting it in a debug build would weaken the
+  default trust store on a user's device. Debug builds rely on publicly trusted
+  TLS, while signed release builds include only the CA needed for their baked
+  origin.
+- **Duplicate money events are resolved by classification, not by optimistic
+  release.** Referral credits distinguish `credited`, definite `rejected`, and
+  `ambiguous`. Only a definite rejection releases a claim and advances the
+  credit key; a timeout/network error/5xx keeps the original key so the stale
+  claim replays the exact wallet idempotency key instead of paying twice.
+- **Withdrawal rows are persisted before any wallet movement.** The persisted
+  payment id is the only source of debit, payout and reversal keys. Failed
+  payouts stay retryable, and reversals are retried from a durable outbox until
+  the wallet confirms; `failed` is terminal only after the reversal succeeds.
+- **The round database row is the betting-window authority.** The stake insert
+  is conditional on the round still being `waiting`; a race that debits after
+  the window closes refunds with the deterministic key. Replays repair the live
+  fan-out idempotently rather than double-counting exposure, and settled rounds
+  return the recorded outcome instead of a stale `placed` bet.
+- **Instant payouts write an intent before the first credit.** The decided win,
+  stable wallet key and game are durable before money moves; success finalizes
+  the intent conditionally and failure replays the same key. This closes the
+  gap between "wallet credited" and "outbox finally recorded".
+- **Leadership failures fail closed.** Redis errors or lost lease stop ticking,
+  round writes and settlement publishes. Reconciliation claims the round before
+  enumerating bets and re-lists after the claim, so a concurrent placement is
+  swept rather than stranded. Cancelled bets publish multiplier `"1"` — a
+  neutral documented value — not the stake amount, which was never a multiplier.
+- **The admin surface is network-gated at nginx.** The gateway is no longer
+  published on `0.0.0.0`; nginx is the sole public entry. Public player hosts
+  deny `/v1/admin*` with `403` before the general `/v1/` proxy, and the public
+  tunnel listener (`8444`) denies both `/v1/admin*` and `/api/v1/admin*`
+  unconditionally: a tunnel connects from loopback, where an IP allowlist would
+  otherwise treat every internet user as localhost. Only the separately
+  configured admin host uses an operator-owned allowlist (loopback by default,
+  with exact office/VPN CIDRs added by the operator). Trusted-proxy matching is
+  CIDR-aware but single-hop: only the immediate socket peer is trusted, so a
+  client-supplied `X-Forwarded-For` cannot spoof an IP limit.
+- **Legacy compatibility paths are proxied explicitly.** `/socket.io/` and
+  `/api/` are sent to the gateway rather than falling through to the landing
+  app, so the older Aviator client keeps its documented socket and REST surface.
+- **Realtime CORS is an explicit deployment setting.** `CORS_ORIGIN=*` is
+  rejected at startup in production; existing deployments must list their real
+  SPA origins. The generated stack now emits the localhost allowlist instead of
+  the schema's wildcard default, and `.env.example` documents the override.
+- **Revocation is checked on live sockets, not just at handshake.** Money and
+  private events re-check session liveness and token expiry; stale sockets are
+  disconnected. Legacy view tokens now carry the session id and are checked
+  against the live session marker, and authenticated password changes revoke all
+  sessions. Realtime CORS echoes only allowlisted origins and rejects wildcard
+  in production.
+- **OTA installs are explicit and verified.** The APK bundles
+  `@capgo/capacitor-updater` with `autoUpdate: "off"`, so Capgo never installs a
+  bundle on its own. The SPA fetches the declared ZIP, hashes the downloaded
+  bytes, and only then calls `set()` for mandatory or `next()` for optional
+  updates; missing native support fails closed. `notifyAppReady()` marks a good
+  boot and `reset()` is the manual rollback path. The Android compile SDK is 35
+  because Capgo's WorkManager dependency declares that metadata; `targetSdk`
+  remains 34 so runtime behaviour is unchanged.

@@ -1,4 +1,4 @@
-import { registerErrorHandler, walletServiceToken, clientIpFromRequest, parseTrustedProxies } from "@gp/config";
+import { registerErrorHandler, walletServiceToken, clientIpFromRequest } from "@gp/config";
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
 import bcrypt from "bcryptjs";
 import { randomUUID } from "node:crypto";
@@ -9,7 +9,9 @@ import { ERROR_CODES, serviceTokenOk } from "@gp/shared-types";
 import type { AdminRiskEnv } from "./env.js";
 import type { AdminRiskRepository, RiskFlagRow, RiskFlagStatus } from "./repo.js";
 import { totp, verifyTotp } from "./totp.js";
+import { trustedProxySetFor } from "./trusted-proxies.js";
 import { mintAdminToken, verifyAdminToken, type AdminRole } from "./tokens.js";
+import { withdrawalApprovalAuthority } from "./withdrawal-authority.js";
 
 export interface AdminAppBuildOptions {
   env: AdminRiskEnv;
@@ -45,13 +47,15 @@ const DLQ_TYPE_RE = /^[A-Za-z0-9._:-]{1,128}$/;
 
 function clientIp(
   req: { headers: Record<string, unknown>; socket?: { remoteAddress?: string } },
-  trusted: ReadonlySet<string>,
+  trustedProxyIps: string | undefined,
 ): string {
   // Forwarding headers are consulted only from an allowlisted proxy peer. An
   // admin token is bound to this address and the audit trail hashes it, so a
   // caller who could set X-Real-IP could otherwise mint a token bound to an
   // address they do not own and evade the binding on every later request.
-  return clientIpFromRequest(req, trusted);
+  // CIDR entries are matched against the immediate peer only; a direct caller
+  // with spoofed headers never becomes "trusted".
+  return clientIpFromRequest(req, trustedProxySetFor(trustedProxyIps, req.socket?.remoteAddress));
 }
 
 function clientUa(req: { headers: Record<string, unknown> }): string {
@@ -66,7 +70,6 @@ function headerString(headers: Record<string, unknown>, name: string): string | 
 
 export async function buildAdminService(opts: AdminAppBuildOptions): Promise<FastifyInstance> {
   const { env, repo, redis } = opts;
-  const trustedProxies = parseTrustedProxies(env.TRUSTED_PROXY_IPS);
   const bus = opts.bus;
   const publish = opts.publish ?? ((type: InternalEventType, payload: Record<string, unknown>) => new EventBus(env.REDIS_URL).publish(type, payload));
   const app = Fastify({ logger: { level: env.LOG_LEVEL } });
@@ -121,7 +124,7 @@ export async function buildAdminService(opts: AdminAppBuildOptions): Promise<Fas
   ) => {
     const token = bearerToken(req);
     if (!token) return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "missing bearer token");
-    const result = verifyAdminToken(env.ADMIN_JWT_SECRET, token, clientIp(req, trustedProxies), clientUa(req));
+    const result = verifyAdminToken(env.ADMIN_JWT_SECRET, token, clientIp(req, env.TRUSTED_PROXY_IPS), clientUa(req));
     if (!result.ok) return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, result.reason);
     // A logout deletes the Redis session key, so a copied token cannot outlive
     // the operator's session even while the JWT itself is still unexpired.
@@ -137,7 +140,7 @@ export async function buildAdminService(opts: AdminAppBuildOptions): Promise<Fas
     (req.headers as Record<string, unknown>)["x-admin"] = JSON.stringify({
       id: caretaker.id,
       role: caretaker.role,
-      ip: clientIp(req, trustedProxies),
+      ip: clientIp(req, env.TRUSTED_PROXY_IPS),
       ua: clientUa(req),
       jti: result.jti ?? null,
     });
@@ -158,7 +161,7 @@ export async function buildAdminService(opts: AdminAppBuildOptions): Promise<Fas
    */
   const requireStepUp = async (req: FastifyRequest, reply: FastifyReply, adminId: string): Promise<boolean> => {
     const fail = async (status: number, message: string): Promise<boolean> => {
-      await audit(adminId, clientIp(req, trustedProxies), clientUa(req), {
+      await audit(adminId, clientIp(req, env.TRUSTED_PROXY_IPS), clientUa(req), {
         action: "STEP_UP_FAILED", required: false,
         targetResource: "admin", targetId: adminId,
       });
@@ -208,7 +211,7 @@ export async function buildAdminService(opts: AdminAppBuildOptions): Promise<Fas
     if (!caretaker.totpSecret || !verifyTotp(caretaker.totpSecret, totp)) {
       return deny(reply, 401, ERROR_CODES.INVALID_OTP, "invalid TOTP code");
     }
-    const ip = clientIp(req, trustedProxies);
+    const ip = clientIp(req, env.TRUSTED_PROXY_IPS);
     const ua = clientUa(req);
     const jti = randomUUID();
     const token = mintAdminToken(env.ADMIN_JWT_SECRET, { adminId: caretaker.id, role: caretaker.role, ip, userAgent: ua, jti }, env.ADMIN_JWT_TTL_MS);
@@ -291,6 +294,17 @@ export async function buildAdminService(opts: AdminAppBuildOptions): Promise<Fas
     if (!(await requireStepUp(req, reply, admin.id))) return reply;
     if (!paymentApi) return deny(reply, 503, ERROR_CODES.SERVICE_UNAVAILABLE, "payment service not configured");
     const before = await paymentApi.getWithdrawal(id);
+    if (!before) return deny(reply, 404, ERROR_CODES.NOT_FOUND, "withdrawal not found");
+    const authority = withdrawalApprovalAuthority(admin.role, before.amount);
+    if (!authority.allowed) {
+      await audit(admin.id, admin.ip, admin.ua, {
+        action: "WITHDRAWAL_APPROVAL_DENIED",
+        targetResource: "withdrawal",
+        targetId: id,
+        afterState: { reason: authority.reason, amount: before.amount ?? null },
+      });
+      return deny(reply, 403, ERROR_CODES.FORBIDDEN, authority.reason);
+    }
     const res = await paymentApi.approveWithdrawal(id, admin.id);
     if (!res) return deny(reply, 502, ERROR_CODES.SERVICE_UNAVAILABLE, "payment service approval failed");
     await audit(admin.id, admin.ip, admin.ua, {

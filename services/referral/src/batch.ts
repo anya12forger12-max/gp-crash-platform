@@ -1,6 +1,7 @@
 import Decimal from "decimal.js";
 import { referralCreditKey } from "./credit-key.js";
 import type { CommissionRow, ReferralRepository } from "./repo.js";
+import type { WalletCreditClient } from "./wallet-credit.js";
 
 /**
  * The wallet client shape the batch credit loop needs.
@@ -10,16 +11,7 @@ import type { CommissionRow, ReferralRepository } from "./repo.js";
  * which made it untestable -- and that is precisely why the two defects it used
  * to carry survived every prior audit.
  */
-export interface BatchWallet {
-  credit(input: {
-    userId: string;
-    amount: string;
-    type: string;
-    referenceType: string;
-    referenceId: string;
-    idempotencyKey: string;
-  }): Promise<boolean>;
-}
+export type BatchWallet = WalletCreditClient;
 
 /**
  * The wallet idempotency key for one referrer's batch of commissions.
@@ -97,7 +89,7 @@ export async function runBatchCredit(
     const claim = await repo.claimUncreditedForReferrer(referrerId, 500);
     if (claim.rows.length === 0) continue;
     const total = sumCommissions(claim.rows);
-    const ok = await wallet.credit({
+    const outcome = await wallet.credit({
       userId: referrerId,
       amount: total.toFixed(8),
       type: "referral_commission",
@@ -105,13 +97,20 @@ export async function runBatchCredit(
       referenceId: referrerId,
       idempotencyKey: claim.creditKey,
     });
-    if (ok) {
+    if (outcome === "credited") {
       await repo.markCredited(claim.rows.map((r) => r.id), claim.creditKey);
       result.credited += 1;
-    } else {
-      // A definite refusal moved no money; make the rows payable again under
-      // the identical key on the next tick.
+    } else if (outcome === "rejected") {
+      // A definite refusal moved no money; make the rows payable again. The
+      // next claim derives the same key from the same rows, so Wallet dedupe
+      // still protects the retry.
       await repo.releaseClaimedCommissions(claim.rows.map((r) => r.id), claim.creditKey);
+      result.failed += 1;
+    } else {
+      // Timeout/network/5xx: Wallet may already have committed under this key.
+      // Keep `credit_key` and let the stale-claim path replay that SAME key --
+      // clearing it would derive a new key from a changed commission set and
+      // pay the original commission a second time.
       result.failed += 1;
     }
   }

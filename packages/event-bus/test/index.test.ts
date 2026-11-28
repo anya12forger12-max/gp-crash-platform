@@ -2,7 +2,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EventBus, toStreamKey } from "@gp/event-bus";
 import { Redis } from "ioredis";
 
-const REDIS_URL = process.env.REDIS_URL ?? "redis://localhost:6379";
+/**
+ * DB 15 is reserved for these integration tests. The old default (DB 0) shared
+ * the same database as a locally running stack, so a test run could delete or
+ * observe real event streams. An explicit REDIS_URL is respected, but is the
+ * caller's responsibility: cleanup below only runs on the dedicated test DB.
+ */
+const DEFAULT_TEST_REDIS_URL = "redis://127.0.0.1:6379/15";
+const REDIS_URL = process.env.REDIS_URL ?? DEFAULT_TEST_REDIS_URL;
+const IS_DEDICATED_TEST_DB = REDIS_URL === DEFAULT_TEST_REDIS_URL;
 
 /**
  * These are true integration tests: they exercise Redis Streams, consumer groups
@@ -31,6 +39,21 @@ async function redisReachable(url: string): Promise<boolean> {
   }
 }
 
+/** Remove only the key prefixes EventBus owns, so a test run leaves no streams behind. */
+async function cleanupRedis(): Promise<void> {
+  if (!IS_DEDICATED_TEST_DB) return;
+  const client = new Redis(REDIS_URL, { maxRetriesPerRequest: 1, lazyConnect: true });
+  try {
+    await client.connect();
+    for (const pattern of ["events:*", "dlq:*", "event:seen:*"]) {
+      const keys = await client.keys(pattern);
+      if (keys.length) await client.del(...keys);
+    }
+  } finally {
+    client.disconnect();
+  }
+}
+
 const redisAvailable = await redisReachable(REDIS_URL);
 if (!redisAvailable) {
   console.warn(
@@ -44,12 +67,14 @@ describe.skipIf(!redisAvailable)("event-bus (integration: requires redis on loca
   const GROUP = `test-${process.pid}`;
   const CONSUMER = `c-${process.pid}`;
 
-  beforeEach(() => {
+  beforeEach(async () => {
+    await cleanupRedis();
     bus = new EventBus(REDIS_URL);
   });
 
   afterEach(async () => {
     await bus.close();
+    await cleanupRedis();
   });
 
   it("publishes an envelope to the event stream", async () => {

@@ -77,4 +77,31 @@ describe("the Android shell that ships as an APK", () => {
     const plugins = (config.plugins ?? {}) as Record<string, { enabled?: boolean }>;
     if (plugins.CapacitorHttp) expect(plugins.CapacitorHttp.enabled).toBe(false);
   });
+
+  it("keeps OTA in manual mode so only checksum-verified bundles install", () => {
+    // Automatic Capgo updates would bypass the SPA's SHA-256 gate. The native
+    // updater exists for download/set/next/reset calls made by ota.ts only.
+    const plugins = (config.plugins ?? {}) as Record<string, { autoUpdate?: unknown }>;
+    expect(plugins.CapacitorUpdater?.autoUpdate).toBe("off");
+  });
+
+  it("ships the generated Android config in production mode, not the dev template", () => {
+    /**
+     * A direct assembleRelease from this checkout reads this generated JSON.
+     * The source config above is correct, but a stale or hand-edited copy here
+     * would ship a debuggable WebView that accepts mixed content over http.
+     * `cap sync` regenerates it; this gate catches a checkout that skipped it.
+     */
+    const generated = JSON.parse(
+      readFileSync(resolve(ROOT, "android/app/src/main/assets/capacitor.config.json"), "utf8"),
+    ) as {
+      android?: { allowMixedContent?: boolean; webContentsDebuggingEnabled?: boolean };
+      server?: { androidScheme?: string };
+      plugins?: Record<string, { autoUpdate?: unknown }>;
+    };
+    expect(generated.android?.allowMixedContent).toBe(false);
+    expect(generated.android?.webContentsDebuggingEnabled).toBe(false);
+    expect(generated.server?.androidScheme).toBe("https");
+    expect(generated.plugins?.CapacitorUpdater?.autoUpdate).toBe("off");
+  });
 });

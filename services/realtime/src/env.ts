@@ -74,7 +74,9 @@ export const realtimeEnvSchema = z.object({
   FEED_MAX: z.coerce.number().int().positive().max(500).default(200),
   /** spec: reject a bet payload above this without touching the game service */
   MAX_BET_AMOUNT: z.string().default("1000000"),
-  CORS_ORIGIN: z.string().default("*"),
+  // Same local defaults as the gateway. A wildcard with credentials is not a
+  // valid browser configuration; parseOrigins() rejects it outright in prod.
+  CORS_ORIGIN: z.string().default("https://localhost,http://localhost,http://localhost:5173"),
   LOG_LEVEL: z.enum(["fatal", "error", "warn", "info", "debug", "trace", "silent"]).default("info"),
 });
 

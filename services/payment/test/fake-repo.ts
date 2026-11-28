@@ -4,11 +4,14 @@ import {
   RISK_DEPOSIT_STATUSES,
   RISK_WITHDRAWAL_STATUSES,
   type CreatePaymentInput,
+  type EnqueueReversalInput,
   type PaymentRepository,
   type PaymentRow,
+  type ReversalJob,
   type WithdrawalRiskStats,
 } from "../src/repo.js";
 import type { PaymentStatus } from "../src/payment.js";
+import { idempotencyFingerprint } from "../src/idempotency.js";
 
 /** In-memory PaymentRepository mirroring the SQL constraints. */
 export class FakePaymentRepository implements PaymentRepository {
@@ -16,8 +19,16 @@ export class FakePaymentRepository implements PaymentRepository {
   addresses: Array<{ userId: string; coin: string; network: string; address: string; derivationIndex: number }> = [];
   webhookEvents = new Set<string>();
   processedWebhooks = new Set<string>();
+  reversals: ReversalJob[] = [];
+  /** Test seam: make the next `create` fail before any money leg is attempted. */
+  createError: Error | null = null;
 
   async create(input: CreatePaymentInput): Promise<PaymentRow> {
+    if (this.createError) {
+      const err = this.createError;
+      this.createError = null;
+      throw err;
+    }
     // UNIQUE(idempotency_key)
     if (input.idempotencyKey) {
       const existing = this.payments.find((p) => p.idempotencyKey === input.idempotencyKey);
@@ -42,6 +53,18 @@ export class FakePaymentRepository implements PaymentRepository {
       firstApproverId: null,
       secondApproverId: null,
       idempotencyKey: input.idempotencyKey ?? null,
+      idempotencyFingerprint: input.idempotencyKey
+        ? input.idempotencyFingerprint ??
+          idempotencyFingerprint({
+            userId: input.userId,
+            direction: input.direction,
+            method: input.method,
+            currency: input.currency,
+            amount: input.amount,
+            provider: input.provider,
+            destination: input.destination ?? null,
+          })
+        : null,
       createdAt: now,
       updatedAt: now,
     };
@@ -195,6 +218,53 @@ export class FakePaymentRepository implements PaymentRepository {
   async findByProviderRef(providerRef: string): Promise<PaymentRow | null> {
     const found = this.payments.find((p) => p.providerRef === providerRef);
     return found ? { ...found } : null;
+  }
+
+  async enqueueReversal(input: EnqueueReversalInput): Promise<ReversalJob> {
+    const existing = this.reversals.find((j) => j.idempotencyKey === input.idempotencyKey);
+    if (existing) return { ...existing };
+    const job: ReversalJob = {
+      id: randomUUID(),
+      paymentId: input.paymentId,
+      userId: input.userId,
+      amount: input.amount,
+      idempotencyKey: input.idempotencyKey,
+      status: "pending",
+      attempts: 0,
+      nextAttemptAt: new Date().toISOString(),
+      lastError: null,
+      createdAt: new Date().toISOString(),
+    };
+    this.reversals.push(job);
+    return { ...job };
+  }
+
+  async claimDueReversals(limit: number): Promise<ReversalJob[]> {
+    const now = Date.now();
+    const due = this.reversals
+      .filter((j) => j.status === "pending" && Date.parse(j.nextAttemptAt) <= now)
+      .slice(0, limit);
+    for (const job of due) {
+      job.attempts += 1;
+      job.nextAttemptAt = new Date(now + 30_000).toISOString();
+    }
+    return due.map((j) => ({ ...j }));
+  }
+
+  async completeReversal(id: string): Promise<string | null> {
+    const job = this.reversals.find((j) => j.id === id);
+    if (!job || job.status !== "pending") return null;
+    job.status = "done";
+    const row = this.payments.find((p) => p.id === job.paymentId);
+    if (row && row.direction === "withdrawal" && ["pending", "approved"].includes(row.status)) {
+      row.status = "failed";
+    }
+    return job.paymentId;
+  }
+
+  async recordReversalFailure(id: string, error: string): Promise<void> {
+    const job = this.reversals.find((j) => j.id === id);
+    if (job && job.status === "pending") job.lastError = error.slice(0, 512);
   }
 
   async getWithdrawalRiskStats(userId: string, currency: string): Promise<WithdrawalRiskStats> {

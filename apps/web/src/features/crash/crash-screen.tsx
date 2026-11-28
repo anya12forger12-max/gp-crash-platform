@@ -257,9 +257,12 @@ export function CrashScreen() {
    * displayed verbatim. Nothing in this file multiplies an amount by a multiplier to
    * show a result.
    */
+  // The provider owns the socket; subscribe through it so a socket replacement
+  // reattaches these listeners for us. The fallback keeps older providers and
+  // tests working, keyed on the exposed connection identity.
+  const subscribeOutcomes = betting.subscribeOutcomes;
+  const connectionId = betting.connectionId;
   useEffect(() => {
-    const socket = realtimeSocket();
-    if (!socket) return;
     const onCashed = (payload: { betId: string; payout: string; balance: string }) => {
       setSettled({ betId: payload.betId, payout: payload.payout });
       setOpenBet(null);
@@ -268,13 +271,18 @@ export function CrashScreen() {
     const onRejected = () => {
       setOpenBet(null);
     };
+    if (subscribeOutcomes) {
+      return subscribeOutcomes({ onCashedOut: onCashed, onRejected });
+    }
+    const socket = realtimeSocket();
+    if (!socket) return;
     socket.on("bet:cashed_out", onCashed);
     socket.on("bet:rejected", onRejected);
     return () => {
       socket.off("bet:cashed_out", onCashed);
       socket.off("bet:rejected", onRejected);
     };
-  }, [dispatch]);
+  }, [dispatch, subscribeOutcomes, connectionId]);
 
   /**
    * A bet still open when its round crashes has lost.

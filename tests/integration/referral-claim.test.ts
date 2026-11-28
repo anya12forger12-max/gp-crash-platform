@@ -10,6 +10,7 @@ import { DoubleEntryLedger } from "../../services/wallet/src/ledger.js";
 import { walletEnvSchema } from "../../services/wallet/src/env.js";
 import { buildReferralService } from "../../services/referral/src/app.js";
 import { PgReferralRepository } from "../../services/referral/src/repo.js";
+import { walletCreditOutcome } from "../../services/referral/src/wallet-credit.js";
 
 /**
  * The referral claim, driven end to end against real money.
@@ -108,7 +109,10 @@ beforeAll(async () => {
         headers: { "content-type": "application/json", "x-service-token": SERVICE_TOKEN },
         body: JSON.stringify(input),
       });
-      return res.ok;
+      // The production client distinguishes a lost response from a definite
+      // refusal. The integration harness must do the same or a successful
+      // credit is misread as "rejected" and the claim is released.
+      return walletCreditOutcome({ ok: res.ok, status: res.status });
     },
   };
 

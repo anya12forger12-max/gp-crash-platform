@@ -33,7 +33,10 @@ export const gatewayEnvSchema = baseEnvSchema.extend({
    * directly reachable gateway would let a client rotate those headers and get
    * a fresh connection budget on every attempt.
    */
-  TRUSTED_PROXY_IPS: z.string().default("127.0.0.1,::1,::ffff:127.0.0.1"),
+  // Loopback for local tooling, plus the Docker bridge CIDR nginx actually
+  // connects from. CIDR entries are matched against the immediate peer only,
+  // so a direct caller still cannot use X-Forwarded-For to choose its IP.
+  TRUSTED_PROXY_IPS: z.string().default("127.0.0.1,::1,::ffff:127.0.0.1,172.16.0.0/12"),
   /**
    * Responsible gaming service. REQUIRED in production.
    *

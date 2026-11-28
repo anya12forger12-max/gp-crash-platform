@@ -8,17 +8,17 @@ name: OTA bundle
 on:
   push:
     tags:
-      - "web-v*.*.*"
+      - 'web-v*.*.*'
   workflow_dispatch:
     inputs:
       version:
-        description: "Bundle version (default: apps/web/package.json version)"
+        description: 'Bundle version (default: apps/web/package.json version)'
         required: false
       min_native_version:
-        description: "Minimum APK versionName that can run this bundle"
+        description: 'Minimum APK versionName that can run this bundle'
         required: false
       mandatory:
-        description: "Force every eligible client onto this bundle once activated"
+        description: 'Force every eligible client onto this bundle once activated'
         type: boolean
         default: false
 
@@ -37,7 +37,6 @@ jobs:
       contents: write
       pull-requests: write
     env:
-      OTA_VERSION: ${{ inputs.version }}
       OTA_MIN_NATIVE_VERSION: ${{ inputs.min_native_version }}
       OTA_MANDATORY: ${{ inputs.mandatory && '1' || '0' }}
       OTA_INTERNAL_URL: ${{ secrets.OTA_INTERNAL_URL }}
@@ -53,7 +52,11 @@ jobs:
         "s3://$S3_BUCKET/bundles/$OTA_BUNDLE_FILENAME"
         --endpoint-url "$S3_ENDPOINT" --only-show-errors
       VITE_API_URL: ${{ secrets.RELEASE_API_URL }}
-      VITE_WS_URL: ${{ secrets.RELEASE_WS_URL }}
+      # apps/web reads VITE_REALTIME_URL / VITE_REALTIME_PATH. The previously
+      # configured WebSocket secret was ignored by the build, so a released
+      # bundle silently kept the compiled-in socket origin.
+      VITE_REALTIME_URL: ${{ secrets.RELEASE_REALTIME_URL || secrets.RELEASE_WS_URL }}
+      VITE_REALTIME_PATH: ${{ vars.VITE_REALTIME_PATH || '/ws' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -66,18 +69,56 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
 
+      # The version must be explicit. A tag-triggered run used to fall back to
+      # packages/web/package.json regardless of web-vX.Y.Z, so release notes and
+      # the registered bundle disagreed whenever the manifest was stale. Treat
+      # the manifest as the release authority and refuse to publish drift.
+      - name: Resolve OTA bundle version
+        shell: bash
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          pkg_version="$(node -p "require('./apps/web/package.json').version")"
+          if [ -n "$INPUT_VERSION" ]; then
+            version="$INPUT_VERSION"
+          elif [[ "$GITHUB_REF_NAME" == web-v* ]]; then
+            version="${GITHUB_REF_NAME#web-v}"
+          else
+            version="$pkg_version"
+          fi
+          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-+][A-Za-z0-9.]+)?$ ]]; then
+            echo "::error::cannot derive a semver OTA version from '$version'"
+            exit 1
+          fi
+          if [ "$version" != "$pkg_version" ]; then
+            echo "::error::OTA version $version does not match apps/web/package.json $pkg_version; bump the manifest before tagging"
+            exit 1
+          fi
+          echo "OTA_VERSION=$version" >> "$GITHUB_ENV"
+          echo "VITE_APP_VERSION=$version" >> "$GITHUB_ENV"
+          echo "OTA bundle version: $version"
+
       # Secrets are checked before the build: a publish that uploads a zip but
       # cannot register it produces an orphan bundle nobody can activate.
       - name: Require release configuration
         run: |
           set -uo pipefail
           fail=0
-          for name in OTA_INTERNAL_URL OTA_SERVICE_TOKEN CDN_BASE_URL S3_ENDPOINT S3_BUCKET AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY VITE_API_URL; do
+          for name in OTA_INTERNAL_URL OTA_SERVICE_TOKEN CDN_BASE_URL S3_ENDPOINT S3_BUCKET AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY VITE_API_URL VITE_REALTIME_URL; do
             if [ -z "${!name:-}" ]; then
               echo "::error::$name is not set"
               fail=1
             fi
           done
+          # Both origins are compiled into the bundle. An http:// or relative
+          # socket URL would be blocked by the WebView's mixed-content rules.
+          [[ "$VITE_API_URL" == https://* ]] || { echo '::error::VITE_API_URL must be an https:// origin'; fail=1; }
+          [[ "$VITE_REALTIME_URL" == wss://* || "$VITE_REALTIME_URL" == https://* ]] || {
+            echo '::error::VITE_REALTIME_URL must be a wss:// or https:// gateway origin'
+            fail=1
+          }
+          [[ "$VITE_REALTIME_PATH" == /* ]] || { echo '::error::VITE_REALTIME_PATH must start with /'; fail=1; }
           exit "$fail"
 
       - name: Build, upload and register the bundle

@@ -2,9 +2,11 @@ import { randomUUID } from "node:crypto";
 import { toMoney, toDecimal, monoidUlid, type InternalEventType } from "@gp/shared-types";
 import { computeCrashPoint, crashToMoney, multiplierAtElapsedMs } from "@gp/shared-types";
 import type { Redis } from "ioredis";
-import type { GameRepository } from "./repo.js";
+import type { GameRepository, RoundRow, BetRow, BetRollbackRow } from "./repo.js";
 import type { Money } from "@gp/shared-types";
 import type { WalletClient } from "./wallet.js";
+import type { SettlementOutboxItem } from "./settlement-outbox.js";
+import { durableSettlementFanOut, settlementEvent } from "./settlement-outbox.js";
 
 export type PublishEvent = (type: InternalEventType, payload: Record<string, unknown>) => Promise<unknown>;
 
@@ -58,28 +60,37 @@ const ROUND_CURRENT_KEY = "round:current:crash";
 const ROUND_BETS_KEY = (roundId: string) => `round:${roundId}:bets`;
 const ROUND_EXPOSURE_KEY = (roundId: string) => `round:${roundId}:exposure`;
 const LEADER_LOCK_KEY = "lock:round-leader";
-const LEADER_LOCK_TTL_SECONDS = 30;
-const LEADER_LOCK_RENEW_INTERVAL_MS = 10_000;
 
 /**
- * Renew only while the value we acquired is still stored. A GET followed by a
- * SET from Node could hand a lock that expired between the two commands back to
- * its old owner, and would extend a lock another replica had already taken.
+ * A cancellation returns the stake and pays nothing. Publishing the staked
+ * amount as `multiplier` made History and feeds report a fabricated win rate;
+ * "1" is the neutral identity multiplier for a refund.
  */
-const LEADER_LOCK_RENEW = `
-if redis.call('get', KEYS[1]) == ARGV[1] then
-  return redis.call('expire', KEYS[1], ARGV[2])
-end
-return 0
-`;
+export const CANCELLED_MULTIPLIER: Money = "1";
 
-/** Release only our own lock; a stale leader must never delete a new owner's key. */
-const LEADER_LOCK_RELEASE = `
-if redis.call('get', KEYS[1]) == ARGV[1] then
-  return redis.call('del', KEYS[1])
+/**
+ * HSETNX makes the live-bet fan-out idempotent: a replay of a placement can
+ * repair a missing Redis entry but can never add the stake to exposure twice.
+ * The increment is in the same Lua script so a concurrent cancel cannot slip
+ * between the hash write and the exposure update.
+ */
+const ADD_LIVE_BET_SCRIPT = `
+if redis.call('HSETNX', KEYS[1], ARGV[1], ARGV[2]) == 1 then
+  return redis.call('INCRBYFLOAT', KEYS[2], ARGV[3])
 end
-return 0
-`;
+return 0`;
+
+/** Compare-and-set lease renewal/release: never touch a lock owned by someone else. */
+const RENEW_LOCK_SCRIPT = `
+if redis.call('GET', KEYS[1]) == ARGV[1] then
+  return redis.call('PEXPIRE', KEYS[1], ARGV[2])
+end
+return 0`;
+const RELEASE_LOCK_SCRIPT = `
+if redis.call('GET', KEYS[1]) == ARGV[1] then
+  return redis.call('DEL', KEYS[1])
+end
+return 0`;
 
 function iso(ms: number): string {
   return new Date(ms).toISOString();
@@ -117,6 +128,13 @@ export class CrashRoundEngine {
 
   private stopped = false;
   private leader = false;
+  /**
+   * Once this process has owned the lease, every round write is fenced on it.
+   * A lost lease stays fenced: "we never led" (direct unit calls / followers)
+   * must not be confused with "we led and then lost it" (fail closed).
+   */
+  private leaderFenced = false;
+  private lockGeneration = 0;
   private current: LiveRound | null = null;
   private leaderLockValue: string | null = null;
   /** Short-TTL snapshot for the public current-round poll; see readCurrentRoundCached. */
@@ -167,25 +185,32 @@ export class CrashRoundEngine {
 
   async stop(): Promise<void> {
     this.stopped = true;
+    const held = this.leaderLockValue;
     this.leader = false;
-    if (this.leaderLockValue) {
+    this.leaderLockValue = null;
+    this.lockGeneration += 1;
+    if (held) {
+      // A lease may have expired while we were shutting down. Deleting the key
+      // unconditionally would release the *new* leader's lock.
       await this.redis
-        .eval(LEADER_LOCK_RELEASE, 1, LEADER_LOCK_KEY, this.leaderLockValue)
+        .eval(RELEASE_LOCK_SCRIPT, 1, LEADER_LOCK_KEY, held)
         .catch(() => undefined);
-      this.leaderLockValue = null;
     }
   }
 
   private async runLoop(): Promise<void> {
     while (!this.stopped) {
       try {
-        if (!this.awaitLeadership()) {
+        if (!(await this.awaitLeadership())) {
           await this.sleep(this.config.gapMs);
           continue;
         }
         // A previous leader may have died mid-round. Finish those rounds from
         // the durable rows before opening a new one; an unfinished round whose
         // bets are still `placed` is money held with no outcome.
+        // A failed-window bet has a durable refund record too: retrying it here
+        // stops a same-key retry from turning a spent wallet debit into a free bet.
+        await this.reconcileBetRefunds();
         await this.reconcileInterruptedRounds();
         await this.runOneRound();
       } catch (err) {
@@ -198,54 +223,120 @@ export class CrashRoundEngine {
   private async awaitLeadership(): Promise<boolean> {
     if (this.leader) return true;
     const value = monoidUlid();
-    const ok = await this.redis.set(LEADER_LOCK_KEY, value, "EX", LEADER_LOCK_TTL_SECONDS, "NX");
-    if (ok) {
-      this.leader = true;
-      this.leaderLockValue = value;
-      this.log("acquired leader lock");
-      // keep the lock alive while rounds advance
-      void this.renewLock().catch((err: unknown) => {
+    try {
+      const ok = await this.redis.set(LEADER_LOCK_KEY, value, "EX", 30, "NX");
+      if (!ok) {
         this.leader = false;
-        this.leaderLockValue = null;
-        this.log(`leader lock renewal failed: ${err instanceof Error ? err.message : String(err)}; stopping renewals`);
-      });
-    } else {
+        return false;
+      }
+    } catch (err) {
+      // A Redis outage is not evidence that nobody else is leading.
+      this.log(`leader lock acquisition failed: ${err instanceof Error ? err.message : String(err)}`);
       this.leader = false;
+      return false;
     }
-    return this.leader;
+    this.leader = true;
+    this.leaderFenced = true;
+    this.leaderLockValue = value;
+    this.lockGeneration += 1;
+    const generation = this.lockGeneration;
+    this.log("acquired leader lock");
+    // keep the lock alive while rounds advance
+    void this.renewLock(generation).catch((err: unknown) =>
+      this.loseLeadership(`leader lock renewal stopped: ${err instanceof Error ? err.message : String(err)}`),
+    );
+    return true;
   }
 
-  private async renewLock(): Promise<void> {
+  private loseLeadership(reason: string): void {
+    this.leader = false;
+    this.leaderLockValue = null;
+    this.lockGeneration += 1;
+    // Keep the stable "lost leader lock" prefix operators alert on while
+    // preserving the specific cause (expiry, takeover, Redis failure, fence).
+    this.log(`lost leader lock; ${reason}`);
+  }
+
+  private async renewLock(generation: number): Promise<void> {
     while (this.leader && !this.stopped) {
-      await this.sleep(LEADER_LOCK_RENEW_INTERVAL_MS);
-      if (!this.leader || !this.leaderLockValue) return;
+      await this.sleep(10000);
+      if (generation !== this.lockGeneration || !this.leader || this.stopped) return;
+      const held = this.leaderLockValue;
+      if (!held) return;
       try {
-        // Atomic check-and-extend: a stale leader cannot revive a lock that
-        // expired and was acquired by another replica.
-        const renewed = await this.redis.eval(
-          LEADER_LOCK_RENEW,
-          1,
-          LEADER_LOCK_KEY,
-          this.leaderLockValue,
-          LEADER_LOCK_TTL_SECONDS,
-        );
+        const renewed = await this.redis.eval(RENEW_LOCK_SCRIPT, 1, LEADER_LOCK_KEY, held, "30000");
+        // 0 means the key is gone or belongs to another instance: we no longer
+        // own the round lifecycle and must stop touching it immediately.
         if (Number(renewed) !== 1) {
-          this.leader = false;
-          this.leaderLockValue = null;
-          this.log("lost leader lock; stopping renewals");
+          this.loseLeadership("leader lease expired or was taken over");
           return;
         }
       } catch (err) {
-        this.leader = false;
-        this.leaderLockValue = null;
-        this.log(`leader lock renewal failed: ${err instanceof Error ? err.message : String(err)}; stopping renewals`);
+        this.loseLeadership(`leader lock renewal failed: ${err instanceof Error ? err.message : String(err)}`);
         return;
       }
     }
   }
 
+  /**
+   * Fence a mutation on the leadership lease. `leaderFenced` is false only for
+   * a process that has never acquired the lease (unit calls and followers);
+   * after a loss it stays true so any further round write fails closed.
+   */
+  private async assertFencing(): Promise<void> {
+    if (!this.leaderFenced) return;
+    if (this.stopped || !this.leader || !this.leaderLockValue) {
+      throw new Error("round leader lease lost");
+    }
+    const held = this.leaderLockValue;
+    let observed: string | null;
+    try {
+      observed = await this.redis.get(LEADER_LOCK_KEY);
+    } catch (err) {
+      this.loseLeadership(`leader lease check failed: ${err instanceof Error ? err.message : String(err)}`);
+      throw new Error("round leader lease could not be verified");
+    }
+    if (observed !== held) {
+      this.loseLeadership("round leader lease was taken over");
+      throw new Error("round leader lease lost");
+    }
+  }
+
+  /**
+   * HTTP cash-out runs on followers too, so it cannot simply call the private
+   * round fence. A former leader must fail *before* it claims the bet and pays
+   * the wallet; a process that never led stays unfenced.
+   */
+  async assertRoundMutationAllowed(): Promise<void> {
+    await this.assertFencing();
+  }
+
+  /**
+   * Fan out a settlement that is already final in Postgres/wallet. A failure in
+   * the live hash or the event bus is recorded durably instead of being thrown
+   * back over a committed claim, where a retry would be refused anyway.
+   */
+  private async fanOutSettlement(item: SettlementOutboxItem, updateLive?: () => Promise<void>): Promise<void> {
+    try {
+      if (updateLive) await updateLive();
+      await this.publish("bet.settled", settlementEvent(item));
+    } catch (err) {
+      this.log(`settlement fan-out failed for ${item.betId}: ${err instanceof Error ? err.message : String(err)}`);
+      await durableSettlementFanOut(this.redis, item, this.publish, (message) => this.log(message));
+    }
+  }
+
+  private async writeCurrentRound(round: LiveRound): Promise<void> {
+    await this.assertFencing();
+    await this.redis.hset(this.roundCurrentKey, this.liveRoundToHash(round));
+  }
+
   /** One full lifecycle: WAITING -> RUNNING -> CRASHED -> SETTLED. */
   async runOneRound(): Promise<LiveRound> {
+    // Never open a new round after losing the lease: a second instance may
+    // already be running one, and two writers to round:current would build two
+    // different outcomes against the same seed.
+    await this.assertFencing();
     const game = await this.repo.getGameByCode(this.config.gameCode);
     if (!game || !game.enabled) {
       throw new Error(`game '${this.config.gameCode}' missing or disabled`);
@@ -289,7 +380,8 @@ export class CrashRoundEngine {
     };
     this.current = waiting;
 
-    await this.redis.hset(this.roundCurrentKey, this.liveRoundToHash(waiting));
+    await this.writeCurrentRound(waiting);
+    await this.assertFencing();
     await this.publish("round.waiting", {
       roundId,
       game: game.code,
@@ -301,18 +393,24 @@ export class CrashRoundEngine {
     if (this.stopped) return waiting;
 
     // --- running ---
+    await this.assertFencing();
     const startedAtMs = this.now();
     const startedAt = iso(startedAtMs);
     await this.repo.setRoundStatus(roundId, "running", { startedAt });
     const running: LiveRound = { ...waiting, status: "running", startedAt, multiplier: "1" };
     this.current = running;
-    await this.redis.hset(this.roundCurrentKey, this.liveRoundToHash(running));
+    await this.writeCurrentRound(running);
+    await this.assertFencing();
     await this.publish("round.started", { roundId, startedAt });
 
     const crashDecimal = toDecimal(crashPoint);
     const round = running;
     while (true) {
       if (this.stopped) return round;
+      // Check the lease before every tick, not just once per round. A takeover
+      // between two 100ms ticks must stop this process from paying cash-outs
+      // and publishing multipliers for a round it no longer owns.
+      await this.assertFencing();
       const elapsedMs = this.now() - startedAtMs;
       const multiplier = multiplierAtElapsedMs(elapsedMs);
       await this.processAutoCashouts(roundId, multiplier);
@@ -330,21 +428,24 @@ export class CrashRoundEngine {
       }
       const ticked: LiveRound = { ...round, multiplier };
       this.current = ticked;
-      await this.redis.hset(this.roundCurrentKey, this.liveRoundToHash(ticked));
+      await this.writeCurrentRound(ticked);
       await this.sleep(this.config.tickIntervalMs);
     }
 
     // --- crashed, then settled ---
+    await this.assertFencing();
     await this.repo.setRoundStatus(roundId, "crashed");
     const settled: LiveRound = { ...round, status: "crashed", multiplier: crashPoint };
     this.current = settled;
-    await this.redis.hset(this.roundCurrentKey, this.liveRoundToHash(settled));
+    await this.writeCurrentRound(settled);
 
+    await this.assertFencing();
     await this.publish("round.crashed", { roundId, crashPoint });
     await this.settleBets(roundId, crashPoint);
     // The round is not SETTLED until every bet has been transitioned. Marking it
     // first made a crash between the two writes permanent: on restart nothing
     // looked unfinished, and the placed bets were stranded with the stake held.
+    await this.assertFencing();
     await this.repo.setRoundStatus(roundId, "settled");
     this.log(`round ${roundId} crashed at ${crashPoint} (nonce ${nonce})`);
     await this.sleep(this.config.gapMs);
@@ -362,18 +463,24 @@ export class CrashRoundEngine {
     const bets = await this.repo.listRoundBets(roundId);
     for (const bet of bets) {
       if (bet.status !== "placed") continue;
+      // Fence BEFORE the conditional claim: once the row says `lost`, the money
+      // is final and a lost lease must not strand the event with no publisher.
+      await this.assertFencing();
       if (!(await this.repo.claimBetLost(bet.id))) continue;
-      await this.markLiveBetLost(roundId, bet.id);
-      await this.publish("bet.settled", {
-        betId: bet.id,
-        userId: bet.userId,
-        roundId,
-        game: this.config.gameCode,
-        amount: bet.amount,
-        multiplier: crashPoint,
-        payout: "0",
-        status: "lost",
-      });
+      await this.fanOutSettlement(
+        {
+          betId: bet.id,
+          userId: bet.userId,
+          roundId,
+          amount: bet.amount,
+          multiplier: crashPoint,
+          payout: "0",
+          status: "lost",
+          game: this.config.gameCode,
+          timestamp: new Date().toISOString(),
+        },
+        () => this.markLiveBetLost(roundId, bet.id),
+      );
     }
     await this.redis.hdel(this.roundCurrentKey, "multiplier");
   }
@@ -392,12 +499,28 @@ export class CrashRoundEngine {
     }
   }
 
+  /** Recover the pre-claim status from the row's own timeline. */
+  private reconciliationStatus(round: RoundRow): "waiting" | "running" | "crashed" {
+    if (round.status === "waiting") return "waiting";
+    if (round.status === "crashed") return "crashed";
+    // A claimed row reports `settling`; started_at/ended_at were not touched by
+    // the claim, so they still say whether a game ever ran and crashed.
+    if (round.startedAt === null) return "waiting";
+    return round.endedAt !== null ? "crashed" : "running";
+  }
+
   /**
    * Finish rounds a previous process left in WAITING/RUNNING/CRASHED.
    *
    * Called once after acquiring leadership, before a new round opens. Every
    * decision comes from durable rows: the Redis round hash is gone after a
    * restart, so a Redis-driven recovery would find nothing to settle.
+   *
+   * The round is claimed atomically (status -> `settling`, with a short lease)
+   * *before* its bets are listed. Bets are then re-listed after the transition,
+   * and a second sweep catches any placement that committed just before the
+   * claim. The stale current-round hash is cleared first so a reader cannot see
+   * a round that is already being closed.
    *
    * - RUNNING/CRASHED: the crash point is committed in the round row, so all
    *   remaining placed bets lose and are published exactly once via the claim.
@@ -407,17 +530,51 @@ export class CrashRoundEngine {
    *   repairs that without paying twice.
    *
    * A round is closed only when every one of its bets reached a final state. A
-   * wallet that is still down leaves it unfinished; the next loop (or the next
-   * leader) retries rather than silently abandoning the money.
+   * wallet that is still down leaves the claim in place; the next loop (or the
+   * next leader, after the lease expires) retries rather than abandoning money.
    */
   async reconcileInterruptedRounds(): Promise<boolean> {
     const game = await this.repo.getGameByCode(this.config.gameCode);
     if (!game) return true;
     const rounds = await this.repo.listUnsettledRounds(game.id);
     let allFinal = true;
-    for (const round of rounds) {
+    for (const listed of rounds) {
+      const claimed = await this.repo.claimRoundForReconciliation(listed.id);
+      if (!claimed) {
+        // Another live claimant owns this round; it is not done, but it is not
+        // ours to touch either.
+        allFinal = false;
+        continue;
+      }
+      const status = this.reconciliationStatus(claimed);
+      const liveRoundId = await this.redis.hget(this.roundCurrentKey, "roundId");
+      if (liveRoundId === claimed.id) {
+        await this.redis.del(this.roundCurrentKey);
+        this.currentCache = null;
+        if (this.current?.roundId === claimed.id) this.current = null;
+      }
+
       let complete = true;
-      for (const bet of await this.repo.listRoundBets(round.id)) {
+      const attempted = new Set<string>();
+      const itemFor = (
+        bet: BetRow,
+        settlement: SettlementOutboxItem["status"],
+        multiplier: Money,
+        payout: Money,
+      ): SettlementOutboxItem => ({
+        betId: bet.id,
+        userId: bet.userId,
+        roundId: claimed.id,
+        game: this.config.gameCode,
+        amount: bet.amount,
+        multiplier,
+        payout,
+        status: settlement,
+        timestamp: new Date().toISOString(),
+      });
+      const processBet = async (bet: BetRow): Promise<void> => {
+        if (attempted.has(bet.id)) return;
+        attempted.add(bet.id);
         if (bet.status === "cashed_out") {
           const paid = await this.wallet.credit({
             userId: bet.userId,
@@ -428,12 +585,32 @@ export class CrashRoundEngine {
           if (!paid.ok) {
             complete = false;
             this.log(`reconciliation: cash-out ${bet.id} still unpaid (${paid.code ?? "WALLET_ERROR"})`);
+            return;
           }
-          continue;
+          // The row is final. Reannounce it: a previous owner may have committed
+          // the claim and lost its lease before publishing (or lost the outbox).
+          // Consumers dedupe by betId, so at-least-once is the safe contract.
+          await this.fanOutSettlement(itemFor(bet, "cashed_out", bet.cashoutMultiplier ?? "1", bet.payout));
+          return;
         }
-        if (bet.status !== "placed") continue;
-        if (round.status === "waiting") {
-          if (!(await this.repo.claimBetCancel(bet.id))) continue;
+        if (bet.status === "lost" || bet.status === "cancelled") {
+          // Same repair for rows already decided by a dead leader.
+          await this.fanOutSettlement(
+            itemFor(
+              bet,
+              bet.status,
+              bet.status === "lost" ? claimed.crashPoint : CANCELLED_MULTIPLIER,
+              "0",
+            ),
+          );
+          return;
+        }
+        if (bet.status !== "placed") return;
+        // Fence before the conditional claim or wallet credit. A lease lost
+        // after this point can no longer turn a final settlement into a 500.
+        await this.assertFencing();
+        if (status === "waiting") {
+          if (!(await this.repo.claimBetCancel(bet.id))) return;
           const refund = await this.wallet.credit({
             userId: bet.userId,
             amount: bet.amount,
@@ -444,40 +621,72 @@ export class CrashRoundEngine {
             await this.repo.releaseBetCancel(bet.id);
             complete = false;
             this.log(`reconciliation: refund for ${bet.id} failed (${refund.code ?? "WALLET_ERROR"})`);
-            continue;
+            return;
           }
-          await this.publish("bet.settled", {
-            betId: bet.id,
-            userId: bet.userId,
-            roundId: round.id,
-            game: this.config.gameCode,
-            amount: bet.amount,
-            multiplier: bet.amount,
-            payout: "0",
-            status: "cancelled",
-          });
-          continue;
+          await this.fanOutSettlement(
+            itemFor(bet, "cancelled", CANCELLED_MULTIPLIER, "0"),
+            () => this.removeLiveBet(claimed.id, bet.id, bet.amount),
+          );
+          return;
         }
-        if (!(await this.repo.claimBetLost(bet.id))) continue;
-        await this.publish("bet.settled", {
-          betId: bet.id,
-          userId: bet.userId,
-          roundId: round.id,
-          game: this.config.gameCode,
-          amount: bet.amount,
-          multiplier: round.crashPoint,
-          payout: "0",
-          status: "lost",
-        });
+        if (!(await this.repo.claimBetLost(bet.id))) return;
+        await this.fanOutSettlement(
+          itemFor(bet, "lost", claimed.crashPoint, "0"),
+          () => this.markLiveBetLost(claimed.id, bet.id),
+        );
+      };
+
+      try {
+        // Re-list AFTER the claim: the previous code snapshotted bets first, so
+        // a placement that landed between the snapshot and the status update
+        // was stranded with its stake held and no settlement.
+        for (const bet of await this.repo.listRoundBets(claimed.id)) await processBet(bet);
+        // Sweep once more for late `placed` rows that became visible after the
+        // first read. Insert is now conditional on WAITING, so the claim has
+        // already closed the window to genuinely new bets.
+        for (const bet of await this.repo.listRoundBets(claimed.id)) {
+          if (bet.status === "placed") await processBet(bet);
+        }
+      } catch (err) {
+        complete = false;
+        this.log(`reconciliation of ${claimed.id} interrupted: ${err instanceof Error ? err.message : String(err)}`);
       }
+
       if (complete) {
-        await this.redis.del(ROUND_BETS_KEY(round.id));
-        await this.repo.setRoundStatus(round.id, "settled");
+        await this.redis.del(ROUND_BETS_KEY(claimed.id));
+        await this.repo.finishRoundClaim(claimed.id);
       } else {
         allFinal = false;
+        await this.repo.releaseRoundClaim(claimed.id, status);
       }
     }
     return allFinal;
+  }
+
+  /**
+   * Retry refunds for bets that were debited but could not be inserted because
+   * the round closed. The terminal row is written *before* the wallet credit, so
+   * a process that died mid-refund leaves a durable, idempotently retryable
+   * intent instead of a held stake with no record of why.
+   */
+  async reconcileBetRefunds(): Promise<boolean> {
+    let allRefunded = true;
+    const pending: BetRollbackRow[] = await this.repo.listPendingBetRollbacks(200);
+    for (const row of pending) {
+      const paid = await this.wallet.credit({
+        userId: row.userId,
+        amount: row.amount,
+        type: "bet_refund",
+        idempotencyKey: row.refundKey,
+      });
+      if (paid.ok) {
+        await this.repo.markBetRollbackRefunded(row.idempotencyKey);
+      } else {
+        allRefunded = false;
+        this.log(`bet refund ${row.idempotencyKey} still pending (${paid.code ?? "WALLET_ERROR"})`);
+      }
+    }
+    return allRefunded;
   }
 
   private async processAutoCashouts(roundId: string, multiplier: Money): Promise<void> {
@@ -513,6 +722,9 @@ export class CrashRoundEngine {
     // manual cash-out could win the claim while this credit was deduped by the
     // shared idempotency key, after which the engine overwrote the recorded
     // payout and emitted a second bet.settled.
+    // The claim and credit are irreversible, so the lease check has to happen
+    // before them. A post-commit fence used to throw after the wallet was paid.
+    await this.assertFencing();
     const claim = await this.repo.claimBetCashout(bet.betId, multiplier, payout);
     if (!claim) return;
     const wm = await this.wallet.credit({
@@ -537,17 +749,25 @@ export class CrashRoundEngine {
    * actually recorded by the request that won the claim.
    */
   async cashOutBet(roundId: string, bet: LiveBet, payout: Money, multiplier: Money): Promise<void> {
-    await this.redis.hset(ROUND_BETS_KEY(roundId), bet.betId, JSON.stringify({ ...bet, status: "cashed_out" }));
-    await this.publish("bet.settled", {
-      betId: bet.betId,
-      userId: bet.userId,
-      roundId,
-      game: this.config.gameCode,
-      amount: bet.amount,
-      multiplier,
-      payout,
-      status: "cashed_out",
-    });
+    // Callers fence *before* the DB claim and wallet credit. Rechecking here
+    // would let a lease loss after those irreversible writes drop the event;
+    // fanOutSettlement records it durably instead.
+    await this.fanOutSettlement(
+      {
+        betId: bet.betId,
+        userId: bet.userId,
+        roundId,
+        game: this.config.gameCode,
+        amount: bet.amount,
+        multiplier,
+        payout,
+        status: "cashed_out",
+        timestamp: new Date().toISOString(),
+      },
+      async () => {
+        await this.redis.hset(ROUND_BETS_KEY(roundId), bet.betId, JSON.stringify({ ...bet, status: "cashed_out" }));
+      },
+    );
   }
 
   // ---------- helpers shared with the HTTP layer ----------
@@ -608,8 +828,17 @@ export class CrashRoundEngine {
   }
 
   async addLiveBet(roundId: string, bet: LiveBet): Promise<void> {
-    await this.redis.hset(ROUND_BETS_KEY(roundId), bet.betId, JSON.stringify(bet));
-    await this.redis.incrbyfloat(ROUND_EXPOSURE_KEY(roundId), toDecimal(bet.amount).toString());
+    // HSETNX + INCRBYFLOAT in one script: a duplicate placement request can no
+    // longer double-count exposure while overwriting the original live record.
+    await this.redis.eval(
+      ADD_LIVE_BET_SCRIPT,
+      2,
+      ROUND_BETS_KEY(roundId),
+      ROUND_EXPOSURE_KEY(roundId),
+      bet.betId,
+      JSON.stringify(bet),
+      toDecimal(bet.amount).toString(),
+    );
   }
 
   async removeLiveBet(roundId: string, betId: string, amount: Money): Promise<void> {

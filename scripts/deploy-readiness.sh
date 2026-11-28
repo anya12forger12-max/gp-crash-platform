@@ -64,6 +64,15 @@ else
   else
     bad 'workflow has no image build/push step but the deploy pulls published tags'
   fi
+  # A workflow_run trigger already carries CI's conclusion, but workflow_dispatch
+  # could otherwise deploy any tag/SHA straight to a protected environment.
+  if grep -Fq 'actions: read' "$workflow" &&
+     grep -Fq 'Verify CI success for the deploy ref' "$workflow" &&
+     grep -Fq 'gh api' "$workflow"; then
+    pass 'deploy verifies a successful CI run for the exact ref'
+  else
+    bad 'deploy workflow has no CI-success gate for manually dispatched refs'
+  fi
 fi
 
 # When running inside the deploy job (not the read-only CI readiness job), also
@@ -293,6 +302,11 @@ if [ -r infra/nginx/admin-allowlist.conf ] &&
   pass 'admin allowlist is operator-provided and ends with deny all'
 else
   bad 'admin allowlist is missing, too broad, or does not deny by default'
+fi
+if bash scripts/predeploy/nginx-admin-isolation-check.sh; then
+  pass 'admin API is not proxied from a public nginx host'
+else
+  bad 'admin API isolation check failed'
 fi
 
 # ---------------------------------------------------------------------------

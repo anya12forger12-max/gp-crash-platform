@@ -15,6 +15,7 @@ import type {
   InsertPokerTableInput,
   ClaimPokerTableInput,
   InstantPayoutRow,
+  BetRollbackRow,
 } from "../src/repo.js";
 import type { Money } from "@gp/shared-types";
 import { serverSeedHash, toDecimal, toMoney } from "@gp/shared-types";
@@ -202,14 +203,43 @@ export class FakeGameRepository implements GameRepository {
       .sort((a, b) => Number(a.roundNumber) - Number(b.roundNumber));
   }
 
+  /** Runs after a reconciliation claim, to inject a bet that lands mid-sweep. */
+  onRoundClaim?: (roundId: string) => void | Promise<void>;
+
+  async claimRoundForReconciliation(id: string): Promise<RoundRow | null> {
+    const round = this.rounds.find((r) => r.id === id);
+    if (!round) return null;
+    const claimable = round.status === "waiting" || round.status === "running" || round.status === "crashed";
+    if (!claimable) return null;
+    round.status = "settling";
+    round.reconcileClaimAt = now();
+    await this.onRoundClaim?.(id);
+    return { ...round };
+  }
+
+  async finishRoundClaim(id: string): Promise<void> {
+    const round = this.rounds.find((r) => r.id === id);
+    if (round?.status === "settling") {
+      round.status = "settled";
+      round.reconcileClaimAt = null;
+    }
+  }
+
+  async releaseRoundClaim(id: string, status: "waiting" | "running" | "crashed"): Promise<void> {
+    const round = this.rounds.find((r) => r.id === id);
+    if (round?.status === "settling") {
+      round.status = status;
+      round.reconcileClaimAt = null;
+    }
+  }
+
   /** Set to make the next inserts throw, emulating a database failure mid-placement. */
   failInserts = false;
+  /** Runs inside insertBetIfWaiting, before its status check, to model a round
+   * closing while a wallet debit is in flight. */
+  onInsertBet?: () => void | Promise<void>;
 
-  async insertBet(input: InsertBetInput): Promise<BetRow> {
-    if (this.failInserts) throw new Error("simulated insert failure");
-    // bets has a primary key on id and a unique idempotency key; a duplicate
-    // request that lost the wallet race must see the same violation Postgres
-    // raises so the route can replay the winner instead of recording a twin
+  private insertBetRow(input: InsertBetInput): BetRow {
     if (this.bets.some((b) => b.id === input.id || b.idempotencyKey === input.idempotencyKey)) {
       throw uniqueViolation();
     }
@@ -231,6 +261,34 @@ export class FakeGameRepository implements GameRepository {
     };
     this.bets.push(row);
     return row;
+  }
+
+  async insertBet(input: InsertBetInput): Promise<BetRow> {
+    if (this.failInserts) throw new Error("simulated insert failure");
+    return this.insertBetRow(input);
+  }
+
+  async insertBetIfWaiting(input: InsertBetInput): Promise<BetRow | null> {
+    if (this.failInserts) throw new Error("simulated insert failure");
+    await this.onInsertBet?.();
+    let round = this.rounds.find((r) => r.id === input.roundId);
+    if (!round) {
+      // Most route tests seed only the Redis round hash. Materialise the DB row
+      // here so the status predicate can be exercised; a test that wants the
+      // late-close path seeds an explicit non-WAITING row instead.
+      round = await this.createRound({
+        id: input.roundId,
+        gameId: input.gameId,
+        roundNumber: "1",
+        serverSeedId: randomUUID(),
+        seedHash: "fake-seed-hash",
+        clientSeed: "changeme",
+        nonce: "1",
+        crashPoint: "2",
+      });
+    }
+    if (round.status !== "waiting") return null;
+    return this.insertBetRow(input);
   }
 
   async getBet(id: string): Promise<BetRow | null> {
@@ -324,6 +382,32 @@ export class FakeGameRepository implements GameRepository {
       bet.payout = toMoney(0);
       bet.settledAt = now();
     }
+  }
+
+  betRollbacks: BetRollbackRow[] = [];
+
+  async insertBetRollback(input: Omit<BetRollbackRow, "status" | "createdAt" | "refundedAt">): Promise<BetRollbackRow> {
+    const existing = this.betRollbacks.find((r) => r.idempotencyKey === input.idempotencyKey);
+    if (existing) return existing;
+    const row: BetRollbackRow = { ...input, status: "pending", createdAt: now(), refundedAt: null };
+    this.betRollbacks.push(row);
+    return row;
+  }
+
+  async getBetRollback(idempotencyKey: string): Promise<BetRollbackRow | null> {
+    return this.betRollbacks.find((r) => r.idempotencyKey === idempotencyKey) ?? null;
+  }
+
+  async markBetRollbackRefunded(idempotencyKey: string): Promise<void> {
+    const row = this.betRollbacks.find((r) => r.idempotencyKey === idempotencyKey);
+    if (row) {
+      row.status = "refunded";
+      row.refundedAt = now();
+    }
+  }
+
+  async listPendingBetRollbacks(limit: number): Promise<BetRollbackRow[]> {
+    return this.betRollbacks.filter((r) => r.status === "pending").slice(0, limit);
   }
 
   instantPayouts: InstantPayoutRow[] = [];

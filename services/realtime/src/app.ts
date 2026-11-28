@@ -5,7 +5,8 @@ import { EventBus } from "@gp/event-bus";
 import Redis from "ioredis";
 import { ERROR_CODES, serviceTokenOk } from "@gp/shared-types";
 
-import { realtimeCorsOrigins, realtimeEnvSchema, type RealtimeEnv } from "./env.js";
+import { realtimeEnvSchema, type RealtimeEnv } from "./env.js";
+import { allowedOrigin, parseOrigins } from "./cors.js";
 import { HttpGameClient } from "./game-client.js";
 import { buildRealtime, attachRedisAdapter, type RealtimeHandle } from "./realtime.js";
 import type { SessionStore } from "./auth.js";
@@ -44,7 +45,12 @@ export async function buildRealtimeService(opts: BuildRealtimeServiceOptions): P
   const env = opts.env;
   const app = Fastify({ logger: env.LOG_LEVEL !== "silent" });
   registerErrorHandler(app as any);
-  await app.register(cors as any, { origin: realtimeCorsOrigins(env), credentials: true });
+  const corsOrigins = parseOrigins(env.CORS_ORIGIN, env.NODE_ENV === "production");
+  await app.register(cors as any, {
+    origin: (origin: string | undefined, callback: (err: Error | null, allow: string | boolean) => void) =>
+      callback(null, allowedOrigin(origin, corsOrigins) ?? false),
+    credentials: true,
+  });
 
   const eventBus = opts.eventBus ?? new EventBus(env.REDIS_URL);
   const sessionRedis = opts.sessionStore

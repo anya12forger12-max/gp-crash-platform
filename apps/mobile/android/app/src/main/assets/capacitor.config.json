@@ -12,6 +12,10 @@
 	"plugins": {
 		"CapacitorHttp": {
 			"enabled": false
+		},
+		"CapacitorUpdater": {
+			"autoUpdate": "off",
+			"appReadyTimeout": 10000
 		}
 	}
 }
