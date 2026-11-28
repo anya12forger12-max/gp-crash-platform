@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Button, Card, Chip, Switch } from "@gp/ui";
+import { Button, Card, Chip, Input, Switch } from "@gp/ui";
 // Import the leaf directly: the package barrel also pulls in server-only HMAC
 // helpers (`node:crypto`), which cannot be bundled into the browser/WebView.
 import { checkMoney } from "@gp/shared-types/money-validation";
@@ -39,14 +39,14 @@ function StopField({
     <div className="flex items-center gap-2">
       <span className="min-w-0 flex-1 text-[var(--text-sm)] text-[var(--text)]">{label}</span>
       <Switch value={enabled} onChange={onEnabled} label={label} disabled={locked} />
-      <input
+      <Input
         aria-label={label}
         data-testid={`${testId}-input`}
         inputMode="decimal"
         disabled={!enabled || locked}
         value={value}
         onChange={(event) => onValue(event.target.value.replace(/[^\d.]/g, ""))}
-        className="tabular-nums h-11 w-24 rounded-[var(--radius-input)] border border-[var(--border)] bg-[var(--surface-2)] px-2 text-right font-bold disabled:opacity-50"
+        className="w-24 [&_input]:text-right [&_input]:font-bold"
       />
     </div>
   );

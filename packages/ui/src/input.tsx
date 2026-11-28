@@ -1,8 +1,11 @@
 import {
   useId,
+  useRef,
   useState,
   type ChangeEvent,
+  type ClipboardEvent,
   type InputHTMLAttributes,
+  type KeyboardEvent,
   type ReactNode,
   type TextareaHTMLAttributes,
 } from "react";
@@ -178,13 +181,21 @@ export function Checkbox({
 }: Omit<InputHTMLAttributes<HTMLInputElement>, "type"> & { label: string; description?: string }) {
   const generatedId = useId();
   const id = rest.id ?? generatedId;
+  const descriptionId = `${id}-description`;
   return (
     <div className={`ds-field ${className}`.trim()}>
       <label className="ds-choice" htmlFor={id}>
-        <input {...rest} id={id} type="checkbox" />
+        <input
+          {...rest}
+          id={id}
+          type="checkbox"
+          aria-describedby={
+            [rest["aria-describedby"], description ? descriptionId : undefined].filter(Boolean).join(" ") || undefined
+          }
+        />
         <span>{label}</span>
       </label>
-      {description ? <span className="ds-help">{description}</span> : null}
+      {description ? <span id={descriptionId} className="ds-help">{description}</span> : null}
     </div>
   );
 }
@@ -286,21 +297,62 @@ export function OtpInput({
   error?: string;
 }) {
   const ids = useId();
+  const refs = useRef<Array<HTMLInputElement | null>>([]);
   const digits = Array.from({ length }, (_, i) => value[i] ?? "");
+  const errorId = `${ids}-error`;
+
+  const commit = (next: string[]) => {
+    const joined = next.join("").slice(0, length);
+    onChange(joined);
+    if (joined.length === length && next.every(Boolean)) onComplete?.(joined);
+  };
+
   const update = (index: number, raw: string) => {
     const digit = raw.replace(/\D/g, "").slice(-1);
     const next = [...digits];
     next[index] = digit;
-    const joined = next.join("");
-    onChange(joined);
-    if (joined.length === length && digit) onComplete?.(joined);
+    commit(next);
+    if (digit && index < length - 1) refs.current[index + 1]?.focus();
   };
+
+  const paste = (event: ClipboardEvent<HTMLInputElement>, index: number) => {
+    const pasted = event.clipboardData.getData("text").replace(/\D/g, "");
+    if (!pasted) return;
+    event.preventDefault();
+    const next = [...digits];
+    for (let offset = 0; offset < pasted.length && index + offset < length; offset += 1) {
+      next[index + offset] = pasted[offset] ?? "";
+    }
+    commit(next);
+    refs.current[Math.min(index + pasted.length, length - 1)]?.focus();
+  };
+
+  const onKeyDown = (event: KeyboardEvent<HTMLInputElement>, index: number) => {
+    if (event.key === "ArrowLeft" && index > 0) {
+      event.preventDefault();
+      refs.current[index - 1]?.focus();
+    } else if (event.key === "ArrowRight" && index < length - 1) {
+      event.preventDefault();
+      refs.current[index + 1]?.focus();
+    } else if (event.key === "Backspace") {
+      event.preventDefault();
+      const next = [...digits];
+      if (digits[index]) next[index] = "";
+      else if (index > 0) {
+        next[index - 1] = "";
+        refs.current[index - 1]?.focus();
+      }
+      commit(next);
+    }
+  };
+
   return (
-    <div className="ds-field" role="group" aria-label={label}>
+    <div className="ds-field" role="group" aria-label={label} aria-describedby={error ? errorId : undefined}>
       <div className="ds-otp">
         {digits.map((digit, index) => (
           <input
             key={`${ids}-${index}`}
+            ref={(node) => { refs.current[index] = node; }}
             className="ds-control ds-focusable"
             inputMode="numeric"
             autoComplete={index === 0 ? "one-time-code" : "off"}
@@ -309,18 +361,15 @@ export function OtpInput({
             disabled={disabled}
             aria-label={`${label} digit ${index + 1}`}
             aria-invalid={error ? true : undefined}
+            aria-describedby={error ? errorId : undefined}
             onChange={(event) => update(index, event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === "Backspace" && !digits[index] && index > 0) {
-                const target = document.getElementById(`${ids}-${index - 1}`);
-                target?.focus();
-              }
-            }}
+            onKeyDown={(event) => onKeyDown(event, index)}
+            onPaste={(event) => paste(event, index)}
             id={`${ids}-${index}`}
           />
         ))}
       </div>
-      {error ? <span className="ds-error" role="alert">{error}</span> : null}
+      {error ? <span id={errorId} className="ds-error" role="alert">{error}</span> : null}
     </div>
   );
 }

@@ -54,7 +54,10 @@
     0 0 24px color-mix(in srgb, var(--brand-purple) 18%, transparent);
 }
 .neon-border-cyan { box-shadow: 0 0 0 1px var(--brand-edge), 0 0 24px color-mix(in srgb, var(--brand-cyan) 16%, transparent); }
-.glass-panel { backdrop-filter: blur(16px) saturate(135%); -webkit-backdrop-filter: blur(16px) saturate(135%); }
+.glass-panel {
+  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturation));
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturation));
+}
 
 .cyber-grid {
   background-image:
@@ -310,8 +313,8 @@
 
 /* One focus signature, independent of component colour. */
 :where(a, button, [role="button"], input, select, textarea):focus-visible {
-  outline: 2px solid var(--brand-cyan);
-  outline-offset: 2px;
+  outline: var(--focus-width) solid var(--border-focus);
+  outline-offset: var(--focus-offset);
 }
 
 @keyframes brand-orbit {
@@ -371,9 +374,11 @@
 .ds-button--fab { width: var(--control-h-lg); min-width: var(--control-h-lg); height: var(--control-h-lg); border-radius: var(--radius-full); box-shadow: var(--shadow-float); }
 .ds-button--primary { border-color: transparent; background: var(--grad-brand); color: var(--text-on-accent); box-shadow: var(--shadow-glow-blue); }
 .ds-button--secondary { background: var(--surface-glass); color: var(--text-strong); box-shadow: var(--inset-highlight); }
-.ds-button--gold { border-color: transparent; background: var(--grad-gold); color: var(--brand-void); box-shadow: var(--shadow-glow-gold); }
+.ds-button--gold,
+.ds-button--warning { border-color: transparent; background: var(--grad-gold); color: var(--brand-void); box-shadow: var(--shadow-glow-gold); }
 .ds-button--ghost { border-color: transparent; background: transparent; color: var(--text-muted); }
-.ds-button--outlined { border-color: var(--border-accent); background: color-mix(in srgb, var(--brand-cyan) 6%, transparent); color: var(--brand-cyan); }
+.ds-button--outlined,
+.ds-button--holographic { border-color: var(--border-accent); background: color-mix(in srgb, var(--brand-cyan) 6%, transparent); color: var(--brand-cyan); }
 .ds-button--danger { border-color: transparent; background: var(--grad-danger); color: var(--on-primary); box-shadow: var(--shadow-danger); }
 .ds-button--success { border-color: transparent; background: var(--grad-success); color: var(--brand-void); box-shadow: var(--shadow-glow-success); }
 .ds-button--cinematic { border-color: transparent; background: var(--grad-signature); color: var(--text-on-accent); box-shadow: var(--shadow-glow-purple); }
@@ -475,7 +480,9 @@
 .ds-slider { width: 100%; accent-color: var(--brand-cyan); min-height: var(--control-h-sm); }
 .ds-otp { display: flex; gap: var(--space-2); }
 .ds-otp .ds-control { width: var(--control-h-lg); padding: 0; text-align: center; font-family: var(--font-numeric); font-size: var(--text-lg); }
-.ds-switch { border-color: var(--border); background: var(--surface-sunken); }
+/* The button is the 44px touch target; the inner track keeps the visual size. */
+.ds-switch { border-color: transparent; background: transparent; }
+.ds-switch__track { border-color: var(--border); background: var(--surface-sunken); }
 .ds-switch--on { border-color: transparent; background: var(--grad-success); box-shadow: var(--shadow-glow-success); }
 .ds-switch__thumb {
   position: absolute;
@@ -589,7 +596,7 @@
   border-radius: var(--radius-input);
   background: linear-gradient(100deg, var(--surface-sunken) 30%, var(--surface-raised) 50%, var(--surface-sunken) 70%);
   background-size: 200% 100%;
-  animation: ds-shimmer 1.6s linear infinite;
+  animation: ds-shimmer var(--dur-ambient-fast) var(--ease-linear) infinite;
 }
 .ds-state { display: flex; flex-direction: column; align-items: center; gap: var(--space-2); padding: var(--space-8) var(--space-4); text-align: center; }
 .ds-state__art { display: grid; width: 64px; height: 64px; place-items: center; border: 1px solid var(--border-glass); border-radius: var(--radius-lg); background: var(--grad-glass); color: var(--brand-cyan); }
@@ -661,15 +668,13 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .brand-logo__orbit { animation: none; }
-  .ds-button,
-  .ds-card,
-  .ds-control,
-  .ds-button__sheen,
-  .ds-sweep::after,
-  .ds-dialog,
-  .ds-menu,
-  .ds-toast,
-  .ds-progress-fill { transition-duration: 0ms !important; animation-duration: 0ms !important; }
+  /* Universal so the library is safe even when an app does not ship a global reset. */
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+  .brand-logo__orbit,
   .ds-skeleton { animation: none; }
 }

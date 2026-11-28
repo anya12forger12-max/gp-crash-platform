@@ -7,7 +7,7 @@ import {
   Trophy, Gift, Flame, Wallet, ChevronRight, Plane, Spade, Club,
   CircleDot, Coins, Rocket, BadgeCheck
 } from "lucide-react";
-import { buttonClasses } from "@gp/ui";
+import { ToastViewport, buttonClasses, type NotificationData } from "@gp/ui";
 import { AppShell } from "../../components/app-shell.js";
 import { SplashScreen } from "../auth/splash-screen.js";
 import type { RootState } from "../../app/store.js";
@@ -66,6 +66,22 @@ const TIERS = [
   { name: "DIAMOND ELITE", price: "Demo preview", perks: ["Diamond visuals", "VIP preview access", "Practice status"], color: "#00D6C1", icon: Diamond },
 ];
 
+/** Small accent labels need more contrast than a large decorative swatch. */
+function readableAccent(hex: string): string {
+  return `color-mix(in srgb, ${hex} 62%, white)`;
+}
+
+/** Pick readable text on a filled accent button. */
+function onAccent(hex: string): string {
+  const value = hex.replace("#", "");
+  const channel = (offset: number) => {
+    const v = parseInt(value.slice(offset, offset + 2), 16) / 255;
+    return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+  };
+  const luminance = 0.2126 * channel(0) + 0.7152 * channel(2) + 0.0722 * channel(4);
+  return luminance > 0.18 ? "#07070D" : "#FFFFFF";
+}
+
 function JackpotCounter() {
   const [base, setBase] = useState(12_847_293);
   const { reduced: reduce } = useMotionPreferences();
@@ -123,18 +139,15 @@ export function LandingScreen() {
   const showBackToTop = useScrolledPast(600);
   const [menuOpen, setMenuOpen] = useState(false);
   const [demoCredits, setDemoCredits] = useState(5000);
-  const [toast, setToast] = useState<string | null>(null);
+  const [toasts, setToasts] = useState<NotificationData[]>([]);
 
-  const notify = (msg: string) => setToast(msg);
+  const notify = (msg: string) =>
+    setToasts((current) => [
+      { id: `${Date.now()}-${Math.random().toString(36).slice(2)}`, tone: "information" as const, title: msg },
+      ...current,
+    ].slice(0, 3));
+  const dismissToast = (id: string) => setToasts((current) => current.filter((toast) => toast.id !== id));
   const claimDemo = () => { setDemoCredits((c) => c + 500); notify("+500 demo credits added. Simulated only."); };
-
-  // Messages are announced once and never take focus. The timer is tied to the
-  // visible message so it cannot set state after unmount or clear a newer one.
-  useEffect(() => {
-    if (!toast) return;
-    const id = window.setTimeout(() => setToast(null), 2400);
-    return () => window.clearTimeout(id);
-  }, [toast]);
 
   return (
     <MotionPage id="main" className="min-h-full bg-[var(--bg)] text-[var(--text)]">
@@ -143,16 +156,7 @@ export function LandingScreen() {
         Skip to content
       </a>
 
-      {toast && (
-        <div
-          role="status"
-          aria-live="polite"
-          aria-atomic="true"
-          className="pointer-events-none fixed right-4 top-4 z-[70] glass-panel neon-border-cyan rounded-xl px-4 py-3 text-sm font-semibold text-[var(--cyan)] shadow-lg"
-        >
-          {toast}
-        </div>
-      )}
+      <ToastViewport toasts={toasts} onDismiss={dismissToast} duration={2400} />
 
       {/* NAV */}
       <header className="fixed inset-x-0 top-0 z-50 border-b border-[var(--hairline)] bg-[color-mix(in_srgb,var(--bg)_62%,transparent)] backdrop-blur-xl">
@@ -332,7 +336,7 @@ export function LandingScreen() {
                         <div className="grid h-14 w-14 place-items-center rounded-2xl border border-white/10 bg-black/30 shadow-[0_0_24px_rgba(0,0,0,.25)]" style={{ color: game.color, boxShadow: `0 0 24px ${game.color}30` }}>
                           <game.icon size={28} />
                         </div>
-                        <span className="rounded-full border px-3 py-1 text-[10px] font-bold tracking-[0.2em]" style={{ borderColor: `${game.color}55`, color: game.color, background: `${game.color}12` }}>{game.tag}</span>
+                        <span className="rounded-full border px-3 py-1 text-[10px] font-bold tracking-[0.2em]" style={{ borderColor: `${game.color}55`, color: readableAccent(game.color), background: `${game.color}12` }}>{game.tag}</span>
                       </div>
                       <h3 className="mt-5 font-display text-xl font-extrabold tracking-tight text-white">{game.title}</h3>
                       <p className="mt-3 min-h-[72px] text-sm leading-relaxed text-[var(--text-muted)]">{game.desc}</p>
@@ -344,9 +348,9 @@ export function LandingScreen() {
                           data-magnetic
                           onClick={() => { notify(`${game.title} demo loaded. Simulated credits only.`); claimDemo(); }}
                           className="inline-flex min-h-[var(--tap-min)] items-center gap-2 rounded-xl border px-4 py-2 text-xs font-bold tracking-wider transition hover:text-black focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--cyan)]"
-                          style={{ borderColor: `${game.color}66`, color: game.color }}
-                          onMouseEnter={(e) => { e.currentTarget.style.background = game.color; e.currentTarget.style.color = '#07070D'; }}
-                          onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent'; e.currentTarget.style.color = game.color; }}
+                          style={{ borderColor: `${game.color}66`, color: readableAccent(game.color) }}
+                          onMouseEnter={(e) => { e.currentTarget.style.background = game.color; e.currentTarget.style.color = onAccent(game.color); }}
+                          onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent'; e.currentTarget.style.color = readableAccent(game.color); }}
                         >
                           <Play size={14} /> PLAY DEMO
                         </MagneticButton>
@@ -376,7 +380,7 @@ export function LandingScreen() {
                   <div className="relative flex flex-col gap-5 sm:flex-row sm:items-start">
                     <div className="grid h-14 w-14 shrink-0 place-items-center rounded-2xl" style={{ background: `${promo.accent}18`, color: promo.accent, boxShadow: `0 0 24px ${promo.accent}22` }}><promo.icon size={28} /></div>
                     <div className="flex-1">
-                      <p className="text-[11px] font-bold tracking-[0.28em]" style={{ color: promo.accent }}>DEMO BONUS</p>
+                      <p className="text-[11px] font-bold tracking-[0.28em]" style={{ color: readableAccent(promo.accent) }}>DEMO BONUS</p>
                       <h3 className="mt-2 font-display text-2xl font-extrabold">{promo.title}</h3>
                       <p className="mt-3 text-sm leading-relaxed text-[var(--text-muted)]">{promo.body}</p>
                       <MagneticButton
@@ -384,8 +388,8 @@ export function LandingScreen() {
                         data-cursor="claim"
                         data-magnetic
                         onClick={() => { claimDemo(); notify(`${promo.title} activated (demo).`); }}
-                        className="mt-5 inline-flex min-h-[var(--tap-min)] items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-bold tracking-wider text-[#07070D] transition hover:-translate-y-0.5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--cyan)]"
-                        style={{ background: promo.accent, boxShadow: `0 0 24px ${promo.accent}44` }}
+                        className="mt-5 inline-flex min-h-[var(--tap-min)] items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-bold tracking-wider transition hover:-translate-y-0.5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--cyan)]"
+                        style={{ background: promo.accent, color: onAccent(promo.accent), boxShadow: `0 0 24px ${promo.accent}44` }}
                       >
                         {promo.cta} <ArrowRight size={14} />
                       </MagneticButton>

@@ -226,8 +226,9 @@ export interface RankingIndicatorProps {
 export function RankingIndicator({ rank, label }: RankingIndicatorProps) {
   return (
     <span
+      role="img"
       aria-label={label ?? `Rank ${rank}`}
-      className="ds-meta inline-flex items-center gap-[var(--space-1)] rounded-[var(--radius-chip)] border border-[var(--border-glass)] px-[var(--space-2)] py-[var(--space-1)]"
+      className="ds-meta inline-flex min-h-[var(--tap-min)] items-center gap-[var(--space-1)] rounded-[var(--radius-chip)] border border-[var(--border-glass)] px-[var(--space-2)] py-[var(--space-1)]"
     >
       <Icon name="trophy" size={16} aria-hidden />
       {`#${rank}`}
