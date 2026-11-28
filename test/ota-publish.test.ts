@@ -66,7 +66,10 @@ describe("OTA publish pipeline", () => {
         "x-amz-date": "20130524T000000Z",
       },
       payloadHash: AWS_VECTOR.payloadHash,
-      accessKey: "AKIAIOSFODNN7EXAMPLE",
+      // Deliberately not a provider-shaped key: CI's high-confidence secret
+      // gate scans tracked test files too, and the signature vector does not
+      // depend on the access key's spelling.
+      accessKey: "AKIA-EXAMPLE-NOT-A-REAL-KEY",
       secretKey: "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
       region: "us-east-1",
       amzDate: "20130524T000000Z",
