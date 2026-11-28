@@ -1,6 +1,9 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { Pool } from "pg";
+import type { OperatorEventType, OperatorOutboxStatus } from "@gp/shared-types";
 import type { AdminRole } from "./tokens.js";
+
+export type { OperatorEventType, OperatorOutboxStatus } from "@gp/shared-types";
 
 export interface AdminRow {
   id: string;
@@ -51,6 +54,38 @@ export interface CreateAdminInput {
   totpSecret: string;
 }
 
+export interface OperatorOutboxEntry {
+  id: string;
+  betId: string;
+  roundId: string;
+  userId: string;
+  type: OperatorEventType;
+  amount: string;
+  payload: Record<string, unknown>;
+  status: OperatorOutboxStatus;
+  attempts: number;
+  nextAttemptAt: string;
+  lastError: string | null;
+  createdAt: string;
+}
+
+export interface OperatorOutboxInsert {
+  id: string;
+  betId: string;
+  roundId: string;
+  userId: string;
+  type: OperatorEventType;
+  amount: string;
+  payload: Record<string, unknown>;
+  idempotencyKey: string;
+  nextAttemptAt?: string;
+}
+
+export interface OperatorOutboxList {
+  items: OperatorOutboxEntry[];
+  nextCursor: string | null;
+}
+
 export interface InsertAuditInput {
   adminId: string;
   ipAddress: string;
@@ -89,6 +124,18 @@ export interface AdminRiskRepository {
   audit(input: InsertAuditInput): Promise<AuditLogRow>;
   listAudit(limit: number): Promise<AuditLogRow[]>;
   getLatestAuditHash(): Promise<string | null>;
+
+  // opt-in operator settlement outbox (17_OPERATOR_INTEGRATION.md)
+  enqueueOperatorCallback(input: OperatorOutboxInsert): Promise<OperatorOutboxEntry>;
+  listOperatorOutbox(filter: { status?: OperatorOutboxStatus; cursor?: string; limit: number }): Promise<OperatorOutboxList>;
+  claimOperatorCallbacks(limit: number, now: string): Promise<OperatorOutboxEntry[]>;
+  markOperatorCallback(input: {
+    id: string;
+    status: OperatorOutboxStatus;
+    attempts: number;
+    nextAttemptAt: string;
+    lastError: string | null;
+  }): Promise<OperatorOutboxEntry | null>;
 }
 
 const NULL_HASH = "0".repeat(64);
@@ -386,5 +433,118 @@ export class PgAdminRiskRepository implements AdminRiskRepository {
       [],
     );
     return row?.currentHash ?? null;
+  }
+
+  async enqueueOperatorCallback(input: OperatorOutboxInsert): Promise<OperatorOutboxEntry> {
+    const inserted = await this.one<OperatorOutboxEntry>(
+      `INSERT INTO operator_outbox
+         (id, bet_id, round_id, user_id, type, amount, payload, idempotency_key, next_attempt_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, COALESCE($9, now()))
+       ON CONFLICT (idempotency_key) DO NOTHING
+       RETURNING id, bet_id AS "betId", round_id AS "roundId", user_id AS "userId", type,
+                 amount::text AS amount, payload, status, attempts,
+                 next_attempt_at::text AS "nextAttemptAt", last_error AS "lastError", created_at::text AS "createdAt"`,
+      [
+        input.id,
+        input.betId,
+        input.roundId,
+        input.userId,
+        input.type,
+        input.amount,
+        JSON.stringify(input.payload),
+        input.idempotencyKey,
+        input.nextAttemptAt ?? null,
+      ],
+    );
+    if (inserted) return inserted;
+    const existing = await this.one<OperatorOutboxEntry>(
+      `SELECT id, bet_id AS "betId", round_id AS "roundId", user_id AS "userId", type,
+              amount::text AS amount, payload, status, attempts,
+              next_attempt_at::text AS "nextAttemptAt", last_error AS "lastError", created_at::text AS "createdAt"
+       FROM operator_outbox WHERE idempotency_key = $1`,
+      [input.idempotencyKey],
+    );
+    if (!existing) throw new Error("operator outbox insert returned no row");
+    return existing;
+  }
+
+  async listOperatorOutbox(filter: { status?: OperatorOutboxStatus; cursor?: string; limit: number }): Promise<OperatorOutboxList> {
+    let cursorCreatedAt: string | null = null;
+    if (filter.cursor) {
+      const cursor = await this.one<{ createdAt: string }>(
+        `SELECT created_at::text AS "createdAt" FROM operator_outbox WHERE id = $1`,
+        [filter.cursor],
+      );
+      if (!cursor) return { items: [], nextCursor: null };
+      cursorCreatedAt = cursor.createdAt;
+    }
+    const res = await this.pool.query<OperatorOutboxEntry>(
+      `SELECT id, bet_id AS "betId", round_id AS "roundId", user_id AS "userId", type,
+              amount::text AS amount, payload, status, attempts,
+              next_attempt_at::text AS "nextAttemptAt", last_error AS "lastError", created_at::text AS "createdAt"
+       FROM operator_outbox
+       WHERE ($1::text IS NULL OR status = $1)
+         AND ($2::timestamptz IS NULL OR created_at < $2::timestamptz
+              OR (created_at = $2::timestamptz AND id < $3::uuid))
+       ORDER BY created_at DESC, id DESC LIMIT $4`,
+      [filter.status ?? null, cursorCreatedAt, filter.cursor ?? null, filter.limit + 1],
+    );
+    const rows = res.rows;
+    const hasMore = rows.length > filter.limit;
+    return {
+      items: hasMore ? rows.slice(0, filter.limit) : rows,
+      nextCursor: hasMore ? rows[filter.limit - 1]!.id : null,
+    };
+  }
+
+  async claimOperatorCallbacks(limit: number, now: string): Promise<OperatorOutboxEntry[]> {
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      const claimed = await client.query<OperatorOutboxEntry>(
+        `SELECT id, bet_id AS "betId", round_id AS "roundId", user_id AS "userId", type,
+                amount::text AS amount, payload, status, attempts,
+                next_attempt_at::text AS "nextAttemptAt", last_error AS "lastError", created_at::text AS "createdAt"
+         FROM operator_outbox
+         WHERE status = 'pending' AND next_attempt_at <= $1::timestamptz
+         ORDER BY next_attempt_at ASC LIMIT $2
+         FOR UPDATE SKIP LOCKED`,
+        [now, limit],
+      );
+      if (claimed.rows.length > 0) {
+        const ids = claimed.rows.map((r) => r.id);
+        // Short lease: a crashed dispatcher becomes eligible again on restart.
+        await client.query(
+          `UPDATE operator_outbox SET next_attempt_at = $1::timestamptz + interval '60 seconds', updated_at = now()
+           WHERE id = ANY($2::uuid[])`,
+          [now, ids],
+        );
+      }
+      await client.query("COMMIT");
+      return claimed.rows;
+    } catch (err) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+
+  async markOperatorCallback(input: {
+    id: string;
+    status: OperatorOutboxStatus;
+    attempts: number;
+    nextAttemptAt: string;
+    lastError: string | null;
+  }): Promise<OperatorOutboxEntry | null> {
+    return this.one<OperatorOutboxEntry>(
+      `UPDATE operator_outbox
+       SET status = $2, attempts = $3, next_attempt_at = $4::timestamptz, last_error = $5, updated_at = now()
+       WHERE id = $1
+       RETURNING id, bet_id AS "betId", round_id AS "roundId", user_id AS "userId", type,
+                 amount::text AS amount, payload, status, attempts,
+                 next_attempt_at::text AS "nextAttemptAt", last_error AS "lastError", created_at::text AS "createdAt"`,
+      [input.id, input.status, input.attempts, input.nextAttemptAt, input.lastError],
+    );
   }
 }

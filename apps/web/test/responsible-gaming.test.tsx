@@ -54,6 +54,7 @@ function renderPage() {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  window.localStorage.removeItem("gp.rg.reality-check.v1");
   limits.mockResolvedValue({ depositLimit: "100.00000000", lossLimit: "200.00000000", sessionLimitMinutes: 60 });
   exclusions.mockResolvedValue([]);
   attestation.mockResolvedValue(true);
@@ -226,6 +227,25 @@ describe("responsible-gambling controls", () => {
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(createExclusion).not.toHaveBeenCalled();
+  });
+
+  it("keeps the reality check opt-in, local and non-enforcing", async () => {
+    renderPage();
+    await waitFor(() => expect(screen.getByTestId("current-limits")).toBeTruthy());
+    const toggle = screen.getByRole("switch", { name: "Reality check reminder" });
+    expect(toggle.getAttribute("aria-checked")).toBe("false");
+    expect(screen.queryByTestId("reality-check-notice")).toBeNull();
+
+    fireEvent.click(toggle);
+    const notice = await screen.findByTestId("reality-check-notice");
+    expect(notice.textContent).toContain("60 minutes");
+    expect(notice.textContent).toContain("server-enforced");
+    expect(window.localStorage.getItem("gp.rg.reality-check.v1")).toBe("on");
+
+    fireEvent.click(toggle);
+    expect(screen.queryByTestId("reality-check-notice")).toBeNull();
+    expect(window.localStorage.getItem("gp.rg.reality-check.v1")).toBe("off");
+    expect(setLimits).not.toHaveBeenCalled();
   });
 
   it("retries a failed load instead of leaving limits unknown forever", async () => {

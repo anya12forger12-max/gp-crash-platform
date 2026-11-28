@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { DEFAULT_TRUSTED_PROXIES } from "@gp/config";
+import { DEFAULT_TRUSTED_PROXIES, operatorEnvFields, operatorEnvGuards } from "@gp/config";
 
 /**
  * Admin & Risk service env: base (DB, Redis, SERVICE_TOKEN) plus the admin
@@ -40,6 +40,10 @@ export const adminRiskEnvSchema = z.object({
   /** Peers allowed to set X-Forwarded-*; the gateway is one of them. */
   TRUSTED_PROXY_IPS: z.string().default(DEFAULT_TRUSTED_PROXIES),
   LOG_LEVEL: z.enum(["fatal", "error", "warn", "info", "debug", "trace", "silent"]).default("info"),
-});
+  // Opt-in operator settlement bridge (17_OPERATOR_INTEGRATION.md). Defaults
+  // keep every existing deployment fail-closed; a partial config is rejected
+  // by the shared refinement below.
+  ...operatorEnvFields.shape,
+}).superRefine(operatorEnvGuards);
 
 export type AdminRiskEnv = z.output<typeof adminRiskEnvSchema>;

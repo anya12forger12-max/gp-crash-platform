@@ -433,6 +433,51 @@ paths:
         "403": { description: role is not superadmin }
         "502": { description: personalization service unreachable }
         "503": { description: personalization service not configured }
+  /v1/operator/launch:
+    post:
+      summary: "Opt-in signed player launch assertion (service token; 503 when disabled)"
+      operationId: operatorLaunch
+      security:
+        - ServiceToken: []
+      parameters:
+        - { name: x-service-token, in: header, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [userId]
+              properties:
+                userId: { type: string, format: uuid }
+                returnUrl: { type: string, format: uri, description: Must match OPERATOR_LAUNCH_RETURN_URL exactly }
+                sessionId: { type: string, format: uuid }
+      responses:
+        "200":
+          description: "launchToken, expiresAt and launchUrl with token in URL fragment"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiSuccess" }
+        "400": { description: VALIDATION_ERROR — invalid body or return URL }
+        "401": { description: UNAUTHORIZED — missing service token }
+        "503": { description: SERVICE_UNAVAILABLE — bridge disabled or launch unavailable }
+  /v1/admin/operator/outbox:
+    get:
+      summary: "Read-only settlement outbox (roles: finance, superadmin; 503 when disabled)"
+      operationId: operatorOutbox
+      parameters:
+        - { name: status, in: query, schema: { type: string, enum: [pending, delivered, dead] } }
+        - { name: cursor, in: query, schema: { type: string, format: uuid } }
+        - { name: limit, in: query, schema: { type: integer, default: 50, minimum: 1, maximum: 100 } }
+      responses:
+        "200":
+          description: "Paginated rows; amounts are canonical 8dp strings"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiSuccess" }
+        "400": { description: VALIDATION_ERROR }
+        "403": { description: FORBIDDEN — insufficient role }
+        "503": { description: SERVICE_UNAVAILABLE — bridge disabled }
 components:
   schemas:
     ApiSuccess:
@@ -459,3 +504,8 @@ components:
       scheme: bearer
       bearerFormat: JWT
       description: Admin JWT from /v1/admin/auth/login — 15-minute expiry, bound to client IP + User-Agent.
+    ServiceToken:
+      type: apiKey
+      in: header
+      name: x-service-token
+      description: Machine-to-machine token for the opt-in operator launch route only.

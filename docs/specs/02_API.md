@@ -209,7 +209,14 @@ Admin — OTA Bundles & Leaderboard
 | PATCH | /v1/admin/bundles/:id | superadmin | Activate/deactivate |
 | GET | /v1/admin/audit-log | superadmin | Paginated audit log |
 | GET | /v1/admin/personalization/analytics?days= | superadmin | Aggregate personalization counts from the service's internal analytics endpoint; writes a `PERSONALIZATION_ANALYTICS_VIEW` audit entry |
+| GET | /v1/admin/operator/outbox | finance, superadmin | Read-only operator settlement outbox; 503 when bridge disabled |
 | POST | /v1/admin/users/:id/logout-all | risk | Force logout (Auth internal) |
+
+Optional operator bridge (17_OPERATOR_INTEGRATION.md) — service token, not a player JWT. This is the one service-token route under `/v1`; it is called directly on admin-risk by the operator/platform integration and is fail-closed unless `OPERATOR_INTEGRATION_ENABLED=true`:
+| Method | Endpoint | Auth | Purpose |
+|---|---|---|---|
+| POST | /v1/operator/launch | `X-Service-Token` | Signed, short-lived launch assertion; `503 SERVICE_UNAVAILABLE` when disabled |
+
 Gateway: add route /v1/leaderboard → History Service.
 Error Codes (use exactly these)
 | HTTP | Code | When |
