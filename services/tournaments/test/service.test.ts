@@ -696,6 +696,10 @@ describe("entry fails closed when the protection answers are unknown", () => {
         DATABASE_URL: "postgres://u:p@localhost:5432/db",
         REDIS_URL: "redis://localhost:6379", SERVICE_TOKEN: SERVICE, LOG_LEVEL: "silent",
         WALLET_URL: "http://wallet:3000",
+        // Same shared test Redis/IP as `harness()`; leaving the default 120
+        // here lets earlier requests exhaust this instance's counter and turn
+        // an expected 503 into a 429.
+        RATELIMIT_MAX_REQUESTS: "10000",
       }),
       repo: h.repo,
       bus: { publish: async () => undefined, subscribe: async () => async () => undefined, close: async () => undefined } as never,
