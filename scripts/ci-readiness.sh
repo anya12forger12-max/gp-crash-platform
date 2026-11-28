@@ -61,6 +61,21 @@ else
 fi
 
 # ---------------------------------------------------------------------------
+# The browser E2E suite is demo-mode only, but it still has to run in CI: a
+# suite that exists locally and is never executed cannot catch a broken route.
+# ---------------------------------------------------------------------------
+printf '%s\n' '--- browser E2E gate ---'
+ci_workflow='.github/workflows/ci.yml'
+if [ -f "$ci_workflow" ] &&
+   grep -Eq '^[[:space:]]*e2e:' "$ci_workflow" &&
+   grep -Fq 'playwright install' "$ci_workflow" &&
+   grep -Fq 'pnpm exec playwright test' "$ci_workflow"; then
+  pass 'CI installs a browser and runs the Playwright demo E2E suite'
+else
+  bad 'CI does not run the Playwright demo E2E suite'
+fi
+
+# ---------------------------------------------------------------------------
 # Placeholder secrets: the deploy workflow covers both staging and production,
 # so it must never ship a fake credential. Only code lines are scanned; the
 # setup instructions in comments are allowed to name the secrets.

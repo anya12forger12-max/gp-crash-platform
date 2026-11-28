@@ -142,7 +142,9 @@ curl -fsS https://api.<domain>/ready
 # Realtime upgrade host responds; browser socket uses the same token as REST
 curl -fsS https://ws.<domain>/ws
 
-# The browser smoke is manual: there is no automated E2E suite in this tree.
+# Automated browser coverage runs in CI with `pnpm exec playwright test`. It is
+# demo-mode only: every API response is stubbed and no money-moving request is
+# allowed. The live staging smoke below remains manual.
 # Use a test account created for staging; never paste a real credential into a
 # shell command or ticket. Checklist: login, balance read, socket connect,
 # admin role denial, no payment/provider call in demo mode.

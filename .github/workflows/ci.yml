@@ -179,6 +179,39 @@ jobs:
           .venv/bin/pip install -q -r requirements.txt
           .venv/bin/python -m pytest test -q
 
+  e2e:
+    name: browser e2e (demo stubs)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      # version is intentionally omitted: package.json's `packageManager` field
+      # pins pnpm, and specifying a second version here is a hard error
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 20
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+
+      # The suite stubs every /v1/* response and keeps its REST origin on an
+      # unreachable loopback address, so it never needs -- and must never use --
+      # provider credentials or a real backend. Only the browser is real.
+      - name: Install Chromium for Playwright
+        run: pnpm exec playwright install --with-deps chromium
+
+      - name: Playwright demo E2E
+        run: pnpm exec playwright test
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: failure()
+        with:
+          name: playwright-failure
+          path: |
+            playwright-report
+            test-results/playwright
+          if-no-files-found: ignore
+          retention-days: 7
+
   security:
     name: security
     runs-on: ubuntu-latest
@@ -356,7 +389,7 @@ jobs:
   build:
     name: build
     runs-on: ubuntu-latest
-    needs: [static, test, security, readiness]
+    needs: [static, test, e2e, security, readiness]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       # version is intentionally omitted: package.json's `packageManager` field

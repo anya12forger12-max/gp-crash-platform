@@ -39,9 +39,11 @@ tracker releases.
 3. Build web/admin/landing and all service images; record SHA-256 digests.
 4. Apply migrations to a fresh staging database; verify seed rows and first
    admin seed (development credential must not be reused).
-5. Run the manual browser smoke against staging (no automated E2E suite is
-   present): login, balance read, socket connect, admin role denial, and no
-   payment/provider call in demo mode. Record the build and viewport used.
+5. Run the Playwright demo E2E suite (`pnpm exec playwright install chromium`
+   once, then `pnpm exec playwright test`) and keep the manual browser smoke
+   against staging: login, balance read, socket connect, admin role denial, and
+   no payment/provider call in demo mode. Record the build and viewport used.
+   The automated suite stubs `/v1/*`; it is not a live-money walkthrough.
 6. Run the conservative HTTP probe only against local/staging:
    `BASE_URL=https://api.<staging-domain> RPS=2 DURATION_SECONDS=10 node tests/performance/load-check.mjs`.
 7. Smoke: login, balance read, socket connect, admin role denial, no payment

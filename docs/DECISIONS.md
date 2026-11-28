@@ -931,6 +931,11 @@ Three go/no-go decisions resolved:
   for that exact SHA before building or pushing anything; a ref with no
   successful push/PR CI run is rejected. Production reviewers remain a separate
   GitHub environment gate.
+- **Playwright runs in CI, but as a demo-mode contract suite.** `tests/e2e`
+  stubs every `/v1/*` response and forbids money-moving requests, so it is a
+  real browser check of routing/rendering without provider credentials. The
+  full-stack walkthrough in `08_TESTING.md` still needs a provisioned staging
+  stack; neither substitutes for the other.
 - **Backup encryption uses one validated variable name.** Both `backup-db.sh`
   and `restore-db.sh` read `BACKUP_ENCRYPTION_PASSPHRASE` (the name already
   required in staging/production by `validate-env.mjs`). The old
