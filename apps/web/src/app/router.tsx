@@ -69,7 +69,9 @@ export function AppRouter() {
         <Route path="/login" element={page(<GuestOnly><LoginScreen /></GuestOnly>)} />
         <Route path="/register" element={page(<GuestOnly><RegisterScreen /></GuestOnly>)} />
         <Route path="/forgot" element={page(<GuestOnly><ForgotPasswordScreen /></GuestOnly>)} />
-        <Route path="/" element={page(<PublicHome />)} />
+        {/* The public hero owns its own static LCP paint; a motion wrapper here
+            would add main-thread work before the first interaction. */}
+        <Route path="/" element={<PublicHome />} />
         {/* Informational pages must be reachable before sign-in. The old landing
             links pointed at auth-gated routes and bounced to /login. */}
         <Route

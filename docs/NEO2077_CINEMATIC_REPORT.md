@@ -131,9 +131,22 @@ The observer can fire before image paint, so Lighthouse is authoritative for the
 6. **Personalization enums remain intentionally mismatched** with `api/client.ts` (`low|medium|high` vs `subtle|standard|immersive`, `reduced|standard|full` vs `system|reduced|full`). `gp:personalization` stays local-only and is labelled “Local only — not synced”; no backend sync was attempted.
 7. **Static-hero critical path is deliberately narrow.** The deferred module entry applies only to anonymous direct `/` loads; authenticated sessions and deep links boot immediately.
 8. **`/games/<code>` is alias-only**, not a dynamic catch-all. Only registered games can be opened.
-9. **No push was performed in this session.** The local branch currently matches its tracking remote at `3876e4c`; nothing was merged into `main` here.
+9. **The final report was pushed before the merge.** The feature branch later received `ec6fa60` (perf documentation) and `ef81047` (Android release-signing gate) from an external process; both are included in the merged tree below.
 
-## 7. Evidence index
+## 7. Merge integration
+
+The cinematic branch was merged into `origin/main` in a temporary worktree so the checkout stayed untouched. `origin/main` already contained the earlier NEON-2077 motion-engine and component-system work, so 43 files conflicted. Resolution kept:
+
+- `origin/main` fixes for shared surfaces, services, tokens and motion primitives.
+- The cinematic public landing, static-hero pre-paint, environment map/`EnvironmentLayer`, `AppShell` backdrop ownership, game-card states, saved-local personalization and the auth return allowlist from the feature branch.
+- Main's accessibility and compliance additions (form submission semantics, age declaration, `RequireAuth`/`GuestOnly`, richer VIP data) together with the feature branch's stricter `authReturnPath` allowlist.
+- The lazy crash route and its allowlist entry, avoiding a 696.74 kB entry chunk; the merged build has no `>500 kB` warning.
+
+Post-merge gates all passed: `pnpm -r lint` (0 errors, the same three pre-existing `services/payment` warnings), `pnpm -r typecheck`, `pnpm -r test` (web 42 files / 343 tests; whole workspace passing) and `pnpm -r build`. Web output: entry **389.18 kB raw / 129.14 kB gzip**, CSS **145.64 kB / 27.06 kB gzip**, lazy crash chunk **268.73 kB / 88.30 kB gzip**, WebGL renderer **60.83 kB / 16.84 kB gzip**.
+
+Lighthouse 12.8.2 was rerun on the merged production preview (`/tmp/opencode/neo-lh-merge/`). Desktop: performance **100**, accessibility 100, LCP **0.4 s**, TBT **20 ms**, CLS **0**. Mobile, three runs: performance **95 / 91 / 94** (median **94**), LCP **1.7–1.8 s**, TBT **260–360 ms**, CLS **0**, accessibility 100. SEO scored 91 because no `robots.txt` exists and the SPA fallback is not a valid crawler file; that is outside the original performance/accessibility target. No post-merge rerun of the pre-merge visual-QA script was available, so section 5.3 remains the recorded visual evidence for the feature branch rather than a claim about the merged tree.
+
+## 8. Evidence index
 
 - Code: `apps/web/src/lib/environment/`, `apps/web/src/components/environment-layer.tsx`, `apps/web/src/components/visual-system.tsx`, `apps/web/src/components/app-shell.tsx`, `apps/web/src/features/landing/`, `apps/web/src/features/auth/auth-screens.tsx`, `packages/ui/src/interaction.ts`, `apps/web/vite.config.ts`.
 - Tests: `apps/web/test/landing-cinematic.test.tsx`, `apps/web/test/lazy-imports.test.ts`, `apps/web/test/environment.test.tsx`, `apps/web/test/game-tile.test.tsx`, `apps/web/test/interaction-hook.test.tsx`.
