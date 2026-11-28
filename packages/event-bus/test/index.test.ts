@@ -70,6 +70,10 @@ describe.skipIf(!redisAvailable)("event-bus (integration: requires redis on loca
   let bus: EventBus;
   const GROUP = `test-${process.pid}`;
   const CONSUMER = `c-${process.pid}`;
+  // Production polls with BLOCK 5000; a short poll here keeps `bus.close()`
+  // from waiting on an in-flight blocking XREADGROUP. Under a loaded CI runner
+  // that 5 s wait occasionally exceeded the 10 s hook timeout.
+  const FAST_POLL = { blockMs: 100 };
 
   beforeEach(() => {
     bus = new EventBus(REDIS_URL);
@@ -107,7 +111,7 @@ describe.skipIf(!redisAvailable)("event-bus (integration: requires redis on loca
         handler(e);
       },
       [type],
-      { group: GROUP, consumer: CONSUMER }
+      { group: GROUP, consumer: CONSUMER, ...FAST_POLL }
     );
     await new Promise((r) => setTimeout(r, 100));
     const res = await bus.publish(type, { userId: "u1", username: "alice" });
@@ -126,7 +130,7 @@ describe.skipIf(!redisAvailable)("event-bus (integration: requires redis on loca
     const stop = await bus.subscribe(
       (e) => handler(e),
       [type],
-      { group: `${GROUP}-dlq`, consumer: `${CONSUMER}-dlq`, maxRetries: 1 }
+      { group: `${GROUP}-dlq`, consumer: `${CONSUMER}-dlq`, maxRetries: 1, ...FAST_POLL }
     );
     await new Promise((r) => setTimeout(r, 100));
     await bus.publish(type, { betId: "b1" });
@@ -147,20 +151,24 @@ describe.skipIf(!redisAvailable)("event-bus (integration: requires redis on loca
     const stop = await bus.subscribe(handler, [type], {
       group: `${GROUP}-malformed`,
       consumer: `${CONSUMER}-malformed`,
+      ...FAST_POLL,
     });
     await new Promise((r) => setTimeout(r, 100));
 
     const client = new (await import("ioredis")).default(REDIS_URL);
-    // A publisher bug (or an operator editing the stream) can put an envelope
-    // with no payload on a live settlement stream.
-    await client.xadd(`events:${type}`, "*", "envelope", JSON.stringify({ id: "x", type }));
-    await new Promise((r) => setTimeout(r, 300));
+    try {
+      // A publisher bug (or an operator editing the stream) can put an envelope
+      // with no payload on a live settlement stream.
+      await client.xadd(`events:${type}`, "*", "envelope", JSON.stringify({ id: "x", type }));
+      await new Promise((r) => setTimeout(r, 300));
 
-    expect(handler).not.toHaveBeenCalled();
-    const dlq = await client.xrange(`dlq:${type}`, "-", "+");
-    expect(dlq.length).toBe(1);
-    await client.quit();
-    await stop();
+      expect(handler).not.toHaveBeenCalled();
+      const dlq = await client.xrange(`dlq:${type}`, "-", "+");
+      expect(dlq.length).toBe(1);
+    } finally {
+      await client.quit();
+      await stop();
+    }
   });
 
   it("drops a non-object channel message instead of broadcasting it", async () => {
