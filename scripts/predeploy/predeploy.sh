@@ -11,6 +11,8 @@ run() { if bash "$1" $2; then echo "✓ $1"; else echo "✗ $1"; fail=1; fi; }
 
 bash scripts/predeploy/secret-scan.sh || fail=1
 bash scripts/predeploy/nginx-mime-check.sh || fail=1
+bash scripts/predeploy/nginx-admin-isolation-check.sh || fail=1
+bash scripts/predeploy/ota-workflow-check.sh || fail=1
 
 echo "—— frontend gates ——"
 pnpm --filter @gp/ui test 2>&1 | tail -n 3 || fail=1

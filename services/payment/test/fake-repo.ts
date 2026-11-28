@@ -9,6 +9,7 @@ import {
   type WithdrawalRiskStats,
 } from "../src/repo.js";
 import type { PaymentStatus } from "../src/payment.js";
+import { idempotencyFingerprint } from "../src/idempotency.js";
 
 /** In-memory PaymentRepository mirroring the SQL constraints. */
 export class FakePaymentRepository implements PaymentRepository {
@@ -42,6 +43,18 @@ export class FakePaymentRepository implements PaymentRepository {
       firstApproverId: null,
       secondApproverId: null,
       idempotencyKey: input.idempotencyKey ?? null,
+      idempotencyFingerprint: input.idempotencyKey
+        ? input.idempotencyFingerprint ??
+          idempotencyFingerprint({
+            userId: input.userId,
+            direction: input.direction,
+            method: input.method,
+            currency: input.currency,
+            amount: input.amount,
+            provider: input.provider,
+            destination: input.destination ?? null,
+          })
+        : null,
       createdAt: now,
       updatedAt: now,
     };

@@ -262,7 +262,7 @@ describe("admin-risk-service", () => {
         calls.push({ url, method: init?.method ?? "GET", body: init?.body ? JSON.parse(String(init.body)) : undefined });
         if (url.includes("/internal/payments?")) return okResponse({ items: [] });
         if (url.endsWith("/approve") || url.endsWith("/reject")) return okResponse({ status: "completed" });
-        return okResponse({ withdrawal: { id: "w-1", status: "awaiting_approval" } });
+        return okResponse({ withdrawal: { id: "w-1", status: "awaiting_approval", amount: "100.00000000" } });
       }) as unknown as typeof fetch;
 
       const app = await build({
@@ -289,6 +289,81 @@ describe("admin-risk-service", () => {
       ]);
       expect(calls[2]?.body).toEqual({ adminId: approver.id });
       expect(calls[4]?.body).toEqual({ adminId: rejecter.id });
+      await app.close();
+    });
+  });
+
+  describe("withdrawal approval authority", () => {
+    const ok = (data: unknown): Response =>
+      ({ ok: true, status: 200, json: async () => ({ success: true, data }) }) as unknown as Response;
+
+    const approvalApp = (amount: unknown, calls: string[] = []) =>
+      build({
+        env: { ...env, PAYMENT_URL: "http://payment:3006" },
+        fetchImpl: (async (input: string | URL | Request) => {
+          const url = String(input);
+          calls.push(url);
+          if (url.includes("/internal/payments?")) return ok({ items: [] });
+          if (url.endsWith("/approve")) return ok({ status: "completed" });
+          return ok({ withdrawal: { id: "w-1", status: "awaiting_approval", amount } });
+        }) as unknown as typeof fetch,
+      });
+
+    it("lets finance approve the inclusive 5,000 boundary", async () => {
+      const calls: string[] = [];
+      const app = await approvalApp("5000.00000000", calls);
+      const seed = await seedAdmin(repo, { role: "finance" });
+      const res = await app.inject({
+        method: "POST",
+        url: `/v1/admin/withdrawals/${randomUUID()}/approve`,
+        headers: { authorization: `Bearer ${tokenFor(seed.id, "finance")}`, ...stepUp(seed) },
+      });
+      expect(res.statusCode).toBe(200);
+      expect(calls.some((url) => url.endsWith("/approve"))).toBe(true);
+      await app.close();
+    });
+
+    it("denies a finance approval above 5,000 without calling payment", async () => {
+      const calls: string[] = [];
+      const app = await approvalApp("5000.00000001", calls);
+      const seed = await seedAdmin(repo, { role: "finance" });
+      const res = await app.inject({
+        method: "POST",
+        url: `/v1/admin/withdrawals/${randomUUID()}/approve`,
+        headers: { authorization: `Bearer ${tokenFor(seed.id, "finance")}`, ...stepUp(seed) },
+      });
+      expect(res.statusCode).toBe(403);
+      expect(res.json().error.code).toBe("FORBIDDEN");
+      expect(calls.some((url) => url.endsWith("/approve"))).toBe(false);
+      expect(published.some((p) => p.type === "withdrawal.reviewed")).toBe(false);
+      await app.close();
+    });
+
+    it("lets a superadmin approve above the finance ceiling", async () => {
+      const calls: string[] = [];
+      const app = await approvalApp("6000.00000000", calls);
+      const seed = await seedAdmin(repo, { role: "superadmin" });
+      const res = await app.inject({
+        method: "POST",
+        url: `/v1/admin/withdrawals/${randomUUID()}/approve`,
+        headers: { authorization: `Bearer ${tokenFor(seed.id, "superadmin")}`, ...stepUp(seed) },
+      });
+      expect(res.statusCode).toBe(200);
+      expect(calls.some((url) => url.endsWith("/approve"))).toBe(true);
+      await app.close();
+    });
+
+    it("fails closed when payment omits the amount", async () => {
+      const calls: string[] = [];
+      const app = await approvalApp(undefined, calls);
+      const seed = await seedAdmin(repo, { role: "superadmin" });
+      const res = await app.inject({
+        method: "POST",
+        url: `/v1/admin/withdrawals/${randomUUID()}/approve`,
+        headers: { authorization: `Bearer ${tokenFor(seed.id, "superadmin")}`, ...stepUp(seed) },
+      });
+      expect(res.statusCode).toBe(403);
+      expect(calls.some((url) => url.endsWith("/approve"))).toBe(false);
       await app.close();
     });
   });
@@ -321,7 +396,7 @@ describe("admin-risk-service", () => {
         const url = String(input);
         if (url.includes("/internal/payments?")) return ok({ items: [] });
         if (url.endsWith("/approve")) return ok({ status: "awaiting_second_approval", requiresSecondApproval: true });
-        return ok({ withdrawal: { id: "w-1", status: "awaiting_approval" } });
+        return ok({ withdrawal: { id: "w-1", status: "awaiting_approval", amount: "100.00000000" } });
       }) as unknown as typeof fetch;
       const app = await build({ env: { ...env, PAYMENT_URL: "http://payment:3006" }, fetchImpl });
       const seed = await seedAdmin(repo, { role: "finance" });

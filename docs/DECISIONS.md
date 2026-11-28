@@ -173,6 +173,8 @@ Unresolved ambiguities and intentional deviations from the specs, recorded per A
 - **A withdrawal is not `completed` until a provider payout succeeds**: 05_SERVICE_LOGIC.md's "Approved → provider payout → `completed`" is implemented literally. `PAYOUT_API_URL` is required, the second approval claims the row atomically, the wallet is debited with `withdrawal:<id>`, and the provider is called with `payout:<id>`; only then is the row completed. A provider failure credits the money back with `withdrawal-reversal:<id>` and records `failed`, so nothing looks paid when it was not. If the debit is refused or the rail is not configured, the claim returns to `awaiting_second_approval`. `approved` is therefore an *in-flight* state, not a settled one: a retry of the idempotent withdrawal request or of `/internal/payments/:id/approve` resumes the payout with the same keys after a crash. A provisional debit whose row never persisted is similarly reversed with `withdrawal-reversal:<provisional-id>`.
 - **Admin calls the spec's peer routes, not a generic `/review`**: 02_API.md names `POST /internal/payments/:id/approve` and `/reject`; admin-risk now calls those with the operator's `adminId`. The two-step dual-control state machine lives behind `/approve` (first call records the approver, second executes the payout), so no duplicate legacy route was added.
 - **Risk stats are currency-scoped**: an INR deposit is not turnover cover for a USDT withdrawal. Both rails resolve `currency` against an allowlist before scoring or settlement, so a client string cannot split one balance into unrelated buckets.
+- **Withdrawal authority uses the numeric amount in the single platform denomination**: the governing prompt's finance ceiling (`up to $5,000`; superadmin above) is enforced in admin-risk before the payment peer is called. The wallet is single-currency (`COIN`) and there is no FX service, so no exchange-rate conversion is invented; a missing or malformed amount fails closed. Dual control still lives in payment, so a superadmin cannot approve a large withdrawal alone.
+- **An `Idempotency-Key` identifies a payload, not just a string**: payment stores a canonical SHA-256 fingerprint of owner, direction, method, currency, amount, provider and destination. Replaying the key with any of those changed returns `409 IDEMPOTENCY_CONFLICT`; a crypto-deposit replay returns the original address instead of allocating a new one. Legacy rows without a fingerprint are compared field-by-field, so old keys keep working.
 - **Withdrawal destination is never returned in a read response** — a `destination` may hold bank details, so `publicPayment()` omits it. Another user's payment returns 404, not 403, so its existence is not confirmed.
 - **The leaderboard window includes the current day**: `periodWindow()` anchors `to` at *tomorrow* 00:00 UTC. Anchoring it at today's start produced `[today, today)` — an empty range, so the daily leaderboard could never return a row. Only settled `cashed_out` bets rank, usernames are masked by default, and ties break on best multiplier then userId so the ordering cannot flicker between refreshes.
 
@@ -917,6 +919,30 @@ Three go/no-go decisions resolved:
   always ends with `deny all`. `infra/nginx/real-ip.conf` similarly trusts no
   upstream by default, so spoofed forwarding headers cannot influence rate
   limits or admin session binding until a real CDN/LB CIDR is configured.
+- **The admin API is denied on public nginx hosts.** Both `infra/nginx/default.conf`
+  and `infra/nginx/prod.conf` answer `403` for `/v1/admin` and `/v1/admin/*`
+  before the general `/v1/` proxy. RBAC and IP-bound JWTs are application
+  controls, not a network boundary; the operator allowlist on `admin.<domain>`
+  remains the only path to admin routes. Guarded by
+  `scripts/predeploy/nginx-admin-isolation-check.sh`.
+- **Manual deploys need the same CI evidence as automatic ones.** `workflow_run`
+  already checks CI's conclusion, but `workflow_dispatch` could name any tag or
+  SHA. The deploy job now resolves the checked-out commit and queries CI runs
+  for that exact SHA before building or pushing anything; a ref with no
+  successful push/PR CI run is rejected. Production reviewers remain a separate
+  GitHub environment gate.
+- **Playwright runs in CI, but as a demo-mode contract suite.** `tests/e2e`
+  stubs every `/v1/*` response and forbids money-moving requests, so it is a
+  real browser check of routing/rendering without provider credentials. The
+  full-stack walkthrough in `08_TESTING.md` still needs a provisioned staging
+  stack; neither substitutes for the other.
+- **OTA releases use the socket variables the client reads and fail on version
+  drift.** `ota-publish.yml` now supplies `VITE_REALTIME_URL` /
+  `VITE_REALTIME_PATH` (the old `VITE_WS_URL` was ignored by Vite) and derives
+  `OTA_VERSION` from the `web-v*` tag or the manual input. The resolved version
+  must equal `apps/web/package.json`, which remains the Web SPA version source
+  in the version-control prompt; publishing a tag with a stale manifest would
+  make the zip, release notes and embedded client version disagree.
 - **Backup encryption uses one validated variable name.** Both `backup-db.sh`
   and `restore-db.sh` read `BACKUP_ENCRYPTION_PASSPHRASE` (the name already
   required in staging/production by `validate-env.mjs`). The old

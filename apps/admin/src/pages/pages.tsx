@@ -73,7 +73,9 @@ export function OverviewPage() {
   if (!data) return <div className="flex flex-col gap-3">{[0,1,2,3].map(i => <Skeleton key={i} className="h-20" />)}</div>;
   const stats: Array<[string, string | number | null]> = [
     ["Online users", data.activeUsers ?? null],
+    ["Online sockets", data.onlineSockets ?? null],
     ["Live bets", data.liveBets ?? null],
+    ["Current round", data.currentRound ?? null],
     ["Staked this round", data.stakedThisRound ?? null],
     ["Deposits today", data.depositsToday ?? null],
     ["Withdrawals today", data.withdrawalsToday ?? null],
@@ -91,10 +93,10 @@ export function OverviewPage() {
 }
 
 export function ExposurePage() {
-  const [data, setData] = useState<{ roundId: string; liability: string; maxLiability: string; activeBets: number } | null>(null);
+  const [data, setData] = useState<{ roundId: string | null; totalExposure: string; liveExposure: string | null; activeBets: number } | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
-    const load = () => adminApi<{ roundId: string; liability: string; maxLiability: string; activeBets: number }>("/v1/admin/exposure").then(setData).catch((e) => setError(e instanceof Error ? e.message : "Could not load exposure"));
+    const load = () => adminApi<{ roundId: string | null; totalExposure: string; liveExposure: string | null; activeBets: number }>("/v1/admin/exposure").then(setData).catch((e) => setError(e instanceof Error ? e.message : "Could not load exposure"));
     void load();
     const t = setInterval(load, 5000);
     return () => clearInterval(t);
@@ -105,9 +107,9 @@ export function ExposurePage() {
     <div className="flex flex-col gap-4">
       <SectionTitle>Live exposure</SectionTitle>
       <div className="grid grid-cols-3 gap-3">
-        <Stat label="Round" value={data.roundId} />
-        <Stat label="Liability now" value={data.liability} />
-        <Stat label="Max liability" value={data.maxLiability} />
+        <Stat label="Round" value={data.roundId ?? "—"} />
+        <Stat label="Exposure now" value={data.totalExposure} />
+        <Stat label="Game live exposure" value={data.liveExposure ?? "—"} />
       </div>
       <p className="text-[var(--text-sm)] text-[var(--text-muted)]">Active bets: {data.activeBets} — refreshes every 5s.</p>
     </div>
@@ -118,7 +120,7 @@ export function WithdrawalsPage() {
   const [items, setItems] = useState<Array<{ id: string; userId: string; amount: string; method: string; status: string }> | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState<{ id: string; approve: boolean } | null>(null);
-  const load = () => adminApi<{ items: Array<{ id: string; userId: string; amount: string; method: string; status: string }> }>("/v1/admin/withdrawals?status=pending").then((r) => setItems(r.items)).catch((e) => setError(e instanceof Error ? e.message : "Could not load withdrawals"));
+  const load = () => adminApi<{ withdrawals: Array<{ id: string; userId: string; amount: string; method: string; status: string }> }>("/v1/admin/withdrawals?status=pending").then((r) => setItems(r.withdrawals)).catch((e) => setError(e instanceof Error ? e.message : "Could not load withdrawals"));
   useEffect(() => { void load(); }, []);
   if (error) return <ErrorState message={error} onRetry={load} />;
   if (!items) return <Skeleton className="h-40" />;
@@ -159,7 +161,7 @@ export function WithdrawalsPage() {
 export function RiskFlagsPage() {
   const [items, setItems] = useState<Array<{ id: string; userId: string; type: string; status: string }> | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const load = () => adminApi<{ items: Array<{ id: string; userId: string; type: string; status: string }> }>("/v1/admin/risk/flags").then((r) => setItems(r.items)).catch((e) => setError(e instanceof Error ? e.message : "Could not load flags"));
+  const load = () => adminApi<{ flags: Array<{ id: string; userId: string; type: string; status: string }> }>("/v1/admin/risk/flags").then((r) => setItems(r.flags)).catch((e) => setError(e instanceof Error ? e.message : "Could not load flags"));
   useEffect(() => { void load(); }, []);
   if (error) return <ErrorState message={error} onRetry={load} />;
   if (!items) return <Skeleton className="h-40" />;
@@ -215,7 +217,9 @@ export function ConfigPage() {
   const [rows, setRows] = useState<Array<{ key: string; value: unknown }> | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [edit, setEdit] = useState<{ key: string; value: string } | null>(null);
-  const load = () => adminApi<{ items: Array<{ key: string; value: unknown }> }>("/v1/admin/config").then((r) => setRows(r.items)).catch((e) => setError(e instanceof Error ? e.message : "Could not load config"));
+  const load = () => adminApi<{ config: Record<string, unknown> }>("/v1/admin/config")
+    .then((r) => setRows(Object.entries(r.config).map(([key, value]) => ({ key, value }))))
+    .catch((e) => setError(e instanceof Error ? e.message : "Could not load config"));
   useEffect(() => { void load(); }, []);
   if (error) return <ErrorState message={error} onRetry={load} />;
   if (!rows) return <Skeleton className="h-40" />;
@@ -257,7 +261,7 @@ export function ConfigPage() {
 export function BundlesPage() {
   const [items, setItems] = useState<Array<{ id: number; version: string; active: boolean }> | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const load = () => adminApi<{ items: Array<{ id: number; version: string; active: boolean }> }>("/v1/admin/bundles").then((r) => setItems(r.items)).catch((e) => setError(e instanceof Error ? e.message : "Could not load bundles"));
+  const load = () => adminApi<{ bundles: Array<{ id: number; version: string; active: boolean }> }>("/v1/admin/bundles").then((r) => setItems(r.bundles)).catch((e) => setError(e instanceof Error ? e.message : "Could not load bundles"));
   useEffect(() => { void load(); }, []);
   if (error) return <ErrorState message={error} onRetry={load} />;
   if (!items) return <Skeleton className="h-40" />;
@@ -290,8 +294,8 @@ export function AuditPage() {
   const [items, setItems] = useState<Array<{ id: string; adminId: string; action: string; createdAt: string }> | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
-    adminApi<{ items: Array<{ id: string; adminId: string; action: string; createdAt: string }> }>("/v1/admin/audit-log?limit=100")
-      .then((r) => setItems(r.items)).catch((e) => setError(e instanceof Error ? e.message : "Could not load audit log"));
+    adminApi<{ entries: Array<{ id: string; adminId: string; action: string; createdAt: string }> }>("/v1/admin/audit-log?limit=100")
+      .then((r) => setItems(r.entries)).catch((e) => setError(e instanceof Error ? e.message : "Could not load audit log"));
   }, []);
   if (error) return <ErrorState message={error} onRetry={() => window.location.reload()} />;
   if (!items) return <Skeleton className="h-40" />;

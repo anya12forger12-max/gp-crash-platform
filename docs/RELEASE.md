@@ -15,8 +15,10 @@ separate gates.
 
 SemVer `MAJOR.MINOR.PATCH+BUILD` applies to every layer. Conventional commits
 feed the structured changelog (Features, Bug Fixes, Performance, Security &
-Refactoring) and the SHA-256 table for APK/OTA artefacts. Never edit a
-published tag; create a new patch release instead.
+Refactoring) and the SHA-256 table for APK/OTA artefacts. A `web-v*` tag must
+match `apps/web/package.json`; the OTA workflow fails rather than publishing a
+bundle whose version disagrees with its release notes. Never edit a published
+tag; create a new patch release instead.
 
 ## Release IDs
 
@@ -39,9 +41,11 @@ tracker releases.
 3. Build web/admin/landing and all service images; record SHA-256 digests.
 4. Apply migrations to a fresh staging database; verify seed rows and first
    admin seed (development credential must not be reused).
-5. Run the manual browser smoke against staging (no automated E2E suite is
-   present): login, balance read, socket connect, admin role denial, and no
-   payment/provider call in demo mode. Record the build and viewport used.
+5. Run the Playwright demo E2E suite (`pnpm exec playwright install chromium`
+   once, then `pnpm exec playwright test`) and keep the manual browser smoke
+   against staging: login, balance read, socket connect, admin role denial, and
+   no payment/provider call in demo mode. Record the build and viewport used.
+   The automated suite stubs `/v1/*`; it is not a live-money walkthrough.
 6. Run the conservative HTTP probe only against local/staging:
    `BASE_URL=https://api.<staging-domain> RPS=2 DURATION_SECONDS=10 node tests/performance/load-check.mjs`.
 7. Smoke: login, balance read, socket connect, admin role denial, no payment
@@ -52,7 +56,9 @@ tracker releases.
 ## Production approval
 
 - Production deploy is a **manual, gated** GitHub environment action. The
-  workflow does not auto-promote from staging.
+  workflow does not auto-promote from staging. Both automatic and manually
+  dispatched deploys first require a successful CI run for the exact resolved
+  commit; environment reviewers are an additional, separate gate.
 - Required approvals (names are placeholders): Release Manager, Ops/On-call
   owner, and Legal/KYC signoff for any change touching money, KYC or player
   funds. Add the named reviewers in GitHub environment settings.

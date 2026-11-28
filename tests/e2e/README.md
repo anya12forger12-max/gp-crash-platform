@@ -20,7 +20,9 @@ pnpm exec playwright install chromium
 ```
 
 The repository uses `shamefully-hoist=true`, so the CLI is then available from
-the workspace root as well.
+the workspace root as well. The `CI` workflow installs Chromium and runs this
+suite on every push and pull request; `CI=true` enables two retries and the
+GitHub reporter automatically.
 
 ## Commands
 

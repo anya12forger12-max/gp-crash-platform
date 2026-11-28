@@ -10,6 +10,7 @@ import type { AdminRiskEnv } from "./env.js";
 import type { AdminRiskRepository, RiskFlagRow, RiskFlagStatus } from "./repo.js";
 import { totp, verifyTotp } from "./totp.js";
 import { mintAdminToken, verifyAdminToken, type AdminRole } from "./tokens.js";
+import { withdrawalApprovalAuthority } from "./withdrawal-authority.js";
 
 export interface AdminAppBuildOptions {
   env: AdminRiskEnv;
@@ -291,6 +292,17 @@ export async function buildAdminService(opts: AdminAppBuildOptions): Promise<Fas
     if (!(await requireStepUp(req, reply, admin.id))) return reply;
     if (!paymentApi) return deny(reply, 503, ERROR_CODES.SERVICE_UNAVAILABLE, "payment service not configured");
     const before = await paymentApi.getWithdrawal(id);
+    if (!before) return deny(reply, 404, ERROR_CODES.NOT_FOUND, "withdrawal not found");
+    const authority = withdrawalApprovalAuthority(admin.role, before.amount);
+    if (!authority.allowed) {
+      await audit(admin.id, admin.ip, admin.ua, {
+        action: "WITHDRAWAL_APPROVAL_DENIED",
+        targetResource: "withdrawal",
+        targetId: id,
+        afterState: { reason: authority.reason, amount: before.amount ?? null },
+      });
+      return deny(reply, 403, ERROR_CODES.FORBIDDEN, authority.reason);
+    }
     const res = await paymentApi.approveWithdrawal(id, admin.id);
     if (!res) return deny(reply, 502, ERROR_CODES.SERVICE_UNAVAILABLE, "payment service approval failed");
     await audit(admin.id, admin.ip, admin.ua, {

@@ -192,6 +192,7 @@ describe("payment service HTTP", () => {
       firstApproverId: null,
       secondApproverId: null,
       idempotencyKey: null,
+      idempotencyFingerprint: null,
       updatedAt: now,
       ...row,
     });
@@ -245,6 +246,78 @@ describe("payment service HTTP", () => {
     const b = await app.inject({ method: "POST", url: "/v1/payments/deposit/crypto", headers: user, payload });
     expect(a.json().data.paymentId).toBe(b.json().data.paymentId);
     expect(repo.payments).toHaveLength(1);
+    await app.close();
+  });
+
+  it("returns the original deposit address on replay", async () => {
+    const app = await build();
+    const payload = { coin: "USDT", network: "TRC20", idempotencyKey: "dep-addr-1" };
+    // Simulate a client that lost the first response but kept the key.
+    const a = await app.inject({ method: "POST", url: "/v1/payments/deposit/crypto", headers: user, payload });
+    const b = await app.inject({ method: "POST", url: "/v1/payments/deposit/crypto", headers: user, payload });
+    expect(b.statusCode).toBe(201);
+    expect(b.json().data.address).toBe(a.json().data.address);
+    expect(b.json().data.qrData).toBe(a.json().data.qrData);
+    expect(repo.payments).toHaveLength(1);
+    expect(repo.addresses).toHaveLength(1);
+    await app.close();
+  });
+
+  it("returns IDEMPOTENCY_CONFLICT when a key is reused by another owner", async () => {
+    const app = await build();
+    const key = randomUUID();
+    const first = await app.inject({
+      method: "POST", url: "/v1/payments/deposit/fiat", headers: { ...user, "Idempotency-Key": key },
+      payload: { amount: "100", provider: "upi" },
+    });
+    const replay = await app.inject({
+      method: "POST", url: "/v1/payments/deposit/fiat", headers: { "x-user-id": "user-2", "Idempotency-Key": key },
+      payload: { amount: "100", provider: "upi" },
+    });
+    expect(first.statusCode).toBe(201);
+    expect(replay.statusCode).toBe(409);
+    expect(replay.json().error.code).toBe("IDEMPOTENCY_CONFLICT");
+    expect(repo.payments).toHaveLength(1);
+    await app.close();
+  });
+
+  it("rejects a withdrawal replay whose amount or destination changed", async () => {
+    const app = await build();
+    const key = randomUUID();
+    const headers = { ...user, "Idempotency-Key": key };
+    const first = await app.inject({
+      method: "POST", url: "/v1/payments/withdraw", headers,
+      payload: { method: "crypto", amount: "50", destination: { address: "TXYZ" } },
+    });
+    const changedAmount = await app.inject({
+      method: "POST", url: "/v1/payments/withdraw", headers,
+      payload: { method: "crypto", amount: "60", destination: { address: "TXYZ" } },
+    });
+    const changedDestination = await app.inject({
+      method: "POST", url: "/v1/payments/withdraw", headers,
+      payload: { method: "crypto", amount: "50", destination: { address: "OTHER" } },
+    });
+    expect(first.statusCode).toBe(201);
+    expect(changedAmount.statusCode).toBe(409);
+    expect(changedDestination.statusCode).toBe(409);
+    expect(changedAmount.json().error.code).toBe("IDEMPOTENCY_CONFLICT");
+    expect(repo.payments).toHaveLength(1);
+    expect(debits).toHaveLength(1);
+    expect(payouts).toHaveLength(1);
+    await app.close();
+  });
+
+  it("rejects non-canonical money at HTTP ingress", async () => {
+    const app = await build();
+    for (const amount of ["1e13", "1.000000009", "abc"]) {
+      const res = await app.inject({
+        method: "POST", url: "/v1/payments/deposit/fiat", headers: user,
+        payload: { amount, provider: "upi" },
+      });
+      expect(res.statusCode).toBe(400);
+      expect(res.json().error.code).toBe("VALIDATION_ERROR");
+    }
+    expect(repo.payments).toHaveLength(0);
     await app.close();
   });
 
@@ -972,6 +1045,7 @@ describe("atomic payment idempotency", () => {
     firstApproverId: null,
     secondApproverId: null,
     idempotencyKey: "same-key",
+    idempotencyFingerprint: null,
     createdAt: "2026-01-01T00:00:00.000Z",
     updatedAt: "2026-01-01T00:00:00.000Z",
   };
