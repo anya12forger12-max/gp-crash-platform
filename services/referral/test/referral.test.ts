@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach } from "vitest";
 import { referralEnvSchema, type ReferralEnv } from "../src/env.js";
 import { buildReferralService } from "../src/app.js";
 import { runBatchCredit } from "../src/batch.js";
+import { CreditLockBusyError, type CreditLock } from "../src/credit-lock.js";
 import { FakeReferralRepository } from "./fake-repo.js";
 import {
   DEFAULT_TIER_PERCENTS,
@@ -298,6 +299,46 @@ describe("referral service HTTP", () => {
     await app.close();
   });
 
+  it("re-reads pending commissions after taking the shared lock", async () => {
+    // Simulates another pod inserting a commission after this pod's first
+    // read but before the credit lock is held. Reading before the lock would
+    // miss the new row and pay only part of the referrer's balance.
+    await repo.insertCommission({
+      referrerId: "user-1", referredId: "referee-1", betId: "bet-early", roundId: "r1",
+      tierLevel: 1, amount: "5.00000000",
+    });
+    let inserted = false;
+    const lateLock: CreditLock = {
+      withReferrerLock: async (_referrerId, task) => {
+        if (!inserted) {
+          inserted = true;
+          await repo.insertCommission({
+            referrerId: "user-1", referredId: "referee-2", betId: "bet-late", roundId: "r1",
+            tierLevel: 1, amount: "2.00000000",
+          });
+        }
+        return task();
+      },
+    };
+    const app = await buildReferralService({
+      env, repo, creditLock: lateLock,
+      wallet: {
+        credit: async (input) => {
+          credits.push({ userId: input.userId, amount: input.amount, idempotencyKey: input.idempotencyKey });
+          return true;
+        },
+      },
+      auth: { getUserIdsForDevice: async () => [] },
+    });
+
+    const res = await app.inject({ method: "POST", url: "/v1/referral/claim", headers: auth });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().data).toMatchObject({ claimed: "7.00000000", count: 2 });
+    expect(credits).toHaveLength(1);
+    expect(repo.commissions.every((c) => c.credited)).toBe(true);
+    await app.close();
+  });
+
   it("does not pay twice when a claim races the batch timer", async () => {
     // The batch timer and the claim used to read the same uncredited row while
     // a wallet credit was in flight and pay it twice. The timer now owns the
@@ -408,6 +449,39 @@ describe("referral service HTTP", () => {
     const app = await buildReferralService({ env, repo, wallet: null, auth: null });
     const res = await app.inject({ method: "POST", url: "/v1/referral/claim", headers: auth });
     expect(res.statusCode).toBe(503);
+    await app.close();
+  });
+
+  it("fails closed when another pod holds the credit lock", async () => {
+    const busyLock: CreditLock = {
+      withReferrerLock: async (referrerId) => { throw new CreditLockBusyError(referrerId); },
+    };
+    const app = await buildReferralService({
+      env, repo, creditLock: busyLock,
+      wallet: { credit: async () => true },
+      auth: { getUserIdsForDevice: async () => [] },
+    });
+    const res = await app.inject({ method: "POST", url: "/v1/referral/claim", headers: auth });
+    expect(res.statusCode).toBe(503);
+    expect(res.json().error.message).toMatch(/busy/);
+    expect(credits).toHaveLength(0);
+    await app.close();
+  });
+
+  it("does not mislabel wallet failures as lock contention", async () => {
+    await repo.insertCommission({
+      referrerId: "user-1", referredId: "referee-1", betId: "bet-1", roundId: "r1",
+      tierLevel: 1, amount: "1.00000000",
+    });
+    const app = await buildReferralService({
+      env, repo,
+      wallet: { credit: async () => { throw new Error("wallet offline"); } },
+      auth: { getUserIdsForDevice: async () => [] },
+    });
+    const res = await app.inject({ method: "POST", url: "/v1/referral/claim", headers: auth });
+    expect(res.statusCode).toBe(500);
+    expect(res.json().error.message).not.toMatch(/busy/);
+    expect(repo.commissions.every((c) => !c.credited)).toBe(true);
     await app.close();
   });
 

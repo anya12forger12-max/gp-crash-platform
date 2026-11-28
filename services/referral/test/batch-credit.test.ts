@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import { randomUUID } from "node:crypto";
 import { batchCreditKey, runBatchCredit, sumCommissions, type BatchWallet } from "../src/batch.js";
+import type { CreditLock } from "../src/credit-lock.js";
 import type { CommissionRow } from "../src/repo.js";
 import { FakeReferralRepository } from "./fake-repo.js";
 
@@ -169,6 +170,26 @@ describe("runBatchCredit", () => {
     const second = await runBatchCredit(repo, wallet);
     expect(second).toEqual({ credited: 1, failed: 0 });
     expect(onlyCall(wallet.calls).idempotencyKey).toBe(keyBefore);
+    expect(repo.commissions.every((c) => c.credited)).toBe(true);
+  });
+
+  it("re-reads a referrer's rows after taking the shared lock", async () => {
+    const referrerId = randomUUID();
+    repo.commissions.push(row({ referrerId, amount: "1.00000000" }));
+    let inserted = false;
+    const lateLock: CreditLock = {
+      withReferrerLock: async (id, task) => {
+        // Another pod settles a bet after the global scan but before the lock.
+        if (!inserted) {
+          inserted = true;
+          repo.commissions.push(row({ referrerId: id, amount: "2.00000000" }));
+        }
+        return task();
+      },
+    };
+
+    expect(await runBatchCredit(repo, wallet, lateLock)).toEqual({ credited: 1, failed: 0 });
+    expect(onlyCall(wallet.calls).amount).toBe("3.00000000");
     expect(repo.commissions.every((c) => c.credited)).toBe(true);
   });
 

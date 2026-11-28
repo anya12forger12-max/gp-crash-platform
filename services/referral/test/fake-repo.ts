@@ -15,6 +15,13 @@ export class FakeReferralRepository implements ReferralRepository {
   codes: ReferralCodeRow[] = [];
   relations: RelationRow[] = [];
   commissions: CommissionRow[] = [];
+  /** Test hook: simulates another pod inserting a commission as the lock is taken. */
+  onBeforeCreditLock?: (referrerId: string) => Promise<void> | void;
+
+  async withReferrerLock<T>(referrerId: string, task: () => Promise<T>): Promise<T> {
+    await this.onBeforeCreditLock?.(referrerId);
+    return task();
+  }
 
   async getOrCreateCode(userId: string): Promise<ReferralCodeRow> {
     const existing = this.codes.find((c) => c.userId === userId);
@@ -95,6 +102,13 @@ export class FakeReferralRepository implements ReferralRepository {
 
   async listUncredited(limit: number): Promise<CommissionRow[]> {
     return this.commissions.filter((c) => !c.credited).slice(0, limit).map((c) => ({ ...c }));
+  }
+
+  async listUncreditedForReferrer(referrerId: string, limit: number): Promise<CommissionRow[]> {
+    return this.commissions
+      .filter((c) => c.referrerId === referrerId && !c.credited)
+      .slice(0, limit)
+      .map((c) => ({ ...c }));
   }
 
   async markCredited(ids: string[]): Promise<void> {
