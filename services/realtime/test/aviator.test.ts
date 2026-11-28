@@ -297,6 +297,35 @@ describe("Aviator legacy socket transport", () => {
     expect(game.calls.filter((c) => c.kind === "place")).toHaveLength(1);
   });
 
+  it("refuses a double-tapped stake while the first wallet debit is in flight", async () => {
+    // openBets is only populated after the game call returns, so two frames in
+    // the same tick both passed the old occupancy check and opened two bets
+    // with two different random idempotency keys.
+    const token = makeToken(env.JWT_ACCESS_SECRET, "user-doubletap", 3600);
+    const game = new AviatorGame();
+    const place = game.placeBet.bind(game);
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    game.placeBet = async (input) => {
+      await gate;
+      return place(input);
+    };
+    const { socket } = await setup(game);
+    socket.emit("enterRoom", { token });
+    await new Promise((r) => setTimeout(r, 30));
+
+    const success = once(socket, AVIATOR_SERVER_EVENTS.success);
+    socket.emit("playBet", { type: "f", betAmount: 10, target: 2, auto: false });
+    await new Promise((r) => setTimeout(r, 20));
+    const error = once<{ index: string; message: string }>(socket, AVIATOR_SERVER_EVENTS.error);
+    socket.emit("playBet", { type: "f", betAmount: 10, target: 2, auto: false });
+
+    expect(await error).toMatchObject({ index: "f" });
+    release();
+    await success;
+    expect(game.calls.filter((c) => c.kind === "place")).toHaveLength(1);
+  });
+
   it("emits finishGame once for a manual cashout and refuses a duplicate", async () => {
     const token = makeToken(env.JWT_ACCESS_SECRET, "user-cash", 3600);
     const { game, socket } = await setup();

@@ -151,6 +151,9 @@ export const MenuItem = forwardRef<HTMLButtonElement, MenuItemProps>(function Me
 ) {
   const isCheckbox = checked !== undefined;
   const resolvedRole = role ?? (isCheckbox ? "menuitemcheckbox" : "menuitem");
+  // SearchSuggestions renders these as role="option", where aria-selected is
+  // required and is also the only attribute the highlight CSS targets.
+  // data-selected alone left options unannounced and unhighlighted.
   return (
     <Button
       {...rest}
@@ -160,6 +163,7 @@ export const MenuItem = forwardRef<HTMLButtonElement, MenuItemProps>(function Me
       role={resolvedRole}
       disabled={disabled}
       aria-checked={checked !== undefined ? checked : undefined}
+      aria-selected={!isCheckbox && role === "option" && selected !== undefined ? selected : undefined}
       data-selected={!isCheckbox && selected ? "" : undefined}
       aria-keyshortcuts={shortcut || undefined}
       data-ds-menu-control=""
