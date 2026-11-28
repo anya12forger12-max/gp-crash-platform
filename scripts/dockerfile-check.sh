@@ -65,6 +65,12 @@ for svc in "${SERVICES[@]}"; do
   # is what has to exist for that dist path to be produced.
   entry_src="services/$svc/src/index.ts"
   [[ -f "$entry_src" ]] || problems+=("no $entry_src, so the CMD target cannot be built")
+  # A root pnpm patch is read during `pnpm install --frozen-lockfile`. If the
+  # image copies only the manifest and lockfile, the install dies with ENOENT
+  # before any service source is built (the OTA image-smoke failure).
+  if node -e "process.exit(require('./package.json').pnpm?.patchedDependencies ? 0 : 1)" 2>/dev/null; then
+    grep -qx 'COPY patches ./patches' "$df" || problems+=("root declares pnpm patches but the image does not copy patches/")
+  fi
   [[ -n "$expose" ]] || problems+=("no EXPOSE")
   [[ "$expose" == "$health_port" ]] || problems+=("EXPOSE $expose != healthcheck $health_port")
 
