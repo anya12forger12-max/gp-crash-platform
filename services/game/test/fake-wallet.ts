@@ -49,6 +49,10 @@ export class FakeWalletClient implements WalletClient {
     return this.move(input.userId, input.amount, input.type, input.idempotencyKey, 1);
   }
 
+  async balance(userId: string): Promise<{ amount: Money; currency: string } | null> {
+    return { amount: this.balances.get(userId) ?? toMoney(0), currency: "INR" };
+  }
+
   private async move(
     userId: string,
     amount: Money,

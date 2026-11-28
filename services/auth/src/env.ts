@@ -10,8 +10,8 @@ export const authEnvSchema = baseEnvSchema.extend({
   REFRESH_TOKEN_TTL_MS: z.coerce.number().int().positive().default(30 * 24 * 60 * 60 * 1000),
   REDIS_SESSION_TTL_MS: z.coerce.number().int().positive().default(30 * 24 * 60 * 60 * 1000),
   TRUSTED_PROXY_IPS: z.string().default(DEFAULT_TRUSTED_PROXIES),
-  /** HMAC key for password-reset OTP hashes; production must set this. */
-  OTP_HMAC_SECRET: z.string().min(16).optional(),
+  /** HMAC key for password-reset OTP digests. Missing/short keys fail startup. */
+  OTP_HMAC_SECRET: z.string().min(16),
   /**
    * Password-reset OTP hand-off. `console` prints the code for local use only;
    * `webhook` POSTs it to the notification provider. Production requires the
@@ -19,14 +19,9 @@ export const authEnvSchema = baseEnvSchema.extend({
    */
   OTP_DELIVERY_MODE: z.enum(["console", "webhook"]).default("console"),
   OTP_DELIVERY_URL: z.string().url().optional(),
-  /** Shared secret sent as a bearer token to the delivery webhook. */
   /** Optional bearer token for the delivery hand-off; empty means unauthenticated. */
   OTP_DELIVERY_TOKEN: z.string().optional(),
 })
-  .refine((env) => env.NODE_ENV !== "production" || Boolean(env.OTP_HMAC_SECRET), {
-    path: ["OTP_HMAC_SECRET"],
-    message: "OTP_HMAC_SECRET is required in production",
-  })
   .refine(
     (env) => env.NODE_ENV !== "production" || (env.OTP_DELIVERY_MODE === "webhook" && Boolean(env.OTP_DELIVERY_URL)),
     {

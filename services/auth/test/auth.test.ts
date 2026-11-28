@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from "vitest";
+import { describe, it, expect, beforeEach, vi } from "vitest";
 import TypeRedis from "ioredis";
 import RedisMock from "ioredis-mock";
 import jwt from "jsonwebtoken";
@@ -6,7 +6,7 @@ import { createHash } from "node:crypto";
 import { hashRefreshToken, mintAccessToken, refreshTokenMatches } from "../src/tokens.js";
 import { authEnvSchema, type AuthEnv } from "../src/env.js";
 import { buildAuthService } from "../src/app.js";
-import { computeTOTP } from "../src/totp.js";
+import { computeTOTP, TOTP_STEP_MS } from "../src/totp.js";
 import { FakeAuthRepository } from "./fake-repo.js";
 
 const env: AuthEnv = authEnvSchema.parse({
@@ -14,6 +14,7 @@ const env: AuthEnv = authEnvSchema.parse({
   SERVICE_TOKEN: "0123456789abcdef0123456789",
   JWT_ACCESS_SECRET: "0123456789abcdef1234567890",
   JWT_REFRESH_SECRET: "fedcba98765432101234567890",
+  OTP_HMAC_SECRET: "test-otp-hmac-key-0123456789",
 });
 
 function makeRedis(): TypeRedis {
@@ -285,17 +286,91 @@ describe("auth-service", () => {
       method: "POST", url: "/v1/auth/mfa/verify", headers, payload: { code: computeTOTP(secret) },
     })).statusCode).toBe(200);
 
-    expect((await app.inject({ method: "POST", url: "/v1/auth/mfa/disable", headers, payload: { code: computeTOTP(secret) } })).statusCode).toBe(400);
+    // Use the next step's code: the enrollment code was consumed by verify.
+    const code = computeTOTP(secret, Date.now() + TOTP_STEP_MS);
+    expect((await app.inject({ method: "POST", url: "/v1/auth/mfa/disable", headers, payload: { code } })).statusCode).toBe(400);
     expect((await app.inject({
       method: "POST", url: "/v1/auth/mfa/disable", headers,
-      payload: { code: computeTOTP(secret), password: "wrong" },
+      payload: { code, password: "wrong" },
     })).statusCode).toBe(401);
     const disabled = await app.inject({
       method: "POST", url: "/v1/auth/mfa/disable", headers,
-      payload: { code: computeTOTP(secret), password: "supersecret1" },
+      payload: { code, password: "supersecret1" },
     });
     expect(disabled.statusCode).toBe(200);
     expect((await app.inject({ method: "GET", url: "/v1/auth/mfa/status", headers })).json().data.mfaEnabled).toBe(false);
+    await app.close();
+  });
+
+  it("does not let the enrollment code be reused to disable MFA", async () => {
+    const app = await buildApp();
+    const register = await app.inject({ method: "POST", url: "/v1/auth/register", payload: registerBody });
+    const userId = register.json().data.user.id as string;
+    const headers = { "x-user-id": userId };
+    const enroll = await app.inject({ method: "POST", url: "/v1/auth/mfa/enroll", headers });
+    const secret = enroll.json().data.secret as string;
+    const code = computeTOTP(secret);
+    expect((await app.inject({ method: "POST", url: "/v1/auth/mfa/verify", headers, payload: { code } })).statusCode).toBe(200);
+    const replay = await app.inject({
+      method: "POST", url: "/v1/auth/mfa/disable", headers,
+      payload: { code, password: "supersecret1" },
+    });
+    expect(replay.statusCode).toBe(422);
+    expect(replay.json().error.code).toBe("INVALID_OTP");
+    expect((await app.inject({ method: "GET", url: "/v1/auth/mfa/status", headers })).json().data.mfaEnabled).toBe(true);
+    await app.close();
+  });
+
+  it("challenges MFA on login and consumes each code exactly once", async () => {
+    const app = await buildApp();
+    const register = await app.inject({ method: "POST", url: "/v1/auth/register", payload: registerBody });
+    const userId = register.json().data.user.id as string;
+    const headers = { "x-user-id": userId };
+    const enroll = await app.inject({ method: "POST", url: "/v1/auth/mfa/enroll", headers });
+    const secret = enroll.json().data.secret as string;
+    expect((await app.inject({
+      method: "POST", url: "/v1/auth/mfa/verify", headers, payload: { code: computeTOTP(secret) },
+    })).statusCode).toBe(200);
+
+    const login = (code?: string) => app.inject({
+      method: "POST", url: "/v1/auth/login",
+      payload: { login: "alice", password: "supersecret1", deviceId: "device-1", appVersion: "1.0.0", ...(code ? { code } : {}) },
+    });
+    const challenged = await login();
+    expect(challenged.statusCode).toBe(422);
+    expect(challenged.json().error.code).toBe("MFA_REQUIRED");
+
+    const code = computeTOTP(secret, Date.now() + TOTP_STEP_MS);
+    expect((await login(code)).statusCode).toBe(200);
+    const replay = await login(code);
+    expect(replay.statusCode).toBe(422);
+    expect(replay.json().error.code).toBe("INVALID_OTP");
+    // A different step works immediately; move the clock forward rather than
+    // waiting 30 seconds. The claim key is per-step, not per-user.
+    const now = Date.now();
+    const next = vi.spyOn(Date, "now").mockReturnValue(now + TOTP_STEP_MS);
+    expect((await login(computeTOTP(secret, now + 2 * TOTP_STEP_MS))).statusCode).toBe(200);
+    next.mockRestore();
+    await app.close();
+  });
+
+  it("issues only one session for concurrent logins with the same TOTP code", async () => {
+    const app = await buildApp();
+    const register = await app.inject({ method: "POST", url: "/v1/auth/register", payload: registerBody });
+    const userId = register.json().data.user.id as string;
+    const headers = { "x-user-id": userId };
+    const enroll = await app.inject({ method: "POST", url: "/v1/auth/mfa/enroll", headers });
+    const secret = enroll.json().data.secret as string;
+    expect((await app.inject({
+      method: "POST", url: "/v1/auth/mfa/verify", headers, payload: { code: computeTOTP(secret) },
+    })).statusCode).toBe(200);
+    const code = computeTOTP(secret, Date.now() + TOTP_STEP_MS);
+    const payload = { login: "alice", password: "supersecret1", deviceId: "device-1", appVersion: "1.0.0", code };
+    const results = await Promise.all(
+      Array.from({ length: 5 }, () => app.inject({ method: "POST", url: "/v1/auth/login", payload })),
+    );
+    expect(results.filter((r) => r.statusCode === 200)).toHaveLength(1);
+    expect(results.filter((r) => r.json().error?.code === "INVALID_OTP")).toHaveLength(4);
     await app.close();
   });
 

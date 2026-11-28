@@ -112,6 +112,21 @@ export function resolveNetwork(coin: string, network: string): { coin: string; n
 }
 
 /**
+ * The fiat checkout providers the player app actually offers. This value is
+ * interpolated into the redirect URL's hostname, so accepting arbitrary client
+ * input would turn any deposit request into an open redirect: a provider like
+ * `evil.com/x` produces `https://pay.evil.com/x.example/checkout/...`.
+ */
+export const FIAT_PROVIDERS = ["p2p", "upi"] as const;
+export type FiatProvider = (typeof FIAT_PROVIDERS)[number];
+
+export function resolveFiatProvider(value: unknown): FiatProvider | null {
+  return typeof value === "string" && (FIAT_PROVIDERS as readonly string[]).includes(value)
+    ? (value as FiatProvider)
+    : null;
+}
+
+/**
  * Canonical network spelling. The provider config and the network names we
  * advertise use different words for the same chain ("TRX" vs "TRC20"), so both
  * are folded onto one key. Without this a TRC20 deposit silently got a 3

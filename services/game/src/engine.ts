@@ -1,5 +1,12 @@
 import { randomUUID } from "node:crypto";
-import { toMoney, toDecimal, monoidUlid, type InternalEventType } from "@gp/shared-types";
+import {
+  toMoney,
+  toDecimal,
+  monoidUlid,
+  assertAviatorPhaseTransition,
+  type AviatorState,
+  type InternalEventType,
+} from "@gp/shared-types";
 import { computeCrashPoint, crashToMoney, multiplierAtElapsedMs } from "@gp/shared-types";
 import type { Redis } from "ioredis";
 import type { GameRepository } from "./repo.js";
@@ -90,6 +97,8 @@ export class CrashRoundEngine {
   private leader = false;
   private current: LiveRound | null = null;
   private leaderLockValue: string | null = null;
+  /** Recovery runs once per process, only after this instance owns the leader lock. */
+  private recovered = false;
   /** Short-TTL snapshot for the public current-round poll; see readCurrentRoundCached. */
   private currentCache: { at: number; value: LiveRound | null } | null = null;
 
@@ -150,6 +159,13 @@ export class CrashRoundEngine {
           await this.sleep(this.config.gapMs);
           continue;
         }
+        // Prompt 3 §14: a new leader must not resume a round another process
+        // started. Only the leader may void it, and recovery is attempted once
+        // (retried on the next loop tick if it fails rather than silently lost).
+        if (!this.recovered) {
+          await this.recoverInFlightRound();
+          this.recovered = true;
+        }
         await this.runOneRound();
       } catch (err) {
         this.log(`round error: ${err instanceof Error ? err.message : String(err)}`);
@@ -190,8 +206,16 @@ export class CrashRoundEngine {
     }
   }
 
-  /** One full lifecycle: WAITING -> RUNNING -> CRASHED -> SETTLED. */
+  /** One full lifecycle: WAITING -> BETTING -> FLYING -> CRASHED -> SETTLING -> WAITING. */
   async runOneRound(): Promise<LiveRound> {
+    let phase: AviatorState = "WAITING";
+    /** The guard is local to a round so a restart starts cleanly at WAITING. */
+    const advance = (to: AviatorState, roundId: string): void => {
+      assertAviatorPhaseTransition(phase, to);
+      this.log(`phase ${phase} -> ${to} (${roundId})`);
+      phase = to;
+    };
+
     const game = await this.repo.getGameByCode(this.config.gameCode);
     if (!game || !game.enabled) {
       throw new Error(`game '${this.config.gameCode}' missing or disabled`);
@@ -208,8 +232,9 @@ export class CrashRoundEngine {
     const clientSeed = randomBytesHex(); // per-round salt
     const crashPoint = crashToMoney(computeCrashPoint(serverSeed.seed, clientSeed, Number(nonce), this.config.houseEdge));
 
-    // --- wait state ---
+    // --- wait state (the reference prompt calls this BETTING) ---
     const roundId = randomUUID();
+    advance("BETTING", roundId);
     const startsAt = this.now() + this.config.bettingWindowMs;
     await this.repo.createRound({
       id: roundId,
@@ -249,6 +274,7 @@ export class CrashRoundEngine {
     // --- running ---
     const startedAtMs = this.now();
     const startedAt = iso(startedAtMs);
+    advance("FLYING", roundId);
     await this.repo.setRoundStatus(roundId, "running", { startedAt });
     const running: LiveRound = { ...waiting, status: "running", startedAt, multiplier: "1" };
     this.current = running;
@@ -281,7 +307,9 @@ export class CrashRoundEngine {
     }
 
     // --- crashed + settled ---
+    advance("CRASHED", roundId);
     await this.repo.setRoundStatus(roundId, "crashed");
+    advance("SETTLING", roundId);
     await this.repo.setRoundStatus(roundId, "settled");
     const settled: LiveRound = { ...round, status: "crashed", multiplier: crashPoint };
     this.current = settled;
@@ -289,6 +317,10 @@ export class CrashRoundEngine {
 
     await this.publish("round.crashed", { roundId, crashPoint });
     await this.settleBets(roundId, crashPoint);
+    // SETTLING is a real audit step, not an alias for CRASHED: every losing bet
+    // has been marked lost and every winner credited before this event is emitted.
+    await this.publish("round.settled", { roundId, game: game.code });
+    advance("WAITING", roundId);
     this.log(`round ${roundId} crashed at ${crashPoint} (nonce ${nonce})`);
     await this.sleep(this.config.gapMs);
     return settled;
@@ -429,6 +461,58 @@ export class CrashRoundEngine {
   async readCurrentRound(): Promise<LiveRound | null> {
     const hash = await this.redis.hgetall(ROUND_CURRENT_KEY);
     return CrashRoundEngine.liveRoundFromHash(hash);
+  }
+
+  /**
+   * Prompt 3 §14 / §7: recover an in-flight round after an engine restart.
+   *
+   * The stored status is authoritative. Only `waiting` and `running` are
+   * incomplete; a crashed/settled round was already settled by the process that
+   * wrote it. Every still-placed stake is refunded with a stable `void:<betId>`
+   * idempotency key, so replaying this method cannot refund twice. Bets whose
+   * refund fails stay `placed` for reconciliation, and the round is closed with
+   * an auditable `round.settled` event marked `voided`.
+   */
+  async recoverInFlightRound(): Promise<LiveRound | null> {
+    const stored = await this.readCurrentRound();
+    if (!stored || (stored.status !== "waiting" && stored.status !== "running")) return null;
+
+    const roundId = stored.roundId;
+    const bets = await this.redis.hgetall(ROUND_BETS_KEY(roundId));
+    for (const [betId, raw] of Object.entries(bets)) {
+      const bet = JSON.parse(raw) as LiveBet;
+      if (bet.status !== "placed") continue;
+      const refund = await this.wallet.credit({
+        userId: bet.userId,
+        amount: bet.amount,
+        type: "bet_refund",
+        idempotencyKey: `void:${betId}`,
+      });
+      if (!refund.ok) {
+        // Keep the bet placed: a later reconciliation pass can retry the same key.
+        this.log(`void refund failed for bet ${betId}: ${refund.code ?? "UNKNOWN"}`);
+        continue;
+      }
+      await this.repo.setBetCancelled(betId);
+      await this.redis.hset(ROUND_BETS_KEY(roundId), betId, JSON.stringify({ ...bet, status: "cancelled" }));
+      await this.publish("bet.settled", {
+        betId,
+        userId: bet.userId,
+        roundId,
+        game: stored.game,
+        amount: bet.amount,
+        multiplier: "1",
+        payout: bet.amount,
+        status: "cancelled",
+      });
+    }
+
+    await this.repo.setRoundStatus(roundId, "settled");
+    const voided: LiveRound = { ...stored, status: "settled", multiplier: "1" };
+    await this.redis.hset(ROUND_CURRENT_KEY, this.liveRoundToHash(voided));
+    await this.publish("round.settled", { roundId, game: stored.game, voided: true });
+    this.log(`voided in-flight round ${roundId} after restart`);
+    return voided;
   }
 
   /**

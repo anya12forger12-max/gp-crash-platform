@@ -67,6 +67,174 @@ paths:
         "429":
           $ref: "#/components/responses/RateLimited"
 
+  # Prompt 1 player REST: gateway-owned paths rewritten to the Game adapter.
+  # The route map below identifies the upstream that implements each one.
+  /v1/me:
+    get:
+      tags: [aviator]
+      summary: Aviator player snapshot
+      operationId: aviatorPlayerMe
+      responses:
+        "200": { $ref: "#/components/responses/AviatorUpstream" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /v1/rounds:
+    get:
+      tags: [aviator]
+      summary: Aviator round history
+      operationId: aviatorPlayerRounds
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 50 } }
+        - { name: cursor, in: query, schema: { type: string, maxLength: 256 } }
+      responses:
+        "200": { $ref: "#/components/responses/AviatorUpstream" }
+  /v1/rounds/{roundId}:
+    get:
+      tags: [aviator]
+      summary: Aviator round detail
+      operationId: aviatorPlayerRound
+      parameters:
+        - { name: roundId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200": { $ref: "#/components/responses/AviatorUpstream" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /v1/bets:
+    get:
+      tags: [aviator]
+      summary: Caller's Aviator bet history
+      operationId: aviatorPlayerBets
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 50 } }
+        - { name: cursor, in: query, schema: { type: string, maxLength: 256 } }
+      responses:
+        "200": { $ref: "#/components/responses/AviatorUpstream" }
+  /v1/bets/{betId}:
+    get:
+      tags: [aviator]
+      summary: Caller's Aviator bet detail
+      operationId: aviatorPlayerBet
+      parameters:
+        - { name: betId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200": { $ref: "#/components/responses/AviatorUpstream" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /v1/stats/top:
+    get:
+      tags: [aviator]
+      summary: Top settled Aviator wins
+      operationId: aviatorPlayerTop
+      responses:
+        "200": { $ref: "#/components/responses/AviatorUpstream" }
+  /v1/fairness/verify:
+    post:
+      tags: [aviator]
+      summary: Recompute a published crash point
+      operationId: aviatorPlayerVerify
+      responses:
+        "200": { $ref: "#/components/responses/AviatorUpstream" }
+        "422": { $ref: "#/components/responses/NotFound" }
+  /v1/rules:
+    get:
+      tags: [aviator]
+      summary: Aviator rules and limits
+      operationId: aviatorPlayerRules
+      responses:
+        "200": { $ref: "#/components/responses/AviatorUpstream" }
+  /v1/settings:
+    get:
+      tags: [aviator]
+      summary: Read the reference settings surface
+      operationId: aviatorPlayerGetSettings
+      responses:
+        "200": { $ref: "#/components/responses/AviatorUpstream" }
+    put:
+      tags: [aviator]
+      summary: Update the reference settings surface
+      operationId: aviatorPlayerPutSettings
+      responses:
+        "200": { $ref: "#/components/responses/AviatorUpstream" }
+
+  # Signed machine-to-machine operator surface. No player bearer token is used;
+  # the X-Signature header covers the exact raw body bytes.
+  /v1/operator/launch:
+    post:
+      tags: [operator]
+      summary: Create an opaque, short-lived launch URL
+      operationId: operatorLaunch
+      security: [{ OperatorSigned: [] }]
+      responses:
+        "201": { $ref: "#/components/responses/AviatorUpstream" }
+  /v1/operator/rounds:
+    get:
+      tags: [operator]
+      summary: Operator round history
+      operationId: operatorRounds
+      security: [{ OperatorSigned: [] }]
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 50 } }
+        - { name: cursor, in: query, schema: { type: string, maxLength: 256 } }
+      responses:
+        "200": { $ref: "#/components/responses/AviatorUpstream" }
+  /v1/operator/players/{playerId}/bets:
+    get:
+      tags: [operator]
+      summary: Bets for one player
+      operationId: operatorPlayerBets
+      security: [{ OperatorSigned: [] }]
+      parameters:
+        - { name: playerId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 50 } }
+        - { name: cursor, in: query, schema: { type: string, maxLength: 256 } }
+      responses:
+        "200": { $ref: "#/components/responses/AviatorUpstream" }
+  /v1/operator/limits:
+    get:
+      tags: [operator]
+      summary: Read operator limits
+      operationId: operatorGetLimits
+      security: [{ OperatorSigned: [] }]
+      responses:
+        "200": { $ref: "#/components/responses/AviatorUpstream" }
+    put:
+      tags: [operator]
+      summary: Update operator limits
+      operationId: operatorPutLimits
+      security: [{ OperatorSigned: [] }]
+      responses:
+        "200": { $ref: "#/components/responses/AviatorUpstream" }
+  /v1/operator/players/{playerId}/block:
+    post:
+      tags: [operator]
+      summary: Block a player before any further money movement
+      operationId: operatorBlockPlayer
+      security: [{ OperatorSigned: [] }]
+      parameters:
+        - { name: playerId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "201": { $ref: "#/components/responses/AviatorUpstream" }
+  /v1/operator/config:
+    get:
+      tags: [operator]
+      summary: Read operator configuration
+      operationId: operatorGetConfig
+      security: [{ OperatorSigned: [] }]
+      responses:
+        "200": { $ref: "#/components/responses/AviatorUpstream" }
+    put:
+      tags: [operator]
+      summary: Update operator configuration
+      operationId: operatorPutConfig
+      security: [{ OperatorSigned: [] }]
+      responses:
+        "200": { $ref: "#/components/responses/AviatorUpstream" }
+  /v1/operator/freebets:
+    post:
+      tags: [operator]
+      summary: Credit a play-money bonus through the wallet's bonus-only route
+      operationId: operatorFreebet
+      security: [{ OperatorSigned: [] }]
+      responses:
+        "200": { $ref: "#/components/responses/AviatorUpstream" }
+
 # Routing table for the proxied surface. Vendor extension: OpenAPI has no
 # wildcard-path concept, and the proxied operations are specified by the owning
 # service, so they are described by reference instead of being duplicated here.
@@ -196,6 +364,61 @@ x-gateway-routing:
     openapi: services/pictionary/openapi.yaml
     auth: player
     rateLimit: per-user
+  # Prompt 1 reference player paths are root-level, so each rewrite is named explicitly.
+  - prefix: /v1/me
+    upstreamEnv: GAME_URL
+    service: "@gp/game-service (aviator adapter)"
+    openapi: services/game/openapi.yaml
+    auth: player
+    rateLimit: per-user
+  - prefix: /v1/rounds
+    upstreamEnv: GAME_URL
+    service: "@gp/game-service (aviator adapter)"
+    openapi: services/game/openapi.yaml
+    auth: player
+    rateLimit: per-user
+  - prefix: /v1/bets
+    upstreamEnv: GAME_URL
+    service: "@gp/game-service (aviator adapter)"
+    openapi: services/game/openapi.yaml
+    auth: player
+    rateLimit: per-user
+  - prefix: /v1/stats/top
+    upstreamEnv: GAME_URL
+    service: "@gp/game-service (aviator adapter)"
+    openapi: services/game/openapi.yaml
+    auth: player
+    rateLimit: per-user
+  - prefix: /v1/fairness/verify
+    upstreamEnv: GAME_URL
+    service: "@gp/game-service (aviator adapter)"
+    openapi: services/game/openapi.yaml
+    auth: player
+    rateLimit: per-user
+  - prefix: /v1/rules
+    upstreamEnv: GAME_URL
+    service: "@gp/game-service (aviator adapter)"
+    openapi: services/game/openapi.yaml
+    auth: player
+    rateLimit: per-user
+  - prefix: /v1/settings
+    upstreamEnv: GAME_URL
+    service: "@gp/game-service (aviator adapter)"
+    openapi: services/game/openapi.yaml
+    auth: player
+    rateLimit: per-user
+  - prefix: /v1/operator/wallet
+    upstreamEnv: WALLET_URL
+    service: "@gp/wallet-service (signed sandbox adapter)"
+    openapi: services/wallet/openapi.yaml
+    auth: operator
+    rateLimit: per-operator
+  - prefix: /v1/operator
+    upstreamEnv: none
+    service: gateway-owned integration routes
+    openapi: services/api-gateway/openapi.yaml
+    auth: operator
+    rateLimit: per-operator
 
 # Public paths require no token. `rateLimit: public` means the tight per-IP
 # budget applies; paths marked `none` are deliberately exempt (see DECISIONS.md).
@@ -288,6 +511,11 @@ components:
         application/json:
           schema: { $ref: "#/components/schemas/ApiError" }
           example: { request_id: "", error: { code: NOT_FOUND, message: "no route for /v1/nope" } }
+    AviatorUpstream:
+      description: Forwarded from the owning service; platform envelope with an Aviator code in error.details.platformCode
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ApiSuccess" }
 
   securitySchemes:
     PlayerBearer:
@@ -302,3 +530,10 @@ components:
       description: >
         Admin access token from admin-risk POST /v1/admin/auth/login, verified with
         ADMIN_JWT_SECRET and required to carry `type: "admin_access"` and a known role.
+    OperatorSigned:
+      type: apiKey
+      in: header
+      name: x-api-key
+      description: >
+        Prompt 1 machine-to-machine authentication: X-API-Key plus X-Timestamp and
+        X-Signature (HMAC-SHA256 of `${timestamp}.${rawBody}`). No player bearer token.

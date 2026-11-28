@@ -442,6 +442,38 @@ describe("wallet-service", () => {
     await app.close();
   });
 
+  it("erasure closes the wallet and blocks all further movements", async () => {
+    const app = await buildApp();
+    await repo.createWallet(auth["x-user-id"]!);
+    const credit = (key: string) => app.inject({
+      method: "POST",
+      url: "/internal/wallet/credit",
+      headers: svc,
+      payload: {
+        userId: auth["x-user-id"],
+        amount: "1.00",
+        type: "deposit",
+        referenceType: "payment",
+        referenceId: "66666666-6666-4666-8666-000000000001",
+        idempotencyKey: key,
+      },
+    });
+    expect((await credit("close-1-0001")).statusCode).toBe(200);
+    const closed = await app.inject({
+      method: "DELETE",
+      url: `/internal/users/${auth["x-user-id"]}`,
+      headers: svc,
+    });
+    expect(closed.statusCode).toBe(200);
+    expect(closed.json().data.retained).toBe("ledger");
+    const blocked = await credit("close-2-0001");
+    expect(blocked.statusCode).toBe(403);
+    expect(blocked.json().error.code).toBe("WALLET_CLOSED");
+    expect((await repo.findWalletByUser(auth["x-user-id"]!))?.balance).toBe("1");
+    expect(published.some((e) => e.type === "wallet.closed")).toBe(true);
+    await app.close();
+  });
+
   const movement = {
     userId: auth["x-user-id"],
     amount: "25.00",

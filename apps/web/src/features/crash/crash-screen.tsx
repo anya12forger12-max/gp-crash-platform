@@ -10,6 +10,7 @@ import { toDecimal } from "@gp/shared-types/money";
 import { ChatPanel } from "../chat/chat-panel.js";
 import { CrashRenderer } from "./canvas.js";
 import { AutoPlayControls, DEFAULT_AUTOPLAY, type AutoPlayConfig } from "./autoplay-controls.js";
+import { isCashoutShortcut } from "./prompt4.js";
 import { GameGuide } from "./game-guide.js";
 import type { RootState, AppDispatch } from "../../app/store.js";
 import { balanceUpdated, roundSnapshot } from "../../app/store.js";
@@ -753,6 +754,21 @@ export function CrashScreen() {
       setBetError(refusalMessage(result.reason ?? "the cash out was refused", undefined));
     }
   }
+
+  /**
+   * Prompt 4 §15: `C` cashes out the live stake, but never while the player is
+   * typing a wager, an auto cash-out multiplier or a chat message.
+   */
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (!isCashoutShortcut(event) || crash.status !== "running" || !openBet) return;
+      event.preventDefault();
+      void cashOut();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openBet, crash.status, betting]);
 
   function stopAutoplay(message?: string): void {
     autoplayRunRef.current += 1;

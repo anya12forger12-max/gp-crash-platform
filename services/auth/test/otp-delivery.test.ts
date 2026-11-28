@@ -7,6 +7,7 @@ const base = {
   SERVICE_TOKEN: "0123456789abcdef0123456789",
   JWT_ACCESS_SECRET: "0123456789abcdef1234567890",
   JWT_REFRESH_SECRET: "fedcba98765432101234567890",
+  OTP_HMAC_SECRET: "0123456789abcdef0123456789",
 };
 
 describe("password-reset OTP delivery", () => {

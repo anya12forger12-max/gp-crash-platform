@@ -91,6 +91,12 @@ describe("upgrade decision", () => {
     expect(decideUpgrade(req(`/ws?token=${token("u1")}`), verify)).toEqual({ action: "proxy", userId: "u1", sessionId: null });
   });
 
+  it("accepts the reference prompt's /v1/ws path with ?v=1", () => {
+    expect(decideUpgrade(req(`/v1/ws?token=${token("u1")}&v=1`), verify)).toEqual({
+      action: "proxy", userId: "u1", sessionId: null,
+    });
+  });
+
   it("lets a tokenless legacy Aviator Socket.IO upgrade through, marked for late auth", () => {
     expect(decideUpgrade(req("/socket.io/?EIO=4&transport=websocket"), verify)).toEqual({
       action: "proxy", userId: "", legacy: true,
@@ -150,6 +156,20 @@ describe("upstream url construction", () => {
 
   it("uses wss for an https upstream", () => {
     expect(new URL(buildUpstreamUrl("https://rt.example", req("/ws"), token("u1"))).protocol).toBe("wss:");
+  });
+
+  it("preserves ?v=1 for the opt-in Aviator dialect without marking it legacy", () => {
+    const url = new URL(buildUpstreamUrl(
+      "http://realtime:3010",
+      req("/ws?EIO=4&transport=websocket&v=1"),
+      token("u1"),
+    ));
+    expect(url.pathname).toBe("/socket.io/");
+    expect(url.searchParams.get("v")).toBe("1");
+    expect(url.searchParams.has("aviator")).toBe(false);
+    expect(url.searchParams.get("EIO")).toBe("4");
+    expect(url.searchParams.get("transport")).toBe("websocket");
+    expect(url.searchParams.get("token")).toBeTruthy();
   });
 
   it("tags a legacy Aviator upgrade with aviator=1 and keeps its session params", () => {
@@ -326,7 +346,11 @@ describe("end-to-end through the gateway", () => {
    * a listener attached after `connect` misses it. This is the same ordering
    * constraint the web client is built to respect.
    */
-  function connectSocket(opts: { query?: Record<string, string>; auth?: Record<string, string> }): Promise<{
+  function connectSocket(opts: {
+    query?: Record<string, string>;
+    auth?: Record<string, string>;
+    protocols?: string[];
+  }): Promise<{
     socket: ClientSocket;
     hello: Promise<{ userId: string }>;
   }> {
@@ -355,6 +379,16 @@ describe("end-to-end through the gateway", () => {
     // while the upstream service reads the handshake payload
     const { socket } = await connectSocket({ query: { token: t }, auth: { token: t } });
     expect(socket.connected).toBe(true);
+  });
+
+  it("authenticates a subprotocol-only handshake without putting the JWT in the URL", async () => {
+    // This is how the browser client connects. `auth` alone arrives after the
+    // 101 and cannot be used by the gateway; a subprotocol is a handshake
+    // header, so it stays out of access logs while remaining pre-upgrade.
+    const t = token("u1");
+    const { socket, hello } = await connectSocket({ protocols: [`bearer.${t}`], auth: { token: t } });
+    expect(socket.connected).toBe(true);
+    expect((await hello).userId).toBe("u1");
   });
 
   it("delivers the upstream greeting through the proxy", async () => {

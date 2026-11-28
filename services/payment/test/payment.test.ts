@@ -11,6 +11,7 @@ import {
   isFullyConfirmed,
   isPositiveAmount,
   normaliseAmount,
+  resolveFiatProvider,
   resolveNetwork,
   verifyWebhookSignature,
   withdrawalStatus,
@@ -76,6 +77,15 @@ describe("payment rules", () => {
     // USDT is not on BTC
     expect(resolveNetwork("USDT", "BTC")).toBeNull();
     expect(resolveNetwork("XYZ", "XYZ")).toBeNull();
+  });
+
+  it("only accepts known fiat checkout providers", () => {
+    expect(resolveFiatProvider("p2p")).toBe("p2p");
+    expect(resolveFiatProvider("upi")).toBe("upi");
+    expect(resolveFiatProvider(undefined)).toBeNull();
+    // these would change the hostname of the redirect we hand to the client
+    expect(resolveFiatProvider("evil.com/x")).toBeNull();
+    expect(resolveFiatProvider("p2p.attacker.test/@x")).toBeNull();
   });
 
   it("derives a stable, network-scoped address that hides the user id", () => {
@@ -183,6 +193,27 @@ describe("payment service HTTP", () => {
     const app = await build();
     const res = await app.inject({ method: "POST", url: "/v1/payments/deposit/crypto", headers: user, payload: { coin: "USDT", network: "BTC" } });
     expect(res.statusCode).toBe(400);
+    await app.close();
+  });
+
+  it("never builds a checkout URL from an arbitrary provider", async () => {
+    const app = await build();
+    const hostile = await app.inject({
+      method: "POST",
+      url: "/v1/payments/deposit/fiat",
+      headers: user,
+      payload: { amount: "100", provider: "evil.com/x" },
+    });
+    expect(hostile.statusCode).toBe(400);
+
+    const valid = await app.inject({
+      method: "POST",
+      url: "/v1/payments/deposit/fiat",
+      headers: user,
+      payload: { amount: "100", provider: "upi" },
+    });
+    expect(valid.statusCode).toBe(201);
+    expect(new URL(valid.json().data.redirectUrl).hostname).toBe("pay.upi.example");
     await app.close();
   });
 

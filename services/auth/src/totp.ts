@@ -6,6 +6,7 @@ import { createHmac } from "node:crypto";
  */
 const TOTP_PERIOD_SECONDS = 30;
 const TOTP_DIGITS = 6;
+export const TOTP_STEP_MS = TOTP_PERIOD_SECONDS * 1000;
 
 /**
  * Generate a random Base32-encoded TOTP secret (160 bits = 32 chars Base32).
@@ -28,14 +29,23 @@ export function computeTOTP(secret: string, now: number = Date.now()): string {
 
 /**
  * Verify a TOTP code against a secret, allowing a small clock drift window.
+ *
+ * Returns the matched 30-second step (not just a boolean) so callers can claim
+ * that step exactly once: without the step, a valid code can be replayed for
+ * the whole ±1-step window (~90 seconds).
  */
-export function verifyTOTP(secret: string, code: string, now: number = Date.now()): boolean {
-  const currentStep = Math.floor(now / 1000 / TOTP_PERIOD_SECONDS);
+export function verifyTOTPStep(secret: string, code: string, now: number = Date.now()): number | null {
+  const currentStep = Math.floor(now / TOTP_STEP_MS);
   for (let offset = -1; offset <= 1; offset++) {
-    const candidate = computeTOTP(secret, (currentStep + offset) * TOTP_PERIOD_SECONDS * 1000);
-    if (timingSafeEqual(candidate, code)) return true;
+    const step = currentStep + offset;
+    if (timingSafeEqual(computeTOTP(secret, step * TOTP_STEP_MS), code)) return step;
   }
-  return false;
+  return null;
+}
+
+/** Boolean form retained for callers that do not need replay protection. */
+export function verifyTOTP(secret: string, code: string, now: number = Date.now()): boolean {
+  return verifyTOTPStep(secret, code, now) !== null;
 }
 
 /** Generate a Google Authenticator-compatible otpauth:// URL. */

@@ -117,6 +117,9 @@ describe("crash engine round lifecycle", () => {
         expect(types).toContain("round.waiting");
         expect(types).toContain("round.started");
         expect(types).toContain("round.crashed");
+        // Prompt 2: SETTLING is an explicit audit step, never skipped.
+        expect(types).toContain("round.settled");
+        expect(types.indexOf("round.settled")).toBeGreaterThan(types.indexOf("round.crashed"));
         expect(h.published.filter((e) => e.type === "bet.settled").length).toBe(0);
 
         const rounds = h.repo.rounds;
@@ -321,5 +324,95 @@ describe("crash engine current-round read cache", () => {
     await h.redis.hset(ROUND_CURRENT_KEY, "roundId", "22222222-0000-4000-8000-000000000002");
     const fresh = await engine.readCurrentRound();
     expect(fresh?.roundId).toBe("22222222-0000-4000-8000-000000000002");
+  });
+});
+
+describe("crash engine restart recovery", () => {
+  const h = new Harness();
+  const ROUND_ID = "33333333-0000-4000-8000-000000000001";
+  const BET_ID = "44444444-0000-4000-8000-000000000001";
+
+  beforeEach(async () => {
+    await h.reset();
+  });
+
+  function makeEngine(wallet = h.wallet): CrashRoundEngine {
+    return new CrashRoundEngine({
+      repo: h.repo,
+      redis: h.redis,
+      config,
+      wallet,
+      publish: async (type, payload) => {
+        h.published.push({ type, payload });
+        return { streamKey: "events:" + type, id: "1" };
+      },
+    });
+  }
+
+  async function seedInFlight(status: "waiting" | "running") {
+    const seed = await h.repo.createServerSeed(randomUUID().replace(/-/g, ""));
+    const game = await h.repo.getGameByCode("crash");
+    await h.repo.createRound({
+      id: ROUND_ID,
+      gameId: game!.id,
+      roundNumber: "1",
+      serverSeedId: seed.id,
+      seedHash: seed.seedHash,
+      clientSeed: "client",
+      nonce: "1",
+      crashPoint: "2",
+    });
+    await h.repo.insertBet({
+      id: BET_ID,
+      userId: USER_ID,
+      roundId: ROUND_ID,
+      gameId: game!.id,
+      amount: "25",
+      autoCashout: null,
+      clientSeed: "chg",
+      nonce: "1",
+      idempotencyKey: "bet-recover-1",
+    });
+    await h.redis.hset(ROUND_CURRENT_KEY, {
+      roundId: ROUND_ID, game: "crash", status, roundNumber: "1",
+      serverSeedHash: seed.seedHash, crashPoint: "2", multiplier: "",
+    });
+    await h.redis.hset(ROUND_BETS_KEY(ROUND_ID), BET_ID, JSON.stringify({
+      betId: BET_ID, userId: USER_ID, amount: "25.00000000", autoCashout: null, status: "placed",
+    }));
+  }
+
+  it("voids the in-flight round, refunds the stake once, and records the audit event", async () => {
+    await seedInFlight("running");
+    const engine = makeEngine();
+
+    const first = await engine.recoverInFlightRound();
+    expect(first?.status).toBe("settled");
+    expect((await h.repo.getRound(ROUND_ID))?.status).toBe("settled");
+    expect(h.wallet.ledger).toEqual([
+      { userId: USER_ID, type: "bet_refund", amount: "25", idempotencyKey: `void:${BET_ID}` },
+    ]);
+    expect(h.published).toContainEqual({
+      type: "round.settled",
+      payload: { roundId: ROUND_ID, game: "crash", voided: true },
+    });
+    expect(h.published.some((e) => e.type === "bet.settled" && e.payload.status === "cancelled")).toBe(true);
+
+    // Replaying recovery on a settled round is a no-op: no second refund.
+    expect(await engine.recoverInFlightRound()).toBeNull();
+    expect(h.wallet.ledger).toHaveLength(1);
+  });
+
+  it("leaves the stake placed when the refund fails so reconciliation can retry", async () => {
+    await seedInFlight("waiting");
+    const wallet = new FakeWalletClient({}, { failCredit: true });
+    const engine = makeEngine(wallet);
+
+    await engine.recoverInFlightRound();
+    expect(wallet.ledger).toHaveLength(0);
+    expect(h.published.some((e) => e.type === "bet.settled" && e.payload.status === "cancelled")).toBe(false);
+    // The round is still closed so a new one can start; the bet remains visible
+    // to the reconciliation job with its stable key.
+    expect((await h.repo.getRound(ROUND_ID))?.status).toBe("settled");
   });
 });

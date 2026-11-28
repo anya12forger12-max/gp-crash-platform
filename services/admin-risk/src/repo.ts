@@ -142,6 +142,29 @@ export function auditHash(fields: AuditHashFields): string {
     .digest("hex");
 }
 
+/**
+ * The exact payload committed to by the chain hash.
+ *
+ * `target_id`, `ip_address` and `user_agent` are stored in their own columns,
+ * so the original three-field payload left the most important attribution
+ * questions -- which record was changed, and by whom, from where -- outside
+ * the hash. An operator with database write access could rewrite the target
+ * of a balance adjustment without breaking a single link. Every stored
+ * attribution field is therefore folded into the payload that is hashed.
+ */
+export function auditPayload(
+  input: Pick<InsertAuditInput, "targetResource" | "targetId" | "ipAddress" | "userAgent" | "beforeState" | "afterState">,
+): string {
+  return JSON.stringify({
+    targetResource: input.targetResource,
+    targetId: input.targetId ?? null,
+    ipAddress: input.ipAddress,
+    userAgent: input.userAgent,
+    before: input.beforeState ?? null,
+    after: input.afterState ?? null,
+  });
+}
+
 export class PgAdminRiskRepository implements AdminRiskRepository {
   private readonly pool: Pool;
 
@@ -307,6 +330,7 @@ export class PgAdminRiskRepository implements AdminRiskRepository {
         afterState,
         createdAt,
       });
+
       const res = await client.query(
         `INSERT INTO audit_logs
            (id, admin_id, ip_address, user_agent, action, target_resource, target_id, before_state, after_state, previous_hash, current_hash, created_at)

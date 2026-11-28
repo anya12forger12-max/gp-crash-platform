@@ -4,6 +4,11 @@ import type { Money } from "@gp/shared-types";
 import { serverSeedHash } from "@gp/shared-types";
 import type { TableState } from "./poker-table.js";
 
+/** pg returns timestamptz as Date; the wire contract is an ISO-8601 string. */
+function asIso(value: string | Date): string {
+  return value instanceof Date ? value.toISOString() : String(value);
+}
+
 export interface GameRow {
   id: number;
   code: string;
@@ -184,6 +189,12 @@ export interface InsertBetInput {
   idempotencyKey: string;
 }
 
+/** Opaque, stable page key for the reference Aviator REST history. */
+export interface BetCursor {
+  createdAt: string;
+  id: string;
+}
+
 export interface GameRepository {
   // games
   listGames(): Promise<GameRow[]>;
@@ -209,12 +220,18 @@ export interface GameRepository {
   getLatestRoundId(gameId: number): Promise<string | null>;
   setRoundStatus(id: string, status: RoundRow["status"], extra?: { startedAt?: string; endedAt?: string }): Promise<void>;
   listRecentRounds(gameId: number, limit: number): Promise<RoundRow[]>;
+  /** Cursor-paginated settled round history (newest first) for the reference API. */
+  listRoundsCursor(gameId: number, cursor: BetCursor | null, limit: number): Promise<{ items: RoundRow[]; nextCursor: BetCursor | null }>;
 
   // bets
   insertBet(input: InsertBetInput): Promise<BetRow>;
   getBet(id: string): Promise<BetRow | null>;
   findBetByIdempotencyKey(key: string, userId: string): Promise<BetRow | null>;
   listRoundBets(roundId: string): Promise<BetRow[]>;
+  /** Cursor-paginated player history (newest first), stable while new bets arrive. */
+  listUserBets(userId: string, cursor: BetCursor | null, limit: number): Promise<{ items: BetRow[]; nextCursor: BetCursor | null }>;
+  /** Settled winning bets for the reference top-wins view; voided rows are excluded. */
+  listTopSettledBets(limit: number): Promise<BetRow[]>;
   setBetCashout(betId: string, multiplier: Money, payout: Money): Promise<void>;
   /**
    * Transition a bet out of `placed` and return the values actually recorded, or `null`
@@ -523,6 +540,30 @@ export class PgGameRepository implements GameRepository {
     return res.rows;
   }
 
+  async listRoundsCursor(
+    gameId: number,
+    cursor: BetCursor | null,
+    limit: number,
+  ): Promise<{ items: RoundRow[]; nextCursor: BetCursor | null }> {
+    const res = await this.pool.query<RoundRow>(
+      `SELECT id, game_id AS "gameId", round_number AS "roundNumber", server_seed_id AS "serverSeedId",
+              seed_hash AS "seedHash", client_seed AS "clientSeed", nonce, crash_point AS "crashPoint",
+              status, started_at AS "startedAt", ended_at AS "endedAt", created_at AS "createdAt"
+       FROM game_rounds
+       WHERE game_id = $1 AND status IN ('crashed', 'settled')
+         AND ($2::timestamptz IS NULL OR created_at < $2 OR (created_at = $2 AND id < $3))
+       ORDER BY created_at DESC, id DESC LIMIT $4`,
+      [gameId, cursor?.createdAt ?? null, cursor?.id ?? null, limit + 1],
+    );
+    const rows = res.rows;
+    const items = rows.slice(0, limit);
+    const last = items[items.length - 1];
+    return {
+      items,
+      nextCursor: rows.length > limit && last ? { createdAt: asIso(last.createdAt), id: last.id } : null,
+    };
+  }
+
   async insertBet(input: InsertBetInput): Promise<BetRow> {
     return this.one<BetRow>(
       `INSERT INTO bets (id, user_id, round_id, game_id, amount, auto_cashout, client_seed, nonce, idempotency_key)
@@ -567,6 +608,43 @@ export class PgGameRepository implements GameRepository {
               settled_at AS "settledAt", created_at AS "createdAt"
        FROM bets WHERE round_id = $1`,
       [roundId],
+    );
+    return res.rows;
+  }
+
+  async listUserBets(
+    userId: string,
+    cursor: BetCursor | null,
+    limit: number,
+  ): Promise<{ items: BetRow[]; nextCursor: BetCursor | null }> {
+    // Keyset pagination, not OFFSET: a new bet landing while a player scrolls
+    // would shift every later page and either repeat or skip a row.
+    const res = await this.pool.query<BetRow>(
+      `SELECT id, user_id AS "userId", round_id AS "roundId", game_id AS "gameId", amount AS "amount",
+              auto_cashout AS "autoCashout", cashout_multiplier AS "cashoutMultiplier", payout,
+              status, client_seed AS "clientSeed", nonce, idempotency_key AS "idempotencyKey",
+              settled_at AS "settledAt", created_at AS "createdAt"
+       FROM bets
+       WHERE user_id = $1
+         AND ($2::timestamptz IS NULL OR (created_at, id) < ($2::timestamptz, $3::uuid))
+       ORDER BY created_at DESC, id DESC LIMIT $4`,
+      [userId, cursor?.createdAt ?? null, cursor?.id ?? null, limit + 1],
+    );
+    const hasMore = res.rows.length > limit;
+    const items = hasMore ? res.rows.slice(0, limit) : res.rows;
+    const last = items[items.length - 1];
+    return { items, nextCursor: hasMore && last ? { createdAt: last.createdAt, id: last.id } : null };
+  }
+
+  async listTopSettledBets(limit: number): Promise<BetRow[]> {
+    const res = await this.pool.query<BetRow>(
+      `SELECT id, user_id AS "userId", round_id AS "roundId", game_id AS "gameId", amount AS "amount",
+              auto_cashout AS "autoCashout", cashout_multiplier AS "cashoutMultiplier", payout,
+              status, client_seed AS "clientSeed", nonce, idempotency_key AS "idempotencyKey",
+              settled_at AS "settledAt", created_at AS "createdAt"
+       FROM bets WHERE status = 'cashed_out' AND cashout_multiplier IS NOT NULL
+       ORDER BY cashout_multiplier DESC, payout DESC, created_at DESC LIMIT $1`,
+      [limit],
     );
     return res.rows;
   }

@@ -16,6 +16,9 @@ and prose disagree, change the prose in the same commit as the code.
 | Socket frames | `packages/shared-types/src/ws.ts` | `04_REALTIME_EVENTS.md` |
 | Internal event stream | `packages/shared-types/src/events.ts` | `04_REALTIME_EVENTS.md` |
 | Fairness and multiplier | `packages/shared-types/src/fairness.ts` | `05_SERVICE_LOGIC.md` |
+| Reference Aviator adapter (prompt 1) | `packages/shared-types/src/aviator.ts` | `11_AVIATOR_REFERENCE_API.md` |
+| Aviator-style frontend design (prompt 4) | `apps/web/src/features/crash/`, `packages/ui/src/tokens.css` | `14_FRONTEND_DESIGN.md` |
+| Reference architecture (prompt 5) | `packages/shared-types/src/{aviator,ws,fairness}.ts`, service owners in §3 | `15_REFERENCE_ARCHITECTURE.md` |
 | Cinematic motion engine | `packages/ui/src/motion.ts`, `packages/ui/src/motion.css`, `apps/web/src/motion/` | `16_MOTION_ENGINE.md` |
 | Admin RBAC / audit | `packages/shared-types/src/admin.ts` | `10_AUDIT.md`, admin security prompt |
 | Env validation | `packages/config/src` | `09_DEPLOYMENT.md` |

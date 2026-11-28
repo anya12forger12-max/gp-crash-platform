@@ -6,7 +6,7 @@ Part of the OpenCode build docs. Read `00_MASTER_INSTRUCTIONS.md` first. The Web
 
 ### Connection
 
-- `wss://<host>/ws?token=<JWT>` — validate JWT on handshake, bind socket to `userId`
+- `wss://<host>/ws` with the access JWT in the `Sec-WebSocket-Protocol` header as `bearer.<JWT>` — the gateway validates it on handshake and binds the socket to `userId`. Legacy `?token=` clients remain accepted during rollout; never emit a live JWT in a URL from the app.
 - Socket.io with Redis adapter for horizontal scaling
 - Rooms: `game:crash` (all players), `user:{userId}` (private)
 - Heartbeat/ping every 25s; disconnect stale sockets
@@ -44,6 +44,7 @@ Part of the OpenCode build docs. Read `00_MASTER_INSTRUCTIONS.md` first. The Web
 | `round.started` | Game | `{ roundId, startedAt }` |
 | `round.tick` | Game | `{ roundId, multiplier, elapsedMs }` |
 | `round.crashed` | Game | `{ roundId, crashPoint }` |
+| `round.settled` | Game | `{ roundId, game }` — emitted after SETTLING, never before |
 | `bet.placed` | Game | `{ betId, userId, roundId, game, amount }` |
 | `bet.settled` | Game | `{ betId, userId, roundId, game, amount, multiplier, payout, status }` |
 | `wallet.updated` | Wallet | `{ userId, balance }` |
@@ -64,7 +65,7 @@ Part of the OpenCode build docs. Read `00_MASTER_INSTRUCTIONS.md` first. The Web
 
 ### Game Service (Crash Engine + Provably Fair) — Events
 
-- Publishes: `round.waiting`, `round.started`, `round.tick`, `round.crashed`, `bet.placed`, `bet.settled`
+- Publishes: `round.waiting`, `round.started`, `round.tick`, `round.crashed`, `round.settled`, `bet.placed`, `bet.settled`
 - Consumes: `config.updated`
 
 ### Realtime Gateway (WebSocket + Live Activity Ticker) — Events Consumed
@@ -98,3 +99,19 @@ Part of the OpenCode build docs. Read `00_MASTER_INSTRUCTIONS.md` first. The Web
 - Redis Streams with one consumer group per service
 - Handlers are idempotent (dedupe by event id / business id)
 - Failed events retried 5 times, then moved to `dlq:{event}`
+
+## Aviator Reference socket dialect (prompt 1)
+
+Clients may opt into `?v=1` to receive compact `t`-typed JSON frames instead of
+the colon-separated event names above. The gateway accepts both `/ws?token=…&v=1`
+and the prompt's `/v1/ws?token=…&v=1`; both translate to the same upstream
+Socket.IO mount. The canonical events remain active for existing clients. The full frame list, snapshot shape, `reqId` replay rule,
+heartbeat and reconnect behavior are in `11_AVIATOR_REFERENCE_API.md`; the
+executable schemas are in `packages/shared-types/src/aviator.ts`.
+
+Client frames: `bet`, `cancel_bet`, `cashout`, `auto_start`, `auto_stop`, `chat`,
+`ping`. Server frames: `snapshot`, `round_start`, `betting_closed`, `tick`,
+`crash`, `bet_ok`, `bet_err`, `cashout_ok`, `cashout_err`, `balance`, `feed`,
+`chat_msg`, `error`, `pong`, `ok`, `auto_stopped`. A fresh `snapshot` is always
+sent first on connect/reconnect; the server never discloses an in-flight crash
+point.

@@ -20,6 +20,7 @@ import { pad8, type DoubleEntryLedger } from "./ledger.js";
 import type { MovementType } from "./movement.js";
 import type { WalletEnv } from "./env.js";
 import { decodeTransactionCursor, type WalletRepository, type WalletTxRow, type WalletRow } from "./repo.js";
+import { registerAviatorWalletRawBody, registerAviatorWalletRoutes } from "./aviator-wallet.js";
 
 export type PublishEvent = (type: InternalEventType, payload: Record<string, unknown>) => Promise<unknown>;
 
@@ -87,6 +88,9 @@ async function buildWalletService(opts: WalletBuildOptions): Promise<WalletServi
 
   const app = Fastify({ logger: { level: env.LOG_LEVEL } });
   registerErrorHandler(app as any);
+  // Signed operator calls need the bytes as the operator sent them; install the
+  // capture hook before any route is registered so it sees /v1/operator/wallet/*.
+  registerAviatorWalletRawBody(app);
 
   const authedUserId = (req: { headers: Record<string, unknown> }): string | null => {
     const userId = req.headers["x-user-id"];
@@ -191,6 +195,11 @@ async function buildWalletService(opts: WalletBuildOptions): Promise<WalletServi
       // with no journal, which is precisely the gap this path exists to close.
       throw new Error("ledger not configured; refusing to move money without a journal");
     }
+    // The erasure cascade marks the wallet closed. Check here (not in each
+    // route) so no internal caller can credit or debit a closed account.
+    if (await repo.isWalletClosed(input.userId)) {
+      return { ok: false as const, code: "WALLET_CLOSED", message: "wallet is closed" };
+    }
     const result = await opts.ledger.postMovement(input, toDecimal(signed));
     if (!result.ok) {
       return { ok: false as const, code: result.code, message: result.message };
@@ -234,7 +243,10 @@ async function buildWalletService(opts: WalletBuildOptions): Promise<WalletServi
     );
     if (!result.ok) {
       const status =
-        result.code === "INSUFFICIENT_FUNDS" ? 422 : result.code === "IDEMPOTENCY_CONFLICT" ? 409 : 404;
+        result.code === "INSUFFICIENT_FUNDS" ? 422
+        : result.code === "IDEMPOTENCY_CONFLICT" ? 409
+        : result.code === "WALLET_CLOSED" ? 403
+        : 404;
       return deny(reply, status, result.code ?? ERROR_CODES.INTERNAL_ERROR, result.message ?? "movement failed");
     }
     const current = await repo.findWalletByUser(body.userId);
@@ -261,7 +273,10 @@ async function buildWalletService(opts: WalletBuildOptions): Promise<WalletServi
     );
     if (!result.ok) {
       const status =
-        result.code === "INSUFFICIENT_FUNDS" ? 422 : result.code === "IDEMPOTENCY_CONFLICT" ? 409 : 404;
+        result.code === "INSUFFICIENT_FUNDS" ? 422
+        : result.code === "IDEMPOTENCY_CONFLICT" ? 409
+        : result.code === "WALLET_CLOSED" ? 403
+        : 404;
       return deny(reply, status, result.code ?? ERROR_CODES.INTERNAL_ERROR, result.message ?? "movement failed");
     }
     const current = await repo.findWalletByUser(body.userId);
@@ -289,6 +304,9 @@ async function buildWalletService(opts: WalletBuildOptions): Promise<WalletServi
     const amount = checkMoney(body.amount);
     if (!amount.ok) {
       return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, describeMoneyProblem(amount.problem));
+    }
+    if (await repo.isWalletClosed(body.userId)) {
+      return deny(reply, 403, ERROR_CODES.FORBIDDEN, "wallet is closed");
     }
     try {
       // the reward id is the journal reference, so a retried claim replays rather
@@ -345,18 +363,17 @@ async function buildWalletService(opts: WalletBuildOptions): Promise<WalletServi
     return reply.code(200).send(publicSend(req, { items: items.map(toLedgerEntry) }));
   });
 
-  // GDPR right-to-erasure: financial ledger rows are retained for audit/compliance,
-  // and access is blocked at the auth layer (deleted users cannot authenticate).
-  //
-  // NOTE: this is currently an acknowledgement stub -- it does NOT mark the wallet
-  // closed or block further movements. Doing that needs a schema column and checks
-  // on every credit/debit path; see the outstanding-gaps report. Keeping the route
-  // here preserves the cascade contract, but callers must not treat 200 as proof
-  // that movements are blocked.
+  // GDPR right-to-erasure: financial ledger rows stay for audit/compliance, but
+  // the wallet is closed so every credit/debit path (including bonus credits)
+  // refuses further movement. The user can no longer authenticate, so the
+  // balance is neither withdrawable nor spendable after this cascade.
   app.delete("/internal/users/:userId", async (req, reply) => {
     if (!serviceAuthed(req)) return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "invalid service token");
-    const { userId: _userId } = req.params as { userId: string };
-    void _userId; // path param retained for the cascade contract; no wallet state yet
+    const { userId } = req.params as { userId: string };
+    if (!(await repo.closeWallet(userId))) {
+      return deny(reply, 404, ERROR_CODES.NOT_FOUND, "wallet not found");
+    }
+    await publish("wallet.closed", { userId });
     return reply.code(200).send(publicSend(req, { ok: true, retained: "ledger" }));
   });
 
@@ -378,6 +395,19 @@ async function buildWalletService(opts: WalletBuildOptions): Promise<WalletServi
     }
     await repo.createWallet(parsed.data.userId);
   };
+
+  // Signed operator wallet sandbox (prompt 1). These routes answer with the
+  // Aviator reference shape on success and the platform error envelope on
+  // failure; all money still moves through move() above.
+  registerAviatorWalletRoutes(app, {
+    env,
+    repo,
+    move,
+    publish: async (userId) => {
+      const wallet = await repo.findWalletByUser(userId);
+      if (wallet) await publishWalletUpdate(wallet);
+    },
+  });
 
   const svc = app as unknown as WalletService;
   svc.handleUserRegistered = handleUserRegistered;

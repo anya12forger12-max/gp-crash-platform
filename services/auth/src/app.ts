@@ -29,8 +29,9 @@ import {
 } from "./tokens.js";
 import {
   generateTOTPSecret,
-  verifyTOTP,
+  verifyTOTPStep,
   totpURL,
+  TOTP_STEP_MS,
 } from "./totp.js";
 
 const RESET_OTP_MAX_ATTEMPTS = 5;
@@ -107,6 +108,28 @@ export async function buildAuthService(opts: AuthBuildOptions): Promise<FastifyI
   };
   const clearMfaAttempts = async (userId: string): Promise<void> => {
     await redis.del(mfaAttemptKey(userId));
+  };
+
+  /**
+   * TOTP codes stay valid for the whole ±1-step window (~90s), so without a
+   * claim one code could authorise several logins/enrollments/disables. SET NX
+   * is atomic: under concurrent requests exactly one caller can claim a step.
+   * The TTL matches the window, after which that step can no longer verify.
+   */
+  const claimTotpStep = async (userId: string, step: number): Promise<boolean> => {
+    const claimed = await redis.set(
+      `mfa:totp:used:${userId}:${step}`,
+      "1",
+      "PX",
+      TOTP_STEP_MS * 3,
+      "NX",
+    );
+    return claimed === "OK";
+  };
+  const consumeTotp = async (userId: string, secret: string | null, code: string): Promise<boolean> => {
+    if (!secret) return false;
+    const step = verifyTOTPStep(secret, code);
+    return step !== null && (await claimTotpStep(userId, step));
   };
 
   app.get("/health", async (_req, reply) => {
@@ -268,6 +291,23 @@ export async function buildAuthService(opts: AuthBuildOptions): Promise<FastifyI
     }
     if (user.status !== "active") {
       return deny(reply, 403, ERROR_CODES.ACCOUNT_SUSPENDED, "account is suspended");
+    }
+
+    // Password alone must never issue a session for an MFA-enrolled player.
+    // The first attempt returns MFA_REQUIRED so the client can show the code
+    // field; every supplied code is verified and consumed exactly once.
+    if ((await redis.get(`mfa:enabled:${user.id}`)) === "1") {
+      if (!body.code) {
+        return deny(reply, 422, ERROR_CODES.MFA_REQUIRED, "a TOTP code is required");
+      }
+      if (await mfaAttemptExceeded(user.id)) {
+        return deny(reply, 429, ERROR_CODES.RATE_LIMITED, "too many verification attempts");
+      }
+      const secret = await redis.get(`mfa:secret:${user.id}`);
+      if (!(await consumeTotp(user.id, secret, body.code))) {
+        return deny(reply, 422, ERROR_CODES.INVALID_OTP, "invalid or already used TOTP code");
+      }
+      await clearMfaAttempts(user.id);
     }
 
     // track activity
@@ -438,6 +478,7 @@ export async function buildAuthService(opts: AuthBuildOptions): Promise<FastifyI
         userId: user.id,
         // Only the HMAC is persisted; the code exists in the delivery hand-off.
         otpHash: hashOtp(otp, env.OTP_HMAC_SECRET),
+
         expiresAt: new Date(Date.now() + RESET_OTP_TTL_MS).toISOString(),
       });
       const destination = otpDestination(user);
@@ -495,6 +536,7 @@ export async function buildAuthService(opts: AuthBuildOptions): Promise<FastifyI
       return deny(reply, 422, ERROR_CODES.INVALID_OTP, "too many attempts");
     }
     if (!safeEqual(reset.otpHash, hashOtp(parsed.data.otp, env.OTP_HMAC_SECRET))) {
+
       return deny(reply, 422, ERROR_CODES.INVALID_OTP, "wrong OTP");
     }
     await repo.markResetUsed(reset.id);
@@ -672,8 +714,8 @@ export async function buildAuthService(opts: AuthBuildOptions): Promise<FastifyI
     if (await mfaAttemptExceeded(auth.user.id)) {
       return deny(reply, 429, ERROR_CODES.RATE_LIMITED, "too many verification attempts");
     }
-    if (!verifyTOTP(secret, body.code)) {
-      return deny(reply, 422, ERROR_CODES.INVALID_OTP, "invalid verification code");
+    if (!(await consumeTotp(auth.user.id, secret, body.code))) {
+      return deny(reply, 422, ERROR_CODES.INVALID_OTP, "invalid or already used verification code");
     }
     await clearMfaAttempts(auth.user.id);
     await redis.set(`mfa:enabled:${auth.user.id}`, "1");
@@ -696,12 +738,14 @@ export async function buildAuthService(opts: AuthBuildOptions): Promise<FastifyI
     if (await mfaAttemptExceeded(auth.user.id)) {
       return deny(reply, 429, ERROR_CODES.RATE_LIMITED, "too many verification attempts");
     }
-    const secret = await redis.get(`mfa:secret:${auth.user.id}`);
-    if (!secret || !verifyTOTP(secret, body.code)) {
-      return deny(reply, 422, ERROR_CODES.INVALID_OTP, "invalid verification code");
-    }
+    // Check the password before consuming the code: a mistyped password must
+    // not burn a valid TOTP step the operator/player still needs.
     if (!(await verifyPassword(body.password, auth.user.passwordHash))) {
       return deny(reply, 401, ERROR_CODES.INVALID_CREDENTIALS, "password is wrong");
+    }
+    const secret = await redis.get(`mfa:secret:${auth.user.id}`);
+    if (!(await consumeTotp(auth.user.id, secret, body.code))) {
+      return deny(reply, 422, ERROR_CODES.INVALID_OTP, "invalid or already used verification code");
     }
     await clearMfaAttempts(auth.user.id);
     await redis.del(`mfa:enabled:${auth.user.id}`);
