@@ -43,3 +43,10 @@ a stale CDN response cannot trigger a restart loop.
   in a mode-600 file and passed explicitly.
 - The live launcher contains local secrets and is deliberately not versioned;
   only the sanitized `.example` is stored here.
+- A failed visibility read no longer aborts gateway publication: the refresh
+  retries the idempotent `private=false` PATCH so raw APK and pointer downloads
+  cannot silently become private again.
+- The cold-start wrapper checks listener health, not just the nginx process
+  name, and retires a stale master before starting a new one. The user unit
+  retries on failure, so an interrupted boot cannot leave the runtime failed
+  until someone logs in.

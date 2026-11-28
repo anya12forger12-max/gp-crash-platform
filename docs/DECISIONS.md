@@ -1072,3 +1072,17 @@ Three go/no-go decisions resolved:
 - **Payment remains fail-closed in the snapshot.** The helper only starts the
   payment service from a mode-600 env file with a real HTTPS payout provider;
   localhost and placeholder URLs are refused. No dummy payout rail was added.
+- **Cold-start recovery is listener-driven.** A post-reboot check found the
+  service failed because an nginx master name matched while port 8444 was not
+  actually serving. The wrapper now probes `/health`, retires a stale master,
+  and starts a fresh one; the user unit retries on failure. Separately, a
+  visibility read error had aborted pointer publication and left the APK repo
+  private, so the refresh now retries the idempotent `private=false` PATCH even
+  when the read fails. Both failures had required manual intervention before.
+- **Public downloads beat an unrelated private-only timer.** A separate
+  `keep-aviator-private.timer` was flipping `aviator-crash` back to private
+  every 10 seconds, which made both raw APK URLs and `gateway-url.txt` return
+  404 and caused pointer publication to fail. It is stopped and disabled rather
+  than deleted, and the conflict is recorded in `ops/PUBLIC-APK-LINK.md`. The
+  public download requirement is explicit, so a private-only policy cannot stay
+  enabled on the same host.

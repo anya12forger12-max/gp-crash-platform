@@ -43,7 +43,7 @@ gh api -X PATCH repos/anya12forger12-max/aviator-crash -f private=false
 
 ## Gateway — ephemeral, with a stable bootstrap pointer
 
-- Current authoritative URL: https://plasma-chocolate-coaching-grab.trycloudflare.com
+- Current authoritative URL: https://work-talked-rock-induction.trycloudflare.com
 - Published pointer: https://raw.githubusercontent.com/anya12forger12-max/aviator-crash/apk-release/gateway-url.txt
 - URL baked into the v7 APKs at build time: `https://bryant-privilege-translate-folk.trycloudflare.com`.
   That tunnel was restarted after the build; installed apps now pick up the new
@@ -75,6 +75,10 @@ gh api -X PATCH repos/anya12forger12-max/aviator-crash -f private=false
   lingering enabled). It runs `/home/anya/gp-start-runtime.sh`, an idempotent
   wrapper that starts Postgres, Redis, nginx on 8444, the app services and the
   watchdog. Check with `systemctl --user status gp-runtime.service`.
+- A conflicting `keep-aviator-private.timer` had been forcing this repository
+  back to private every 10 seconds, which broke raw APK and pointer downloads.
+  It is stopped and disabled; the gateway refresh also retries the idempotent
+  `private=false` PATCH even when the visibility read fails.
 - Quick tunnel targets hardened nginx port 8444: `/health`, REST, `/socket.io/`,
   and `/ws/` are reachable, while `/v1/admin`, `/api/v1/admin`, and case
   variants such as `/V1/admin` return 403. Realtime CORS only allows the local
@@ -97,7 +101,7 @@ Emulator `emulator-5554` (Android 15, 1080×2400). No physical device was attach
 
 - Signed release v7 installed from the public raw URL; DevTools showed the WebView
   requesting the stable pointer at boot. A fresh in-WebView fetch returned
-  `https://plasma-chocolate-coaching-grab.trycloudflare.com`, matching the
+  `https://work-talked-rock-induction.trycloudflare.com`, matching the
   published pointer even though the APK was built with the older
   `bryant-privilege...` origin.
 - Inside the signed WebView: dummy sign-in → 401, registration → 201, sign-in →

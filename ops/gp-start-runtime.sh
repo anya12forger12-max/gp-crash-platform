@@ -29,8 +29,18 @@ for _ in $(seq 1 30); do
   sleep 1
 done
 
-if ! pgrep -f '^nginx: master process nginx -c /home/anya/gp-nginx-8444.conf$' >/dev/null; then
-  /usr/sbin/nginx -c /home/anya/gp-nginx-8444.conf
+NGINX_CONF=/home/anya/gp-nginx-8444.conf
+if ! curl -fsS --max-time 5 http://127.0.0.1:8444/health >/dev/null; then
+  # A stale master can survive without a working listener (for example after a
+  # port conflict or an interrupted boot). Retire it before starting fresh.
+  if pgrep -f "nginx: master process.*$NGINX_CONF" >/dev/null; then
+    /usr/sbin/nginx -c "$NGINX_CONF" -s quit >/dev/null 2>&1 || true
+    for _ in $(seq 1 10); do
+      pgrep -f "nginx: master process.*$NGINX_CONF" >/dev/null || break
+      sleep 1
+    done
+  fi
+  /usr/sbin/nginx -c "$NGINX_CONF"
 fi
 
 if ! curl -fsS --max-time 5 http://127.0.0.1:8080/health >/dev/null; then

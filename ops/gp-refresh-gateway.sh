@@ -106,11 +106,10 @@ if [ "$restart" -eq 1 ] && [ -n "$old_pids" ]; then
 fi
 
 # The APK repo must be publicly readable for the pointer and downloads.
-private=$(retry 5 gh api "repos/$REPO" --jq .private) || {
-  echo "error: could not read repository visibility" >&2
-  exit 1
-}
-if [ "$private" = "true" ]; then
+# A failed visibility read must not stop the refresh: assume the repo may be
+# private and retry the idempotent PATCH so raw downloads stay public.
+private=$(retry 5 gh api "repos/$REPO" --jq .private 2>/dev/null || echo unknown)
+if [ "$private" != "false" ]; then
   retry 5 gh api -X PATCH "repos/$REPO" -f private=false >/dev/null
 fi
 
