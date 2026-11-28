@@ -23,6 +23,8 @@ export interface BuildOptions {
   cache?: DecisionCache;
   /** injectable for tests */
   now?: () => Date;
+  /** injectable for tests; Auth owns session liveness and session.revoked */
+  fetchImpl?: typeof fetch;
 }
 
 const headerString = (v: string | string[] | undefined): string | null => {
@@ -156,6 +158,40 @@ export async function buildResponsibleGamingService(opts: BuildOptions) {
     return true;
   };
 
+  /**
+   * Cache invalidation stops future decisions from being served stale, but it
+   * cannot close a socket or revoke a JWT that is already live. Auth owns
+   * session liveness and publishes `session.revoked`; Realtime uses that event
+   * to disconnect the account's sockets. This is the link between the two
+   * controls, and it must not be best-effort: a 201 that hides a failed
+   * revocation tells an excluded player they are safe while their session
+   * remains open.
+   */
+  const revokeUserSessions = async (userId: string): Promise<void> => {
+    const url = `${env.AUTH_URL.replace(/\/$/, "")}/internal/users/${encodeURIComponent(userId)}/logout-all`;
+    const res = await (opts.fetchImpl ?? fetch)(url, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-service-token": env.SERVICE_TOKEN },
+      signal: AbortSignal.timeout(3000),
+    });
+    if (!res.ok) throw new Error(`Auth session revocation returned ${res.status}`);
+  };
+
+  /**
+   * The exclusion row is committed before revocation is attempted. Auth's
+   * logout-all is idempotent, so a failed call can be retried; report the
+   * incomplete operation instead of claiming success.
+   */
+  const revokeAfterExclusion = async (userId: string): Promise<boolean> => {
+    try {
+      await revokeUserSessions(userId);
+      return true;
+    } catch (err) {
+      app.log.error({ err, userId }, "exclusion created but Auth session revocation failed");
+      return false;
+    }
+  };
+
   /** gather everything the decision needs, in parallel */
   async function gather(userId: string, windowSince: string, sessionId?: string) {
     const at = nowIso();
@@ -234,9 +270,14 @@ export async function buildResponsibleGamingService(opts: BuildOptions) {
     if (!userId) return reply;
     const body = (req.body ?? {}) as { type?: string; reason?: string; days?: number };
 
-    // refusing when already excluded, rather than stacking records
+    // Refusing when already excluded avoids stacking records, but a player who
+    // saw 409 after a failed revocation must still be able to finish it: Auth's
+    // logout-all is idempotent, so retry it before returning the conflict.
     const existing = await repo.activeExclusion(userId, nowIso());
     if (existing) {
+      if (!(await revokeAfterExclusion(userId))) {
+        return deny(reply, 502, "SESSION_REVOCATION_FAILED", "exclusion is active but sessions could not be revoked; please retry");
+      }
       return deny(reply, 409, "ALREADY_EXCLUDED", "this account is already excluded");
     }
 
@@ -252,6 +293,9 @@ export async function buildResponsibleGamingService(opts: BuildOptions) {
       // drop the cached decision immediately: the player must be locked out now,
       // not in up to DECISION_TTL_SECONDS
       await opts.cache?.invalidate(userId);
+      if (!(await revokeAfterExclusion(userId))) {
+        return deny(reply, 502, "SESSION_REVOCATION_FAILED", "exclusion saved but open sessions could not be revoked; please retry");
+      }
       return reply.code(201).send(success(reply, { exclusion: created }));
     }
 
@@ -272,6 +316,9 @@ export async function buildResponsibleGamingService(opts: BuildOptions) {
         setBy: "player",
       });
       await opts.cache?.invalidate(userId);
+      if (!(await revokeAfterExclusion(userId))) {
+        return deny(reply, 502, "SESSION_REVOCATION_FAILED", "exclusion saved but open sessions could not be revoked; please retry");
+      }
       return reply.code(201).send(success(reply, { exclusion: created }));
     }
 
