@@ -6,7 +6,7 @@ import { parse } from "yaml";
 /** Static checks on the tag-triggered release pipelines. No CI run is implied. */
 const WORKFLOWS = join(process.cwd(), ".github", "workflows");
 
-type Step = { run?: string; env?: Record<string, string>; uses?: string };
+type Step = { name?: string; run?: string; env?: Record<string, string>; uses?: string };
 type Workflow = {
   name: string;
   on: { push: { tags: string[] }; workflow_dispatch: unknown };
@@ -48,6 +48,14 @@ describe("tag-triggered release workflows", () => {
     expect(ota.concurrency["cancel-in-progress"]).toBe(false);
     expect(scriptText(apk)).toContain('if [ "$GITHUB_REF_TYPE" != "tag" ]');
     expect(scriptText(ota)).toContain('if [ "$GITHUB_REF_TYPE" != "tag" ]');
+  });
+
+  it("runs the root release tests in the main CI job", () => {
+    const ci = load("ci.yml");
+    const testStep = Object.values(ci.jobs)
+      .flatMap((job) => job.steps)
+      .find((step) => step.name === "typescript tests");
+    expect(testStep?.run?.trim()).toBe("pnpm test");
   });
 
   it("signs the APK from CI secrets outside the repository and verifies v2/v3", () => {
