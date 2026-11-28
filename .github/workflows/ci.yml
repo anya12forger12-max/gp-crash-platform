@@ -42,10 +42,10 @@ jobs:
           fetch-depth: 0
 
       # GitHub's own secret scanning is not available on this repo's plan
-      # (private + free), so push protection cannot be relied on. gitleaks scans
-      # the full history instead, which is the backstop that makes the gap
-      # tolerable rather than ignored.
-      - name: gitleaks (full history)
+      # (private + free), so push protection cannot be relied on. The action
+      # scans the commits in this push/PR (not the full history); the tracked-file
+      # check below is the second, redacted backstop for what is present at HEAD.
+      - name: gitleaks (commits in this event)
         uses: gitleaks/gitleaks-action@v3
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -58,7 +58,9 @@ jobs:
           fail=0
           # a deliberately narrow, high-signal set: provider key formats plus the
           # private-key headers, matched on tracked files only
-          if git grep -nIE \
+          # -l prints only file names: with -n the matched line (and therefore
+          # the discovered credential) would be written into the Actions log.
+          if git grep -lIE \
             '(AKIA[0-9A-Z]{16}|ghp_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{40,}|sk-[A-Za-z0-9]{32,}|xox[baprs]-[A-Za-z0-9-]{10,}|-----BEGIN (RSA |EC |OPENSSH |PGP )?PRIVATE KEY-----|eyJhbGciOi[A-Za-z0-9_.-]+)' \
             -- ':!*.lock' ':!pnpm-lock.yaml' ':!docs/**' ':!tools/detection/**' ; then
             echo "::error::a high-confidence secret pattern is present in a tracked file"
@@ -90,7 +92,7 @@ jobs:
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
 
@@ -100,6 +102,22 @@ jobs:
       - name: typecheck
         run: pnpm -r typecheck
 
+      # `pnpm seed` and `pnpm ota:publish` were documented deployment commands
+      # whose files did not exist, and neither lint nor tests noticed. Keep the
+      # deploy surface executable and the OTA zip/checksum contract checked.
+      - name: deployment commands resolve and produce a verified bundle
+        run: |
+          node scripts/deploy-readiness-check.mjs
+          node --test scripts/ota-publish.test.mjs scripts/deploy-readiness-check.test.mjs
+
+      # The Kubernetes manifests are generated from the production Compose file.
+      # Re-run the generator in CI so a hand-edited or stale manifest cannot pass
+      # review, then prove the whole set renders with placeholder values only.
+      - name: Kubernetes manifests stay generated and render cleanly
+        run: |
+          python3 -m pip install --quiet pyyaml
+          bash scripts/k8s-check.sh
+
   dependencies:
     name: dependencies
     runs-on: ubuntu-latest
@@ -108,7 +126,7 @@ jobs:
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
 
@@ -137,7 +155,7 @@ jobs:
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
 
@@ -194,7 +212,7 @@ jobs:
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
 
@@ -259,7 +277,7 @@ jobs:
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
 
@@ -289,7 +307,7 @@ jobs:
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
 

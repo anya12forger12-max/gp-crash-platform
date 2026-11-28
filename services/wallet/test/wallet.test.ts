@@ -72,7 +72,9 @@ describe("wallet-service", () => {
     published = [];
   });
 
-  const buildApp = async (): Promise<WalletService> =>
+  const buildApp = async (
+    checkRg?: Parameters<typeof buildWalletService>[0]["checkRg"],
+  ): Promise<WalletService> =>
     await buildWalletService({
       env,
       repo,
@@ -80,6 +82,7 @@ describe("wallet-service", () => {
       // The ledger is mandatory now: a movement that posts no journal cannot be
       // reconciled, so the service refuses rather than move money unrecorded.
       ledger: new FakeLedger(repo) as never,
+      ...(checkRg ? { checkRg } : {}),
       publish: async (type, payload) => {
         published.push({ type, payload });
         return { streamKey: "events:" + type, id: "1" };
@@ -386,6 +389,63 @@ describe("wallet-service", () => {
     const txs = await app.inject({ method: "GET", url: `/internal/wallet/${auth["x-user-id"]}/transactions?limit=10`, headers: svc });
     expect(txs.statusCode).toBe(200);
     expect(txs.json().data.items).toEqual([]);
+    await app.close();
+  });
+
+  const movement = {
+    userId: auth["x-user-id"],
+    amount: "25.00",
+    referenceType: "payment",
+    referenceId: "55555555-5555-4555-8555-000000000009",
+    idempotencyKey: "rg-check-0001",
+  };
+
+  it("refuses a wallet credit that bypassed the gateway's responsible-gaming check", async () => {
+    const seen: Array<Record<string, unknown>> = [];
+    const app = await buildApp(async (input) => {
+      seen.push(input);
+      return { allowed: false, code: "SELF_EXCLUDED", message: "This account is self-excluded and cannot be used." };
+    });
+    await repo.createWallet(auth["x-user-id"]!);
+    const res = await app.inject({
+      method: "POST", url: "/internal/wallet/credit", headers: svc,
+      payload: { ...movement, type: "deposit", sessionId: "session-rg-0001" },
+    });
+    expect(res.statusCode).toBe(403);
+    expect(res.json().error.code).toBe("SELF_EXCLUDED");
+    expect(seen).toMatchObject([{ action: "deposit", amount: "25.00", sessionId: "session-rg-0001" }]);
+    const balance = await app.inject({ method: "GET", url: "/v1/wallet/balance", headers: auth });
+    expect(balance.json().data.balance).toBe("0");
+    await app.close();
+  });
+
+  it("still releases a payout when the player is excluded, so money is not trapped", async () => {
+    const app = await buildApp(async () => ({ allowed: false, code: "SELF_EXCLUDED" }));
+    await repo.createWallet(auth["x-user-id"]!);
+    const res = await app.inject({
+      method: "POST", url: "/internal/wallet/credit", headers: svc,
+      payload: { ...movement, type: "payout", idempotencyKey: "rg-release-0001" },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().data.balance).toBe("25");
+    await app.close();
+  });
+
+  it("maps a bet debit to the play action for the last-mile check", async () => {
+    const seen: string[] = [];
+    const app = await buildApp(async (input) => { seen.push(input.action); return { allowed: true }; });
+    await repo.createWallet(auth["x-user-id"]!);
+    const credit = await app.inject({
+      method: "POST", url: "/internal/wallet/credit", headers: svc,
+      payload: { ...movement, type: "deposit", idempotencyKey: "rg-fund-0001" },
+    });
+    expect(credit.statusCode).toBe(200);
+    const debit = await app.inject({
+      method: "POST", url: "/internal/wallet/debit", headers: svc,
+      payload: { ...movement, type: "bet", referenceType: "bet", idempotencyKey: "rg-bet-0001" },
+    });
+    expect(debit.statusCode).toBe(200);
+    expect(seen).toEqual(["deposit", "play"]);
     await app.close();
   });
 

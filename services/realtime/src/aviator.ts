@@ -468,6 +468,8 @@ export function createAviatorAdapter(opts: AviatorAdapterOptions): AviatorAdapte
       userId: identity.userId,
       method: "POST",
       path: "/v1/games/instant/bets",
+      amount,
+      sessionId: identity.sessionId,
     });
     if (!verdict.allowed) {
       socket.emit(AVIATOR_SERVER_EVENTS.error, {

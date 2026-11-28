@@ -92,7 +92,7 @@ Unresolved ambiguities and intentional deviations from the specs, recorded per A
   (`node --import tsx` services, `vite build`, `./gradlew assembleRelease`) reads
   only the working tree, so a signed APK was produced from a repository with zero
   commits. What genuinely requires history is the tag-triggered
-  `apk-release.yml` workflow (`apk-v*` tag -> keystore from CI secret ->
+  `android.yml` workflow (`apk-v*` tag -> keystore from CI secret ->
   `assembleRelease` -> `apksigner verify` -> checksummed GitHub Release), because
   a tag cannot point at a commit that does not exist.
 - **Phase 7 security posture is asserted in the built manifest, not just the source**:
@@ -128,17 +128,6 @@ Unresolved ambiguities and intentional deviations from the specs, recorded per A
 - **The AML rule is `wagers < 1.0 x deposits`, not `deposits / withdrawals`**: the two are different signals, and the second flags most ordinary players because depositing is more common than cashing out. The first is what the prompt actually specifies.
 - **Synthetic labels must be backed by the activity they name**: a "funnel" account with no deposits, or a "round amounts" account with no bets, is a label the data does not support. Guarded in the generator and asserted in the tests, because training on mismatched labels teaches nothing.
 - **Three real bugs were caught by writing the harness rather than by code review**: withdrawals were emitted as `flow="withdraw"` while the feature extractor read `flow="withdrawal"`, so withdrawals were never counted and the velocity rule could not fire; the device-cluster feature read a pandas Series as if it were a dict, so every account silently got the default of 1; and the funnel ratio returned 0.0 for the most suspicious shape there is (deposited heavily, withdrew nothing).
-
-## PHASE 57 — personalization (2026-11-26)
-
-- **Scope is limited to choices the player actually makes.** Option 1 extended the existing `preferences` slice (`favorites`, `mutedCategories`, `recentCommands`) with `favoriteCategories` and `showRecommendations`, surfaced in `/settings` and `/discover`. Option 2 amended the authoritative specs with a backend and Option 4 added the explicitly local-only `/personalization` preview plus a superadmin analytics page; both are recorded in this section. No NEXUS assistant, AI claim or sample analytics was ever added.
-- **Recommendations are deterministic and explainable.** `recommendGames()` in `features/discover/game-catalog.ts` ranks only enabled catalog games that are neither starred nor in the player's recorded bet history, using the player's explicit category selections and starred-game categories. Every result carries a reason generated from those inputs. No outcome, payout, win probability or "gaming intensity" is predicted or implied.
-- **Local storage is the honest persistence boundary for Option 1.** Preferences are validated on hydration (`parseStoredPreferences`) and persisted through the existing Capacitor Preferences / localStorage bridge (`gp.preferences`). That slice makes no server-side persistence claim. Option 2 later added optional backend endpoints with their own contracts and migration; the two remain separate sources unless a surface successfully reads and labels the backend.
-- **Personalization cannot hide the catalog.** Turning suggestions off only hides the suggestion section; search, filters, favorites and the full enabled catalog stay available.
-- **Option 2 adds an optional backend without changing that local-first promise.** The authoritative specs were amended first (`02_API.md`, `03_DATABASE.md`, `06_FRONTEND.md`, `10_AUDIT.md`). `services/personalization` then implements gateway-authenticated player routes, strict allowlisted schemas, player-scoped ownership from `X-User-Id`, minimal events (no search text, credentials, amounts or outcomes), bounded retention, and one-command erasure. The existing local `gp.preferences` flow remains valid; a client must label a surface "local only" until a backend preference read succeeds. No AI, no inferred traits and no fake analytics are claimed.
-- **Admin analytics is aggregate-only and superadmin-only.** `GET /v1/admin/personalization/analytics` is served by admin-risk behind its admin JWT + `requireRole(["superadmin"])`, calls the personalization service with the service token, writes `PERSONALIZATION_ANALYTICS_VIEW` to the hash-chained audit log, and returns counts computed from real Postgres rows. It refuses with 503/502 when the peer is unconfigured/unreachable rather than substituting sample numbers.
-- **Port 3023 is used for the new service.** 3016 is chat, 3017–3021 are the imported extensions and 3022 is promotions; 3023 is the first unclaimed service port. The service uses it consistently in `env.ts`, `.env.example`, `Dockerfile`, `openapi.yaml`, both callers' tests and the root service URL map.
-- **Option 4 is a labelled local preview, not a second source of truth.** `/personalization` is routed only as an explicitly "Local only — not synced" preview. It uses its own `gp:personalization` key, never writes `gp.preferences`, and makes no personalization service call. The production player-owned controls remain `/settings` and `/discover`; the preview does not claim persisted account state, notification delivery, live suggestions or backend erasure. It exists to demonstrate the control surface without inventing data.
 
 ## Support Service (2026-11-06)
 
@@ -517,7 +506,7 @@ Three go/no-go decisions resolved:
 
 - **Game name selection**: ✅ decided (2026-11-08) — final name adopted: **Aviator**. Wired into app header (`apps/web/src/components/app-shell.tsx`), `apps/web/index.html` title, `apps/web/public/manifest.json` (name + short_name), landing hero/footer, referral share copy, Android shell `appName`/launcher strings, and landing page (server + template). Trademark clearance for "Aviator" in the operating jurisdictions remains a human/legal step before public release; code cannot clear trademarks.
 - **Terms of service / privacy policy**: not drafted. Legal documents requiring counsel. Reference them from the landing page footer and settings screen once written; they govern real-money/gambling terms even in free-play mode.
-- **Age verification**: ✅ built — `/v1/player/attestation` endpoint records attestation outcome; responsible-gaming screen shows attestation status.
+- **Age verification**: declaration intake is built — registration carries an explicit 18+ checkbox into the `user.registered` event; `POST /v1/player/age-verification` checks a DOB server-side (whole years, never stored) and creates only a `pending` attestation. `/v1/player/attestation` exposes status and the responsible-gaming screen shows it. A declaration is not identity evidence: the vendor/operator callback that writes a `verified` outcome is still a human integration, and play stays refused until it arrives.
 - **Maximum bet limits**: ✅ built — `/v1/player/limits` enforces deposit/loss/session limits; player can only lower, never raise.
 - **Self-exclusion program**: ✅ built — `/v1/player/exclusions` with one-way exclusion, no lifting route by design.
 
@@ -790,20 +779,180 @@ Three go/no-go decisions resolved:
   `docs/specs/00_shared_contracts.md` does not exist in this tree;
   `docs/00_MASTER_INSTRUCTIONS.md` plus specs 02/04 were used instead.
 
-## Phase 18 — command center / discovery (web UI, 2026-11-25)
+## Aviator-only feature parity (approved spec amendment)
+- **Scope**: The request to complete the Aviator-only gaps is treated as an
+  approved amendment to 06_FRONTEND/02_API, not as legacy-client work. The four
+  ported gaps are: a second concurrent stake panel, Auto Play with stop
+  conditions, a Day/Month/Year Top wins feed, and an in-game rules/tutorial
+  dialog. These are implemented in `apps/web`; `apps/aviator-crash` remains the
+  compatibility client only.
+- **Dual stake needs no backend change**: The canonical `/ws` path and Game
+  service already key every bet by `betId`, dedupe only by
+  `(idempotencyKey, userId)`, and have no `(userId, roundId)` unique constraint.
+  The web screen now mints a fresh `newIdempotencyKey()` per panel/attempt and
+  maps each acked `betId` back to its own panel. No `slot` field is sent or
+  stored; f/s remain client-local labels. Existing single-bet labels, text and
+  test ids are untouched, and the second panel is opt-in behind a switch.
+- **Auto Play is client-side orchestration**: It repeats the primary stake once
+  per waiting round and validates thresholds as canonical 8dp money strings
+  before starting. Stop conditions compare the authoritative REST balance to a
+  snapshot taken at start; decimal.js (via `toDecimal`) does all money math. A
+  malformed or unacknowledged bet stops the run. No server-side bot is added.
+- **Top wins is a new canonical route, not the legacy raw feed**:
+  `GET /v1/leaderboard/top-wins?period=day|month|year` returns individual
+  settled payouts, deliberately distinct from the aggregated `/v1/leaderboard`
+  ranking. The periods are rolling 1/30/365 whole UTC days, mirroring the
+  legacy `/api/get-{day,month,year}-history` windows and the existing rolling
+  weekly board; they are not calendar month/year. Unknown periods are a 400,
+  never a silent fall back to "today". Only settled crash wins count, so a
+  roulette or poker payout cannot displace the Aviator feed. Usernames are
+  always masked (the `LEADERBOARD_MASK` opt-out applies only to the aggregated
+  board) and no `userId` is returned. The `limit` parameter is a closed
+  1–100 integer, also rejected with a 400 when malformed.
+- **Settlement timestamps are now persisted**: the History consumer copies the
+  EventBus envelope's `publishedAt` into `settledAt`. Without it, rows written
+  by the live consumer had a NULL `settled_at` and every window-filtered board
+  was empty in production even though seeded tests passed.
+- **Rules dialog**: The canonical SPA had no header menu, so the legacy tutorial
+  is reachable from a `? Rules` button inside the crash HUD. The copy states the
+  server-authoritative contract and makes no payout promise.
 
-- **Explicit user request extends `06_FRONTEND.md`.** The build spec says not to add screens beyond its route table. The Phase 18 request explicitly requires an AI-inspired command center, an intelligent discovery library, rewards and promotions views, and richer notifications. We implemented the smallest authenticated surfaces that satisfy it (`/command`, `/discover`, `/favorites`, `/rewards`, `/promotions`) and changed no game, wallet, auth or payment contract. Existing routes, components and design tokens were reused rather than replaced.
-- **"Intelligence" is deterministic and local.** The command bar is a validated phrase matcher over a static registry (`features/command/command-registry.ts`). It never calls an LLM, never builds a URL from user text, and refuses input it cannot resolve. Feedback states explicitly say when nothing was opened.
-- **All displayed data is real.** Command-center widgets read the existing Redux slices and the existing REST endpoints (`/v1/games`, `/v1/wallet/balance`, `/v1/history/bets`, `/v1/vip/status`, `/v1/user/profile`, `/v1/promotions`, `/v1/rewards/progress`). Derived figures (e.g. "bets today", game counts, milestones) are computed only from records actually returned by those endpoints. Empty arrays render honest empty states; no fake balances, wins, activity, achievements or alerts are generated.
-- **Balances are demo credits.** New copy labels balances, bonuses and rewards as demo credits / simulated activity until the human-gated real-money decision D2 in `docs/TODO_HUMAN.md` is closed. No new money-moving action was added: promotions and rewards screens are read-only; the existing VIP rakeback claim remains the only claim action.
-- **Favorites and notification preferences are local-only.** They live in a `preferences` slice persisted through the existing Capacitor Preferences/localStorage bridge under `gp.preferences`; no new REST endpoint, migration or push registration was introduced. Stored values are validated on read. Tokens, PII and balances are never persisted by this slice.
-- **Notification links are in-app only.** Server-emitted links are accepted only when they are registered in-app routes; external URLs are ignored. Notification preferences mute categories locally; they cannot suppress server-side security notices, and unread counts shown in the shell honor the same filter.
-- **Copy is currently English-only, as the rest of the shipped player app is.** `06_FRONTEND.md` asks for `t()` on every string, but no translation keys exist for these or most existing screens. Retrofitting the whole app is out of scope here; new strings follow the existing hard-coded convention and remain candidates for a dedicated i18n pass.
+## Player-protection and support-access enforcement (Phase 42)
+- **One decision, every money path**: the shared checker in `@gp/config` is used
+  by the HTTP gateway, both realtime bet handlers and the wallet's final credit/
+  debit choke point. The wallet checks `deposit`, `bet` and `withdrawal` but
+  deliberately releases `payout`, `refund` and reversal credits already owed to
+  a player: a self-exclusion must not become a custody failure. Webhooks and
+  internal bet debits no longer bypass the control, and a missing RG URL is a
+  hard startup error outside development/test.
+- **Session and stake are part of the decision**: the gateway and realtime send
+  the login `sid` (from auth's own `created_at`, so a refresh cannot reset the
+  clock) and the stake being wagered. The evaluator implements the previously
+  enumerated `SESSION_LIMIT_REACHED` branch, projects the stake against the
+  rolling loss cap, and keeps a separate `control` action for the routes an
+  excluded player must still reach to see why they were stopped. Control-state
+  paths are cached on the same `rg:decision:*` prefix the service invalidates,
+  so a newly set exclusion clears every cached view within the write itself.
+- **Age declaration is not identity evidence**: registration carries an explicit
+  18+ declaration into the audited `user.registered` event; the RG screen
+  submits a DOB that is checked server-side (whole years, never persisted) and
+  stored only as a `pending` attestation. The existing vendor/operator callback
+  is still the only thing that can write `verified`, and play stays refused
+  until then. No `percentage` progress is shown for any indeterminate state.
+- **Support access is least-privilege and auditable**: `admin-risk` remains the
+  only operator entry point. Support agents see only unassigned or self-assigned
+  tickets, out-of-scope access is denied with an audit entry, ticket reads
+  require a justification, and reply/assign/status/escalate require a fresh
+  TOTP step-up. Scope and justification are written into the hash-chained audit
+  trail, and the gateway forwards `x-totp` unchanged.
 
-## Phase 58 — measured startup / query optimisation (2026-11-26)
+## Phase 53 — Ultimate Brand Identity (NEON EMPIRE)
+- **One masterbrand, one emblem.** The public and player-facing surfaces use the
+  original *Prism Aperture* emblem and the `NEON EMPIRE` wordmark with an
+  `AVIATOR · CASINO 2077` descriptor. Competing plane, dice and `NEONVEGAS`
+  marks are retired from the web/admin/landing shells; `Aviator` remains the
+  legal/native/PWA product name, and legacy compatibility apps
+  (`apps/aviator-crash`, `apps/win2x`) are deliberately out of scope.
+- **The governed palette is canonical.** `packages/ui/src/tokens.css` defines
+  the eleven Phase 53 brand primitives; semantic tokens alias them so gameplay,
+  forms, wallet, VIP, auth and admin surfaces inherit one disciplined material.
+  The Aviator theme remains a dark variant using the same primitives and fixed
+  multiplier hues.
+- **SVG-first assets are a library, not scattered files.** `apps/web/public/brand/`
+  holds horizontal, emblem, icon, loading, dark/light/mono variants; favicon and
+  PWA icons are generated from the same vector geometry. No emoji, placeholder
+  or invented `/media`, `/videos` or `/audio` paths are used for final assets.
+- **Brand primitives live in `@gp/ui`.** `BrandLogo`, `BrandFrame`,
+  `BrandDivider`, `BrandBadge`, `BrandStatus` and `BrandLoader` are exported
+  from the shared UI package; web and admin import the same components. CSS for
+  the motifs lives in `@gp/ui/brand.css`, loaded after the base styles.
+- **Current surfaces stay authoritative.** The identity was reapplied onto the
+  current Aviator feature-parity shell and auth/splash screens without replacing
+  their copy, routes, progression, Top wins feed, rules dialog or dual-stake
+  behaviour. There is no NEXUS assistant route and no player-facing
+  `/tournaments` route; support/FAQ, lobby chat and leaderboard are branded
+  instead. Full documentation lives in `docs/brand/`.
 
-- **`/crash` is now lazy despite `06_FRONTEND.md` listing crash as an eager exception.** The same spec sets an initial-JS budget of 250 KB gzipped (excluding lazy routes and Pixi) and a crash chunk budget of 350 KB gzipped. With the crash screen eager, the entry chunk measured 849,690 B raw / 277,578 B gzip and exceeded that budget. Moving only the existing crash component behind the already-present `Suspense` boundary leaves every game rule, socket event and visual unchanged, and produces a 604,600 B raw / 199,510 B gzip entry chunk plus an 80,190 B gzip crash chunk. Both budgets now pass, so the measurable budget wins over the prose exception.
-- **Hero preload is injected from `index.html`, not a new runtime dependency.** The landing hero is the measured LCP element. Three media-matched `<link rel="preload" as="image" fetchpriority="high">` hints mirror the existing `ArtImage` URLs/breakpoints and are only added on `/`. This changes discovery time only; the `<picture>` element, artwork and responsive selection are untouched.
-- **Realtime connection state is event-driven.** `RealtimeProvider` used a 1 Hz `setInterval` to mirror `socket.connected()` even though `socket.ts` already emits `connect`/`disconnect`. The callback is optional and additive; betting gating still reads the same boolean, and the 15 s acknowledgement timeout is unchanged.
-- **Only public, non-personal reads get shared cache headers.** The categorised and daily/weekly leaderboards are masked rankings, and the per-game public ranking is likewise non-personal. Player-scoped and balance-changing routes remain uncached. VIP tiers are read once at process start because they are migration-seeded and have no runtime update path; the cash-out consumer still re-reads each player's authoritative progress row.
-- **Additive query indexes only.** The new history, chat, leaderboard and auth indexes match existing `ORDER BY`/filter shapes. No row, constraint, pagination cap or response contract changed.
+## Phase 22 — spatial layer rebased onto Phase 53
+- **Only the spatial primitives were carried forward.** The stale
+  `feat/neo-2077-spatial-interface` branch contained 34 commits of superseded
+  gameplay, service and auth work. The PR therefore reapplies just the
+  holographic panel, spatial card, floating navigation, neon indicator,
+  cinematic preview/environment and original SVG scene primitives on top of
+  current `main`, with no soundscape, tournament or invented route.
+- **Phase 53 surfaces remain authoritative.** The landing, dashboard, auth and
+  app shell copy/behaviour are untouched. The spatial layer is additive on game
+  rooms and VIP: backgrounds are `pointer-events: none`, content stays above
+  them with normal pointer events, incoming data and server-authoritative flows
+  are unchanged, and `@gp/ui/brand.css` retunes the edges after the base styles.
+- **Web patch version.** The OTA web bundle moves from `0.1.0` to `0.1.1` for
+  this UI-only change; native APK versioning is unaffected.
+
+## NEON-2077 component system
+- **Tokens are the single source of visual truth.** Every new `ds-*` class in
+  `packages/ui/src/brand.css` and every Tailwind bridge in
+  `packages/ui/tailwind-preset.cjs` resolves through `tokens.css`. No component
+  owns a raw colour, duration, shadow or spacing literal.
+- **Upgrade in place, not a parallel UI.** The system is delivered by expanding
+  the existing `@gp/ui` primitives, so every real screen already importing
+  `Button`, `Card`, `Input`, `Dialog`, etc. inherits it. Only the landing button
+  helper, app-shell chrome and the notification/admin drawers — genuine
+  duplicated implementations — were changed directly.
+- **Menus, toasts, charts and game HUD are reusable and presentational.**
+  `DropdownMenu`, `Toast`, `LineChart`/`BarChart` and the `GameHud` family render
+  only caller-supplied data. No new event, route, balance or payout logic was
+  invented; game components never settle a round.
+- **No new dependencies.** The shared `Icon` library replaces duplicated glyph
+  usage where it was practical; existing `lucide-react` usage in untouched
+  screens remains, but no package was added.
+- **Web patch version.** The OTA web bundle moved from `0.1.1` to `0.1.2` for
+  this UI-only change; the motion layer below bumps it to `0.2.0`. Native APK
+  versioning is unaffected.
+
+## NEO-2077 Motion Engine (16_MOTION_ENGINE)
+- **PR #27 is already merged; this is a follow-on layer, not a pending integration.**
+  The component-system section above records its shipped state (OTA `0.1.1 →
+  0.1.2`). The motion engine is integrated on top of that tree, so the observed
+  OTA chain is `0.1.2 → 0.2.0`. The `0.1.0 → 0.2.0` wording and older branch
+  base in `docs/specs/16_MOTION_ENGINE.md` / `docs/NEO_2077_MOTION_REPORT.md`
+  are historical. No component-system decision, `ds-*` class, `@gp/ui/brand.css`
+  export or Tailwind bridge is removed by this layer.
+- **`@gp/ui` stays the shared motion vocabulary.** The component-system tokens
+  in `packages/ui/src/motion.ts` are the single source for durations and
+  easings; the player app derives its Framer Motion seconds and bezier tuples
+  from them. `motion.css` only adds the page/sheet/reveal and cursor custom
+  properties the CSS layer needs; every other value is an alias from
+  `tokens.css`, and `@gp/ui/brand.css` still loads last.
+- **Route choreography has one owner.** `TransitionEngine`/`RouteStage` remains
+  responsible for route identity, focus, announcements and page entrance;
+  `MotionPage` is the reusable app-level surface used inside those stages and
+  on full-page cinematic surfaces. Overlays keep their shared overlay/drawer
+  variants. No route is animated twice.
+- **Framer Motion only, plus a shared CSS layer.** The repo already depends on
+  `framer-motion`. GSAP would be a second animation runtime with no capability
+  the brief requires; no new animation package was added. `apps/admin`
+  consumes `packages/ui/src/motion.css` instead of taking a Framer dependency.
+- **The halo cursor is opt-in and desktop-only.** It replaces the old always-on
+  `NeoCursor`, is off by default, `pointer-events: none`, and is removed
+  entirely on coarse pointers, reduced motion and low-hint hardware. Native
+  pointer remains available for text fields and every control, so no
+  interaction depends on the effect.
+- **Reduced motion keeps every state visible.** `staticVariants()` maps all
+  variant states to `opacity: 1` with zero duration rather than hiding the
+  `hidden` state. This avoids content that only becomes visible if an
+  IntersectionObserver fires, while still removing translation and loops.
+- **No exit animation on game results.** `MotionFeedback` deliberately omits
+  `AnimatePresence`: the server clears settled results and existing
+  betting/poker tests assert that the node is gone. Entrance motion is driven
+  by real state only; no fake win or payout animation was added.
+- **One listener set per parallax scene.** Pointer/scroll values are motion
+  values consumed by layers, so no React state update happens per pixel. The
+  shell keeps a persistent scroll container and restores `POP` positions,
+  which lets only page content transition without breaking back/forward.
+- **Motion settings are local device preferences.** They live in
+  `gp.motion.v1`, never in the backend session or money path. The OS setting
+  always wins; the ambient switch is a convenience, not a new permission.
+- **Performance reporting is honest about the environment.** Bundle sizes and
+  gate results are measured; device FPS/CPU/memory cannot be profiled in this
+  hermetic workspace, so the report separates measured data from unmeasured
+  runtime smoothness.

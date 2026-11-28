@@ -24,28 +24,54 @@ Tech
 Shared UI Package
 Create packages/ui used by apps/web, apps/admin, and the download page: tokens, Tailwind preset, and base components.
 Design Tokens (CSS variables, dark default + light)
-| Token | Dark | Light | Use |
+The shipped identity is the NEON EMPIRE brand system (Phase 53). The primitives
+below are the only decorative colours; semantic tokens alias them in
+`packages/ui/src/tokens.css`. See `docs/brand/01-TOKENS.md` for the full mapping.
+
+| Brand primitive | Value | Role |
+|---|---|---|
+| --brand-void | #07090D | Deep Void / app background |
+| --brand-obsidian | #0B1018 | Obsidian / primary surface |
+| --brand-graphite | #10141C | Graphite / structural fill |
+| --brand-elevated | #171D29 | Elevated Surface / nested cards |
+| --brand-cyan | #00E5FF | Electric Cyan / live, links, focus |
+| --brand-blue | #397BFF | Neon Blue / primary action |
+| --brand-purple | #9B5CFF | Digital Purple / premium accents |
+| --brand-pink | #FF2DAA | Cyber Pink / high-energy moments |
+| --brand-gold | #D8B56A | Luxury Gold / VIP and rewards |
+| --brand-text | #F3F6FC | Primary text |
+| --brand-text-muted | #A5AFBF | Secondary text |
+
+| Semantic token | Dark alias | Light treatment | Use |
 |---|---|---|---|
-| --bg | #0B0E14 | #F5F7FA | App background |
-| --surface | #141923 | #FFFFFF | Cards, panels |
-| --surface-2 | #1C2330 | #EEF1F5 | Inputs, nested cards |
-| --border | #262F3F | #DCE1E8 | Dividers |
-| --text | #E8ECF2 | #111827 | Primary text |
-| --text-muted | #8A94A6 | #5B6472 | Secondary text |
-| --primary | #E5383B | #D62828 | Main CTA (Bet) |
+| --bg | var(--brand-void) | #F3F6FC | App background |
+| --surface | var(--brand-obsidian) | #FFFFFF | Cards, panels |
+| --surface-2 | var(--brand-elevated) | #E8EDF5 | Inputs, nested cards |
+| --border | graphite + muted mix | #D6DEE9 | Dividers |
+| --text | var(--brand-text) | #10141C | Primary text |
+| --text-muted | var(--brand-text-muted) | #4C586B | Secondary text |
+| --primary | var(--brand-blue) | #2D5FD9 | Main CTA (Bet) |
 | --success | #22C55E | #16A34A | Cash out, wins, positive |
-| --warning | #F59E0B | #D97706 | Pending, cancel |
-| --danger | #EF4444 | #DC2626 | Errors, crash |
-| --info | #3B82F6 | #2563EB | Links, info |
-| --mult-low | #3B82F6 | same | Crash point < 2x |
-| --mult-mid | #A855F7 | same | 2x–10x |
-| --mult-high | #EC4899 | same | ≥ 10x |
-Typography: Inter for UI; numbers use font-variant-numeric: tabular-nums so balances and multipliers don't jitter. Scale: 12 / 14 / 16 / 20 / 24 / 32 / 56 (multiplier).
+| --warning | var(--brand-gold) | #8A6A2E | Pending, neutral caution |
+| --danger | #FF4D6D | #C92A48 | Errors, crash |
+| --info | var(--brand-cyan) | #007F96 | Links, info |
+| --mult-low | var(--brand-cyan) | same | Crash point < 2x |
+| --mult-mid | var(--brand-purple) | same | 2x–10x |
+| --mult-high | var(--brand-pink) | same | ≥ 10x |
+
+Typography: self-hosted Space Grotesk Variable for display/numerics and Inter
+Variable for body; `ui-monospace` fallback for technical readouts. Numbers use
+font-variant-numeric: tabular-nums so balances and multipliers don't jitter.
+Scale: 12 / 14 / 16 / 20 / 24 / 32 / 40 / 56 (multiplier).
 Spacing: 4px grid (4, 8, 12, 16, 24, 32).
-Radius: 8 (inputs), 12 (cards), 999 (chips).
-Motion: 150ms (press), 250ms (sheet/drawer), ease-out; respect prefers-reduced-motion.
+Radius: 8 (inputs), 12 (cards), 999 (chips), 18/24 (large panels).
+Motion: 150ms (press), 250ms (sheet/drawer), 600ms slow reveal; respect
+prefers-reduced-motion. No rapid full-screen flashing.
 Touch targets: minimum 44×44px.
 Safe areas: env(safe-area-inset-*) on top bar, bottom bar and sheets.
+Brand primitives: `BrandLogo`, `BrandFrame`, `BrandDivider`, `BrandBadge`,
+`BrandStatus`, `BrandLoader` from `@gp/ui`; motif and focus CSS in
+`@gp/ui/brand.css`.
 Base Components (packages/ui)
 Button (primary / success / warning / ghost / danger; sizes; loading state), IconButton, Input, AmountInput (decimal-safe, quick buttons ½ ×2 Min Max), Select, Switch, Tabs, Card, Badge, Chip, Avatar, Skeleton, EmptyState, ErrorState (with retry), Sheet (bottom sheet), Drawer (side), Dialog, ConfirmDialog, Toast, Spinner, CopyField (copy to clipboard with feedback), QRCode, ProgressBar, Stat, Table (admin), Pagination / InfiniteList, MaskedName, Money (formats with currency and 2–8 decimals), Multiplier (colored by range), TimeAgo, OfflineBanner.
 Every Data View Must Have
@@ -136,6 +162,7 @@ Games grid from GET /v1/games (card: artwork, name, "Live" badge with online cou
 Live Wins horizontal ticker (latest 20 from feed)
 VIP progress mini-card (tier, % to next)
 Leaderboard preview (top 5 today)
+Top wins preview (Aviator parity): Day / Month / Year chips over `GET /v1/leaderboard/top-wins`; rows show masked name, multiplier, payout and timestamp from the settled server result. This is a feed of single wins, not the aggregated leaderboard.
 Wallet & Transactions
 Header balance card
 Tabs: Deposit | Withdraw | Transactions
@@ -222,6 +249,9 @@ Main button, full width, 56px tall; states:
 Optimistic UI is not allowed for money: show the result only after the ack arrives
 Haptic feedback on bet accepted and cash out (Capacitor Haptics)
 Keep the last amount and auto cash-out value in local preferences
+Second stake (Aviator parity): an opt-in "Add second stake" switch reveals an independent panel with its own AmountInput ("Second wager"), auto cash-out, queue/cancel and cash-out controls. Both stakes are placed with fresh idempotency keys in the same round; each acked `betId` drives its own panel. The primary panel's labels, text and test ids stay unchanged.
+Auto Play (Aviator parity): 10/20/50/100 rounds with at least one stop condition (cash decrease, cash increase, single win). Thresholds are validated as canonical 8dp money strings; the run places the primary stake once per waiting round, compares the authoritative balance to a start-of-run snapshot with decimal.js, and stops on a threshold, refusal, disconnect or manual stop.
+The crash HUD carries a `? Rules` button opening an in-game tutorial/rules dialog. It explains two stakes, auto cash-out, Auto Play, recent crash points and provably fair verification without promising a payout.
 Tabs Panel
 All Bets: header with the count of players and the total staked this round; virtualized rows: masked name, bet, multiplier (when cashed out), payout; the current user's row is highlighted and pinned on top; max 200 rows
 Live Wins: virtualized rows: masked name, game, multiplier chip, payout; new rows animate in from the top
@@ -330,9 +360,12 @@ Splash screen and adaptive app icon (placeholders in apps/mobile/resources, gene
 Deep links: https://<domain>/r/<code> and custom scheme open the app with referral code param.
 Status bar and navigation bar colors match theme.
 WebView settings: hardware acceleration on, mixed content off, cleartext traffic off (HTTPS only; allow http only in debug build for local testing).
-Verify: pnpm --filter web build && npx cap sync android && cd android && ./gradlew assembleDebug produces an APK that installs on an emulator and logs in against local backend (use 10.0.2.2).
+Verify: pnpm --filter @gp/web build && npx cap sync android && cd android && ./gradlew assembleDebug produces an APK that installs on an emulator and logs in against local backend (use 10.0.2.2).
 OTA Hot-Code Updates
 Uses the OTA endpoint in 02_API.md and OTA logic in 05_SERVICE_LOGIC.md.
+Current status: the splash screen only checks the version and blocks unverifiable
+or incompatible answers; it does not download, verify or apply a bundle. The
+steps below are the intended client path, not shipped behaviour.
 Use @capgo/capacitor-updater in manual (self-hosted) mode, or a custom plugin if preferred.
 On app start and on resume: call GET /v1/app/version with current bundle + native version.
 If update available: download zip, verify SHA-256 checksum against response, set as next bundle.

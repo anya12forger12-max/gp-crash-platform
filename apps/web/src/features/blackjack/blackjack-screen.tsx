@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { useDispatch, useSelector } from "react-redux";
-import { AmountInput, Badge, Button, Money, SectionTitle } from "@gp/ui";
+import { AmountInput, Badge, Button, Card, Money, SectionTitle } from "@gp/ui";
 
 import {
   ApiError,
@@ -13,15 +13,9 @@ import {
 } from "../../api/client.js";
 import { newIdempotencyKey } from "../../realtime/socket.js";
 import { balanceUpdated, type AppDispatch, type RootState } from "../../app/store.js";
-import { ART, PageFrame, PageIntro } from "../../components/visual-system.js";
-import {
-  GAME_ACCENT,
-  GAME_ACTION_STYLE,
-  GameNotice,
-  GamePanel,
-  GamePlayingCard,
-  GameResultPanel,
-} from "../../components/game-surface.js";
+import { GameGuide } from "../crash/game-guide.js";
+import { EnvironmentBackground } from "../../components/spatial/index.js";
+import { MotionFeedback } from "../../motion/index.js";
 
 /**
  * Blackjack: the first multi-step player room.
@@ -47,9 +41,28 @@ function refusalMessage(err: unknown): string {
 
 function PlayingCard({ card, testId }: { card: BlackjackCard; testId: string }) {
   if (isHiddenCard(card)) {
-    return <GamePlayingCard rank="" suit="" hidden testId={testId} />;
+    return (
+      <div
+        data-testid={testId}
+        aria-label="face-down card"
+        className="grid h-16 w-11 place-items-center rounded-[var(--radius-input)] border border-[var(--border)] text-lg"
+        style={{ background: "repeating-linear-gradient(45deg, var(--surface-2), var(--surface-2) 4px, var(--surface) 4px, var(--surface) 8px)" }}
+      >
+        🂠
+      </div>
+    );
   }
-  return <GamePlayingCard rank={card.rank} suit={card.suit} testId={testId} />;
+  const red = card.suit === "♥" || card.suit === "♦";
+  return (
+    <div
+      data-testid={testId}
+      className="flex h-16 w-11 flex-col items-center justify-center rounded-[var(--radius-input)] border border-[var(--border)] bg-[var(--surface)] text-sm font-bold"
+      style={{ color: red ? "var(--danger)" : "var(--text)" }}
+    >
+      <span>{card.rank}</span>
+      <span aria-hidden>{card.suit}</span>
+    </div>
+  );
 }
 
 export function BlackjackScreen() {
@@ -65,6 +78,7 @@ export function BlackjackScreen() {
   const [payoutDelivered, setPayoutDelivered] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [guideOpen, setGuideOpen] = useState(false);
   // stable across a retry of the same deal; replaced only by "new hand"
   const [dealKey, setDealKey] = useState(() => newIdempotencyKey());
 
@@ -145,30 +159,44 @@ export function BlackjackScreen() {
   }
 
   return (
-    <PageFrame>
-      <PageIntro
-        eyebrow="The table"
-        title="Blackjack 2077"
-        artwork={ART.blackjack}
-        description="The shoe is committed before the first card. Hit or stand over separate server requests; the service owns the hand, the total and the settlement."
-        actions={
-          <Link to="/fairness" className="min-h-11 rounded-[var(--radius-chip)] border border-[var(--hairline)] bg-[var(--glass)] px-4 py-2 text-[var(--text-sm)] font-bold text-[var(--cyan)]">
+    <section className="game-stage relative isolate mx-auto w-full max-w-2xl p-4" aria-labelledby="blackjack-heading">
+      <EnvironmentBackground scene="blackjack" className="game-stage__environment" />
+      <div className="relative z-10">
+      <div className="flex items-baseline justify-between gap-2">
+        <h1 id="blackjack-heading" className="text-xl font-bold text-[var(--text-2xl)]">
+          Blackjack
+        </h1>
+        <div className="flex items-center gap-2">
+          <Link to="/fairness" className="game-fairness-link text-[var(--text-sm)] font-semibold text-[var(--primary)]">
             Provably fair
           </Link>
-        }
-      />
-
-      <div className="mx-auto w-full max-w-3xl">
-      {error ? <GameNotice className="w-full max-w-2xl">{error}</GameNotice> : null}
-
-      {/* Table */}
-      <GamePanel accent={GAME_ACCENT.blackjack} className="mt-4 w-full max-w-2xl p-6" data-testid="table">
-        <div className="text-center">
-          <SectionTitle action={live ? <Badge tone="info">Your turn</Badge> : null}>
-            Dealer
-          </SectionTitle>
+          <button
+            type="button"
+            onClick={() => setGuideOpen(true)}
+            aria-label="How to play Blackjack"
+            data-testid="game-guide-open"
+            className="glass min-h-11 min-w-11 rounded-[var(--radius-chip)] px-3 text-[var(--text-xs)] font-bold text-[var(--text)] transition-colors hover:border-[var(--primary)]"
+          >
+            ? Rules
+          </button>
         </div>
-        <div className="mt-4 flex min-h-20 items-center justify-center gap-3" data-testid="dealer-cards">
+      </div>
+      <p className="mt-2 text-sm text-[var(--text-muted)]">
+        Dealer stands on all 17s. A natural pays 3:2, a win pays 1:1, a tie returns your stake.
+        No split, double or insurance. The shoe is committed before your first card is dealt.
+      </p>
+
+      {error ? (
+        <p role="alert" className="mt-3 text-sm text-[var(--danger)]">
+          {error}
+        </p>
+      ) : null}
+
+      <Card className="mt-4 p-3" data-testid="table">
+        <SectionTitle action={live ? <Badge tone="info">Your turn</Badge> : null}>
+          Dealer
+        </SectionTitle>
+        <div className="mt-2 flex min-h-16 items-center gap-2" data-testid="dealer-cards">
           {hand ? (
             hand.dealerCards.map((card, i) => (
               <PlayingCard key={i} card={card} testId={`dealer-card-${i}`} />
@@ -177,16 +205,14 @@ export function BlackjackScreen() {
             <span className="text-sm text-[var(--text-muted)]">No cards dealt</span>
           )}
         </div>
-        <p className="mt-3 text-center text-sm font-semibold text-white" data-testid="dealer-total">
+        <p className="mt-1 text-sm font-semibold" data-testid="dealer-total">
           {hand ? `${settled ? "Dealer" : "Dealer shows"} ${hand.dealerTotal}` : "—"}
         </p>
 
-        <div className="my-4 border-t border-[var(--hairline)]" />
+        <div className="my-3 border-t border-[var(--border)]" />
 
-        <div className="text-center">
-          <SectionTitle>You</SectionTitle>
-        </div>
-        <div className="mt-4 flex min-h-20 items-center justify-center gap-3" data-testid="player-cards">
+        <SectionTitle>You</SectionTitle>
+        <div className="mt-2 flex min-h-16 items-center gap-2" data-testid="player-cards">
           {hand ? (
             hand.playerCards.map((card, i) => (
               <PlayingCard key={i} card={card} testId={`player-card-${i}`} />
@@ -195,27 +221,26 @@ export function BlackjackScreen() {
             <span className="text-sm text-[var(--text-muted)]">Place a stake to be dealt in</span>
           )}
         </div>
-        <p className="mt-3 text-center text-sm font-semibold text-white" data-testid="player-total">
+        <p className="mt-1 text-sm font-semibold" data-testid="player-total">
           {hand ? `You ${hand.playerTotal}${hand.playerSoft ? " soft" : ""}` : "—"}
         </p>
 
         {hand ? (
-          <p className="mt-3 text-center text-xs text-[var(--text-muted)]" data-testid="seed-hash">
+          <p className="mt-2 text-xs text-[var(--text-muted)]" data-testid="seed-hash">
             Shoe committed to {hand.serverSeedHash.slice(0, 16)}…
           </p>
         ) : null}
-      </GamePanel>
+      </Card>
 
       {live ? (
-        <GamePanel accent={GAME_ACCENT.blackjack} className="mt-3 w-full max-w-2xl p-4">
-          <div className="flex gap-3">
+        <Card className="mt-3 p-3">
+          <div className="flex gap-2">
             <Button
               className="flex-1"
               onClick={() => void act("hit")}
               loading={busy}
               disabled={!online}
               data-testid="hit"
-              style={GAME_ACTION_STYLE}
             >
               Hit
             </Button>
@@ -235,9 +260,9 @@ export function BlackjackScreen() {
               You are offline. A hit needs the server, because the server holds the shoe.
             </p>
           ) : null}
-        </GamePanel>
+        </Card>
       ) : (
-        <GamePanel accent={GAME_ACCENT.blackjack} className="mt-3 w-full max-w-2xl p-4">
+        <Card className="mt-3 p-3">
           <AmountInput
             value={amount}
             onChange={setAmount}
@@ -246,19 +271,16 @@ export function BlackjackScreen() {
             disabled={busy || settled}
           />
           {settled ? (
-            <Button className="mt-3 w-full" onClick={newHand} disabled={busy} data-testid="new-hand"
-              style={GAME_ACTION_STYLE}
-            >
+            <Button className="mt-2 w-full" onClick={newHand} disabled={busy} data-testid="new-hand">
               New hand
             </Button>
           ) : (
             <Button
-              className="mt-3 w-full"
+              className="mt-2 w-full"
               onClick={() => void deal()}
               loading={busy}
               disabled={!amountValid || !online}
               data-testid="deal"
-              style={GAME_ACTION_STYLE}
             >
               {busy ? "Dealing…" : "Deal"}
             </Button>
@@ -268,29 +290,26 @@ export function BlackjackScreen() {
               You are offline. A deal needs the server, because the server deals the shoe.
             </p>
           ) : null}
-        </GamePanel>
+        </Card>
       )}
 
       {settled && result ? (
-        <GameResultPanel
-          tone={result === "won" ? "success" : result === "push" ? "warning" : "neutral"}
-          className="w-full max-w-2xl"
-          data-testid="result"
-        >
-          <div className="flex items-center justify-between">
-            <SectionTitle action={
+        <MotionFeedback state={`${result}:${payout}`} role="status" ariaLive="polite">
+        <Card className="mt-3 p-3" data-testid="result">
+          <SectionTitle
+            action={
               <Badge tone={result === "won" ? "success" : result === "push" ? "warning" : "neutral"}>
                 {result === "won" ? "You won" : result === "push" ? "Push" : "Dealer wins"}
               </Badge>
-            }>
-              Result
-            </SectionTitle>
-          </div>
-          <p className="mt-3 text-sm text-[var(--text)]">
+            }
+          >
+            Result
+          </SectionTitle>
+          <p className="mt-2 text-sm">
             {result === "won" ? (
               <>
                 Paid <Money value={payout} currency={currency} /> at{" "}
-                <span className="font-bold text-[var(--success)]">{Number(multiplier).toFixed(2)}×</span>
+                {Number(multiplier).toFixed(2)}×
               </>
             ) : result === "push" ? (
               <>Your <Money value={payout} currency={currency} /> stake was returned.</>
@@ -299,7 +318,7 @@ export function BlackjackScreen() {
             )}
           </p>
           {balance ? (
-            <p className="mt-2 text-xs text-[var(--text-muted)]">
+            <p className="mt-1 text-xs text-[var(--text-muted)]">
               Balance <Money value={balance} currency={currency} />
             </p>
           ) : null}
@@ -309,9 +328,35 @@ export function BlackjackScreen() {
               reconciliation — contact support if the balance does not update.
             </p>
           ) : null}
-        </GameResultPanel>
+        </Card>
+        </MotionFeedback>
       ) : null}
+      <GameGuide
+        open={guideOpen}
+        onClose={() => setGuideOpen(false)}
+        eyebrow="Blackjack"
+        title="How to play Blackjack"
+        howToPlay={[
+          "Place a stake to be dealt two cards; the dealer is dealt two as well, with the hole card hidden.",
+          "While it is your turn, choose Hit or Stand. The server holds the shoe and decides every card.",
+          "A stand, bust or natural settles the hand; the result panel shows the outcome, payout and balance the server wrote.",
+        ]}
+        rules={[
+          "The dealer stands on all 17s, including soft 17.",
+          "A natural pays 3:2, a win pays 1:1 and equal totals push; the stake is returned.",
+          "There is no split, double down, insurance or surrender in this room.",
+          "The shoe is committed before the first card; the hole card stays hidden until the hand is settled.",
+          "Only confirmed server results change your balance; a payout that has not reached the wallet is logged for reconciliation.",
+          "Play responsibly: limits, cooling-off and self-exclusion are under Play Responsibly. 18+ only.",
+        ]}
+        footer={
+          <p className="rounded-[var(--radius-input)] border border-[var(--border)] bg-[var(--surface-2)] p-3 text-[var(--text-muted)]">
+            Need the math? Open <strong>Provably Fair</strong> from the header link to verify the
+            committed shoe, client seed and nonce.
+          </p>
+        }
+      />
       </div>
-    </PageFrame>
+    </section>
   );
 }

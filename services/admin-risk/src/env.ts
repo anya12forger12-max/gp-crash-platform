@@ -5,7 +5,9 @@ import { DEFAULT_TRUSTED_PROXIES } from "@gp/config";
  * Admin & Risk service env: base (DB, Redis, SERVICE_TOKEN) plus the admin
  * JWT secret (15-min expiry, IP + User-Agent binding) and peer service URLs
  * the admin dashboard aggregates from (auth, wallet, game, payment, ota).
- * `SEED_ADMIN_EMAIL` / `SEED_ADMIN_PASSWORD` seed the initial superadmin row.
+ * `SEED_ADMIN_EMAIL` / `SEED_ADMIN_PASSWORD` / `SEED_ADMIN_TOTP_SECRET` seed the
+ * initial superadmin row; the TOTP secret must be operator-supplied so it can be
+ * enrolled in an authenticator before first login.
  *
  * Network isolation of the admin surface (VPN ranges / IP allowlist) is a
  * reverse-proxy concern, not an app flag — see OPENCODE_ADMIN_FINANCIAL_SECURITY
@@ -23,6 +25,10 @@ export const adminRiskEnvSchema = z.object({
   ADMIN_JWT_TTL_MS: z.coerce.number().int().positive().default(15 * 60 * 1000),
   SEED_ADMIN_EMAIL: z.string().email().optional(),
   SEED_ADMIN_PASSWORD: z.string().min(8).optional(),
+  // Login requires a TOTP code. A server-generated secret was written to the DB
+  // but never exposed, so the seeded superadmin could not authenticate. Require
+  // the operator to supply the base32 secret (at least 32 chars = 20 bytes).
+  SEED_ADMIN_TOTP_SECRET: z.string().min(32).optional(),
   AUTH_URL: z.string().url().optional(),
   WALLET_URL: z.string().url().optional(),
   GAME_URL: z.string().url().optional(),

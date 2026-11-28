@@ -1,0 +1,272 @@
+name: Deploy
+
+# The deployment spec used to describe this workflow without shipping it. This
+# one is deliberately inert on repositories that have not configured the deploy
+# secrets: preflight reports "skipped" and the workflow stays green instead of
+# failing every push to main with a missing SSH key.
+on:
+  push:
+    branches: [main]
+    tags: ["v*.*.*"]
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Target environment
+        required: true
+        default: staging
+        type: choice
+        options: [staging, production]
+      image_tag:
+        description: Image tag to deploy (defaults to the commit SHA)
+        required: false
+        type: string
+
+permissions:
+  contents: read
+  packages: write
+  # Read-only: the CI gate below only lists workflow runs, it never dispatches
+  # CI (which would recurse) and never writes checks.
+  actions: read
+
+concurrency:
+  # Staging (main) and production (v* tags) use the same deploy host and
+  # secrets. Serialize by repository so two refs cannot write .deployed-tag
+  # and roll out competing images at the same time.
+  group: deploy-${{ github.repository }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    name: preflight
+    runs-on: ubuntu-latest
+    outputs:
+      enabled: ${{ steps.meta.outputs.enabled }}
+      environment: ${{ steps.meta.outputs.environment }}
+      image_tag: ${{ steps.meta.outputs.image_tag }}
+      registry: ${{ steps.meta.outputs.registry }}
+      services: ${{ steps.meta.outputs.services }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Resolve deployment target
+        id: meta
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_PATH: ${{ secrets.DEPLOY_PATH }}
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          INPUT_ENVIRONMENT: ${{ inputs.environment }}
+          INPUT_IMAGE_TAG: ${{ inputs.image_tag }}
+        run: |
+          set -euo pipefail
+          if [ -n "${INPUT_ENVIRONMENT:-}" ]; then
+            target="$INPUT_ENVIRONMENT"
+          elif [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            target=production
+          else
+            target=staging
+          fi
+          tag="${INPUT_IMAGE_TAG:-}"
+          [ -n "$tag" ] || tag="$GITHUB_SHA"
+          registry="ghcr.io/${GITHUB_REPOSITORY,,}"
+
+          configured=true
+          if [ -z "${DEPLOY_HOST:-}" ] || [ -z "${DEPLOY_USER:-}" ] || \
+             [ -z "${DEPLOY_SSH_KEY:-}" ] || [ -z "${DEPLOY_PATH:-}" ] || \
+             [ -z "${DATABASE_URL:-}" ]; then
+            configured=false
+            echo "Deploy secrets (DEPLOY_HOST, DEPLOY_USER, DEPLOY_SSH_KEY, DEPLOY_PATH, DATABASE_URL) are not configured; skipping." >&2
+          fi
+
+          services="$(python3 - <<'PY'
+          import json, pathlib
+          out = []
+          for df in sorted(pathlib.Path("services").glob("*/Dockerfile")):
+              out.append({"name": df.parent.name, "context": ".", "dockerfile": str(df)})
+          for name, context, dockerfile in (
+              ("admin", ".", "apps/admin/Dockerfile"),
+              ("aviator-crash", "apps/aviator-crash", "apps/aviator-crash/Dockerfile"),
+              ("win2x", "apps/win2x", "apps/win2x/Dockerfile"),
+              ("aviator-bot", "tools/aviator-bot", "tools/aviator-bot/Dockerfile"),
+          ):
+              out.append({"name": name, "context": context, "dockerfile": dockerfile})
+          print(json.dumps(out, separators=(",", ":")))
+          PY
+          )"
+
+          {
+            echo "enabled=$configured"
+            echo "environment=$target"
+            echo "image_tag=$tag"
+            echo "registry=$registry"
+            echo "services=$services"
+          } >> "$GITHUB_OUTPUT"
+          echo "target=$target tag=$tag registry=$registry"
+
+      # Branch protection is unavailable on this plan, so ci.yml is advisory:
+      # without this gate a red push could still reach the deploy host. Read the
+      # CI run for this exact commit and wait for its conclusion. Nothing is
+      # dispatched here, so this cannot create a recursive trigger. Tags must
+      # point at a commit that already ran CI on main; otherwise fail closed.
+      - name: Require green CI for this commit
+        if: steps.meta.outputs.enabled == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -uo pipefail
+          deadline=$((SECONDS + 1800))
+          while :; do
+            ci="$(gh api --paginate --slurp \
+              -H 'Accept: application/vnd.github+json' \
+              "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?head_sha=${GITHUB_SHA}&per_page=100" \
+              | jq -r 'map(.workflow_runs[]) | sort_by(.id) | last // empty | .status + ":" + (.conclusion // "null")')" || ci="api-error"
+            if [ "$ci" = "completed:success" ]; then
+              echo "CI succeeded for $GITHUB_SHA"
+              exit 0
+            fi
+            if [ "$SECONDS" -ge "$deadline" ]; then
+              echo "::error::CI did not succeed for $GITHUB_SHA (latest run: ${ci:-not started}); refusing to deploy" >&2
+              exit 1
+            fi
+            echo "waiting for CI on $GITHUB_SHA (latest run: ${ci:-not started})"
+            sleep 20
+          done
+
+  build:
+    name: build ${{ matrix.service.name }}
+    needs: prepare
+    if: needs.prepare.outputs.enabled == 'true'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        service: ${{ fromJSON(needs.prepare.outputs.services) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: ${{ matrix.service.context }}
+          file: ${{ matrix.service.dockerfile }}
+          push: true
+          tags: ${{ needs.prepare.outputs.registry }}/${{ matrix.service.name }}:${{ needs.prepare.outputs.image_tag }}
+          cache-from: type=gha,scope=${{ matrix.service.name }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.service.name }}
+
+  migrate:
+    name: apply migrations
+    # A failed image build must not mutate the production database. The deploy
+    # job still waits for both jobs, so rollout happens only after this succeeds.
+    needs: [prepare, build]
+    if: needs.prepare.outputs.enabled == 'true'
+    runs-on: ubuntu-latest
+    env:
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Migrate every service schema
+        run: pnpm migrate
+
+  deploy:
+    name: deploy to ${{ needs.prepare.outputs.environment }}
+    needs: [prepare, build, migrate]
+    if: needs.prepare.outputs.enabled == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure SSH
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+        run: |
+          set -euo pipefail
+          install -m 700 -d "$HOME/.ssh"
+          printf '%s\n' "$DEPLOY_SSH_KEY" > "$HOME/.ssh/id_ed25519"
+          chmod 600 "$HOME/.ssh/id_ed25519"
+          ssh-keyscan -H "$DEPLOY_HOST" >> "$HOME/.ssh/known_hosts"
+
+      - name: Pull, start and smoke-test
+        id: pull-start
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DEPLOY_PATH: ${{ secrets.DEPLOY_PATH }}
+          REGISTRY: ${{ needs.prepare.outputs.registry }}
+          IMAGE_TAG: ${{ needs.prepare.outputs.image_tag }}
+        run: |
+          set -euo pipefail
+          # Mark the rollout as attempted immediately before mutating remote
+          # state, so only a failure after this point can trigger rollback.
+          echo "started=true" >> "$GITHUB_OUTPUT"
+          ssh -i "$HOME/.ssh/id_ed25519" -o IdentitiesOnly=yes \
+            "${DEPLOY_USER}@${DEPLOY_HOST}" \
+            env "DEPLOY_PATH=${DEPLOY_PATH}" "REGISTRY=${REGISTRY}" "IMAGE_TAG=${IMAGE_TAG}" bash -s <<'REMOTE'
+          set -euo pipefail
+          cd "$DEPLOY_PATH"
+          if [ -f .deployed-tag ]; then cp .deployed-tag .deployed-tag.previous; fi
+          printf '%s\n' "$REGISTRY" > .deployed-registry
+          printf '%s\n' "$IMAGE_TAG" > .deployed-tag
+          export IMAGE_TAG REGISTRY
+          COMPOSE="docker compose --env-file .env -f infra/docker-compose.prod.yml"
+          $COMPOSE pull
+          $COMPOSE up -d --remove-orphans
+
+          # Healthchecks need a moment; wait for the gateway instead of failing
+          # on a container that is merely still starting.
+          healthy=false
+          for _ in $(seq 1 30); do
+            if $COMPOSE exec -T api-gateway wget -qO- http://127.0.0.1:8080/v1/health > /dev/null; then
+              healthy=true
+              break
+            fi
+            sleep 2
+          done
+          if [ "$healthy" != true ] || $COMPOSE ps | grep -q 'unhealthy'; then
+            $COMPOSE ps
+            echo "smoke test failed: gateway did not become healthy" >&2
+            exit 1
+          fi
+          echo "deployment $IMAGE_TAG is healthy"
+          REMOTE
+
+      - name: Rollback on failed smoke test
+        # Only undo a rollout this job actually started; a failure before the
+        # remote state was touched (e.g. Configure SSH) must not restore an
+        # unrelated previous tag.
+        if: failure() && needs.prepare.outputs.enabled == 'true' && steps.pull-start.outputs.started == 'true'
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DEPLOY_PATH: ${{ secrets.DEPLOY_PATH }}
+        run: |
+          set -euo pipefail
+          ssh -i "$HOME/.ssh/id_ed25519" -o IdentitiesOnly=yes \
+            "${DEPLOY_USER}@${DEPLOY_HOST}" \
+            env "DEPLOY_PATH=${DEPLOY_PATH}" bash -s <<'REMOTE'
+          set -euo pipefail
+          cd "$DEPLOY_PATH"
+          if [ ! -f .deployed-tag.previous ]; then
+            echo "no previous tag recorded; nothing to roll back to" >&2
+            exit 1
+          fi
+          cp .deployed-tag.previous .deployed-tag
+          export IMAGE_TAG="$(cat .deployed-tag)"
+          export REGISTRY="$(cat .deployed-registry)"
+          COMPOSE="docker compose --env-file .env -f infra/docker-compose.prod.yml"
+          $COMPOSE pull
+          $COMPOSE up -d --remove-orphans
+          echo "rolled back to $IMAGE_TAG"
+          REMOTE

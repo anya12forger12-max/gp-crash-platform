@@ -2,8 +2,9 @@ import { describe, it, expect, beforeEach } from "vitest";
 import { randomUUID } from "node:crypto";
 
 import { responsibleGamingEnvSchema, type ResponsibleGamingEnv } from "../src/env.js";
-import { buildResponsibleGamingService } from "../src/app.js";
+import { ageFromDob, buildResponsibleGamingService } from "../src/app.js";
 import { evaluate, effectiveDepositLimit, effectiveLossLimit, toCached, type DecisionInput } from "../src/decision.js";
+import { DecisionCache } from "../src/repo.js";
 import { FakeResponsibleGamingRepository, type Attestation, type Exclusion, type Limits } from "./fake-repo.js";
 
 const env: ResponsibleGamingEnv = responsibleGamingEnvSchema.parse({
@@ -178,6 +179,40 @@ describe("loss limit", () => {
   });
 });
 
+describe("session and control actions", () => {
+  it("blocks an action once the login session has run past its limit", () => {
+    const d = evaluate(input({
+      sessionStartedAt: new Date(NOW.getTime() - 121 * 60_000).toISOString(),
+    }));
+    expect(d.allowed).toBe(false);
+    if (!d.allowed) expect(d.code).toBe("SESSION_LIMIT_REACHED");
+  });
+
+  it("does not let a refresh reset the session clock", () => {
+    // refreshing keeps the same sid and therefore the same created_at; a new
+    // token with a fresh iat but the old session must still be refused
+    const d = evaluate(input({
+      sessionStartedAt: new Date(NOW.getTime() - 119 * 60_000).toISOString(),
+    }));
+    expect(d.allowed).toBe(true);
+  });
+
+  it("keeps control routes reachable for an excluded, session-expired player", () => {
+    const d = evaluate(input({
+      action: "control",
+      exclusion: exclusion(),
+      sessionStartedAt: new Date(NOW.getTime() - 500 * 60_000).toISOString(),
+    }));
+    expect(d.allowed).toBe(true);
+  });
+
+  it("projects the stake against the loss limit before the bet is placed", () => {
+    const d = evaluate(input({ action: "play", amount: "50", netLossInWindow: "1990" }));
+    expect(d.allowed).toBe(false);
+    if (!d.allowed) expect(d.code).toBe("LOSS_LIMIT_REACHED");
+  });
+});
+
 describe("deposit limits", () => {
   it("allows a deposit inside the rolling window", () => {
     expect(evaluate(input({ action: "deposit", amount: "100", depositedInWindow: "0" })).allowed).toBe(true);
@@ -225,6 +260,56 @@ describe("caching", () => {
     const c = toCached(evaluate(input({ exclusion: exclusion(), action: "play" })));
     expect(c.allowed).toBe(false);
     expect(c.code).toBe("SELF_EXCLUDED");
+  });
+});
+
+describe("age declaration", () => {
+  it("counts whole years without storing or trusting a birth date", () => {
+    expect(ageFromDob("2008-09-20", NOW)).toBe(18);
+    expect(ageFromDob("2008-09-21", NOW)).toBe(17);
+    expect(ageFromDob("2009-09-20", NOW)).toBe(17);
+    expect(ageFromDob("2008-02-30", NOW)).toBeNull();
+    expect(ageFromDob("2030-01-01", NOW)).toBeNull();
+  });
+
+  it("records a real adult declaration as pending, never as verified", async () => {
+    const repo = new FakeResponsibleGamingRepository();
+    const { app } = await buildResponsibleGamingService({ env, repo, now: () => NOW });
+    const res = await app.inject({
+      method: "POST", url: "/v1/player/age-verification", headers: user,
+      payload: { dateOfBirth: "2008-01-01" },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().data.attestation).toMatchObject({ ageStatus: "pending", ageBand: "adult" });
+    const check = await app.inject({
+      method: "POST", url: "/v1/internal/check", headers: service, payload: { userId: user["x-user-id"], action: "play" },
+    });
+    expect(check.json().data.decision).toMatchObject({ allowed: false, code: "AGE_UNVERIFIED" });
+    await app.close();
+  });
+
+  it("refuses a declaration from someone under the minimum age", async () => {
+    const repo = new FakeResponsibleGamingRepository();
+    const { app } = await buildResponsibleGamingService({ env, repo, now: () => NOW });
+    const res = await app.inject({
+      method: "POST", url: "/v1/player/age-verification", headers: user,
+      payload: { dateOfBirth: "2012-01-01" },
+    });
+    expect(res.statusCode).toBe(403);
+    expect(repo.attestations.size).toBe(0);
+    await app.close();
+  });
+
+  it("does not downgrade an already verified attestation", async () => {
+    const repo = new FakeResponsibleGamingRepository();
+    await repo.setAttestation({ ...VERIFIED, kycStatus: "verified" });
+    const { app } = await buildResponsibleGamingService({ env, repo, now: () => NOW });
+    const res = await app.inject({
+      method: "POST", url: "/v1/player/age-verification", headers: user,
+      payload: { dateOfBirth: "2008-01-01" },
+    });
+    expect(res.json().data.attestation.ageStatus).toBe("verified");
+    await app.close();
   });
 });
 
@@ -379,6 +464,71 @@ describe("http surface", () => {
       expect(res.statusCode, `action=${String(action)}`).toBe(400);
       expect(res.json().error.code).toBe("VALIDATION_ERROR");
     }
+    await app.close();
+  });
+
+  it("enforces the session limit from the sid supplied by the caller", async () => {
+    const { app } = await build();
+    const id = uuid();
+    const sid = uuid();
+    await repo.setAttestation({
+      userId: id, ageStatus: "verified", ageBand: "adult", kycStatus: "verified", kycReference: "v-1",
+    });
+    repo.sessionStarts.set(`${id}:${sid}`, new Date(NOW.getTime() - 121 * 60_000).toISOString());
+    const res = await app.inject({
+      method: "POST", url: "/v1/internal/check", headers: service,
+      payload: { userId: id, action: "play", sessionId: sid },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().data.decision).toMatchObject({ allowed: false, code: "SESSION_LIMIT_REACHED" });
+    await app.close();
+  });
+
+  it("does not turn an opaque sid into a database error", async () => {
+    /**
+     * Auth sids are UUIDs in production, but the shared checker is also called
+     * with internal session handles. Casting the caller's string to uuid made
+     * a valid request 500, which the gateway read as an outage and refused.
+     */
+    const { app } = await build();
+    const res = await app.inject({
+      method: "POST", url: "/v1/internal/check", headers: service,
+      payload: { userId: uuid(), action: "play", sessionId: "session-rg-0001" },
+    });
+    expect(res.statusCode).toBe(200);
+    await app.close();
+  });
+
+  it("allows a control lookup even for an excluded account", async () => {
+    const { app } = await build();
+    const id = uuid();
+    await repo.createExclusion({
+      userId: id, type: "self_exclusion", startsAt: nowIso, endsAt: null, setBy: "player",
+    });
+    const res = await app.inject({
+      method: "POST", url: "/v1/internal/check", headers: service,
+      payload: { userId: id, action: "control" },
+    });
+    expect(res.json().data.decision).toMatchObject({ allowed: true });
+    await app.close();
+  });
+
+  it("invalidates the gateway's cached decisions when a control changes", async () => {
+    const deleted: string[] = [];
+    const keys = [`rg:decision:${user["x-user-id"]}:play:none`];
+    const redis = {
+      get: async () => null,
+      set: async () => undefined,
+      del: async (key: string) => { deleted.push(key); },
+      keys: async () => keys,
+    };
+    const cache = new DecisionCache(redis as never, 15);
+    const { app } = await buildResponsibleGamingService({ env, repo, cache, now: () => NOW });
+    const res = await app.inject({
+      method: "POST", url: "/v1/player/exclusions", headers: user, payload: { type: "self_exclusion" },
+    });
+    expect(res.statusCode).toBe(201);
+    expect(deleted).toContain(keys[0]);
     await app.close();
   });
 

@@ -1,11 +1,11 @@
 import { useEffect, useState } from "react";
-import { Button, Card, SectionTitle, Skeleton, ErrorState, Money, ProgressBar, Badge } from "@gp/ui";
+import { Button, SectionTitle, Skeleton, ErrorState, Money, ProgressBar, Badge } from "@gp/ui";
 import { endpoints } from "../../api/client.js";
 import { useDispatch } from "react-redux";
 import { balanceUpdated } from "../../app/store.js";
 import type { AppDispatch } from "../../app/store.js";
-import { Crown } from "lucide-react";
-import { ART, PageFrame, PageIntro } from "../../components/visual-system.js";
+import { EnvironmentBackground, HolographicPanel, NeonIndicator } from "../../components/spatial/index.js";
+import { MotionFeedback } from "../../motion/index.js";
 
 type Status = {
   tier: { id: number; name: string; level: number; rakebackPercent?: string };
@@ -49,18 +49,17 @@ export function VipScreen() {
   const hasRakeback = Number(status.rakebackAccrued) > 0;
 
   return (
-    <PageFrame>
-      <PageIntro
-        eyebrow="Loyalty status"
-        title="VIP Club"
-        artwork={ART.vip}
-        description="Your tier and progress come from the VIP service. Claiming remains a server-authoritative action."
-      />
-      <Card className="flex flex-col gap-3 p-4">
+    <div className="game-stage relative isolate p-3">
+      <EnvironmentBackground scene="vip" className="game-stage__environment" />
+      <div className="motion-enter relative z-10 flex flex-col gap-4">
+      <SectionTitle>VIP Club</SectionTitle>
+      <HolographicPanel tone="gold" className="flex flex-col gap-3 p-4">
         <div className="flex items-center gap-3">
-          <span aria-hidden className="grid h-12 w-12 place-items-center rounded-xl bg-[var(--grad-gold)] text-[#241a06]"><Crown size={22} /></span>
+          <span className="grid h-12 w-12 place-items-center rounded-xl text-2xl" style={{ background: "linear-gradient(135deg, var(--warning), var(--primary))" }}>👑</span>
           <div>
-            <p className="text-[var(--text-lg)] font-bold">{status.tier.name}</p>
+            <p className="flex items-center gap-2 text-[var(--text-lg)] font-bold">
+              <NeonIndicator active tone="gold" /> {status.tier.name}
+            </p>
             <Badge tone="info">Level {status.tier.level}</Badge>
           </div>
         </div>
@@ -74,24 +73,28 @@ export function VipScreen() {
             ? `${Math.round(status.percentToNext)}% to ${status.nextTier.name} — ${status.wageredToNext} more to wager`
             : "Top tier reached"}
         </p>
-      </Card>
+      </HolographicPanel>
 
       <div className="grid grid-cols-2 gap-2">
-        <Card className="p-3">
+        <HolographicPanel tone="cyan" className="p-3">
           <p className="text-[var(--text-xs)] text-[var(--text-muted)]">Rakeback</p>
           <Money value={status.rakebackAccrued} size="lg" sign="none" />
           <Button fullWidth size="sm" loading={claiming} disabled={!hasRakeback} onClick={() => void claim()} className="mt-2">
             Claim
           </Button>
-          {claimed ? <p role="status" className="mt-1 text-center text-[var(--text-xs)] text-[var(--success)]">Claimed {claimed} ✓</p> : null}
-        </Card>
-        <Card className="p-3">
+          {claimed ? (
+            <MotionFeedback state={claimed} role="status" ariaLive="polite" className="mt-1 text-center text-[var(--text-xs)] text-[var(--success)]">
+              Claimed {claimed} ✓
+            </MotionFeedback>
+          ) : null}
+        </HolographicPanel>
+        <HolographicPanel tone="cyan" className="p-3">
           <p className="text-[var(--text-xs)] text-[var(--text-muted)]">Loyalty coins</p>
           <Money value={status.loyaltyCoins} size="lg" sign="none" />
-        </Card>
+        </HolographicPanel>
       </div>
 
-      <Card className="p-3">
+      <HolographicPanel tone="cyan" className="p-3">
         <SectionTitle>All tiers</SectionTitle>
         {tiers.length === 0 ? <p className="text-[var(--text-sm)] text-[var(--text-muted)]">No tiers configured</p> : (
           <ul className="flex flex-col divide-y divide-[var(--border)]">
@@ -105,7 +108,8 @@ export function VipScreen() {
             ))}
           </ul>
         )}
-      </Card>
-    </PageFrame>
+      </HolographicPanel>
+      </div>
+    </div>
   );
 }

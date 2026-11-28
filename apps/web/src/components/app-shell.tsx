@@ -1,6 +1,7 @@
-import { NavLink, useLocation, useNavigate } from "react-router-dom";
+import { NavLink, useLocation, useNavigate, useNavigationType } from "react-router-dom";
 import { useDispatch, useSelector } from "react-redux";
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
+import { AnimatePresence, motion } from "framer-motion";
 import { Money, OfflineBanner, Avatar, useEscape, useFocusTrap, useScrollLock } from "@gp/ui";
 import {
   Home,
@@ -38,6 +39,9 @@ import { CommandPalette } from "./command-palette.js";
 import { exitApp, onBackButton, setStatusBarStyle } from "../lib/native-bridge.js";
 import { DOUBLE_BACK_WINDOW_MS, resolveBackAction } from "../lib/back-button.js";
 import { logoutSession } from "../lib/logout.js";
+import { prefetchRoute } from "../app/route-prefetch.js";
+import { routeLabel } from "../app/environments.js";
+import { MotionPage, drawerVariants, overlayVariants, useMotionVariants } from "../motion/index.js";
 import { useEnvironment } from "../lib/environment/use-environment.js";
 import { EnvironmentLayer } from "./environment-layer.js";
 import { ART, SceneBackdrop, type Artwork } from "./visual-system.js";
@@ -79,6 +83,7 @@ const DRAWER_GROUPS = [
       { to: "/poker", label: "Poker", icon: Crown },
       { to: "/slot", label: "Slot", icon: Coins },
       { to: "/leaderboard", label: "Leaderboard", icon: Trophy },
+      { to: "/progression", label: "Progression", icon: Trophy },
     ],
   },
   {
@@ -112,6 +117,57 @@ const THEME_CYCLE = {
   system: { next: "dark", label: "Dark theme", icon: Moon },
 } as const;
 
+const SEGMENT_LABELS: Record<string, string> = {
+  games: "Games",
+  wallet: "Wallet",
+  history: "History",
+  profile: "Profile",
+  settings: "Settings",
+  vip: "VIP club",
+  leaderboard: "Leaderboard",
+  blackjack: "Blackjack",
+  roulette: "Roulette",
+  poker: "Poker",
+  slot: "Slot",
+  crash: "Crash",
+  progression: "Progression",
+};
+
+function segmentLabel(segment: string): string {
+  return (
+    SEGMENT_LABELS[segment] ??
+    segment.replace(/-/g, " ").replace(/\b\w/g, (letter) => letter.toUpperCase())
+  );
+}
+
+/** Breadcrumbs animate with the route stage and never gate interaction. */
+function Breadcrumbs() {
+  const { pathname } = useLocation();
+  const segments = pathname.split("/").filter(Boolean);
+  if (segments.length === 0) return null;
+  return (
+    <nav aria-label="Breadcrumb" className="neo-breadcrumb relative z-10 mb-3 flex flex-wrap items-center gap-1 text-[var(--text-xs)] text-[var(--text-muted)]">
+      <NavLink to="/" className="transition-colors hover:text-[var(--text)]">
+        Home
+      </NavLink>
+      {segments.map((segment, index) => {
+        const last = index === segments.length - 1;
+        return (
+          <Fragment key={`${segment}-${index}`}>
+            <ChevronRight size={12} aria-hidden />
+            <span
+              aria-current={last ? "page" : undefined}
+              className={last ? "font-bold text-[var(--text)]" : ""}
+            >
+              {last ? routeLabel(pathname) : segmentLabel(segment)}
+            </span>
+          </Fragment>
+        );
+      })}
+    </nav>
+  );
+}
+
 export function AppShell({ children }: { children: React.ReactNode }) {
   const dispatch = useDispatch<AppDispatch>();
   const { balance, currency, online, user, theme } = useSelector((s: RootState) => s.session);
@@ -121,12 +177,33 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   useEscape(() => setDrawerOpen(false), drawerOpen);
   useScrollLock(drawerOpen);
   useFocusTrap(drawerRef, drawerOpen);
+
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [commandOpen, setCommandOpen] = useState(false);
   const [exitPrompt, setExitPrompt] = useState(false);
   const lastHomeBackRef = useRef(0);
   const exitPromptTimerRef = useRef<number | null>(null);
   const navigate = useNavigate();
+  const navigationType = useNavigationType();
+  const mainRef = useRef<HTMLElement>(null);
+  const scrollPositions = useRef(new Map<string, number>());
+  const backdropVariants = useMotionVariants(overlayVariants);
+  const drawerMotion = useMotionVariants(drawerVariants);
+
+  // Scroll restoration belongs to the shell: POP restores the saved point,
+  // while a new navigation starts at the top.
+  useEffect(() => {
+    const path = location.pathname;
+    const main = mainRef.current;
+    const positions = scrollPositions.current;
+    if (!main) return;
+    const saved = positions.get(path);
+    main.scrollTop = navigationType === "POP" && saved !== undefined ? saved : 0;
+    return () => {
+      positions.set(path, main.scrollTop);
+    };
+  }, [location.pathname, navigationType]);
+
   const environment = useEnvironment(
     location.pathname,
     drawerOpen || notificationsOpen || commandOpen,
@@ -328,14 +405,17 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       </header>
 
       <main
+        ref={mainRef}
         id="main-content"
-        key={location.pathname}
-        className="page-enter relative z-10 mx-auto w-full max-w-6xl flex-1 overflow-y-auto pb-[calc(var(--bottomnav-h)+env(safe-area-inset-bottom,0px)+20px)]"
+        className="relative z-10 mx-auto w-full max-w-6xl flex-1 overflow-y-auto pb-[calc(var(--bottomnav-h)+env(safe-area-inset-bottom,0px)+20px)]"
       >
         <div aria-hidden className="pointer-events-none absolute inset-x-0 top-0 -z-10 h-72 overflow-hidden opacity-25">
           <SceneBackdrop artwork={routeArt(environment.identity.artKey)} scrim="strong" />
         </div>
-        {children}
+        <Breadcrumbs />
+        <MotionPage key={location.pathname} className="min-h-full">
+          {children}
+        </MotionPage>
       </main>
 
       <nav aria-label="Primary" className="safe-bottom fixed inset-x-0 bottom-0 z-[var(--z-nav)] px-2 pb-2">
@@ -345,6 +425,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               key={to}
               to={to}
               end={to === "/"}
+              data-cursor="navigate"
+              onPointerEnter={() => prefetchRoute(to)}
+              onFocus={() => prefetchRoute(to)}
               className={({ isActive }) =>
                 `group relative flex min-h-[var(--tap-min)] flex-col items-center justify-center gap-1 rounded-[var(--radius-lg)] text-[10px] font-bold transition-colors ${
                   isActive ? "text-[var(--cyan)]" : "text-[var(--text-muted)] hover:text-[var(--text)]"
@@ -374,21 +457,32 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </div>
       </nav>
 
-      {drawerOpen ? (
-        <div className="fixed inset-0 z-[var(--z-overlay)]">
-          <button
-            type="button"
-            aria-label="Close menu"
-            onClick={() => setDrawerOpen(false)}
-            className="absolute inset-0 animate-fade-in bg-[color-mix(in_srgb,var(--bg)_82%,transparent)] backdrop-blur-sm"
-          />
-          <aside
-            ref={drawerRef}
-            role="dialog"
-            aria-modal="true"
-            aria-label="Navigation menu"
-            className="glass absolute inset-y-0 left-0 flex w-[88%] max-w-sm animate-drawer-in flex-col border-r shadow-lg"
+      <AnimatePresence>
+        {drawerOpen ? (
+          <motion.div
+            className="fixed inset-0 z-[var(--z-overlay)]"
+            variants={backdropVariants}
+            initial="hidden"
+            animate="visible"
+            exit="exit"
           >
+            <motion.button
+              type="button"
+              aria-label="Close menu"
+              onClick={() => setDrawerOpen(false)}
+              className="absolute inset-0 bg-[color-mix(in_srgb,var(--bg)_82%,transparent)] backdrop-blur-sm"
+            />
+            <motion.aside
+              ref={drawerRef}
+              role="dialog"
+              aria-modal="true"
+              aria-label="Navigation menu"
+              variants={drawerMotion}
+              initial="hidden"
+              animate="visible"
+              exit="exit"
+              className="glass absolute inset-y-0 left-0 flex w-[88%] max-w-sm flex-col border-r shadow-lg"
+            >
             <div className="safe-top flex items-center gap-3 border-b border-[var(--hairline)] p-4">
               <Avatar name={username} size={46} />
               <div className="min-w-0 flex-1">
@@ -452,9 +546,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               <LogOut size={18} />
               Logout
             </button>
-          </aside>
-        </div>
-      ) : null}
+            </motion.aside>
+          </motion.div>
+        ) : null}
+      </AnimatePresence>
 
       <NotificationPanel open={notificationsOpen} onClose={() => setNotificationsOpen(false)} />
       <CommandPalette open={commandOpen} onClose={() => setCommandOpen(false)} />

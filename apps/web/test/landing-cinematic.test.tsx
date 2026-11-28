@@ -216,6 +216,7 @@ describe("auth return destinations", () => {
     renderAuth(<RegisterScreen />, { from: "/crash" });
     fireEvent.change(screen.getByLabelText(/username/i), { target: { value: "returnuser" } });
     fireEvent.change(screen.getByLabelText(/^password/i), { target: { value: "a-secure-password" } });
+    fireEvent.click(screen.getByTestId("age-confirm"));
     fireEvent.click(screen.getByRole("button", { name: /sign up/i }));
 
     await waitFor(() => expect(where()).toBe("/crash|null"));

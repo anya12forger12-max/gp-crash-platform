@@ -7,7 +7,9 @@ import { AdminLogin, OverviewPage, ExposurePage, WithdrawalsPage, RiskFlagsPage,
 import "@fontsource-variable/inter/wght.css";
 import "@fontsource-variable/space-grotesk/wght.css";
 import "@gp/ui/tokens.css";
+import "@gp/ui/motion.css";
 import "./styles.css";
+import "@gp/ui/brand.css";
 
 function App() {
   return (

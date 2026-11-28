@@ -134,9 +134,9 @@
       current = next;
       document.documentElement.dataset.theme = next;
       store("gp.theme", next);
-      button.textContent = next === "dark" ? "☀️" : "🌙";
+      button.textContent = next === "dark" ? "☀" : "☾";
       var meta = document.querySelector('meta[name="theme-color"]');
-      if (meta) meta.setAttribute("content", next === "light" ? "#F5F7FB" : "#07090D");
+      if (meta) meta.setAttribute("content", next === "light" ? "#F3F6FC" : "#07090D");
     });
   }
 

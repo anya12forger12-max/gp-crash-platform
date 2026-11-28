@@ -1,0 +1,97 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+
+import { findDeployArtifactIssues, findEnvExampleIssues, findMissingScripts } from "./deploy-readiness-check.mjs";
+
+test("package scripts must point at files that exist and use Compose v2", () => {
+  const root = mkdtempSync(path.join(tmpdir(), "gp-deploy-check-"));
+  try {
+    writeFileSync(path.join(root, "package.json"), JSON.stringify({ scripts: { ok: "node scripts/exists.mjs" } }));
+    mkdirSync(path.join(root, "scripts"));
+    writeFileSync(path.join(root, "scripts/exists.mjs"), "");
+
+    assert.deepEqual(findMissingScripts(root), []);
+
+    writeFileSync(
+      path.join(root, "package.json"),
+      JSON.stringify({
+        scripts: {
+          missing: "bash scripts/gone.sh",
+          legacy: "docker-compose -f infra/docker-compose.yml up -d",
+        },
+      }),
+    );
+    const issues = findMissingScripts(root);
+    assert.ok(issues.some((issue) => issue.includes("gone.sh")));
+    assert.ok(issues.some((issue) => issue.includes("legacy docker-compose binary")));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test(".env.example matches local Postgres and the real OTA/web variables", () => {
+  const root = mkdtempSync(path.join(tmpdir(), "gp-env-check-"));
+  try {
+    mkdirSync(path.join(root, "infra"));
+    writeFileSync(
+      path.join(root, "infra/docker-compose.yml"),
+      "services:\n  postgres:\n    environment:\n      POSTGRES_USER: gp\n      POSTGRES_PASSWORD: gp_dev_password\n      POSTGRES_DB: gp\n",
+    );
+    writeFileSync(
+      path.join(root, ".env.example"),
+      [
+        "DATABASE_URL=postgres://gp:gp_dev_password@localhost:5432/gp",
+        "POSTGRES_USER=gp",
+        "POSTGRES_PASSWORD=gp_dev_password",
+        "POSTGRES_DB=gp",
+        "OTA_S3_ENDPOINT=http://localhost:9000",
+        "OTA_S3_BUCKET=bundles",
+        "OTA_S3_ACCESS_KEY_ID=gp",
+        "OTA_S3_SECRET_ACCESS_KEY=gp_dev_password",
+        "OTA_S3_REGION=us-east-1",
+        "VITE_REALTIME_URL=http://localhost:8080",
+        "VITE_REALTIME_PATH=/ws",
+      ].join("\n"),
+    );
+    assert.deepEqual(findEnvExampleIssues(root), []);
+
+    writeFileSync(
+      path.join(root, ".env.example"),
+      [
+        "DATABASE_URL=postgres://gaming:gaming@localhost:5432/gaming",
+        "S3_ENDPOINT=http://localhost:9000",
+        "VITE_WS_URL=ws://localhost:3004",
+      ].join("\n"),
+    );
+    const issues = findEnvExampleIssues(root);
+    assert.ok(issues.some((issue) => issue.includes("DATABASE_URL does not match")));
+    assert.ok(issues.some((issue) => issue.includes("obsolete S3_ENDPOINT")));
+    assert.ok(issues.some((issue) => issue.includes("missing OTA_S3_ENDPOINT")));
+    assert.ok(issues.some((issue) => issue.includes("obsolete VITE_WS_URL")));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("the committed .env.example is consistent with the committed setup", () => {
+  const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+  assert.deepEqual(findEnvExampleIssues(root), []);
+});
+
+test("production deploy artifacts exist and are wired to real commands", () => {
+  const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+  assert.deepEqual(findDeployArtifactIssues(root), []);
+
+  const empty = mkdtempSync(path.join(tmpdir(), "gp-artifacts-check-"));
+  try {
+    const issues = findDeployArtifactIssues(empty);
+    assert.ok(issues.length >= 4);
+    assert.ok(issues.every((issue) => issue.includes("is missing")));
+  } finally {
+    rmSync(empty, { recursive: true, force: true });
+  }
+});

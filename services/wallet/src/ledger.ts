@@ -101,7 +101,7 @@ export class DoubleEntryLedger {
         const res = await client.query<{ id: string }>(
           `INSERT INTO ledger_accounts (user_id, account_type, currency, balance)
            VALUES (NULL, $1, $2, 0)
-           ON CONFLICT (user_id, account_type, currency) DO UPDATE SET updated_at = now()
+           ON CONFLICT (account_type, currency) WHERE user_id IS NULL DO UPDATE SET updated_at = now()
            RETURNING id`,
           [line.accountType, currency],
         );

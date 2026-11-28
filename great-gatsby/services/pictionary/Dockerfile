@@ -11,6 +11,7 @@ COPY services/pictionary/package.json ./services/pictionary/package.json
 RUN pnpm install --frozen-lockfile
 
 COPY services/pictionary/src ./services/pictionary/src
+COPY services/pictionary/tsconfig.build.json ./services/pictionary/tsconfig.build.json
 RUN pnpm --filter @gg/pictionary build
 
 # Runtime stage
@@ -31,4 +32,4 @@ ENV PORT=3021
 
 EXPOSE 3021
 
-CMD ["node", "--import", "tsx", "great-gatsby/services/pictionary/dist/index.js"]
+CMD ["node", "dist/index.js"]

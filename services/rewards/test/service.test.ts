@@ -36,7 +36,7 @@ class FakeRewardsRepository implements RewardsRepository {
   progress = new Map<string, PlayerProgress>();
   claims: RewardClaimRow[] = [];
   metrics: BetMetricsEvent[] = [];
-  claimedKeysCalls = 0;
+  processedEvents = new Set<string>();
 
   async listActiveRewards() {
     return this.rewards.filter((r) => r.active);
@@ -55,6 +55,11 @@ class FakeRewardsRepository implements RewardsRepository {
     );
   }
   async applyBetMetrics(event: BetMetricsEvent) {
+    // mirrors the production transaction: one envelope id advances progress once
+    if (event.eventId) {
+      if (this.processedEvents.has(event.eventId)) return false;
+      this.processedEvents.add(event.eventId);
+    }
     this.metrics.push(event);
     const p = await this.getProgress(event.userId);
     p.values.bets_placed = String(Number(p.values.bets_placed) + 1);
@@ -79,14 +84,6 @@ class FakeRewardsRepository implements RewardsRepository {
   async hasClaimed(userId: string, rewardCode: string, periodKey: string) {
     return this.claims.some(
       (c) => c.userId === userId && c.rewardCode === rewardCode && c.periodKey === periodKey,
-    );
-  }
-  async claimedKeys(userId: string) {
-    this.claimedKeysCalls++;
-    return new Set(
-      this.claims
-        .filter((c) => c.userId === userId)
-        .map((c) => `${c.rewardCode}:${c.periodKey}`),
     );
   }
   async insertClaim(input: {
@@ -443,32 +440,6 @@ describe("rewards service", () => {
     expect(byCode["thousand-bets"].reason).toBe("milestone not reached");
   });
 
-  it("reads all claim flags in one batched lookup for the progress screen", async () => {
-    h.repo.rewards = [
-      reward({ code: "first-bet", target: "1" }),
-      reward({ code: "claimed-bet", target: "1" }),
-    ];
-    h.repo.progress.set(USER, { userId: USER, values: { bets_placed: "3" }, bestMultiplier: "0", bestStreak: 0 });
-    h.repo.claims.push({
-      id: "c1",
-      userId: USER,
-      rewardCode: "claimed-bet",
-      periodKey: "forever",
-      kind: "achievement",
-      amount: "0",
-      walletReference: null,
-      createdAt: new Date().toISOString(),
-    });
-    const res = await h.app.inject({ method: "GET", url: "/v1/rewards/progress", headers: asUser() });
-    expect(res.statusCode).toBe(200);
-    expect(h.repo.claimedKeysCalls).toBe(1);
-    const byCode = Object.fromEntries(
-      res.json().data.items.map((i: { reward: { code: string }; status: string }) => [i.reward.code, i]),
-    );
-    expect(byCode["first-bet"].status).toBe("claimable");
-    expect(byCode["claimed-bet"].status).toBe("locked");
-  });
-
   it("never returns another player's progress", async () => {
     h.repo.progress.set(USER, { userId: USER, values: { bets_placed: "99" }, bestMultiplier: "0", bestStreak: 0 });
     h.repo.rewards = [reward({ code: "first-bet" })];
@@ -528,6 +499,40 @@ describe("rewards service", () => {
     expect(applied[0]?.userId).toBe(USER);
     expect(applied[0]?.amount).toBe("10.00000000");
     void app;
+  });
+
+  it("skips redelivered bet.settled envelopes so progress is not inflated", async () => {
+    type Handler = (e: { id: string; payload: Record<string, unknown> }) => Promise<void>;
+    let handler: Handler | null = null;
+    const bus = {
+      publish: async () => undefined,
+      close: async () => undefined,
+      subscribe: vi.fn(async (h: Handler) => {
+        handler = h;
+        return async () => undefined;
+      }),
+    } as unknown as EventBus;
+    const repo = new FakeRewardsRepository();
+
+    await buildRewardsService({
+      env: rewardsEnvSchema.parse({
+        NODE_ENV: "test", PORT: "3013",
+        DATABASE_URL: "postgres://u:p@localhost:5432/db",
+        REDIS_URL: "redis://localhost:6379", SERVICE_TOKEN: SERVICE, LOG_LEVEL: "silent",
+      }),
+      repo,
+      bus,
+    });
+    expect(handler).not.toBeNull();
+    const envelope = {
+      id: "01JREPLAYENVELOPE0000001",
+      payload: { userId: USER, game: "crash", amount: "10.00000000", payout: "0", won: false },
+    };
+    await handler!(envelope);
+    await handler!(envelope);
+    expect(repo.metrics).toHaveLength(1);
+    expect(repo.metrics[0]?.eventId).toBe(envelope.id);
+    expect(repo.progress.get(USER)?.values.total_wagered).toBe("10");
   });
 });
 

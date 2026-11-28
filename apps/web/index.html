@@ -7,68 +7,11 @@
       content="width=device-width, initial-scale=1, viewport-fit=cover"
     />
     <meta name="theme-color" content="#07090D" />
-    <meta name="description" content="NeonVegas — a cinematic demo casino with original artwork, simulated credits and transparent game information." />
+    <meta name="description" content="NEON EMPIRE by Aviator — provably fair crash betting, cinematic table games and instant settlement." />
     <link rel="manifest" href="/manifest.json" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="apple-touch-icon" href="/icon-192.png" />
-    <title>NeonVegas — Casino 2077</title>
-    <style>
-      /*
-       * The public hero is painted from HTML before the app bundle is parsed.
-       * It stays as the LCP element while the React landing mounts over it;
-       * the duplicate React <img> is hidden so no later image becomes a second,
-       * slower LCP candidate. Geometry mirrors #experience in landing-screen.
-       */
-      #static-hero { display: none; }
-      html[data-static-hero="on"] #root {
-        position: relative;
-        z-index: 1;
-        background: transparent !important;
-      }
-      html[data-static-hero="on"] #root > div { background: transparent !important; }
-      html[data-static-hero="on"] #static-hero {
-        display: block;
-        position: absolute;
-        top: 0;
-        left: 0;
-        width: 100%;
-        height: 517px;
-        z-index: 0;
-        overflow: hidden;
-        pointer-events: none;
-        background: #07090d;
-      }
-      html[data-static-hero="on"] #static-hero picture,
-      html[data-static-hero="on"] #static-hero img { display: block; width: 100%; height: 100%; }
-      html[data-static-hero="on"] #static-hero img { object-fit: cover; object-position: center; }
-      html[data-static-hero="on"] #static-hero::after {
-        content: "";
-        position: absolute;
-        inset: 0;
-        background:
-          linear-gradient(90deg, #07090d 0%, rgba(7, 9, 13, 0.78) 45%, rgba(7, 9, 13, 0.24) 100%),
-          linear-gradient(0deg, #07090d 0%, transparent 70%);
-      }
-      html[data-static-hero="on"][data-theme="light"] #static-hero { background: #f3f6fc; }
-      html[data-static-hero="on"][data-theme="light"] #static-hero::after {
-        background:
-          linear-gradient(90deg, #f3f6fc 0%, rgba(243, 246, 252, 0.78) 45%, rgba(243, 246, 252, 0.24) 100%),
-          linear-gradient(0deg, #f3f6fc 0%, transparent 70%);
-      }
-      @media (max-width: 640px) {
-        html[data-static-hero="on"] #static-hero { height: 607px; }
-      }
-      html[data-static-hero="on"] #experience img.art-img { visibility: hidden; }
-    </style>
-    <script>
-      // Only the anonymous public landing gets the pre-rendered hero. An
-      // existing session goes straight to the lobby, which has no hero art.
-      (function () {
-        var authed = false;
-        try { authed = !!localStorage.getItem("gp.auth"); } catch (e) {}
-        if (location.pathname === "/" && !authed) document.documentElement.dataset.staticHero = "on";
-      })();
-    </script>
+    <title>Aviator</title>
     <script>
       // Apply the theme before first paint so a light-theme user never sees a
       // dark flash (and vice versa) on launch.
@@ -81,48 +24,12 @@
               : saved;
           document.documentElement.dataset.theme = resolved;
           var m = document.querySelector('meta[name="theme-color"]');
-          if (m) m.setAttribute("content", resolved === "light" ? "#F3F6FC" : resolved === "aviator" ? "#07162D" : "#07090D");
+          if (m) m.setAttribute("content", resolved === "light" ? "#F3F6FC" : "#07090D");
         } catch (e) {}
       })();
     </script>
-    <script>
-      // The landing hero is the LCP candidate. Preload only the variant this
-      // viewport will actually use, and only on the public home route, so the
-      // image is discovered before the React bundle renders its <picture>.
-      // URLs and media queries mirror ArtImage + ART.hero exactly.
-      if (location.pathname === "/" && document.documentElement.dataset.staticHero !== "on") {
-        var heroVariants = [
-          { href: "/art/hero-vegas-night-mobile.webp", media: "(max-width: 640px)" },
-          { href: "/art/hero-vegas-night-960.webp", media: "(min-width: 641px) and (max-width: 1100px)" },
-          { href: "/art/hero-vegas-night.webp", media: "(min-width: 1101px)" }
-        ];
-        for (var i = 0; i < heroVariants.length; i++) {
-          var variant = heroVariants[i];
-          var link = document.createElement("link");
-          link.rel = "preload";
-          link.as = "image";
-          link.href = variant.href;
-          link.media = variant.media;
-          link.setAttribute("fetchpriority", "high");
-          document.head.appendChild(link);
-        }
-      }
-    </script>
   </head>
   <body>
-    <div id="static-hero" aria-hidden="true">
-      <picture>
-        <source media="(max-width: 640px)" srcset="/art/hero-vegas-night-mobile.webp" />
-        <source media="(max-width: 1100px)" srcset="/art/hero-vegas-night-960.webp" />
-        <img
-          src="/art/hero-vegas-night.webp"
-          alt=""
-          loading="eager"
-          decoding="async"
-          fetchpriority="high"
-        />
-      </picture>
-    </div>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

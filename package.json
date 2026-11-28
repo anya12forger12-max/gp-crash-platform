@@ -7,8 +7,8 @@
     "node": ">=20"
   },
   "scripts": {
-    "dev": "docker-compose -f infra/docker-compose.yml up -d postgres redis && pnpm -r --parallel dev",
-    "infra:up": "docker-compose -f infra/docker-compose.yml up -d postgres redis minio",
+    "dev": "docker compose -f infra/docker-compose.yml up -d postgres redis && pnpm -r --parallel dev",
+    "infra:up": "docker compose -f infra/docker-compose.yml up -d postgres redis minio",
     "build": "pnpm -r build",
     "lint": "pnpm -r lint",
     "typecheck": "pnpm -r typecheck",
@@ -18,7 +18,7 @@
     "ota:publish": "node scripts/ota-publish.mjs",
     "migrate:check": "bash scripts/migrate-check.sh",
     "dockerfile:check": "bash scripts/dockerfile-check.sh",
-    "check:all": "bash scripts/dockerfile-check.sh && bash scripts/migrate-check.sh && bash scripts/service-scripts-check.sh && bash scripts/service-url-check.sh && bash scripts/stack-check.sh && bash scripts/money-route-check.sh && bash scripts/integration-coverage-check.sh && bash scripts/latency-budget-check.sh && bash scripts/integration-test.sh",
+    "check:all": "bash scripts/dockerfile-check.sh && bash scripts/migrate-check.sh && bash scripts/service-scripts-check.sh && bash scripts/service-url-check.sh && bash scripts/stack-check.sh && bash scripts/k8s-check.sh && bash scripts/money-route-check.sh && bash scripts/integration-coverage-check.sh && bash scripts/latency-budget-check.sh && bash scripts/integration-test.sh",
     "integration:check": "bash scripts/integration-test.sh"
   },
   "devDependencies": {

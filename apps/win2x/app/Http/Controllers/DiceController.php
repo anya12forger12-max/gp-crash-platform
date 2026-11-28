@@ -146,7 +146,7 @@ class DiceController extends Controller {
 			}
 			
 			DB::commit();
-		} catch(Exception $e) {
+		} catch(\Exception $e) {
 			DB::rollback();
 			return response()->json(['type' => 'error', 'msg' => 'Unknown error!']);
 		}
@@ -315,7 +315,7 @@ class DiceController extends Controller {
 			]);
 			
 			DB::commit();
-		} catch(Exception $e) {
+		} catch(\Exception $e) {
 			DB::rollback();
 			return [
 				'success' => false,
@@ -418,7 +418,7 @@ class DiceController extends Controller {
 			]);
 			
 			DB::commit();
-		} catch(Exception $e) {
+		} catch(\Exception $e) {
 			DB::rollback();
 			return response()->json(['type' => 'error', 'msg' => 'Unknown error!']);
 		}

@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="theme-color" content="#07090D" />
-    <meta name="description" content="Aviator — provably fair crash game. Download the Android APK and verify its checksum." />
+    <meta name="description" content="NEON EMPIRE by Aviator — provably fair crash game. Download the Android APK and verify its checksum." />
     <title>Aviator — Download for Android</title>
     <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}" />
     <script>
@@ -17,7 +17,7 @@
             : saved;
           document.documentElement.dataset.theme = resolved;
           var m = document.querySelector('meta[name="theme-color"]');
-          if (m) m.setAttribute("content", resolved === "light" ? "#F5F7FB" : "#07090D");
+          if (m) m.setAttribute("content", resolved === "light" ? "#F3F6FC" : "#07090D");
         } catch (e) {}
       })();
     </script>
@@ -27,11 +27,26 @@
     <div class="glow glow-b" aria-hidden="true"></div>
 
     <header class="site-head">
-      <a class="brand" href="/">
-        <span class="brand-mark" aria-hidden="true">✈️</span>
-        <span>GP<b>CRASH</b></span>
+      <a class="brand" href="/" aria-label="NEON EMPIRE by Aviator home">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 64 64" focusable="false" role="presentation">
+            <defs>
+              <linearGradient id="landing-prism" x1="8" y1="6" x2="56" y2="58" gradientUnits="userSpaceOnUse">
+                <stop stop-color="#00E5FF" /><stop offset=".5" stop-color="#397BFF" /><stop offset="1" stop-color="#9B5CFF" />
+              </linearGradient>
+            </defs>
+            <path d="M32 3 57 17.5v29L32 61 7 46.5v-29Z" fill="none" stroke="url(#landing-prism)" stroke-width="2.4" />
+            <path d="m20 45 12-27 12 27" fill="none" stroke="url(#landing-prism)" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" />
+            <path d="M25 35h14" fill="none" stroke="#D8B56A" stroke-width="3" stroke-linecap="round" />
+            <path d="m32 8 3.3 3.3L32 14.6l-3.3-3.3Z" fill="#D8B56A" />
+          </svg>
+        </span>
+        <span>
+          <span class="brand-word">NEON <b>EMPIRE</b></span>
+          <span class="brand-caption">AVIATOR · CASINO 2077</span>
+        </span>
       </a>
-      <button id="theme-toggle" class="icon-btn" type="button" aria-label="Toggle theme">🌙</button>
+      <button id="theme-toggle" class="icon-btn" type="button" aria-label="Toggle theme">☾</button>
     </header>
 
     <main>
@@ -46,33 +61,33 @@
 
         {% if ref %}
         <p class="ref-banner" id="ref-banner">
-          🎁 Referral <b id="ref-code">{{ ref }}</b> applied
+          <span aria-hidden="true">◇</span> Referral <b id="ref-code">{{ ref }}</b> applied
           <button type="button" class="link-btn" id="copy-ref">copy code</button>
         </p>
         {% endif %}
 
         <a class="cta" id="download" href="/download/app-release.apk">
-          <span class="cta-emoji" aria-hidden="true">⬇️</span>
+          <span class="cta-emoji" aria-hidden="true">↓</span>
           <span>
             <b>Download APK</b>
             <small id="cta-size" class="cta-sub">for Android 8.0+</small>
           </span>
         </a>
         <a class="cta cta-ghost" id="open-app" href="#" hidden>
-          <span class="cta-emoji" aria-hidden="true">📲</span>
+          <span class="cta-emoji" aria-hidden="true">↗</span>
           <span><b>Open Aviator</b><small class="cta-sub">carry your referral code</small></span>
         </a>
 
         <ul class="pills">
-          <li>🛡️ No ads</li>
-          <li>⚡ Instant payouts</li>
-          <li>🔍 Provably fair</li>
+          <li><span aria-hidden="true">◇</span> No ads</li>
+          <li><span aria-hidden="true">◇</span> Instant payouts</li>
+          <li><span aria-hidden="true">◇</span> Provably fair</li>
         </ul>
       </section>
 
       <!-- integrity -->
       <section class="card" id="integrity">
-        <h2><span aria-hidden="true">🔐</span> Verify your download</h2>
+        <h2><span aria-hidden="true">◇</span> Verify your download</h2>
         <p class="muted">
           Check the file before you install it. This page reads the checksum from the file
           actually being served, so it cannot drift from reality.
@@ -92,7 +107,7 @@
 
       <!-- sideloading -->
       <section class="card">
-        <h2><span aria-hidden="true">📲</span> Install it</h2>
+        <h2><span aria-hidden="true">◇</span> Install it</h2>
         <ol class="steps">
           <li><b>Download</b> the APK above and wait for the download to finish.</li>
           <li>Open your <b>Files</b> app, tap the downloaded APK.</li>
@@ -108,7 +123,7 @@
 
       <!-- play responsibly -->
       <section class="card warn">
-        <h2><span aria-hidden="true">🎯</span> Play responsibly</h2>
+        <h2><span aria-hidden="true">◇</span> Play responsibly</h2>
         <ul class="bullets">
           <li>18+ only. Gambling is not a way to make money.</li>
           <li>Set a deposit limit you can afford to lose, and stick to it.</li>

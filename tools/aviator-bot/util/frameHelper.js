@@ -10,8 +10,8 @@ class FrameHelper {
                     await frame.waitForSelector(selector, { timeout: 1000 });
                     logger.debug(`Found selector "${selector}" in frame`);
                     return frame;
-                } catch (error) {
-                    // Ignore the error and
+                } catch {
+                    // The selector is not in this frame; try the next one.
                     continue;
                 }
             }

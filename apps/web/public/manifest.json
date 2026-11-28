@@ -1,7 +1,7 @@
 {
-  "name": "NeonVegas \u2014 Casino 2077",
-  "short_name": "NeonVegas",
-  "description": "A cinematic demo casino with original artwork, simulated credits and transparent game information.",
+  "name": "Aviator",
+  "short_name": "Avi",
+  "description": "Aviator presents NEON EMPIRE — provably fair crash betting, cinematic table games and instant settlement.",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#07090D",
@@ -22,9 +22,6 @@
       "purpose": "any maskable"
     }
   ],
-  "categories": [
-    "games",
-    "entertainment"
-  ],
+  "categories": ["games", "entertainment"],
   "screenshots": []
 }

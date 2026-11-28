@@ -527,12 +527,12 @@ export async function buildGateway(opts: GatewayBuildOptions): Promise<FastifyIn
     // RG service's `maxSingleDeposit` and projected-total rules need the value
     // being moved. Money crosses service boundaries as a string, so normalise a
     // numeric JSON field here (the RG schema validates it again).
-    const rgBody = req.body as { amount?: unknown } | undefined;
+    const rgBody = req.body as { amount?: unknown; stake?: unknown } | undefined;
+    const candidate = rgBody?.amount ?? rgBody?.stake;
     const rgAmount =
-      (action === "deposit" || action === "withdraw") &&
-      rgBody &&
-      (typeof rgBody.amount === "string" || typeof rgBody.amount === "number")
-        ? String(rgBody.amount)
+      (action === "deposit" || action === "withdraw" || action === "play") &&
+      (typeof candidate === "string" || typeof candidate === "number")
+        ? String(candidate)
         : undefined;
     const rg = await (opts.responsibleGaming ?? checkResponsibleGaming)({
       redis,
@@ -542,6 +542,9 @@ export async function buildGateway(opts: GatewayBuildOptions): Promise<FastifyIn
       method: req.method,
       path,
       amount: rgAmount,
+      // The session limit is measured from this login's start, not from the
+      // refresh token's expiry; rotating a refresh must not reset the clock.
+      sessionId: verified.sessionId ?? undefined,
     });
     if (!rg.allowed) {
       reply.header("x-rg-until", rg.until);
@@ -688,6 +691,9 @@ export async function buildGateway(opts: GatewayBuildOptions): Promise<FastifyIn
         ...(req.headers["content-type"] ? { "content-type": req.headers["content-type"] } : {}),
         "x-request-id": String(req.headers["x-request-id"] ?? ""),
         "authorization": req.headers.authorization ?? "",
+        // Support/user-account actions re-enter the operator's TOTP at the
+        // point of use. Dropping it here let the UI prompt but never step up.
+        ...(req.headers["x-totp"] ? { "x-totp": String(req.headers["x-totp"]) } : {}),
       };
       // Player identity headers are only meaningful for player-scoped upstreams;
       // admin-risk derives its own identity from the admin JWT and must receive

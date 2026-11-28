@@ -217,6 +217,7 @@ export async function buildRewardsService(opts: BuildRewardsServiceOptions): Pro
       };
       if (!p.userId || p.amount === undefined) return;
       await opts.repo.applyBetMetrics({
+        eventId: envelope.id,
         userId: p.userId,
         game: p.game ?? "crash",
         amount: p.amount,
@@ -232,6 +233,14 @@ export async function buildRewardsService(opts: BuildRewardsServiceOptions): Pro
   );
 
   app.get("/health", async (_req, reply) => reply.code(200).send({ status: "ok", service: "rewards" }));
+  app.get("/ready", async (_req, reply) => {
+    try {
+      await opts.repo.listActiveRewards();
+      return reply.code(200).send({ status: "ready" });
+    } catch {
+      return reply.code(503).send({ status: "not_ready", reason: "database unavailable" });
+    }
+  });
 
   // The catalogue. Monetary entries are hidden while the flag is off, so a client
   // never renders a claim affordance for something that will be refused.
@@ -245,6 +254,13 @@ export async function buildRewardsService(opts: BuildRewardsServiceOptions): Pro
 
   // A player's own progress. Behind the user header, so a client cannot ask for
   // somebody else's figures.
+  app.get("/v1/rewards/claims", async (req, reply) => {
+    const userId = authedUserId(req);
+    if (!userId) return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "authentication required");
+    const items = await opts.repo.listClaims(userId, 50);
+    return publicSend(req, { items });
+  });
+
   app.get("/v1/rewards/progress", async (req, reply) => {
     const userId = authedUserId(req);
     if (!userId) return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "authentication required");

@@ -1,0 +1,173 @@
+name: Android release
+
+# Release builds must be signed with a keystore that is never committed. The
+# workflow is inert until the four signing secrets and the HTTPS API URL are
+# configured, so forks and ordinary pushes cannot fail on missing credentials.
+on:
+  push:
+    tags: ["apk-v*.*.*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  preflight:
+    name: preflight
+    runs-on: ubuntu-latest
+    outputs:
+      enabled: ${{ steps.meta.outputs.enabled }}
+      version: ${{ steps.meta.outputs.version }}
+    steps:
+      - name: Check signing secrets
+        id: meta
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          API_URL: ${{ secrets.VITE_API_URL }}
+        run: |
+          set -euo pipefail
+          enabled=false
+          if [ -n "${KEYSTORE:-}" ] && [ -n "${STORE_PASSWORD:-}" ] && \
+             [ -n "${KEY_ALIAS:-}" ] && [ -n "${KEY_PASSWORD:-}" ] && \
+             [[ "${API_URL:-}" == https://* ]]; then
+            enabled=true
+          fi
+          echo "enabled=$enabled" >&2
+          if [ "$enabled" != true ]; then
+            echo "Signing secrets or an HTTPS VITE_API_URL are not configured; skipping release build."
+          fi
+          # Only tags carry apk-v<N>; a manual dispatch runs on a branch, so
+          # derive its artifact name from the commit instead of allowing
+          # `main` or a slash-containing branch name into the version.
+          if [[ "$GITHUB_REF" == refs/tags/apk-v* ]]; then
+            version="${GITHUB_REF_NAME#apk-v}"
+          else
+            version="${GITHUB_SHA:0:7}"
+          fi
+          if [[ ! "$version" =~ ^[0-9A-Za-z._-]+$ ]]; then
+            echo "invalid release version: $version" >&2
+            exit 1
+          fi
+          {
+            echo "enabled=$enabled"
+            echo "version=$version"
+          } >> "$GITHUB_OUTPUT"
+
+  build:
+    name: signed APK
+    needs: preflight
+    if: needs.preflight.outputs.enabled == 'true'
+    runs-on: ubuntu-latest
+    env:
+      VITE_API_URL: ${{ secrets.VITE_API_URL }}
+      VITE_REALTIME_URL: ${{ vars.VITE_REALTIME_URL }}
+      VITE_REALTIME_PATH: ${{ vars.VITE_REALTIME_PATH }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: android-actions/setup-android@v3
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Generate the gitignored Capacitor Android project
+        working-directory: apps/mobile
+        run: |
+          set -euo pipefail
+          # Only generated web assets are tracked under android/; the native
+          # project is gitignored and absent on a clean checkout. Capacitor
+          # refuses to `add` when any android/ directory exists, so clear the
+          # tracked overlay before generating the real Gradle project.
+          rm -rf android
+          NODE_OPTIONS="--require $(pwd)/scripts/capacitor-tar-compat.cjs" pnpm exec cap add android
+          test -x android/gradlew
+
+      - name: Set native version from release tag
+        env:
+          RELEASE_VERSION: ${{ needs.preflight.outputs.version }}
+          BUILD_NUMBER: ${{ github.run_number }}
+        run: |
+          set -euo pipefail
+          gradle=apps/mobile/android/app/build.gradle
+          test -f "$gradle"
+          # versionCode must increase for Android to offer an upgrade. Release
+          # tags are apk-v<major.minor.patch>; manual runs have no numeric tag,
+          # so fall back to the workflow run number.
+          if [[ "$RELEASE_VERSION" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+) ]]; then
+            major="10#${BASH_REMATCH[1]}"
+            minor="10#${BASH_REMATCH[2]}"
+            patch="10#${BASH_REMATCH[3]}"
+            version_code=$((major * 1000000 + minor * 10000 + patch))
+          else
+            version_code="$BUILD_NUMBER"
+          fi
+          if [ "$version_code" -gt 2100000000 ]; then
+            echo "versionCode $version_code exceeds the Android limit" >&2
+            exit 1
+          fi
+          sed -i -E "s/^([[:space:]]*)versionCode[[:space:]]+[0-9]+([[:space:]]*$)/\1versionCode $version_code\2/" "$gradle"
+          sed -i -E "s/^([[:space:]]*)versionName[[:space:]]+\"[^\"]*\"([[:space:]]*$)/\1versionName \"$RELEASE_VERSION\"\2/" "$gradle"
+          grep -qE "^[[:space:]]*versionCode[[:space:]]+$version_code[[:space:]]*$" "$gradle"
+          grep -qF "versionName \"$RELEASE_VERSION\"" "$gradle"
+          echo "native version: versionName $RELEASE_VERSION, versionCode $version_code"
+
+      - name: Decode release keystore
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$KEYSTORE" | base64 --decode > "$RUNNER_TEMP/release.jks"
+          chmod 600 "$RUNNER_TEMP/release.jks"
+          test -s "$RUNNER_TEMP/release.jks"
+
+      - name: Build web bundle and assemble release
+        run: |
+          set -euo pipefail
+          test -x apps/mobile/android/gradlew
+          pnpm --filter @gp/mobile apk:release
+
+      - name: Sign and verify APK
+        id: sign
+        env:
+          STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          sdk="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
+          test -n "$sdk"
+          apksigner="$(find "$sdk/build-tools" -name apksigner -type f | sort -V | tail -1)"
+          test -n "$apksigner"
+          unsigned="$(find apps/mobile/android/app/build/outputs/apk/release -name '*-unsigned.apk' -type f | head -1)"
+          test -n "$unsigned"
+          signed="${unsigned%-unsigned.apk}.apk"
+          "$apksigner" sign \
+            --ks "$RUNNER_TEMP/release.jks" \
+            --ks-key-alias "$KEY_ALIAS" \
+            --ks-pass "pass:$STORE_PASSWORD" \
+            --key-pass "pass:$KEY_PASSWORD" \
+            --out "$signed" "$unsigned"
+          "$apksigner" verify --verbose "$signed"
+          echo "signed_apk=$signed" >> "$GITHUB_OUTPUT"
+
+      - name: Upload signed APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: gp-android-release-${{ needs.preflight.outputs.version }}
+          path: ${{ steps.sign.outputs.signed_apk }}
+          if-no-files-found: error

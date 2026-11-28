@@ -12,6 +12,7 @@ on:
       - "tools/aviator-bot/**"
       - "scripts/compose-generate.sh"
       - "infra/docker-compose.stack.yml"
+      - "infra/docker-compose.prod.yml"
       - ".github/workflows/imported-extensions.yml"
   pull_request:
     paths:
@@ -20,6 +21,7 @@ on:
       - "tools/aviator-bot/**"
       - "scripts/compose-generate.sh"
       - "infra/docker-compose.stack.yml"
+      - "infra/docker-compose.prod.yml"
       - ".github/workflows/imported-extensions.yml"
   workflow_dispatch:
 
@@ -37,9 +39,10 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npm test
+      - run: npm run lint
 
   win2x:
     name: win2x
@@ -67,7 +70,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
       - run: npm ci --no-audit --no-fund
       - run: npm test
       # Build exactly as the production image does: an empty API origin means
@@ -86,7 +89,7 @@ jobs:
       - name: Generated stack is current
         run: |
           bash scripts/compose-generate.sh
-          git diff --exit-code -- infra/docker-compose.stack.yml
+          git diff --exit-code -- infra/docker-compose.stack.yml infra/docker-compose.prod.yml
       - name: Stack config parses and extension contexts exist
         run: |
           docker compose -f infra/docker-compose.stack.yml config --quiet

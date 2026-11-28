@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="NEON EMPIRE app icon">
+  <defs>
+    <linearGradient id="icon-bg" x1="0" y1="0" x2="64" y2="64" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#10141C"/><stop offset="1" stop-color="#07090D"/>
+    </linearGradient>
+    <linearGradient id="icon-prism" x1="8" y1="6" x2="56" y2="58" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#00E5FF"/><stop offset=".5" stop-color="#397BFF"/><stop offset="1" stop-color="#9B5CFF"/>
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="60" height="60" rx="16" fill="url(#icon-bg)" stroke="#D8B56A" stroke-opacity=".45"/>
+  <path d="M32 8 54 20.5v23L32 56 10 43.5v-23Z" fill="none" stroke="url(#icon-prism)" stroke-width="2.6"/>
+  <path d="m21 44 11-25 11 25" fill="none" stroke="url(#icon-prism)" stroke-width="4.6" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M26 35h12" fill="none" stroke="#D8B56A" stroke-width="3.4" stroke-linecap="round"/>
+  <path d="m32 11 3.3 3.3L32 17.6l-3.3-3.3Z" fill="#D8B56A"/>
+</svg>

@@ -166,7 +166,7 @@ class CrashController extends Controller {
                 'msg' => 'Your bid is approved!',
                 'bet' => floatval($r->get('bet'))
             ];
-        } catch(Exception $e) {
+        } catch(\Exception $e) {
             DB::rollback();
             return [
                 'success' => false,
@@ -259,7 +259,7 @@ class CrashController extends Controller {
 				'fake' => $this->settings->fake,
                 'msg' => '[Crash] Your bid is approved!'
             ];
-        } catch(Exception $e) {
+        } catch(\Exception $e) {
             DB::rollback();
             return [
                 'success' => false,
@@ -274,13 +274,30 @@ class CrashController extends Controller {
         $this->game->status = 1;
         $this->game->save();
 
-        $this->game->multiplier = $this->getFloat();
+        $this->game->multiplier = $this->generateFloat();
         $this->game->save();
 
         return ['multiplier' => $this->game->multiplier, 'status' => $this->game->status];
     }
 
-    public function getFloat() {
+    /**
+     * Service-only view of the authoritative crash multiplier.
+     *
+     * This route is outside the /api service-token group, so the token is
+     * enforced here. Ordinary players must never be able to read the outcome
+     * before cashing out.
+     */
+    public function getFloat(Request $r) {
+        $configured = (string) getenv('GAME_SERVICE_TOKEN');
+        $provided = (string) $r->header('X-Service-Token', '');
+        if($configured === '' || $provided === '' || !hash_equals($configured, $provided)) {
+            return response()->json(['error' => 'Invalid Request'], 403);
+        }
+
+        return $this->generateFloat();
+    }
+
+    private function generateFloat() {
 		$profit = Profit::calc();
         $lastZero = Crash::where('multiplier', 1)->orderBy('id', 'desc')->first();
         if(!is_null($lastZero) && ($lastZero->id >= ($this->game->id+$this->secureInt(3, 10)))) return 1;
@@ -434,7 +451,7 @@ class CrashController extends Controller {
                 'msg' => 'Congratulations! You have multiplied your bet by x'. $float .' and get '. round($bet->price*$float, 2) .'$!'
             ];
 
-        } catch(Exception $e) {
+        } catch(\Exception $e) {
             DB::rollback();
             return [
                 'success' => false,
@@ -456,33 +473,49 @@ class CrashController extends Controller {
         try {
             foreach($bets as $bet) {
                 $user = DB::table('users')->where('fake', 0)->where('id', $bet->user_id)->first();
-                if(!is_null($user) && $bet->withdraw < $this->game->multiplier) {
-                    $user = User::where('fake', 0)->where('id', $bet->user_id)->first();
-					$user[$bet->balType] += round($bet->price*$bet->withdraw, 2);
-					
-					if($bet->balType == 'balance') {
-						$user->requery += round(($bet->price*$bet->withdraw)-$bet->price, 2);
-						$user->save();
-					}
-					
-					if($bet->balType == 'balance' && $user->ref_id) {
-						$ref = User::where('unique_id', $user->ref_id)->first();
-						if($ref) {
-							$ref_sum = round((($bet->price*$bet->withdraw) - $bet->price)/100*$this->settings->ref_perc, 2);
-							$ref->ref_money += $ref_sum;
-							$ref->ref_money_all += $ref_sum;
-							$ref->save();
+                if(is_null($user) || $bet->withdraw >= $this->game->multiplier) continue;
 
-							Profit::create([
-								'game' => 'ref',
-								'sum' => -$ref_sum
-							]);
-						}
-					}
+                $won = round($bet->price*$bet->withdraw, 2);
+
+                // Claim the auto-cashout atomically so a replayed newGame()
+                // cannot credit the same bet twice.
+                $claimed = DB::table('crash_bets')
+                        ->where('id', $bet->id)
+                        ->where('status', 0)
+                        ->update([
+                            'won' => $won,
+                            'status' => 1
+                        ]);
+                if(!$claimed) continue;
+
+                if($bet->balType == 'bonus') {
+                    DB::table('users')->where('id', $bet->user_id)->increment('bonus', $won);
+                    continue;
+                }
+
+                if($bet->balType != 'balance') continue;
+
+                DB::table('users')->where('id', $bet->user_id)->increment('balance', $won);
+                DB::table('users')->where('id', $bet->user_id)
+                    ->increment('requery', round(($bet->price*$bet->withdraw)-$bet->price, 2));
+
+                if($user->ref_id) {
+                    $ref = User::where('unique_id', $user->ref_id)->first();
+                    if($ref) {
+                        $ref_sum = round((($bet->price*$bet->withdraw) - $bet->price)/100*$this->settings->ref_perc, 2);
+                        $ref->ref_money += $ref_sum;
+                        $ref->ref_money_all += $ref_sum;
+                        $ref->save();
+
+                        Profit::create([
+                            'game' => 'ref',
+                            'sum' => -$ref_sum
+                        ]);
+                    }
                 }
             }
             DB::commit();
-        } catch(Exception $e) {
+        } catch(\Exception $e) {
             DB::rollback();
         }
 

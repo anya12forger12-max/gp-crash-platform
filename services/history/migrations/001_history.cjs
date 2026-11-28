@@ -28,6 +28,13 @@ const up = (pgm) => {
   pgm.createIndex("bet_history", ["round_id"], { name: "bet_history_round_idx" });
   // leaderboard aggregates by settled_at for the daily/weekly windows
   pgm.createIndex("bet_history", ["settled_at"], { name: "bet_history_settled_idx" });
+  // Top wins reads only settled, positive crash payouts and orders by the same
+  // three columns: keep that feed off a sort of the whole ledger.
+  pgm.sql(`
+    CREATE INDEX IF NOT EXISTS bet_history_top_wins_idx
+      ON bet_history (payout DESC, settled_at DESC, bet_id DESC)
+      WHERE status = 'cashed_out' AND payout > 0 AND game = 'crash'
+  `);
 
   // daily rollup so the leaderboard does not scan the whole ledger each request
   pgm.createTable(

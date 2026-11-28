@@ -356,7 +356,7 @@ Seed Data (pnpm seed)
 games: { code: 'crash', name: 'Crash', enabled: true }
 vip_tiers: Bronze (0), Silver, Gold, Platinum, Diamond with thresholds/rates from config
 platform_config: min_bet, max_bet, max_payout, house_edge (0.01), betting_window_ms (5000), tick_interval_ms (100), withdrawal_min, withdrawal_max, withdrawal_approval_threshold, deposit_confirmations, referral_depth, referral_percents, abnormal_win thresholds, shared_ip threshold
-One superadmin from env SEED_ADMIN_EMAIL / SEED_ADMIN_PASSWORD
+One superadmin from env SEED_ADMIN_EMAIL / SEED_ADMIN_PASSWORD / SEED_ADMIN_TOTP_SECRET (operator-enrolled)
 FILE: 04_REALTIME_EVENTS.md
 Real-Time & Events
 Part of the OpenCode build docs. Read 00_MASTER_INSTRUCTIONS.md first. The WebSocket protocol between app and server, and the internal event bus between services.

@@ -1,21 +1,22 @@
 import { useEffect, useState } from "react";
 import { useDispatch, useSelector } from "react-redux";
-import { Button, Card, ProgressBar } from "@gp/ui";
-import { Dice5, ShieldCheck, Zap, RefreshCw, Download, RotateCcw, Smartphone } from "lucide-react";
+import { BrandLogo, Button, Card } from "@gp/ui";
+import { NeoLoader } from "../../components/loading/loader.js";
+import { ShieldCheck, Zap, RefreshCw, Download, RotateCcw, Smartphone } from "lucide-react";
 import type { AppDispatch, RootState } from "../../app/store.js";
 import { sessionCleared, sessionRestored, errorRaised, hydrateStoredTokens, tokensHydrated } from "../../app/store.js";
 import { endpoints, isApkDownloadUrl, isVerifiableUpdate, type AppVersionAnswer } from "../../api/client.js";
+import { getAppInfo } from "../../lib/native-bridge.js";
 
 /**
- * Splash — 06_FRONTEND.md: logo + progress, native OTA check, mandatory update
- * progress, then stored token decides Home vs Login. Runs while the session
- * status is "idle" so the router never bounces a first-load visitor straight to
- * /login before the version check has happened.
+ * Splash — 06_FRONTEND.md: logo + indeterminate loader, native OTA check,
+ * mandatory update gate, then stored token decides Home vs Login. Runs while
+ * the session status is "idle" so the router never bounces a first-load visitor
+ * straight to /login before the version check has happened.
  */
 export function SplashScreen() {
   const dispatch = useDispatch<AppDispatch>();
   const accessToken = useSelector((s: RootState) => s.session.accessToken);
-  const [progress, setProgress] = useState(0.12);
   const [checking, setChecking] = useState(true);
   const [error, setError] = useState<string | null>(null);
   // A mandatory update means this client must not be allowed to continue: it is the
@@ -32,14 +33,11 @@ export function SplashScreen() {
 
   useEffect(() => {
     let cancelled = false;
-    // creep the bar so a slow network doesn't look like a hang
-    const ticker = setInterval(() => setProgress((p) => Math.min(0.9, p + 0.06)), 120);
 
     const run = async () => {
       setError(null);
       setBlocked(null);
       setChecking(true);
-      setProgress(0.12);
       try {
         // The real build version, injected from package.json. It used to be the
         // literal "1.0.0" while package.json said 0.1.0, so every OTA comparison ran
@@ -54,7 +52,12 @@ export function SplashScreen() {
         // and the stored-token check below still runs.
         let version: AppVersionAnswer | null = null;
         try {
-          version = await endpoints.appVersion(import.meta.env.VITE_APP_VERSION, import.meta.env.VITE_APP_VERSION);
+          // `current` is the web bundle built into this APK; `native` is the
+          // APK shell version from Capacitor. Passing the bundle version for
+          // both made the service compare min_native_version against the wrong
+          // number, so compatible shells were told to upgrade their APK.
+          const nativeVersion = (await getAppInfo()).version || import.meta.env.VITE_APP_VERSION;
+          version = await endpoints.appVersion(import.meta.env.VITE_APP_VERSION, nativeVersion);
         } catch (e) {
           if (!cancelled) dispatch(errorRaised(e instanceof Error ? e.message : "version check failed"));
         }
@@ -111,16 +114,13 @@ export function SplashScreen() {
         dispatch(sessionCleared());
       } finally {
         if (!cancelled) {
-          setProgress(1);
           setChecking(false);
-          clearInterval(ticker);
         }
       }
     };
     void run();
     return () => {
       cancelled = true;
-      clearInterval(ticker);
     };
   }, [dispatch, accessToken, attempt]);
 
@@ -134,12 +134,12 @@ export function SplashScreen() {
     return (
       <div className="app-atmosphere relative min-h-full">
         <div
-          className="relative z-10 flex min-h-full flex-col items-center justify-center gap-5 p-6"
+          className="pointer-events-auto relative z-10 flex min-h-full flex-col items-center justify-center gap-5 p-6"
           role="alertdialog"
           aria-labelledby="update-required"
           aria-describedby="update-required-detail"
         >
-          <span aria-hidden className="grid h-20 w-20 place-items-center rounded-[var(--radius-xl)] bg-[var(--grad-brand)] text-white shadow-glow">
+          <span aria-hidden className="grid h-20 w-20 place-items-center rounded-[var(--radius-xl)] bg-[var(--grad-brand)] text-[var(--brand-text)] shadow-glow">
             {native ? <Smartphone size={34} strokeWidth={1.8} /> : <RefreshCw size={32} strokeWidth={1.8} />}
           </span>
           <div className="text-center">
@@ -163,7 +163,7 @@ export function SplashScreen() {
           <div className="flex flex-wrap items-center justify-center gap-3">
             {canDownload ? (
               <a
-                className="inline-flex h-14 items-center justify-center gap-2 rounded-[var(--radius-lg)] bg-brand px-6 font-display text-[var(--text-lg)] font-bold text-white shadow-glow transition hover:-translate-y-0.5 hover:brightness-110 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--info)]"
+                className="inline-flex h-14 items-center justify-center gap-2 rounded-[var(--radius-lg)] bg-brand px-6 font-display text-[var(--text-lg)] font-bold text-[var(--brand-text)] shadow-glow transition hover:-translate-y-0.5 hover:brightness-110 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--info)]"
                 href={blocked.apkUrl}
                 target="_blank"
                 rel="noopener noreferrer"
@@ -191,35 +191,32 @@ export function SplashScreen() {
     <div className="app-atmosphere relative min-h-full">
       <span className="aurora-orb left-[-8%] top-[6%] h-64 w-64 bg-[var(--primary)]" />
       <span className="aurora-orb bottom-[4%] right-[-10%] h-72 w-72 bg-[var(--accent-2)]" />
-      <div className="relative z-10 flex min-h-full flex-col items-center justify-center gap-7 p-6">
+      <div className="pointer-events-auto relative z-10 flex min-h-full flex-col items-center justify-center gap-7 p-6">
         <div className="relative">
           <div aria-hidden className="orbit-ring absolute -inset-5 animate-spin-slow" />
-          <div
-            aria-hidden
-            className="grid h-24 w-24 animate-float place-items-center rounded-[var(--radius-xl)] text-white shadow-glow"
-            style={{ background: "var(--grad-brand)" }}
-          >
-            <Dice5 size={44} strokeWidth={1.8} />
-          </div>
+          <BrandLogo variant="loading" tone="auto" height={96} />
         </div>
         <div className="text-center">
-          <h1 className="font-display text-[var(--text-3xl)] font-extrabold tracking-tight">
-            NEON<span className="text-[var(--accent)]">VEGAS</span>
+          <h1 className="font-display text-[var(--text-3xl)] font-extrabold tracking-[var(--tracking-display)]">
+            Aviator<span className="text-[var(--brand-gold)]">.</span>
           </h1>
-          <p className="mt-1 text-[var(--text-sm)] text-[var(--text-muted)]" aria-live="polite">
+          <p className="mt-1 text-[10px] font-bold uppercase tracking-[var(--tracking-label)] text-[var(--brand-cyan)]">
+            NEON EMPIRE
+          </p>
+          <p className="mt-2 text-[var(--text-sm)] text-[var(--text-muted)]" aria-live="polite">
             {error ?? (checking ? "Checking for updates…" : "Ready")}
           </p>
         </div>
 
         <Card className="w-full max-w-xs p-4 shadow-lg">
-          <ProgressBar percent={progress * 100} label="Loading" />
+          {checking ? <NeoLoader variant="app" compact /> : null}
           <div className="mt-3 flex items-center justify-center gap-3">
             <span className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-[var(--text-muted)]">
               <ShieldCheck size={12} className="text-[var(--success)]" /> Provably fair
             </span>
             <span aria-hidden className="h-3 w-px bg-[var(--hairline)]" />
             <span className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-[var(--text-muted)]">
-              <Zap size={12} className="text-[var(--warning)]" /> demo credits only
+              <Zap size={12} className="text-[var(--warning)]" /> instant payouts
             </span>
           </div>
         </Card>

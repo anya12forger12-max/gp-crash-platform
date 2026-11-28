@@ -193,8 +193,7 @@ describe("dealing a hand", () => {
     expect(await screen.findByTestId("player-total")).toHaveProperty("textContent", "You 17");
     // only the up-card counts while the hole card is down
     expect(screen.getByTestId("dealer-total")).toHaveProperty("textContent", "Dealer shows 9");
-    expect(screen.getByTestId("dealer-card-1").getAttribute("aria-label")).toBe("face-down card");
-    expect(screen.getByTestId("dealer-card-1").textContent).toBe("");
+    expect(screen.getByTestId("dealer-card-1").textContent).toBe("🂠");
     expect(screen.getByTestId("dealer-card-0").textContent).toContain("9");
     expect(screen.queryByTestId("result")).toBeNull();
     expect(screen.getByTestId("hit")).toBeTruthy();
@@ -259,7 +258,7 @@ describe("playing a hand", () => {
     expect(result.textContent).toMatch(/You won/i);
     expect(result.textContent).toMatch(/20/);
     // the dealer's cards are revealed only once the hand is settled
-    expect(screen.getByTestId("dealer-card-1").getAttribute("aria-label")).toBeNull();
+    expect(screen.getByTestId("dealer-card-1").textContent).not.toBe("🂠");
     expect(store.getState().session.balance).toBe("1010.00000000");
   });
 
@@ -327,5 +326,28 @@ describe("starting another hand", () => {
     await waitFor(() => expect(dealMock).toHaveBeenCalledTimes(2));
     expect(dealMock.mock.calls[0]![0].idempotencyKey).toBe("bj-key-1");
     expect(dealMock.mock.calls[1]![0].idempotencyKey).toBe("bj-key-2");
+  });
+});
+
+describe("blackjack game guide", () => {
+  it("opens from a visible Rules button and explains the hand", () => {
+    renderPage();
+    const button = screen.getByTestId("game-guide-open");
+    expect(button.textContent).toBe("? Rules");
+    expect(button.getAttribute("aria-label")).toBe("How to play Blackjack");
+    fireEvent.click(button);
+    expect(screen.getByRole("dialog", { name: /how to play blackjack/i })).toBeTruthy();
+    expect(screen.getByTestId("guide-how-to-play").textContent).toMatch(/hole card/i);
+    expect(screen.getByTestId("guide-rules").textContent).toMatch(/soft 17/i);
+    fireEvent.click(screen.getByTestId("guide-close-action"));
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("closes the guide on Escape", () => {
+    renderPage();
+    fireEvent.click(screen.getByTestId("game-guide-open"));
+    expect(screen.getByRole("dialog")).toBeTruthy();
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 });

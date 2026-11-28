@@ -71,6 +71,10 @@ components:
         deviceId: { type: string, minLength: 8, maxLength: 128 }
         appVersion: { type: string, minLength: 1, maxLength: 32 }
         referralCode: { type: string }
+        ageConfirmed:
+          type: boolean
+          enum: [true]
+          description: explicit 18+ declaration; not identity evidence
     LoginBody:
       type: object
       required: [login, password, deviceId, appVersion]

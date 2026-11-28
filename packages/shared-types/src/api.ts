@@ -42,6 +42,12 @@ export const registerBodySchema = z.object({
   deviceId: z.string().min(8).max(128),
   appVersion: z.string().min(1).max(32),
   referralCode: z.string().optional(),
+  /**
+   * Explicit 18+ declaration. Optional so older clients and existing tests keep
+   * working; the web register screen requires the checkbox before submitting.
+   * It is not identity evidence and never sets an attestation to `verified`.
+   */
+  ageConfirmed: z.literal(true).optional(),
 });
 export type RegisterBody = z.infer<typeof registerBodySchema>;
 
@@ -116,6 +122,8 @@ export const walletDebitSchema = z.object({
     z.string().regex(/^[0-9A-HJKMNP-TV-Z]{26}$/i),
   ]).nullish(),
   idempotencyKey: z.string().min(8).max(128),
+  /** sid of the login that requested the movement, for the session limit */
+  sessionId: z.string().min(8).max(128).optional(),
 });
 export const walletCreditSchema = z.object({
   userId: idSchema,
@@ -136,6 +144,8 @@ export const walletCreditSchema = z.object({
     z.string().regex(/^[0-9A-HJKMNP-TV-Z]{26}$/i),
   ]).nullish(),
   idempotencyKey: z.string().min(8).max(128),
+  /** sid of the login that requested the movement, for the session limit */
+  sessionId: z.string().min(8).max(128).optional(),
 });
 
 // ---------- Game bets ----------
@@ -249,6 +259,38 @@ export interface BetHistoryEntry {
   placedAt: string;
   settledAt: string | null;
   seeds?: { clientSeed: string; nonce: number; serverSeedHash: string } | null;
+}
+
+/**
+ * A *feed* of individual settled wins, as the legacy Aviator Top tab had.
+ * This is deliberately distinct from the aggregated `/v1/leaderboard`: that
+ * ranks players by total payout, while this answers "who won the most on one
+ * bet in this period". Window names match the legacy day/month/year tabs and
+ * are rolling windows (1/30/365 whole UTC days ending tomorrow 00:00),
+ * not calendar months or years. Only crash bets feed this panel.
+ */
+export const topWinsPeriodSchema = z.enum(["day", "month", "year"]);
+export type TopWinsPeriod = z.infer<typeof topWinsPeriodSchema>;
+
+/** `?limit=` is documented as a closed integer range; refuse anything else. */
+export const topWinsLimitSchema = z.coerce.number().int().min(1).max(100).default(50);
+export type TopWinsLimit = z.infer<typeof topWinsLimitSchema>;
+
+export interface TopWinEntry {
+  /** Already masked by the service; no raw username or user id crosses the wire. */
+  username: string;
+  amount: Money;
+  multiplier: Money;
+  /** Gross payout, matching the legacy `betAmount * cashoutAt` figure. */
+  win: Money;
+  settledAt: string;
+}
+
+export interface TopWinsResponse {
+  period: TopWinsPeriod;
+  from: string;
+  to: string;
+  entries: TopWinEntry[];
 }
 
 // ---------- Vip ----------

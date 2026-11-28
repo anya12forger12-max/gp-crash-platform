@@ -106,6 +106,17 @@ export async function buildAuthService(opts: AuthBuildOptions): Promise<FastifyI
     return reply.code(200).send({ status: "ok", service: "auth" });
   });
 
+  // Readiness is dependency-aware: a pod with a broken DB connection must not
+  // receive traffic just because the HTTP server is up.
+  app.get("/ready", async (_req, reply) => {
+    try {
+      await repo.findByLogin("00000000-0000-0000-0000-000000000000");
+      return reply.code(200).send({ status: "ready" });
+    } catch {
+      return reply.code(503).send({ status: "not_ready", reason: "database unavailable" });
+    }
+  });
+
   const deny = (reply: FastifyReply, status: number, code: string, message: string, details?: string): FastifyReply => {
     const err: { code: string; message: string; details?: string } = { code, message };
     if (details) err.details = details;
@@ -218,6 +229,9 @@ export async function buildAuthService(opts: AuthBuildOptions): Promise<FastifyI
       username: user.username,
       referralCode: body.referralCode,
       deviceId: body.deviceId,
+      // An explicit declaration is not identity evidence and never sets an
+      // attestation to `verified`, but it is an auditable part of registration.
+      ageConfirmed: body.ageConfirmed === true,
     });
 
     return reply.code(201).send(

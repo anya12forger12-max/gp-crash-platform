@@ -1,9 +1,8 @@
 import { useEffect, useState } from "react";
 import { useSelector } from "react-redux";
 import { Button, Card, CopyField, EmptyState, SectionTitle, Skeleton, ErrorState, Stat, Money } from "@gp/ui";
-import { Clock3, Coins, Share2, Gift, Users } from "lucide-react";
+import { Share2, Gift, Users } from "lucide-react";
 import { api, type RootState } from "../helpers.js";
-import { ART, PageFrame, PageIntro } from "../../components/visual-system.js";
 
 interface ReferralInfo {
   code: string;
@@ -50,10 +49,10 @@ export function ReferralScreen() {
 
   const share = () => {
     if (!info) return;
-    const text = `Join me on NeonVegas — use my code ${info.code}: ${info.link}`;
+    const text = `Join me on Aviator — use my code ${info.code}: ${info.link}`;
     // native share sheet inside the APK, clipboard elsewhere
     if (navigator.share) {
-      void navigator.share({ title: "NeonVegas", text, url: info.link }).catch(() => undefined);
+      void navigator.share({ title: "Aviator", text, url: info.link }).catch(() => undefined);
     } else {
       void navigator.clipboard?.writeText(text);
     }
@@ -74,15 +73,15 @@ export function ReferralScreen() {
   if (error) return <ErrorState message={error} onRetry={load} />;
 
   return (
-    <PageFrame>
-      <PageIntro
-        eyebrow="Invite your circle"
-        title="Refer & earn"
-        artwork={ART.vip}
-        icon={<Gift size={22} aria-hidden />}
-        description="Your code, link and referral record — issued and calculated by the referral service."
-      />
-      <Card className="flex flex-col gap-3 p-4">
+    <div className="motion-enter flex flex-col gap-4 p-3">
+      <Card
+        className="flex flex-col gap-3 p-4"
+        style={{ background: "linear-gradient(135deg, color-mix(in srgb, var(--success) 16%, var(--surface)), var(--surface))" }}
+      >
+        <div className="flex items-center gap-2">
+          <Gift size={20} style={{ color: "var(--success)" }} />
+          <h1 className="text-[var(--text-lg)] font-bold">Refer & earn</h1>
+        </div>
         {info ? (
           <>
             <CopyField label="Your referral code" value={info.code} />
@@ -108,15 +107,15 @@ export function ReferralScreen() {
       {stats ? (
         <>
           <div className="grid grid-cols-2 gap-2">
-            <Stat icon={<Coins size={15} aria-hidden />} label="Total earned" value={<Money value={stats.totalEarned} size="sm" sign="none" />} />
-            <Stat icon={<Clock3 size={15} aria-hidden />} label="Ready to claim" value={<Money value={stats.pendingClaim} size="sm" sign="none" />} />
+            <Stat icon="💰" label="Total earned" value={<Money value={stats.totalEarned} size="sm" sign="none" />} />
+            <Stat icon="⏳" label="Ready to claim" value={<Money value={stats.pendingClaim} size="sm" sign="none" />} />
           </div>
 
           <Card className="flex flex-col gap-3 p-3">
             <SectionTitle>Your tiers</SectionTitle>
             {stats.tiers.length === 0 ? (
               <EmptyState
-                icon={<Users size={28} aria-hidden />}
+                icon="👥"
                 title="No referrals yet"
                 message="Share your code. You earn on every bet your referrals win."
               />
@@ -165,6 +164,6 @@ export function ReferralScreen() {
           <li>4. Claim whenever you like; commission goes straight to your balance.</li>
         </ul>
       </Card>
-    </PageFrame>
+    </div>
   );
 }

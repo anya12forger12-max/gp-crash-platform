@@ -1,6 +1,6 @@
 # The whole platform as one stack: 21 services, Postgres and Redis.
 #
-# The whole platform as one stack: 21 core services, Postgres, Redis and 3 imported extensions.
+# The whole platform as one stack: 21 core services, Postgres, Redis and 4 static/bot extensions.
 # adding a service or moving a port.
 #
 # Every value below is a LOCAL development value. Real deployments supply these
@@ -50,7 +50,7 @@ services:
     ports: ["3011:3011"]
     environment:
       ADMIN_JWT_SECRET: "local-admin-secret-0123456789abcdefghi"
-      ADMIN_JWT_TTL_MS: "1"
+      ADMIN_JWT_TTL_MS: "900000"
       ADMIN_RISK_URL: "http://admin-risk:3011"
       AUTH_URL: "http://auth:3001"
       CDN_BASE_URL: "http://cdn.localhost:9000"
@@ -69,6 +69,7 @@ services:
       REDIS_URL: "redis://redis:6379"
       SEED_ADMIN_EMAIL: "seed-seed-admin-email@example.test"
       SEED_ADMIN_PASSWORD: "LLLLLLLLLLLLLLLL"
+      SEED_ADMIN_TOTP_SECRET: "LLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLL"
       SERVICE_TOKEN: "local-internal-service-token-0123456789"
       SUPPORT_URL: "http://support-url.localhost:9999"
       TRUSTED_PROXY_IPS: "127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,fc00::/7,fe80::/10"
@@ -99,7 +100,7 @@ services:
       CRYPTO_PROVIDER_BASE_URL: "http://crypto-provider.localhost:4010"
       FIAT_PROVIDER_BASE_URL: "http://fiat-provider.localhost:4011"
       GAMEPLAY_RATE_LIMIT_MAX_REQUESTS: "60"
-      GAMEPLAY_RATE_LIMIT_WINDOW_MS: "1"
+      GAMEPLAY_RATE_LIMIT_WINDOW_MS: "60000"
       GAME_URL: "http://game:3003"
       HISTORY_URL: "http://history:3005"
       JWT_ACCESS_SECRET: "local-access-secret-0123456789abcdef"
@@ -152,7 +153,7 @@ services:
       OTP_HMAC_SECRET: "LLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLL"
       PAYMENT_URL: "http://payment:3006"
       RATELIMIT_MAX_REQUESTS: "120"
-      RATELIMIT_WINDOW_MS: "1"
+      RATELIMIT_WINDOW_MS: "60000"
       REDIS_URL: "redis://redis:6379"
       SERVICE_TOKEN: "local-internal-service-token-0123456789"
       TRUSTED_PROXY_IPS: "127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,fc00::/7,fe80::/10"
@@ -264,7 +265,7 @@ services:
       NODE_ENV: "production"
       PAYMENT_URL: "http://payment:3006"
       RATELIMIT_MAX_REQUESTS: "120"
-      RATELIMIT_WINDOW_MS: "1"
+      RATELIMIT_WINDOW_MS: "60000"
       REDIS_URL: "redis://redis:6379"
       SERVICE_TOKEN: "local-internal-service-token-0123456789"
       TRUSTED_PROXY_IPS: "127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,fc00::/7,fe80::/10"
@@ -373,6 +374,7 @@ services:
       HISTORY_URL: "http://history:3005"
       JWT_ACCESS_SECRET: "local-access-secret-0123456789abcdef"
       JWT_REFRESH_SECRET: "local-refresh-secret-0123456789abcdef"
+      LEADERBOARD_MASK: "true"
       NODE_ENV: "production"
       PAYMENT_URL: "http://payment:3006"
       REDIS_URL: "redis://redis:6379"
@@ -435,6 +437,7 @@ services:
     environment:
       ADMIN_JWT_SECRET: "local-admin-secret-0123456789abcdefghi"
       ADMIN_RISK_URL: "http://admin-risk:3011"
+      APK_DOWNLOAD_URL: ""
       AUTH_URL: "http://auth:3001"
       CDN_BASE_URL: "http://cdn.localhost:9000"
       CORS_ORIGIN: "http://localhost:5173"
@@ -448,8 +451,9 @@ services:
       NODE_ENV: "production"
       PAYMENT_URL: "http://payment:3006"
       RATELIMIT_MAX_REQUESTS: "120"
-      RATELIMIT_WINDOW_MS: "1"
+      RATELIMIT_WINDOW_MS: "60000"
       REDIS_URL: "redis://redis:6379"
+      REQUIRE_BUNDLE_CHECKSUM: "true"
       SERVICE_TOKEN: "local-internal-service-token-0123456789"
       TRUSTED_PROXY_IPS: "127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,fc00::/7,fe80::/10"
       WALLET_URL: "http://wallet:3002"
@@ -489,7 +493,7 @@ services:
       NODE_ENV: "production"
       PAYMENT_URL: "http://payment:3006"
       RATELIMIT_MAX_REQUESTS: "120"
-      RATELIMIT_WINDOW_MS: "1"
+      RATELIMIT_WINDOW_MS: "60000"
       REDIS_URL: "redis://redis:6379"
       SERVICE_TOKEN: "local-internal-service-token-0123456789"
       TRUSTED_PROXY_IPS: "127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,fc00::/7,fe80::/10"
@@ -798,12 +802,12 @@ services:
       HISTORY_URL: "http://history:3005"
       JWT_ACCESS_SECRET: "local-access-secret-0123456789abcdef"
       JWT_REFRESH_SECRET: "local-refresh-secret-0123456789abcdef"
-      MAX_ENTRIES: "1"
+      MAX_ENTRIES: "10000"
       NODE_ENV: "production"
       PAYMENT_URL: "http://payment:3006"
       PRIZE_TO_STAKE_MINIMUM: "0.5"
       RATELIMIT_MAX_REQUESTS: "120"
-      RATELIMIT_WINDOW_MS: "1"
+      RATELIMIT_WINDOW_MS: "60000"
       REDIS_URL: "redis://redis:6379"
       RESPONSIBLE_GAMING_URL: "http://responsible-gaming:3012"
       SERVICE_TOKEN: "local-internal-service-token-0123456789"
@@ -843,7 +847,7 @@ services:
       NODE_ENV: "production"
       PAYMENT_URL: "http://payment:3006"
       RATELIMIT_MAX_REQUESTS: "120"
-      RATELIMIT_WINDOW_MS: "1"
+      RATELIMIT_WINDOW_MS: "60000"
       REDIS_URL: "redis://redis:6379"
       SERVICE_TOKEN: "local-internal-service-token-0123456789"
       TRUSTED_PROXY_IPS: "127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,fc00::/7,fe80::/10"
@@ -881,8 +885,9 @@ services:
       NODE_ENV: "production"
       PAYMENT_URL: "http://payment:3006"
       RATELIMIT_MAX_REQUESTS: "120"
-      RATELIMIT_WINDOW_MS: "1"
+      RATELIMIT_WINDOW_MS: "60000"
       REDIS_URL: "redis://redis:6379"
+      RESPONSIBLE_GAMING_URL: "http://responsible-gaming:3012"
       SERVICE_TOKEN: "local-internal-service-token-0123456789"
       TRUSTED_PROXY_IPS: "127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,fc00::/7,fe80::/10"
       WALLET_URL: "http://wallet:3002"
@@ -900,6 +905,27 @@ services:
 
 
   # --- Imported gaming extensions -------------------------------------------
+  # Admin dashboard: static SPA on nginx. The documented admin.<domain> host
+  # must reach the dashboard, not admin-risk's JSON API. /v1/admin/* calls are
+  # proxied to the gateway by apps/admin/nginx.conf.
+  admin:
+    build:
+      context: ..
+      dockerfile: apps/admin/Dockerfile
+    image: gp/admin:local
+    restart: unless-stopped
+    networks: [gp]
+    ports: ["5174:80"]
+    depends_on:
+      api-gateway:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1/ >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+
   # Aviator client: static SPA on nginx. Its nginx config proxies the legacy
   # /api/* and /socket.io/* surfaces to the gateway, so the browser only ever
   # talks to one origin and never sees a service token.
@@ -980,6 +1006,7 @@ services:
       DB_PASSWORD: "${WIN2X_DB_PASSWORD:-win2x}"
       REDIS_HOST: redis
       REDIS_PORT: "6379"
+      GAME_SERVICE_TOKEN: "${WIN2X_GAME_SERVICE_TOKEN:-}"
       # Off by default: adminer.php exposes the full database and .env secrets.
       WIN2X_ADMINER_ENABLED: "${WIN2X_ADMINER_ENABLED:-false}"
     healthcheck:

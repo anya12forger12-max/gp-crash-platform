@@ -1,4 +1,5 @@
 import Decimal from "decimal.js";
+import type { TopWinEntry, TopWinsPeriod } from "@gp/shared-types";
 
 /**
  * Bet lifecycle as recorded in the history read model.
@@ -135,6 +136,44 @@ export function maskOrdered(
     ...(r.totalWagered === undefined ? {} : { totalWagered: r.totalWagered }),
     ...(r.bets === undefined ? {} : { bets: r.bets }),
     ...(r.bestStreak === undefined ? {} : { bestStreak: r.bestStreak }),
+  }));
+}
+
+/**
+ * Rolling window for the legacy Top feed: 1/30/365 whole UTC days ending
+ * tomorrow 00:00. This mirrors the original `/api/get-{day,month,year}-history`
+ * routes and keeps the same meaning as the existing rolling 7-day weekly board.
+ */
+export function topWinsWindow(period: TopWinsPeriod, now: Date): { from: Date; to: Date } {
+  const DAY_MS = 24 * 60 * 60 * 1000;
+  const days = period === "day" ? 1 : period === "month" ? 30 : 365;
+  const startOfToday = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+  const to = new Date(startOfToday + DAY_MS);
+  return { from: new Date(to.getTime() - days * DAY_MS), to };
+}
+
+/**
+ * Format already-filtered, already-ordered top-win rows into the public feed.
+ * Re-sorting here would discard the query's `payout, settled_at, bet_id` tie
+ * break and could throw on a malformed row after SQL had already ranked it.
+ */
+export function toTopWins(
+  rows: Array<{
+    username: string | null;
+    amount: string;
+    multiplier: string | null;
+    payout: string;
+    settledAt: string;
+  }>,
+  options: { mask?: boolean } = {},
+): TopWinEntry[] {
+  const mask = options.mask ?? true;
+  return rows.map((r) => ({
+    username: mask ? maskUsername(r.username) : (r.username ?? "***"),
+    amount: r.amount,
+    multiplier: r.multiplier ?? "0.00",
+    win: r.payout,
+    settledAt: r.settledAt,
   }));
 }
 

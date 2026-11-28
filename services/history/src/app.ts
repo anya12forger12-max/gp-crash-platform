@@ -2,15 +2,33 @@ import { registerErrorHandler } from "@gp/config";
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
 import cors, { type FastifyCorsOptions } from "@fastify/cors";
 import { randomUUID } from "node:crypto";
-import { ERROR_CODES, type ApiErrorResponse, type ApiSuccessResponse, serviceTokenOk } from "@gp/shared-types";
+import {
+  ERROR_CODES,
+  type ApiErrorResponse,
+  type ApiSuccessResponse,
+  serviceTokenOk,
+  topWinsLimitSchema,
+  topWinsPeriodSchema,
+  type TopWinsResponse,
+} from "@gp/shared-types";
 import type { HistoryEnv } from "./env.js";
 import {
   LEADERBOARD_CATEGORIES,
+  TOP_WINS_GAME,
   type HistoryRepository,
   type BetHistoryRow,
   type LeaderboardCategory,
 } from "./repo.js";
-import { isBetStatus, maskOrdered, periodWindow, rankWinners, summarise, type LeaderboardPeriod } from "./history.js";
+import {
+  isBetStatus,
+  maskOrdered,
+  periodWindow,
+  rankWinners,
+  summarise,
+  toTopWins,
+  topWinsWindow,
+  type LeaderboardPeriod,
+} from "./history.js";
 
 declare module "fastify" {
   interface FastifyRequest {
@@ -179,6 +197,36 @@ export async function buildHistoryService(deps: HistoryAppDeps): Promise<Fastify
     return reply.code(200).send(
       success({ period, from: from.toISOString(), to: to.toISOString(), analytics: await repo.gameAnalytics(from, to) }, reqId(req)),
     );
+  });
+
+  // ---- GET /v1/leaderboard/top-wins ----
+  // The legacy Aviator Top tab was a feed of individual wins, not the aggregated
+  // player ranking below. It is a separate route so neither contract is quietly
+  // changed: `period` is a closed enum and an unknown value is a 400, not a
+  // silent fall back to "today".
+  app.get("/v1/leaderboard/top-wins", async (req, reply) => {
+    const q = req.query as { period?: string; limit?: string };
+    const parsed = topWinsPeriodSchema.safeParse(q.period ?? "day");
+    if (!parsed.success) {
+      return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "period must be day, month or year");
+    }
+    const period = parsed.data;
+    const limited = topWinsLimitSchema.safeParse(q.limit);
+    if (!limited.success) {
+      return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "limit must be an integer between 1 and 100");
+    }
+    const limit = limited.data;
+    const { from, to } = topWinsWindow(period, new Date());
+    const rows = await repo.topWins(from, to, limit, TOP_WINS_GAME);
+    const response: TopWinsResponse = {
+      period,
+      from: from.toISOString(),
+      to: to.toISOString(),
+      // Masking is part of this route's contract, not a deployment toggle:
+      // the aggregated leaderboard may opt out, this public feed may not.
+      entries: toTopWins(rows, { mask: true }),
+    };
+    return reply.code(200).send(success(response, reqId(req)));
   });
 
   // ---- GET /v1/leaderboard ----
