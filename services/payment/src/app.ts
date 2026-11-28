@@ -105,7 +105,14 @@ export interface PaymentAppDeps {
      * request and a larger one on review, and neither charged anything -- so the balance a
      * player sees never fell, however many withdrawals had been paid out.
      */
-    debit(input: { userId: string; amount: string; type: string; idempotencyKey: string }): Promise<{ ok: boolean; code?: string; message?: string }>;
+    debit(input: {
+      userId: string;
+      amount: string;
+      type: string;
+      referenceType: string;
+      referenceId: string;
+      idempotencyKey: string;
+    }): Promise<{ ok: boolean; code?: string; message?: string }>;
     /**
      * Current withdrawable (main) balance, used by the withdrawal risk score.
      * `null` means the balance could not be read; the caller must then fail
@@ -505,10 +512,17 @@ export async function buildPaymentService(deps: PaymentAppDeps): Promise<Fastify
         if (!deps.wallet) {
           return deny(reply, 503, ERROR_CODES.SERVICE_UNAVAILABLE, "wallet not configured");
         }
+        // Allocate the payment id up front so the ledger movement can
+        // reference the row it pays for. walletDebitSchema requires
+        // referenceType and a uuid referenceId; omitting them made the real
+        // wallet reject every withdrawal debit with 400.
+        const paymentId = randomUUID();
         const taken = await deps.wallet.debit({
           userId: req.payment!.userId,
           amount,
           type: "withdrawal",
+          referenceType: "payment",
+          referenceId: paymentId,
           idempotencyKey: withdrawalDebitKey(`requested:${idempotencyKey}`),
         });
         if (!taken.ok) {
@@ -516,6 +530,7 @@ export async function buildPaymentService(deps: PaymentAppDeps): Promise<Fastify
           // become a "withdrawal approved" row an operator would pay out
           return deny(reply, 422, taken.code ?? ERROR_CODES.INSUFFICIENT_FUNDS, taken.message ?? "withdrawal could not be taken");
         }
+        expectedInput.id = paymentId;
       }
       const created = await createIdempotent({ ...expectedInput, status });
       if ("conflict" in created) {
@@ -867,6 +882,8 @@ export async function buildPaymentService(deps: PaymentAppDeps): Promise<Fastify
         userId: row.userId,
         amount: row.amount,
         type: "withdrawal",
+        referenceType: "payment",
+        referenceId: row.id,
         idempotencyKey: withdrawalDebitKey(row.id),
       });
       if (!taken.ok) {

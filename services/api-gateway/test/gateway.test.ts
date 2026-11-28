@@ -66,6 +66,19 @@ describe("api-gateway", () => {
     await app.close();
   });
 
+  it("serves the documented OpenAPI document anonymously at /docs", async () => {
+    const app = await buildGateway({ responsibleGaming: async () => ({ allowed: true }), env, redis: new Redis() });
+    const res = await app.inject({ method: "GET", url: "/docs" });
+    expect(res.statusCode).toBe(200);
+    expect(res.headers["content-type"]).toContain("application/json");
+    // The spec is assembled from the checked-in service files, not a second
+    // hand-maintained document at process.cwd(), which the image does not have.
+    expect(res.json().openapi).toBe("3.0.3");
+    expect(res.json().paths).toHaveProperty("/v1/health");
+    expect(res.json().paths).toHaveProperty("/v1/payments/withdraw");
+    await app.close();
+  });
+
   it("reports /v1/health with redis down", async () => {
     const proxy = fakeUpstream({});
     const app = await buildGateway({ responsibleGaming: async () => ({ allowed: true }), env, redis: { ping: async () => { throw new Error("down"); } } as never, proxy });

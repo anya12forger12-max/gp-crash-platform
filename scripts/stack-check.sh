@@ -98,12 +98,13 @@ fi
 echo "stack check passed ($(grep -c '^  [a-z-]*:$' infra/docker-compose.stack.yml) blocks, every service has a healthcheck)"
 
 python3 - <<'PY'
-import pathlib, re, sys, yaml
+import os, pathlib, re, sys, yaml
 
 stack = yaml.safe_load(pathlib.Path("infra/docker-compose.stack.yml").read_text())
-prod_file = pathlib.Path("infra/docker-compose.prod.yml")
+# Tests can point this at a modified copy without touching the tracked file.
+prod_file = pathlib.Path(os.environ.get("PROD_COMPOSE_FILE", "infra/docker-compose.prod.yml"))
 if not prod_file.is_file():
-    print("  infra/docker-compose.prod.yml is missing", file=sys.stderr)
+    print(f"  {prod_file} is missing", file=sys.stderr)
     sys.exit(1)
 prod = yaml.safe_load(prod_file.read_text())
 services = prod.get("services") or {}

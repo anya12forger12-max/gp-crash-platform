@@ -55,10 +55,10 @@ OPTIONAL = {
 # shared internal secrets for a LOCAL stack. Development values only; the production
 # shape is documented in .env.example and supplied by the environment.
 COMMON = {
-    "SERVICE_TOKEN": "local-internal-service-token-0123456789",
-    "JWT_ACCESS_SECRET": "local-access-secret-0123456789abcdef",
-    "JWT_REFRESH_SECRET": "local-refresh-secret-0123456789abcdef",
-    "ADMIN_JWT_SECRET": "local-admin-secret-0123456789abcdefghi",
+    "SERVICE_TOKEN": "${SERVICE_TOKEN:?set SERVICE_TOKEN in .env (see .env.example)}",
+    "JWT_ACCESS_SECRET": "${JWT_ACCESS_SECRET:?set JWT_ACCESS_SECRET in .env (see .env.example)}",
+    "JWT_REFRESH_SECRET": "${JWT_REFRESH_SECRET:?set JWT_REFRESH_SECRET in .env (see .env.example)}",
+    "ADMIN_JWT_SECRET": "${ADMIN_JWT_SECRET:?set ADMIN_JWT_SECRET in .env (see .env.example)}",
     # Derived schemas declare this as a plain string, so the generic 32-L
     # placeholder would be parsed as a CIDR and reject every proxy hop. Use
     # the same private ranges @gp/config trusts in code.
@@ -125,8 +125,31 @@ def numeric_default(expr):
         value *= int(factor.strip())
     return str(value)
 
+# Shared secrets are never written into the generated stack. The compose file
+# references the operator's environment instead, so a leaked checkout cannot
+# leak a usable credential and a missing value fails at startup rather than
+# silently running with an empty one.
+SECRET_KEYS = {
+    "SERVICE_TOKEN",
+    "JWT_ACCESS_SECRET",
+    "JWT_REFRESH_SECRET",
+    "ADMIN_JWT_SECRET",
+    "OTP_HMAC_SECRET",
+    "SEED_ADMIN_EMAIL",
+    "SEED_ADMIN_PASSWORD",
+    "SEED_ADMIN_TOTP_SECRET",
+    "CRYPTO_WEBHOOK_SECRET",
+    "CRYPTO_PROVIDER_WEBHOOK_SECRET",
+    "FIAT_WEBHOOK_SECRET",
+    "FIAT_PROVIDER_WEBHOOK_SECRET",
+    "PAYOUT_API_TOKEN",
+}
+
 def value_for(key, rule):
     """A value that satisfies the zod rule beside the key."""
+    if key in SECRET_KEYS:
+        # Require the operator's value; do not embed a usable default.
+        return "${" + key + ":?set " + key + " in .env (see .env.example)}"
     if key.endswith("_URL"):
         # `OTA_URL` names the `ota` service; the constant is upper case and the
         # service name is not, so a plain lookup misses every one of them
@@ -197,7 +220,7 @@ lines = [
 "    image: postgres:16-alpine",
 "    environment:",
 "      POSTGRES_USER: gp",
-"      POSTGRES_PASSWORD: gp_dev_password",
+"      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env (see .env.example)}",
 "      POSTGRES_DB: gp",
 "    ports: [\"5432:5432\"]",
 "    networks: [gp]",
@@ -243,7 +266,10 @@ for svc in sorted(port_of):
     schema = schema_of(svc)
     has_db = schema is not None
     if has_db:
-        env["DATABASE_URL"] = f"postgres://gp:gp_dev_password@postgres:5432/gp?options=-csearch_path%3D{schema}"
+        # Keep this interpolation free of `:`/`?` so urlparse in stack-check can
+        # read `options=-csearch_path%3D...`; the required POSTGRES_PASSWORD
+        # entry above still makes a missing value fail at compose interpolation.
+        env["DATABASE_URL"] = f"postgres://gp:${{POSTGRES_PASSWORD}}@postgres:5432/gp?options=-csearch_path%3D{schema}"
     env["REDIS_URL"] = "redis://redis:6379"
     # COMMON goes last: several services take the required secrets from
     # `baseEnvSchema` in @gp/config rather than declaring them locally, so a
