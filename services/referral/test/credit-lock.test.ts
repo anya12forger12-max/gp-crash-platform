@@ -17,7 +17,7 @@ function fakeRedis() {
     eval: async (...args: unknown[]) => {
       evals.push(args);
       // Mirrors the Lua compare-and-delete guard.
-      const [, , key, token] = args as [string, number, string, string];
+      const [, , _key, token] = args as [string, number, string, string];
       if (stored === token) stored = null;
       return 1;
     },
@@ -29,7 +29,6 @@ describe("RedisCreditLock", () => {
   it("holds a shared, expiring lock across the task and releases it afterwards", async () => {
     const { redis, sets, evals, peek } = fakeRedis();
     const lock = new RedisCreditLock(redis);
-    let releasedDuringTask = false;
     const result = await lock.withReferrerLock("referrer-1", async () => {
       expect(peek()).not.toBeNull();
       return 42;
@@ -38,7 +37,6 @@ describe("RedisCreditLock", () => {
     expect(result).toBe(42);
     expect(sets[0]!.key).toBe("referral:credit-lock:referrer-1");
     expect(sets[0]!.args).toEqual(["PX", 30_000, "NX"]);
-    expect(releasedDuringTask).toBe(false);
     expect(evals).toHaveLength(1);
     expect(peek()).toBeNull();
   });
