@@ -19,54 +19,104 @@ still blocked on inputs outside this repository. The governing constraints were:
 
 ## Verified state
 
-`main` is verified at `fc94748f` (PR #46). The full gate chain
-(`pnpm -r lint && pnpm -r typecheck && pnpm -r test && pnpm -r build`), the
-predeploy script, `stack-check.sh`, `stack-check-gate.test.sh`, `k8s-check.sh`
-and the six deploy-readiness checks all pass. The web suite is
-38 files / 332 tests; the gateway suite is 7 files / 163 tests. The merged
-motion and demo-tunnel Host regressions remain present.
+`main` is verified at `634c27e8` (PR #59). The following all pass on that exact
+tree:
+
+- `pnpm -r lint && pnpm -r typecheck && pnpm -r test && pnpm -r build`
+- Root release/OTA tests: `vitest run test/ota-publish.test.ts
+  test/release-workflows.test.ts` — 2 files / 14 tests
+- `scripts/deploy-readiness-check.test.mjs` — 9/9 tests
+- `scripts/predeploy/predeploy.sh` — PASS
+- `scripts/stack-check.sh`, `scripts/stack-check-gate.test.sh`,
+  `scripts/compose-drift-check.sh`, `scripts/k8s-check.sh`,
+  `scripts/deploy-readiness-check.mjs` — PASS
+
+Representative suite totals: web 48 files / 396 tests, API gateway 8 files /
+187 tests, referral 47 tests, tournaments 69 tests. The merged motion and
+demo-tunnel Host regressions remain present.
 
 ## Landed work
+
+### Motion, UI and component system
 
 | Item | Disposition | Notes |
 |---|---|---|
 | PR #27 — NEON-2077 component system | Merged (`8d82a5ea`) | Shared UI primitives; no backend or money changes. |
 | PR #28 — NEO-2077 motion engine | Merged (`7f5d320d`) | Docs and gates completed alongside the engine. |
+| PR #35 — NEON accessibility/adoption | Reconciled via PR #39 (`6120728d`) | Main’s motion structures win; PR #35’s contrast helpers, focus/tap fixes, ARIA corrections and shared `Sheet` adoption are kept. |
+| PR #31 — cinematic public homepage | Merged externally (`c296d10e`) | Reopened after being closed; final tree was accepted and re-verified rather than reverted. Its landing copy was clarified by PR #48: the demo is informational and never places a bet, moves a wallet or opens a socket. |
+| PR #41 — cinematic demo/signed-APK tree | Closed as superseded | It conflicted with main and bundled unrelated dependency/branding rewrites. |
+| PR #48 — component, PDF UX and operator leftovers | Merged externally (`e037cf98`) | Scene-art colours tokenised; shared `BettingControls`, guarded `C` cash-out shortcut, opt-in sound cue, support link and local-only reality-check card. No gameplay, wallet, route or test-ID contract changed. |
+
+### Money, auth and gameplay hardening
+
+| Item | Disposition | Notes |
+|---|---|---|
 | PR #14 — admin-risk peer path encoding | Merged (`f91331cb`) | Path segments are encoded before proxying. |
 | PR #25 — auth return-path external destinations | Merged (`40ec65bd`) | Lint fix applied on the PR branch before merge. |
 | PR #32 — responsible-gaming exclusion sessions | Merged (`a18a34a0`) | Sessions revoked before an exclusion is reported active. |
 | PR #33 — generated-stack credentials | Merged (`15023b31`) | Usable credentials are no longer shipped by the generator. |
-| PR #18 — production compose safety gate | Merged (`537abac1`) | Required-tag gate restored. |
-| PR #34 — withdrawal/account/gateway defects | Merged externally (`aef7fde8`) | Audited: hardened token handling, `WithdrawalIdempotencyKey` contract and payment references retained. Its tree was not taken wholesale. |
-| PR #36 / #37 — deploy example and stack-check cleanup | Merged (`635d5ee8`, `1fc4543c`) | Env password alignment and deduplicated assertions; both verified. |
-| PR #35 — NEON accessibility/adoption | Reconciled via PR #39 (`6120728d`) | Conflict-resolved onto current main: main’s motion structures win; PR #35’s contrast helpers, focus/tap fixes, ARIA corrections and shared `Sheet` adoption are kept. |
-| PR #26 — demo-tunnel host/header hardening | Reconciled via PR #39 | `GP_DEMO_TUNNEL=1` requires one exact `GP_DEMO_TUNNEL_HOST`; `/v1` and `/ws` strip client `X-Real-IP`/`X-Forwarded-For`. Eight regression tests added. Main’s obfuscator was preserved. |
-| PR #4 — dev-readiness fixes | Reconciled via PR #39 | `optimizeDeps.esbuildOptions.target: "es2022"` in web/admin, crash-canvas rejection handled with a DOM fallback, admin favicon, README service table aligned to the declared 21 services. |
 | PR #38 — tournament settlement | Merged (`d1235f65`) | Settlement scoring is exactly-once and win-only. |
-| PR #21 — Aviator reference API and generic fixes | Generic fixes ported via PR #43 (`ce93e180`); full tree merged externally (`48c336e5`) | Gateway raw webhook/signature forwarding, `Idempotency-Key` replay hardening, anonymous rate-limited password recovery and Docker readiness landed first. The later full-tree merge added the Aviator reference API, its rollback/stake-cap fixes from #23, and new UI/i18n contracts; final gates pass and motion tests are preserved. |
-| PR #44 — deployment and money-control regressions | Merged externally (`1332b099`) | Audited as part of final verification; deploy workflows, OTA publishing, realtime sockets, referral/referral-repo and responsible-gaming repo fixes pass all gates and deploy checks. |
-| PR #42 — pinned Vite demo-tunnel Host guard | Merged (`2cc22b65`) | Vite 5.4.8 ignores `server.allowedHosts`; a serve-only plugin now rejects foreign Host headers and WebSocket upgrades at runtime, with 13 focused regressions. |
-| PR #46 — bounded raw signed bodies | Merged (`fc94748f`) | The webhook/operator `preParsing` hook now rejects oversized declared lengths and caps incremental chunked reads at 1 MiB, closing an unauthenticated memory-exhaustion path without changing the bytes used for HMAC verification. |
+| PR #34 — withdrawal/account/gateway defects | Merged externally (`aef7fde8`) | Audited: hardened token handling, `WithdrawalIdempotencyKey` contract and payment references retained. Its tree was not taken wholesale. |
+| PR #21 — Aviator reference API and generic fixes | Generic fixes ported via PR #43 (`ce93e180`); full tree merged externally (`48c336e5`) | Gateway raw webhook/signature forwarding, `Idempotency-Key` replay hardening, anonymous rate-limited password recovery and Docker readiness landed first; the full tree was re-verified afterwards. |
+| PR #36 / #37 — deploy example and stack-check cleanup | Merged (`635d5ee8`, `1fc4543c`) | Env password alignment and deduplicated assertions. |
+| PR #42 — pinned Vite demo-tunnel Host guard | Merged (`2cc22b65`) | A serve-only plugin rejects foreign Host headers and WebSocket upgrades at runtime, with 13 focused regressions. |
+| PR #46 — bounded raw signed bodies | Merged (`fc94748f`) | Oversized declared lengths and chunked reads are capped at 1 MiB without changing HMAC-verified bytes. |
+| PR #49 — admin sockets/withdrawal authority | Merged (`a543dce6`) | Admin socket and withdrawal authority changes plus deploy-readiness updates; re-verified end to end. |
+| PR #53 — atomic cross-identifier registration | Merged (`296b1a2b`) | A transactional claim makes concurrent username/email/phone registrations non-enumerating and authoritative. |
+| PR #57 — referral, Host bypass and image builds | Merged externally (`ec52cfe4`) | In-process referral credit serialisation, Host-guard repair and Docker patch/tarball build fixes. |
+| PR #59 — cross-pod referral credit lock | Merged (`634c27e8`) | Shared Redis `SET NX` lock with compare-and-delete release; claim and batch re-read under the same lock, so overlapping pods cannot pay the same commission set twice. Deploy-readiness assertions updated. |
+| PR #58 — tournament rate-limit test isolation | Merged (`00b49d90`) | The loss-window test uses the harness’s high limit, removing a shared-counter source of flaky 429s. |
+
+### Deployment and release gates
+
+| Item | Disposition | Notes |
+|---|---|---|
+| PR #18 — production compose safety gate | Merged (`537abac1`) | Required-tag gate restored. |
+| PR #26 — demo-tunnel host/header hardening | Reconciled via PR #39 | `GP_DEMO_TUNNEL=1` requires one exact host; `/v1` and `/ws` strip client IP headers. |
+| PR #4 — dev-readiness fixes | Reconciled via PR #39 | Vite target, crash-canvas DOM fallback, admin favicon and README service table. |
+| PR #44 — deployment and money-control regressions | Merged externally (`1332b099`) | Deploy workflows, OTA publishing, sockets, referral/repo and responsible-gaming fixes pass all gates and deploy checks. |
+| PR #45 / #47 — docs refreshes | Merged (`5d1dc98b`, `102af914`) | Early remediation and motion evidence snapshots. |
+| PR #50 — optional credentials in generated stacks | Merged (`ff575a55`) | `OTP_DELIVERY_TOKEN`, `OPERATOR_API_KEY` and `OPERATOR_WEBHOOK_SECRET` are environment references, not fabricated `LLLL...` values. |
+| PR #51 — final NEO-2077 report | Merged (`dc645a0d`) | Cinematic verification record. |
+| PR #55 — deploy gates after homepage merge | Merged (`1bbf976f`) | Regenerated Compose/K8s manifests, personalization `/ready` route with regression test, AWS SigV4 test-vector allowlist. |
+| PR #52 — operator OTP config in generated stack | Merged (`7c123c4f`) | Required mode/URL are operator-supplied; generator-based port keeps committed Compose files reproducible. |
+| PR #54 — HTTPS before OTA service token | Merged (`f28fa5f3`) | Remote registration targets must be HTTPS; loopback dev remains allowed. |
+| PR #56 — generated Compose drift gate | Merged (`07a68ebe`) | Regenerates both Compose files in a temporary worktree and diffs; a hand-edited stack is rejected. |
+| PR #60 — robots.txt and CI reconciliation | Merged (`9566bd98`) | Static SEO file plus post-merge CI evidence; no application behaviour change. |
+
+### Opt-in operator bridge (PR #48)
+
+- `OPERATOR_INTEGRATION_ENABLED=false` by default; partial configuration is a
+  startup error, and production launch/callback URLs must be HTTPS.
+- The runtime only mirrors already-committed `bet.placed`/`bet.settled` events
+  into an idempotent outbox with signed callbacks, retry/backoff/dead-lettering
+  and hash-chained failure audits. It never writes a wallet balance.
+- Money remains an exactly-8-decimal string, event ids are deterministic
+  UUIDv4-shaped values, and outbox reads are finance/superadmin only.
+- Live launch and settlement delivery remain disabled until `docs/TODO_HUMAN.md`
+  §G (G1–G8) supplies the operator role, money model, URLs, secrets, audit admin
+  and retry policy. No secret or live endpoint is configured in this repo.
 
 ## Scope decisions and closed PRs
 
 - **PR #21 was merged externally after the focused ports landed.** The
   individually verified fixes from #43 remained intact; the full tree was then
-  accepted as `48c336e5` and re-verified end to end. Its rollback/stake-cap
-  fixes from #23 arrived with that branch, not as a separate main PR.
-- **PR #31 was closed as superseded.** It bypassed the canonical
-  `gp.motion.v1` preferences and duplicated the merged motion landing/test
-  contract; its unique accessibility ideas were reconciled through PR #39.
-- **PR #41 was closed as superseded.** Its 510-file cinematic demo/signed-APK
-  tree conflicted with main and bundled unrelated dependency/branding rewrites;
-  the applicable security and deployment fixes landed individually above.
-- **PR #29 was closed as already satisfied.** Main requires `IMAGE_TAG` via a
-  `${IMAGE_TAG:?required}` interpolation in production compose and enforces it
-  in `scripts/stack-check.sh`; the PR targeted a differently named variable on
-  the divergent lineage.
-- **PR #34 / PR #4 trees were not taken wholesale.** Both would weaken the
+  accepted as `48c336e5` and re-verified end to end.
+- **PR #31 was merged externally after being reopened.** It is not treated as a
+  superseded tree now; its final tree was accepted and its landing copy was
+  clarified by PR #48.
+- **PR #29 and PR #41 remain closed as superseded.** #29 targeted a differently
+  named required-tag variable on a divergent lineage; #41 bundled unrelated
+  dependency/branding rewrites.
+- **PR #34 and PR #4 trees were not taken wholesale.** Both would weaken the
   merged security posture or drop merged motion work; only individually
   verified changes were ported.
+- **Stale PR branches were not accepted wholesale.** PR #52 and #56 acquired
+  older trees that would have removed security gates; only their small,
+  generator/test-only changes were ported and verified. PR #54 and #59 were
+  rebased onto current `main`, with missing deployment guards added before
+  merge.
 
 ## Remaining gaps and external inputs
 
@@ -78,15 +128,18 @@ motion and demo-tunnel Host regressions remain present.
 - **GitHub Actions cannot run** until the account billing/spending limit is
   fixed. Local gates and predeploy are the authoritative evidence in the
   meantime.
-- The main web bundle is ~986–988 kB raw / ~330 kB gzip, above the 500 kB
-  warning threshold; this is pre-existing and outside the motion scope.
+- The earlier ~986–988 kB monolithic web chunk warning is resolved by the
+  landed code splitting: the final build’s largest web chunk is 402.31 kB raw /
+  133.30 kB gzip, and no chunk-size warning is emitted.
+- **Live operator launch/settlement is intentionally disabled** pending
+  `docs/TODO_HUMAN.md` §G. The contract, env gate, runtime and tests are in
+  place; no external operator endpoint or real money rail is contacted.
 
 ## Follow-up checklist
 
 1. Supply real admin office/VPN CIDRs, then enable and verify the allowlist.
 2. Restore GitHub Actions billing and re-run the same gate chain in CI.
 3. Profile motion on real low-end devices if that hardware becomes available.
-4. The divergent demo PR lineage is retired: #29/#31/#41 are closed and #21
-   was merged externally after its applicable fixes were ported; do not reopen
-   the superseded trees.
+4. Supply `docs/TODO_HUMAN.md` §G inputs before enabling the operator bridge;
+   keep it disabled until then.
 5. Keep documentation and deploy checks current when new verified fixes land.
