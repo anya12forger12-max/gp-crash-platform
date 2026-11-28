@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -66,6 +66,29 @@ describe("public landing", () => {
     // The one counter that remains is labeled as a simulated demo value.
     expect(screen.getByText(/live demo jackpot/i)).toBeTruthy();
     expect(pageText).toMatch(/simulated counter/i);
+  });
+
+  it("keeps a toast's dismissal clock running across unrelated re-renders", () => {
+    vi.useFakeTimers();
+    try {
+      const view = renderLanding();
+      fireEvent.click(screen.getByRole("button", { name: /claim demo credits/i }));
+      expect(screen.getByRole("status")).toBeTruthy();
+
+      // The old inline onDismiss changed identity on every render, so this
+      // cancelled the 2400 ms timer and re-armed it from zero.
+      act(() => vi.advanceTimersByTime(1200));
+      view.rerender(
+        <MemoryRouter>
+          <LandingScreen />
+        </MemoryRouter>,
+      );
+      act(() => vi.advanceTimersByTime(1300));
+
+      expect(screen.queryByRole("status")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("announces demo toast messages without intercepting the keyboard", () => {

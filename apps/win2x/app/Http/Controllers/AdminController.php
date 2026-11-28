@@ -546,9 +546,13 @@ class AdminController extends Controller {
     
     public function socketStart() {
         putenv('HOME='.storage_path('app'));
-        $start_socket = new Process('pm2 start '.storage_path('bot/app.js'));
+        // symfony/process v8 (pinned in composer.lock) requires an array
+        // command: the string form throws TypeError before pm2 is invoked, so
+        // this admin action always returned 500. Array form also avoids shell
+        // quoting of the storage path. run() replaces the old run()+start(),
+        // which launched pm2 twice.
+        $start_socket = new Process(['pm2', 'start', storage_path('bot/app.js')]);
         $start_socket->run();
-        $start_socket->start();
 
     	return response()->json([
             'type'	=> 'success',
@@ -558,11 +562,13 @@ class AdminController extends Controller {
     
     public function socketStop() {
         putenv('HOME='.storage_path('app'));
-        $stop_socket = new Process('pm2 stop '.storage_path('bot/app.js')); 
-        $dell_proc = new Process('pm2 delete app'); 
+        $stop_socket = new Process(['pm2', 'stop', storage_path('bot/app.js')]);
+        $dell_proc = new Process(['pm2', 'delete', 'app']);
 
-        $stop_socket->start(); 
-        $dell_proc->start();
+        // Run in order: starting both asynchronously let `delete` win the race
+        // against `stop`.
+        $stop_socket->run();
+        $dell_proc->run();
 
     	return response()->json([
             'type'	=> 'success',
