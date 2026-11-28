@@ -19,11 +19,11 @@ still blocked on inputs outside this repository. The governing constraints were:
 
 ## Verified state
 
-`main` is verified at `197dc0dc` (PR #40). The full gate chain
+`main` is verified at `2cc22b65` (PR #42). The full gate chain
 (`pnpm -r lint && pnpm -r typecheck && pnpm -r test && pnpm -r build`), the
 predeploy script, `stack-check.sh`, `stack-check-gate.test.sh`, `k8s-check.sh`
 and the six deploy-readiness checks all pass. The web suite is
-34 files / 298 tests, including the new demo-tunnel configuration regressions.
+35 files / 306 tests, including the runtime demo-tunnel Host regressions.
 
 ## Landed work
 
@@ -41,7 +41,10 @@ and the six deploy-readiness checks all pass. The web suite is
 | PR #35 — NEON accessibility/adoption | Reconciled via PR #39 (`6120728d`) | Conflict-resolved onto current main: main’s motion structures win; PR #35’s contrast helpers, focus/tap fixes, ARIA corrections and shared `Sheet` adoption are kept. |
 | PR #26 — demo-tunnel host/header hardening | Reconciled via PR #39 | `GP_DEMO_TUNNEL=1` requires one exact `GP_DEMO_TUNNEL_HOST`; `/v1` and `/ws` strip client `X-Real-IP`/`X-Forwarded-For`. Eight regression tests added. Main’s obfuscator was preserved. |
 | PR #4 — dev-readiness fixes | Reconciled via PR #39 | `optimizeDeps.esbuildOptions.target: "es2022"` in web/admin, crash-canvas rejection handled with a DOM fallback, admin favicon, README service table aligned to the declared 21 services. |
-| PR #21 — selected generic fixes | Ported as focused patches, tree not merged | Gateway now forwards raw webhook bytes and provider signature headers; `Idempotency-Key` is forwarded and used for UUIDv4-validated, owner-scoped replay on player-facing bets and blackjack hands, with a refund when a reused key collides; password recovery is anonymous but rate-limited; Docker build stages get IPv4 DNS and the Laravel classmap source trees. |
+| PR #38 — tournament settlement | Merged (`d1235f65`) | Settlement scoring is exactly-once and win-only. |
+| PR #21 — selected generic fixes | Ported via PR #43 (`ce93e180`), tree not merged | Gateway now forwards raw webhook bytes and provider signature headers; `Idempotency-Key` is forwarded and used for UUIDv4-validated, owner-scoped replay on player-facing bets and blackjack hands, with a refund when a reused key collides; password recovery is anonymous but rate-limited; Docker build stages get IPv4 DNS and the Laravel classmap source trees. |
+| PR #44 — deployment and money-control regressions | Merged externally (`1332b099`) | Audited as part of final verification; deploy workflows, OTA publishing, realtime sockets, referral/referral-repo and responsible-gaming repo fixes pass all gates and deploy checks. |
+| PR #42 — pinned Vite demo-tunnel Host guard | Merged (`2cc22b65`) | Vite 5.4.8 ignores `server.allowedHosts`; a serve-only plugin now rejects foreign Host headers and WebSocket upgrades at runtime, with 13 focused regressions. |
 
 ## Deliberate non-merges
 
@@ -59,6 +62,11 @@ and the six deploy-readiness checks all pass. The web suite is
   It has 41 conflicts, bypasses the canonical `gp.motion.v1` preferences and
   duplicates the merged motion landing/test contract. Its unique accessibility
   ideas were already reconciled through PR #39.
+- **PR #41** is a 510-file cinematic demo/signed-APK tree from the same
+  divergent lineage. It conflicts with main, supersedes the merged motion
+  engine and bundles unrelated dependency/branding rewrites. Its security and
+  deployment claims are already covered by the individually merged fixes above;
+  taking the tree wholesale would discard verified work.
 - **PR #29** needs no port: current main already requires
   `IMAGE_TAG` via a `${IMAGE_TAG:?required}` interpolation in production
   compose and in `scripts/stack-check.sh`. It targets a differently named
@@ -85,7 +93,7 @@ and the six deploy-readiness checks all pass. The web suite is
 1. Supply real admin office/VPN CIDRs, then enable and verify the allowlist.
 2. Restore GitHub Actions billing and re-run the same gate chain in CI.
 3. Profile motion on real low-end devices if that hardware becomes available.
-4. Decide explicitly whether the divergent Aviator PR lineage (#21/#23) should
-   be maintained separately or retired; do not merge it into this main line
-   without a dedicated migration.
+4. Decide explicitly whether the divergent Aviator/demo PR lineage
+   (#21/#23/#29/#31/#41) should be maintained separately or retired; do not
+   merge it into this main line without a dedicated migration.
 5. Keep documentation and deploy checks current when new verified fixes land.
