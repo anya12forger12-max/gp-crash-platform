@@ -1,0 +1,60 @@
+name: OTA Bundle Publish
+
+# 09_DEPLOYMENT.md §9: build, checksum, upload and register INACTIVE. The
+# matching web bundle is never activated here: activation and rollback stay a
+# superadmin TOTP action in the admin dashboard after QA. Tag-only trigger, so
+# pushing this PR cannot ship code to clients.
+on:
+  push:
+    tags:
+      - "web-v*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ota-publish-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.4.1
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: pnpm
+
+      - name: Require a release tag
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_REF_TYPE" != "tag" ]; then
+            echo "::error::OTA publish must run on a web-v* tag, not a branch"
+            exit 1
+          fi
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Register inactive OTA bundle
+        env:
+          VITE_API_URL: ${{ vars.RELEASE_API_URL }}
+          S3_ENDPOINT: ${{ vars.OTA_S3_ENDPOINT }}
+          S3_BUCKET: ${{ vars.OTA_S3_BUCKET }}
+          S3_PREFIX: ${{ vars.OTA_S3_PREFIX || 'bundles' }}
+          S3_REGION: ${{ vars.OTA_S3_REGION || 'us-east-1' }}
+          S3_KEY: ${{ secrets.OTA_S3_KEY }}
+          S3_SECRET: ${{ secrets.OTA_S3_SECRET }}
+          CDN_BASE_URL: ${{ vars.OTA_CDN_BASE_URL }}
+          SERVICE_TOKEN: ${{ secrets.SERVICE_TOKEN }}
+          OTA_SERVICE_URL: ${{ vars.OTA_SERVICE_URL }}
+          OTA_MIN_NATIVE_VERSION: ${{ vars.OTA_MIN_NATIVE_VERSION || '1.0' }}
+          OTA_MANDATORY: "false"
+        run: pnpm ota:publish

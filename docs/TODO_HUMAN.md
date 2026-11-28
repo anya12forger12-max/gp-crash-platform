@@ -94,6 +94,14 @@ being blocked on missing values once the decisions are made.
   `--dry-run` mode without these, but a real upload needs them.
   Alternatively provide a pre-signed PUT URL in `OTA_UPLOAD_URL`. Bundle
   activation stays a superadmin TOTP action.
+- [ ] **E7 — CI secrets/variables for the release workflows.** `apk-release.yml`
+  (tag `apk-v*`) needs secrets `RELEASE_KEYSTORE_B64`,
+  `RELEASE_STORE_PASSWORD`, `RELEASE_KEY_ALIAS`, `RELEASE_KEY_PASSWORD` and
+  variable `RELEASE_API_URL` (HTTPS). `ota.yml` (tag `web-v*`) needs
+  `OTA_S3_KEY`, `OTA_S3_SECRET` and `SERVICE_TOKEN` secrets plus
+  `RELEASE_API_URL`, `OTA_S3_ENDPOINT`, `OTA_S3_BUCKET`, `OTA_S3_PREFIX`,
+  `OTA_CDN_BASE_URL` and `OTA_SERVICE_URL` variables. No release pipeline is
+  exercised until these exist.
 
 ## F. Env placeholders (to add when a service is built)
 

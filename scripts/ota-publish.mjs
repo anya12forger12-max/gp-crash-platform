@@ -185,6 +185,25 @@ export async function registerBundle(config, bundle, version, fetchImpl = fetch)
   return JSON.parse(text);
 }
 
+/**
+ * The built SPA freezes VITE_API_URL at build time. Publishing a bundle with
+ * no API base ships a client that cannot reach the backend and has no runtime
+ * repair path, so refuse to build one.
+ */
+export function assertBundleApiUrl(env) {
+  const url = env.VITE_API_URL;
+  if (!url) {
+    throw new Error(
+      "VITE_API_URL is not set. An OTA bundle cannot reach the API without it.\n" +
+        "Set a repository variable or run: VITE_API_URL=https://api.example.com pnpm ota:publish",
+    );
+  }
+  if (!url.startsWith("https://")) {
+    throw new Error(`VITE_API_URL must use https:// for a published bundle (got "${url}")`);
+  }
+  return url;
+}
+
 /** Full publish pipeline. `build` may be skipped by callers and tests. */
 export async function publish({
   env = process.env,
@@ -195,7 +214,10 @@ export async function publish({
   distDir = DIST,
   outDir = OUT,
 } = {}) {
-  if (!skipBuild) execFileSync("pnpm", ["--filter", "@gp/web", "build"], { cwd: ROOT, stdio: "inherit" });
+  if (!skipBuild) {
+    assertBundleApiUrl(env);
+    execFileSync("pnpm", ["--filter", "@gp/web", "build"], { cwd: ROOT, stdio: "inherit" });
+  }
   const bundle = archiveDist(distDir, outDir, version);
   const { bytes, ...bundleInfo } = bundle;
   if (dryRun) return { dryRun: true, version, ...bundleInfo };

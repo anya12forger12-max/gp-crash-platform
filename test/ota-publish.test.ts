@@ -6,6 +6,7 @@ import { join } from "node:path";
 
 import {
   archiveDist,
+  assertBundleApiUrl,
   publish,
   publishConfig,
   registerBundle,
@@ -72,6 +73,12 @@ describe("OTA publish pipeline", () => {
     });
     expect(signed.signature).toBe(AWS_VECTOR.signature);
     expect(signed.authorization).toContain(`Signature=${AWS_VECTOR.signature}`);
+  });
+
+  it("refuses to build a bundle that cannot reach the API", () => {
+    expect(() => assertBundleApiUrl({})).toThrow(/VITE_API_URL is not set/);
+    expect(() => assertBundleApiUrl({ VITE_API_URL: "http://api.example.com" })).toThrow(/must use https/);
+    expect(assertBundleApiUrl({ VITE_API_URL: "https://api.example.com" })).toBe("https://api.example.com");
   });
 
   it("names missing configuration and rejects an endpoint path prefix", () => {
