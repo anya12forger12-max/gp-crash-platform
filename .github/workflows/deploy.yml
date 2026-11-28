@@ -48,6 +48,8 @@ on:
 
 permissions:
   contents: read
+  # the CI-success gate queries workflow runs for the exact deploy SHA
+  actions: read
   # this workflow publishes the images it later deploys
   packages: write
 
@@ -97,6 +99,32 @@ jobs:
           ref: ${{ env.GP_REF }}
           fetch-depth: 0
           persist-credentials: false
+
+      # workflow_run already proves CI success for auto-deploys. A manual
+      # dispatch can name any tag or SHA, so resolve the checked-out commit and
+      # require a completed, successful CI run for that exact SHA before any
+      # image is built or any SSH command is prepared.
+      - name: Verify CI success for the deploy ref
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          sha="$(git rev-parse HEAD)"
+          echo "verifying CI for commit $sha"
+          # --paginate keeps the result correct on busy repos; awk adds the
+          # per-page counts. Only push/PR runs of CI count: a manual CI dispatch
+          # does not prove this commit passed the normal gate.
+          count="$(gh api --paginate -X GET \
+            "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs" \
+            -F head_sha="$sha" -F status=completed -F per_page=100 \
+            --jq '[.workflow_runs[] | select(.conclusion == "success" and (.event == "push" or .event == "pull_request"))] | length' \
+            | awk '{ total += $1 } END { print total + 0 }')"
+          if [ "$count" -lt 1 ]; then
+            echo "::error::no successful CI run for $sha; refusing to deploy"
+            exit 1
+          fi
+          echo "CI gate passed: $count successful run(s) for $sha"
 
       # version is intentionally omitted: package.json's `packageManager` field
       # pins pnpm, and specifying a second version here is a hard error

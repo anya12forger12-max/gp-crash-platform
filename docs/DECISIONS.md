@@ -925,6 +925,12 @@ Three go/no-go decisions resolved:
   controls, not a network boundary; the operator allowlist on `admin.<domain>`
   remains the only path to admin routes. Guarded by
   `scripts/predeploy/nginx-admin-isolation-check.sh`.
+- **Manual deploys need the same CI evidence as automatic ones.** `workflow_run`
+  already checks CI's conclusion, but `workflow_dispatch` could name any tag or
+  SHA. The deploy job now resolves the checked-out commit and queries CI runs
+  for that exact SHA before building or pushing anything; a ref with no
+  successful push/PR CI run is rejected. Production reviewers remain a separate
+  GitHub environment gate.
 - **Backup encryption uses one validated variable name.** Both `backup-db.sh`
   and `restore-db.sh` read `BACKUP_ENCRYPTION_PASSPHRASE` (the name already
   required in staging/production by `validate-env.mjs`). The old

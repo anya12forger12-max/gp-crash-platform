@@ -52,7 +52,9 @@ tracker releases.
 ## Production approval
 
 - Production deploy is a **manual, gated** GitHub environment action. The
-  workflow does not auto-promote from staging.
+  workflow does not auto-promote from staging. Both automatic and manually
+  dispatched deploys first require a successful CI run for the exact resolved
+  commit; environment reviewers are an additional, separate gate.
 - Required approvals (names are placeholders): Release Manager, Ops/On-call
   owner, and Legal/KYC signoff for any change touching money, KYC or player
   funds. Add the named reviewers in GitHub environment settings.
