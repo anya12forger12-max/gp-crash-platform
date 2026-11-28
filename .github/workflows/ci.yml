@@ -104,11 +104,13 @@ jobs:
 
       # `pnpm seed` and `pnpm ota:publish` were documented deployment commands
       # whose files did not exist, and neither lint nor tests noticed. Keep the
-      # deploy surface executable and the OTA zip/checksum contract checked.
+      # deploy surface executable and the OTA publish/checksum contract checked
+      # by the script's current Vitest suite.
       - name: deployment commands resolve and produce a verified bundle
         run: |
           node scripts/deploy-readiness-check.mjs
-          node --test scripts/ota-publish.test.mjs scripts/deploy-readiness-check.test.mjs
+          node --test scripts/deploy-readiness-check.test.mjs
+          pnpm exec vitest run test/ota-publish.test.ts
 
       # The Kubernetes manifests are generated from the production Compose file.
       # Re-run the generator in CI so a hand-edited or stale manifest cannot pass
@@ -160,7 +162,9 @@ jobs:
       - run: pnpm install --frozen-lockfile
 
       - name: typescript tests
-        run: pnpm -r test
+        # `pnpm test` runs the workspace suites plus the root-level release
+        # script/workflow tests; `pnpm -r test` would skip the latter.
+        run: pnpm test
 
       - name: landing page tests
         run: |

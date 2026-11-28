@@ -152,13 +152,13 @@ export function Stat({
   label: string;
   value: React.ReactNode;
   hint?: string;
-  icon?: string;
+  icon?: React.ReactNode;
 }) {
   return (
     <div className="group relative overflow-hidden rounded-[var(--radius-card)] border border-[var(--hairline)] bg-[var(--grad-surface)] p-3 shadow-sm transition-all duration-press hover:-translate-y-0.5 hover:border-[color-mix(in_srgb,var(--primary)_40%,transparent)] hover:shadow-md">
       <div aria-hidden className="pointer-events-none absolute -right-8 -top-10 h-24 w-24 rounded-full bg-[var(--primary)] opacity-[0.08] blur-xl transition-opacity group-hover:opacity-20" />
       <div className="relative flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-[0.14em] text-[var(--text-muted)]">
-        {icon ? <span aria-hidden className="text-[var(--text-base)] leading-none">{icon}</span> : null}
+        {icon ? <span aria-hidden className="text-[var(--cyan)] leading-none">{icon}</span> : null}
         <span className="truncate">{label}</span>
       </div>
       <div className="relative mt-1.5 truncate font-display text-[var(--text-lg)] font-extrabold text-[var(--text)]">

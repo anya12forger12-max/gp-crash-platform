@@ -2,7 +2,7 @@
 
 **Document Version:** 1.0  
 **Document Status:** Draft — Pending Legal Review  
-**Application:** Aviator  
+**Application:** NeonVegas  
 **Application Owner:** [Legal Name of Individual / Company]  
 **Effective Date:** [DD/MM/YYYY]  
 **Last Updated:** [DD/MM/YYYY]
@@ -17,7 +17,7 @@ This document is a **template only**. It has not been reviewed by qualified lega
 
 ## 1. No Refunds
 
-All purchases, deposits, wagers, and payments made through the Aviator application ("the Application") are **final and non-refundable**. Once a transaction is completed and confirmed, no refund will be issued for any reason, including but not limited to:
+All purchases, deposits, wagers, and payments made through the NeonVegas application ("the Application") are **final and non-refundable**. Once a transaction is completed and confirmed, no refund will be issued for any reason, including but not limited to:
 
 - Dissatisfaction with the Application or any game outcome
 - Accidental or mistaken transactions
@@ -100,7 +100,7 @@ This Refund & Cancellation Policy is governed by the laws of [Jurisdiction], wit
 
 For questions concerning this Refund & Cancellation Policy:
 
-**Application:** Aviator  
+**Application:** NeonVegas  
 **Company / Owner:** [Legal Name]  
 **Contact Email:** [Official Contact Email]  
 **Registered Address:** [Complete Registered Address]

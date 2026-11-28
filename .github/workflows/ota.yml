@@ -1,155 +1,73 @@
-name: OTA publish
+name: OTA Bundle Publish
 
-# Registration is inactive by default: a bad bundle must never reach every
-# client unattended. Set the activate input (or rerun the job manually) only
-# after QA has verified the downloaded bundle.
+# 09_DEPLOYMENT.md §9: build, checksum, upload and register INACTIVE. The
+# matching web bundle is never activated here: activation and rollback stay a
+# superadmin TOTP action in the admin dashboard after QA. Tag-only trigger, so
+# pushing this PR cannot ship code to clients.
 on:
   push:
-    tags: ["web-v*.*.*"]
+    tags:
+      - "web-v*"
   workflow_dispatch:
-    inputs:
-      version:
-        description: Bundle version (defaults to web-v* tag or apps/web/package.json)
-        required: false
-        type: string
-      activate:
-        description: Activate the bundle immediately
-        required: false
-        default: false
-        type: boolean
 
 permissions:
   contents: read
 
 concurrency:
-  # A tag push and a manual dispatch can resolve to the same bundle version.
-  # Serialize by repository so two runs cannot upload the same object and race
-  # to register its checksum.
-  group: ota-${{ github.repository }}
+  group: ota-publish-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
-  preflight:
-    name: preflight
-    runs-on: ubuntu-latest
-    outputs:
-      enabled: ${{ steps.meta.outputs.enabled }}
-      version: ${{ steps.meta.outputs.version }}
-      activate: ${{ steps.meta.outputs.activate }}
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Resolve version and check credentials
-        id: meta
-        env:
-          OTA_URL: ${{ secrets.OTA_URL }}
-          OTA_SERVICE_TOKEN: ${{ secrets.OTA_SERVICE_TOKEN }}
-          OTA_S3_ENDPOINT: ${{ secrets.OTA_S3_ENDPOINT }}
-          OTA_S3_BUCKET: ${{ secrets.OTA_S3_BUCKET }}
-          OTA_S3_ACCESS_KEY_ID: ${{ secrets.OTA_S3_ACCESS_KEY_ID }}
-          OTA_S3_SECRET_ACCESS_KEY: ${{ secrets.OTA_S3_SECRET_ACCESS_KEY }}
-          OTA_BUNDLE_DIR: ${{ vars.OTA_BUNDLE_DIR }}
-          VITE_API_URL: ${{ secrets.VITE_API_URL }}
-          INPUT_VERSION: ${{ inputs.version }}
-          INPUT_ACTIVATE: ${{ inputs.activate }}
-        run: |
-          set -euo pipefail
-          version="${INPUT_VERSION:-}"
-          if [ -z "$version" ] && [[ "$GITHUB_REF" == refs/tags/web-v* ]]; then
-            version="${GITHUB_REF_NAME#web-v}"
-          fi
-          if [ -z "$version" ]; then
-            version="$(node -p "require('./apps/web/package.json').version")"
-          fi
-          # Match the publisher's own check before spending a build: a tag like
-          # web-v1.2.3.4 matches the trigger glob but ota-publish.mjs rejects it.
-          semver='^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?$'
-          if [[ ! "$version" =~ $semver ]]; then
-            echo "invalid bundle version (expected x.y.z): $version" >&2
-            exit 1
-          fi
-          activate="${INPUT_ACTIVATE:-false}"
-
-          # OTA_BUNDLE_DIR writes to a path on this runner, but the service
-          # registers a CDN URL. Publishing there produces a manifest for a
-          # bundle nobody can download, so fail closed rather than report
-          # success. It is only usable outside CI where that path is served.
-          if [ -n "${OTA_BUNDLE_DIR:-}" ]; then
-            echo "OTA_BUNDLE_DIR cannot be used by ota.yml; configure S3/R2 upload secrets instead." >&2
-            exit 1
-          fi
-
-          configured=false
-          # OTA_SERVICE_TOKEN is sent in a header, and the bundle bakes its API
-          # origin into the JS at build time. Neither may be handed a plaintext
-          # or missing endpoint; the publisher's local defaults are dev-only.
-          # The SigV4 Authorization header carries the access key id and the
-          # bundle bytes are uploaded to a URL derived from this endpoint. An
-          # http:// S3/R2 endpoint would send both over plaintext. Local tests
-          # may use http, but the published workflow must require TLS here too.
-          if [[ "${OTA_URL:-}" == https://* ]] && [[ "${VITE_API_URL:-}" == https://* ]] && \
-             [[ "${OTA_S3_ENDPOINT:-}" == https://* ]] && \
-             [ -n "${OTA_SERVICE_TOKEN:-}" ] && \
-             [ -n "${OTA_S3_BUCKET:-}" ] && \
-             [ -n "${OTA_S3_ACCESS_KEY_ID:-}" ] && [ -n "${OTA_S3_SECRET_ACCESS_KEY:-}" ]; then
-            configured=true
-          fi
-          echo "configured=$configured" >&2
-          if [ "$configured" != true ]; then
-            echo "OTA_URL, VITE_API_URL and OTA_S3_ENDPOINT must be HTTPS, and OTA_SERVICE_TOKEN plus an S3/R2 upload target must be configured; skipping publish."
-          fi
-          {
-            echo "enabled=$configured"
-            echo "version=$version"
-            echo "activate=$activate"
-          } >> "$GITHUB_OUTPUT"
-          echo "bundle version: $version (activate=$activate)"
-
   publish:
-    name: publish bundle
-    needs: preflight
-    if: needs.preflight.outputs.enabled == 'true'
     runs-on: ubuntu-latest
-    env:
-      OTA_URL: ${{ secrets.OTA_URL }}
-      OTA_SERVICE_TOKEN: ${{ secrets.OTA_SERVICE_TOKEN }}
-      OTA_S3_ENDPOINT: ${{ secrets.OTA_S3_ENDPOINT }}
-      OTA_S3_BUCKET: ${{ secrets.OTA_S3_BUCKET }}
-      OTA_S3_ACCESS_KEY_ID: ${{ secrets.OTA_S3_ACCESS_KEY_ID }}
-      OTA_S3_SECRET_ACCESS_KEY: ${{ secrets.OTA_S3_SECRET_ACCESS_KEY }}
-      OTA_S3_REGION: ${{ vars.OTA_S3_REGION }}
-      # Never hand the runner a local bundle directory: even if one were set at
-      # a higher workflow level, the registered CDN URL still needs S3/R2.
-      OTA_BUNDLE_DIR: ""
-      # ota-publish.mjs rebuilds apps/web; without these the bundle silently
-      # hardcodes an empty REST base and a localhost socket URL.
-      VITE_API_URL: ${{ secrets.VITE_API_URL }}
-      VITE_REALTIME_URL: ${{ vars.VITE_REALTIME_URL }}
-      VITE_REALTIME_PATH: ${{ vars.VITE_REALTIME_PATH }}
     steps:
       - uses: actions/checkout@v4
+
       - uses: pnpm/action-setup@v4
+        with:
+          version: 10.4.1
+
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: "22"
           cache: pnpm
-      - run: pnpm install --frozen-lockfile
 
-      - name: Build, checksum, upload and register
+      - name: Require a release tag and HTTPS targets
         env:
-          BUNDLE_VERSION: ${{ needs.preflight.outputs.version }}
-          ACTIVATE: ${{ needs.preflight.outputs.activate }}
+          S3_ENDPOINT: ${{ vars.OTA_S3_ENDPOINT }}
+          CDN_BASE_URL: ${{ vars.OTA_CDN_BASE_URL }}
         run: |
           set -euo pipefail
-          args=(--version "$BUNDLE_VERSION")
-          if [ "$ACTIVATE" = true ]; then
-            args+=(--activate)
+          if [ "$GITHUB_REF_TYPE" != "tag" ]; then
+            echo "::error::OTA publish must run on a web-v* tag, not a branch"
+            exit 1
           fi
-          pnpm ota:publish "${args[@]}"
+          # SigV4 credentials and the zip bytes travel to this endpoint, and the
+          # registered CDN URL is baked into the bundle. Neither may be plaintext.
+          if [[ "${S3_ENDPOINT:-}" != https://* ]]; then
+            echo "::error::OTA_S3_ENDPOINT must be an HTTPS URL"
+            exit 1
+          fi
+          if [[ "${CDN_BASE_URL:-}" != https://* ]]; then
+            echo "::error::OTA_CDN_BASE_URL must be an HTTPS URL"
+            exit 1
+          fi
 
-      - name: Upload manifest
-        uses: actions/upload-artifact@v4
-        with:
-          name: ota-manifest-${{ needs.preflight.outputs.version }}
-          path: bundles/web-*.zip.json
-          if-no-files-found: error
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Register inactive OTA bundle
+        env:
+          VITE_API_URL: ${{ vars.RELEASE_API_URL }}
+          S3_ENDPOINT: ${{ vars.OTA_S3_ENDPOINT }}
+          S3_BUCKET: ${{ vars.OTA_S3_BUCKET }}
+          S3_PREFIX: ${{ vars.OTA_S3_PREFIX || 'bundles' }}
+          S3_REGION: ${{ vars.OTA_S3_REGION || 'us-east-1' }}
+          S3_KEY: ${{ secrets.OTA_S3_KEY }}
+          S3_SECRET: ${{ secrets.OTA_S3_SECRET }}
+          CDN_BASE_URL: ${{ vars.OTA_CDN_BASE_URL }}
+          SERVICE_TOKEN: ${{ secrets.SERVICE_TOKEN }}
+          OTA_SERVICE_URL: ${{ vars.OTA_SERVICE_URL }}
+          OTA_MIN_NATIVE_VERSION: ${{ vars.OTA_MIN_NATIVE_VERSION || '1.0' }}
+          OTA_MANDATORY: "false"
+        run: pnpm ota:publish

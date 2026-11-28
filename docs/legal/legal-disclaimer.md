@@ -2,7 +2,7 @@
 
 **Document Version:** 1.0  
 **Document Status:** Draft — Pending Legal Review  
-**Application:** Aviator  
+**Application:** NeonVegas  
 **Application Owner:** [Legal Name of Individual / Company]
 
 ---
@@ -15,7 +15,7 @@ This document is a **template only**. It has not been reviewed by qualified lega
 
 ## 1. No Warranty
 
-The Aviator application and all associated services are provided "as is" and "as available," without warranty of any kind, express or implied, including but not limited to warranties of merchantability, fitness for a particular purpose, title, or non-infringement.
+The NeonVegas application and all associated services are provided "as is" and "as available," without warranty of any kind, express or implied, including but not limited to warranties of merchantability, fitness for a particular purpose, title, or non-infringement.
 
 To the extent permitted by applicable law, the Company does not warrant that:
 
@@ -37,7 +37,7 @@ Nothing in this disclaimer excludes or limits liability for death or personal in
 
 ## 3. No Real-Money Gambling
 
-Aviator is offered as a free-play social gaming application unless and until:
+NeonVegas is offered as a free-play social gaming application unless and until:
 
 - The Company has obtained all required gaming licenses in each jurisdiction where real-money play is offered; and
 - The Company has separately notified users that real-money features are enabled.
@@ -68,7 +68,7 @@ This disclaimer shall be governed by the laws of [Jurisdiction], without regard 
 
 For questions concerning this disclaimer:
 
-**Application:** Aviator  
+**Application:** NeonVegas  
 **Company / Owner:** [Legal Name]  
 **Contact Email:** [Official Contact Email]  
 **Registered Address:** [Complete Registered Address]

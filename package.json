@@ -12,7 +12,7 @@
     "build": "pnpm -r build",
     "lint": "pnpm -r lint",
     "typecheck": "pnpm -r typecheck",
-    "test": "pnpm -r test",
+    "test": "pnpm -r test && vitest run test/ota-publish.test.ts test/release-workflows.test.ts",
     "migrate": "pnpm -r --workspace-concurrency=1 --filter \"./services/*\" migrate",
     "seed": "node scripts/seed.mjs",
     "ota:publish": "node scripts/ota-publish.mjs",
@@ -57,6 +57,9 @@
       "svgo": ">=2.8.4",
       "webpack-dev-server": ">=5.2.6",
       "webpack-dev-middleware": ">=8.3.0"
+    },
+    "patchedDependencies": {
+      "@capacitor/cli@6.2.3": "patches/@capacitor__cli@6.2.3.patch"
     }
   }
 }

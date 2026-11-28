@@ -1,5 +1,6 @@
 import { useNavigate } from "react-router-dom";
-import { Button, Card, SectionTitle } from "@gp/ui";
+import { ART, PageFrame, PageIntro } from "../../components/visual-system.js";
+import { Button, Card } from "@gp/ui";
 
 /**
  * Intellectual Property Policy screen.
@@ -11,13 +12,16 @@ import { Button, Card, SectionTitle } from "@gp/ui";
 export function IntellectualPropertyPolicyScreen() {
   const navigate = useNavigate();
   return (
-    <div className="mx-auto w-full max-w-3xl p-4">
-      <div className="flex items-center justify-between gap-2">
-        <Button variant="ghost" size="sm" onClick={() => navigate(-1)}>
-          ← Back
-        </Button>
-      </div>
-      <SectionTitle>Intellectual Property Policy</SectionTitle>
+    <PageFrame>
+      <PageIntro
+        eyebrow="Policy · draft for review"
+        title="Intellectual Property Policy"
+        artwork={ART.casino}
+        description="Read the committed document copy below. Draft pending legal review."
+        actions={
+          <Button variant="ghost" size="sm" onClick={() => navigate(-1)}>← Back</Button>
+        }
+      />
       <p className="mt-2 text-[var(--text-xs)] text-[var(--text-muted)]">
         Last updated: <span className="font-semibold">[DD/MM/YYYY]</span> —
         Document status:{" "}
@@ -26,13 +30,14 @@ export function IntellectualPropertyPolicyScreen() {
         </span>
       </p>
 
-      <Card className="mt-4 p-4 overflow-y-auto max-h-[60vh] border border-[var(--border)] bg-[var(--surface-2)] text-[var(--text-sm)] leading-relaxed">
+      <div className="mx-auto w-full max-w-3xl">
+      <Card className="p-4 overflow-y-auto max-h-[60vh] border border-[var(--border)] bg-[var(--surface-2)] text-[var(--text-sm)] leading-relaxed">
         <h2 className="text-[var(--text-base)] font-bold text-[var(--text)] mb-2">
           1. Introduction
         </h2>
         <p className="mb-2 text-[var(--text)]">
           This policy explains the intellectual property rights associated with
-          Aviator and the procedures for reporting suspected intellectual property
+          NeonVegas and the procedures for reporting suspected intellectual property
           violations.
         </p>
 
@@ -40,7 +45,7 @@ export function IntellectualPropertyPolicyScreen() {
           2. Ownership
         </h2>
         <p className="mb-2 text-[var(--text)]">
-          Unless otherwise specified, the following materials may be owned by Aviator
+          Unless otherwise specified, the following materials may be owned by NeonVegas
           or its authorized licensors:
         </p>
         <ul className="mb-2 text-[var(--text)] list-disc pl-5 space-y-1">
@@ -54,7 +59,7 @@ export function IntellectualPropertyPolicyScreen() {
           <li>Original audio and visual materials</li>
         </ul>
         <p className="mb-2 text-[var(--text)]">
-          Aviator or its licensors retain all rights, title, and interest in and to
+          NeonVegas or its licensors retain all rights, title, and interest in and to
           the Application, including all intellectual property rights therein. No
           ownership is transferred to you by your use of the Application.
         </p>
@@ -63,12 +68,12 @@ export function IntellectualPropertyPolicyScreen() {
           3. Permitted Use
         </h2>
         <p className="mb-2 text-[var(--text)]">
-          Users may access and use Aviator for its intended purposes, subject to the
+          Users may access and use NeonVegas for its intended purposes, subject to the
           Terms of Service.
         </p>
         <p className="mb-2 text-[var(--text)]">
           Users may not reproduce, distribute, modify, sell, or commercially exploit
-          protected materials without appropriate authorization from Aviator or its
+          protected materials without appropriate authorization from NeonVegas or its
           authorized licensors.
         </p>
 
@@ -80,7 +85,7 @@ export function IntellectualPropertyPolicyScreen() {
           property of their respective owners.
         </p>
         <p className="mb-2 text-[var(--text)]">
-          Their use does not imply ownership or endorsement by Aviator, and nothing in
+          Their use does not imply ownership or endorsement by NeonVegas, and nothing in
           the Application grants you any right or license to use third-party
           intellectual property.
         </p>
@@ -95,7 +100,7 @@ export function IntellectualPropertyPolicyScreen() {
         </p>
         <p className="mb-2 text-[var(--text)]">
           Users must have the necessary rights or permissions to submit such content.
-          By submitting content, you grant Aviator a non-exclusive, royalty-free
+          By submitting content, you grant NeonVegas a non-exclusive, royalty-free
           license to use, host, store, reproduce, modify, create derivative works,
           communicate, publish, publicly perform, publicly display, and distribute
           such content solely as necessary to operate and improve the Application.
@@ -130,11 +135,11 @@ export function IntellectualPropertyPolicyScreen() {
           7. Review and Action
         </h2>
         <p className="mb-2 text-[var(--text)]">
-          Aviator may review complaints and take appropriate action, including
+          NeonVegas may review complaints and take appropriate action, including
           restricting access to disputed material where legally justified.
         </p>
         <p className="mb-2 text-[var(--text)]">
-          False or abusive complaints may be rejected, and Aviator reserves the right
+          False or abusive complaints may be rejected, and NeonVegas reserves the right
           to terminate the accounts of users who submit repeated or abusive
           complaints.
         </p>
@@ -157,6 +162,7 @@ export function IntellectualPropertyPolicyScreen() {
           before use in production.
         </p>
       </Card>
-    </div>
+      </div>
+    </PageFrame>
   );
 }

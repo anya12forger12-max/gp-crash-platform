@@ -82,17 +82,22 @@ export function findEnvExampleIssues(root = ROOT) {
     }
   }
 
+  // The credential-gated publisher reads S3_* locally; the hosted workflow maps
+  // its OTA_S3_* secrets/vars onto those names. Both are documented in the
+  // example so local readiness checks and CI use the same contract.
   const requiredForOta = [
-    "OTA_S3_ENDPOINT",
-    "OTA_S3_BUCKET",
-    "OTA_S3_ACCESS_KEY_ID",
-    "OTA_S3_SECRET_ACCESS_KEY",
-    "OTA_S3_REGION",
+    "S3_ENDPOINT",
+    "S3_BUCKET",
+    "S3_KEY",
+    "S3_SECRET",
+    "S3_PREFIX",
+    "CDN_BASE_URL",
+    "SERVICE_TOKEN",
   ];
   for (const key of requiredForOta) {
     if (!env.has(key)) issues.push(`.env.example is missing ${key} (used by pnpm ota:publish)`);
   }
-  for (const key of ["S3_ENDPOINT", "S3_BUCKET", "S3_KEY", "S3_SECRET", "VITE_WS_URL"]) {
+  for (const key of ["VITE_WS_URL"]) {
     if (env.has(key)) issues.push(`.env.example still has obsolete ${key}`);
   }
   for (const key of ["VITE_REALTIME_URL", "VITE_REALTIME_PATH"]) {
@@ -142,7 +147,15 @@ export function findDeployArtifactIssues(root = ROOT) {
   const required = {
     "infra/docker-compose.prod.yml": ["127.0.0.1:8080:8080", "IMAGE_TAG"],
     ".github/workflows/deploy.yml": ["pnpm migrate", "needs: [prepare, build]", "docker-compose.prod.yml", "Rollback on failed smoke test", "apps/admin/Dockerfile", "steps.pull-start.outputs.started == 'true'", "actions/workflows/ci.yml/runs?head_sha=", 'select(.event == "push" and .head_branch == "main")'],
-    ".github/workflows/ota.yml": ["pnpm ota:publish", "OTA_SERVICE_TOKEN", "VITE_API_URL", "ota-${{ github.repository }}", "semver=", '[[ "${OTA_S3_ENDPOINT:-}" == https://* ]]'],
+    ".github/workflows/ota.yml": [
+      "pnpm ota:publish",
+      "SERVICE_TOKEN: ${{ secrets.SERVICE_TOKEN }}",
+      "VITE_API_URL: ${{ vars.RELEASE_API_URL }}",
+      'if [ "$GITHUB_REF_TYPE" != "tag" ]',
+      '[[ "${S3_ENDPOINT:-}" != https://* ]]',
+      '[[ "${CDN_BASE_URL:-}" != https://* ]]',
+      'OTA_MANDATORY: "false"',
+    ],
     ".github/workflows/android.yml": ["verify --verbose", "ANDROID_KEYSTORE_BASE64", "cap add android", "2000000000 + BUILD_NUMBER"],
     ".github/workflows/imported-extensions.yml": ["WIN2X_APP_KEY: base64:config-check-only", '--env-file "$tmp_env"'],
     "scripts/dockerfile-check.sh": ['copy_target="services/api-gateway"'],

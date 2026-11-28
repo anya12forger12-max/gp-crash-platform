@@ -65,6 +65,7 @@ services:
       NODE_ENV: "production"
       OTA_URL: "http://ota:3009"
       PAYMENT_URL: "http://payment:3006"
+      PERSONALIZATION_URL: "http://personalization:3023"
       REDIS_URL: "redis://redis:6379"
       SEED_ADMIN_EMAIL: "${SEED_ADMIN_EMAIL:?set SEED_ADMIN_EMAIL in .env (see .env.example)}"
       SEED_ADMIN_PASSWORD: "${SEED_ADMIN_PASSWORD:?set SEED_ADMIN_PASSWORD in .env (see .env.example)}"
@@ -110,8 +111,15 @@ services:
       JWT_REFRESH_SECRET: "${JWT_REFRESH_SECRET:?set JWT_REFRESH_SECRET in .env (see .env.example)}"
       LEADERBOARD_URL: "http://leaderboard:3020"
       NODE_ENV: "production"
+      OPERATOR_API_KEY: "${OPERATOR_API_KEY:-}"
+      OPERATOR_IP_ALLOWLIST: ""
+      OPERATOR_LAUNCH_BASE_URL: "${OPERATOR_LAUNCH_BASE_URL:-}"
+      OPERATOR_RATE_LIMIT_MAX_REQUESTS: "120"
+      OPERATOR_RATE_LIMIT_WINDOW_MS: "60000"
+      OPERATOR_WEBHOOK_SECRET: "${OPERATOR_WEBHOOK_SECRET:-}"
       OTA_URL: "http://ota:3009"
       PAYMENT_URL: "http://payment:3006"
+      PERSONALIZATION_URL: "http://personalization:3023"
       PICTIONARY_URL: "http://pictionary:3021"
       PROMOTIONS_URL: "http://promotions:3022"
       REALTIME_SOCKET_PATH: "/socket.io/"
@@ -155,7 +163,7 @@ services:
       JWT_REFRESH_SECRET: "${JWT_REFRESH_SECRET:?set JWT_REFRESH_SECRET in .env (see .env.example)}"
       NODE_ENV: "production"
       OTP_DELIVERY_MODE: "console"
-      OTP_DELIVERY_TOKEN: "LLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLL"
+      OTP_DELIVERY_TOKEN: "${OTP_DELIVERY_TOKEN:-}"
       OTP_DELIVERY_URL: "http://otp-delivery-url.localhost:9999"
       OTP_HMAC_SECRET: "${OTP_HMAC_SECRET:?set OTP_HMAC_SECRET in .env (see .env.example)}"
       PAYMENT_URL: "http://payment:3006"
@@ -518,6 +526,45 @@ services:
       retries: 12
       start_period: 20s
 
+  personalization:
+    image: gp/personalization:local
+    restart: unless-stopped
+    networks: [gp]
+    ports: ["3023:3023"]
+    environment:
+      ADMIN_JWT_SECRET: "${ADMIN_JWT_SECRET:?set ADMIN_JWT_SECRET in .env (see .env.example)}"
+      ADMIN_RISK_URL: "http://admin-risk:3011"
+      AUTH_URL: "http://auth:3001"
+      CDN_BASE_URL: "http://cdn.localhost:9000"
+      CORS_ORIGIN: "http://localhost:5173"
+      CRYPTO_PROVIDER_BASE_URL: "http://crypto-provider.localhost:4010"
+      DATABASE_URL: "postgres://gp:${POSTGRES_PASSWORD}@postgres:5432/gp?options=-csearch_path%3Dpersonalization"
+      EVENT_MAX_RETENTION_DAYS: "180"
+      EVENT_RETENTION_DAYS: "90"
+      FIAT_PROVIDER_BASE_URL: "http://fiat-provider.localhost:4011"
+      GAME_URL: "http://game:3003"
+      HISTORY_URL: "http://history:3005"
+      JWT_ACCESS_SECRET: "${JWT_ACCESS_SECRET:?set JWT_ACCESS_SECRET in .env (see .env.example)}"
+      JWT_REFRESH_SECRET: "${JWT_REFRESH_SECRET:?set JWT_REFRESH_SECRET in .env (see .env.example)}"
+      MAX_EVENTS_PER_USER_HOUR: "120"
+      NODE_ENV: "production"
+      PAYMENT_URL: "http://payment:3006"
+      REDIS_URL: "redis://redis:6379"
+      SERVICE_TOKEN: "${SERVICE_TOKEN:?set SERVICE_TOKEN in .env (see .env.example)}"
+      TRUSTED_PROXY_IPS: "127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,fc00::/7,fe80::/10"
+      WALLET_URL: "http://wallet:3002"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3023/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
   pictionary:
     image: gp/pictionary:local
     restart: unless-stopped
@@ -601,9 +648,11 @@ services:
       ADMIN_JWT_SECRET: "${ADMIN_JWT_SECRET:?set ADMIN_JWT_SECRET in .env (see .env.example)}"
       ADMIN_RISK_URL: "http://admin-risk:3011"
       AUTH_URL: "http://auth:3001"
+      AVIATOR_CURRENCY: "INR"
       AVIATOR_HISTORY_MAX: "100"
       AVIATOR_MAX_BET: "1000"
       AVIATOR_MIN_BET: "1"
+      AVIATOR_REALITY_CHECK_MS: "900000"
       CDN_BASE_URL: "http://cdn.localhost:9000"
       CORS_ORIGIN: "http://localhost:5173"
       CRYPTO_PROVIDER_BASE_URL: "http://crypto-provider.localhost:4010"
@@ -851,6 +900,7 @@ services:
       JWT_ACCESS_SECRET: "${JWT_ACCESS_SECRET:?set JWT_ACCESS_SECRET in .env (see .env.example)}"
       JWT_REFRESH_SECRET: "${JWT_REFRESH_SECRET:?set JWT_REFRESH_SECRET in .env (see .env.example)}"
       NODE_ENV: "production"
+      OPERATOR_WEBHOOK_SECRET: "${OPERATOR_WEBHOOK_SECRET:-}"
       PAYMENT_URL: "http://payment:3006"
       RATELIMIT_MAX_REQUESTS: "120"
       RATELIMIT_WINDOW_MS: "60000"

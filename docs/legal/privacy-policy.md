@@ -3,7 +3,7 @@
 **Effective Date:** [DD/MM/YYYY]  
 **Last Updated:** [DD/MM/YYYY]
 
-**Application Name:** Aviator  
+**Application Name:** NeonVegas  
 **Application Owner:** [Legal Name of Individual / Company]  
 **Registered Address:** [Complete Registered Address]  
 **Privacy Contact:** [Official Privacy Email]  
@@ -13,25 +13,25 @@
 
 ## 1. INTRODUCTION
 
-Welcome to Aviator.
+Welcome to NeonVegas.
 
-Aviator ("we", "our", "us" or the "Company") respects the privacy of individuals who use our mobile application, website and associated services.
+NeonVegas ("we", "our", "us" or the "Company") respects the privacy of individuals who use our mobile application, website and associated services.
 
-This Privacy Policy explains how we collect, use, process, store, share and protect personal information when individuals access or use Aviator.
+This Privacy Policy explains how we collect, use, process, store, share and protect personal information when individuals access or use NeonVegas.
 
 This policy applies to:
 
-- Users of the Aviator Android application.
+- Users of the NeonVegas Android application.
 - Users accessing associated websites.
 - Registered account holders.
 - Individuals contacting customer support.
 - Individuals interacting with our digital services.
 
-By using Aviator, users acknowledge this Privacy Policy, subject to applicable requirements concerning consent and other lawful grounds for processing.
+By using NeonVegas, users acknowledge this Privacy Policy, subject to applicable requirements concerning consent and other lawful grounds for processing.
 
 ## 2. INFORMATION WE COLLECT
 
-Depending on the features used and the actual application implementation, Aviator may collect the following categories of information.
+Depending on the features used and the actual application implementation, NeonVegas may collect the following categories of information.
 
 ### 2.1 Personal Identification Information
 
@@ -74,7 +74,7 @@ Depending on the technical implementation, we may collect:
 
 ### 2.4 Application Usage Information
 
-We may collect information about how users interact with Aviator, including:
+We may collect information about how users interact with NeonVegas, including:
 
 - Features accessed.
 - Session information.
@@ -168,7 +168,7 @@ Consent will not be treated as valid merely because a user has downloaded or ope
 
 ## 6. DATA SHARING AND DISCLOSURE
 
-Aviator does not sell personal information as a commercial product.
+NeonVegas does not sell personal information as a commercial product.
 
 However, information may be shared with authorized parties where necessary for legitimate and lawful purposes.
 
@@ -188,7 +188,7 @@ Services used to understand application performance, usage patterns and technica
 
 ### 6.4 Advertising Providers
 
-Advertising networks and related services, if integrated into Aviator.
+Advertising networks and related services, if integrated into NeonVegas.
 
 ### 6.5 Legal and Regulatory Authorities
 
@@ -202,7 +202,7 @@ We will take reasonable steps to ensure that service providers handle informatio
 
 ## 7. THIRD-PARTY SERVICES AND SDKs
 
-Aviator may use third-party software development kits (SDKs), APIs and external services.
+NeonVegas may use third-party software development kits (SDKs), APIs and external services.
 
 Depending on the integrations implemented, these may include:
 
@@ -221,7 +221,7 @@ Users should review the relevant third-party privacy policies.
 
 ## 8. COOKIES AND TRACKING TECHNOLOGIES
 
-The Aviator website or application may use cookies, tracking technologies or similar mechanisms where implemented.
+The NeonVegas website or application may use cookies, tracking technologies or similar mechanisms where implemented.
 
 These technologies may be used for:
 
@@ -297,7 +297,7 @@ Requests will be handled in accordance with applicable legal requirements.
 
 Users may request account deletion through the following application pathway, once implemented:
 
-**Aviator → Settings → Account → Delete Account**
+**NeonVegas → Settings → Account → Delete Account**
 
 If this option is unavailable, users may submit a request through:
 
@@ -315,7 +315,7 @@ Deleting an account does not necessarily result in immediate deletion of every r
 
 ## 13. CHILDREN'S PRIVACY
 
-Aviator will comply with applicable legal requirements relating to children's personal data.
+NeonVegas will comply with applicable legal requirements relating to children's personal data.
 
 Where applicable law requires verifiable parental or guardian consent, appropriate mechanisms must be implemented before processing such data.
 
@@ -383,7 +383,7 @@ Complaints will be addressed within the timelines prescribed by applicable law.
 
 For privacy-related questions, requests or concerns, contact:
 
-**Application Name:** Aviator  
+**Application Name:** NeonVegas  
 **Application Owner:** [Legal Name of Individual / Company]  
 **Privacy Email:** [Official Privacy Email]  
 **Support Email:** [Official Support Email]  

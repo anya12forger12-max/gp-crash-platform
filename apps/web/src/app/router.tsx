@@ -11,12 +11,14 @@ import {
 export { GuestOnly, RequireAuth, authReturnPath } from "../features/auth/auth-screens.js";
 import { UpdateGate } from "../features/auth/update-gate.js";
 import { PublicHome } from "../features/landing/landing-screen.js";
-import { CrashScreen } from "../features/crash/crash-screen.js";
 import { TransitionEngine, RouteStage } from "../components/transition/transition-engine.js";
 import { RouteSkeleton } from "../components/loading/loader.js";
 import { MotionPage } from "../motion/index.js";
 
-/** Shell, login and crash are eager; everything else is lazy per the spec. */
+/** Shell, login and the public landing are eager; game surfaces are lazy. */
+// PixiJS is only needed on /crash. Keeping this lazy removes the renderer and
+// chat panels from every other route's startup work.
+const CrashScreen = lazy(() => import("../features/crash/crash-screen.js").then(m => ({ default: m.CrashScreen })));
 const WalletScreen = lazy(() => import("../features/wallet/wallet-screen.js").then(m => ({ default: m.WalletScreen })));
 const CryptoDepositScreen = lazy(() => import("../features/wallet/payments-screens.js").then(m => ({ default: m.CryptoDepositScreen })));
 const FiatDepositScreen = lazy(() => import("../features/wallet/payments-screens.js").then(m => ({ default: m.FiatDepositScreen })));
@@ -44,6 +46,15 @@ const PrivacyPolicyScreen = lazy(() => import("../features/legal/privacy-policy-
 const LegalDisclaimerScreen = lazy(() => import("../features/legal/legal-disclaimer-screen.js").then(m => ({ default: m.LegalDisclaimerScreen })));
 const IntellectualPropertyPolicyScreen = lazy(() => import("../features/legal/intellectual-property-screen.js").then(m => ({ default: m.IntellectualPropertyPolicyScreen })));
 const AgeVerificationPolicyScreen = lazy(() => import("../features/legal/age-verification-policy-screen.js").then(m => ({ default: m.AgeVerificationPolicyScreen })));
+const RefundCancellationPolicyScreen = lazy(() => import("../features/legal/refund-cancellation-screen.js").then(m => ({ default: m.RefundCancellationPolicyScreen })));
+
+/** Phase 18: authenticated command, discovery, rewards and local preview. */
+const CommandCenterScreen = lazy(() => import("../features/command/command-center-screen.js").then(m => ({ default: m.CommandCenterScreen })));
+const DiscoverScreen = lazy(() => import("../features/discover/discover-screen.js").then(m => ({ default: m.DiscoverScreen })));
+const RewardsScreen = lazy(() => import("../features/rewards/rewards-screen.js").then(m => ({ default: m.RewardsScreen })));
+const PromotionsScreen = lazy(() => import("../features/promotions/promotions-screen.js").then(m => ({ default: m.PromotionsScreen })));
+/** Explicitly local-only preview, never a sync claim. */
+const PersonalizationCenter = lazy(() => import("../features/personalization/personalization-center.js").then(m => ({ default: m.PersonalizationCenter })));
 
 const NotReady = () => <RouteSkeleton />;
 
@@ -64,7 +75,9 @@ export function AppRouter() {
               <Route path="/login" element={page(<GuestOnly><LoginScreen /></GuestOnly>)} />
               <Route path="/register" element={page(<GuestOnly><RegisterScreen /></GuestOnly>)} />
               <Route path="/forgot" element={page(<GuestOnly><ForgotPasswordScreen /></GuestOnly>)} />
-              <Route path="/" element={page(<PublicHome />)} />
+              {/* The public hero owns its own static LCP paint; a motion wrapper here
+                  would add main-thread work before the first interaction. */}
+              <Route path="/" element={<PublicHome />} />
         {/* Informational pages must be reachable before sign-in. The old landing
             links pointed at auth-gated routes and bounced to /login. */}
         <Route
@@ -84,6 +97,7 @@ export function AppRouter() {
         <Route path="/legal/disclaimer" element={page(<LegalDisclaimerScreen />)} />
         <Route path="/legal/intellectual-property" element={page(<IntellectualPropertyPolicyScreen />)} />
         <Route path="/legal/age-verification" element={page(<AgeVerificationPolicyScreen />)} />
+        <Route path="/legal/refunds" element={page(<RefundCancellationPolicyScreen />)} />
 
         <Route
           path="*"
@@ -117,6 +131,12 @@ export function AppRouter() {
                     <Route path="/referral" element={<ReferralScreen />} />
                     <Route path="/leaderboard" element={<LeaderboardScreen />} />
                     <Route path="/progression" element={<ProgressionScreen />} />
+                    <Route path="/command" element={<CommandCenterScreen />} />
+                    <Route path="/discover" element={<DiscoverScreen />} />
+                    <Route path="/favorites" element={<DiscoverScreen favoritesOnly />} />
+                    <Route path="/personalization" element={<PersonalizationCenter />} />
+                    <Route path="/rewards" element={<RewardsScreen />} />
+                    <Route path="/promotions" element={<PromotionsScreen />} />
                     <Route path="/wallet/deposit/crypto" element={<CryptoDepositScreen />} />
                     <Route path="/wallet/deposit/fiat" element={<FiatDepositScreen />} />
                     <Route path="/wallet/withdraw" element={<WithdrawScreen />} />

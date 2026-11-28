@@ -14,3 +14,4 @@ export * from "./notifications.js";
 export * from "./charts.js";
 export * from "./typography.js";
 export * from "./game-ui.js";
+export * from "./interaction.js";

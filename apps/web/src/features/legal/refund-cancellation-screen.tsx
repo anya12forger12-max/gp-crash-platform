@@ -1,5 +1,6 @@
 import { useNavigate } from "react-router-dom";
-import { Button, Card, SectionTitle } from "@gp/ui";
+import { ART, PageFrame, PageIntro } from "../../components/visual-system.js";
+import { Button, Card } from "@gp/ui";
 
 /**
  * Refund & Cancellation Policy screen.
@@ -12,25 +13,29 @@ import { Button, Card, SectionTitle } from "@gp/ui";
 export function RefundCancellationPolicyScreen() {
   const navigate = useNavigate();
   return (
-    <div className="mx-auto w-full max-w-3xl p-4">
-      <div className="flex items-center justify-between gap-2">
-        <Button variant="ghost" size="sm" onClick={() => navigate(-1)}>
-          ← Back
-        </Button>
-      </div>
-      <SectionTitle>Refund & Cancellation Policy</SectionTitle>
+    <PageFrame>
+      <PageIntro
+        eyebrow="Policy · draft for review"
+        title="Refund & Cancellation Policy"
+        artwork={ART.casino}
+        description="Read the committed document copy below. Draft pending legal review."
+        actions={
+          <Button variant="ghost" size="sm" onClick={() => navigate(-1)}>← Back</Button>
+        }
+      />
       <p className="mt-2 text-[var(--text-xs)] text-[var(--text-muted)]">
         Last updated: <span className="font-semibold">[DD/MM/YYYY]</span> —
         Document status:{" "}
         <span className="font-semibold text-[var(--warning)]">Draft — Pending Legal Review</span>
       </p>
 
-      <Card className="mt-4 p-4 overflow-y-auto max-h-[60vh] border border-[var(--border)] bg-[var(--surface-2)] text-[var(--text-sm)] leading-relaxed">
+      <div className="mx-auto w-full max-w-3xl">
+      <Card className="p-4 overflow-y-auto max-h-[60vh] border border-[var(--border)] bg-[var(--surface-2)] text-[var(--text-sm)] leading-relaxed">
         <h2 className="text-[var(--text-base)] font-bold text-[var(--text)] mb-2">
           1. No Refunds
         </h2>
         <p className="mb-2 text-[var(--text)]">
-          All purchases, deposits, wagers, and payments made through the Aviator
+          All purchases, deposits, wagers, and payments made through the NeonVegas
           application ("the Application") are final and non-refundable. Once a
           transaction is completed and confirmed, no refund will be issued for any
           reason, including but not limited to:
@@ -150,7 +155,7 @@ export function RefundCancellationPolicyScreen() {
           For questions concerning this Refund &amp; Cancellation Policy:
         </p>
         <p className="mb-2 text-[var(--text)]">
-          Application: Aviator<br />
+          Application: NeonVegas<br />
           Company / Owner: [Legal Name]<br />
           Contact Email: [Official Contact Email]<br />
           Registered Address: [Complete Registered Address]
@@ -181,6 +186,7 @@ export function RefundCancellationPolicyScreen() {
           counsel before use in production.
         </p>
       </Card>
-    </div>
+      </div>
+    </PageFrame>
   );
 }

@@ -53,6 +53,12 @@ export interface RewardsRepository {
   /** bump a counter not derived from bets, e.g. deposits or referrals */
   incrementMetric(userId: string, metric: "deposit_count" | "referrals", by?: number): Promise<void>;
   hasClaimed(userId: string, rewardCode: string, periodKey: string): Promise<boolean>;
+  /**
+   * Optional batched form of hasClaimed. The progress screen asks about every
+   * active reward at once; one query beats one round trip per tile. Callers
+   * must fall back to hasClaimed when a test double does not implement it.
+   */
+  claimedKeys?(userId: string): Promise<Set<string>>;
   /** false when the claim already existed, i.e. a replay rather than a new claim */
   insertClaim(input: {
     userId: string;
@@ -262,6 +268,14 @@ export class PgRewardsRepository implements RewardsRepository {
       [userId, rewardCode, periodKey],
     );
     return res.rowCount !== 0;
+  }
+
+  async claimedKeys(userId: string): Promise<Set<string>> {
+    const res = await this.pool.query<{ reward_code: string; period_key: string }>(
+      `SELECT reward_code, period_key FROM reward_claims WHERE user_id = $1`,
+      [userId],
+    );
+    return new Set(res.rows.map((row) => `${row.reward_code}:${row.period_key}`));
   }
 
   /**

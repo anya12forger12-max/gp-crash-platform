@@ -7,7 +7,7 @@ import { configureStore } from "@reduxjs/toolkit";
 
 import { NotificationList } from "../src/components/notification-list.js";
 import { FiatDepositScreen } from "../src/features/wallet/payments-screens.js";
-import { notificationAdded, notificationReducer, sessionReducer, type AppNotification } from "../src/app/store.js";
+import { notificationAdded, notificationReducer, preferencesReducer, sessionReducer, type AppNotification } from "../src/app/store.js";
 
 const api = vi.hoisted(() => ({ depositFiat: vi.fn() }));
 vi.mock("../src/api/client.js", async () => {
@@ -36,7 +36,10 @@ function note(link: string): AppNotification {
 }
 
 function storeWith(items: AppNotification[]) {
-  const store = configureStore({ reducer: { session: sessionReducer, notification: notificationReducer } });
+  // Preference-based category muting is part of the merged notification list.
+  const store = configureStore({
+    reducer: { session: sessionReducer, notification: notificationReducer, preferences: preferencesReducer },
+  });
   for (const item of items) store.dispatch(notificationAdded(item));
   return store;
 }

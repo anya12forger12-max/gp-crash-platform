@@ -49,6 +49,7 @@ export const ADMIN_PAGES = [
   { path: "/config", label: "Config", roles: ["superadmin"] as AdminRole[] },
   { path: "/bundles", label: "OTA Bundles", roles: ["superadmin"] as AdminRole[] },
   { path: "/audit", label: "Audit Log", roles: ["superadmin"] as AdminRole[] },
+  { path: "/personalization-analytics", label: "Personalization Analytics", roles: ["superadmin"] as AdminRole[] },
 ] as const;
 
 export type { AdminRootState };

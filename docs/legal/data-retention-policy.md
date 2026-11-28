@@ -6,11 +6,11 @@
 
 ## 1. Purpose
 
-This policy establishes how Aviator manages the retention, storage, review and deletion of information collected through its application and associated services.
+This policy establishes how NeonVegas manages the retention, storage, review and deletion of information collected through its application and associated services.
 
 ## 2. Scope
 
-This policy applies to information processed by Aviator, including:
+This policy applies to information processed by NeonVegas, including:
 
 - Account information.
 - Authentication records.
@@ -22,7 +22,7 @@ This policy applies to information processed by Aviator, including:
 
 ## 3. Retention Principles
 
-Aviator will:
+NeonVegas will:
 
 1. Collect and retain information only for specified purposes.
 2. Avoid retaining information longer than necessary.

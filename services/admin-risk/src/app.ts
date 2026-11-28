@@ -75,6 +75,9 @@ export async function buildAdminService(opts: AdminAppBuildOptions): Promise<Fas
   const paymentApi = env.PAYMENT_URL ? new PaymentInternalClient(env.PAYMENT_URL, env.SERVICE_TOKEN, opts.fetchImpl ?? fetch) : null;
   const otaApi = env.OTA_URL ? new OtaInternalClient(env.OTA_URL, env.SERVICE_TOKEN, opts.fetchImpl ?? fetch) : null;
   const supportApi = env.SUPPORT_URL ? new SupportInternalClient(env.SUPPORT_URL, env.SERVICE_TOKEN, opts.fetchImpl ?? fetch) : null;
+  const personalizationApi = env.PERSONALIZATION_URL
+    ? new PersonalizationInternalClient(env.PERSONALIZATION_URL, env.SERVICE_TOKEN, opts.fetchImpl ?? fetch)
+    : null;
 
   /**
    * Append to the hash-chained audit trail.
@@ -581,6 +584,27 @@ export async function buildAdminService(opts: AdminAppBuildOptions): Promise<Fas
     return pub(reply, escalated);
   });
 
+  // ---------- Personalization analytics (superadmin only) ----------
+  // Aggregate counts only. The frontend must label these as live backend data,
+  // never as an estimate, a demo set, or an AI-generated insight.
+  app.get("/v1/admin/personalization/analytics", { preHandler: requireRole(["superadmin"]) }, async (req, reply) => {
+    const admin = adminOf(req);
+    if (!personalizationApi) {
+      return deny(reply, 503, ERROR_CODES.SERVICE_UNAVAILABLE, "personalization service not configured");
+    }
+    const rawDays = (req.query as { days?: string } | undefined)?.days;
+    const days = rawDays ? Number(rawDays) : 30;
+    if (!Number.isInteger(days) || days < 1 || days > 90) {
+      return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "days must be an integer between 1 and 90");
+    }
+    const analytics = await personalizationApi.analytics(days);
+    if (!analytics) return deny(reply, 502, ERROR_CODES.SERVICE_UNAVAILABLE, "personalization service unreachable");
+    await audit(admin.id, admin.ip, admin.ua, {
+      action: "PERSONALIZATION_ANALYTICS_VIEW", targetResource: "personalization_analytics",
+    });
+    return pub(reply, { analytics, source: "live-backend", kind: "aggregated" });
+  });
+
   // ---------- Config (superadmin) ----------
   app.get("/v1/admin/config", { preHandler: requireRole(["superadmin"]) }, async (req, reply) => {
     const admin = adminOf(req);
@@ -848,6 +872,22 @@ export class SupportInternalClient {
 
   async escalateTicket(id: string, note: string): Promise<{ ticket: unknown } | null> {
     return internalRequest("POST", this.base, `/internal/tickets/${peerSegment(id)}/escalate`, this.token, { note }, this.fetchImpl);
+  }
+}
+
+/**
+ * Aggregate personalization analytics. Called with the service token from an
+ * already RBAC-checked admin route; the service has no admin concept of its own.
+ */
+export class PersonalizationInternalClient {
+  constructor(private readonly base: string, private readonly token: string, private readonly fetchImpl: typeof fetch = fetch) {}
+
+  async analytics(days: number): Promise<Record<string, unknown> | null> {
+    // Unwrap the service envelope here, like the other peer clients: the admin
+    // route owns the public response shape and must not leak a nested copy.
+    return internalRequest<{ analytics: Record<string, unknown> }>(
+      "GET", this.base, `/internal/analytics?days=${days}`, this.token, undefined, this.fetchImpl,
+    ).then((d) => d?.analytics ?? null);
   }
 }
 

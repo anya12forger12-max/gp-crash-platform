@@ -267,6 +267,41 @@ admin_audit_log (
   target_id UUID,
   details JSONB
 )
+Personalization Service
+user_preferences (
+  user_id UUID PK,                 -- gateway-injected identity; never a body field
+  theme VARCHAR CHECK (dark|light|system),
+  language VARCHAR CHECK (en|hi|te),
+  region VARCHAR NULL,
+  theme_intensity VARCHAR,
+  animation_intensity VARCHAR,
+  dashboard_density VARCHAR,
+  accent VARCHAR,
+  favorite_games JSONB,            -- array of catalog game codes
+  favorite_categories JSONB,       -- explicit interests only
+  muted_categories JSONB,
+  notification_types JSONB,
+  accessibility JSONB,             -- reducedMotion, highContrast, fontSize only
+  personalization_enabled BOOLEAN DEFAULT true,
+  recommendations_enabled BOOLEAN DEFAULT true,
+  dashboard_layout JSONB,          -- widget id/visible/order only
+  created_at TIMESTAMPTZ DEFAULT now(),
+  updated_at TIMESTAMPTZ DEFAULT now()
+)
+
+activity_events (
+  id UUID PK,
+  user_id UUID,                    -- plain cross-schema UUID; no FK
+  event_type VARCHAR CHECK (page_view|game_view|favorite_change|dashboard_change|search|preference_update|feature_engagement),
+  path VARCHAR NULL,               -- path only: no query string or fragment
+  game_code VARCHAR NULL,
+  category VARCHAR NULL,
+  result_count INT NULL,           -- search result count; never the search text
+  feature_id VARCHAR NULL,
+  created_at TIMESTAMPTZ DEFAULT now()
+)
+INDEX activity_events(user_id, created_at)
+INDEX activity_events(created_at)
 Redis Keys
 API Gateway
 | Key | Type | Purpose |

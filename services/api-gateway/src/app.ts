@@ -157,7 +157,7 @@ const ROUTE_MAP: Record<string, keyof Pick<
   | "AUTH_URL" | "WALLET_URL" | "GAME_URL" | "REALTIME_URL"
   | "HISTORY_URL" | "PAYMENT_URL" | "VIP_URL" | "REFERRAL_URL"
   | "OTA_URL" | "ADMIN_RISK_URL" | "REWARDS_URL" | "TOURNAMENTS_URL"
-  | "RESPONSIBLE_GAMING_URL" | "PROMOTIONS_URL"
+  | "RESPONSIBLE_GAMING_URL" | "PROMOTIONS_URL" | "PERSONALIZATION_URL"
   | "CHAT_URL" | "CODENAMES_URL" | "GAME_ENGINE_URL" | "GIN_RUMMY_URL"
   | "LEADERBOARD_URL" | "PICTIONARY_URL"
 >> = {
@@ -185,6 +185,9 @@ const ROUTE_MAP: Record<string, keyof Pick<
   // player-scoped (like rewards), so it stays authenticated and receives the
   // identity header the service needs to attribute a claim.
   promotions: "PROMOTIONS_URL",
+  // Player-owned preferences and minimal activity events. Authenticated like
+  // every other player route; the service takes identity only from the header.
+  personalization: "PERSONALIZATION_URL",
   // Forked game services from great-gatsby. They were deployed by the generators
   // but had no gateway prefixes, so every public call to them 404'd. All are
   // player-scoped and keep the normal bearer gate and identity headers.

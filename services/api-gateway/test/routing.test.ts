@@ -38,6 +38,7 @@ const env = gatewayEnvSchema.parse({
   REWARDS_URL: "http://rewards:3013",
   TOURNAMENTS_URL: "http://tournaments:3014",
   PROMOTIONS_URL: "http://promotions:3022",
+  PERSONALIZATION_URL: "http://personalization:3023",
   CHAT_URL: "http://chat:3016",
   CODENAMES_URL: "http://codenames:3017",
   GAME_ENGINE_URL: "http://game-engine:3018",
@@ -65,7 +66,7 @@ function fakeUpstream(): ProxyFn {
 }
 
 async function call(
-  method: "GET" | "POST",
+  method: "GET" | "POST" | "PATCH" | "DELETE",
   url: string,
   opts: { auth?: boolean; rg?: () => Promise<{ allowed: boolean; code?: string; message?: string }> } = {},
 ) {
@@ -103,7 +104,7 @@ describe("gateway routes every prefix it maps", () => {
     prefix: string;
     host: string;
     path: string;
-    method: "GET" | "POST";
+    method: "GET" | "POST" | "PATCH" | "DELETE";
     /** Only set where the upstream's own mount differs from the public prefix. */
     upstreamPath?: string;
   }> = [
@@ -123,6 +124,11 @@ describe("gateway routes every prefix it maps", () => {
     { prefix: "player", host: "http://responsible-gaming:3012", path: "/v1/player/limits", method: "GET" },
     { prefix: "player", host: "http://responsible-gaming:3012", path: "/v1/player/exclusions", method: "GET" },
     { prefix: "player", host: "http://responsible-gaming:3012", path: "/v1/player/attestation", method: "GET" },
+    { prefix: "personalization", host: "http://personalization:3023", path: "/v1/personalization/preferences", method: "GET" },
+    { prefix: "personalization", host: "http://personalization:3023", path: "/v1/personalization/preferences", method: "PATCH" },
+    { prefix: "personalization", host: "http://personalization:3023", path: "/v1/personalization/preferences", method: "DELETE" },
+    { prefix: "personalization", host: "http://personalization:3023", path: "/v1/personalization/events", method: "POST" },
+    { prefix: "personalization", host: "http://personalization:3023", path: "/v1/personalization/data", method: "DELETE" },
     // Forked game services: deployed by the generators but previously absent
     // from ROUTE_MAP, so every one of these paths was a gateway 404.
     { prefix: "chat", host: "http://chat:3016", path: "/v1/chat/rooms", method: "GET" },
@@ -166,14 +172,21 @@ describe("gateway routes every prefix it maps", () => {
     // rewards, tournaments and promotions all take the user from x-user-id, and
     // a client cannot supply it: without this header a claim would be attributed
     // to nobody, or worse, to whoever the header happened to name
-    for (const path of [
-      "/v1/rewards/progress", "/v1/rewards/claim", "/v1/tournaments/winter-cup/enter",
-      "/v1/promotions/WELCOME/claim",
-      "/v1/chat/rooms/lobby/messages", "/v1/codenames/games",
-      "/v1/game-engine/sessions", "/v1/gin-rummy/games",
-      "/v1/pictionary/rounds/r-1/guess", "/v1/leaderboard/scores",
+    for (const { method, path } of [
+      { method: "POST" as const, path: "/v1/rewards/progress" },
+      { method: "POST" as const, path: "/v1/rewards/claim" },
+      { method: "POST" as const, path: "/v1/tournaments/winter-cup/enter" },
+      { method: "POST" as const, path: "/v1/promotions/WELCOME/claim" },
+      { method: "PATCH" as const, path: "/v1/personalization/preferences" },
+      { method: "POST" as const, path: "/v1/personalization/events" },
+      { method: "POST" as const, path: "/v1/chat/rooms/lobby/messages" },
+      { method: "POST" as const, path: "/v1/codenames/games" },
+      { method: "POST" as const, path: "/v1/game-engine/sessions" },
+      { method: "POST" as const, path: "/v1/gin-rummy/games" },
+      { method: "POST" as const, path: "/v1/pictionary/rounds/r-1/guess" },
+      { method: "POST" as const, path: "/v1/leaderboard/scores" },
     ]) {
-      const { init } = await call("POST", path);
+      const { init } = await call(method, path);
       const h = headersOf(init);
       expect(h["x-user-id"], path).toBe("user-123");
       expect(h["x-device-id"], path).toBe("dev-1");

@@ -24,7 +24,7 @@ cd "$ROOT"
 red() { printf '\033[31m%s\033[0m\n' "$*"; }
 green() { printf '\033[32m%s\033[0m\n' "$*"; }
 
-SERVICES=(auth wallet game history payment vip referral ota realtime admin-risk responsible-gaming rewards tournaments api-gateway promotions)
+SERVICES=(auth wallet game history payment vip referral ota realtime admin-risk responsible-gaming rewards tournaments api-gateway promotions personalization)
 fail=0
 
 echo "checking Dockerfile / package / port agreement ..."
