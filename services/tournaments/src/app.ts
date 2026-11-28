@@ -43,6 +43,8 @@ export interface BuildTournamentsServiceOptions {
   bus: EventBus;
   /** injected in tests; defaults to real HTTP against env.WALLET_URL */
   wallet?: TournamentWallet;
+  /** Injected in tests: without this seam the suite shared real Redis rate-limit keys. */
+  redis?: Redis;
   playerState?: PlayerStateLookup;
   publish?: (type: string, payload: Record<string, unknown>) => Promise<unknown>;
   /** how many standings feed the ranking; also the top-N for the ladder */
@@ -220,7 +222,7 @@ export async function buildTournamentsService(
 ): Promise<FastifyInstance> {
   const env = tournamentsEnvSchema.parse(opts.env);
   const app = Fastify({ logger: { level: env.LOG_LEVEL } });
-  const redis = new Redis(env.REDIS_URL);
+  const redis = opts.redis ?? new Redis(env.REDIS_URL);
   registerErrorHandler(app as any);
 
   app.addHook("preHandler", async (req, reply) => {

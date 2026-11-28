@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import { randomUUID } from "node:crypto";
+import RedisMock from "ioredis-mock";
 import type { EventBus } from "@gp/event-bus";
 
 import {
@@ -184,6 +185,9 @@ async function harness(
     }),
     repo,
     bus,
+    // Each harness owns its rate-limit state; sharing a real Redis made this
+    // suite flaky when other workspace tests had already spent the window.
+    redis: new RedisMock() as never,
     publish: async (type: string) => {
       announcements.push(type);
     },
@@ -643,6 +647,7 @@ describe("entry fails closed when the protection answers are unknown", () => {
       }),
       repo: h.repo,
       bus: { publish: async () => undefined, subscribe: async () => async () => undefined, close: async () => undefined } as never,
+      redis: new RedisMock() as never,
       wallet: {
         async debit(i) { h.debits.push(i); return { ok: true }; },
         async credit() { return { ok: true }; },

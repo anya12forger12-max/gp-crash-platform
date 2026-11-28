@@ -1002,13 +1002,16 @@ Three go/no-go decisions resolved:
   With 141 commits on this side of the merge base, a true two-way port is a
   separate product programme, not an integration task. That isolated worktree
   and branch were removed as well.
-- **Final QA-time demo URL:** `https://1aeab27ef526d7.app.lhr.life`. Earlier
-  `2f461218cf838b`, `bb62fa58d3a473`, `49e5a4c7dd5e4e`, `a8857d62d6718f`,
-  `fae53758be6f35`, and `9b19837b525477` hostnames rotated while QA was
-  running; the APK was rebuilt against the currently live endpoint and the
-  Settings screen remains the runtime override for later rotations. Final
-  signed APK SHA-256:
-  `733e99aee83037f2aa942e17844a9ed6a99ccc321844febc042c20fc5cb0b046`.
+- **Final QA-time demo URL:** `https://c012d50bfdf724.app.lhr.life` (the
+  current manifest value; older `1aeab27ef526d7`, `2f461218cf838b`,
+  `bb62fa58d3a473`, `49e5a4c7dd5e4e`, `a8857d62d6718f`, `fae53758be6f35`, and
+  `9b19837b525477` hostnames rotated during earlier QA). The APK is built with
+  a fallback host but now follows the manifest at boot, so later rotations no
+  longer need a rebuild; Settings → Gateway URL still wins. Final signed APK
+  SHA-256:
+  `e48d62c95a75b6b5be5929a43e34c383e7efa1cd357323795824a62ce4a72a4c`. The
+  signing keystore was regenerated after a host restart wiped `/tmp`, so
+  devices with an older release must uninstall before installing this APK.
 - **A stable free tunnel URL is not available without an account.** localhost.run
   documents that free domains change regularly specifically to prevent phishing
   sites from establishing themselves; only paid custom domains are stable, and
