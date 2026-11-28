@@ -83,12 +83,20 @@ paths:
         "403": { description: FORBIDDEN }
   /v1/admin/withdrawals:
     get:
-      summary: "List withdrawals by status, default pending (roles: finance, superadmin)"
+      summary: "List withdrawal queues by status, default pending (roles: finance, superadmin)"
+      description: >-
+        `pending` expands to both dual-control gates. `needs_reconciliation` is a
+        terminal queue for withdrawals whose debit was reversed after approval
+        could not be committed; these rows are for finance reconciliation, not
+        another approval decision.
       operationId: adminListWithdrawals
       parameters:
         - name: status
           in: query
-          schema: { type: string, default: pending }
+          schema:
+            type: string
+            default: pending
+            enum: [pending, awaiting_approval, awaiting_second_approval, needs_reconciliation]
       responses:
         "200": { description: Withdrawals }
         "503": { description: SERVICE_UNAVAILABLE — payment service not configured/unreachable }

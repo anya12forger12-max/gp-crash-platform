@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useNavigate, useLocation } from "react-router-dom";
 import { useSelector, useDispatch } from "react-redux";
-import { Badge, BrandBadge, BrandDivider, BrandLogo, Button, Card, Stat, Skeleton, ErrorState, EmptyState, ConfirmDialog, Input, ProgressBar, Icon, IconButton, SearchInput, useEscape, useFocusTrap, useScrollLock } from "@gp/ui";
+import { Badge, BrandBadge, BrandDivider, BrandLogo, Button, Card, Stat, Skeleton, ErrorState, EmptyState, ConfirmDialog, Input, ProgressBar, Select, Icon, IconButton, SearchInput, useEscape, useFocusTrap, useScrollLock } from "@gp/ui";
 import {
   LogOut,
   LayoutDashboard,
@@ -412,42 +412,76 @@ export function ExposurePage() {
   );
 }
 
+type WithdrawalRow = { id: string; userId: string; amount: string; method: string; status: string };
+
+const WITHDRAWAL_QUEUE_OPTIONS = [
+  { value: "pending", label: "Review queue" },
+  { value: "needs_reconciliation", label: "Needs reconciliation" },
+] as const;
+
 export function WithdrawalsPage() {
-  const [items, setItems] = useState<Array<{ id: string; userId: string; amount: string; method: string; status: string }> | null>(null);
+  const [items, setItems] = useState<WithdrawalRow[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState<{ id: string; approve: boolean } | null>(null);
+  const [queue, setQueue] = useState<string>("pending");
   const decision = useAdminAction();
-  const load = () => {
+  const isReconciliation = queue === "needs_reconciliation";
+
+  const load = useCallback((status: string) => {
     setError(null);
-    return adminApi<{ items: Array<{ id: string; userId: string; amount: string; method: string; status: string }> }>("/v1/admin/withdrawals?status=pending")
+    return adminApi<{ items: WithdrawalRow[] }>(`/v1/admin/withdrawals?status=${encodeURIComponent(status)}`)
       .then((r) => setItems(r.items))
       .catch((e) => setError(e instanceof Error ? e.message : "Could not load withdrawals"));
-  };
-  useEffect(() => { void load(); }, []);
-  if (error) return <ErrorState message={error} onRetry={load} />;
+  }, []);
+  const reload = useCallback(() => load(queue), [load, queue]);
+  useEffect(() => { void reload(); }, [reload]);
+
+  if (error) return <ErrorState message={error} onRetry={reload} />;
   if (!items) return <Skeleton className="h-40" />;
   return (
     <div className="flex flex-col gap-5">
       <PageHeader
         eyebrow="Finance"
         title="Withdrawals"
-        description="Review pending payouts. Every decision is written to the hash-chained audit log."
-        actions={<Badge tone={items.length ? "warning" : "success"}>{items.length} pending</Badge>}
+        description={isReconciliation
+          ? "Debits reversed after approval could not be committed. Reconcile these against the provider; they cannot be approved again."
+          : "Review pending payouts. Every decision is written to the hash-chained audit log."}
+        actions={<Badge tone={isReconciliation ? "danger" : items.length ? "warning" : "success"}>{items.length} {isReconciliation ? "to reconcile" : "pending"}</Badge>}
       />
+      <div className="w-64">
+        <Select
+          label="Queue"
+          value={queue}
+          onChange={setQueue}
+          options={WITHDRAWAL_QUEUE_OPTIONS.map((o) => ({ ...o }))}
+          hint={isReconciliation ? "Terminal rows; no approval action applies." : "Both dual-control gates."}
+        />
+      </div>
       {items.length === 0 ? (
-        <EmptyState icon="🏦" title="Queue clear" message="No withdrawals are waiting for review." />
+        <EmptyState
+          icon="🏦"
+          title="Queue clear"
+          message={isReconciliation ? "No withdrawals need reconciliation." : "No withdrawals are waiting for review."}
+        />
       ) : (
         <Card>
           {items.map((w) => (
             <ListRow key={w.id}>
-              <IconTile icon={ArrowDownToLine} tint="var(--warning)" />
+              <IconTile icon={isReconciliation ? AlertTriangle : ArrowDownToLine} tint={isReconciliation ? "var(--danger)" : "var(--warning)"} />
               <div className="min-w-[140px] flex-1">
                 <p className="font-display text-[var(--text-sm)] font-bold">{w.amount}</p>
                 <p className="text-[var(--text-xs)] text-[var(--text-muted)]">{w.method} · {w.id}</p>
+                <p className="text-[var(--text-xs)] text-[var(--text-muted)]">{w.userId}</p>
               </div>
-              <Badge tone="neutral">{w.userId}</Badge>
-              <Button size="sm" onClick={() => setPending({ id: w.id, approve: true })}>Approve</Button>
-              <Button size="sm" variant="danger" onClick={() => setPending({ id: w.id, approve: false })}>Reject</Button>
+              <Badge tone={isReconciliation ? "danger" : "neutral"}>
+                {isReconciliation ? "Reconciliation" : w.status === "awaiting_second_approval" ? "Second approval" : "Review"}
+              </Badge>
+              {isReconciliation ? null : (
+                <>
+                  <Button size="sm" onClick={() => setPending({ id: w.id, approve: true })}>Approve</Button>
+                  <Button size="sm" variant="danger" onClick={() => setPending({ id: w.id, approve: false })}>Reject</Button>
+                </>
+              )}
             </ListRow>
           ))}
         </Card>
@@ -467,7 +501,7 @@ export function WithdrawalsPage() {
             headers: { "x-totp": await stepUpTotp() },
           });
           setPending(null);
-          load();
+          void load(queue);
         })}
       />
     </div>

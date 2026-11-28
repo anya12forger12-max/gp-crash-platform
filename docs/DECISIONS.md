@@ -1187,3 +1187,21 @@ Three go/no-go decisions resolved:
   every Host header (DNS rebinding). The `/v1` and `/ws` proxies strip client
   `X-Real-IP`/`X-Forwarded-For` headers because the gateway trusts its loopback
   peer, so a demo client cannot choose its own rate-limit bucket.
+
+## Audit-follow-up contract notes
+- **Event identity has two layers.** `EventBus` still gives every published
+  envelope a fresh ULID and uses it for the producer's redelivery window. A
+  business event may also carry a stable payload `eventId`: blackjack uses
+  `bet.settled:blackjack:<betId>` for its one authoritative settlement so a
+  raced retry or an envelope-deduped consumer cannot count the same win twice.
+  Consumers that need exactly-once effects key on that payload id (plus their
+  own `isProcessed` marker), not on the transport envelope id.
+- **Pagination cursors are opaque.** `paginationQuerySchema` validates a bounded
+  string rather than assuming a UUID. The wallet's ledger cursor is a compound
+  `createdAt|uuid` value because many movements share a timestamp; each issuing
+  service owns the encoding and validates it before querying.
+- **`needs_reconciliation` is a terminal finance state, not a retry queue.** A
+  withdrawal whose debit landed but whose approval transition could not commit
+  is reversed through the wallet and parked with this status. It is documented
+  in payment/admin-risk OpenAPI and exposed as a read-only queue in the admin
+  withdrawals screen; it must never be sent back through approve/reject.
