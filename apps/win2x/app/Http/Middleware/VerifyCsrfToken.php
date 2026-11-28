@@ -12,7 +12,12 @@ class VerifyCsrfToken extends Middleware
      * @var array
      */
     protected $except = [
-        'api/*'
+        'api/*',
+        // Provider IPNs arrive as POSTs from another host. Their HMAC is
+        // verified in PagesController; CSRF must not reject them with a 419.
+        // Keep these exact URIs only - everything else stays CSRF-protected.
+        'result/cp',
+        'result/pm'
     ];
 	
 

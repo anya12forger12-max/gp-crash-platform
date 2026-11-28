@@ -11,13 +11,15 @@ export type PaymentStatus =
   | "approved"
   | "rejected"
   | "failed"
-  | "completed";
+  | "completed"
+  /** Terminal: a withdrawal was debited but the approval could not be committed. */
+  | "needs_reconciliation";
 
 export const DEPOSIT_STATUSES: readonly PaymentStatus[] = ["pending", "confirmed", "failed"];
 
 export function isPaymentStatus(value: unknown): value is PaymentStatus {
   return typeof value === "string" && (
-    ["pending", "confirmed", "awaiting_approval", "awaiting_second_approval", "approved", "rejected", "failed", "completed"] as string[]
+    ["pending", "confirmed", "awaiting_approval", "awaiting_second_approval", "approved", "rejected", "failed", "completed", "needs_reconciliation"] as string[]
   ).includes(value);
 }
 
@@ -159,6 +161,15 @@ export function walletCreditKey(paymentId: string): string {
  */
 export function withdrawalDebitKey(paymentId: string): string {
   return `withdrawal:${paymentId}`;
+}
+
+/**
+ * The wallet idempotency key for the compensating credit when a withdrawal was
+ * taken but the approval transition could not be committed. Derived from the
+ * payment id so a reconciliation retry cannot reverse the same debit twice.
+ */
+export function withdrawalReversalKey(paymentId: string): string {
+  return `withdrawal-reversal:${paymentId}`;
 }
 
 /**

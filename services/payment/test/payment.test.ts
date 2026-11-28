@@ -114,7 +114,7 @@ describe("payment rules", () => {
 
 describe("payment service HTTP", () => {
   let repo: FakePaymentRepository;
-  let credits: Array<{ userId: string; amount: string; idempotencyKey: string }>;
+  let credits: Array<{ userId: string; amount: string; type: string; idempotencyKey: string; referenceType: string; referenceId: string }>;
   let debits: Array<{ userId: string; amount: string; idempotencyKey: string; referenceType: string; referenceId: string }> & { fail?: boolean };
   let published: Array<{ type: string; payload: Record<string, unknown> }>;
   let walletBalance: string | null;
@@ -144,9 +144,13 @@ describe("payment service HTTP", () => {
       },
       wallet: wallet
         ? {
-            balance: async (userId: string) => walletBalance,
+            balance: async (_userId: string) => walletBalance,
             credit: async (input) => {
-                credits.push({ userId: input.userId, amount: input.amount, idempotencyKey: input.idempotencyKey });
+                credits.push({
+                  userId: input.userId, amount: input.amount, type: input.type,
+                  idempotencyKey: input.idempotencyKey, referenceType: input.referenceType,
+                  referenceId: String(input.referenceId),
+                });
                 return true;
               },
             // withdrawals have to be able to take the money: without this the service had no
@@ -254,7 +258,11 @@ describe("payment service HTTP", () => {
     expect(credits).toHaveLength(1);
     expect(credits[0]!.amount).toBe("25.00000000");
     expect(credits[0]!.idempotencyKey).toBe(`deposit:${paymentId}`);
-    expect((await repo.findById(paymentId))?.status).toBe("confirmed");
+    const stored = await repo.findById(paymentId);
+    expect(stored?.status).toBe("confirmed");
+    // the provider's amount is now the row's amount, so risk scoring can see it
+    expect(stored?.amount).toBe("25.00000000");
+    expect(await repo.depositedSince(user["x-user-id"]!, new Date(Date.now() - 86400000).toISOString())).toBe("25.00000000");
     expect(published).toHaveLength(1);
     expect(published[0]).toMatchObject({
       type: "payment.confirmed",
@@ -506,6 +514,69 @@ describe("payment service HTTP", () => {
     await app.close();
   });
 
+  it("does not let a rejection overwrite a claimed second approval", async () => {
+    const app = await build();
+    const req = await app.inject({
+      method: "POST", url: "/v1/payments/withdraw", headers: user,
+      payload: { method: "crypto", amount: "5000.00000000", destination: { address: "0xabc" }, idempotencyKey: "wd-race" },
+    });
+    const id = req.json().data.paymentId;
+    const headers = { "x-service-token": env.SERVICE_TOKEN };
+    expect((await app.inject({
+      method: "POST", url: `/internal/payments/${id}/review`, headers,
+      payload: { decision: "approved", adminId: "22222222-2222-4222-8222-222222222222" },
+    })).statusCode).toBe(200);
+    // Claim the second slot without finishing the approval, modelling the
+    // wallet-debit window in which the race used to be lethal.
+    expect(await repo.claimSecondApproval(id, "33333333-3333-4333-8333-333333333333")).not.toBeNull();
+
+    const rejected = await app.inject({
+      method: "POST", url: `/internal/payments/${id}/review`, headers,
+      payload: { decision: "rejected", adminId: "44444444-4444-4444-8444-444444444444" },
+    });
+    expect(rejected.statusCode).toBe(409);
+    const row = await repo.findById(id);
+    expect(row?.status).toBe("awaiting_second_approval");
+    expect(row?.secondApproverId).toBe("33333333-3333-4333-8333-333333333333");
+    await app.close();
+  });
+
+  it("reverses a taken withdrawal and parks it for reconciliation when finalize fails", async () => {
+    const app = await build();
+    const req = await app.inject({
+      method: "POST", url: "/v1/payments/withdraw", headers: user,
+      payload: { method: "crypto", amount: "5000.00000000", destination: { address: "0xabc" }, idempotencyKey: "wd-finalize-fail" },
+    });
+    const id = req.json().data.paymentId;
+    const headers = { "x-service-token": env.SERVICE_TOKEN };
+    await app.inject({
+      method: "POST", url: `/internal/payments/${id}/review`, headers,
+      payload: { decision: "approved", adminId: "22222222-2222-4222-8222-222222222222" },
+    });
+    // Force the failure after the debit: the wallet has already taken the money.
+    repo.finalizeApproval = async () => null;
+    const finalized = await app.inject({
+      method: "POST", url: `/internal/payments/${id}/review`, headers,
+      payload: { decision: "approved", adminId: "33333333-3333-4333-8333-333333333333" },
+    });
+    expect(finalized.statusCode).toBe(500);
+    expect(debits).toHaveLength(1);
+    expect(credits).toHaveLength(1);
+    expect(credits[0]).toMatchObject({
+      userId: user["x-user-id"],
+      amount: "5000.00000000",
+      type: "withdrawal_reversal",
+      referenceType: "payment",
+      referenceId: id,
+      idempotencyKey: `withdrawal-reversal:${id}`,
+    });
+    const row = await repo.findById(id);
+    expect(row?.status).toBe("needs_reconciliation");
+    // the claim stays on the row as evidence of who tried to settle it
+    expect(row?.secondApproverId).toBe("33333333-3333-4333-8333-333333333333");
+    await app.close();
+  });
+
   it("refuses to decide a withdrawal that is not awaiting review", async () => {
     /**
      * The route never looked at the current state, so an already-approved withdrawal could be
@@ -668,7 +739,7 @@ describe("payment service HTTP", () => {
 
   it("rejects a withdrawal idempotency replay that names a different amount", async () => {
     const app = await build();
-    const first = await app.inject({
+    await app.inject({
       method: "POST", url: "/v1/payments/withdraw", headers: user,
       payload: { method: "crypto", amount: "50", destination: { address: "TXYZ" }, idempotencyKey: "wd-mismatch" },
     });

@@ -485,17 +485,23 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
       else await repo.setBetCashout(claimed.betId, multiplierText, payout);
     }
 
-    await publish("bet.settled", {
-      betId: claimed.betId,
-      userId: claimed.userId,
-      roundId: claimed.roundId,
-      game: "blackjack",
-      amount: claimed.amount,
-      multiplier: multiplierText,
-      payout: payoutDelivered ? payout : "0.00000000",
-      won: result === "won",
-      status: result === "lost" ? "lost" : payoutDelivered ? (result === "push" ? "cancelled" : "cashed_out") : "placed",
-    });
+    // A win whose wallet credit has not landed is not settled yet. Publishing a
+    // `bet.settled` placeholder here would make history store a zero payout and
+    // give envelope-id-deduped consumers (VIP, rewards, tournaments) a first
+    // event that the later correction would count a second time. The retry
+    // publishes the one authoritative event once the money has moved.
+    if (payoutDelivered) {
+      await publishBlackjackSettlementOnce({
+        betId: claimed.betId,
+        userId: claimed.userId,
+        roundId: claimed.roundId,
+        amount: claimed.amount,
+        multiplier: multiplierText,
+        payout,
+        won: result === "won",
+        status: result === "lost" ? "lost" : result === "push" ? "cancelled" : "cashed_out",
+      });
+    }
 
     return {
       hand: { ...claimed, payoutDelivered },
@@ -503,6 +509,64 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
       payoutDelivered,
       settledNow: true,
     };
+  };
+
+  /**
+   * Publish the one authoritative settlement for a blackjack hand.
+   *
+   * Both the normal path and a retry after a failed credit go through this
+   * claim. Two concurrent stands can otherwise both observe `payoutDelivered`
+   * as false, repeat the idempotent wallet credit and publish the same
+   * settlement twice. The deterministic payload id is claimed in Redis before
+   * publishing, with a process-local guard for the window in which Redis is
+   * unavailable; a failed publish releases both so the next retry can deliver.
+   */
+  const settledHandIds = new Set<string>();
+  const publishBlackjackSettlementOnce = async (input: {
+    betId: string;
+    userId: string;
+    roundId: string;
+    amount: string;
+    multiplier: string;
+    payout: string;
+    won: boolean;
+    status: string;
+  }): Promise<void> => {
+    const eventId = deterministicUuid(`bet.settled:blackjack:${input.betId}`);
+    if (settledHandIds.has(eventId)) return;
+    let claimed = true;
+    try {
+      claimed = (await redis.set(`event:seen:${eventId}`, "1", "EX", 86400, "NX")) === "OK";
+    } catch {
+      // Redis is a dedupe aid, not the source of truth: a failed marker must not
+      // lose the event after the wallet has already paid the player.
+    }
+    if (!claimed) return;
+    settledHandIds.add(eventId);
+    if (settledHandIds.size > 10_000) {
+      const oldest = settledHandIds.values().next().value;
+      if (oldest) settledHandIds.delete(oldest);
+    }
+    try {
+      await publish("bet.settled", {
+        betId: input.betId,
+        userId: input.userId,
+        roundId: input.roundId,
+        game: "blackjack",
+        amount: input.amount,
+        multiplier: input.multiplier,
+        payout: input.payout,
+        won: input.won,
+        status: input.status,
+        // Stable business id for consumers that dedupe on the payload rather
+        // than on the bus-generated envelope id.
+        eventId,
+      });
+    } catch (err) {
+      settledHandIds.delete(eventId);
+      await redis.del(`event:seen:${eventId}`).catch(() => undefined);
+      throw err;
+    }
   };
 
   /**
@@ -533,6 +597,16 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
     await repo.setBlackjackPayoutDelivered(hand.id, true);
     if (hand.result === "push") await repo.setBetCancelled(hand.betId);
     else await repo.setBetCashout(hand.betId, hand.multiplier ?? pad8(0), hand.payout);
+    await publishBlackjackSettlementOnce({
+      betId: hand.betId,
+      userId: hand.userId,
+      roundId: hand.roundId,
+      amount: pad8(hand.amount),
+      multiplier: pad8(hand.multiplier ?? 0),
+      payout: pad8(hand.payout),
+      won: hand.result === "won",
+      status: hand.result === "push" ? "cancelled" : "cashed_out",
+    });
     return { hand: { ...hand, payoutDelivered: true }, balance: credit.balance ?? null, payoutDelivered: true };
   };
 

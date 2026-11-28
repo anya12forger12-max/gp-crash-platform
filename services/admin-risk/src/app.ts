@@ -169,7 +169,14 @@ export async function buildAdminService(opts: AdminAppBuildOptions): Promise<Fas
    * does not prove the person at the keyboard still holds their TOTP device.
    */
   const requireStepUp = async (req: FastifyRequest, reply: FastifyReply, adminId: string): Promise<boolean> => {
-    const fail = async (status: number, message: string): Promise<boolean> => {
+    const failKey = `admin:totp:fail:${adminId}`;
+    const MAX_STEP_UP_FAILURES = 5;
+
+    const fail = async (status: number, message: string, countFailure = true): Promise<boolean> => {
+      if (countFailure) {
+        const failures = await redis.incr(failKey);
+        if (failures === 1) await redis.pexpire(failKey, 15 * 60 * 1000);
+      }
       await audit(adminId, clientIp(req, trustedProxies), clientUa(req), {
         action: "STEP_UP_FAILED", required: false,
         targetResource: "admin", targetId: adminId,
@@ -178,10 +185,12 @@ export async function buildAdminService(opts: AdminAppBuildOptions): Promise<Fas
       return false;
     };
 
-    const failKey = `admin:totp:fail:${adminId}`;
-    const failures = await redis.incr(failKey);
-    if (failures === 1) await redis.pexpire(failKey, 15 * 60 * 1000);
-    if (failures > 5) return fail(429, "too many failed step-up codes");
+    // Read the budget without consuming it. Incrementing before validation
+    // penalised every successful step-up, so a series of valid codes could hit
+    // the lockout before any of them ever counted as a failure. Only the branches
+    // below (missing/malformed/invalid/replayed codes) spend the budget.
+    const failures = Number(await redis.get(failKey) ?? "0");
+    if (failures >= MAX_STEP_UP_FAILURES) return fail(429, "too many failed step-up codes", false);
 
     const admin = await repo.findById(adminId);
     const code = headerString(req.headers, "x-totp") ?? (req.body as { totp?: string } | undefined)?.totp;

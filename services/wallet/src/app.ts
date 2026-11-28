@@ -19,7 +19,7 @@ import { EventBus } from "@gp/event-bus";
 import { pad8, type DoubleEntryLedger } from "./ledger.js";
 import type { MovementType } from "./movement.js";
 import type { WalletEnv } from "./env.js";
-import type { WalletRepository, WalletTxRow, WalletRow } from "./repo.js";
+import { decodeTransactionCursor, type WalletRepository, type WalletTxRow, type WalletRow } from "./repo.js";
 import { registerAviatorWalletRawBody, registerAviatorWalletRoutes } from "./aviator-wallet.js";
 
 export type PublishEvent = (type: InternalEventType, payload: Record<string, unknown>) => Promise<unknown>;
@@ -158,6 +158,9 @@ async function buildWalletService(opts: WalletBuildOptions): Promise<WalletServi
     const userId = authedUserId(req);
     if (!userId) return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "missing or invalid x-user-id");
     const q = req.query as { cursor?: string; limit?: string; type?: string };
+    if (q.cursor && !decodeTransactionCursor(q.cursor)) {
+      return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "invalid cursor");
+    }
     const limit = Math.min(Math.max(Number(q.limit ?? 20) || 20, 1), 100);
     const { items, nextCursor } = await repo.listTransactions(userId, {
       cursor: q.cursor,

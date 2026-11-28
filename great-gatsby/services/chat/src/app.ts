@@ -20,13 +20,25 @@ function requestPath(req: { routerPath?: string; routeOptions?: { url?: string }
 }
 
 const SendMessageSchema = z.object({
-  room: z.string().min(1).max(64),
+  // The body may repeat the room for older clients, but the URL is the only
+  // authoritative value. A mismatch is rejected instead of silently retargeting
+  // a message into another room.
+  room: z.string().min(1).max(64).optional(),
   content: z.string().min(1).max(4000),
 });
 
 const CreateRoomSchema = z.object({
   name: z.string().min(1).max(64),
 });
+
+/**
+ * Returns the URL room when the body omits it or agrees with it, and `null`
+ * when a client tries to post into a different room than the one it addressed.
+ */
+export function resolveMessageRoom(urlRoom: string, bodyRoom: string | undefined): string | null {
+  if (bodyRoom === undefined) return urlRoom;
+  return bodyRoom === urlRoom ? urlRoom : null;
+}
 
 type JWTPayload = {
   userId: string;
@@ -94,7 +106,11 @@ export async function buildChatService(env: ChatEnv): Promise<FastifyInstance> {
     if (!parsed.success) {
       return reply.code(400).send({ error: "VALIDATION_ERROR", message: parsed.error.flatten() });
     }
-    const { room, content } = parsed.data;
+    const { content } = parsed.data;
+    const room = resolveMessageRoom((req.params as { room: string }).room, parsed.data.room);
+    if (room === null) {
+      return reply.code(400).send({ error: "VALIDATION_ERROR", message: "room does not match the URL" });
+    }
 
     // Get user from JWT (already verified by onRequest hook)
     const authHeader = req.headers.authorization;

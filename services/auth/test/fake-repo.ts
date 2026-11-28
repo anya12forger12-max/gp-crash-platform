@@ -1,4 +1,5 @@
 import type { AuthRepository, AuthUserRow, AuthDeviceRow, AuthSessionRow, PasswordResetRow, UserStatus } from "../src/repo.js";
+import { canonicalEmail, canonicalPhone, canonicalUsername, loginCandidates, loginPriority, userHasIdentifier } from "../src/identity.js";
 import { newUuid } from "../src/crypto.js";
 
 const now = () => new Date().toISOString();
@@ -10,8 +11,21 @@ export class FakeAuthRepository implements AuthRepository {
   resets: PasswordResetRow[] = [];
 
   async findByLogin(login: string): Promise<AuthUserRow | null> {
+    const candidates = loginCandidates(login);
+    // Mirror the SQL contract: username > email > phone, then oldest first.
     return (
-      this.users.find((u) => u.username === login || u.email === login || u.phone === login) ?? null
+      this.users
+        .filter((u) => {
+          // `userHasIdentifier` expects an already-canonical identifier, so test
+          // each candidate separately instead of canonicalising the raw login
+          // into one form (the real query does the same three-way comparison).
+          return (
+            (u.username !== null && u.username === candidates.username) ||
+            (u.email !== null && canonicalEmail(u.email) === candidates.email) ||
+            (u.phone !== null && canonicalPhone(u.phone) === candidates.phone)
+          );
+        })
+        .sort((a, b) => loginPriority(a, candidates) - loginPriority(b, candidates))[0] ?? null
     );
   }
 
@@ -22,9 +36,9 @@ export class FakeAuthRepository implements AuthRepository {
   async createUser(input: { id: string; username: string; email: string | null; phone: string | null; passwordHash: string; language: string; theme: string }): Promise<AuthUserRow> {
     const row: AuthUserRow = {
       id: input.id,
-      username: input.username,
-      email: input.email,
-      phone: input.phone,
+      username: canonicalUsername(input.username),
+      email: input.email === null ? null : canonicalEmail(input.email),
+      phone: input.phone === null ? null : canonicalPhone(input.phone),
       passwordHash: input.passwordHash,
       status: "active",
       role: "player",
@@ -84,16 +98,21 @@ export class FakeAuthRepository implements AuthRepository {
     this.devices = this.devices.filter((d) => d.userId !== userId);
   }
 
+  /** Mirrors the SQL: any supplied identifier may not match ANY column of an existing account. */
+  private identifierExists(canonical: string): Promise<boolean> {
+    return Promise.resolve(this.users.some((u) => userHasIdentifier(u, canonical)));
+  }
+
   async usernameExists(username: string): Promise<boolean> {
-    return this.users.some((u) => u.username === username);
+    return this.identifierExists(canonicalUsername(username));
   }
 
   async emailExists(email: string): Promise<boolean> {
-    return this.users.some((u) => u.email === email);
+    return this.identifierExists(canonicalEmail(email));
   }
 
   async phoneExists(phone: string): Promise<boolean> {
-    return this.users.some((u) => u.phone === phone);
+    return this.identifierExists(canonicalPhone(phone));
   }
 
   async upsertDevice(input: { userId: string; deviceId: string; appVersion: string; ipAddress: string | null }): Promise<AuthDeviceRow> {

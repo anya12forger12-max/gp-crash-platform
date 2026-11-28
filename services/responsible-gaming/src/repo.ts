@@ -249,13 +249,14 @@ export class PgResponsibleGamingRepository implements ResponsibleGamingRepositor
   }
 
   async netLossSince(userId: string, since: string): Promise<string> {
-    // wallet amounts are signed: negative = debit, positive = credit. Net
+    // Wallet amounts are signed: negative = debit, positive = credit. Net
     // wagering loss is debits minus credits, so SUM(-amount) over betting rows
     // is the figure the loss limit must compare. The previous expression only
     // summed debits: a 10 stake followed by a 100 payout read as a 10 loss
     // instead of a 90 gain, and a 90 withdrawal was counted as another loss.
-    // Withdrawals move already-settled money out of the wallet; they are not
-    // gambling results and must not contribute to a responsible-gaming limit.
+    // Withdrawals (and their reversals) move already-settled money; they are
+    // not gambling results and must not contribute to a loss limit. A net win
+    // is clamped to zero: there is no loss headroom to consume.
     const res = await this.pool.query<{ total: string | null }>(
       /**
        * Schema-qualified on purpose.

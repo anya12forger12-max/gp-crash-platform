@@ -1,4 +1,11 @@
 import type { Pool } from "pg";
+import {
+  canonicalEmail,
+  canonicalPhone,
+  canonicalUsername,
+  loginCandidates,
+  normalizedPhoneSql,
+} from "./identity.js";
 
 export type UserStatus = "active" | "suspended" | "deleted" | "dormant";
 
@@ -189,9 +196,23 @@ export class PgAuthRepository implements AuthRepository {
   }
 
   async findByLogin(login: string): Promise<AuthUserRow | null> {
+    const c = loginCandidates(login);
+    // Explicit identifier priority + stable tie-break. An unordered OR across
+    // three columns returned whichever row the planner happened to find first,
+    // so a login matching one account's username and another's email could
+    // authenticate either account depending on the query plan.
     const r = await this.one<Record<string, unknown>>(
-      `SELECT ${ROW_USER} FROM users WHERE username = $1 OR email = $1 OR phone = $1 LIMIT 1`,
-      [login],
+      `SELECT ${ROW_USER} FROM users
+        WHERE username = $1
+           OR lower(email) = $2
+           OR ${normalizedPhoneSql("phone")} = ${normalizedPhoneSql("$3")}
+        ORDER BY CASE
+                   WHEN username = $1 THEN 0
+                   WHEN lower(email) = $2 THEN 1
+                   ELSE 2
+                 END, created_at ASC, id ASC
+        LIMIT 1`,
+      [c.username, c.email, c.phone],
     );
     return r ? rowToUser(r) : null;
   }
@@ -206,7 +227,15 @@ export class PgAuthRepository implements AuthRepository {
       `INSERT INTO users (id, username, email, phone, password_hash, status, role, language, theme, avatar_url, created_at, updated_at)
        VALUES ($1,$2,$3,$4,$5,'active','player',$6,$7,NULL,now(),now())
        RETURNING ${ROW_USER}`,
-      [input.id, input.username, input.email, input.phone, input.passwordHash, input.language, input.theme],
+      [
+        input.id,
+        canonicalUsername(input.username),
+        input.email === null ? null : canonicalEmail(input.email),
+        input.phone === null ? null : canonicalPhone(input.phone),
+        input.passwordHash,
+        input.language,
+        input.theme,
+      ],
     );
     return rowToUser(res.rows[0] as Record<string, unknown>);
   }
@@ -274,19 +303,34 @@ export class PgAuthRepository implements AuthRepository {
     );
   }
 
-  async usernameExists(username: string): Promise<boolean> {
-    const res = await this.pool.query("SELECT 1 FROM users WHERE username = $1", [username]);
+  /**
+   * One canonical value is checked against ALL identifier columns, not just
+   * the column the caller thinks it belongs to. Otherwise a new account could
+   * register `username = victim@example.com` while the victim owns that email,
+   * and `findByLogin` would have two legitimate-looking owners for one login.
+   */
+  private async identifierExists(canonical: string): Promise<boolean> {
+    const res = await this.pool.query(
+      `SELECT 1 FROM users
+        WHERE username = $1
+           OR lower(email) = $1
+           OR ${normalizedPhoneSql("phone")} = $1
+        LIMIT 1`,
+      [canonical],
+    );
     return res.rowCount !== null && res.rowCount > 0;
+  }
+
+  async usernameExists(username: string): Promise<boolean> {
+    return this.identifierExists(canonicalUsername(username));
   }
 
   async emailExists(email: string): Promise<boolean> {
-    const res = await this.pool.query("SELECT 1 FROM users WHERE email = $1", [email]);
-    return res.rowCount !== null && res.rowCount > 0;
+    return this.identifierExists(canonicalEmail(email));
   }
 
   async phoneExists(phone: string): Promise<boolean> {
-    const res = await this.pool.query("SELECT 1 FROM users WHERE phone = $1", [phone]);
-    return res.rowCount !== null && res.rowCount > 0;
+    return this.identifierExists(canonicalPhone(phone));
   }
 
   async upsertDevice(input: { userId: string; deviceId: string; appVersion: string; ipAddress: string | null }): Promise<AuthDeviceRow> {

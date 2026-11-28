@@ -8,7 +8,7 @@
   },
   "scripts": {
     "dev": "docker compose -f infra/docker-compose.yml up -d postgres redis && pnpm -r --parallel dev",
-    "infra:up": "docker compose -f infra/docker-compose.yml up -d postgres redis minio",
+    "infra:up": "docker compose -f infra/docker-compose.yml up -d postgres redis",
     "build": "pnpm -r build",
     "lint": "pnpm -r lint",
     "typecheck": "pnpm -r typecheck",

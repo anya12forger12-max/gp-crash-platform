@@ -52,4 +52,45 @@ describe.skipIf(!enabled)("responsible-gaming repo (integration)", () => {
       await pool.end();
     }
   });
+
+  /**
+   * Wallet amounts are signed: a bet is -20 and a winning payout is +50. The
+   * old query summed only negative rows, so the win made the player look like
+   * they had lost 20 instead of won 30. Withdrawals and their reversals move
+   * already-settled money and must not be counted as wagering either.
+   */
+  it("nets signed wagering amounts, excluding deposits, bonuses and withdrawals", async () => {
+    const pool = new pg.Pool({ connectionString: DATABASE_URL });
+    const repo = new PgResponsibleGamingRepository(pool);
+    const userId = (await pool.query<{ id: string }>("SELECT gen_random_uuid() AS id")).rows[0]!.id;
+    const tag = Math.random().toString(36).slice(2, 10);
+
+    try {
+      const wallet = (await pool.query<{ id: string }>(
+        "INSERT INTO wallet.wallets (id, user_id, balance) VALUES (gen_random_uuid(), $1, 0) RETURNING id",
+        [userId],
+      )).rows[0]!;
+      const movement = (type: string, amount: string, key: string) =>
+        pool.query(
+          `INSERT INTO wallet.wallet_transactions
+             (id, wallet_id, type, amount, balance_after, idempotency_key, created_at)
+           VALUES (gen_random_uuid(), $1, $2, $3, 0, $4, now())`,
+          [wallet.id, type, amount, `${tag}-${key}`],
+        );
+
+      await movement("deposit", "100", "deposit");       // excluded
+      await movement("bet", "-20", "bet");               // wagering debit
+      await movement("payout", "50", "payout");          // wagering credit, larger than the bet
+      await movement("rakeback", "2", "rakeback");       // excluded bonus credit
+      await movement("withdrawal", "-10", "withdrawal"); // excluded: settled money
+      await movement("withdrawal_reversal", "5", "reversal"); // excluded with it
+
+      const since = new Date(Date.now() - 60_000).toISOString();
+      // -(-20 + 50) = -30, clamped to 0: a net win consumes no loss allowance.
+      expect(Number(await repo.netLossSince(userId, since))).toBe(0);
+    } finally {
+      await pool.query("DELETE FROM wallet.wallets WHERE user_id = $1", [userId]);
+      await pool.end();
+    }
+  });
 });

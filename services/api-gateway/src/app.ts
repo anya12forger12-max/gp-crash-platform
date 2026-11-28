@@ -141,9 +141,16 @@ const RATE_LIMITED_PUBLIC_PATHS = new Set<string>([
 
 /**
  * 02_API.md §Gateway + OPENCODE_REST_API_MASTER_PROMPT.md §2 — route prefix →
- * upstream service. `/v1/user` (auth-owned profile/settings) and
- * `/v1/leaderboard` (history-owned) are distinct prefixes that both used to 404
- * because only the bare service name was mapped.
+ * upstream service. `/v1/user` (auth-owned profile/settings) used to 404
+ * because only the bare service name was mapped; `/v1/history` remains on the
+ * history service.
+ *
+ * The two leaderboard surfaces are distinct APIs that share a prefix. History
+ * owns the aggregated `/v1/leaderboard`, `/v1/leaderboard/categorised` and
+ * `/v1/leaderboard/top-wins` endpoints the web client reads; the dedicated
+ * service owns `/v1/leaderboard/:gameType`, `/v1/leaderboard/me` and
+ * `/v1/leaderboard/scores`. `HISTORY_LEADERBOARD_PATHS` splits them by full
+ * path so neither contract is silently replaced by a 404 or the wrong shape.
  */
 const ROUTE_MAP: Record<string, keyof Pick<
   GatewayEnv,
@@ -151,6 +158,8 @@ const ROUTE_MAP: Record<string, keyof Pick<
   | "HISTORY_URL" | "PAYMENT_URL" | "VIP_URL" | "REFERRAL_URL"
   | "OTA_URL" | "ADMIN_RISK_URL" | "REWARDS_URL" | "TOURNAMENTS_URL"
   | "RESPONSIBLE_GAMING_URL" | "PROMOTIONS_URL" | "PERSONALIZATION_URL"
+  | "CHAT_URL" | "CODENAMES_URL" | "GAME_ENGINE_URL" | "GIN_RUMMY_URL"
+  | "LEADERBOARD_URL" | "PICTIONARY_URL"
 >> = {
   auth: "AUTH_URL",
   // auth also owns the player profile/settings surface
@@ -159,8 +168,9 @@ const ROUTE_MAP: Record<string, keyof Pick<
   games: "GAME_URL",
   realtime: "REALTIME_URL",
   history: "HISTORY_URL",
-  // leaderboard is served by the history service
-  leaderboard: "HISTORY_URL",
+  // Default owner for the prefix; HISTORY_LEADERBOARD_PATHS overrides the
+  // three history-owned aggregate routes before the prefix lookup.
+  leaderboard: "LEADERBOARD_URL",
   payments: "PAYMENT_URL",
   vip: "VIP_URL",
   referral: "REFERRAL_URL",
@@ -178,6 +188,14 @@ const ROUTE_MAP: Record<string, keyof Pick<
   // Player-owned preferences and minimal activity events. Authenticated like
   // every other player route; the service takes identity only from the header.
   personalization: "PERSONALIZATION_URL",
+  // Forked game services from great-gatsby. They were deployed by the generators
+  // but had no gateway prefixes, so every public call to them 404'd. All are
+  // player-scoped and keep the normal bearer gate and identity headers.
+  chat: "CHAT_URL",
+  codenames: "CODENAMES_URL",
+  "game-engine": "GAME_ENGINE_URL",
+  "gin-rummy": "GIN_RUMMY_URL",
+  pictionary: "PICTIONARY_URL",
   // The responsible-gaming *player* surface is served under `/v1/player/...`
   // (limits, exclusions, attestation) -- that is the prefix the web client calls,
   // so `player` is the key that has to be mapped. Mapping only a
@@ -188,6 +206,25 @@ const ROUTE_MAP: Record<string, keyof Pick<
   player: "RESPONSIBLE_GAMING_URL",
   "responsible-gaming": "RESPONSIBLE_GAMING_URL",
 };
+
+/**
+ * Most upstreams serve the same path the client asked for. The game engine is
+ * the exception: its own API is mounted at `/v1/game/...`, but the gateway's
+ * canonical prefix is the service name (`/v1/game-engine/...`). Rewrite only the
+ * prefix so the service's documented routes are reachable without colliding
+ * with the core game service's `/v1/games/...` surface. The rest of the path and
+ * the query string are forwarded untouched.
+ */
+const UPSTREAM_PATH_PREFIX: Record<string, string> = {
+  "game-engine": "/v1/game",
+};
+
+/** Aggregate leaderboards are served by history, not by the game-scoped service. */
+const HISTORY_LEADERBOARD_PATHS = new Set([
+  "/v1/leaderboard",
+  "/v1/leaderboard/categorised",
+  "/v1/leaderboard/top-wins",
+]);
 
 function mintRequestId(): string {
   return randomUUID();
@@ -1258,10 +1295,19 @@ export async function buildGateway(opts: GatewayBuildOptions): Promise<FastifyIn
     }
 
     const [, , prefix] = path.split("/");
-    if (prefix && ROUTE_MAP[prefix] && env[ROUTE_MAP[prefix]]) {
-      const upstream = env[ROUTE_MAP[prefix]];
+    const upstreamKey = prefix === "leaderboard" && HISTORY_LEADERBOARD_PATHS.has(path)
+      ? "HISTORY_URL"
+      : prefix && ROUTE_MAP[prefix];
+    if (prefix && upstreamKey && env[upstreamKey]) {
+      const upstream = env[upstreamKey];
       const isAdminPath = prefix === "admin";
-      const target = new URL(`${upstream}${path}${requestedUrl.search}`);
+      // A service whose upstream mount differs from its public prefix gets only
+      // that prefix rewritten; identity headers, auth, rate limits and RG gates
+      // below are identical for every route.
+      const upstreamPath = UPSTREAM_PATH_PREFIX[prefix]
+        ? `${UPSTREAM_PATH_PREFIX[prefix]}${path.slice(`/v1/${prefix}`.length)}`
+        : path;
+      const target = new URL(`${upstream}${upstreamPath}${requestedUrl.search}`);
       const headers: Record<string, string> = {
         // A bodyless POST (e.g. /v1/auth/logout) must not gain a JSON content
         // type here: Fastify rejects `content-type: application/json` with an

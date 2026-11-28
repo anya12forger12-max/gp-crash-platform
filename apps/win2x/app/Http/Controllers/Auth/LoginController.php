@@ -4,8 +4,6 @@ namespace App\Http\Controllers\Auth;
 
 use App\Http\Controllers\Controller;
 use Illuminate\Foundation\Auth\AuthenticatesUsers;
-use Illuminate\Support\Facades\Auth;
-use Illuminate\Support\Facades\Session;
 use Illuminate\Http\Request;
 
 class LoginController extends Controller
@@ -55,11 +53,10 @@ class LoginController extends Controller
         ]);
     }
 	
-	public function logout()
+	public function logout(Request $r)
     {
-        $user = Auth::user();
-        Auth::logout();
-        Session::flush();
-        return redirect(property_exists($this, 'redirectAfterLogout') ? $this->redirectAfterLogout : '/');
+        // Auth::routes() maps POST /logout here; invalidate only this session
+        // (never Cache::flush(), which would drop every user's action locks).
+        return $this->logoutCurrentUser($r);
     }
 }

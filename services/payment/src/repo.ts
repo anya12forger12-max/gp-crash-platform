@@ -54,7 +54,16 @@ export interface PaymentRepository {
   withdrawalStats(userId: string, since: string): Promise<{ count: number; total: string }>;
   /** Sum of confirmed deposits since `since`. */
   depositedSince(userId: string, since: string): Promise<string>;
-  setStatus(id: string, status: PaymentStatus, extra?: { txHash?: string; confirmations?: number; providerRef?: string }): Promise<PaymentRow | null>;
+  /**
+   * Set the payment's state. For a crypto deposit `amount` is the provider-confirmed
+   * figure (the create request has no amount), so it is written here and read back
+   * by `depositedSince` and by the confirmation event.
+   */
+  setStatus(
+    id: string,
+    status: PaymentStatus,
+    extra?: { txHash?: string; confirmations?: number; providerRef?: string; amount?: string },
+  ): Promise<PaymentRow | null>;
   setReviewedBy(id: string, adminId: string): Promise<void>;
   setFirstApprover(id: string, adminId: string): Promise<void>;
   setSecondApprover(id: string, adminId: string): Promise<void>;
@@ -189,7 +198,7 @@ export class PgPaymentRepository implements PaymentRepository {
   async setStatus(
     id: string,
     status: PaymentStatus,
-    extra: { txHash?: string; confirmations?: number; providerRef?: string } = {},
+    extra: { txHash?: string; confirmations?: number; providerRef?: string; amount?: string } = {},
   ): Promise<PaymentRow | null> {
     const res = await this.pool.query<PaymentRow>(
       `UPDATE payments
@@ -197,10 +206,11 @@ export class PgPaymentRepository implements PaymentRepository {
               tx_hash = COALESCE($3, tx_hash),
               confirmations = COALESCE($4, confirmations),
               provider_ref = COALESCE($5, provider_ref),
+              amount = COALESCE($6, amount),
               updated_at = now()
         WHERE id = $1
         RETURNING ${COLUMNS}`,
-      [id, status, extra.txHash ?? null, extra.confirmations ?? null, extra.providerRef ?? null],
+      [id, status, extra.txHash ?? null, extra.confirmations ?? null, extra.providerRef ?? null, extra.amount ?? null],
     );
     return res.rows[0] ?? null;
   }
@@ -267,6 +277,10 @@ export class PgPaymentRepository implements PaymentRepository {
               updated_at = now()
         WHERE id = $1
           AND status IN ('awaiting_approval', 'awaiting_second_approval')
+          -- A claimed second approval owns the withdrawal while it is being debited.
+          -- Rejecting here would overwrite that claim, so finalizeApproval would
+          -- later find no row to approve after the debit had already succeeded.
+          AND second_approver_id IS NULL
         RETURNING ${COLUMNS}`,
       [id, adminId],
     );

@@ -22,6 +22,7 @@ class GameMonitor {
         this.multiplierHistory = [];
         this.historySize = config.GAME.HISTORY_SIZE;
         this.stopped = false;
+        this.monitoringInFlight = false;
         this.gameState = {
             inProgress: false,
             lastCrashPoint: null,
@@ -179,7 +180,41 @@ class GameMonitor {
 
     startMonitoring() {
         logger.info('Starting game monitoring...');
-        return setInterval(() => this.monitorGame(), this.config.GAME.POLLING_INTERVAL);
+        let running = true;
+        let timer = null;
+
+        // Self-scheduling: the next poll is armed only after monitorGame()
+        // (including all of its awaits) has finished, so two rounds can never
+        // overlap. The in-flight flag is a second guard for manual ticks.
+        const schedule = () => {
+            if (!running) return;
+            timer = setTimeout(tick, this.config.GAME.POLLING_INTERVAL);
+        };
+
+        const tick = async () => {
+            if (!running) return;
+            if (this.monitoringInFlight) {
+                schedule();
+                return;
+            }
+            this.monitoringInFlight = true;
+            try {
+                await this.monitorGame();
+            } catch (error) {
+                logger.error(`Game monitoring error: ${error.message}`);
+            } finally {
+                this.monitoringInFlight = false;
+                schedule();
+            }
+        };
+
+        schedule();
+        return {
+            stop: () => {
+                running = false;
+                if (timer !== null) clearTimeout(timer);
+            }
+        };
     }
 }
 

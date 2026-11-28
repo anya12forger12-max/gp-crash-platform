@@ -64,6 +64,36 @@ describe.skipIf(!connectionString)("wallet-repo (postgres integration)", () => {
     expect(txs.items[0]!.type).toBe("bet");
   }, 15000);
 
+  it("paginates a compound (created_at,id) cursor without gaps when timestamps tie", async () => {
+    const wallet = await repo.createWallet(userId);
+    const ids = [
+      "99999999-9999-4999-8999-999999999999",
+      "11111111-1111-4111-8111-111111111111",
+      "77777777-7777-4777-8777-777777777777",
+      "22222222-2222-4222-8222-222222222222",
+      "88888888-8888-4888-8888-888888888888",
+    ];
+    const shared = "2026-01-01T00:00:00Z";
+    for (const id of ids) {
+      await pool.query(
+        `INSERT INTO wallet_transactions
+           (id, wallet_id, type, amount, balance_after, reference_type, reference_id, idempotency_key, created_at)
+         VALUES ($1,$2,'deposit','1','1','payment',NULL,$3,$4::timestamptz)`,
+        [id, wallet.id, key(id), shared],
+      );
+    }
+
+    const seen: string[] = [];
+    let cursor: string | undefined;
+    for (let page = 0; page < 10; page += 1) {
+      const res = await repo.listTransactions(userId, { limit: 2, ...(cursor ? { cursor } : {}) });
+      seen.push(...res.items.map((tx) => tx.id));
+      cursor = res.nextCursor ?? undefined;
+      if (!cursor) break;
+    }
+    expect(seen).toEqual([...ids].sort().reverse());
+  }, 15000);
+
   it("NO_WALLET when moving a user without a wallet", async () => {
     const absent = crypto.randomUUID();
     const res = await repo.applyMovement(

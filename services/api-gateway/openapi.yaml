@@ -311,6 +311,59 @@ x-gateway-routing:
     openapi: services/promotions/openapi.yaml
     auth: player
     rateLimit: per-user
+  # Game-scoped ranking endpoints go to the dedicated leaderboard service.
+  # History keeps the aggregate feeds at the same paths; the gateway splits
+  # them by exact path so the web client's response shapes stay unchanged.
+  - prefix: /v1/leaderboard
+    upstreamEnv: LEADERBOARD_URL
+    service: "@gg/leaderboard"
+    openapi: services/leaderboard/openapi.yaml
+    auth: player
+    rateLimit: per-user
+  - prefix: /v1/leaderboard/top-wins
+    upstreamEnv: HISTORY_URL
+    service: "@gp/history-service"
+    openapi: services/history/openapi.yaml
+    auth: player
+    rateLimit: per-user
+  - prefix: /v1/leaderboard/categorised
+    upstreamEnv: HISTORY_URL
+    service: "@gp/history-service"
+    openapi: services/history/openapi.yaml
+    auth: player
+    rateLimit: per-user
+  - prefix: /v1/chat
+    upstreamEnv: CHAT_URL
+    service: "@gg/chat"
+    openapi: services/chat/openapi.yaml
+    auth: player
+    rateLimit: per-user
+  - prefix: /v1/codenames
+    upstreamEnv: CODENAMES_URL
+    service: "@gg/codenames"
+    openapi: services/codenames/openapi.yaml
+    auth: player
+    rateLimit: per-user
+  - prefix: /v1/game-engine
+    upstreamEnv: GAME_ENGINE_URL
+    service: "@gg/game-engine"
+    openapi: services/game-engine/openapi.yaml
+    # Public prefix -> the service's own /v1/game/* mount point.
+    upstreamPathPrefix: /v1/game
+    auth: player
+    rateLimit: per-user
+  - prefix: /v1/gin-rummy
+    upstreamEnv: GIN_RUMMY_URL
+    service: "@gg/gin-rummy"
+    openapi: services/gin-rummy/openapi.yaml
+    auth: player
+    rateLimit: per-user
+  - prefix: /v1/pictionary
+    upstreamEnv: PICTIONARY_URL
+    service: "@gg/pictionary"
+    openapi: services/pictionary/openapi.yaml
+    auth: player
+    rateLimit: per-user
   # Prompt 1 reference player paths are root-level, so each rewrite is named explicitly.
   - prefix: /v1/me
     upstreamEnv: GAME_URL

@@ -22,7 +22,7 @@ const AllData = ({ pre, setPre, allData }: AllDataProps) => {
                     </div>
                     <div className={`previous-hand items-center flex justify-between ${pre ? "click" : ""}`}>
                         <div className="history-i"></div>
-                        <span className="ml-1 " onClick={() => { setPre(!pre) }}>Previous hand</span>
+                        <button type="button" className="ml-1 " aria-pressed={pre} onClick={() => { setPre(!pre) }}><span>Previous hand</span></button>
                     </div>
                 </div>
                 <div className="spacer"></div>

@@ -24,6 +24,10 @@ class BetManager {
         this.statsTracker = statsTracker;
         this.currentBet = null;
         this.isWaitingForResult = false;
+        // Set synchronously before any await so overlapping ticks cannot start
+        // a second bet or a second cash-out for the same pending stake.
+        this.isPlacingBet = false;
+        this.isCashingOut = false;
     }
 
     finishBet() {
@@ -32,7 +36,8 @@ class BetManager {
     }
 
     async placeBet(page) {
-        if (this.isWaitingForResult) return false;
+        if (this.isWaitingForResult || this.isPlacingBet || this.isCashingOut) return false;
+        this.isPlacingBet = true;
 
         try {
             const frame = await FrameHelper.waitForSelectorInFrames(
@@ -81,6 +86,8 @@ class BetManager {
         } catch (error) {
             logger.error(`Error placing bet: ${error.message}`);
             return false;
+        } finally {
+            this.isPlacingBet = false;
         }
     }
 
@@ -106,7 +113,8 @@ class BetManager {
     }
 
     async checkCashout(frame) {
-        if (!this.isWaitingForResult) return false;
+        if (!this.isWaitingForResult || this.isPlacingBet || this.isCashingOut) return false;
+        this.isCashingOut = true;
 
         try {
             const multiplier = await this.readLiveMultiplier(frame);
@@ -114,10 +122,14 @@ class BetManager {
             if (multiplier !== null
                 && money.gte(money.fromNumber(multiplier), this.strategy.targetMultiplierUnits)) {
                 logger.info(`Target multiplier reached: ${multiplier}x >= ${this.strategy.targetMultiplier}x`);
-                return this.executeCashout(frame);
+                // Use the internal implementation: the in-flight flag is
+                // already owned by this call.
+                return await this._executeCashout(frame);
             }
         } catch (error) {
             logger.debug(`Cashout check: ${error.message}`);
+        } finally {
+            this.isCashingOut = false;
         }
         return false;
     }
@@ -193,6 +205,16 @@ class BetManager {
     }
 
     async executeCashout(frame) {
+        if (this.isCashingOut || this.isPlacingBet) return false;
+        this.isCashingOut = true;
+        try {
+            return await this._executeCashout(frame);
+        } finally {
+            this.isCashingOut = false;
+        }
+    }
+
+    async _executeCashout(frame) {
         let clicked = false;
         try {
             const before = await this.readCashoutResult(frame);
@@ -252,7 +274,9 @@ class BetManager {
     }
 
     handleGameCrash(multiplier) {
-        if (!this.isWaitingForResult || !this.currentBet) return null;
+        // A cash-out may still be waiting for its confirmed result; booking a
+        // crash in parallel would double-count the same stake.
+        if (!this.isWaitingForResult || !this.currentBet || this.isCashingOut || this.isPlacingBet) return null;
 
         const stake = money.parse(this.currentBet.amount);
         logger.info(`Game crashed at ${multiplier}x - Lost bet of ${money.format(stake)}`);

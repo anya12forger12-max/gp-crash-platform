@@ -6,7 +6,8 @@ import { baseEnvSchema, DEFAULT_TRUSTED_PROXIES } from "@gp/config";
  * DATABASE_URL, REDIS_URL, LOG_LEVEL, NODE_ENV, base service URLs) plus the
  * the upstream URLs the gateway routes to that the base schema doesn't carry
  * (REALTIME_URL, VIP_URL, REFERRAL_URL, OTA_URL, REWARDS_URL, TOURNAMENTS_URL,
- * PROMOTIONS_URL, PERSONALIZATION_URL) and the rate-limit knobs.
+ * PROMOTIONS_URL, PERSONALIZATION_URL, plus the forked game services' URLs)
+ * and the rate-limit knobs.
  */
 export const gatewayEnvSchema = baseEnvSchema.extend({
   /**
@@ -43,6 +44,18 @@ export const gatewayEnvSchema = baseEnvSchema.extend({
   PROMOTIONS_URL: z.string().url().optional(),
   /** Player-owned preferences and minimal activity events. */
   PERSONALIZATION_URL: z.string().url().optional(),
+
+  /**
+   * Forked game services. Each owns its own port (3016-3021) and has a public
+   * `/v1/<name>` API; without an upstream URL its gateway prefix stays 404 even
+   * though the service is deployed in the generated stack.
+   */
+  CHAT_URL: z.string().url().optional(),
+  CODENAMES_URL: z.string().url().optional(),
+  GAME_ENGINE_URL: z.string().url().optional(),
+  GIN_RUMMY_URL: z.string().url().optional(),
+  LEADERBOARD_URL: z.string().url().optional(),
+  PICTIONARY_URL: z.string().url().optional(),
 
   /**
    * Prompt 1's signed operator integration surface. Both secrets are optional

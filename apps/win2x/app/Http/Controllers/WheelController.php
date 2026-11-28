@@ -477,74 +477,91 @@ class WheelController extends Controller {
 	}
 	
 	private function sendMoney($game_id, $color) {
-		// Skip bets already paid by a previous settlement attempt so a retry
-		// after a crash cannot credit the same winners a second time.
-		$bets = WheelBets::select(DB::raw('SUM(price) as price'), 'user_id', 'balance')
-			->where('game_id', $game_id)->where('color', $color)->where('win', 0)
-			->groupBy('user_id', 'balance')->get();
 		$multiplier = ($color == 'black') ? 2 : (($color == 'red') ? 3 : (($color == 'green') ? 5 : 50));
-		$profit = WheelBets::where(['game_id' => $game_id, 'balance' => 'balance', 'fake' => 0])->sum('price');
-        foreach($bets as $b) {
-            $user = User::where(['id' => $b->user_id, 'fake' => 0])->first();
-            if(!is_null($user)) {
-				if($b->balance == 'balance') {
-					$user->balance += $b->price*$multiplier;
-					$user->requery += round(($b->price*$multiplier)-$b->price, 2);
-					$user->save();
-				
-					$profit -= $b->price*$multiplier;
+		$operator = (int)$multiplier;
 
-					if($user->ref_id) {
-						$ref = User::where('unique_id', $user->ref_id)->first();
-						if($ref) {
-							$ref_sum = round((($b->price*$multiplier) - $b->price)/100*$this->settings->ref_perc, 2);
-							if($ref_sum > 0) {
-								$ref->ref_money += $ref_sum;
-								$ref->ref_money_all += $ref_sum;
-								$ref->save();
+		return DB::transaction(function () use ($game_id, $color, $multiplier, $operator) {
+			$claimedAny = false;
+			// The grouped read decides payouts; the conditional UPDATE is the
+			// claim. A retry after a crash can only settle rows still win=0.
+			$bets = WheelBets::select(DB::raw('SUM(price) as price'), 'user_id', 'balance')
+				->where('game_id', $game_id)->where('color', $color)->where('win', 0)
+				->groupBy('user_id', 'balance')->get();
+			$profit = WheelBets::where(['game_id' => $game_id, 'balance' => 'balance', 'fake' => 0])->sum('price');
 
-								Profit::create([
-									'game' => 'ref',
-									'sum' => -$ref_sum
-								]);
+			foreach($bets as $b) {
+				$claimed = DB::table('wheel_bets')
+					->where('game_id', $game_id)->where('color', $color)
+					->where('user_id', $b->user_id)->where('balance', $b->balance)
+					->where('win', 0)
+					->update([
+						'win' => 1,
+						'win_sum' => DB::raw('(price * '.$operator.') - price')
+					]);
+				if(!$claimed) continue;
+				$claimedAny = true;
+
+				$user = User::where(['id' => $b->user_id, 'fake' => 0])->first();
+				if(!is_null($user)) {
+					if($b->balance == 'balance') {
+						DB::table('users')->where('id', $user->id)->increment('balance', $b->price*$multiplier);
+						DB::table('users')->where('id', $user->id)->increment('requery', round(($b->price*$multiplier)-$b->price, 2));
+					
+						$profit -= $b->price*$multiplier;
+
+						if($user->ref_id) {
+							$ref = User::where('unique_id', $user->ref_id)->first();
+							if($ref) {
+								$ref_sum = round((($b->price*$multiplier) - $b->price)/100*$this->settings->ref_perc, 2);
+								if($ref_sum > 0) {
+									DB::table('users')->where('id', $ref->id)->increment('ref_money', $ref_sum);
+									DB::table('users')->where('id', $ref->id)->increment('ref_money_all', $ref_sum);
+
+									Profit::create([
+										'game' => 'ref',
+										'sum' => -$ref_sum
+									]);
+								}
 							}
 						}
+						
+						$balance = DB::table('users')->where('id', $user->id)->value('balance');
+						$this->redis->publish('updateBalanceAfter', json_encode([
+							'unique_id' => $user->unique_id,
+							'balance'	=> round((float)$balance, 2),
+							'timer'		=> 10
+						]));
 					}
-					
-					$this->redis->publish('updateBalanceAfter', json_encode([
-						'unique_id' => $user->unique_id,
-						'balance'	=> round($user->balance, 2),
-						'timer'		=> 10
-					]));
+					if($b->balance == 'bonus') {
+						DB::table('users')->where('id', $user->id)->increment('bonus', $b->price*$multiplier);
+						$bonus = DB::table('users')->where('id', $user->id)->value('bonus');
+						
+						$this->redis->publish('updateBonusAfter', json_encode([
+							'unique_id' => $user->unique_id,
+							'bonus'		=> round((float)$bonus, 2),
+							'timer'		=> 10
+						]));
+					}
+				} else {
+					$profit = 0;
 				}
-				if($b->balance == 'bonus') {
-					$user->bonus += $b->price*$multiplier;
-					$user->save();
-					
-					$this->redis->publish('updateBonusAfter', json_encode([
-						'unique_id' => $user->unique_id,
-						'bonus'		=> round($user->bonus, 2),
-						'timer'		=> 10
-					]));
-				}
-            } else {
-				$profit = 0;
 			}
-        }
-		
-		Profit::create([
-			'game' => 'wheel',
-			'sum' => $profit
-		]);
-		
-		$betUsers = WheelBets::where('game_id', $game_id)->where('color', $color)->get();
-		foreach($betUsers as $b) {
-			$b->win = 1;
-			$b->win_sum = ($b->price*$multiplier)-$b->price;
-			$b->save();
-		}
-		
-		return $profit;
+
+			// Fake bets were not in the grouped payout pass; settle them once.
+			$remaining = DB::table('wheel_bets')
+				->where('game_id', $game_id)->where('color', $color)->where('win', 0)
+				->update(['win' => 1, 'win_sum' => DB::raw('(price * '.$operator.') - price')]);
+			if($remaining) $claimedAny = true;
+
+			if(!$claimedAny) return 0; // already settled by another attempt
+
+			Profit::create([
+				'game' => 'wheel',
+				'sum' => $profit
+			]);
+
+			return $profit;
+		});
 	}
 
     private function getPrices() {

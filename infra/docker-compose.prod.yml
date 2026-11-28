@@ -143,18 +143,24 @@ services:
       ADMIN_RISK_URL: http://admin-risk:3011
       AUTH_URL: http://auth:3001
       CDN_BASE_URL: ${CDN_BASE_URL:?required}
+      CHAT_URL: http://chat:3016
+      CODENAMES_URL: http://codenames:3017
       CORS_ORIGIN: ${CORS_ORIGIN:?required}
       CRYPTO_PROVIDER_BASE_URL: ${CRYPTO_PROVIDER_BASE_URL:?required}
       FIAT_PROVIDER_BASE_URL: ${FIAT_PROVIDER_BASE_URL:?required}
       GAMEPLAY_RATE_LIMIT_MAX_REQUESTS: '60'
       GAMEPLAY_RATE_LIMIT_WINDOW_MS: '60000'
+      GAME_ENGINE_URL: http://game-engine:3018
       GAME_URL: http://game:3003
+      GIN_RUMMY_URL: http://gin-rummy:3019
       HISTORY_URL: http://history:3005
       JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:?required}
       JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:?required}
+      LEADERBOARD_URL: http://leaderboard:3020
       NODE_ENV: production
       OTA_URL: http://ota:3009
       PAYMENT_URL: http://payment:3006
+      PICTIONARY_URL: http://pictionary:3021
       PROMOTIONS_URL: http://promotions:3022
       REALTIME_SOCKET_PATH: /socket.io/
       REALTIME_URL: http://realtime:3010
@@ -211,6 +217,9 @@ services:
       JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:?required}
       JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:?required}
       NODE_ENV: production
+      OTP_DELIVERY_MODE: ${OTP_DELIVERY_MODE:?required}
+      OTP_DELIVERY_TOKEN: ${OTP_DELIVERY_TOKEN:-}
+      OTP_DELIVERY_URL: ${OTP_DELIVERY_URL:?required}
       OTP_HMAC_SECRET: ${OTP_HMAC_SECRET:?required}
       PAYMENT_URL: http://payment:3006
       RATELIMIT_MAX_REQUESTS: '120'

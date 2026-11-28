@@ -22,6 +22,12 @@ const env = gatewayEnvSchema.parse({
   REFERRAL_URL: "http://referral:3008",
   OTA_URL: "http://ota:3009",
   ADMIN_RISK_URL: "http://admin-risk:3010",
+  CHAT_URL: "http://chat:3016",
+  CODENAMES_URL: "http://codenames:3017",
+  GAME_ENGINE_URL: "http://game-engine:3018",
+  GIN_RUMMY_URL: "http://gin-rummy:3019",
+  LEADERBOARD_URL: "http://leaderboard:3020",
+  PICTIONARY_URL: "http://pictionary:3021",
 });
 
 const playerToken = jwt.sign(
@@ -753,35 +759,56 @@ describe("api-gateway", () => {
     await app.close();
   });
 
-  it("routes /v1/leaderboard to the history service", async () => {
+  it("routes /v1/leaderboard to the dedicated leaderboard service", async () => {
     const proxy = fakeUpstream({ body: JSON.stringify({ success: true, data: [] }) });
     const app = await buildGateway({ responsibleGaming: async () => ({ allowed: true }), env, redis: new Redis(), proxy });
     const res = await app.inject({
       method: "GET",
-      url: "/v1/leaderboard?period=daily",
+      url: "/v1/leaderboard/crash?limit=10",
       headers: { authorization: `Bearer ${playerToken}` },
     });
     expect(res.statusCode).toBe(200);
     const calls = (proxy as ReturnType<typeof vi.fn>).mock.calls as [string, RequestInit][];
-    expect(calls[0]?.[0]).toContain("http://history:3005/v1/leaderboard");
+    expect(calls[0]?.[0]).toContain("http://leaderboard:3020/v1/leaderboard/crash?limit=10");
     await app.close();
   });
 
-  it("routes /v1/leaderboard/top-wins to the history service", async () => {
-    const proxy = fakeUpstream({ body: JSON.stringify({ success: true, data: { period: "day", entries: [] } }) });
+  it("keeps /v1/history on the history service", async () => {
+    const proxy = fakeUpstream({ body: JSON.stringify({ success: true, data: [] }) });
     const app = await buildGateway({ responsibleGaming: async () => ({ allowed: true }), env, redis: new Redis(), proxy });
     const res = await app.inject({
       method: "GET",
-      url: "/v1/leaderboard/top-wins?period=month",
+      url: "/v1/history/bets?limit=2",
       headers: { authorization: `Bearer ${playerToken}` },
     });
     expect(res.statusCode).toBe(200);
     const calls = (proxy as ReturnType<typeof vi.fn>).mock.calls as [string, RequestInit][];
-    expect(calls[0]?.[0]).toContain("http://history:3005/v1/leaderboard/top-wins?period=month");
+    expect(calls[0]?.[0]).toContain("http://history:3005/v1/history/bets?limit=2");
     await app.close();
   });
 
-  it("forwards a Top wins validation error unchanged", async () => {
+  it("keeps the aggregate leaderboard endpoints on history", async () => {
+    const proxy = fakeUpstream({ body: JSON.stringify({ success: true, data: {} }) });
+    const app = await buildGateway({ responsibleGaming: async () => ({ allowed: true }), env, redis: new Redis(), proxy });
+    for (const url of [
+      "/v1/leaderboard/top-wins?period=month",
+      "/v1/leaderboard/categorised?category=all",
+      "/v1/leaderboard?period=weekly",
+    ]) {
+      const res = await app.inject({
+        method: "GET",
+        url,
+        headers: { authorization: `Bearer ${playerToken}` },
+      });
+      expect(res.statusCode).toBe(200);
+      const calls = (proxy as ReturnType<typeof vi.fn>).mock.calls as [string, RequestInit][];
+      expect(calls.at(-1)?.[0]).toContain(`history:3005${url}`);
+      expect(calls.at(-1)?.[0]).not.toContain("http://leaderboard:3020");
+    }
+    await app.close();
+  });
+
+  it("forwards an upstream validation error unchanged", async () => {
     const proxy = fakeUpstream({ status: 400, body: JSON.stringify({ success: false, error: { code: "VALIDATION_ERROR", message: "period must be day, month or year" } }) });
     const app = await buildGateway({ responsibleGaming: async () => ({ allowed: true }), env, redis: new Redis(), proxy });
     const res = await app.inject({

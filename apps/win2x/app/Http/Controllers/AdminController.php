@@ -34,7 +34,7 @@ class AdminController extends Controller {
     const CLEAR = 'chat.clear';
 	const DELETE_MSG_CHANNEL = 'del.msg';
 	
-	protected $ssl_fix = ['ssl' => ['verify_peer' => false, 'verify_peer_name' => false]];
+	const PM_TIMEOUT_SECONDS = 15;
 
     public function __construct() {
         parent::__construct();
@@ -436,7 +436,27 @@ class AdminController extends Controller {
 		
 		if($withdraw->system == 'perfectmoney') {
 			$descripion = 'Withdraw from '.$this->settings->domain. ' number: '.$withdraw->id;
-			$url = file_get_contents('https://perfectmoney.is/acct/confirm.asp?AccountID=' . urlencode(trim($this->settings->pm_uid)) . '&PassPhrase=' . urlencode(trim($this->settings->pm_pass)) . '&Payer_Account=' . urlencode(trim($this->settings->pm_usd_wallet)) . '&Payee_Account=' . urlencode(trim($withdraw->wallet)) . '&Amount=' . $withdraw->value . '&Memo=' . urlencode(trim($descripion)) . '&PAYMENT_ID=' . urlencode(trim($withdraw->id)), false, stream_context_create($this->ssl_fix));
+			$pmFields = [
+				'AccountID' => trim($this->settings->pm_uid),
+				'PassPhrase' => trim($this->settings->pm_pass),
+				'Payer_Account' => trim($this->settings->pm_usd_wallet),
+				'Payee_Account' => trim($withdraw->wallet),
+				'Amount' => $withdraw->value,
+				'Memo' => trim($descripion),
+				'PAYMENT_ID' => trim($withdraw->id)
+			];
+			// Send credentials in a POST body, never in the URL: URLs end up in
+			// proxy logs and referrers. Verify TLS and bound the wait.
+			$context = stream_context_create([
+				'http' => [
+					'method' => 'POST',
+					'header' => "Content-Type: application/x-www-form-urlencoded\r\n",
+					'content' => http_build_query($pmFields, '', '&'),
+					'timeout' => self::PM_TIMEOUT_SECONDS
+				],
+				'ssl' => ['verify_peer' => true, 'verify_peer_name' => true]
+			]);
+			$url = @file_get_contents('https://perfectmoney.is/acct/confirm.asp', false, $context);
 			
 			if(!$url) return $fail('Connection error');
 			if(!preg_match_all("/<input name='(.*)' type='hidden' value='(.*)'>/", $url, $result, PREG_SET_ORDER)) return $fail('Invalid output');

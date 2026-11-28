@@ -2,6 +2,26 @@ import type { Pool } from "pg";
 import type { Money } from "@gp/shared-types";
 import { toMoney, toDecimal } from "@gp/shared-types";
 
+/**
+ * Ledger pages are ordered by `(created_at DESC, id DESC)`, so the cursor must
+ * carry both columns. UUID ids are random, so an id-only cursor skips or repeats
+ * rows whenever several movements share a timestamp -- which is common for the
+ * debits and credits of one movement.
+ */
+export function encodeTransactionCursor(tx: Pick<WalletTxRow, "createdAt" | "id">): string {
+  return `${tx.createdAt}|${tx.id}`;
+}
+
+/** Returns null for a cursor this service did not issue (including legacy id-only cursors). */
+export function decodeTransactionCursor(cursor: string): { createdAt: string; id: string } | null {
+  const sep = cursor.indexOf("|");
+  if (sep <= 0) return null;
+  const createdAt = cursor.slice(0, sep);
+  const id = cursor.slice(sep + 1);
+  if (!id || Number.isNaN(Date.parse(createdAt))) return null;
+  return { createdAt, id };
+}
+
 export interface WalletRow {
   id: string;
   userId: string;
@@ -255,8 +275,13 @@ export class PgWalletRepository implements WalletRepository {
     const params: unknown[] = [wallet.id];
     let sql = `SELECT ${sel} FROM wallet_transactions WHERE wallet_id = $1`;
     if (opts.cursor) {
-      params.push(opts.cursor);
-      sql += ` AND id < $${params.length}`;
+      const decoded = decodeTransactionCursor(opts.cursor);
+      if (!decoded) return { items: [], nextCursor: null };
+      const at = params.push(decoded.createdAt);
+      const id = params.push(decoded.id);
+      // Row-value comparison is the same predicate as the ORDER BY. Comparing
+      // only `id` broke every page boundary where timestamps tied.
+      sql += ` AND (created_at < $${at} OR (created_at = $${at} AND id < $${id}))`;
     }
     if (opts.type) {
       params.push(opts.type);
@@ -267,7 +292,8 @@ export class PgWalletRepository implements WalletRepository {
     const res = await this.pool.query(sql, params);
     const rows = res.rows.map((r) => rowToTx(r as Record<string, unknown>));
     const items = rows.slice(0, opts.limit);
-    const nextCursor = rows.length > opts.limit ? (items[items.length - 1]?.id ?? null) : null;
+    const last = items[items.length - 1];
+    const nextCursor = rows.length > opts.limit && last ? encodeTransactionCursor(last) : null;
     return { items, nextCursor };
   }
 

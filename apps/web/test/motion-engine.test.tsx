@@ -27,6 +27,44 @@ function installMatchMedia(answers: Record<string, boolean>) {
   };
 }
 
+/** MatchMedia stub that can actually drive change listeners. */
+function installReactiveMatchMedia(initial: Record<string, boolean>) {
+  const original = window.matchMedia;
+  const answers = { ...initial };
+  const listeners = new Map<string, Set<() => void>>();
+  Object.defineProperty(window, "matchMedia", {
+    configurable: true,
+    writable: true,
+    value: (query: string) => ({
+      get matches() { return answers[query] ?? false; },
+      media: query,
+      onchange: null,
+      addListener: () => undefined,
+      removeListener: () => undefined,
+      addEventListener: (_event: string, listener: () => void) => {
+        const set = listeners.get(query) ?? new Set<() => void>();
+        set.add(listener);
+        listeners.set(query, set);
+      },
+      removeEventListener: (_event: string, listener: () => void) => {
+        listeners.get(query)?.delete(listener);
+      },
+      dispatchEvent: () => false,
+    }),
+  });
+  return {
+    set(query: string, matches: boolean) {
+      answers[query] = matches;
+      act(() => {
+        for (const listener of listeners.get(query) ?? []) listener();
+      });
+    },
+    restore() {
+      Object.defineProperty(window, "matchMedia", { configurable: true, writable: true, value: original });
+    },
+  };
+}
+
 const desktop = {
   "(pointer: fine)": true,
   "(prefers-reduced-motion: reduce)": false,
@@ -85,6 +123,21 @@ describe("motion preferences", () => {
     expect(window.localStorage.getItem("gp.motion.v1")).toContain('"ambient":false');
     expect(window.localStorage.getItem("gp.motion.v1")).toContain('"cursor":true');
     restore();
+  });
+
+  it("reacts when the OS reduced-motion preference changes while mounted", () => {
+    const media = installReactiveMatchMedia(desktop);
+    render(
+      <MotionProvider>
+        <MotionSettings />
+      </MotionProvider>,
+    );
+
+    expect(screen.getByText(/Rendering quality:/)).toBeTruthy();
+    media.set("(prefers-reduced-motion: reduce)", true);
+    expect(screen.getByText(/disabled by your device/)).toBeTruthy();
+    expect(screen.getByText(/Motion is paused/)).toBeTruthy();
+    media.restore();
   });
 
   it("never mounts the halo cursor until the player opts in on a fine pointer", () => {

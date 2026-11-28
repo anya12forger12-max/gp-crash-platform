@@ -427,6 +427,7 @@ SECRET_KEYS = {
 OPTIONAL_SECRET_KEYS = {
     "CRYPTO_PROVIDER_API_KEY", "CRYPTO_PROVIDER_WEBHOOK_SECRET",
     "FIAT_PROVIDER_API_KEY", "FIAT_PROVIDER_WEBHOOK_SECRET",
+    "OTP_DELIVERY_TOKEN",
 }
 # Service env names that differ from the documented .env.example names.
 RENAMED_ENV = {
@@ -437,6 +438,9 @@ RENAMED_ENV = {
 REQUIRED_ENV = {
     "CDN_BASE_URL", "CORS_ORIGIN", "SUPPORT_URL", "APK_DOWNLOAD_URL",
     "CRYPTO_PROVIDER_BASE_URL", "FIAT_PROVIDER_BASE_URL",
+    # The auth schema refuses console delivery in production, so a generated
+    # placeholder would make every auth pod crash-loop at startup.
+    "OTP_DELIVERY_MODE", "OTP_DELIVERY_URL",
 }
 LOOPBACK_PORTS = {"api-gateway", "aviator-crash", "win2x"}
 LIMITS = {
