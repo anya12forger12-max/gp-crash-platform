@@ -6,6 +6,7 @@ import { join } from "node:path";
 
 import {
   archiveDist,
+  assertBundleApiUrl,
   publish,
   publishConfig,
   registerBundle,
@@ -22,7 +23,7 @@ const AWS_VECTOR = {
 
 const env = {
   S3_ENDPOINT: "http://127.0.0.1:9000",
-  S3_BUCKET: "bundles",
+  S3_BUCKET: "gp-assets",
   S3_KEY: "minioadmin",
   S3_SECRET: "minioadmin",
   CDN_BASE_URL: "https://cdn.example.com/bundles/",
@@ -74,11 +75,33 @@ describe("OTA publish pipeline", () => {
     expect(signed.authorization).toContain(`Signature=${AWS_VECTOR.signature}`);
   });
 
+  it("refuses to build a bundle that cannot reach the API", () => {
+    expect(() => assertBundleApiUrl({})).toThrow(/VITE_API_URL is not set/);
+    expect(() => assertBundleApiUrl({ VITE_API_URL: "http://api.example.com" })).toThrow(/must use https/);
+    expect(assertBundleApiUrl({ VITE_API_URL: "https://api.example.com" })).toBe("https://api.example.com");
+  });
+
   it("names missing configuration and rejects an endpoint path prefix", () => {
     expect(() => publishConfig({})).toThrow(/S3_ENDPOINT, S3_BUCKET/);
     expect(() => publishConfig({ ...env, S3_ENDPOINT: "https://cdn.example.com/s3" })).toThrow(/bucket root endpoint/);
     expect(publishConfig(env).region).toBe("us-east-1");
     expect(publishConfig(env).serviceUrl).toBe("http://127.0.0.1:3009");
+  });
+
+  it("aligns the object prefix with the CDN path (09_DEPLOYMENT §9)", () => {
+    // Production layout: s3://<bucket>/bundles/<file> served at /bundles.
+    expect(publishConfig(env).prefix).toBe("bundles");
+    // Local path-style MinIO: the CDN path is the bucket name, prefix is empty.
+    const local = publishConfig({
+      ...env,
+      S3_BUCKET: "bundles",
+      S3_PREFIX: "",
+      CDN_BASE_URL: "http://localhost:9000/bundles",
+    });
+    expect(local.prefix).toBe("");
+    expect(() => publishConfig({ ...env, CDN_BASE_URL: "https://cdn.example.com/assets" })).toThrow(/must be either/);
+    expect(() => publishConfig({ ...env, S3_BUCKET: "bundles" })).toThrow(/must differ from S3_BUCKET/);
+    expect(() => publishConfig({ ...env, S3_PREFIX: "../bundles" })).toThrow(/plain object prefix/);
   });
 
   it("zips the built SPA and digests the actual archive", () => {
@@ -96,7 +119,7 @@ describe("OTA publish pipeline", () => {
     const bytes = Buffer.from("zip-bytes");
     const signed = fakeFetch({ ok: true, status: 200, text: "" });
     await uploadBundle(config, "gp-web-1.2.3.zip", bytes, signed.impl as never);
-    expect(signed.calls[0].url).toBe("http://127.0.0.1:9000/bundles/gp-web-1.2.3.zip");
+    expect(signed.calls[0].url).toBe("http://127.0.0.1:9000/gp-assets/bundles/gp-web-1.2.3.zip");
     const headers = signed.calls[0].init.headers as Record<string, string>;
     expect(headers.Authorization).toMatch(/^AWS4-HMAC-SHA256 Credential=minioadmin\//);
     expect(headers["x-amz-content-sha256"]).toBe(sha256Hex(bytes));

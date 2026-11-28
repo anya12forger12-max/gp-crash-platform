@@ -73,13 +73,39 @@ export function publishConfig(env = process.env) {
   if (endpoint.pathname !== "/") {
     throw new Error("S3_ENDPOINT must not include a path prefix; use a bucket root endpoint");
   }
+  const cdnBase = env.CDN_BASE_URL.replace(/\/$/, "");
+  // 09_DEPLOYMENT.md §9: uploads go to s3://<bucket>/bundles/<version>.zip.
+  // The OTA service builds the client URL as `${CDN_BASE_URL}/${filename}`, so
+  // its path must resolve to the same object prefix or clients download a 404.
+  const prefix = (env.S3_PREFIX ?? "bundles").replace(/^\/+|\/+$/g, "");
+  if (prefix.includes("..") || (prefix && prefix.includes("//"))) {
+    throw new Error("S3_PREFIX must be a plain object prefix without '..' or empty segments");
+  }
+  if (prefix === env.S3_BUCKET) {
+    throw new Error(
+      "S3_PREFIX must differ from S3_BUCKET: with path-style storage the CDN path " +
+        "cannot tell a bucket name from an object prefix. Use an empty S3_PREFIX for MinIO.",
+    );
+  }
+  const cdnPath = new URL(cdnBase).pathname.replace(/\/$/, "");
+  // Two valid layouts: the CDN path is the object prefix (`cdn/bundles/<file>`
+  // -> s3://<bucket>/bundles/<file>) or, for direct path-style MinIO, the
+  // bucket name (`minio/bundles/<file>` -> s3://bundles/<file>, empty prefix).
+  const allowedPaths = new Set([prefix ? `/${prefix}` : "", `/${env.S3_BUCKET}`]);
+  if (!allowedPaths.has(cdnPath)) {
+    throw new Error(
+      `CDN_BASE_URL path '${cdnPath || "/"}' must be either S3_PREFIX '${prefix || "(empty)"}' ` +
+        `or the bucket name '${env.S3_BUCKET}' so the registered URL resolves to the uploaded object`,
+    );
+  }
   return {
     endpoint,
     bucket: env.S3_BUCKET,
+    prefix,
     accessKey: env.S3_KEY,
     secretKey: env.S3_SECRET,
     region: env.S3_REGION || "us-east-1",
-    cdnBase: env.CDN_BASE_URL.replace(/\/$/, ""),
+    cdnBase,
     serviceToken: env.SERVICE_TOKEN,
     serviceUrl: (env.OTA_SERVICE_URL || env.OTA_URL || "http://127.0.0.1:3009").replace(/\/$/, ""),
     uploadUrl: env.OTA_UPLOAD_URL || null,
@@ -103,14 +129,16 @@ export function archiveDist(distDir = DIST, outDir = OUT, version = "0.0.0") {
 
 /** Upload the zip. A pre-signed OTA_UPLOAD_URL takes precedence over SigV4 creds. */
 export async function uploadBundle(config, filename, bytes, fetchImpl = fetch) {
-  const url = config.uploadUrl ?? `${config.endpoint.toString().replace(/\/$/, "")}/${config.bucket}/${filename}`;
+  const key = [config.prefix, filename].filter(Boolean).join("/");
+  const objectPath = `/${config.bucket}/${key}`;
+  const url = config.uploadUrl ?? `${config.endpoint.toString().replace(/\/$/, "")}${objectPath}`;
   const headers = config.uploadUrl
     ? { "Content-Type": "application/zip" }
     : (() => {
         const amzDate = new Date().toISOString().replace(/[:-]|\.\d{3}/g, "");
         const signed = signS3Request({
           method: "PUT",
-          path: `/${config.bucket}/${filename}`,
+          path: objectPath,
           host: config.endpoint.host,
           payloadHash: sha256Hex(bytes),
           accessKey: config.accessKey,
@@ -157,6 +185,25 @@ export async function registerBundle(config, bundle, version, fetchImpl = fetch)
   return JSON.parse(text);
 }
 
+/**
+ * The built SPA freezes VITE_API_URL at build time. Publishing a bundle with
+ * no API base ships a client that cannot reach the backend and has no runtime
+ * repair path, so refuse to build one.
+ */
+export function assertBundleApiUrl(env) {
+  const url = env.VITE_API_URL;
+  if (!url) {
+    throw new Error(
+      "VITE_API_URL is not set. An OTA bundle cannot reach the API without it.\n" +
+        "Set a repository variable or run: VITE_API_URL=https://api.example.com pnpm ota:publish",
+    );
+  }
+  if (!url.startsWith("https://")) {
+    throw new Error(`VITE_API_URL must use https:// for a published bundle (got "${url}")`);
+  }
+  return url;
+}
+
 /** Full publish pipeline. `build` may be skipped by callers and tests. */
 export async function publish({
   env = process.env,
@@ -167,7 +214,10 @@ export async function publish({
   distDir = DIST,
   outDir = OUT,
 } = {}) {
-  if (!skipBuild) execFileSync("pnpm", ["--filter", "@gp/web", "build"], { cwd: ROOT, stdio: "inherit" });
+  if (!skipBuild) {
+    assertBundleApiUrl(env);
+    execFileSync("pnpm", ["--filter", "@gp/web", "build"], { cwd: ROOT, stdio: "inherit" });
+  }
   const bundle = archiveDist(distDir, outDir, version);
   const { bytes, ...bundleInfo } = bundle;
   if (dryRun) return { dryRun: true, version, ...bundleInfo };

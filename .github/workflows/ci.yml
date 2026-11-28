@@ -162,7 +162,9 @@ jobs:
       - run: pnpm install --frozen-lockfile
 
       - name: typescript tests
-        run: pnpm -r test
+        # `pnpm test` runs the workspace suites plus the root-level release
+        # script/workflow tests; `pnpm -r test` would skip the latter.
+        run: pnpm test
 
       - name: landing page tests
         run: |

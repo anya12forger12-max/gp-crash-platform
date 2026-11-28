@@ -91,11 +91,21 @@ being blocked on missing values once the decisions are made.
   the processor; card data never touches this platform), 3DS/SCA,
   chargeback handling (ROADMAP §3).
 - [ ] **E6 — Object storage and CDN for OTA bundles**: an S3-compatible
-  endpoint, bucket, access key/secret, region and a public HTTPS CDN base
-  URL (placeholders are in the root `.env.example`). `pnpm ota:publish`
-  can build, checksum and register in `--dry-run` mode without these, but
-  a real upload needs them. Alternatively provide a pre-signed PUT URL in
-  `OTA_UPLOAD_URL`. Bundle activation stays a superadmin TOTP action.
+  endpoint, bucket, access key/secret, region, object prefix (`S3_PREFIX`,
+  default `bundles` per `09_DEPLOYMENT.md` §9) and a public HTTPS CDN base
+  URL whose path resolves to that prefix (placeholders are in the root
+  `.env.example`). `pnpm ota:publish` can build, checksum and register in
+  `--dry-run` mode without these, but a real upload needs them.
+  Alternatively provide a pre-signed PUT URL in `OTA_UPLOAD_URL`. Bundle
+  activation stays a superadmin TOTP action.
+- [ ] **E7 — CI secrets/variables for the release workflows.** `apk-release.yml`
+  (tag `apk-v*`) needs secrets `RELEASE_KEYSTORE_B64`,
+  `RELEASE_STORE_PASSWORD`, `RELEASE_KEY_ALIAS`, `RELEASE_KEY_PASSWORD` and
+  variable `RELEASE_API_URL` (HTTPS). `ota.yml` (tag `web-v*`) needs
+  `OTA_S3_KEY`, `OTA_S3_SECRET` and `SERVICE_TOKEN` secrets plus
+  `RELEASE_API_URL`, `OTA_S3_ENDPOINT`, `OTA_S3_BUCKET`, `OTA_S3_PREFIX`,
+  `OTA_CDN_BASE_URL` and `OTA_SERVICE_URL` variables. No release pipeline is
+  exercised until these exist.
 
 ## F. Env placeholders (to add when a service is built)
 
