@@ -82,6 +82,18 @@ export async function buildPersonalizationService(opts: BuildOptions) {
 
   app.get("/health", async () => ({ status: "ok", service: "personalization" }));
 
+  // Kubernetes probes use /ready for every core service. A read of a fixed,
+  // non-existent user proves the database round-trip works without creating a
+  // row or exposing any player's preferences.
+  app.get("/ready", async (_req, reply) => {
+    try {
+      await repo.getPreferences("00000000-0000-0000-0000-000000000000");
+      return reply.code(200).send({ status: "ready" });
+    } catch {
+      return deny(reply, 503, ERROR_CODES.SERVICE_UNAVAILABLE, "database unavailable");
+    }
+  });
+
   // ---------- player surface ----------
   app.get("/v1/personalization/preferences", async (req, reply) => {
     const userId = requireUser(req, reply);

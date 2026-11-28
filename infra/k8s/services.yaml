@@ -230,6 +230,25 @@ spec:
 apiVersion: v1
 kind: Service
 metadata:
+  name: personalization
+  labels:
+    app.kubernetes.io/name: gp
+    app.kubernetes.io/component: personalization
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: gp
+    app.kubernetes.io/component: personalization
+  ports:
+  - name: http
+    port: 3023
+    targetPort: http
+    protocol: TCP
+
+---
+apiVersion: v1
+kind: Service
+metadata:
   name: pictionary
   labels:
     app.kubernetes.io/name: gp
