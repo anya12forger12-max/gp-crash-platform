@@ -178,7 +178,10 @@ export function findDeployArtifactIssues(root = ROOT) {
     "vercel.json": ["pnpm --filter @gp/web build"],
     "apps/admin/Dockerfile": ["pnpm --filter @gp/admin build"],
     "apps/admin/nginx.conf": ["proxy_pass http://api-gateway:8080"],
-    "infra/k8s/secret-keys.txt": ["JWT_ACCESS_SECRET", "SEED_ADMIN_TOTP_SECRET"],
+    "infra/k8s/secret-keys.txt": [
+      "JWT_ACCESS_SECRET", "SEED_ADMIN_TOTP_SECRET", "OPERATOR_API_KEY", "OPERATOR_WEBHOOK_SECRET",
+      "OPERATOR_LAUNCH_BASE_URL",
+    ],
     ".env.example": ["SEED_ADMIN_TOTP_SECRET"],
     "services/admin-risk/src/seed.ts": ["SEED_ADMIN_TOTP_SECRET is required", "fromBase32"],
     "services/admin-risk/src/index.ts": ["seedSuperAdmin(repo, env, app.log)"],
@@ -207,6 +210,34 @@ export function findDeployArtifactIssues(root = ROOT) {
     // deposit endpoint must enforce it; a settings-only cap is not a control.
     "apps/win2x/app/Http/Controllers/PagesController.php": ["settings->max_dep"],
     "apps/win2x/app/Http/Controllers/AdminController.php": ["new Process(['pm2'"],
+    // A claim and the batch timer select uncredited commissions before calling
+    // the wallet. Without one shared per-referrer queue their idempotency keys
+    // describe different id sets and the wallet pays the same rows twice.
+    "services/referral/src/credit-lock.ts": ["tails.get(referrerId) === tail"],
+    "services/referral/src/app.ts": ["withReferrerCreditLock(userId", "const wallet = deps.wallet"],
+    "services/referral/src/batch.ts": ["withReferrerCreditLock(referrerId"],
+    // prependListener only closes the client socket: every other upgrade
+    // listener still runs. Vite also adds its /ws proxy listener after these
+    // hooks, so the guard has to intercept emit for all current/future listeners.
+    "apps/web/vite.config.ts": ["installDemoHostUpgradeGuard(httpServer", "server.emit = function"],
+    // Optional operator/OTP credentials must remain runtime-supplied. The
+    // generator's generic string fallback produces a 32-L value that satisfies
+    // min(16), and Kubernetes must be able to inject the values pods need.
+    "scripts/compose-generate.sh": ["LOCAL_OPTIONAL_SECRET_KEYS", "OPERATOR_API_KEY", "OPERATOR_WEBHOOK_SECRET"],
+    "infra/docker-compose.stack.yml": [
+      'OTP_DELIVERY_TOKEN: "${OTP_DELIVERY_TOKEN:-}"',
+      'OPERATOR_API_KEY: "${OPERATOR_API_KEY:-}"',
+      'OPERATOR_WEBHOOK_SECRET: "${OPERATOR_WEBHOOK_SECRET:-}"',
+      'OPERATOR_LAUNCH_BASE_URL: "${OPERATOR_LAUNCH_BASE_URL:-}"',
+    ],
+    "infra/docker-compose.prod.yml": [
+      "OPERATOR_API_KEY: ${OPERATOR_API_KEY:-}",
+      "OPERATOR_WEBHOOK_SECRET: ${OPERATOR_WEBHOOK_SECRET:-}",
+      "OPERATOR_LAUNCH_BASE_URL: ${OPERATOR_LAUNCH_BASE_URL:?required}",
+    ],
+    "infra/k8s/deployments.yaml": [
+      "key: OPERATOR_API_KEY", "key: OPERATOR_WEBHOOK_SECRET", "key: OPERATOR_LAUNCH_BASE_URL",
+    ],
   };
   for (const [file, needles] of Object.entries(required)) {
     const full = path.join(root, file);
@@ -231,6 +262,10 @@ export function findDeployArtifactIssues(root = ROOT) {
         issues.push(`apps/win2x/app/Http/Controllers/${entry.name}: Process() requires an array command (symfony/process v8)`);
       }
     }
+  }
+  const webConfig = path.join(root, "apps/web/vite.config.ts");
+  if (existsSync(webConfig) && /prependListener\(\s*["']upgrade["']/.test(readFileSync(webConfig, "utf8"))) {
+    issues.push("apps/web/vite.config.ts: a prepended upgrade listener cannot stop Vite's /ws proxy from forwarding a rejected Host");
   }
   // `deployment --all` makes one broken unrelated workload fail this deploy and
   // (via the rollback step) undo every Deployment in the namespace.
