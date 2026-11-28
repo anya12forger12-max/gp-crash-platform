@@ -98,12 +98,13 @@ fi
 echo "stack check passed ($(grep -c '^  [a-z-]*:$' infra/docker-compose.stack.yml) blocks, every service has a healthcheck)"
 
 python3 - <<'PY'
-import pathlib, re, sys, yaml
+import os, pathlib, re, sys, yaml
 
 stack = yaml.safe_load(pathlib.Path("infra/docker-compose.stack.yml").read_text())
-prod_file = pathlib.Path("infra/docker-compose.prod.yml")
+# Tests can point this at a modified copy without touching the tracked file.
+prod_file = pathlib.Path(os.environ.get("PROD_COMPOSE_FILE", "infra/docker-compose.prod.yml"))
 if not prod_file.is_file():
-    print("  infra/docker-compose.prod.yml is missing", file=sys.stderr)
+    print(f"  {prod_file} is missing", file=sys.stderr)
     sys.exit(1)
 prod = yaml.safe_load(prod_file.read_text())
 services = prod.get("services") or {}
@@ -161,6 +162,11 @@ for name, svc in services.items():
     for key in BAD_NUMERIC:
         if key in env and str(env[key]).strip("'\"") == "1":
             problems.append(f"{name}: {key}=1 is the broken numeric-default fallback")
+
+if "local-db" not in (services.get("postgres", {}).get("profiles") or []):
+    problems.append("production Postgres is not opt-in via the local-db profile")
+if "APK_DOWNLOAD_URL" not in (services.get("ota", {}).get("environment") or {}):
+    problems.append("ota has no APK_DOWNLOAD_URL in the production environment")
 
 # More generally, any copied numeric default written with underscores or JS
 # multiplication (60_000, 15 * 60 * 1000) must reach Compose as its real value.
