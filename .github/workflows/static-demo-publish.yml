@@ -1,0 +1,56 @@
+name: Publish static demo
+
+# Keeps the durable public HTTPS demo in sync with this repo. The demo repo is
+# public and contains only built assets; the deploy key is scoped to that repo.
+
+on:
+  push:
+    branches: [main, feat/aviator-protocol-adapter]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: static-demo-publish
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      DEMO_REPO: anya12forger12-max/gp-city-of-lights-demo
+      GP_STATIC_BASE: /gp-city-of-lights-demo/
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 20
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @gp/web build:static-demo
+      - name: Pages entry point
+        run: cp apps/web/dist-static/static-demo.html apps/web/dist-static/index.html
+      - name: Push built assets
+        env:
+          DEPLOY_KEY: ${{ secrets.STATIC_DEMO_DEPLOY_KEY }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.ssh"
+          printf '%s\n' "$DEPLOY_KEY" > "$HOME/.ssh/id_ed25519"
+          chmod 600 "$HOME/.ssh/id_ed25519"
+          git config --global core.sshCommand "ssh -i $HOME/.ssh/id_ed25519 -o StrictHostKeyChecking=no"
+          site="$(mktemp -d)"
+          git clone --depth 1 --branch main "git@github.com:${DEMO_REPO}.git" "$site"
+          find "$site" -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
+          cp -R apps/web/dist-static/. "$site/"
+          cd "$site"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "static demo already up to date"
+            exit 0
+          fi
+          git -c user.name='GP Demo Bot' -c user.email='demo@users.noreply.github.com' \
+            commit -q -m "Deploy static demo from ${GITHUB_SHA::8}"
+          git push origin main
