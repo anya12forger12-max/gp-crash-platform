@@ -74,6 +74,15 @@ jobs:
           fi
           tag="${INPUT_IMAGE_TAG:-}"
           [ -n "$tag" ] || tag="$GITHUB_SHA"
+          # Manually supplied mutable tags (for example `latest`) render an
+          # unchanged pod template and, with IfNotPresent, nodes keep serving
+          # the cached old bytes while rollout status reports success. CI
+          # images are tagged with the commit SHA, so require an immutable ref.
+          if [ -n "${INPUT_IMAGE_TAG:-}" ] && \
+             [[ ! "$tag" =~ ^[0-9a-f]{40}$ && ! "$tag" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error::image_tag must be a 40-char commit SHA or sha256 digest; mutable tags are cached by IfNotPresent and can leave old pods in service" >&2
+            exit 1
+          fi
           registry="ghcr.io/${GITHUB_REPOSITORY,,}"
 
           configured=true
@@ -134,7 +143,7 @@ jobs:
             ci="$(gh api --paginate --slurp \
               -H 'Accept: application/vnd.github+json' \
               "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?head_sha=${GITHUB_SHA}&per_page=100" \
-              | jq -r 'map(.workflow_runs[]) | sort_by(.id) | last // empty | .status + ":" + (.conclusion // "null")')" || ci="api-error"
+              | jq -r 'map(.workflow_runs[] | select(.event == "push" and .head_branch == "main")) | sort_by(.id) | last // empty | .status + ":" + (.conclusion // "null")')" || ci="api-error"
             if [ "$ci" = "completed:success" ]; then
               echo "CI succeeded for $GITHUB_SHA"
               exit 0

@@ -120,7 +120,7 @@ jobs:
             ci="$(gh api --paginate --slurp \
               -H 'Accept: application/vnd.github+json' \
               "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?head_sha=${GITHUB_SHA}&per_page=100" \
-              | jq -r 'map(.workflow_runs[]) | sort_by(.id) | last // empty | .status + ":" + (.conclusion // "null")')" || ci="api-error"
+              | jq -r 'map(.workflow_runs[] | select(.event == "push" and .head_branch == "main")) | sort_by(.id) | last // empty | .status + ":" + (.conclusion // "null")')" || ci="api-error"
             if [ "$ci" = "completed:success" ]; then
               echo "CI succeeded for $GITHUB_SHA"
               exit 0

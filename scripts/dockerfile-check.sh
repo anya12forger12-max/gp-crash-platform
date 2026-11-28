@@ -42,6 +42,13 @@ for svc in "${SERVICES[@]}"; do
   pkg="$(node -e "console.log(require('./services/$svc/package.json').name)")"
   build_target="$(grep -oE 'pnpm --filter @gp/[a-z0-9-]+ build' "$df" | head -1 | grep -oE '@gp/[a-z0-9-]+')"
   copy_target="$(grep -oE '^COPY services/[a-z0-9-]+ ' "$df" | head -1 | awk '{print $2}')"
+  # /docs merges every service's openapi.yaml at runtime, so the gateway
+  # deliberately copies the whole services tree instead of its own directory.
+  # Treat that as evidence its own source is present; the build/run/entrypoint
+  # assertions below still pin the image to @gp/api-gateway.
+  if [[ "$svc" == "api-gateway" && -z "$copy_target" ]] && grep -qE '^COPY services \./services[[:space:]]*$' "$df"; then
+    copy_target="services/api-gateway"
+  fi
   run_target="$(grep -oE 'services/[a-z0-9-]+/dist/index\.js' "$df" | head -1 | cut -d/ -f2)"
   expose="$(grep -oE '^EXPOSE [0-9]+' "$df" | awk '{print $2}')"
   health_port="$(grep -oE 'HEALTHCHECK CMD wget -qO- http://[^ /]*:[0-9]+' "$df" | grep -oE '[0-9]+$' | head -1)"
