@@ -9,6 +9,8 @@ WORKDIR /app
 RUN corepack enable
 
 COPY pnpm-workspace.yaml package.json pnpm-lock.yaml* ./
+COPY patches ./patches
+COPY apps/aviator-crash/security-patches ./apps/aviator-crash/security-patches
 COPY services/leaderboard/package.json ./services/leaderboard/package.json
 
 RUN pnpm install --frozen-lockfile
@@ -24,6 +26,8 @@ WORKDIR /app
 RUN corepack enable
 
 COPY pnpm-workspace.yaml package.json pnpm-lock.yaml* ./
+COPY patches ./patches
+COPY apps/aviator-crash/security-patches ./apps/aviator-crash/security-patches
 COPY services/leaderboard/package.json ./services/leaderboard/package.json
 
 # the builder already installed this service's dependencies; the runtime

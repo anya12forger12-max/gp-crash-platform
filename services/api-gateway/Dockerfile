@@ -4,6 +4,8 @@ FROM node:20-alpine AS build
 ENV NODE_OPTIONS=--dns-result-order=ipv4first
 WORKDIR /app
 COPY pnpm-lock.yaml package.json pnpm-workspace.yaml tsconfig.base.json ./
+COPY patches ./patches
+COPY apps/aviator-crash/security-patches ./apps/aviator-crash/security-patches
 COPY packages ./packages
 # /docs merges every service's openapi.yaml at runtime, so the image needs all
 # of them, not just the gateway's own source.
