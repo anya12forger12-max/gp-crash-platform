@@ -146,7 +146,7 @@ export function findDeployArtifactIssues(root = ROOT) {
   const issues = [];
   const required = {
     "infra/docker-compose.prod.yml": ["127.0.0.1:8080:8080", "IMAGE_TAG"],
-    ".github/workflows/deploy.yml": ["pnpm migrate", "needs: [prepare, build]", "docker-compose.prod.yml", "Rollback on failed smoke test", "apps/admin/Dockerfile", "steps.pull-start.outputs.started == 'true'", "actions/workflows/ci.yml/runs?head_sha="],
+    ".github/workflows/deploy.yml": ["pnpm migrate", "needs: [prepare, build]", "docker-compose.prod.yml", "Rollback on failed smoke test", "apps/admin/Dockerfile", "steps.pull-start.outputs.started == 'true'", "actions/workflows/ci.yml/runs?head_sha=", 'select(.event == "push" and .head_branch == "main")'],
     ".github/workflows/ota.yml": [
       "pnpm ota:publish",
       "SERVICE_TOKEN: ${{ secrets.SERVICE_TOKEN }}",
@@ -156,12 +156,14 @@ export function findDeployArtifactIssues(root = ROOT) {
       '[[ "${CDN_BASE_URL:-}" != https://* ]]',
       'OTA_MANDATORY: "false"',
     ],
-    ".github/workflows/android.yml": ["verify --verbose", "ANDROID_KEYSTORE_BASE64", "cap add android"],
+    ".github/workflows/android.yml": ["verify --verbose", "ANDROID_KEYSTORE_BASE64", "cap add android", "2000000000 + BUILD_NUMBER"],
+    ".github/workflows/imported-extensions.yml": ["WIN2X_APP_KEY: base64:config-check-only", '--env-file "$tmp_env"'],
+    "scripts/dockerfile-check.sh": ['copy_target="services/api-gateway"'],
     ".github/workflows/release.yml": ["prerelease: ${{ contains(github.ref_name, '-') }}"],
     "scripts/k8s-generate.sh": ["infra/k8s", "gp-runtime"],
     "scripts/k8s-render.sh": ["__ADMIN_CIDRS__", "K8S_REDIS_HOST"],
     "scripts/k8s-check.sh": ["k8s-generate.sh", "readinessProbe"],
-    ".github/workflows/deploy-k8s.yml": ["k8s-render.sh", "KUBE_CONFIG", "Roll back on failed rollout", "kubectl apply -n gp", "steps.apply.outputs.started", "kubectl rollout status", "needs: [prepare, build]", "apps/admin/Dockerfile", "actions/workflows/ci.yml/runs?head_sha=", "group: deploy-${{ github.repository }}"],
+    ".github/workflows/deploy-k8s.yml": ["k8s-render.sh", "KUBE_CONFIG", "Roll back on failed rollout", "kubectl apply -n gp", "steps.apply.outputs.started", "kubectl rollout status", "needs: [prepare, build]", "apps/admin/Dockerfile", "actions/workflows/ci.yml/runs?head_sha=", 'select(.event == "push" and .head_branch == "main")', "image_tag must be a 40-char commit SHA", "group: deploy-${{ github.repository }}"],
     ".github/workflows/ci.yml": ["git grep -lIE", "gitleaks"],
     "scripts/predeploy/secret-scan.sh": ["git rev-parse --verify -q HEAD", "git grep -q --no-color -E -e", "could not be scanned"],
     "docs/specs/09_DEPLOYMENT.md": ["kubectl apply -n gp", "kubectl create secret generic gp-runtime -n gp", "VITE_API_URL", "Load balancer → api-gateway (proxies /ws to realtime)", "APK_DOWNLOAD_URL", "scripts/integration-test.sh"],
@@ -204,6 +206,7 @@ export function findDeployArtifactIssues(root = ROOT) {
     // Win2x ships `max_dep` in data.sql and exposes it in admin settings. The
     // deposit endpoint must enforce it; a settings-only cap is not a control.
     "apps/win2x/app/Http/Controllers/PagesController.php": ["settings->max_dep"],
+    "apps/win2x/app/Http/Controllers/AdminController.php": ["new Process(['pm2'"],
   };
   for (const [file, needles] of Object.entries(required)) {
     const full = path.join(root, file);
@@ -214,6 +217,19 @@ export function findDeployArtifactIssues(root = ROOT) {
     const content = readFileSync(full, "utf8");
     for (const needle of needles) {
       if (!content.includes(needle)) issues.push(`${file} does not contain ${needle}`);
+    }
+  }
+  // symfony/process v8 is pinned in apps/win2x/composer.lock and its constructor
+  // takes an array. A string command throws TypeError at runtime, so admin
+  // actions return 500 while PHP lint and every JS check stay green.
+  const win2xControllers = path.join(root, "apps/win2x/app/Http/Controllers");
+  if (existsSync(win2xControllers)) {
+    for (const entry of readdirSync(win2xControllers, { withFileTypes: true })) {
+      if (!entry.isFile() || !entry.name.endsWith(".php")) continue;
+      const full = path.join(win2xControllers, entry.name);
+      if (/new\s+Process\(\s*['"]/.test(readFileSync(full, "utf8"))) {
+        issues.push(`apps/win2x/app/Http/Controllers/${entry.name}: Process() requires an array command (symfony/process v8)`);
+      }
     }
   }
   // `deployment --all` makes one broken unrelated workload fail this deploy and

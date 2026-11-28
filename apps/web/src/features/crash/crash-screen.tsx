@@ -1102,7 +1102,7 @@ export function CrashScreen() {
                 setAutoAt(e.target.value.replace(/[^\d.]/g, ""));
               }}
               aria-label="Auto cash-out multiplier"
-              className="flex-1 [&_input]:font-bold"
+              className="flex-1 font-bold"
             />
             <span className="text-[var(--text-sm)] text-[var(--text-muted)]">×</span>
           </div>
@@ -1190,7 +1190,7 @@ export function CrashScreen() {
                   setSecondAutoAt(e.target.value.replace(/[^\d.]/g, ""));
                 }}
                 aria-label="Second auto cash-out multiplier"
-                className="flex-1 [&_input]:font-bold"
+                className="flex-1 font-bold"
               />
               <span className="text-[var(--text-sm)] text-[var(--text-muted)]">×</span>
             </div>

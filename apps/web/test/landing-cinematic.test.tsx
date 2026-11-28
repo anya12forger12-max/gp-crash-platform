@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import type { ReactElement } from "react";
-import { render, screen, fireEvent, waitFor, cleanup } from "@testing-library/react";
+import { act, render, screen, fireEvent, waitFor, cleanup } from "@testing-library/react";
 import { Provider } from "react-redux";
 import { configureStore } from "@reduxjs/toolkit";
 import { MemoryRouter, useLocation } from "react-router-dom";
@@ -110,6 +110,29 @@ describe("cinematic public landing", () => {
       .map((anchor) => anchor.getAttribute("href")!.slice(1));
     expect(anchors.length).toBeGreaterThan(0);
     for (const anchor of anchors) expect(ids, anchor).toContain(anchor);
+  });
+
+  // Ported from main's landing regression: the stable onDismiss callback keeps
+  // the toast timer alive when an unrelated state change re-renders the page.
+  it("keeps a toast's dismissal clock running across unrelated re-renders", () => {
+    vi.useFakeTimers();
+    try {
+      const view = renderLanding();
+      fireEvent.click(screen.getByRole("button", { name: /claim demo credits/i }));
+      expect(screen.getByRole("status")).toBeTruthy();
+
+      act(() => vi.advanceTimersByTime(1200));
+      view.rerender(
+        <MemoryRouter>
+          <LandingScreen />
+        </MemoryRouter>,
+      );
+      act(() => vi.advanceTimersByTime(1300));
+
+      expect(screen.queryByRole("status")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("sends game cards and gated tools to real routes through registration", () => {

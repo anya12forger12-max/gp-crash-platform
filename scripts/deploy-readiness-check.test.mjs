@@ -107,6 +107,21 @@ test("the committed service env templates are smoke-testable", () => {
   assert.deepEqual(findServiceEnvExampleIssues(root), []);
 });
 
+test("Win2x Process calls use the symfony/process v8 array constructor", () => {
+  const root = mkdtempSync(path.join(tmpdir(), "gp-win2x-process-"));
+  try {
+    const dir = path.join(root, "apps", "win2x", "app", "Http", "Controllers");
+    mkdirSync(dir, { recursive: true });
+    const file = path.join(dir, "AdminController.php");
+    writeFileSync(file, "<?php new Process(['pm2', 'start', 'app.js']);");
+    assert.ok(!findDeployArtifactIssues(root).some((issue) => issue.includes("Process() requires")));
+    writeFileSync(file, "<?php new Process('pm2 start app.js');");
+    assert.ok(findDeployArtifactIssues(root).some((issue) => issue.includes("Process() requires")));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("production deploy artifacts exist and are wired to real commands", () => {
   const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
   assert.deepEqual(findDeployArtifactIssues(root), []);

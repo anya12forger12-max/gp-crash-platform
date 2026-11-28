@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState, type CSSProperties, type ReactNode } from "react";
+import { lazy, Suspense, useCallback, useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useSelector } from "react-redux";
 import {
@@ -234,7 +234,13 @@ export function LandingScreen() {
       { id: `${Date.now()}-${Math.random().toString(36).slice(2)}`, tone: "information" as const, title: msg },
       ...current,
     ].slice(0, 3));
-  const dismissToast = (id: string) => setToasts((current) => current.filter((toast) => toast.id !== id));
+  // Toast's auto-dismiss effect lists onDismiss as a dependency. Recreating
+  // this handler on every landing re-render cancelled and re-armed the timer,
+  // so any unrelated state change kept a toast on screen indefinitely.
+  const dismissToast = useCallback(
+    (id: string) => setToasts((current) => current.filter((toast) => toast.id !== id)),
+    [],
+  );
   const claimDemo = () => { setDemoCredits((c) => c + 500); notify("+500 demo credits added. Simulated only."); };
 
   return (

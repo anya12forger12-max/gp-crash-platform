@@ -46,7 +46,7 @@ function StopField({
         disabled={!enabled || locked}
         value={value}
         onChange={(event) => onValue(event.target.value.replace(/[^\d.]/g, ""))}
-        className="w-24 [&_input]:text-right [&_input]:font-bold"
+        className="w-24 text-right font-bold"
       />
     </div>
   );

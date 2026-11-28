@@ -5,7 +5,7 @@ import { randomUUID } from "node:crypto";
 import type { Redis } from "ioredis";
 import { EventBus } from "@gp/event-bus";
 import type { InternalEventType } from "@gp/shared-types";
-import { ERROR_CODES, serviceTokenOk } from "@gp/shared-types";
+import { ERROR_CODES, serviceTokenOk, toDecimal } from "@gp/shared-types";
 import type { AdminRiskEnv } from "./env.js";
 import type { AdminRiskRepository, RiskFlagRow, RiskFlagStatus } from "./repo.js";
 import { totp, verifyTotp } from "./totp.js";
@@ -41,6 +41,9 @@ function pub(reply: FastifyReply, data: object): FastifyReply {
 }
 
 const ROLE_LEVELS: Record<AdminRole, number> = { superadmin: 4, finance: 3, risk: 2, support: 1 };
+
+/** FinanceManager authority stops at 5000; larger withdrawals need SuperAdmin. */
+const FINANCE_WITHDRAWAL_LIMIT = 5000;
 
 function clientIp(
   req: { headers: Record<string, unknown>; socket?: { remoteAddress?: string } },
@@ -300,6 +303,23 @@ export async function buildAdminService(opts: AdminAppBuildOptions): Promise<Fas
     if (!(await requireStepUp(req, reply, admin.id))) return reply;
     if (!paymentApi) return deny(reply, 503, ERROR_CODES.SERVICE_UNAVAILABLE, "payment service not configured");
     const before = await paymentApi.getWithdrawal(id);
+    // This handler serves both approvals of the dual-control flow. Checking
+    // only the role let two finance admins push any amount, including one well
+    // above their authority, to `approved` without a superadmin. Refuse an
+    // unreadable amount too: an operator must never approve what we cannot
+    // compare against the limit.
+    let amount: ReturnType<typeof toDecimal> | null = null;
+    try {
+      if (typeof before?.amount === "string" || typeof before?.amount === "number") {
+        const parsed = toDecimal(before.amount as string | number);
+        if (parsed.isFinite() && parsed.gt(0)) amount = parsed;
+      }
+    } catch {
+      // Invalid amounts stay unapproved.
+    }
+    if (admin.role !== "superadmin" && (!amount || amount.gt(FINANCE_WITHDRAWAL_LIMIT))) {
+      return deny(reply, 403, ERROR_CODES.FORBIDDEN, "withdrawals above 5000 require superadmin approval");
+    }
     const res = await paymentApi.approveWithdrawal(id, admin.id);
     if (!res) return deny(reply, 502, ERROR_CODES.SERVICE_UNAVAILABLE, "payment service approval failed");
     await audit(admin.id, admin.ip, admin.ua, {
