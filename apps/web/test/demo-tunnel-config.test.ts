@@ -1,7 +1,13 @@
 // @vitest-environment node
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { demoTunnelAllowedHosts, demoTunnelProxyHeaders } from "../vite.config";
+import {
+  demoTunnelAllowedHosts,
+  demoTunnelProxyHeaders,
+  demoHostGuardMiddleware,
+  demoHostGuardUpgrade,
+  requestHostAllowed,
+} from "../vite.config";
 
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -45,5 +51,72 @@ describe("demo tunnel dev-server config", () => {
     expect(server.proxy?.["/ws"]?.headers).toEqual({ ...demoTunnelProxyHeaders });
     expect(demoTunnelProxyHeaders["x-real-ip"]).toBe("");
     expect(demoTunnelProxyHeaders["x-forwarded-for"]).toBe("");
+  });
+
+  it("wires a serve-only host guard plugin into the Vite config", async () => {
+    vi.resetModules();
+    const { default: config } = await import("../vite.config");
+    const plugins = config.plugins as Array<{ name?: string; apply?: string } | false | null | undefined>;
+    const guard = plugins.find((p) => p && typeof p === "object" && p.name === "gp-demo-host-guard");
+    expect(guard).toMatchObject({ name: "gp-demo-host-guard", apply: "serve" });
+  });
+});
+
+describe("runtime Host enforcement on the pinned Vite", () => {
+  it("accepts local dev and the exact tunnel host, including an explicit port", () => {
+    const hosts = ["demo.app.lhr.life"];
+    expect(requestHostAllowed("localhost:5173", hosts)).toBe(true);
+    expect(requestHostAllowed("127.0.0.1:5173", hosts)).toBe(true);
+    expect(requestHostAllowed("[::1]:5173", hosts)).toBe(true);
+    expect(requestHostAllowed("DEMO.APP.LHR.LIFE:443", hosts)).toBe(true);
+  });
+
+  it("rejects foreign hosts, suffixes and rebinding attempts", () => {
+    const hosts = ["demo.app.lhr.life"];
+    for (const host of [
+      "evil.example",
+      "evil.app.lhr.life",
+      "demo.app.lhr.life.evil.example",
+      "demo.app.lhr.life.",
+      "",
+      undefined,
+    ]) {
+      expect(requestHostAllowed(host, hosts)).toBe(false);
+    }
+    // With no tunnel configured, only local development is allowed.
+    expect(requestHostAllowed("evil.example", undefined)).toBe(false);
+    expect(requestHostAllowed("localhost", undefined)).toBe(true);
+  });
+
+  it("blocks a foreign HTTP request before it reaches Vite's CORS/proxy stack", () => {
+    const middleware = demoHostGuardMiddleware(["demo.app.lhr.life"]);
+    const denied = { statusCode: 200, headers: {} as Record<string, string>, body: "", next: false };
+    const res = {
+      set statusCode(v: number) { denied.statusCode = v; },
+      get statusCode() { return denied.statusCode; },
+      setHeader: (k: string, v: string) => { denied.headers[k] = v; },
+      end: (body?: string) => { denied.body = body ?? ""; },
+    };
+    middleware({ headers: { host: "evil.example" } }, res, () => { denied.next = true; });
+    expect(denied.statusCode).toBe(403);
+    expect(denied.next).toBe(false);
+    expect(denied.body).toMatch(/unexpected Host/);
+
+    let called = false;
+    middleware({ headers: { host: "demo.app.lhr.life" } }, res, () => { called = true; });
+    expect(called).toBe(true);
+  });
+
+  it("destroys foreign WebSocket upgrades before HMR or /ws can accept them", () => {
+    const guard = demoHostGuardUpgrade(["demo.app.lhr.life"]);
+    const socket = { writes: [] as string[], destroyed: false, write(v: string) { this.writes.push(v); }, destroy() { this.destroyed = true; } };
+    expect(guard({ headers: { host: "evil.example" } }, socket)).toBe(true);
+    expect(socket.destroyed).toBe(true);
+    expect(socket.writes[0]).toMatch(/^HTTP\/1\.1 403/);
+
+    const good = { writes: [] as string[], destroyed: false, write(v: string) { this.writes.push(v); }, destroy() { this.destroyed = true; } };
+    expect(guard({ headers: { host: "demo.app.lhr.life" } }, good)).toBe(false);
+    expect(good.destroyed).toBe(false);
+    expect(good.writes).toHaveLength(0);
   });
 });
