@@ -960,3 +960,11 @@ Three go/no-go decisions resolved:
 - **Post-merge gap pass stays additive.** Token bridge aliases, reduced-motion/focus/44px fixes, notification/menu ARIA corrections, and raw-input replacements were applied without changing routes, `/v1` envelopes, money-string formatting, idempotency, auth/session behavior, or server-authoritative gameplay.
 - **Shared primitives preferred over local duplicates.** Web/admin raw inputs, search, landing toast, progression bar, notification panel, and tap-target/focus issues were moved toward `@gp/ui` primitives where behavior could be preserved.
 - **Game HUD remains conservative.** `packages/ui/src/game-ui.tsx` is presentational; app adoption must not invent data, duplicate controls, or replace testid-bearing gameplay controls. Remaining HUD wiring is tracked as follow-up work if it cannot be proven behavior-preserving.
+
+## Demo tunnel hardening
+- **A demo tunnel names one exact host.** `GP_DEMO_TUNNEL=1` requires
+  `GP_DEMO_TUNNEL_HOST` to be a single concrete hostname; wildcards, host lists
+  and a missing value make the dev server fail closed instead of accepting
+  every Host header (DNS rebinding). The `/v1` and `/ws` proxies strip client
+  `X-Real-IP`/`X-Forwarded-For` headers because the gateway trusts its loopback
+  peer, so a demo client cannot choose its own rate-limit bucket.
