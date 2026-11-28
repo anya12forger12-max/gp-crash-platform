@@ -1002,12 +1002,15 @@ Three go/no-go decisions resolved:
   With 141 commits on this side of the merge base, a true two-way port is a
   separate product programme, not an integration task. That isolated worktree
   and branch were removed as well.
-- **Final QA-time demo URL:** `https://c012d50bfdf724.app.lhr.life` (the
-  current manifest value; older `1aeab27ef526d7`, `2f461218cf838b`,
-  `bb62fa58d3a473`, `49e5a4c7dd5e4e`, `a8857d62d6718f`, `fae53758be6f35`, and
-  `9b19837b525477` hostnames rotated during earlier QA). The APK is built with
-  a fallback host but now follows the manifest at boot, so later rotations no
-  longer need a rebuild; Settings → Gateway URL still wins. Final signed APK
+- **Public demo entry point:** the gateway manifest at
+  `https://gist.githubusercontent.com/anya12forger12-max/c1ca08d2f22fd99d521693cb48974b4f/raw/gateway-manifest.json`.
+  Its `apiBase` rotates with the free tunnel (it was
+  `https://d41ce396bc2a60.app.lhr.life` at final QA; earlier hostnames include
+  `1aeab27ef526d7`, `2f461218cf838b`, `bb62fa58d3a473`, `49e5a4c7dd5e4e`,
+  `a8857d62d6718f`, `fae53758be6f35`, `9b19837b525477`, `c445a13be02e82`, and
+  `c012d50bfdf724`). The APK is built with a fallback host but follows the
+  manifest at boot, so later rotations need no rebuild; Settings → Gateway URL
+  still wins. Final signed APK
   SHA-256:
   `e48d62c95a75b6b5be5929a43e34c383e7efa1cd357323795824a62ce4a72a4c`. The
   signing keystore was regenerated after a host restart wiped `/tmp`, so
