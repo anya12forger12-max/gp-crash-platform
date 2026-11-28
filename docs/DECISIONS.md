@@ -1022,6 +1022,13 @@ Three go/no-go decisions resolved:
   It was tagged instead of merging into `main` because that branch is a
   different product lineage with 100+ merge conflicts; merging would replace
   explicitly requested City of Lights behavior.
+- **Full-app public HTTPS preview:** the connected Vercel deployment serves the
+  real web app at
+  `https://gaming-platform-git-feat-aviator-protocol-adapter-anya-de1d.vercel.app/`.
+  Verified with `pnpm vercel-demo:qa`: 8/8 browser checks (hero, nav, six demo
+  cards, simulated toast, no money requests, no console errors). It is tied to
+  this branch, so a long-lived custom domain still needs a Vercel project domain
+  or DNS. The APK's live backend continues to use the rotating tunnel manifest.
 - **Stable public demo URL without infrastructure credentials:** GitHub Pages
   hosts a backend-free static build at
   `https://anya12forger12-max.github.io/gp-city-of-lights-demo/`. It reuses the

@@ -18,6 +18,7 @@
     "gateway:publish": "bash scripts/publish-gateway-manifest.sh",
     "static-demo:publish": "bash scripts/publish-static-demo.sh",
     "static-demo:qa": "node scripts/static-demo-qa.mjs",
+    "vercel-demo:qa": "node scripts/vercel-demo-qa.mjs",
     "migrate:check": "bash scripts/migrate-check.sh",
     "dockerfile:check": "bash scripts/dockerfile-check.sh",
     "env:validate": "node scripts/validate-env.mjs",
