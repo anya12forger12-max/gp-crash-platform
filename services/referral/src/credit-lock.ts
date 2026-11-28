@@ -1,28 +1,99 @@
-/**
- * Per-referrer serialisation for the read -> wallet credit -> mark sequence.
- *
- * The claim endpoint and the timer-driven batch both select uncredited
- * commissions before calling the wallet. A wallet idempotency key derived from
- * the rows each caller selected only deduplicates *identical* sets: if a new
- * commission lands between the two reads, the keys differ and both credits are
- * paid. Both paths live in this single-replica service, so a short in-process
- * queue per referrer is enough to make the two reads and their marks atomic
- * with respect to each other.
- *
- * The queue must keep running tasks even if the previous task failed, and must
- * not leave an unhandled rejection behind for a caller that did not await it.
- */
-const tails = new Map<string, Promise<void>>();
+import { randomUUID } from "node:crypto";
+import type { Redis } from "ioredis";
 
-export async function withReferrerCreditLock<T>(referrerId: string, task: () => Promise<T>): Promise<T> {
-  const previous = tails.get(referrerId) ?? Promise.resolve();
-  const running = previous.then(task, task);
-  const tail = running.then(() => undefined, () => undefined);
-  tails.set(referrerId, tail);
-  try {
-    return await running;
-  } finally {
-    // Only delete our own tail: a newer caller may already be queued behind it.
-    if (tails.get(referrerId) === tail) tails.delete(referrerId);
+/**
+ * Serialises a referrer's read -> wallet credit -> mark sequence across every
+ * referral pod. A per-process queue cannot do this: a rolling deploy runs old
+ * and new pods at once, and the Service load-balances claims between them. If
+ * two pods read different sets of uncredited rows, their idempotency keys
+ * differ and the wallet pays both credits.
+ */
+export interface CreditLock {
+  withReferrerLock<T>(referrerId: string, task: () => Promise<T>): Promise<T>;
+}
+
+/** Compare-and-delete: never release a lock that another caller now owns. */
+const RELEASE_SCRIPT = `
+if redis.call("get", KEYS[1]) == ARGV[1] then
+  return redis.call("del", KEYS[1])
+end
+return 0
+`;
+
+export interface RedisCreditLockOptions {
+  /** Must exceed the worst-case wallet call, or two pods can both hold it. */
+  ttlMs?: number;
+  /** How long a claim waits for a concurrent credit to finish. */
+  waitMs?: number;
+  retryMs?: number;
+  sleep?: (ms: number) => Promise<void>;
+}
+
+export class RedisCreditLock implements CreditLock {
+  private readonly ttlMs: number;
+  private readonly waitMs: number;
+  private readonly retryMs: number;
+  private readonly sleep: (ms: number) => Promise<void>;
+
+  constructor(private readonly redis: Redis, opts: RedisCreditLockOptions = {}) {
+    this.ttlMs = opts.ttlMs ?? 30_000;
+    this.waitMs = opts.waitMs ?? 5_000;
+    this.retryMs = opts.retryMs ?? 25;
+    this.sleep = opts.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
   }
+
+  async withReferrerLock<T>(referrerId: string, task: () => Promise<T>): Promise<T> {
+    const key = `referral:credit-lock:${referrerId}`;
+    const token = randomUUID();
+    const deadline = Date.now() + this.waitMs;
+    for (;;) {
+      const acquired = await this.redis.set(key, token, "PX", this.ttlMs, "NX");
+      if (acquired === "OK") break;
+      if (Date.now() >= deadline) throw new Error(`referral credit lock busy for ${referrerId}`);
+      await this.sleep(this.retryMs);
+    }
+    try {
+      return await task();
+    } finally {
+      try {
+        await this.redis.eval(RELEASE_SCRIPT, 1, key, token);
+      } catch {
+        // An expired lock may already be owned by someone else; the Lua script
+        // refuses to delete it. Losing the delete is safe, masking the task's
+        // result with a release error is not.
+      }
+    }
+  }
+}
+
+/**
+ * Single-process fallback for tests and library callers. Production supplies
+ * `RedisCreditLock` so the same key is shared by every pod.
+ */
+export class LocalCreditLock implements CreditLock {
+  private readonly tails = new Map<string, Promise<void>>();
+
+  async withReferrerLock<T>(referrerId: string, task: () => Promise<T>): Promise<T> {
+    const previous = this.tails.get(referrerId) ?? Promise.resolve();
+    const running = previous.then(task, task);
+    const tail = running.then(() => undefined, () => undefined);
+    this.tails.set(referrerId, tail);
+    try {
+      return await running;
+    } finally {
+      if (this.tails.get(referrerId) === tail) this.tails.delete(referrerId);
+    }
+  }
+}
+
+/** One shared local lock by default, so HTTP and timer callers cannot race. */
+const defaultLocalLock = new LocalCreditLock();
+
+export function defaultCreditLock(): CreditLock {
+  return defaultLocalLock;
+}
+
+/** Kept for callers that imported the original single-process helper. */
+export async function withReferrerCreditLock<T>(referrerId: string, task: () => Promise<T>): Promise<T> {
+  return defaultLocalLock.withReferrerLock(referrerId, task);
 }

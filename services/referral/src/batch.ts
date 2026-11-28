@@ -1,6 +1,6 @@
 import Decimal from "decimal.js";
 import { stableRef } from "@gp/shared-types";
-import { withReferrerCreditLock } from "./credit-lock.js";
+import { defaultCreditLock, type CreditLock } from "./credit-lock.js";
 import type { CommissionRow, ReferralRepository } from "./repo.js";
 
 /**
@@ -83,42 +83,38 @@ export interface BatchCreditResult {
 export async function runBatchCredit(
   repo: ReferralRepository,
   wallet: BatchWallet,
+  creditLock: CreditLock = defaultCreditLock(),
 ): Promise<BatchCreditResult> {
   const pending = await repo.listUncredited(500);
   const result: BatchCreditResult = { credited: 0, failed: 0 };
   if (pending.length === 0) return result;
 
-  const byReferrer = new Map<string, CommissionRow[]>();
-  for (const row of pending) {
-    const list = byReferrer.get(row.referrerId);
-    if (list) list.push(row);
-    else byReferrer.set(row.referrerId, [row]);
-  }
-
-  for (const [referrerId] of byReferrer) {
-    await withReferrerCreditLock(referrerId, async () => {
-      // Re-read under the lock. A commission inserted after the first read but
-      // before this referrer's turn must be paid here; using the stale `rows`
-      // from above made the claim path build a different key for the same rows
-      // and the wallet paid both credits.
-      const rows = (await repo.listUncredited(500)).filter((r) => r.referrerId === referrerId);
-      if (rows.length === 0) return;
-      const total = sumCommissions(rows);
-      const ok = await wallet.credit({
-        userId: referrerId,
-        amount: total.toFixed(8),
-        type: "referral_commission",
-        referenceType: "referral",
-        referenceId: referrerId,
-        idempotencyKey: batchCreditKey(referrerId, rows.map((r) => r.id)),
+  const referrerIds = [...new Set(pending.map((row) => row.referrerId))];
+  for (const referrerId of referrerIds) {
+    try {
+      const ok = await creditLock.withReferrerLock(referrerId, async () => {
+        // Re-read inside the lock: a claim on another pod, or a newly settled
+        // bet, can change this referrer's pending set after the global scan.
+        const rows = await repo.listUncreditedForReferrer(referrerId, 500);
+        if (rows.length === 0) return true; // another caller already claimed them
+        const total = sumCommissions(rows);
+        const credited = await wallet.credit({
+          userId: referrerId,
+          amount: total.toFixed(8),
+          type: "referral_commission",
+          referenceType: "referral",
+          referenceId: referrerId,
+          idempotencyKey: batchCreditKey(referrerId, rows.map((r) => r.id)),
+        });
+        if (credited) await repo.markCredited(rows.map((r) => r.id));
+        return credited;
       });
-      if (ok) {
-        await repo.markCredited(rows.map((r) => r.id));
-        result.credited += 1;
-      } else {
-        result.failed += 1;
-      }
-    });
+      if (ok) result.credited += 1;
+      else result.failed += 1;
+    } catch {
+      // A busy lock leaves the rows pending; the next tick retries them.
+      result.failed += 1;
+    }
   }
   return result;
 }

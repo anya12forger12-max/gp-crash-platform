@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach } from "vitest";
 import { referralEnvSchema, type ReferralEnv } from "../src/env.js";
 import { buildReferralService } from "../src/app.js";
 import { runBatchCredit } from "../src/batch.js";
+import type { CreditLock } from "../src/credit-lock.js";
 import { FakeReferralRepository } from "./fake-repo.js";
 import {
   DEFAULT_TIER_PERCENTS,
@@ -295,6 +296,46 @@ describe("referral service HTTP", () => {
     const again = await app.inject({ method: "POST", url: "/v1/referral/claim", headers: auth });
     expect(again.statusCode).toBe(422);
     expect(credits).toHaveLength(1);
+    await app.close();
+  });
+
+  it("re-reads pending commissions after taking the shared lock", async () => {
+    // Simulates another pod inserting a commission after this pod's first
+    // read but before the credit lock is held. Reading before the lock would
+    // miss the new row and pay only part of the referrer's balance.
+    await repo.insertCommission({
+      referrerId: "user-1", referredId: "referee-1", betId: "bet-early", roundId: "r1",
+      tierLevel: 1, amount: "5.00000000",
+    });
+    let inserted = false;
+    const lateLock: CreditLock = {
+      withReferrerLock: async (_referrerId, task) => {
+        if (!inserted) {
+          inserted = true;
+          await repo.insertCommission({
+            referrerId: "user-1", referredId: "referee-2", betId: "bet-late", roundId: "r1",
+            tierLevel: 1, amount: "2.00000000",
+          });
+        }
+        return task();
+      },
+    };
+    const app = await buildReferralService({
+      env, repo, creditLock: lateLock,
+      wallet: {
+        credit: async (input) => {
+          credits.push({ userId: input.userId, amount: input.amount, idempotencyKey: input.idempotencyKey });
+          return true;
+        },
+      },
+      auth: { getUserIdsForDevice: async () => [] },
+    });
+
+    const res = await app.inject({ method: "POST", url: "/v1/referral/claim", headers: auth });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().data).toMatchObject({ claimed: "7.00000000", count: 2 });
+    expect(credits).toHaveLength(1);
+    expect(repo.commissions.every((c) => c.credited)).toBe(true);
     await app.close();
   });
 

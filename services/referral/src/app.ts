@@ -3,7 +3,7 @@ import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest }
 import cors, { type FastifyCorsOptions } from "@fastify/cors";
 import { randomUUID } from "node:crypto";
 import { batchCreditKey } from "./batch.js";
-import { withReferrerCreditLock } from "./credit-lock.js";
+import { defaultCreditLock, type CreditLock } from "./credit-lock.js";
 import Decimal from "decimal.js";
 import { ERROR_CODES, toDecimal, type ApiErrorResponse, type ApiSuccessResponse, type InternalEventType, serviceTokenOk } from "@gp/shared-types";
 import type { ReferralEnv } from "./env.js";
@@ -39,6 +39,8 @@ export interface ReferralAppDeps {
   wallet?: { credit(input: { userId: string; amount: string; type: string; referenceType: string; referenceId: string; idempotencyKey: string }): Promise<boolean> } | null;
   /** Auth internal client, used to reject same-device self-referral. */
   auth?: { getUserIdsForDevice(deviceId: string): Promise<string[]> } | null;
+  /** Cross-pod lock for read -> credit -> mark. Production uses Redis. */
+  creditLock?: CreditLock;
   /** Public base URL used to build the shareable link / deep link. */
   publicBaseUrl?: string;
 }
@@ -92,6 +94,7 @@ export async function attachReferral(input: {
 
 export async function buildReferralService(deps: ReferralAppDeps): Promise<FastifyInstance> {
   const { env, repo } = deps;
+  const creditLock = deps.creditLock ?? defaultCreditLock();
   const ladder = parseTierPercents(env.REFERRAL_TIER_PERCENTS, env.REFERRAL_MAX_TIERS);
   // bind the shared helper to this instance's dependencies
   bindAttachDeps({ repo, auth: deps.auth ?? null, ladder });
@@ -210,63 +213,55 @@ export async function buildReferralService(deps: ReferralAppDeps): Promise<Fasti
   // ---- claim: move accrued commission into the spendable balance ----
   app.post("/v1/referral/claim", { preHandler: requireUser }, async (req, reply) => {
     const userId = req.referral!.userId;
-    const wallet = deps.wallet;
-    if (!wallet) {
+    if (!deps.wallet) {
       return deny(reply, 503, ERROR_CODES.SERVICE_UNAVAILABLE, "wallet service not configured");
     }
-    // The batch timer and this endpoint share a per-referrer queue: both must
-    // finish read -> credit -> mark before the other reads, because a new
-    // commission between their reads would otherwise produce a different
-    // wallet idempotency key and pay the same rows twice.
-    return withReferrerCreditLock(userId, async () => {
-      const pending = await repo.sumUncredited(userId);
-      if (Number(pending) <= 0) {
-        return deny(reply, 422, ERROR_CODES.VALIDATION_ERROR, "nothing to claim");
-      }
-      // Keep the claim window the same size as the batch window below.
-      const rows = await repo.listUncredited(500);
-      const mine = rows.filter((r) => r.referrerId === userId);
+    const wallet = deps.wallet;
+    type ClaimOutcome =
+      | { status: "empty" }
+      | { status: "unavailable" }
+      | { status: "ok"; total: string; count: number };
 
-      /**
-       * The total, summed the way this codebase requires money to be summed.
-       *
-       * It was `mine.reduce((acc, r) => acc + Number(r.amount), 0)` -- JavaScript floats
-       * adding up 8-decimal values, in a project whose own rule is "decimal.js, never
-       * JS floats" and whose ledger cannot represent the result. It also ignored the
-       * exact `sum(amount)` Postgres had already computed one line above, and preferred
-       * the float.
-       *
-       * The error is small but real and grows with magnitude: three commissions of
-       * 99999999.99999999, 88888888.88888889 and 77777777.77777778 sum to
-       * `266666666.66666666`, and the float path produced `266666666.66666669` -- three
-       * units in the last decimal place, paid out as money.
-       */
-      const total = mine.reduce((acc, r) => acc.plus(toDecimal(r.amount)), new Decimal(0));
-      if (total.lte(0)) {
-        await repo.markCredited(mine.map((r) => r.id));
-        return deny(reply, 422, ERROR_CODES.VALIDATION_ERROR, "nothing to claim");
-      }
-
-      /**
-       * Use the SAME wallet idempotency key as the 60-second batch credit path.
-       * The shared key makes retries of one batch safe and stays inside the
-       * wallet's varchar(128); the lock above, not the key, is what prevents
-       * overlapping sets from paying twice.
-       */
-      const claimKey = batchCreditKey(userId, mine.map((r) => r.id));
-
-      const ok = await wallet.credit({
-        userId,
-        amount: total.toFixed(8),
-        type: "referral_commission",
-        referenceType: "referral",
-        referenceId: userId,
-        idempotencyKey: claimKey,
+    let outcome: ClaimOutcome;
+    try {
+      outcome = await creditLock.withReferrerLock(userId, async (): Promise<ClaimOutcome> => {
+        // Read only after the shared lock is held. A pre-lock read lets a new
+        // commission land between two pods' reads; the resulting idempotency
+        // keys differ and the wallet pays both sets.
+        const rows = await repo.listUncreditedForReferrer(userId, 500);
+        // Decimal, never JS floats: 8-decimal money must stay exact.
+        const total = rows.reduce((acc, r) => acc.plus(toDecimal(r.amount)), new Decimal(0));
+        if (total.lte(0)) {
+          await repo.markCredited(rows.map((r) => r.id));
+          return { status: "empty" };
+        }
+        // Same key as the 60-second batch path, so a retry replays one wallet
+        // movement rather than paying the same commissions twice.
+        const claimKey = batchCreditKey(userId, rows.map((r) => r.id));
+        const ok = await wallet.credit({
+          userId,
+          amount: total.toFixed(8),
+          type: "referral_commission",
+          referenceType: "referral",
+          referenceId: userId,
+          idempotencyKey: claimKey,
+        });
+        if (!ok) return { status: "unavailable" };
+        await repo.markCredited(rows.map((r) => r.id));
+        return { status: "ok", total: total.toFixed(8), count: rows.length };
       });
-      if (!ok) return deny(reply, 502, ERROR_CODES.SERVICE_UNAVAILABLE, "wallet rejected the credit");
-      await repo.markCredited(mine.map((r) => r.id));
-      return reply.code(200).send(success({ claimed: total.toFixed(8), count: mine.length }, reqId(req)));
-    });
+    } catch {
+      // A busy lock must fail closed; paying without the lock is the bug.
+      return deny(reply, 503, ERROR_CODES.SERVICE_UNAVAILABLE, "referral credit is busy");
+    }
+
+    if (outcome.status === "empty") {
+      return deny(reply, 422, ERROR_CODES.VALIDATION_ERROR, "nothing to claim");
+    }
+    if (outcome.status === "unavailable") {
+      return deny(reply, 502, ERROR_CODES.SERVICE_UNAVAILABLE, "wallet rejected the credit");
+    }
+    return reply.code(200).send(success({ claimed: outcome.total, count: outcome.count }, reqId(req)));
   });
 
   // ---- internal: auth asks us to map relations on registration ----
