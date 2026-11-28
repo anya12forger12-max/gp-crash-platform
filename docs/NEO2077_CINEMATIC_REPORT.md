@@ -135,7 +135,7 @@ The observer can fire before image paint, so Lighthouse is authoritative for the
 
 ## 7. Merge integration
 
-The cinematic branch was merged in a temporary worktree so the checkout stayed untouched. `origin/main` had already received the NEON-2077 motion-engine work (`7f5d320`), so the first merge required 43 conflict resolutions; while it was being validated, `origin/main` advanced to `197dc0dc` with further hardening (auth redirect rejection, tunnel/DNS-rebinding guard, responsible-gaming session revocation, deploy/secret fixes). A second merge added those changes and required 7 more resolutions. Final tree: merge commit `54961a8e` with parents `86ce1536` (cinematic branch, including the cherry-picked Android signing gate) and `197dc0dc` (`origin/main`).
+The cinematic branch was merged in a temporary worktree so the checkout stayed untouched. `origin/main` had already received the NEON-2077 motion-engine work (`7f5d320`), so the first merge required 43 conflict resolutions; while it was being validated, `origin/main` advanced to `197dc0dc` with further hardening (auth redirect rejection, tunnel/DNS-rebinding guard, responsible-gaming session revocation, deploy/secret fixes). A second merge added those changes and required 7 more resolutions. Final tree: merge commit `54961a8e` with parents `86ce1536` (cinematic branch, including the cherry-picked Android signing gate) and `197dc0dc` (`origin/main`). The pushed branch head also includes a docs update and a no-op merge (`020399a4`) that retains the original upstream signing commit as an ancestor, so the remote branch advances without a force push.
 
 Resolution kept:
 
