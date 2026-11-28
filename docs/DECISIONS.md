@@ -1214,6 +1214,56 @@ Three go/no-go decisions resolved:
 - **Shared primitives preferred over local duplicates.** Web/admin raw inputs, search, landing toast, progression bar, notification panel, and tap-target/focus issues were moved toward `@gp/ui` primitives where behavior could be preserved.
 - **Game HUD remains conservative.** `packages/ui/src/game-ui.tsx` is presentational; app adoption must not invent data, duplicate controls, or replace testid-bearing gameplay controls. Remaining HUD wiring is tracked as follow-up work if it cannot be proven behavior-preserving.
 
+## External Aviator PDF reference design
+- **The five Aviator PDFs in the workspace are illustrative reference designs,
+  not repo specs.** They were audited against `docs/specs/` and the running
+  platform. Gameplay, wallet, realtime, history, leaderboard, chat, fairness,
+  responsible gaming and admin behaviour already match the repo specs. The
+  provider/operator contract in the PDFs is deliberately **not copied verbatim**:
+  `AGENTS.md` says to implement only what the specs describe, and
+  `00_shared_contracts.md` fixes the platform boundary at `/v1`, colon-namespaced
+  client events, 8-decimal money strings, UUID ids and an internal authoritative
+  wallet. The repo-owned, opt-in replacement is specified in
+  `docs/specs/17_OPERATOR_INTEGRATION.md` and stays disabled until the human
+  inputs in `docs/TODO_HUMAN.md` §G exist. No iframe `postMessage` bridge,
+  sandbox wallet, demo replay tool, server-side auto-bet, canonical two-panel bet
+  contract or provider integer round id was added. Those are either outside the
+  repo specs or require human/licensing inputs; adding them would invent
+  contracts or change server-authoritative behaviour.
+- **PDF-compatible UX additions are presentation-only.** `18_PDF_COMPAT_UX.md`
+  records five additive surfaces: an opt-in local reality-check card, clearer
+  demo-boundary copy on the existing landing panel, a guarded `C` shortcut that
+  calls the same `cashOut()` handler, a single support link in chat (no
+  moderation contract exists, so none was invented), and an opt-in synthesized
+  cash-out cue through the upstream prompt-4 `sound.ts` controller and its
+  single `SoundToggle`. The `C` shortcut reuses main's `isCashoutShortcut()`
+  helper with extra repeat/modifier/dialog guards instead of adding a second
+  handler or preference. No wallet, auth, gameplay, idempotency, socket event or
+  testid changed; the server stays authoritative for every outcome.
+- **The operator bridge is a documented, opt-in addition — not a replacement
+  for wallet authority.** `docs/specs/17_OPERATOR_INTEGRATION.md` defines a
+  signed launch assertion and a signed, idempotent settlement *notification*
+  outbox. It is disabled by default (`OPERATOR_INTEGRATION_ENABLED=false`),
+  fails closed on partial configuration, and never mutates a balance, grants a
+  session or decides a game outcome. `packages/shared-types/src/operator.ts`
+  and `packages/config/src/index.ts` hold the executable contract; the human
+  inputs that keep it disabled are in `docs/TODO_HUMAN.md` §G. Keeping the
+  bridge inside a new spec (rather than guessing from the PDFs) is what makes
+  it compatible with `AGENTS.md`'s "implement only what the specs describe".
+  `POST /v1/operator/launch` is the one service-token route under `/v1`: spec
+  17 fixes that path and trust boundary, and it is called directly on
+  admin-risk rather than through the player gateway. `02_API.md` records the
+  exception so the shared `/internal/*` rule is not silently weakened. The
+  outbox reuses a deterministic UUIDv4-shaped `eventId` per bet/settlement so
+  an at-least-once event bus cannot create a duplicate operator notification;
+  launch tokens still use fresh UUIDs and a Redis `SET NX` replay guard.
+- **Fidelity to the PDFs stops at compatible intent.** Server-authoritative
+  outcomes, idempotency, provably-fair commit/reveal, crash curve, rate limits,
+  fail-closed responsible gaming and hash-chained audit are implemented with the
+  repo's canonical shapes, not the PDF's illustrative field names or formulas.
+  The legacy Aviator dialect is isolated in `services/realtime/src/aviator.ts`
+  and the fixed `/api/*` proxy; it is not a second gameplay authority.
+
 ## Demo tunnel hardening
 - **A demo tunnel names one exact host.** `GP_DEMO_TUNNEL=1` requires
   `GP_DEMO_TUNNEL_HOST` to be a single concrete hostname; wildcards, host lists

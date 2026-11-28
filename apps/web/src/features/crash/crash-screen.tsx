@@ -4,13 +4,15 @@ import { useBetting, type BetResult } from "../../realtime/RealtimeProvider.js";
 import { realtimeSocket } from "../../realtime/socket.js";
 import { newIdempotencyKey } from "../../realtime/socket.js";
 import { useDispatch, useSelector } from "react-redux";
-import { Button, AmountInput, Card, Multiplier, Badge, Chip, EmptyState, Input, Switch } from "@gp/ui";
+import { Button, AmountInput, BettingControls, Card, Multiplier, Badge, Chip, EmptyState, Input, Switch } from "@gp/ui";
 // Leaf import only -- the shared-types barrel pulls in server HMAC helpers.
 import { toDecimal } from "@gp/shared-types/money";
 import { ChatPanel } from "../chat/chat-panel.js";
 import { CrashRenderer } from "./canvas.js";
 import { AutoPlayControls, DEFAULT_AUTOPLAY, type AutoPlayConfig } from "./autoplay-controls.js";
 import { isCashoutShortcut } from "./prompt4.js";
+import { SoundToggle } from "./components/index.js";
+import { playCue } from "./sound.js";
 import { GameGuide } from "./game-guide.js";
 import type { RootState, AppDispatch } from "../../app/store.js";
 import { balanceUpdated, roundSnapshot } from "../../app/store.js";
@@ -227,6 +229,8 @@ export function CrashScreen() {
    */
   const primaryKeyRef = useRef<{ roundId: string; key: string } | null>(null);
   const secondKeyRef = useRef<{ roundId: string; key: string } | null>(null);
+  /** One shortcut action per bet: repeat keys and held keys never double-fire. */
+  const cashoutShortcutBetRef = useRef<string | null>(null);
   const feed = useSelector((s: RootState) => s.feed);
   const feedStatus = feed.status;
 
@@ -454,19 +458,25 @@ export function CrashScreen() {
       // by the exact bet id the server acknowledged. Treating an unknown id as
       // the primary bet once cleared an unrelated live stake on a failed second
       // cash-out and let a foreign payout stop Auto Play.
+      let matched = false;
       if (payload.betId === secondBetRef.current?.betId) {
         setSecondSettled(payload.payout);
         setSecondBet(null);
+        matched = true;
       } else if (payload.betId === openBetRef.current?.betId) {
         setSettled({ betId: payload.betId, payout: payload.payout });
         setOpenBet(null);
         if (payload.betId === autoplayBetIdRef.current) {
           autoplayLastWinRef.current = payload.payout;
         }
+        matched = true;
       }
       dispatch(balanceUpdated(payload.balance));
       // a real device gets a success buzz the instant the wallet pays out
       void hapticNotification("success");
+      // Optional, opt-in and presentation-only; never delays the settlement.
+      // Reuses the prompt-4 sound preference/cue engine, never a second one.
+      if (matched) playCue("cashout");
     };
     /**
      * `bet:rejected` has no bet id and is emitted for every refusal on the
@@ -756,19 +766,27 @@ export function CrashScreen() {
   }
 
   /**
-   * Prompt 4 §15: `C` cashes out the live stake, but never while the player is
-   * typing a wager, an auto cash-out multiplier or a chat message.
+   * Prompt 4 §15 / 18_PDF_COMPAT_UX.md: `C` cashes out the live stake via the
+   * same handler as the button. `isCashoutShortcut` keeps keystrokes that
+   * belong to text fields; repeats, modifiers, open dialogs and a second press
+   * for a bet already being cashed out are ignored so one bet cannot fire the
+   * authoritative action twice.
    */
   useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (!isCashoutShortcut(event) || crash.status !== "running" || !openBet) return;
+    function onKeyDown(event: KeyboardEvent): void {
+      if (!isCashoutShortcut(event)) return;
+      if (event.repeat || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+      if (guideOpen || !running || !openBet) return;
+      if (cashoutShortcutBetRef.current === openBet.betId) return;
+      cashoutShortcutBetRef.current = openBet.betId;
       event.preventDefault();
       void cashOut();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+    // cashOut is intentionally re-read from the render that owns the live bet
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [openBet, crash.status, betting]);
+  }, [guideOpen, running, openBet, betting]);
 
   function stopAutoplay(message?: string): void {
     autoplayRunRef.current += 1;
@@ -978,6 +996,7 @@ export function CrashScreen() {
             {secondBet ? (
               <Badge tone="success">🎉 Second stake: {secondBet.amount}</Badge>
             ) : null}
+            <SoundToggle />
             <button
               type="button"
               onClick={() => setGuideOpen(true)}
@@ -1085,7 +1104,12 @@ export function CrashScreen() {
           ))}
         </div>
 
-        <AmountInput value={amount} onChange={setAmount} min="1" max="100000" />
+        <BettingControls
+          amount={amount}
+          onAmountChange={setAmount}
+          min="1"
+          max="100000"
+        />
 
         <div className="flex items-center justify-between">
           <span className="text-[var(--text-sm)] font-semibold text-[var(--text)]">Auto cash-out</span>

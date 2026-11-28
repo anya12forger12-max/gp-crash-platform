@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Badge, Button, Card, ConfirmDialog, DateInput, Input, SectionTitle } from "@gp/ui";
+import { Badge, Button, Card, ConfirmDialog, DateInput, Input, SectionTitle, Switch } from "@gp/ui";
 
 import {
   endpoints,
@@ -51,6 +51,21 @@ const DURATIONS = [
   { days: 30, label: "30 days" },
 ] as const;
 
+const REALITY_CHECK_KEY = "gp.rg.reality-check.v1";
+
+/**
+ * Purely local preference. The server already refuses play at
+ * SESSION_LIMIT_REACHED; this card is only a reminder, never a countdown or a
+ * local enforcement mechanism (18_PDF_COMPAT_UX.md).
+ */
+function readRealityCheckPreference(): boolean {
+  try {
+    return window.localStorage.getItem(REALITY_CHECK_KEY) === "on";
+  } catch {
+    return false;
+  }
+}
+
 export function ResponsibleGamingScreen() {
   const [limits, setLimits] = useState<Limits>(null);
   // Whether the state was successfully read. Separate from `limits` because "not
@@ -64,6 +79,7 @@ export function ResponsibleGamingScreen() {
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [realityCheck, setRealityCheck] = useState(readRealityCheckPreference);
 
   const [depositLimit, setDepositLimit] = useState("");
   const [lossLimit, setLossLimit] = useState("");
@@ -92,6 +108,14 @@ export function ResponsibleGamingScreen() {
   useEffect(() => {
     void load();
   }, [load]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(REALITY_CHECK_KEY, realityCheck ? "on" : "off");
+    } catch {
+      // private mode / blocked storage: the preference just stays session-local
+    }
+  }, [realityCheck]);
 
   async function saveLimits(): Promise<void> {
     setBusy(true);
@@ -199,6 +223,33 @@ export function ResponsibleGamingScreen() {
           {notice}
         </p>
       ) : null}
+
+      <Card className="mt-4 p-4">
+        <div className="flex items-center justify-between gap-3">
+          <div>
+            <SectionTitle>Reality check</SectionTitle>
+            <p className="mt-1 text-xs text-[var(--text-muted)]">
+              A local reminder only. Your session limit is enforced by the server.
+            </p>
+          </div>
+          <Switch
+            value={realityCheck}
+            onChange={setRealityCheck}
+            label="Reality check reminder"
+          />
+        </div>
+        {realityCheck ? (
+          <p
+            role="status"
+            data-testid="reality-check-notice"
+            className="mt-3 rounded-lg border border-[var(--border)] bg-[var(--surface-2)] p-3 text-sm text-[var(--text)]"
+          >
+            {loaded && limits?.sessionLimitMinutes
+              ? `Take a break when you are ready. Your server-enforced session limit is ${limits.sessionLimitMinutes} minutes.`
+              : "Take a break when you are ready. Your session limit is enforced by the server."}
+          </p>
+        ) : null}
+      </Card>
 
       {active ? (
         <Card className="mt-4 border-[var(--danger)] p-4">

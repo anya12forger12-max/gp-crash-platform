@@ -40,6 +40,70 @@ export const baseEnvSchema = z.object({
 export type BaseEnv = z.infer<typeof baseEnvSchema>;
 
 /**
+ * Opt-in provider→operator bridge (17_OPERATOR_INTEGRATION.md). Disabled by
+ * default: a partial configuration is a startup error, not a half-enabled
+ * settlement rail. No money or session state changes until every external
+ * input from TODO_HUMAN.md §G is present.
+ */
+export const operatorEnvFields = z.object({
+  OPERATOR_INTEGRATION_ENABLED: z.enum(["true", "false"]).default("false"),
+  OPERATOR_ID: z.string().min(1).optional(),
+  OPERATOR_CALLBACK_BASE_URL: z.string().url().optional(),
+  OPERATOR_LAUNCH_SECRET: z.string().min(16).optional(),
+  OPERATOR_CALLBACK_SECRET: z.string().min(16).optional(),
+  OPERATOR_LAUNCH_RETURN_URL: z.string().url().optional(),
+  /** Operator-hosted page that receives the signed launch assertion. */
+  OPERATOR_LAUNCH_URL: z.string().url().optional(),
+  /** Existing admin id used for hash-chained dispatcher failure audit rows. */
+  OPERATOR_AUDIT_ADMIN_ID: z.string().uuid().optional(),
+  OPERATOR_LAUNCH_TTL_SECONDS: z.coerce.number().int().positive().default(60),
+  OPERATOR_CALLBACK_MAX_ATTEMPTS: z.coerce.number().int().min(1).max(20).default(5),
+  OPERATOR_CALLBACK_BACKOFF_MS: z.coerce.number().int().positive().default(1000),
+});
+
+/**
+ * Shared fail-closed guard. Services that own their own env schema can spread
+ * `operatorEnvFields.shape` and reuse this refinement instead of importing the
+ * full base env (which would demand unrelated JWT secrets).
+ */
+export function operatorEnvGuards(
+  env: z.infer<typeof operatorEnvFields> & { NODE_ENV?: string },
+  ctx: z.RefinementCtx,
+): void {
+  if (env.OPERATOR_INTEGRATION_ENABLED !== "true") return;
+  const required = [
+    "OPERATOR_ID",
+    "OPERATOR_CALLBACK_BASE_URL",
+    "OPERATOR_LAUNCH_SECRET",
+    "OPERATOR_CALLBACK_SECRET",
+    "OPERATOR_LAUNCH_RETURN_URL",
+    "OPERATOR_LAUNCH_URL",
+    "OPERATOR_AUDIT_ADMIN_ID",
+  ] as const;
+  for (const key of required) {
+    if (!env[key]) {
+      ctx.addIssue({ code: "custom", path: [key], message: `${key} is required when the operator bridge is enabled` });
+    }
+  }
+  if (env.NODE_ENV === "production" && !env.OPERATOR_CALLBACK_BASE_URL?.startsWith("https://")) {
+    ctx.addIssue({ code: "custom", path: ["OPERATOR_CALLBACK_BASE_URL"], message: "production callbacks require HTTPS" });
+  }
+  if (env.NODE_ENV === "production" && !env.OPERATOR_LAUNCH_URL?.startsWith("https://")) {
+    ctx.addIssue({ code: "custom", path: ["OPERATOR_LAUNCH_URL"], message: "production launch requires HTTPS" });
+  }
+}
+
+export const operatorEnvSchema = baseEnvSchema
+  .extend(operatorEnvFields.shape)
+  .superRefine(operatorEnvGuards);
+
+export type OperatorEnv = z.infer<typeof operatorEnvSchema>;
+
+export function operatorBridgeEnabled(env: Pick<OperatorEnv, "OPERATOR_INTEGRATION_ENABLED">): boolean {
+  return env.OPERATOR_INTEGRATION_ENABLED === "true";
+}
+
+/**
  * Loads and validates an environment object. Throws with a list of problems if invalid.
  */
 export function loadEnv<T extends z.ZodTypeAny>(schema: T, source: Record<string, unknown> = process.env): T["_output"] {
