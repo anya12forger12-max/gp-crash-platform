@@ -7,6 +7,7 @@
 FROM node:20-alpine AS build
 WORKDIR /app
 COPY pnpm-lock.yaml package.json pnpm-workspace.yaml tsconfig.base.json .npmrc ./
+COPY patches ./patches
 COPY packages ./packages
 COPY apps/admin ./apps/admin
 RUN corepack enable && pnpm install --frozen-lockfile --filter @gp/admin...

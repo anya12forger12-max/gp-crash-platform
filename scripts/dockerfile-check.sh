@@ -53,6 +53,16 @@ for svc in "${SERVICES[@]}"; do
   expose="$(grep -oE '^EXPOSE [0-9]+' "$df" | awk '{print $2}')"
   health_port="$(grep -oE 'HEALTHCHECK CMD wget -qO- http://[^ /]*:[0-9]+' "$df" | grep -oE '[0-9]+$' | head -1)"
 
+  # A pnpm patch is lockfile state, not an optional file: `pnpm install
+  # --frozen-lockfile` reads patches/@capacitor__cli@6.2.3.patch from disk and
+  # exits 254 when the image forgot to copy it. The ota smoke build is what
+  # found this; assert it here so every image is caught before a build.
+  if grep -q '^COPY pnpm-lock.yaml package.json pnpm-workspace.yaml' "$df" \
+     && [[ "$(node -e "console.log(!!require('./package.json').pnpm?.patchedDependencies)")" == "true" ]] \
+     && ! grep -q '^COPY patches \./patches' "$df"; then
+    problems+=("uses the patched root lockfile but does not COPY patches, so pnpm install fails")
+  fi
+
   problems=()
   [[ "$build_target" == "$pkg" ]] || problems+=("builds $build_target, expected $pkg")
   [[ "$copy_target" == "services/$svc" ]] || problems+=("copies $copy_target, expected services/$svc")
