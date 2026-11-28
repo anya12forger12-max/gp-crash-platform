@@ -411,8 +411,8 @@ export class FakeGameRepository implements GameRepository {
     return this.blackjackHands.find((h) => h.id === id) ?? null;
   }
 
-  async findBlackjackHandByIdempotencyKey(key: string): Promise<BlackjackHandRow | null> {
-    return this.blackjackHands.find((h) => h.idempotencyKey === key) ?? null;
+  async findBlackjackHandByIdempotencyKey(key: string, userId: string): Promise<BlackjackHandRow | null> {
+    return this.blackjackHands.find((h) => h.idempotencyKey === key && h.userId === userId) ?? null;
   }
 
   async updateBlackjackHand(

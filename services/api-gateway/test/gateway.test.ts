@@ -169,6 +169,48 @@ describe("api-gateway", () => {
     await app.close();
   });
 
+  it("lets logged-out players use password recovery anonymously", async () => {
+    const proxy = fakeUpstream({ body: JSON.stringify({ success: true }) });
+    const app = await buildGateway({ responsibleGaming: async () => ({ allowed: true }), env, redis: new Redis(), proxy });
+    const forgot = await app.inject({
+      method: "POST",
+      url: "/v1/auth/password/forgot",
+      payload: { login: "player_1" },
+    });
+    const reset = await app.inject({
+      method: "POST",
+      url: "/v1/auth/password/reset",
+      payload: { login: "player_1", otp: "123456", newPassword: "new-pass-123" },
+    });
+    expect(forgot.statusCode).toBe(200);
+    expect(reset.statusCode).toBe(200);
+    const calls = (proxy as ReturnType<typeof vi.fn>).mock.calls as [string, RequestInit][];
+    expect(calls.map(([url]) => url)).toEqual([
+      "http://auth:3001/v1/auth/password/forgot",
+      "http://auth:3001/v1/auth/password/reset",
+    ]);
+    await app.close();
+  });
+
+  it("rate limits password recovery per IP because it carries an OTP", async () => {
+    const proxy = fakeUpstream({ body: JSON.stringify({ success: true }) });
+    const app = await buildGateway({
+      responsibleGaming: async () => ({ allowed: true }),
+      env: { ...env, PUBLIC_RATE_LIMIT_MAX_REQUESTS: 1 },
+      redis: new Redis(),
+      proxy,
+    });
+    const attempt = () => app.inject({
+      method: "POST",
+      url: "/v1/auth/password/forgot",
+      headers: { "x-forwarded-for": "198.51.100.7" },
+      payload: { login: "player_1" },
+    });
+    expect((await attempt()).statusCode).toBe(200);
+    expect((await attempt()).statusCode).toBe(429);
+    await app.close();
+  });
+
   it("proxies a public route without authentication", async () => {
     const proxy = fakeUpstream({ body: JSON.stringify({ version: "1.0.0" }) });
     const app = await buildGateway({ responsibleGaming: async () => ({ allowed: true }), env, redis: new Redis(), proxy });

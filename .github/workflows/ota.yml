@@ -83,15 +83,20 @@ jobs:
           # OTA_SERVICE_TOKEN is sent in a header, and the bundle bakes its API
           # origin into the JS at build time. Neither may be handed a plaintext
           # or missing endpoint; the publisher's local defaults are dev-only.
+          # The SigV4 Authorization header carries the access key id and the
+          # bundle bytes are uploaded to a URL derived from this endpoint. An
+          # http:// S3/R2 endpoint would send both over plaintext. Local tests
+          # may use http, but the published workflow must require TLS here too.
           if [[ "${OTA_URL:-}" == https://* ]] && [[ "${VITE_API_URL:-}" == https://* ]] && \
+             [[ "${OTA_S3_ENDPOINT:-}" == https://* ]] && \
              [ -n "${OTA_SERVICE_TOKEN:-}" ] && \
-             [ -n "${OTA_S3_ENDPOINT:-}" ] && [ -n "${OTA_S3_BUCKET:-}" ] && \
+             [ -n "${OTA_S3_BUCKET:-}" ] && \
              [ -n "${OTA_S3_ACCESS_KEY_ID:-}" ] && [ -n "${OTA_S3_SECRET_ACCESS_KEY:-}" ]; then
             configured=true
           fi
           echo "configured=$configured" >&2
           if [ "$configured" != true ]; then
-            echo "OTA_URL and VITE_API_URL must be HTTPS, and OTA_SERVICE_TOKEN plus an S3/R2 upload target must be configured; skipping publish."
+            echo "OTA_URL, VITE_API_URL and OTA_S3_ENDPOINT must be HTTPS, and OTA_SERVICE_TOKEN plus an S3/R2 upload target must be configured; skipping publish."
           fi
           {
             echo "enabled=$configured"

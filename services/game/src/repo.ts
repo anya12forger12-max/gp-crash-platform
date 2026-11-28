@@ -293,7 +293,7 @@ export interface GameRepository {
   // blackjack hands
   insertBlackjackHand(input: InsertBlackjackHandInput): Promise<BlackjackHandRow>;
   getBlackjackHand(id: string): Promise<BlackjackHandRow | null>;
-  findBlackjackHandByIdempotencyKey(key: string): Promise<BlackjackHandRow | null>;
+  findBlackjackHandByIdempotencyKey(key: string, userId: string): Promise<BlackjackHandRow | null>;
   /**
    * Conditional update: only the request that still sees `player_turn` at the
    * expected shoe position may change the hand. Two concurrent hits therefore
@@ -760,12 +760,14 @@ export class PgGameRepository implements GameRepository {
     );
   }
 
-  async findBlackjackHandByIdempotencyKey(key: string): Promise<BlackjackHandRow | null> {
+  async findBlackjackHandByIdempotencyKey(key: string, userId: string): Promise<BlackjackHandRow | null> {
+    // A client-supplied key is not a secret: without the owner scope, reusing a
+    // known key would replay another player's cards and outcome.
     return this.one<BlackjackHandRow>(
       `SELECT ${BLACKJACK_COLUMNS}
        FROM blackjack_hands h JOIN server_seeds s ON s.id = h.server_seed_id
-       WHERE h.idempotency_key = $1`,
-      [key],
+       WHERE h.idempotency_key = $1 AND h.user_id = $2`,
+      [key, userId],
     );
   }
 

@@ -112,8 +112,13 @@ export const realtimeConfig = {
   // deployment: one origin, TLS terminated once, and the socket authenticated by
   // the same code that guards every REST route. Point VITE_REALTIME_URL straight
   // at the realtime service only for local debugging.
-  url: (import.meta.env?.VITE_REALTIME_URL as string | undefined) ?? defaultRealtimeUrl,
-  path: (import.meta.env?.VITE_REALTIME_PATH as string | undefined) ?? "/ws",
+  // GitHub Actions sets an unset repository variable to an empty string, and
+  // Vite bakes that value into the bundle. `??` therefore turned an *absent*
+  // optional override into an empty socket URL/path, so OTA and APK builds
+  // with no VITE_REALTIME_* config silently had no live feed. Treat empty as
+  // unset too, matching the documented defaults.
+  url: (import.meta.env?.VITE_REALTIME_URL as string | undefined) || defaultRealtimeUrl,
+  path: (import.meta.env?.VITE_REALTIME_PATH as string | undefined) || "/ws",
 } as const;
 
 export interface RealtimeOptions {

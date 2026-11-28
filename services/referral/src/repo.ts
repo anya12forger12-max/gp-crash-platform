@@ -138,9 +138,12 @@ export class PgReferralRepository implements ReferralRepository {
   }
 
   async tierStatsFor(referrerId: string): Promise<TierStats[]> {
+    // One referred user can settle many bets. `count(*)` over this join counted
+    // commission rows instead of people: three bets from one referee reported
+    // referredCount: 3. Count the relation side once per user instead.
     const res = await this.pool.query<{ tier_level: number; count: string; percent: string; earned: string }>(
       `SELECT r.tier_level,
-              count(*)::text AS count,
+              count(DISTINCT r.referred_id)::text AS count,
               min(r.commission_percent) AS percent,
               COALESCE(sum(c.amount), 0)::text AS earned
          FROM referral_relations r

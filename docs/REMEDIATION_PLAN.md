@@ -19,7 +19,7 @@ still blocked on inputs outside this repository. The governing constraints were:
 
 ## Verified state
 
-`main` is verified at `6120728d` (PR #39). The full gate chain
+`main` is verified at `197dc0dc` (PR #40). The full gate chain
 (`pnpm -r lint && pnpm -r typecheck && pnpm -r test && pnpm -r build`), the
 predeploy script, `stack-check.sh`, `stack-check-gate.test.sh`, `k8s-check.sh`
 and the six deploy-readiness checks all pass. The web suite is
@@ -41,6 +41,7 @@ and the six deploy-readiness checks all pass. The web suite is
 | PR #35 — NEON accessibility/adoption | Reconciled via PR #39 (`6120728d`) | Conflict-resolved onto current main: main’s motion structures win; PR #35’s contrast helpers, focus/tap fixes, ARIA corrections and shared `Sheet` adoption are kept. |
 | PR #26 — demo-tunnel host/header hardening | Reconciled via PR #39 | `GP_DEMO_TUNNEL=1` requires one exact `GP_DEMO_TUNNEL_HOST`; `/v1` and `/ws` strip client `X-Real-IP`/`X-Forwarded-For`. Eight regression tests added. Main’s obfuscator was preserved. |
 | PR #4 — dev-readiness fixes | Reconciled via PR #39 | `optimizeDeps.esbuildOptions.target: "es2022"` in web/admin, crash-canvas rejection handled with a DOM fallback, admin favicon, README service table aligned to the declared 21 services. |
+| PR #21 — selected generic fixes | Ported as focused patches, tree not merged | Gateway now forwards raw webhook bytes and provider signature headers; `Idempotency-Key` is forwarded and used for UUIDv4-validated, owner-scoped replay on player-facing bets and blackjack hands, with a refund when a reused key collides; password recovery is anonymous but rate-limited; Docker build stages get IPv4 DNS and the Laravel classmap source trees. |
 
 ## Deliberate non-merges
 
@@ -51,7 +52,9 @@ and the six deploy-readiness checks all pass. The web suite is
   `services/realtime/src/aviator-v1.ts` and
   `services/wallet/src/aviator-wallet.ts`, which do not exist on this main.
   Taking those trees wholesale would replace the verified platform; porting the
-  fixes here would be dead code. They are left open, not merged.
+  fixes here would be dead code. They are left open, not merged. #21's generic
+  gateway, idempotency, password-recovery and Docker-readiness fixes were ported
+  individually above; its divergent tree was not.
 - **PR #31** is a cinematic landing implementation from the pre-merge lineage.
   It has 41 conflicts, bypasses the canonical `gp.motion.v1` preferences and
   duplicates the merged motion landing/test contract. Its unique accessibility
