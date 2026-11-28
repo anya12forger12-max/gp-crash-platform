@@ -213,7 +213,7 @@ export function LoginScreen() {
           <Link
             to="/register"
             state={from ? { from } : undefined}
-            className="font-bold text-[var(--primary)] hover:underline"
+            className="inline-flex min-h-[var(--tap-min)] items-center px-1 font-bold text-[var(--primary)] hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--border-focus)]"
           >
             Create an account <ArrowRight size={13} className="inline" />
           </Link>
@@ -366,7 +366,7 @@ export function RegisterScreen() {
           <Link
             to="/login"
             state={from ? { from } : undefined}
-            className="font-bold text-[var(--primary)] hover:underline"
+            className="inline-flex min-h-[var(--tap-min)] items-center px-1 font-bold text-[var(--primary)] hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--border-focus)]"
           >
             Sign in
           </Link>
@@ -412,7 +412,7 @@ export function RegisterScreen() {
         <input
           type="checkbox"
           data-testid="age-confirm"
-          className="mt-1 h-5 w-5 shrink-0 accent-[var(--primary)]"
+          className="h-11 w-11 shrink-0 accent-[var(--primary)]"
           checked={ageConfirmed}
           onChange={(e) => setAgeConfirmed(e.target.checked)}
         />

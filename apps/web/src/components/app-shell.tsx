@@ -158,7 +158,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
       <a
         href="#main-content"
-        className="sr-only z-[70] min-h-[var(--tap-min)] items-center rounded-md bg-[var(--primary)] px-3 py-2 font-bold text-[var(--brand-text)] focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:inline-flex"
+        className="sr-only z-[70] min-h-[var(--tap-min)] items-center rounded-md bg-[var(--primary)] px-3 py-2 font-bold text-[#07070D] focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:inline-flex"
       >
         Skip to content
       </a>
