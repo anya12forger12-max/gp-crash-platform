@@ -131,20 +131,30 @@ The observer can fire before image paint, so Lighthouse is authoritative for the
 6. **Personalization enums remain intentionally mismatched** with `api/client.ts` (`low|medium|high` vs `subtle|standard|immersive`, `reduced|standard|full` vs `system|reduced|full`). `gp:personalization` stays local-only and is labelled “Local only — not synced”; no backend sync was attempted.
 7. **Static-hero critical path is deliberately narrow.** The deferred module entry applies only to anonymous direct `/` loads; authenticated sessions and deep links boot immediately.
 8. **`/games/<code>` is alias-only**, not a dynamic catch-all. Only registered games can be opened.
-9. **The final report was pushed before the merge.** The feature branch later received `ec6fa60` (perf documentation) and `ef81047` (Android release-signing gate) from an external process; both are included in the merged tree below.
+9. **The final report was pushed before the merge.** The feature branch later received `ec6fa60` (perf documentation) and `ef81047` (Android release-signing gate) from an external process; both are included in the merged tree below. The final merge commit is `54961a8e`.
 
 ## 7. Merge integration
 
-The cinematic branch was merged into `origin/main` in a temporary worktree so the checkout stayed untouched. `origin/main` already contained the earlier NEON-2077 motion-engine and component-system work, so 43 files conflicted. Resolution kept:
+The cinematic branch was merged in a temporary worktree so the checkout stayed untouched. `origin/main` had already received the NEON-2077 motion-engine work (`7f5d320`), so the first merge required 43 conflict resolutions; while it was being validated, `origin/main` advanced to `197dc0dc` with further hardening (auth redirect rejection, tunnel/DNS-rebinding guard, responsible-gaming session revocation, deploy/secret fixes). A second merge added those changes and required 7 more resolutions. Final tree: merge commit `54961a8e` with parents `86ce1536` (cinematic branch, including the cherry-picked Android signing gate) and `197dc0dc` (`origin/main`).
 
-- `origin/main` fixes for shared surfaces, services, tokens and motion primitives.
-- The cinematic public landing, static-hero pre-paint, environment map/`EnvironmentLayer`, `AppShell` backdrop ownership, game-card states, saved-local personalization and the auth return allowlist from the feature branch.
-- Main's accessibility and compliance additions (form submission semantics, age declaration, `RequireAuth`/`GuestOnly`, richer VIP data) together with the feature branch's stricter `authReturnPath` allowlist.
-- The lazy crash route and its allowlist entry, avoiding a 696.74 kB entry chunk; the merged build has no `>500 kB` warning.
+Resolution kept:
 
-Post-merge gates all passed: `pnpm -r lint` (0 errors, the same three pre-existing `services/payment` warnings), `pnpm -r typecheck`, `pnpm -r test` (web 42 files / 343 tests; whole workspace passing) and `pnpm -r build`. Web output: entry **389.18 kB raw / 129.14 kB gzip**, CSS **145.64 kB / 27.06 kB gzip**, lazy crash chunk **268.73 kB / 88.30 kB gzip**, WebGL renderer **60.83 kB / 16.84 kB gzip**.
+- Main's shared surfaces, services, tokens, motion primitives, deployment/security fixes and consolidated `/docs` OpenAPI assembly.
+- The cinematic public landing, static-hero pre-paint, environment map/`EnvironmentLayer`, `AppShell` backdrop ownership, game-card states, saved-local personalization and lazy crash route from the feature branch.
+- Main's form/route-guard semantics, accordion-safe icon badges and accessible tap/focus classes, combined with the feature branch's strict internal-destination allowlist. `authReturnPath` now rejects protocol-relative, backslash, control-character, external and auth-loop destinations **and** only accepts normalized same-origin paths on known routes.
+- Main's exact-host demo-tunnel guard and forwarded-header stripping in `vite.config.ts`, combined with the feature branch's deferred CSS/entry plugins and manual chunks. The build has no `>500 kB` warning.
+- The feature branch's notification filters and honest empty states, with main's minimum tap target and visible focus ring on each notification button.
 
-Lighthouse 12.8.2 was rerun on the merged production preview (`/tmp/opencode/neo-lh-merge/`). Desktop: performance **100**, accessibility 100, LCP **0.4 s**, TBT **20 ms**, CLS **0**. Mobile, three runs: performance **95 / 91 / 94** (median **94**), LCP **1.7–1.8 s**, TBT **260–360 ms**, CLS **0**, accessibility 100. SEO scored 91 because no `robots.txt` exists and the SPA fallback is not a valid crawler file; that is outside the original performance/accessibility target. No post-merge rerun of the pre-merge visual-QA script was available, so section 5.3 remains the recorded visual evidence for the feature branch rather than a claim about the merged tree.
+Final gates on the merged tree (logs `/tmp/opencode/merge2-*.log`): `pnpm -r lint` 0 errors (only the same three pre-existing `services/payment` warnings), `pnpm -r typecheck` clean, `pnpm -r test` passing (**117 files / 1,463 tests passed, 4 skipped**; web **44 files / 355 tests**, api-gateway **6 files / 144 tests**), `pnpm -r build` clean. Web output: entry **396.98 kB raw / 131.72 kB gzip**, CSS **146.64 kB / 27.32 kB gzip**, lazy crash chunk **269.19 kB / 88.37 kB gzip**, WebGL renderer **60.83 kB / 16.84 kB gzip**.
+
+Lighthouse 12.8.2 was rerun on this final production preview (`/tmp/opencode/neo-lh-final2/`). The preview was restarted and verified by serving the final build's `index-B7TJ3Qrm.js` entry; an earlier batch that hit an orphaned preview from the previous merge was discarded. Accessibility was **100** on every run; CLS was **0**; SEO was **91** because no valid `robots.txt` ships. The host was heavily contended (load average ~26–31, a VM using ~730% CPU), so TBT is reported in full rather than selecting favorable runs:
+
+| Profile | Runs (performance) | LCP | TBT | CLS |
+|---|---|---|---|---|
+| Home desktop | 100 / 76 / 100 (median 100) | 0.5 s | 0 / 550 / 0 ms | 0 |
+| Home mobile | 75 / 67 / 98 / 98 / 98 / 95 (median 97) | 1.2–2.6 s | 140–3,800 ms | 0 |
+
+The 76 desktop and 67/75 mobile runs are contention artifacts: their long-task lists are dominated by "Unattributable" main-thread time, while consecutive runs of the same build reach 98–100. They are reported rather than hidden. Section 5.3 remains feature-branch visual evidence; no post-merge rerun of that DOM/screenshot harness was available, so the eight-viewport audit is not claimed for the merged tree.
 
 ## 8. Evidence index
 
