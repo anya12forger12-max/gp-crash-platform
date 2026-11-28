@@ -12,6 +12,14 @@ export interface CreditLock {
   withReferrerLock<T>(referrerId: string, task: () => Promise<T>): Promise<T>;
 }
 
+/** Only this condition means "another pod owns the credit"; task errors must propagate. */
+export class CreditLockBusyError extends Error {
+  constructor(referrerId: string) {
+    super(`referral credit lock busy for ${referrerId}`);
+    this.name = "CreditLockBusyError";
+  }
+}
+
 /** Compare-and-delete: never release a lock that another caller now owns. */
 const RELEASE_SCRIPT = `
 if redis.call("get", KEYS[1]) == ARGV[1] then
@@ -49,7 +57,7 @@ export class RedisCreditLock implements CreditLock {
     for (;;) {
       const acquired = await this.redis.set(key, token, "PX", this.ttlMs, "NX");
       if (acquired === "OK") break;
-      if (Date.now() >= deadline) throw new Error(`referral credit lock busy for ${referrerId}`);
+      if (Date.now() >= deadline) throw new CreditLockBusyError(referrerId);
       await this.sleep(this.retryMs);
     }
     try {

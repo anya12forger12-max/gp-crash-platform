@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach } from "vitest";
 import { referralEnvSchema, type ReferralEnv } from "../src/env.js";
 import { buildReferralService } from "../src/app.js";
 import { runBatchCredit } from "../src/batch.js";
-import type { CreditLock } from "../src/credit-lock.js";
+import { CreditLockBusyError, type CreditLock } from "../src/credit-lock.js";
 import { FakeReferralRepository } from "./fake-repo.js";
 import {
   DEFAULT_TIER_PERCENTS,
@@ -449,6 +449,39 @@ describe("referral service HTTP", () => {
     const app = await buildReferralService({ env, repo, wallet: null, auth: null });
     const res = await app.inject({ method: "POST", url: "/v1/referral/claim", headers: auth });
     expect(res.statusCode).toBe(503);
+    await app.close();
+  });
+
+  it("fails closed when another pod holds the credit lock", async () => {
+    const busyLock: CreditLock = {
+      withReferrerLock: async (referrerId) => { throw new CreditLockBusyError(referrerId); },
+    };
+    const app = await buildReferralService({
+      env, repo, creditLock: busyLock,
+      wallet: { credit: async () => true },
+      auth: { getUserIdsForDevice: async () => [] },
+    });
+    const res = await app.inject({ method: "POST", url: "/v1/referral/claim", headers: auth });
+    expect(res.statusCode).toBe(503);
+    expect(res.json().error.message).toMatch(/busy/);
+    expect(credits).toHaveLength(0);
+    await app.close();
+  });
+
+  it("does not mislabel wallet failures as lock contention", async () => {
+    await repo.insertCommission({
+      referrerId: "user-1", referredId: "referee-1", betId: "bet-1", roundId: "r1",
+      tierLevel: 1, amount: "1.00000000",
+    });
+    const app = await buildReferralService({
+      env, repo,
+      wallet: { credit: async () => { throw new Error("wallet offline"); } },
+      auth: { getUserIdsForDevice: async () => [] },
+    });
+    const res = await app.inject({ method: "POST", url: "/v1/referral/claim", headers: auth });
+    expect(res.statusCode).toBe(500);
+    expect(res.json().error.message).not.toMatch(/busy/);
+    expect(repo.commissions.every((c) => !c.credited)).toBe(true);
     await app.close();
   });
 

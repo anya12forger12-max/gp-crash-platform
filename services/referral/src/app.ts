@@ -3,7 +3,7 @@ import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest }
 import cors, { type FastifyCorsOptions } from "@fastify/cors";
 import { randomUUID } from "node:crypto";
 import { batchCreditKey } from "./batch.js";
-import { defaultCreditLock, type CreditLock } from "./credit-lock.js";
+import { CreditLockBusyError, defaultCreditLock, type CreditLock } from "./credit-lock.js";
 import Decimal from "decimal.js";
 import { ERROR_CODES, toDecimal, type ApiErrorResponse, type ApiSuccessResponse, type InternalEventType, serviceTokenOk } from "@gp/shared-types";
 import type { ReferralEnv } from "./env.js";
@@ -250,9 +250,13 @@ export async function buildReferralService(deps: ReferralAppDeps): Promise<Fasti
         await repo.markCredited(rows.map((r) => r.id));
         return { status: "ok", total: total.toFixed(8), count: rows.length };
       });
-    } catch {
-      // A busy lock must fail closed; paying without the lock is the bug.
-      return deny(reply, 503, ERROR_CODES.SERVICE_UNAVAILABLE, "referral credit is busy");
+    } catch (err) {
+      // Only a busy lock fails closed. Wallet/repository failures keep their
+      // normal error handling instead of being mislabelled as contention.
+      if (err instanceof CreditLockBusyError) {
+        return deny(reply, 503, ERROR_CODES.SERVICE_UNAVAILABLE, "referral credit is busy");
+      }
+      throw err;
     }
 
     if (outcome.status === "empty") {
