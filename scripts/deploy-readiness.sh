@@ -294,6 +294,11 @@ if [ -r infra/nginx/admin-allowlist.conf ] &&
 else
   bad 'admin allowlist is missing, too broad, or does not deny by default'
 fi
+if bash scripts/predeploy/nginx-admin-isolation-check.sh; then
+  pass 'admin API is not proxied from a public nginx host'
+else
+  bad 'admin API isolation check failed'
+fi
 
 # ---------------------------------------------------------------------------
 # 5. The deploy source is a tag/SHA, never the working tree.

@@ -919,6 +919,12 @@ Three go/no-go decisions resolved:
   always ends with `deny all`. `infra/nginx/real-ip.conf` similarly trusts no
   upstream by default, so spoofed forwarding headers cannot influence rate
   limits or admin session binding until a real CDN/LB CIDR is configured.
+- **The admin API is denied on public nginx hosts.** Both `infra/nginx/default.conf`
+  and `infra/nginx/prod.conf` answer `403` for `/v1/admin` and `/v1/admin/*`
+  before the general `/v1/` proxy. RBAC and IP-bound JWTs are application
+  controls, not a network boundary; the operator allowlist on `admin.<domain>`
+  remains the only path to admin routes. Guarded by
+  `scripts/predeploy/nginx-admin-isolation-check.sh`.
 - **Backup encryption uses one validated variable name.** Both `backup-db.sh`
   and `restore-db.sh` read `BACKUP_ENCRYPTION_PASSPHRASE` (the name already
   required in staging/production by `validate-env.mjs`). The old
