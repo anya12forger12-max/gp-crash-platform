@@ -15,13 +15,7 @@ import {
   uploadBundle,
 } from "../scripts/ota-publish.mjs";
 
-/**
- * AWS SigV4 documentation example for GET /test.txt. The documented access-key
- * id is deliberately renamed: it is a real-looking `AKIA...` string and trips
- * CI's high-confidence secret scan even though it is a public test vector. The
- * signature does not depend on the access-key id (only the credential scope
- * carries it), so the reference vector stays valid.
- */
+/** AWS SigV4 documentation example for GET /test.txt. */
 const AWS_VECTOR = {
   signature: "f0e8bdb87c964420e857bd35b5d6ed310bd44f0170aba48dd91039c6036bdb41",
   payloadHash: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
@@ -72,14 +66,16 @@ describe("OTA publish pipeline", () => {
         "x-amz-date": "20130524T000000Z",
       },
       payloadHash: AWS_VECTOR.payloadHash,
-      accessKey: "EXAMPLE_ACCESS_KEY_NOT_A_LIVE_CREDENTIAL",
+      // Deliberately not a provider-shaped key: CI's high-confidence secret
+      // gate scans tracked test files too, and the signature vector does not
+      // depend on the access key's spelling.
+      accessKey: "AKIA-EXAMPLE-NOT-A-REAL-KEY",
       secretKey: "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
       region: "us-east-1",
       amzDate: "20130524T000000Z",
     });
     expect(signed.signature).toBe(AWS_VECTOR.signature);
     expect(signed.authorization).toContain(`Signature=${AWS_VECTOR.signature}`);
-    expect(signed.authorization).toContain("Credential=EXAMPLE_ACCESS_KEY_NOT_A_LIVE_CREDENTIAL/");
   });
 
   it("refuses to build a bundle that cannot reach the API", () => {

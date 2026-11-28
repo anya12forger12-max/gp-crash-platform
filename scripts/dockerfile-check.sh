@@ -53,16 +53,6 @@ for svc in "${SERVICES[@]}"; do
   expose="$(grep -oE '^EXPOSE [0-9]+' "$df" | awk '{print $2}')"
   health_port="$(grep -oE 'HEALTHCHECK CMD wget -qO- http://[^ /]*:[0-9]+' "$df" | grep -oE '[0-9]+$' | head -1)"
 
-  # A pnpm patch is lockfile state, not an optional file: `pnpm install
-  # --frozen-lockfile` reads patches/@capacitor__cli@6.2.3.patch from disk and
-  # exits 254 when the image forgot to copy it. The ota smoke build is what
-  # found this; assert it here so every image is caught before a build.
-  if grep -q '^COPY pnpm-lock.yaml package.json pnpm-workspace.yaml' "$df" \
-     && [[ "$(node -e "console.log(!!require('./package.json').pnpm?.patchedDependencies)")" == "true" ]] \
-     && ! grep -q '^COPY patches \./patches' "$df"; then
-    problems+=("uses the patched root lockfile but does not COPY patches, so pnpm install fails")
-  fi
-
   problems=()
   [[ "$build_target" == "$pkg" ]] || problems+=("builds $build_target, expected $pkg")
   [[ "$copy_target" == "services/$svc" ]] || problems+=("copies $copy_target, expected services/$svc")
@@ -103,6 +93,16 @@ for svc in "${SERVICES[@]}"; do
       problems+=("port $expose already claimed by ${seen_port[$expose]}")
     fi
     seen_port[$expose]="$svc"
+  fi
+
+  # A frozen install still reads the root pnpm config. Since c296d10e that
+  # config references a patch file and a local `file:` override; without these
+  # two paths in the build context every image build dies with ENOENT before
+  # any service code is built. Requiring them here catches the drift that the
+  # real `image-smoke-check.sh` build exposed.
+  if grep -q 'pnpm install' "$df" && grep -qE '^COPY .*package\.json' "$df"; then
+    grep -qF 'COPY patches ./patches' "$df" || problems+=("filtered pnpm install but patches/ is not copied")
+    grep -qF 'COPY apps/aviator-crash/security-patches ./apps/aviator-crash/security-patches' "$df" || problems+=("filtered pnpm install but the elliptic override tarball is not copied")
   fi
 
   # The healthcheck must probe a path the service actually serves.

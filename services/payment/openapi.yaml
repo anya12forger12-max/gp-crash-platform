@@ -7,7 +7,9 @@ info:
     depth is reached; every webhook is deduped by event id, and every wallet
     credit uses an idempotency key derived from the payment id. Withdrawals at or
     above `WITHDRAW_REVIEW_THRESHOLD` are held as `awaiting_approval` for the risk
-    engine and are only debited once approved. See
+    engine and are only debited once a second approval commits. If the debit
+    lands but the approval transition cannot, the wallet reversal is posted and
+    the payment parks in terminal `needs_reconciliation` for finance. See
     docs/OPENCODE_FINANCIAL_INFRASTRUCTURE_PROMPT.md.
   version: 0.1.0
 servers:
@@ -314,7 +316,11 @@ components:
       example: "25.00000000"
     PaymentStatus:
       type: string
-      enum: [pending, confirmed, awaiting_approval, approved, rejected, failed, completed]
+      enum: [pending, confirmed, awaiting_approval, awaiting_second_approval, approved, rejected, failed, completed, needs_reconciliation]
+      description: >-
+        `needs_reconciliation` is terminal: the withdrawal debit was reversed but
+        the approval state could not be committed, so finance must reconcile the
+        payment against the provider instead of approving it again.
     Payment:
       type: object
       properties:

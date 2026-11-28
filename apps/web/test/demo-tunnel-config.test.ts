@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { EventEmitter } from "node:events";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -6,7 +7,9 @@ import {
   demoTunnelProxyHeaders,
   demoHostGuardMiddleware,
   demoHostGuardUpgrade,
+  installDemoHostUpgradeGuard,
   requestHostAllowed,
+  type UpgradeServer,
 } from "../vite.config";
 
 afterEach(() => {
@@ -118,5 +121,27 @@ describe("runtime Host enforcement on the pinned Vite", () => {
     expect(guard({ headers: { host: "demo.app.lhr.life" } }, good)).toBe(false);
     expect(good.destroyed).toBe(false);
     expect(good.writes).toHaveLength(0);
+  });
+
+  it("blocks upgrade listeners added after the guard, including Vite's /ws proxy", () => {
+    const server = new EventEmitter() as EventEmitter & UpgradeServer;
+    installDemoHostUpgradeGuard(server, ["demo.app.lhr.life"]);
+
+    // Vite registers its proxy upgrade listener after configureServer hooks.
+    const forwarded: string[] = [];
+    server.on("upgrade", (req: { headers?: { host?: string } }) => {
+      forwarded.push(String(req.headers?.host));
+    });
+
+    const denied = { writes: [] as string[], destroyed: false, write(v: string) { this.writes.push(v); }, destroy() { this.destroyed = true; } };
+    expect(server.emit("upgrade", { headers: { host: "evil.example" } }, denied, Buffer.alloc(0))).toBe(false);
+    expect(forwarded).toEqual([]);
+    expect(denied.destroyed).toBe(true);
+    expect(denied.writes[0]).toMatch(/^HTTP\/1\.1 403/);
+
+    const allowed = { writes: [] as string[], destroyed: false, write(v: string) { this.writes.push(v); }, destroy() { this.destroyed = true; } };
+    expect(server.emit("upgrade", { headers: { host: "demo.app.lhr.life" } }, allowed, Buffer.alloc(0))).toBe(true);
+    expect(forwarded).toEqual(["demo.app.lhr.life"]);
+    expect(allowed.destroyed).toBe(false);
   });
 });
