@@ -4,6 +4,7 @@ import pg from "pg";
 import { loadEnv } from "@gp/config";
 import { EventBus } from "@gp/event-bus";
 import { referralEnvSchema } from "./env.js";
+import { RedisCreditLock } from "./credit-lock.js";
 import { PgReferralRepository, type ReferralRepository } from "./repo.js";
 import { attachReferral, buildReferralService } from "./app.js";
 import { runBatchCredit } from "./batch.js";
@@ -16,6 +17,9 @@ const pool = new pg.Pool({ connectionString: DATABASE_URL, max: 10 });
 const redis = new Redis(env.REDIS_URL, { maxRetriesPerRequest: 3 });
 const bus = new EventBus(env.REDIS_URL);
 const repo: ReferralRepository = new PgReferralRepository(pool);
+// Shared across pods: an in-process queue alone cannot serialise a claim on
+// one replica with a batch tick on another during a rolling deploy.
+const creditLock = new RedisCreditLock(redis);
 
 const wallet = env.WALLET_URL
   ? {
@@ -63,6 +67,7 @@ const app = await buildReferralService({
   repo,
   wallet,
   auth,
+  creditLock,
   publish: (type, payload) => bus.publish(type, payload),
 });
 
@@ -147,7 +152,7 @@ const creditTimer = setInterval(() => {
       // testable: the inline version concatenated every commission id into a
       // key past the wallet's 128-char column from the third row on, and summed
       // money with JavaScript floats.
-      await runBatchCredit(repo, wallet);
+      await runBatchCredit(repo, wallet, creditLock);
     } catch (err) {
       app.log.error({ err }, "referral batch credit failed");
     }

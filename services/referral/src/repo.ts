@@ -55,6 +55,8 @@ export interface ReferralRepository {
   tierStatsFor(referrerId: string): Promise<TierStats[]>;
   insertCommission(input: InsertCommissionInput): Promise<CommissionRow | null>;
   listUncredited(limit: number): Promise<CommissionRow[]>;
+  /** Re-read a referrer's pending rows *inside* the shared credit lock. */
+  listUncreditedForReferrer(referrerId: string, limit: number): Promise<CommissionRow[]>;
   markCredited(ids: string[]): Promise<void>;
   sumUncredited(referrerId: string): Promise<string>;
   listCommissions(referrerId: string, limit: number, offset: number): Promise<CommissionRow[]>;
@@ -188,6 +190,20 @@ export class PgReferralRepository implements ReferralRepository {
         ORDER BY created_at ASC
         LIMIT $1`,
       [limit],
+    );
+    return res.rows;
+  }
+
+  async listUncreditedForReferrer(referrerId: string, limit: number): Promise<CommissionRow[]> {
+    const res = await this.pool.query<CommissionRow>(
+      `SELECT id, referrer_id AS "referrerId", referred_id AS "referredId", bet_id AS "betId",
+              round_id AS "roundId", tier_level AS "tierLevel", amount::text AS amount,
+              credited, created_at AS "createdAt"
+         FROM referral_commissions
+        WHERE referrer_id = $1 AND credited = false
+        ORDER BY created_at ASC
+        LIMIT $2`,
+      [referrerId, limit],
     );
     return res.rows;
   }
