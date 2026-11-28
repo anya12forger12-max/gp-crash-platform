@@ -213,6 +213,7 @@ printf '%s\n' \
   'WIN2X_GAME_SERVICE_TOKEN=example-service-token-for-config-check' \
   'CRYPTO_PROVIDER_WEBHOOK_SECRET=example-webhook-secret-0123456789' \
   'FIAT_PROVIDER_WEBHOOK_SECRET=example-webhook-secret-0123456789' \
+  'OPERATOR_LAUNCH_BASE_URL=https://operator.example.invalid/' \
   'IMAGE_TAG=check-only' >> "$TMP_ENV"
 docker compose --env-file "$TMP_ENV" -f infra/docker-compose.prod.yml config --quiet
 echo "stack check passed: local and production compose files are consistent"

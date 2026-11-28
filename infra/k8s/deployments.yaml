@@ -319,6 +319,36 @@ spec:
             configMapKeyRef:
               name: gp-config
               key: API_GATEWAY_NODE_ENV
+        - name: OPERATOR_API_KEY
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: OPERATOR_API_KEY
+        - name: OPERATOR_IP_ALLOWLIST
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: API_GATEWAY_OPERATOR_IP_ALLOWLIST
+        - name: OPERATOR_LAUNCH_BASE_URL
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: OPERATOR_LAUNCH_BASE_URL
+        - name: OPERATOR_RATE_LIMIT_MAX_REQUESTS
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: API_GATEWAY_OPERATOR_RATE_LIMIT_MAX_REQUESTS
+        - name: OPERATOR_RATE_LIMIT_WINDOW_MS
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: API_GATEWAY_OPERATOR_RATE_LIMIT_WINDOW_MS
+        - name: OPERATOR_WEBHOOK_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: OPERATOR_WEBHOOK_SECRET
         - name: OTA_URL
           valueFrom:
             configMapKeyRef:
@@ -2472,6 +2502,11 @@ spec:
             configMapKeyRef:
               name: gp-config
               key: REALTIME_AUTH_URL
+        - name: AVIATOR_CURRENCY
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: REALTIME_AVIATOR_CURRENCY
         - name: AVIATOR_HISTORY_MAX
           valueFrom:
             configMapKeyRef:
@@ -2487,6 +2522,11 @@ spec:
             configMapKeyRef:
               name: gp-config
               key: REALTIME_AVIATOR_MIN_BET
+        - name: AVIATOR_REALITY_CHECK_MS
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: REALTIME_AVIATOR_REALITY_CHECK_MS
         - name: CDN_BASE_URL
           valueFrom:
             secretKeyRef:
@@ -3588,6 +3628,11 @@ spec:
             configMapKeyRef:
               name: gp-config
               key: WALLET_NODE_ENV
+        - name: OPERATOR_WEBHOOK_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: OPERATOR_WEBHOOK_SECRET
         - name: PAYMENT_URL
           valueFrom:
             configMapKeyRef:

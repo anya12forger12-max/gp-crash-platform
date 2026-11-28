@@ -144,12 +144,27 @@ SECRET_KEYS = {
     "FIAT_PROVIDER_WEBHOOK_SECRET",
     "PAYOUT_API_TOKEN",
 }
+# Optional credentials are still credentials: the local stack must reference the
+# operator environment rather than a fabricated L-filled placeholder, which the
+# predeploy secret scan (correctly) rejects.
+LOCAL_OPTIONAL_SECRET_KEYS = {
+    "OTP_DELIVERY_TOKEN",
+    "OPERATOR_API_KEY",
+    "OPERATOR_WEBHOOK_SECRET",
+}
+# Browser-facing URLs must not bake in `localhost` in the generated stack: that
+# host is not a service in the stack and the URL checker (correctly) rejects it.
+LOCAL_ENV_FROM_ENV = {
+    "OPERATOR_LAUNCH_BASE_URL",
+}
 
 def value_for(key, rule):
     """A value that satisfies the zod rule beside the key."""
     if key in SECRET_KEYS:
         # Require the operator's value; do not embed a usable default.
         return "${" + key + ":?set " + key + " in .env (see .env.example)}"
+    if key in LOCAL_OPTIONAL_SECRET_KEYS or key in LOCAL_ENV_FROM_ENV:
+        return "${" + key + ":-}"
     if key.endswith("_URL"):
         # `OTA_URL` names the `ota` service; the constant is upper case and the
         # service name is not, so a plain lookup misses every one of them
@@ -427,7 +442,7 @@ SECRET_KEYS = {
 OPTIONAL_SECRET_KEYS = {
     "CRYPTO_PROVIDER_API_KEY", "CRYPTO_PROVIDER_WEBHOOK_SECRET",
     "FIAT_PROVIDER_API_KEY", "FIAT_PROVIDER_WEBHOOK_SECRET",
-    "OTP_DELIVERY_TOKEN",
+    "OTP_DELIVERY_TOKEN", "OPERATOR_API_KEY", "OPERATOR_WEBHOOK_SECRET",
 }
 # Service env names that differ from the documented .env.example names.
 RENAMED_ENV = {
@@ -437,7 +452,7 @@ RENAMED_ENV = {
 # Local-stack placeholders that must never survive into a production compose file.
 REQUIRED_ENV = {
     "CDN_BASE_URL", "CORS_ORIGIN", "SUPPORT_URL", "APK_DOWNLOAD_URL",
-    "CRYPTO_PROVIDER_BASE_URL", "FIAT_PROVIDER_BASE_URL",
+    "CRYPTO_PROVIDER_BASE_URL", "FIAT_PROVIDER_BASE_URL", "OPERATOR_LAUNCH_BASE_URL",
     # The auth schema refuses console delivery in production, so a generated
     # placeholder would make every auth pod crash-loop at startup.
     "OTP_DELIVERY_MODE", "OTP_DELIVERY_URL",
