@@ -65,6 +65,9 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
   const accessToken = useSelector((s: RootState) => s.session.accessToken);
   const connRef = useRef<RealtimeConnection | null>(null);
   const tokenRef = useRef<string | null>(null);
+  // Mirrors the socket for betting gating. Updated by connect/disconnect events
+  // instead of a 1 Hz timer, so an idle tab does no wake-up work.
+  const [connected, setConnected] = useState(false);
 
   useEffect(() => {
     const action = decideRealtime({
@@ -85,10 +88,12 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
     if (clearsOwnBets(action)) forgetOwnBets();
 
     if (action.kind === "open" || action.kind === "reopen") {
+      setConnected(false);
       connRef.current = connectRealtime({
         url: realtimeConfig.url,
         getState: () => store.getState(),
         dispatch,
+        onConnectionChange: setConnected,
       });
       tokenRef.current = accessToken;
     }
@@ -99,14 +104,6 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
 
   // close on unmount, independent of the effect's cleanup ordering
   useEffect(() => () => connRef.current?.close(), []);
-
-  // mirrors the connection so the UI can refuse to offer a bet it cannot place. Poll
-  // free: the effect below is the only thing that may open or close the socket.
-  const [connected, setConnected] = useState(false);
-  useEffect(() => {
-    const id = setInterval(() => setConnected(connRef.current?.connected() ?? false), 1000);
-    return () => clearInterval(id);
-  }, []);
 
   /**
    * Emit with an acknowledgement, as a promise.

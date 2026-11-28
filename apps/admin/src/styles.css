@@ -111,6 +111,53 @@
     background-size: 200% 100%;
     animation: shimmer 1.6s linear infinite;
   }
+
+  /* The same interaction contract as the player app, without its scene art. */
+  :where(button, [role="button"], [role="tab"], [role="option"], a:not(.no-interaction)) {
+    transition: transform var(--dur-press) var(--ease), border-color var(--dur-press) var(--ease),
+      background-color var(--dur-press) var(--ease), box-shadow var(--dur-press) var(--ease);
+  }
+  :where(button, [role="button"], [role="tab"]):active:not(:disabled) { transform: scale(0.985); }
+  :where(button, [role="button"], input, select, textarea)[aria-busy="true"] {
+    cursor: progress;
+    opacity: 0.7;
+    pointer-events: none;
+  }
+  [data-status="success"] {
+    border-color: color-mix(in srgb, var(--success) 45%, transparent) !important;
+    box-shadow: 0 0 0 1px color-mix(in srgb, var(--success) 18%, transparent);
+  }
+  [data-status="error"] {
+    border-color: color-mix(in srgb, var(--danger) 55%, transparent) !important;
+    box-shadow: 0 0 0 1px color-mix(in srgb, var(--danger) 18%, transparent);
+  }
+  :where(input, select, textarea, [role="combobox"]):focus-visible {
+    border-color: color-mix(in srgb, var(--info) 70%, transparent);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--info) 14%, transparent);
+  }
+
+  /* Spatial glass for admin panels that sit over the atmosphere. */
+  .glass-depth {
+    position: relative;
+    background:
+      linear-gradient(135deg, color-mix(in srgb, var(--info) 8%, transparent), transparent 42%),
+      var(--glass-strong);
+    border: 1px solid var(--hairline);
+    box-shadow: var(--shadow-md), var(--inset-highlight);
+    backdrop-filter: blur(22px) saturate(145%);
+    -webkit-backdrop-filter: blur(22px) saturate(145%);
+    isolation: isolate;
+  }
+  .glass-depth::before {
+    content: "";
+    position: absolute;
+    inset-inline: 12%;
+    top: 0;
+    height: 1px;
+    pointer-events: none;
+    background: linear-gradient(90deg, transparent, var(--info), transparent);
+    opacity: 0.6;
+  }
 }
 
 @keyframes shimmer {

@@ -1,5 +1,5 @@
 export const en = {
-  app: { name: "Aviator", tagline: "Place your bet, watch the multiplier climb" },
+  app: { name: "NeonVegas", tagline: "A cinematic demo casino with simulated credits" },
   nav: { home: "Home", wallet: "Wallet", history: "History", profile: "Profile", settings: "Settings" },
   actions: { play: "Play", bet: "Bet", cashOut: "Cash out", cancel: "Cancel", confirm: "Confirm", close: "Close" },
   wallet: { balance: "Balance", deposit: "Deposit", withdraw: "Withdraw", transactions: "Transactions" },

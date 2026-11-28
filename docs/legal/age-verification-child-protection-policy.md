@@ -2,7 +2,7 @@
 
 **Document Type:** Age Verification & Child Protection Policy  
 **Version:** 1.0 — Draft  
-**Application:** Aviator  
+**Application:** NeonVegas  
 **Jurisdiction:** India, subject to legal review  
 **Effective Date:** [Insert Date]  
 **Application Operator:** [Insert Legal Entity Name]
@@ -13,7 +13,7 @@
 
 This policy establishes the requirements for determining user age, controlling access to age-restricted features, protecting children, and handling accounts that do not satisfy the application's approved eligibility requirements.
 
-The objective is to ensure that Aviator does not expose children to inappropriate, restricted, or legally prohibited functionality.
+The objective is to ensure that NeonVegas does not expose children to inappropriate, restricted, or legally prohibited functionality.
 
 ---
 

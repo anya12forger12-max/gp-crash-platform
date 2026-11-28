@@ -1,6 +1,4 @@
 import { Capacitor } from "@capacitor/core";
-import { App as CapApp } from "@capacitor/app";
-import { Clipboard } from "@capacitor/clipboard";
 
 /**
  * Referral capture for the installed app (APK prompt Phase 7/9).
@@ -10,7 +8,7 @@ import { Clipboard } from "@capacitor/clipboard";
  *  1. `app://r/CODE` deep link — the reliable path, delivered by the
  *     `singleTask` activity's onNewIntent.
  *  2. the clipboard — best effort; Android only lets a *focused* app read it,
- *     which is fine because the user just tapped "Open Aviator".
+ *     which is fine because the user just tapped "Open NeonVegas".
  *
  * The code is stashed so registration can pick it up even if the deep link
  * arrived before the SPA was ready.
@@ -74,6 +72,14 @@ export async function initReferralCapture(): Promise<void> {
   if (fromQuery) stashReferral(fromQuery);
 
   if (!Capacitor.isNativePlatform()) return;
+
+  // Native plugins are loaded only inside the APK. On the web this module is
+  // called on every startup, so importing them eagerly made the browser parse
+  // three plugins it can never use before it could paint anything.
+  const [{ App: CapApp }, { Clipboard }] = await Promise.all([
+    import("@capacitor/app"),
+    import("@capacitor/clipboard"),
+  ]);
 
   // 2) app was already open and the link arrived
   try {

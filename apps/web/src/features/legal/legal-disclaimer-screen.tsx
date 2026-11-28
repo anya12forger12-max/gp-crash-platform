@@ -1,4 +1,5 @@
 import { useNavigate } from "react-router-dom";
+import { ART, PageFrame, PageIntro } from "../../components/visual-system.js";
 import { Button, Card } from "@gp/ui";
 
 /**
@@ -14,16 +15,19 @@ import { Button, Card } from "@gp/ui";
 export function LegalDisclaimerScreen() {
   const navigate = useNavigate();
   return (
-    <div className="mx-auto w-full max-w-3xl p-4">
-      <div className="flex items-center justify-between gap-2">
-        <Button variant="ghost" size="sm" onClick={() => navigate(-1)}>
-          ← Back
-        </Button>
-        <span className="text-xs text-[var(--text-muted)]">Document status: Draft — Pending Legal Review</span>
-      </div>
+    <PageFrame>
+      <PageIntro
+        eyebrow="Policy · draft for review"
+        title="Legal Disclaimer"
+        artwork={ART.casino}
+        description="Read the committed document copy below. Draft pending legal review."
+        actions={
+          <Button variant="ghost" size="sm" onClick={() => navigate(-1)}>← Back</Button>
+        }
+      />
 
-      <Card className="mt-4 p-4 border border-[var(--border)] bg-[var(--surface-2)] text-[var(--text-sm)] leading-relaxed">
-        <h1 className="text-[var(--text-2xl)] font-extrabold tracking-tight text-[var(--text)]">Legal Disclaimer</h1>
+      <div className="mx-auto w-full max-w-3xl">
+      <Card className="p-4 border border-[var(--border)] bg-[var(--surface-2)] text-[var(--text-sm)] leading-relaxed">
         <p className="mt-2 text-[var(--text-xs)] text-[var(--text-muted)]">
           Version: <strong>1.0</strong>
         </p>
@@ -37,7 +41,7 @@ export function LegalDisclaimerScreen() {
 
         <h2 className="mt-6 text-[var(--text-base)] font-bold text-[var(--text)]">1. No Warranty</h2>
         <p className="mb-2 text-[var(--text)]">
-          The Aviator application and all associated services are provided &quot;as is&quot; and &quot;as available&quot;,
+          The NeonVegas application and all associated services are provided &quot;as is&quot; and &quot;as available&quot;,
           without warranty of any kind, express or implied, including but not limited to warranties of merchantability,
           fitness for a particular purpose, title, or non-infringement.
         </p>
@@ -54,7 +58,7 @@ export function LegalDisclaimerScreen() {
 
         <h2 className="mt-6 text-[var(--text-base)] font-bold text-[var(--text)]">3. No Real-Money Gambling</h2>
         <p className="mb-2 text-[var(--text)]">
-          Aviator is offered as a free-play social gaming application unless and until the Company has obtained all
+          NeonVegas is offered as a free-play social gaming application unless and until the Company has obtained all
           required gaming licenses in each jurisdiction where real-money play is offered and has separately notified
           users that real-money features are enabled. Users in jurisdictions where real-money online gaming is
           prohibited or restricted must not attempt to use any real-money features.
@@ -94,6 +98,7 @@ export function LegalDisclaimerScreen() {
           This document is a template. Have it reviewed by qualified legal counsel before use in production.
         </p>
       </Card>
-    </div>
+      </div>
+    </PageFrame>
   );
 }

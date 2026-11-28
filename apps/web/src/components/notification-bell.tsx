@@ -2,6 +2,7 @@ import { useSelector } from "react-redux";
 import { Badge } from "@gp/ui";
 import { Bell } from "lucide-react";
 import type { RootState } from "../app/store.js";
+import { notificationCategory } from "../features/command/notification-category.js";
 
 /**
  * Notification bell — lives in the app shell header. Opens the notification
@@ -14,7 +15,13 @@ export function NotificationBell({
   onOpen: () => void;
   expanded?: boolean;
 }) {
-  const unreadCount = useSelector((s: RootState) => s.notification.unreadCount);
+  const items = useSelector((s: RootState) => s.notification.items);
+  const muted = useSelector((s: RootState) => s.preferences.mutedCategories);
+  // The bell mirrors the visible notification list: a locally muted category
+  // is still stored and still delivered, but it does not raise a badge.
+  const unreadCount = items.filter(
+    (n) => !n.read && !muted.includes(notificationCategory(n.type)),
+  ).length;
 
   return (
     <button

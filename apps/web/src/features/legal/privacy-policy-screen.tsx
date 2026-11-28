@@ -1,5 +1,6 @@
 import { useNavigate } from "react-router-dom";
-import { Button, Card, SectionTitle } from "@gp/ui";
+import { ART, PageFrame, PageIntro } from "../../components/visual-system.js";
+import { Button, Card } from "@gp/ui";
 
 /**
  * Privacy Policy screen.
@@ -11,38 +12,42 @@ import { Button, Card, SectionTitle } from "@gp/ui";
 export function PrivacyPolicyScreen() {
   const navigate = useNavigate();
   return (
-    <div className="mx-auto w-full max-w-3xl p-4">
-      <div className="flex items-center justify-between gap-2">
-        <Button variant="ghost" size="sm" onClick={() => navigate(-1)}>
-          ← Back
-        </Button>
-      </div>
-      <SectionTitle>Privacy Policy</SectionTitle>
+    <PageFrame>
+      <PageIntro
+        eyebrow="Policy · draft for review"
+        title="Privacy Policy"
+        artwork={ART.casino}
+        description="Read the committed document copy below. Draft pending legal review."
+        actions={
+          <Button variant="ghost" size="sm" onClick={() => navigate(-1)}>← Back</Button>
+        }
+      />
       <p className="mt-2 text-[var(--text-xs)] text-[var(--text-muted)]">
         Last updated: <span className="font-semibold">[DD/MM/YYYY]</span> —
         Document status: <span className="font-semibold text-[var(--warning)]">Draft — Pending Legal Review</span>
       </p>
 
-      <Card className="mt-4 p-4 overflow-y-auto max-h-[60vh] border border-[var(--border)] bg-[var(--surface-2)] text-[var(--text-sm)] leading-relaxed">
+      <div className="mx-auto w-full max-w-3xl">
+      <Card className="p-4 overflow-y-auto max-h-[60vh] border border-[var(--border)] bg-[var(--surface-2)] text-[var(--text-sm)] leading-relaxed">
         <h2 className="text-[var(--text-base)] font-bold text-[var(--text)] mb-2">1. INTRODUCTION</h2>
         <p className="mb-2 text-[var(--text)]">
-          Welcome to Aviator. Aviator ("we", "our", "us" or the "Company") respects the privacy of individuals who use
+          Welcome to NeonVegas. NeonVegas ("we", "our", "us" or the "Company") respects the privacy of individuals who use
           our mobile application, website and associated services.
         </p>
         <p className="mb-2 text-[var(--text)]">
           This Privacy Policy explains how we collect, use, process, store, share and protect personal information when
-          individuals access or use Aviator. This policy applies to users of the Aviator Android application, users
+          individuals access or use NeonVegas. This policy applies to users of the NeonVegas Android application, users
           accessing associated websites, registered account holders, individuals contacting customer support, and
           individuals interacting with our digital services.
         </p>
         <p className="mb-2 text-[var(--text)]">
-          By using Aviator, users acknowledge this Privacy Policy, subject to applicable requirements concerning consent
+          By using NeonVegas, users acknowledge this Privacy Policy, subject to applicable requirements concerning consent
           and other lawful grounds for processing.
         </p>
 
         <h2 className="text-[var(--text-base)] font-bold text-[var(--text)] mt-4">2. INFORMATION WE COLLECT</h2>
         <p className="mb-2 text-[var(--text)]">
-          Depending on the features used and the actual application implementation, Aviator may collect the following
+          Depending on the features used and the actual application implementation, NeonVegas may collect the following
           categories of information.
         </p>
 
@@ -69,7 +74,7 @@ export function PrivacyPolicyScreen() {
 
         <h3 className="text-[var(--text-sm)] font-semibold text-[var(--text)] mt-3">2.4 Application Usage Information</h3>
         <p className="mb-2 text-[var(--text)]">
-          We may collect information about how users interact with Aviator, including: features accessed; session
+          We may collect information about how users interact with NeonVegas, including: features accessed; session
           information; application activity; usage timestamps; interaction records; preferences and settings; technical
           events.
         </p>
@@ -126,7 +131,7 @@ export function PrivacyPolicyScreen() {
 
         <h2 className="text-[var(--text-base)] font-bold text-[var(--text)] mt-4">6. DATA SHARING AND DISCLOSURE</h2>
         <p className="mb-2 text-[var(--text)]">
-          Aviator does not sell personal information as a commercial product. However, information may be shared with
+          NeonVegas does not sell personal information as a commercial product. However, information may be shared with
           authorized parties where necessary for legitimate and lawful purposes. These parties may include:
         </p>
         <p className="mb-2 text-[var(--text)]">
@@ -137,7 +142,7 @@ export function PrivacyPolicyScreen() {
           <strong>Analytics Providers:</strong> Services used to understand application performance, usage patterns
           and technical issues.<br />
           <strong>Advertising Providers:</strong> Advertising networks and related services, if integrated into
-          Aviator.<br />
+          NeonVegas.<br />
           <strong>Legal and Regulatory Authorities:</strong> Information may be disclosed when required by applicable
           law, court orders or lawful government requests.<br />
           <strong>Professional Service Providers:</strong> Authorized legal, technical, security and compliance service
@@ -150,7 +155,7 @@ export function PrivacyPolicyScreen() {
 
         <h2 className="text-[var(--text-base)] font-bold text-[var(--text)] mt-4">7. THIRD-PARTY SERVICES AND SDKs</h2>
         <p className="mb-2 text-[var(--text)]">
-          Aviator may use third-party software development kits (SDKs), APIs and external services. Depending on the
+          NeonVegas may use third-party software development kits (SDKs), APIs and external services. Depending on the
           integrations implemented, these may include: cloud infrastructure SDKs; authentication SDKs; analytics SDKs;
           crash-reporting tools; advertising SDKs; notification services. Third-party providers may independently
           process certain information according to their own privacy policies and contractual arrangements. A list of
@@ -160,7 +165,7 @@ export function PrivacyPolicyScreen() {
 
         <h2 className="text-[var(--text-base)] font-bold text-[var(--text)] mt-4">8. COOKIES AND TRACKING TECHNOLOGIES</h2>
         <p className="mb-2 text-[var(--text)]">
-          The Aviator website or application may use cookies, tracking technologies or similar mechanisms where
+          The NeonVegas website or application may use cookies, tracking technologies or similar mechanisms where
           implemented. These technologies may be used for: session management; authentication; security; analytics;
           performance monitoring; user preferences; advertising measurement, where applicable. Users will be provided
           with appropriate controls and disclosures where required by law.
@@ -202,7 +207,7 @@ export function PrivacyPolicyScreen() {
         <h2 className="text-[var(--text-base)] font-bold text-[var(--text)] mt-4">12. ACCOUNT DELETION AND DATA ERASURE</h2>
         <p className="mb-2 text-[var(--text)]">
           Users may request account deletion through the following application pathway, once implemented:
-          <strong>Aviator → Settings → Account → Delete Account</strong>. If this option is unavailable, users may
+          <strong>NeonVegas → Settings → Account → Delete Account</strong>. If this option is unavailable, users may
           submit a request through: [Official Privacy Email]. Following a verified request:
         </p>
         <ol className="mb-2 text-[var(--text)] list-disc list-inside">
@@ -219,7 +224,7 @@ export function PrivacyPolicyScreen() {
 
         <h2 className="text-[var(--text-base)] font-bold text-[var(--text)] mt-4">13. CHILDREN'S PRIVACY</h2>
         <p className="mb-2 text-[var(--text)]">
-          Aviator will comply with applicable legal requirements relating to children's personal data. Where applicable
+          NeonVegas will comply with applicable legal requirements relating to children's personal data. Where applicable
           law requires verifiable parental or guardian consent, appropriate mechanisms must be implemented before
           processing such data. The application will not knowingly process children's personal information in a manner
           prohibited by applicable law. Age restrictions will be communicated to users where required.
@@ -268,7 +273,7 @@ export function PrivacyPolicyScreen() {
 
         <h2 className="text-[var(--text-base)] font-bold text-[var(--text)] mt-4">18. CONTACT INFORMATION</h2>
         <p className="mb-2 text-[var(--text-sm)] text-[var(--text-muted)]">
-          <strong>Application Name:</strong> Aviator<br />
+          <strong>Application Name:</strong> NeonVegas<br />
           <strong>Application Owner:</strong> [Legal Name of Individual / Company]<br />
           <strong>Privacy Email:</strong> [Official Privacy Email]<br />
           <strong>Support Email:</strong> [Official Support Email]<br />
@@ -283,6 +288,7 @@ export function PrivacyPolicyScreen() {
           Document Version: 1.0 — Document Status: Draft — Pending Legal Review
         </p>
       </Card>
-    </div>
+      </div>
+    </PageFrame>
   );
 }

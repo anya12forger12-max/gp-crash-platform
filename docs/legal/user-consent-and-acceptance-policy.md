@@ -2,7 +2,7 @@
 
 **Document Type:** User Consent and Acceptance Policy  
 **Version:** 1.0 — Draft  
-**Application:** Aviator  
+**Application:** NeonVegas  
 **Jurisdiction:** India, subject to legal review  
 **Effective Date:** [Insert Date]  
 **Operator:** [Insert Legal Entity Name]
@@ -11,7 +11,7 @@
 
 ## 1. PURPOSE
 
-This policy explains how Aviator obtains, records, manages, and withdraws user consent and acceptance for its terms, privacy practices, permissions, and application features.
+This policy explains how NeonVegas obtains, records, manages, and withdraws user consent and acceptance for its terms, privacy practices, permissions, and application features.
 
 The policy is intended to promote transparency and ensure that users understand what they are agreeing to before using applicable services.
 

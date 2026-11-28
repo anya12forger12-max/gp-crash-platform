@@ -1,8 +1,9 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { Navigate, useNavigate, useLocation, Link } from "react-router-dom";
 import { useDispatch, useSelector } from "react-redux";
-import { Button, Card, Input, BrandBadge, BrandFrame, BrandLogo } from "@gp/ui";
+import { Badge, Button, Input } from "@gp/ui";
 import {
+  Plane,
   ShieldCheck,
   Zap,
   Eye,
@@ -21,6 +22,7 @@ import { sessionEstablished, errorRaised } from "../../app/store.js";
 import { SplashScreen } from "./splash-screen.js";
 import { consumeReferral, pendingReferral } from "../referral/referral-capture.js";
 import { ApiError, endpoints, secureRandomId } from "../../api/client.js";
+import { ART, SceneBackdrop } from "../../components/visual-system.js";
 
 /** Stable per-install device id; the gateway forwards it as X-Device-Id. */
 function deviceId(): string {
@@ -34,6 +36,19 @@ function deviceId(): string {
 }
 
 /** The destination RequireAuth stashed before bouncing an anonymous visitor. */
+/**
+ * Auth CTAs and the route guard both hand the auth screens a `from` value.
+ * Only known internal application routes are accepted: arbitrary location
+ * state must never become a redirect target.
+ */
+const RETURN_PREFIXES = [
+  "/crash", "/roulette", "/blackjack", "/poker", "/slot", "/games",
+  "/command", "/discover", "/favorites", "/history", "/profile", "/settings",
+  "/fairness", "/responsible-gaming", "/vip", "/referral", "/leaderboard",
+  "/rewards", "/promotions", "/wallet", "/notifications", "/support",
+  "/personalization", "/progression",
+] as const;
+
 export function authReturnPath(state: unknown): string | null {
   const from = (state as { from?: unknown } | null)?.from;
   if (typeof from !== "string" || !from.startsWith("/")) return null;
@@ -51,8 +66,15 @@ export function authReturnPath(state: unknown): string | null {
     const base = typeof window === "undefined" ? "http://localhost" : window.location.origin;
     const url = new URL(from, base);
     if (url.origin !== base) return null;
-    // Return a normalized same-origin path, preserving query and hash.
-    return `${url.pathname}${url.search}${url.hash}`;
+    const path = url.pathname;
+    // Only known in-app destinations may become a post-auth redirect. Validate
+    // the normalized pathname so query strings and hashes cannot smuggle a
+    // different route past the allowlist.
+    const allowed = path === "/" || RETURN_PREFIXES.some(
+      (prefix) => path === prefix || path.startsWith(`${prefix}/`),
+    );
+    if (!allowed) return null;
+    return `${path}${url.search}${url.hash}`;
   } catch {
     return null;
   }
@@ -94,48 +116,52 @@ function AuthFrame({
   onSubmit?: (event: FormEvent<HTMLFormElement>) => void;
 }) {
   return (
-    <div className="app-atmosphere relative min-h-full">
-      <div className="pointer-events-auto relative z-10 mx-auto flex min-h-full w-full max-w-5xl flex-col items-center justify-center gap-8 px-4 py-8 lg:grid lg:grid-cols-[1fr_1fr] lg:gap-14 lg:px-6">
+    <div className="relative min-h-full overflow-hidden bg-[var(--bg)]">
+      <div aria-hidden className="pointer-events-none absolute inset-0">
+        <SceneBackdrop artwork={ART.hero} scrim="strong" opacity={0.38} />
+      </div>
+      <div className="relative z-10 mx-auto flex min-h-full w-full max-w-6xl flex-col items-center justify-center gap-10 px-4 py-10 lg:grid lg:grid-cols-[1fr_minmax(360px,440px)] lg:gap-16 lg:px-8">
         {/* brand panel */}
-        <div className="motion-enter hidden lg:block">
-          <div className="mb-7 flex items-center gap-3">
-            <BrandLogo variant="icon" height={48} tone="auto" decorative />
-            <BrandLogo variant="horizontal" height={40} tone="auto" />
+        <div className="animate-fade-up hidden lg:block">
+          <div className="mb-8 flex items-center gap-3">
+            <span aria-hidden className="grid h-12 w-12 place-items-center rounded-2xl bg-[var(--grad-brand)] text-white shadow-glow">
+              <Plane size={24} strokeWidth={2.2} />
+            </span>
+            <span className="font-display text-[var(--text-2xl)] font-bold tracking-tight text-[var(--text)]">
+              Neon<span className="text-[var(--gold)]">Vegas</span>
+            </span>
           </div>
-          <h2 className="font-display text-[clamp(2.4rem,4vw,3.4rem)] font-extrabold leading-[1.02] tracking-tight">
-            Play smart.<br />
-            <span className="gradient-text">Cash out first.</span>
+          <p className="eyebrow">Futuristic Las Vegas · 2077</p>
+          <h2 className="display-title mt-4 text-[clamp(2.8rem,5vw,4.4rem)] text-[var(--text)]">
+            Enter the <span className="gradient-text">city.</span>
           </h2>
-          <p className="mt-5 max-w-md text-[var(--text-lg)] leading-relaxed text-[var(--text-muted)]">
-            The crash game where every round is provably fair, every payout is server-authoritative,
-            and the multiplier is yours to ride.
+          <p className="mt-6 max-w-lg text-[var(--text-base)] leading-relaxed text-[var(--text-muted)]">
+            A cinematic demo casino with its own game rooms, a command center, and progress drawn from your actual play. Simulated credits only.
           </p>
           <div className="mt-8 flex flex-wrap gap-2">
-            <BrandBadge accent="cyan"><ShieldCheck size={13} /> Provably fair</BrandBadge>
-            <BrandBadge accent="blue"><Zap size={13} /> Instant payouts</BrandBadge>
-            <BrandBadge accent="gold"><Sparkles size={13} /> 18+ only</BrandBadge>
+            <Badge tone="success"><ShieldCheck size={13} /> Provably fair</Badge>
+            <Badge tone="info"><Sparkles size={13} /> Demo credits only</Badge>
+            <Badge tone="warning"><Zap size={13} /> 18+ only</Badge>
           </div>
-          <BrandFrame aria-hidden accent="purple" className="relative mt-10 h-40 max-w-md overflow-hidden p-5 shadow-lg">
-            <div className="orbit-ring absolute -right-10 -top-10 h-48 w-48" />
-            <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-[var(--text-muted)]">Illustrative round</p>
-            <p className="mt-1 font-display text-[var(--text-3xl)] font-extrabold text-[var(--mult-high)] tabular-nums">12.84×</p>
-            <p className="mt-2 text-[var(--text-xs)] text-[var(--text-muted)]">Cashed out at 12.84× · paid instantly</p>
-          </BrandFrame>
         </div>
 
         {/* form */}
-        <div className="motion-enter w-full max-w-md" style={{ animationDelay: "100ms" }}>
-          <div className="mx-auto mb-6 flex w-fit flex-col items-center gap-2 lg:hidden">
-            <BrandLogo variant="icon" height={44} tone="auto" decorative />
-            <BrandLogo variant="horizontal" height={30} tone="auto" />
+        <div className="w-full max-w-md animate-fade-up" style={{ animationDelay: "100ms" }}>
+          <div className="mb-6 text-center lg:hidden">
+            <span aria-hidden className="mx-auto mb-3 grid h-14 w-14 place-items-center rounded-2xl bg-[var(--grad-brand)] text-white shadow-glow">
+              <Plane size={26} strokeWidth={2.2} />
+            </span>
+            <p className="font-display text-[var(--text-xl)] font-bold text-[var(--text)]">
+              Neon<span className="text-[var(--gold)]">Vegas</span>
+            </p>
           </div>
-          <h1 className="mb-1 text-center font-display text-[var(--text-2xl)] font-extrabold tracking-tight lg:text-left">
+          <h1 className="mb-1 text-center font-display text-[var(--text-3xl)] font-bold tracking-tight text-[var(--text)] lg:text-left">
             {title}
           </h1>
           <p className="mb-5 text-center text-[var(--text-sm)] text-[var(--text-muted)] lg:text-left">
             {subtitle}
           </p>
-          <Card className="p-5 shadow-lg sm:p-6">
+          <div className="glass-float rounded-[var(--radius-xl)] p-5 shadow-lg sm:p-7">
             {onSubmit ? (
               <form onSubmit={onSubmit} className="flex flex-col gap-4">
                 {children}
@@ -143,11 +169,11 @@ function AuthFrame({
             ) : (
               <div className="flex flex-col gap-4">{children}</div>
             )}
-          </Card>
+          </div>
           <div className="mt-5 text-center text-[var(--text-sm)] text-[var(--text-muted)]">{footer}</div>
           <p className="mt-6 flex items-center justify-center gap-1.5 text-center text-[var(--text-xs)] text-[var(--text-muted)]">
             <LockKeyhole size={12} className="text-[var(--success)]" />
-            18+ only. Every round is provably fair — verify any outcome before you play.
+            18+ only. Outcomes are server-authoritative and verifiable.
           </p>
         </div>
       </div>

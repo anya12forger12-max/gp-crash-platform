@@ -24,6 +24,7 @@ Route /v1/* to the correct internal service:
 | /v1/app | Asset/OTA Service |
 | /v1/support | Support Service |
 | /v1/promotions | Promotions Service |
+| /v1/personalization | Personalization Service |
 | /v1/admin | Admin & Risk Service |
 Validate JWT on authenticated routes; inject X-User-Id and X-Device-Id headers downstream
 Public routes (no JWT): /v1/auth/register, /v1/auth/login, /v1/auth/refresh, /v1/auth/password/forgot, /v1/auth/password/reset, /v1/app/version, /v1/payments/webhook/*
@@ -155,6 +156,22 @@ Support Service — Internal Endpoints (called by Admin & Risk via service token
 | PATCH | /internal/tickets/:id/status | `{ status, resolutionNote? }` → `{ ticket }`; resolve requires resolutionNote (400) |
 | POST | /internal/tickets/:id/escalate | `{ note? }` → `{ ticket }`; ladder low→normal→high→urgent, past urgent refused 422 |
 
+Personalization Service — Player Endpoints (JWT via gateway; identity injected downstream)
+| Method | Endpoint | Purpose |
+|---|---|---|
+| GET | /v1/personalization/preferences | The caller's validated preferences, or documented defaults when no row exists |
+| PATCH | /v1/personalization/preferences | Strict allowlist: theme, language, region, intensity/density/accent, favourite games/categories, muted notification types, accessibility flags, recommendation switches, dashboard layout |
+| DELETE | /v1/personalization/preferences | Reset the caller's preferences to defaults |
+| POST | /v1/personalization/events | Minimal allowlisted event: type, optional path (no query string), game code, category, result count, feature id; 120/hour per player by default |
+| DELETE | /v1/personalization/data | Erase this service's preferences and events for the caller |
+Strict schemas reject unknown fields. Search terms, credentials, authentication codes, payment data, bet amounts/outcomes, device fingerprints and sensitive attributes are never accepted. No route accepts a target user id; ownership comes only from the gateway's `X-User-Id`.
+
+Personalization Service — Internal Endpoints (service token required)
+| Method | Endpoint | Purpose |
+|---|---|---|
+| GET | /internal/analytics?days= | Aggregate counts only; 1–90 day window, default 30 |
+| POST | /internal/retention | Purge events older than the configured retention window |
+
 Added Endpoints (required for a complete working app)
 All Services — Health
 | Method | Endpoint | Purpose |
@@ -191,6 +208,7 @@ Admin — OTA Bundles & Leaderboard
 | POST | /v1/admin/bundles | superadmin | Upload zip (multipart) → OTA internal |
 | PATCH | /v1/admin/bundles/:id | superadmin | Activate/deactivate |
 | GET | /v1/admin/audit-log | superadmin | Paginated audit log |
+| GET | /v1/admin/personalization/analytics?days= | superadmin | Aggregate personalization counts from the service's internal analytics endpoint; writes a `PERSONALIZATION_ANALYTICS_VIEW` audit entry |
 | POST | /v1/admin/users/:id/logout-all | risk | Force logout (Auth internal) |
 Gateway: add route /v1/leaderboard → History Service.
 Error Codes (use exactly these)

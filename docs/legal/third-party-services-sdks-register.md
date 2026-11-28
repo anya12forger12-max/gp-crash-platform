@@ -3,14 +3,14 @@
 
 **Document Type:** Third-Party Services and Software Development Kit Register  
 **Version:** 1.0 — Draft  
-**Application:** Aviator  
+**Application:** NeonVegas  
 **Jurisdiction:** India, subject to legal review  
 **Effective Date:** [Insert Date]  
 **Operator:** [Insert Legal Entity Name]
 
 ## 1. PURPOSE
 
-This register identifies and documents external services, software development kits (SDKs), APIs, libraries, and other third-party technologies integrated into the Aviator application.
+This register identifies and documents external services, software development kits (SDKs), APIs, libraries, and other third-party technologies integrated into the NeonVegas application.
 
 Its purpose is to maintain transparency regarding external dependencies, data sharing, security responsibilities, and applicable privacy disclosures.
 
@@ -218,21 +218,21 @@ Add a line to `docs/legal/README.md`:
 - `data-retention-policy.md` — draft Data Retention Policy template
 - `grievance-redressal-procedure.md` — draft Grievance Redressal Procedure template
 - `third-party-services-sdks-register.md` — draft Third-Party Services & SDK Disclosure Register template
-```</think>The user has now provided the **Aviator Third-Party Services & SDK Disclosure Register** — continuing the legal-document sequence. Following the established pattern: save → index → commit.
+```</think>The user has now provided the **NeonVegas Third-Party Services & SDK Disclosure Register** — continuing the legal-document sequence. Following the established pattern: save → index → commit.
 
 Note: the content ends with an instruction to add the new file to the legal docs README — which I've now incorporated into the file write (the README edit will be applied).<tool_call>write<arg_key>content</arg_key><arg_value># AVIATOR
 # THIRD-PARTY SERVICES & SDK DISCLOSURE REGISTER
 
 **Document Type:** Third-Party Services and Software Development Kit Register  
 **Version:** 1.0 — Draft  
-**Application:** Aviator  
+**Application:** NeonVegas  
 **Jurisdiction:** India, subject to legal review  
 **Effective Date:** [Insert Date]  
 **Operator:** [Insert Legal Entity Name]
 
 ## 1. PURPOSE
 
-This register identifies and documents external services, software development kits (SDKs), APIs, libraries, and other third-party technologies integrated into the Aviator application.
+This register identifies and documents external services, software development kits (SDKs), APIs, libraries, and other third-party technologies integrated into the NeonVegas application.
 
 Its purpose is to maintain transparency regarding external dependencies, data sharing, security responsibilities, and applicable privacy disclosures.
 

@@ -383,6 +383,48 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ApiSuccess" }
+  /v1/admin/personalization/analytics:
+    get:
+      summary: "Aggregate personalization counts (roles: superadmin)"
+      description: >
+        Live backend counts from real Postgres rows. No user-level records,
+        inferred traits or sample data. Each successful view is written to the
+        hash-chained audit log as PERSONALIZATION_ANALYTICS_VIEW. Missing or
+        unreachable personalization service returns 503/502, never sample data.
+      operationId: adminPersonalizationAnalytics
+      parameters:
+        - { name: days, in: query, schema: { type: integer, default: 30, minimum: 1, maximum: 90 } }
+      responses:
+        "200":
+          description: Aggregate counts and their provenance
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiSuccess"
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        required: [analytics, source, kind]
+                        properties:
+                          analytics:
+                            type: object
+                            required: [windowDays, profileCount, personalizationEnabled, recommendationsEnabled, eventsByType, favoriteCategoryCounts, dashboardWidgetCounts]
+                            properties:
+                              windowDays: { type: integer }
+                              profileCount: { type: integer }
+                              personalizationEnabled: { type: integer }
+                              recommendationsEnabled: { type: integer }
+                              eventsByType: { type: object, additionalProperties: { type: integer } }
+                              favoriteCategoryCounts: { type: object, additionalProperties: { type: integer } }
+                              dashboardWidgetCounts: { type: object, additionalProperties: { type: integer } }
+                          source: { const: live-backend }
+                          kind: { const: aggregated }
+        "400": { description: days must be an integer between 1 and 90 }
+        "403": { description: role is not superadmin }
+        "502": { description: personalization service unreachable }
+        "503": { description: personalization service not configured }
 components:
   schemas:
     ApiSuccess:

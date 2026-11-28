@@ -3,7 +3,7 @@
 **Effective Date:** [DD/MM/YYYY]  
 **Last Updated:** [DD/MM/YYYY]
 
-**Application Name:** Aviator  
+**Application Name:** NeonVegas  
 **Application Owner:** [Legal Name of Individual / Company]  
 **Registered Address:** [Complete Registered Address]  
 **Contact Email:** [Official Support Email]  
@@ -13,19 +13,19 @@
 
 ## 1. INTRODUCTION
 
-Welcome to Aviator.
+Welcome to NeonVegas.
 
-These Terms of Service ("Terms") govern access to and use of the Aviator mobile application, website, software, features and associated services (collectively referred to as the "Services").
+These Terms of Service ("Terms") govern access to and use of the NeonVegas mobile application, website, software, features and associated services (collectively referred to as the "Services").
 
-These Terms constitute an agreement between the user ("User", "you" or "your") and the owner or operator of Aviator ("Company", "we", "us" or "our").
+These Terms constitute an agreement between the user ("User", "you" or "your") and the owner or operator of NeonVegas ("Company", "we", "us" or "our").
 
-By registering for, accessing or using Aviator, you acknowledge that you have read and understood these Terms and agree to comply with them.
+By registering for, accessing or using NeonVegas, you acknowledge that you have read and understood these Terms and agree to comply with them.
 
 If you do not agree with these Terms, you must discontinue using the Services.
 
 ## 2. ELIGIBILITY
 
-Users may access Aviator only if they satisfy the eligibility requirements applicable to the Services and their jurisdiction.
+Users may access NeonVegas only if they satisfy the eligibility requirements applicable to the Services and their jurisdiction.
 
 Users agree that:
 
@@ -38,7 +38,7 @@ Additional age restrictions or eligibility requirements may apply depending on t
 
 ## 3. ACCOUNT REGISTRATION
 
-Certain features of Aviator may require users to register and create an account.
+Certain features of NeonVegas may require users to register and create an account.
 
 During registration, users may be required to provide information such as:
 
@@ -60,7 +60,7 @@ Users must not impersonate another individual or create accounts using fraudulen
 
 ## 4. APPLICATION SERVICES AND FEATURES
 
-Aviator provides digital services and application functionality through its mobile application and associated infrastructure.
+NeonVegas provides digital services and application functionality through its mobile application and associated infrastructure.
 
 The available features may include application-specific tools, interactive services, user accounts, communication features, digital experiences and other functionalities made available by the Company.
 
@@ -76,7 +76,7 @@ The availability of individual features may vary depending on application versio
 
 ## 5. USER RESPONSIBILITIES
 
-Users agree to use Aviator responsibly and lawfully.
+Users agree to use NeonVegas responsibly and lawfully.
 
 Users must not:
 
@@ -122,7 +122,7 @@ The Company may investigate suspected violations and take appropriate action in 
 
 ## 7. USER CONTENT AND COMMUNICATION
 
-Where Aviator allows users to submit, upload, publish or communicate content, users remain responsible for the content they provide.
+Where NeonVegas allows users to submit, upload, publish or communicate content, users remain responsible for the content they provide.
 
 Users must not submit content that:
 
@@ -137,7 +137,7 @@ Where applicable, the Company may remove or restrict content that violates these
 
 ## 8. INTELLECTUAL PROPERTY RIGHTS
 
-All intellectual property associated with Aviator, including:
+All intellectual property associated with NeonVegas, including:
 
 - Application software.
 - Source code.
@@ -158,7 +158,7 @@ Nothing in these Terms transfers ownership of intellectual property to users.
 
 ## 9. THIRD-PARTY SERVICES
 
-Aviator may integrate services provided by third parties.
+NeonVegas may integrate services provided by third parties.
 
 These may include:
 
@@ -185,11 +185,11 @@ Users should understand that:
 - Third-party advertisers may have separate privacy practices.
 - The Company does not necessarily endorse every third-party advertisement.
 
-Advertising practices will be subject to applicable laws and the Aviator Privacy Policy.
+Advertising practices will be subject to applicable laws and the NeonVegas Privacy Policy.
 
 ## 11. SERVICE AVAILABILITY AND MAINTENANCE
 
-The Company will make reasonable efforts to maintain the availability and performance of Aviator.
+The Company will make reasonable efforts to maintain the availability and performance of NeonVegas.
 
 However, uninterrupted access cannot be guaranteed.
 
@@ -224,9 +224,9 @@ Termination does not remove obligations that legally survive termination.
 
 ## 13. PRIVACY AND PERSONAL DATA
 
-The Company may collect and process personal information in connection with the operation of Aviator.
+The Company may collect and process personal information in connection with the operation of NeonVegas.
 
-The collection, use, storage, sharing and protection of personal information are governed by the separate Aviator Privacy Policy.
+The collection, use, storage, sharing and protection of personal information are governed by the separate NeonVegas Privacy Policy.
 
 Users should review the Privacy Policy to understand how their information is handled.
 
@@ -240,7 +240,7 @@ Users should report suspected vulnerabilities or security incidents through the 
 
 ## 15. DISCLAIMERS
 
-Aviator is provided subject to the features, functionality and availability described within the application.
+NeonVegas is provided subject to the features, functionality and availability described within the application.
 
 To the extent permitted by applicable law, the Company does not guarantee that:
 
@@ -271,7 +271,7 @@ The Company may revise these Terms from time to time.
 
 Updated versions will be published through:
 
-- The Aviator mobile application.
+- The NeonVegas mobile application.
 - The official website.
 - Other appropriate communication channels.
 
@@ -313,7 +313,7 @@ If any provision of these Terms is determined to be invalid or unenforceable, th
 
 ## 22. ENTIRE AGREEMENT
 
-These Terms, together with the Aviator Privacy Policy and any additional policies expressly incorporated into them, constitute the agreement governing use of the Services.
+These Terms, together with the NeonVegas Privacy Policy and any additional policies expressly incorporated into them, constitute the agreement governing use of the Services.
 
 Where additional service-specific terms apply, they will be presented to users separately where required.
 
@@ -321,7 +321,7 @@ Where additional service-specific terms apply, they will be presented to users s
 
 For questions concerning these Terms, users may contact:
 
-**Application:** Aviator  
+**Application:** NeonVegas  
 **Company / Owner:** [Legal Name]  
 **Support Email:** [Official Support Email]  
 **Registered Address:** [Complete Address]  

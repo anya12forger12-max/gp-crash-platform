@@ -6,7 +6,7 @@
 
 ## 1. Introduction
 
-This policy explains how advertising, sponsorships and promotional content may be presented within Aviator, where such features are enabled.
+This policy explains how advertising, sponsorships and promotional content may be presented within NeonVegas, where such features are enabled.
 
 ## 2. Advertising Identification
 
@@ -21,7 +21,7 @@ Advertising material may be identified through labels such as:
 
 ## 3. Third-Party Advertisements
 
-Aviator may use third-party advertising providers.
+NeonVegas may use third-party advertising providers.
 
 Such providers may process certain information according to their applicable privacy policies and legal obligations.
 
@@ -43,7 +43,7 @@ Particular care must be taken with age-restricted products, financial promotions
 
 ## 6. User Privacy
 
-Advertising integrations must follow the Aviator Privacy Policy and applicable data protection requirements.
+Advertising integrations must follow the NeonVegas Privacy Policy and applicable data protection requirements.
 
 Where required, users must be given appropriate consent and privacy controls.
 
@@ -61,7 +61,7 @@ This policy may be updated when advertising practices or applicable regulations 
 
 ## 9. Contact
 
-**Application:** Aviator  
+**Application:** NeonVegas  
 **Email:** [Official Support Email]
 
 **END OF ADVERTISING DISCLOSURE POLICY**

@@ -171,6 +171,9 @@ export async function buildHistoryService(deps: HistoryAppDeps): Promise<Fastify
     const { from, to } = periodWindow(period, new Date());
     const limit = Math.min(100, Math.max(1, Number(q.limit ?? 50) || 50));
     const rows = await repo.leaderboardCategorised(from, to, limit, category as LeaderboardCategory);
+    // Public, masked data: a short shared cache is safe and keeps repeat lobby
+    // visits off the heaviest ledger query. Private routes are never cached.
+    reply.header("cache-control", "public, max-age=15");
     // masked exactly like the single-purpose leaderboard: a public ranking must
     // not publish raw usernames or ids
     return reply.code(200).send(
@@ -232,6 +235,7 @@ export async function buildHistoryService(deps: HistoryAppDeps): Promise<Fastify
     const period: LeaderboardPeriod = q.period === "weekly" ? "weekly" : "daily";
     const { from, to } = periodWindow(period, new Date());
     const rows = await repo.leaderboard(from, to, 50);
+    reply.header("cache-control", "public, max-age=15");
     return reply.code(200).send(
       success({ period, from: from.toISOString(), to: to.toISOString(), entries: rankWinners(rows, { limit: 50, mask: env.LEADERBOARD_MASK }) }, reqId(req)),
     );

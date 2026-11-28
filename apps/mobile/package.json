@@ -8,7 +8,7 @@
     "cap:sync:dev": "CAP_DEV=1 cap sync android",
     "cap:open": "cap open android",
     "apk:debug": "VITE_API_URL=${VITE_API_URL:-http://10.0.2.2:8080} pnpm --filter @gp/web build && CAP_DEV=1 cap sync android && node scripts/dev-android-manifest.mjs && cd android && ./gradlew assembleDebug",
-    "apk:release": "node scripts/require-release-api-url.mjs && pnpm --filter @gp/web build && cap sync android && cd android && ./gradlew assembleRelease",
+    "apk:release": "node scripts/require-release-api-url.mjs && pnpm --filter @gp/web build && cap sync android && node scripts/configure-release-signing.mjs && cd android && ./gradlew assembleRelease",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"

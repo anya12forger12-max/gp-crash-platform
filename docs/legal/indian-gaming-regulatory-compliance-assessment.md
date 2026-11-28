@@ -3,7 +3,7 @@
 **Document Type:** Regulatory Risk Assessment  
 **Version:** 1.0 — Draft  
 **Jurisdiction:** India  
-**Application:** Aviator  
+**Application:** NeonVegas  
 **Prepared On:** [Insert Date]  
 **Review Status:** Pending Qualified Legal Counsel Review
 
@@ -11,7 +11,7 @@
 
 ## 1. PURPOSE
 
-This document establishes a framework for assessing the legal and regulatory classification of the Aviator application in India.
+This document establishes a framework for assessing the legal and regulatory classification of the NeonVegas application in India.
 
 The assessment must be based on the actual application functionality, user interactions, commercial model, advertising, payment arrangements, and intended distribution.
 
@@ -21,7 +21,7 @@ This document does not declare the application legal or illegal and does not rep
 
 ## 2. APPLICATION INFORMATION
 
-- **Application Name:** Aviator
+- **Application Name:** NeonVegas
 - **Developer / Operator:** [Insert legal entity]
 - **Registered Address:** [Insert address]
 - **Target Countries:** [Insert countries]
@@ -213,4 +213,4 @@ ________________________________________________
 
 ## 13. IMPORTANT NOTICE
 
-This document is a regulatory assessment template, not a legal opinion, licence, or approval. No conclusion about the legality of Aviator should be made until qualified counsel has reviewed the actual application and the laws in force at the proposed launch date.
+This document is a regulatory assessment template, not a legal opinion, licence, or approval. No conclusion about the legality of NeonVegas should be made until qualified counsel has reviewed the actual application and the laws in force at the proposed launch date.

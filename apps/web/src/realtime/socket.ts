@@ -125,6 +125,8 @@ export interface RealtimeOptions {
   url: string;
   getState: () => RootState;
   dispatch: AppDispatch;
+  /** notified on socket connect/disconnect/close so the UI needs no polling timer */
+  onConnectionChange?: (connected: boolean) => void;
   /** injectable for tests */
   factory?: typeof io;
 }
@@ -147,7 +149,7 @@ export function forgetOwnBets(): void {
 }
 
 export function connectRealtime(opts: RealtimeOptions): RealtimeConnection {
-  const { getState, dispatch } = opts;
+  const { getState, dispatch, onConnectionChange } = opts;
   const factory = opts.factory ?? io;
 
   const token = getState().session.accessToken;
@@ -365,12 +367,14 @@ export function connectRealtime(opts: RealtimeOptions): RealtimeConnection {
 
   socket.on("disconnect", () => {
     dispatch({ type: "feed/disconnected" });
+    onConnectionChange?.(false);
   });
 
   socket.on("connect", () => {
     // a reconnect re-emits connection:ready, so ask for the feed again
     socket.emit("app:ping", {}, () => undefined);
     dispatch({ type: "feed/connected" });
+    onConnectionChange?.(true);
   });
 
   socket.connect();
@@ -380,6 +384,8 @@ export function connectRealtime(opts: RealtimeOptions): RealtimeConnection {
     socket,
     connected: () => socket.connected,
     close: () => {
+      // listeners are removed before disconnect, so notify explicitly
+      onConnectionChange?.(false);
       socket.removeAllListeners();
       socket.disconnect();
       if (activeSocket === socket) activeSocket = null;

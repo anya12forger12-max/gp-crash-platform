@@ -48,11 +48,13 @@ test(".env.example matches local Postgres and the real OTA/web variables", () =>
         "POSTGRES_USER=gp",
         "POSTGRES_PASSWORD=gp_dev_password",
         "POSTGRES_DB=gp",
-        "OTA_S3_ENDPOINT=http://localhost:9000",
-        "OTA_S3_BUCKET=bundles",
-        "OTA_S3_ACCESS_KEY_ID=gp",
-        "OTA_S3_SECRET_ACCESS_KEY=gp_dev_password",
-        "OTA_S3_REGION=us-east-1",
+        "S3_ENDPOINT=http://localhost:9000",
+        "S3_BUCKET=bundles",
+        "S3_KEY=gp",
+        "S3_SECRET=gp_dev_password",
+        "S3_PREFIX=",
+        "CDN_BASE_URL=http://localhost:9000/bundles",
+        "SERVICE_TOKEN=dev-token",
         "VITE_REALTIME_URL=http://localhost:8080",
         "VITE_REALTIME_PATH=/ws",
       ].join("\n"),
@@ -69,8 +71,8 @@ test(".env.example matches local Postgres and the real OTA/web variables", () =>
     );
     const issues = findEnvExampleIssues(root);
     assert.ok(issues.some((issue) => issue.includes("DATABASE_URL does not match")));
-    assert.ok(issues.some((issue) => issue.includes("obsolete S3_ENDPOINT")));
-    assert.ok(issues.some((issue) => issue.includes("missing OTA_S3_ENDPOINT")));
+    assert.ok(issues.some((issue) => issue.includes("missing S3_KEY")));
+    assert.ok(issues.some((issue) => issue.includes("missing SERVICE_TOKEN")));
     assert.ok(issues.some((issue) => issue.includes("obsolete VITE_WS_URL")));
   } finally {
     rmSync(root, { recursive: true, force: true });
