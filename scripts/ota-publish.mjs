@@ -73,6 +73,16 @@ export function publishConfig(env = process.env) {
   if (endpoint.pathname !== "/") {
     throw new Error("S3_ENDPOINT must not include a path prefix; use a bucket root endpoint");
   }
+  // Registration sends SERVICE_TOKEN in a custom header. A repo variable is
+  // attacker-editable metadata, so never send that credential over plaintext
+  // HTTP just because someone misconfigured the target. Local development can
+  // still opt into the loopback default below.
+  const serviceUrl = (env.OTA_SERVICE_URL || env.OTA_URL || "http://127.0.0.1:3009").replace(/\/$/, "");
+  const parsedServiceUrl = new URL(serviceUrl);
+  const loopback = new Set(["localhost", "127.0.0.1", "::1"]);
+  if (parsedServiceUrl.protocol !== "https:" && !loopback.has(parsedServiceUrl.hostname)) {
+    throw new Error("OTA_SERVICE_URL must be an https URL when registering a bundle");
+  }
   const cdnBase = env.CDN_BASE_URL.replace(/\/$/, "");
   // 09_DEPLOYMENT.md §9: uploads go to s3://<bucket>/bundles/<version>.zip.
   // The OTA service builds the client URL as `${CDN_BASE_URL}/${filename}`, so
@@ -107,7 +117,7 @@ export function publishConfig(env = process.env) {
     region: env.S3_REGION || "us-east-1",
     cdnBase,
     serviceToken: env.SERVICE_TOKEN,
-    serviceUrl: (env.OTA_SERVICE_URL || env.OTA_URL || "http://127.0.0.1:3009").replace(/\/$/, ""),
+    serviceUrl,
     uploadUrl: env.OTA_UPLOAD_URL || null,
     minNativeVersion: env.OTA_MIN_NATIVE_VERSION || "1.0",
     mandatory: env.OTA_MANDATORY === "true",

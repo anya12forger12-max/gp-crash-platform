@@ -36,6 +36,7 @@ jobs:
         env:
           S3_ENDPOINT: ${{ vars.OTA_S3_ENDPOINT }}
           CDN_BASE_URL: ${{ vars.OTA_CDN_BASE_URL }}
+          OTA_SERVICE_URL: ${{ vars.OTA_SERVICE_URL }}
         run: |
           set -euo pipefail
           if [ "$GITHUB_REF_TYPE" != "tag" ]; then
@@ -50,6 +51,12 @@ jobs:
           fi
           if [[ "${CDN_BASE_URL:-}" != https://* ]]; then
             echo "::error::OTA_CDN_BASE_URL must be an HTTPS URL"
+            exit 1
+          fi
+          # Bundle registration carries SERVICE_TOKEN; a plaintext target would
+          # hand the internal credential to anyone on the path.
+          if [[ "${OTA_SERVICE_URL:-}" != https://* ]]; then
+            echo "::error::OTA_SERVICE_URL must be an HTTPS URL"
             exit 1
           fi
 
