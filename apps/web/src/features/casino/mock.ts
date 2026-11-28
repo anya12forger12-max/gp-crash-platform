@@ -46,7 +46,7 @@ export const CASINO_GAMES: readonly CasinoGame[] = [
   },
   {
     code: "slots",
-    name: "Lucky Slots",
+    name: "Slot Machines",
     emoji: "🎰",
     tagline: "Progressive jackpot reels",
     description: "Three-reel neon reels feeding one shared glittering jackpot.",
@@ -85,8 +85,8 @@ export interface CasinoPromo {
 export const PROMOS: readonly CasinoPromo[] = [
   {
     id: "welcome",
-    title: "Welcome to the City",
-    body: "Claim 1,000 fictional demo credits plus a free spin on your first visit.",
+    title: "Welcome Bonus",
+    body: "Claim 1,000 fictional demo credits plus a free spin on your first visit in the City of Lights.",
     tag: "New player",
     emoji: "🎁",
     gradient: "linear-gradient(135deg, var(--casino-gold-bright) 0%, var(--casino-gold) 45%, var(--casino-gold-deep) 100%)",
@@ -117,7 +117,7 @@ export const PROMOS: readonly CasinoPromo[] = [
   },
   {
     id: "neon",
-    title: "Neon Strike Special",
+    title: "Special Events",
     body: "Weekend-only double gold multipliers across every table in the house.",
     tag: "Limited time",
     emoji: "✨",
@@ -180,7 +180,7 @@ export interface LiveWin {
 /** Fictional live-win feed for the marquee. */
 export const LIVE_WINS: readonly LiveWin[] = [
   { id: "lw-1", player: "nova_pilot", game: "Royal Flush Poker", multiplier: 4.2, payout: "840.00" },
-  { id: "lw-2", player: "skyline_sam", game: "Lucky Slots", multiplier: 12.5, payout: "2,150.00" },
+  { id: "lw-2", player: "skyline_sam", game: "Slot Machines", multiplier: 12.5, payout: "2,150.00" },
   { id: "lw-3", player: "violet_vip", game: "Blackjack Vault", multiplier: 3.1, payout: "310.00" },
   { id: "lw-4", player: "midnight_mara", game: "Neon Roulette", multiplier: 6.75, payout: "675.00" },
   { id: "lw-5", player: "gold_griffin", game: "Lucky Wheel", multiplier: 8.4, payout: "1,680.00" },
