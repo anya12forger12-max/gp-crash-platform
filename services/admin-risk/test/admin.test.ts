@@ -514,7 +514,7 @@ describe("admin-risk-service", () => {
         const path = String(url);
         calls.push({ url: path, body: init?.body ? JSON.parse(String(init.body)) : null });
         if (path.endsWith(`/internal/payments/${withdrawalId}`)) {
-          return okResponse({ payment: { id: withdrawalId, status: "awaiting_approval" } });
+          return okResponse({ payment: { id: withdrawalId, amount: "1000.00000000", status: "awaiting_approval" } });
         }
         return okResponse({ status: "awaiting_second_approval" });
       }) as unknown as typeof fetch;
@@ -534,6 +534,57 @@ describe("admin-risk-service", () => {
       expect(published.some((e) => e.type === "withdrawal.reviewed")).toBe(true);
       await app.close();
     });
+
+    it("refuses a finance approval above 5000 before calling payment", async () => {
+      const calls: string[] = [];
+      const fetchImpl = (async (url: string | URL | Request) => {
+        const path = String(url);
+        calls.push(path);
+        if (path.endsWith(`/internal/payments/${withdrawalId}`)) {
+          return okResponse({ payment: { id: withdrawalId, amount: "10000.00000000", status: "awaiting_approval" } });
+        }
+        return okResponse({ status: "awaiting_second_approval" });
+      }) as unknown as typeof fetch;
+      const app = await buildWithPayment(fetchImpl);
+      const seed = await seedAdmin(repo, { role: "finance" });
+      const res = await app.inject({
+        method: "POST",
+        url: `/v1/admin/withdrawals/${withdrawalId}/approve`,
+        headers: { authorization: `Bearer ${tokenFor(seed.id, "finance")}`, ...stepUp(seed) },
+      });
+      expect(res.statusCode).toBe(403);
+      expect(res.json().error.code).toBe("FORBIDDEN");
+      expect(calls).toEqual([`${paymentUrl}/internal/payments/${withdrawalId}`]);
+      expect(published.some((e) => e.type === "withdrawal.reviewed")).toBe(false);
+      await app.close();
+    });
+
+    for (const { role, amount } of [
+      { role: "finance" as const, amount: "5000.00000000" },
+      { role: "superadmin" as const, amount: "10000.00000000" },
+    ]) {
+      it(`allows ${role} to approve a withdrawal of ${amount}`, async () => {
+        const calls: string[] = [];
+        const fetchImpl = (async (url: string | URL | Request) => {
+          const path = String(url);
+          calls.push(path);
+          if (path.endsWith(`/internal/payments/${withdrawalId}`)) {
+            return okResponse({ payment: { id: withdrawalId, amount, status: "awaiting_approval" } });
+          }
+          return okResponse({ status: "awaiting_second_approval" });
+        }) as unknown as typeof fetch;
+        const app = await buildWithPayment(fetchImpl);
+        const seed = await seedAdmin(repo, { role });
+        const res = await app.inject({
+          method: "POST",
+          url: `/v1/admin/withdrawals/${withdrawalId}/approve`,
+          headers: { authorization: `Bearer ${tokenFor(seed.id, role)}`, ...stepUp(seed) },
+        });
+        expect(res.statusCode).toBe(200);
+        expect(calls).toContain(`${paymentUrl}/internal/payments/${withdrawalId}/review`);
+        await app.close();
+      });
+    }
   });
 
   describe("config", () => {
