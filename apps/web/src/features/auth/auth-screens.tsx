@@ -46,7 +46,11 @@ export function authReturnPath(state: unknown): string | null {
   // `//host` is a network-path reference: React Router hands it to the History
   // API and the browser leaves the app's origin after login. Backslashes and
   // control characters are normalized the same way by browsers.
-  if (from.startsWith("//") || /[\\\u0000-\u001F\u007F]/.test(from)) return null;
+  const hasUnsafeChar = Array.from(from).some((char) => {
+    const code = char.codePointAt(0) ?? 0;
+    return char === "\\" || code <= 0x1f || code === 0x7f;
+  });
+  if (from.startsWith("//") || hasUnsafeChar) return null;
   // A stale state pointing at an auth screen would only create a redirect loop.
   if (from === "/login" || from === "/register" || from === "/forgot") return null;
   try {
