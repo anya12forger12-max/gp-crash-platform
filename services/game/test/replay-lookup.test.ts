@@ -32,6 +32,7 @@ describe("the replay lookup waits for a slow winner", () => {
         },
       },
       "key-1",
+      "user-1",
       { sleep: async () => undefined },
     );
     expect(found?.id).toBe("b-1");
@@ -49,6 +50,7 @@ describe("the replay lookup waits for a slow winner", () => {
         },
       },
       "key-2",
+      "user-1",
       { attempts: 20, delayMs: 25, sleep: async () => undefined },
     );
     expect(found?.id).toBe("b-slow");
@@ -78,6 +80,7 @@ describe("the replay lookup waits for a slow winner", () => {
         },
       },
       "key-slow-winner",
+      "user-1",
       { sleep: async () => undefined },
     );
     expect(found?.id).toBe("b-very-slow");
@@ -93,6 +96,7 @@ describe("the replay lookup waits for a slow winner", () => {
         },
       },
       "key-3",
+      "user-1",
       { attempts: 5, sleep: async () => undefined },
     );
     // null is the honest answer: the caller then reports a conflict, which is
@@ -112,6 +116,7 @@ describe("the replay lookup waits for a slow winner", () => {
         },
       },
       "key-4",
+      "user-1",
       { sleep: async () => undefined },
     );
     expect(found?.id).toBe("b-after-throw");
