@@ -1113,3 +1113,9 @@ Three go/no-go decisions resolved:
   removed, and `keep-aviator-private.timer` is active. `aviator-crash` is
   private; the public artifact is the backend-free static demo repo
   `gp-city-of-lights-demo`, whose README is shipped from `apps/web/public/`.
+- **Reinstated 2026-11-28:** with no physical phone available for verification,
+  the actionable path was to restore public APK/pointer access. The refresh
+  script issues `private=false` again, the `/bin/true` drop-in is restored, the
+  private-only timer is disabled, and raw APK/pointer URLs are re-verified. The
+  static demo remains an additional public surface; it does not replace the APK
+  download requirement.

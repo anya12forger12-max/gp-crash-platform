@@ -45,7 +45,7 @@ gh api repos/anya12forger12-max/aviator-crash --jq .visibility
 
 ## Gateway — ephemeral, with a stable bootstrap pointer
 
-- Current authoritative URL: https://work-talked-rock-induction.trycloudflare.com
+- Current authoritative URL: https://paintings-result-workshop-casa.trycloudflare.com
 - Published pointer: https://raw.githubusercontent.com/anya12forger12-max/aviator-crash/apk-release/gateway-url.txt
 - URL baked into the v7 APKs at build time: `https://bryant-privilege-translate-folk.trycloudflare.com`.
   That tunnel was restarted after the build; installed apps now pick up the new
@@ -77,10 +77,11 @@ gh api repos/anya12forger12-max/aviator-crash --jq .visibility
   lingering enabled). It runs `/home/anya/gp-start-runtime.sh`, an idempotent
   wrapper that starts Postgres, Redis, nginx on 8444, the app services and the
   watchdog. Check with `systemctl --user status gp-runtime.service`.
-- `keep-aviator-private.timer` is active and forces `aviator-crash` private
-  every 10 seconds. The `/bin/true` drop-in was removed and the gateway refresh
-  no longer patches visibility, so raw anonymous APK and pointer downloads are
-  not part of the current design. Use the static demo URL for public access.
+- Public raw APK and pointer downloads are reinstated. The gateway refresh
+  retries the idempotent `private=false` PATCH even when the visibility read
+  fails, and the conflicting `keep-aviator-private.timer` is disabled with its
+  action neutralized by a `/bin/true` drop-in. The static demo URL is an
+  additional public surface, not a replacement for APK downloads.
 - Quick tunnel targets hardened nginx port 8444: `/health`, REST, `/socket.io/`,
   and `/ws/` are reachable, while `/v1/admin`, `/api/v1/admin`, and case
   variants such as `/V1/admin` return 403. Realtime CORS only allows the local
@@ -103,7 +104,7 @@ Emulator `emulator-5554` (Android 15, 1080×2400). No physical device was attach
 
 - Signed release v7 installed from the public raw URL; DevTools showed the WebView
   requesting the stable pointer at boot. A fresh in-WebView fetch returned
-  `https://work-talked-rock-induction.trycloudflare.com`, matching the
+  `https://paintings-result-workshop-casa.trycloudflare.com`, matching the
   published pointer even though the APK was built with the older
   `bryant-privilege...` origin.
 - Inside the signed WebView: dummy sign-in → 401, registration → 201, sign-in →
