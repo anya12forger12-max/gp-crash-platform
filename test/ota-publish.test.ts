@@ -88,6 +88,12 @@ describe("OTA publish pipeline", () => {
     expect(publishConfig(env).serviceUrl).toBe("http://127.0.0.1:3009");
   });
 
+  it("never sends the OTA service token to a plaintext remote URL", () => {
+    expect(() => publishConfig({ ...env, OTA_SERVICE_URL: "http://ota.example.com" })).toThrow(/must be an https URL/);
+    expect(() => publishConfig({ ...env, OTA_SERVICE_URL: "http://127.0.0.1:3009" })).not.toThrow();
+    expect(publishConfig({ ...env, OTA_SERVICE_URL: "https://ota.example.com/" }).serviceUrl).toBe("https://ota.example.com");
+  });
+
   it("aligns the object prefix with the CDN path (09_DEPLOYMENT §9)", () => {
     // Production layout: s3://<bucket>/bundles/<file> served at /bundles.
     expect(publishConfig(env).prefix).toBe("bundles");
