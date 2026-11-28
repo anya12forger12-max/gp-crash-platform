@@ -8,6 +8,7 @@ import { PgReferralRepository, type ReferralRepository } from "./repo.js";
 import { attachReferral, buildReferralService } from "./app.js";
 import { runBatchCredit } from "./batch.js";
 import { commissionFor } from "./referral.js";
+import { walletCreditOutcome, type WalletCreditClient } from "./wallet-credit.js";
 
 const env = loadEnv(referralEnvSchema);
 const { PORT, DATABASE_URL } = env;
@@ -17,25 +18,20 @@ const redis = new Redis(env.REDIS_URL, { maxRetriesPerRequest: 3 });
 const bus = new EventBus(env.REDIS_URL);
 const repo: ReferralRepository = new PgReferralRepository(pool);
 
-const wallet = env.WALLET_URL
+const wallet: WalletCreditClient | null = env.WALLET_URL
   ? {
-      credit: async (input: {
-        userId: string;
-        amount: string;
-        type: string;
-        referenceType: string;
-        referenceId: string;
-        idempotencyKey: string;
-      }): Promise<boolean> => {
+      credit: async (input) => {
         try {
           const res = await fetchWithTimeout(`${env.WALLET_URL}/internal/wallet/credit`, {
             method: "POST",
             headers: { "content-type": "application/json", "x-service-token": walletServiceToken(env) },
             body: JSON.stringify(input),
           });
-          return res.ok;
+          // Never flatten a lost response into "no money moved": the wallet may
+          // have committed before the connection died.
+          return walletCreditOutcome({ ok: res.ok, status: res.status });
         } catch {
-          return false;
+          return "ambiguous";
         }
       },
     }

@@ -14,7 +14,7 @@ describe("admin response keys", () => {
     expect(source).toContain('adminApi<{ flags:');
     expect(source).toContain('r.flags');
     expect(source).toContain('adminApi<{ config: Record<string, unknown> }>');
-    expect(source).toContain('Object.entries(r.config)');
+    expect(source).toContain('Object.entries(r.config ?? {})');
     expect(source).toContain('adminApi<{ bundles:');
     expect(source).toContain('r.bundles');
     expect(source).toContain('adminApi<{ entries:');

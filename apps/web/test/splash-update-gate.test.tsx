@@ -89,10 +89,14 @@ describe("a mandatory update, on the splash screen", () => {
     expect(screen.queryByRole("button", { name: /sign in/i })).toBeNull();
   });
 
-  it("offers only a reload, because the remedy is the new bundle", async () => {
+  it("offers install, retry and rollback controls, not just a dead-end reload", async () => {
     api.appVersion.mockResolvedValue(answer({ mandatory: true }));
     renderSplash();
     await screen.findByText(/update required/i);
+    // The splash now attempts a verified download/install; reload, retry and
+    // the explicit rollback path remain as operator-visible remedies.
+    expect(screen.getByTestId("retry-update")).toBeTruthy();
+    expect(screen.getByTestId("rollback-update")).toBeTruthy();
     expect(screen.getByTestId("reload-for-update")).toBeTruthy();
   });
 

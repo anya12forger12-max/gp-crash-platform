@@ -28,6 +28,9 @@ const config: CapacitorConfig = {
   },
   plugins: {
     CapacitorHttp: { enabled: false },
+    // Self-hosted OTA is explicit: the SPA verifies bytes and calls set/next
+    // itself. Capgo's automatic updater must never install unverified bundles.
+    CapacitorUpdater: { autoUpdate: "off", appReadyTimeout: 10000 },
   },
 };
 

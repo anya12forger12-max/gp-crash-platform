@@ -10,6 +10,10 @@ import type { AdminRole } from "../admin-store.js";
 
 const ENV = import.meta.env.VITE_ENV ?? "STAGING";
 
+function messageOf(e: unknown, fallback: string): string {
+  return e instanceof Error ? e.message : fallback;
+}
+
 export function AdminShell({ children }: { children: React.ReactNode }) {
   const { role, adminId } = useSelector((s: AdminRootState) => s.admin);
   const dispatch = useDispatch();
@@ -93,10 +97,10 @@ export function OverviewPage() {
 }
 
 export function ExposurePage() {
-  const [data, setData] = useState<{ roundId: string | null; totalExposure: string; liveExposure: string | null; activeBets: number } | null>(null);
+  const [data, setData] = useState<{ roundId: string | null; totalExposure: string; activeBets: number; liveExposure: string | null } | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
-    const load = () => adminApi<{ roundId: string | null; totalExposure: string; liveExposure: string | null; activeBets: number }>("/v1/admin/exposure").then(setData).catch((e) => setError(e instanceof Error ? e.message : "Could not load exposure"));
+    const load = () => adminApi<{ roundId: string | null; totalExposure: string; activeBets: number; liveExposure: string | null }>("/v1/admin/exposure").then(setData).catch((e) => setError(e instanceof Error ? e.message : "Could not load exposure"));
     void load();
     const t = setInterval(load, 5000);
     return () => clearInterval(t);
@@ -109,7 +113,7 @@ export function ExposurePage() {
       <div className="grid grid-cols-3 gap-3">
         <Stat label="Round" value={data.roundId ?? "—"} />
         <Stat label="Exposure now" value={data.totalExposure} />
-        <Stat label="Game live exposure" value={data.liveExposure ?? "—"} />
+        <Stat label="Live exposure" value={data.liveExposure ?? "—"} />
       </div>
       <p className="text-[var(--text-sm)] text-[var(--text-muted)]">Active bets: {data.activeBets} — refreshes every 5s.</p>
     </div>
@@ -119,39 +123,53 @@ export function ExposurePage() {
 export function WithdrawalsPage() {
   const [items, setItems] = useState<Array<{ id: string; userId: string; amount: string; method: string; status: string }> | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
   const [pending, setPending] = useState<{ id: string; approve: boolean } | null>(null);
-  const load = () => adminApi<{ withdrawals: Array<{ id: string; userId: string; amount: string; method: string; status: string }> }>("/v1/admin/withdrawals?status=pending").then((r) => setItems(r.withdrawals)).catch((e) => setError(e instanceof Error ? e.message : "Could not load withdrawals"));
+  const load = () => adminApi<{ withdrawals: Array<{ id: string; userId: string; amount: string; method: string; status: string }> }>("/v1/admin/withdrawals?status=pending").then((r) => setItems(r.withdrawals ?? [])).catch((e) => setError(messageOf(e, "Could not load withdrawals")));
   useEffect(() => { void load(); }, []);
-  if (error) return <ErrorState message={error} onRetry={load} />;
+  if (error) return <ErrorState message={error} onRetry={() => { setError(null); void load(); }} />;
   if (!items) return <Skeleton className="h-40" />;
   return (
     <div className="flex flex-col gap-4">
       <SectionTitle>Withdrawals — pending</SectionTitle>
+      {actionError ? <p role="alert" className="text-[var(--text-sm)] font-semibold text-[var(--danger)]">{actionError}</p> : null}
       {items.length === 0 ? <EmptyState icon="🏦" title="No pending withdrawals" /> : (
         <Card>
           {items.map((w) => (
             <div key={w.id} className="flex items-center gap-3 border-b border-[var(--border)] p-3 last:border-0">
               <div className="flex-1"><p className="text-[var(--text-sm)]">{w.id}</p><p className="text-[var(--text-xs)] text-[var(--text-muted)]">{w.amount} · {w.method}</p></div>
-              <Button size="sm" onClick={() => setPending({ id: w.id, approve: true })}>Approve</Button>
-              <Button size="sm" variant="danger" onClick={() => setPending({ id: w.id, approve: false })}>Reject</Button>
+              <Button size="sm" disabled={busy} onClick={() => { setActionError(null); setPending({ id: w.id, approve: true }); }}>Approve</Button>
+              <Button size="sm" variant="danger" disabled={busy} onClick={() => { setActionError(null); setPending({ id: w.id, approve: false }); }}>Reject</Button>
             </div>
           ))}
         </Card>
       )}
       <ConfirmDialog
         open={!!pending}
-        onClose={() => setPending(null)}
+        onClose={() => { if (!busy) setPending(null); }}
         title={pending?.approve ? "Approve withdrawal" : "Reject withdrawal"}
         body="This action is written to the hash-chained audit log."
         confirmLabel={pending?.approve ? "Approve" : "Reject"}
+        loading={busy}
         onConfirm={async () => {
-          if (!pending) return;
-          await adminApi(`/v1/admin/withdrawals/${pending.id}/${pending.approve ? "approve" : "reject"}`, {
-            method: "POST",
-            headers: { "x-totp": await stepUpTotp() },
-          });
-          setPending(null);
-          load();
+          if (!pending || busy) return;
+          setBusy(true);
+          setActionError(null);
+          try {
+            await adminApi(`/v1/admin/withdrawals/${encodeURIComponent(pending.id)}/${pending.approve ? "approve" : "reject"}`, {
+              method: "POST",
+              headers: { "x-totp": await stepUpTotp() },
+            });
+            setPending(null);
+            await load();
+          } catch (e) {
+            // The dialog stays open on failure so the operator can retry or
+            // close it; only success clears and refreshes the queue.
+            setActionError(messageOf(e, "Could not update the withdrawal"));
+          } finally {
+            setBusy(false);
+          }
         }}
       />
     </div>
@@ -161,19 +179,34 @@ export function WithdrawalsPage() {
 export function RiskFlagsPage() {
   const [items, setItems] = useState<Array<{ id: string; userId: string; type: string; status: string }> | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const load = () => adminApi<{ flags: Array<{ id: string; userId: string; type: string; status: string }> }>("/v1/admin/risk/flags").then((r) => setItems(r.flags)).catch((e) => setError(e instanceof Error ? e.message : "Could not load flags"));
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const load = () => adminApi<{ flags: Array<{ id: string; userId: string; type: string; status: string }> }>("/v1/admin/risk/flags").then((r) => setItems(r.flags ?? [])).catch((e) => setError(messageOf(e, "Could not load flags")));
   useEffect(() => { void load(); }, []);
-  if (error) return <ErrorState message={error} onRetry={load} />;
+  if (error) return <ErrorState message={error} onRetry={() => { setError(null); void load(); }} />;
   if (!items) return <Skeleton className="h-40" />;
+  const review = async (id: string) => {
+    setBusyId(id);
+    setActionError(null);
+    try {
+      await adminApi(`/v1/admin/risk/flags/${encodeURIComponent(id)}`, { method: "PATCH", body: { status: "reviewed" } });
+      await load();
+    } catch (e) {
+      setActionError(messageOf(e, "Could not mark the flag reviewed"));
+    } finally {
+      setBusyId(null);
+    }
+  };
   return (
     <div className="flex flex-col gap-4">
       <SectionTitle>Risk flags</SectionTitle>
+      {actionError ? <p role="alert" className="text-[var(--text-sm)] font-semibold text-[var(--danger)]">{actionError}</p> : null}
       {items.length === 0 ? <EmptyState icon="🛡️" title="No open flags" /> : (
         <Card>
           {items.map((f) => (
             <div key={f.id} className="flex items-center gap-3 border-b border-[var(--border)] p-3 last:border-0">
               <div className="flex-1"><p className="text-[var(--text-sm)]">{f.type}</p><p className="text-[var(--text-xs)] text-[var(--text-muted)]">{f.userId} · {f.status}</p></div>
-              <Button size="sm" variant="ghost" onClick={async () => { await adminApi(`/v1/admin/risk/flags/${f.id}`, { method: "PATCH", body: { status: "reviewed" } }); load(); }}>Mark reviewed</Button>
+              <Button size="sm" variant="ghost" loading={busyId === f.id} disabled={busyId !== null} onClick={() => void review(f.id)}>Mark reviewed</Button>
             </div>
           ))}
         </Card>
@@ -186,26 +219,53 @@ export function UsersPage() {
   const [q, setQ] = useState("");
   const [detail, setDetail] = useState<Record<string, unknown> | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
   const search = async () => {
     if (!q.trim()) return;
-    try { const r = await adminApi<Record<string, unknown>>(`/v1/admin/users/${q.trim()}`); setDetail(r); setError(null); }
-    catch (e) { setError(e instanceof Error ? e.message : "Could not load user"); }
+    setBusy(true);
+    setError(null);
+    setActionError(null);
+    try {
+      const r = await adminApi<Record<string, unknown>>(`/v1/admin/users/${encodeURIComponent(q.trim())}`);
+      setDetail(r);
+    } catch (e) {
+      setError(messageOf(e, "Could not load user"));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const mutate = async (suffix: string, body: unknown | undefined, label: string) => {
+    const id = q.trim();
+    if (!id || busy) return;
+    setBusy(true);
+    setActionError(null);
+    try {
+      await adminApi(`/v1/admin/users/${encodeURIComponent(id)}/${suffix}`, body === undefined ? { method: "POST" } : { method: "PATCH", body });
+      // Only refresh the detail after the mutation has actually succeeded.
+      setDetail(await adminApi<Record<string, unknown>>(`/v1/admin/users/${encodeURIComponent(id)}`));
+    } catch (e) {
+      setActionError(messageOf(e, label));
+    } finally {
+      setBusy(false);
+    }
   };
   return (
     <div className="flex flex-col gap-4">
       <SectionTitle>Users</SectionTitle>
       <div className="flex gap-2">
         <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="User ID" aria-label="User ID" className="h-12 flex-1 rounded-[var(--radius-input)] border border-[var(--border)] bg-[var(--surface-2)] px-3" />
-        <Button onClick={() => void search()}>Search</Button>
+        <Button loading={busy} onClick={() => void search()}>Search</Button>
       </div>
-      {error ? <ErrorState message={error} onRetry={() => setError(null)} /> : null}
+      {error ? <ErrorState message={error} onRetry={() => void search()} /> : null}
+      {actionError ? <p role="alert" className="text-[var(--text-sm)] font-semibold text-[var(--danger)]">{actionError}</p> : null}
       {detail ? (
         <Card className="p-4">
           <pre className="overflow-auto text-[var(--text-xs)]">{JSON.stringify(detail, null, 2)}</pre>
           <div className="mt-3 flex gap-2">
-            <Button size="sm" variant="danger" onClick={() => void (async () => { await adminApi(`/v1/admin/users/${q.trim()}/status`, { method: "PATCH", body: { status: "suspended" } }); })()}>Suspend</Button>
-            <Button size="sm" onClick={() => void (async () => { await adminApi(`/v1/admin/users/${q.trim()}/status`, { method: "PATCH", body: { status: "active" } }); })()}>Activate</Button>
-            <Button size="sm" variant="ghost" onClick={() => void adminApi(`/v1/admin/users/${q.trim()}/logout-all`, { method: "POST" })}>Force logout</Button>
+            <Button size="sm" variant="danger" disabled={busy} onClick={() => void mutate("status", { status: "suspended" }, "Could not suspend the user")}>Suspend</Button>
+            <Button size="sm" disabled={busy} onClick={() => void mutate("status", { status: "active" }, "Could not activate the user")}>Activate</Button>
+            <Button size="sm" variant="ghost" disabled={busy} onClick={() => void mutate("logout-all", undefined, "Could not force logout")}>Force logout</Button>
           </div>
         </Card>
       ) : <EmptyState icon="👤" title="Search by user ID" message="Detail shows devices, bets, payments and wallet." />}
@@ -216,42 +276,54 @@ export function UsersPage() {
 export function ConfigPage() {
   const [rows, setRows] = useState<Array<{ key: string; value: unknown }> | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
   const [edit, setEdit] = useState<{ key: string; value: string } | null>(null);
   const load = () => adminApi<{ config: Record<string, unknown> }>("/v1/admin/config")
-    .then((r) => setRows(Object.entries(r.config).map(([key, value]) => ({ key, value }))))
-    .catch((e) => setError(e instanceof Error ? e.message : "Could not load config"));
+    .then((r) => setRows(Object.entries(r.config ?? {}).map(([key, value]) => ({ key, value }))))
+    .catch((e) => setError(messageOf(e, "Could not load config")));
   useEffect(() => { void load(); }, []);
-  if (error) return <ErrorState message={error} onRetry={load} />;
+  if (error) return <ErrorState message={error} onRetry={() => { setError(null); void load(); }} />;
   if (!rows) return <Skeleton className="h-40" />;
   return (
     <div className="flex flex-col gap-4">
       <SectionTitle>Platform config</SectionTitle>
+      {actionError ? <p role="alert" className="text-[var(--text-sm)] font-semibold text-[var(--danger)]">{actionError}</p> : null}
       <Card>
         {rows.map((r) => (
           <div key={r.key} className="flex items-center gap-3 border-b border-[var(--border)] p-3 last:border-0">
             <code className="flex-1 text-[var(--text-sm)]">{r.key}</code>
             <code className="text-[var(--text-xs)] text-[var(--text-muted)]">{JSON.stringify(r.value)}</code>
-            <Button size="sm" variant="ghost" onClick={() => setEdit({ key: r.key, value: JSON.stringify(r.value) })}>Edit</Button>
+            <Button size="sm" variant="ghost" disabled={busy} onClick={() => { setActionError(null); setEdit({ key: r.key, value: JSON.stringify(r.value) }); }}>Edit</Button>
           </div>
         ))}
       </Card>
       <ConfirmDialog
         open={!!edit}
-        onClose={() => setEdit(null)}
+        onClose={() => { if (!busy) setEdit(null); }}
         title={`Update ${edit?.key ?? ""}`}
         body="A diff preview is shown in the audit log. This publishes config.updated."
         confirmLabel="Save"
+        loading={busy}
         onConfirm={async () => {
-          if (!edit) return;
+          if (!edit || busy) return;
           let parsed: unknown = edit.value;
           try { parsed = JSON.parse(edit.value); } catch { parsed = edit.value; }
-          await adminApi(`/v1/admin/config/${edit.key}`, {
-            method: "PATCH",
-            body: { value: parsed },
-            headers: { "x-totp": await stepUpTotp() },
-          });
-          setEdit(null);
-          load();
+          setBusy(true);
+          setActionError(null);
+          try {
+            await adminApi(`/v1/admin/config/${encodeURIComponent(edit.key)}`, {
+              method: "PATCH",
+              body: { value: parsed },
+              headers: { "x-totp": await stepUpTotp() },
+            });
+            setEdit(null);
+            await load();
+          } catch (e) {
+            setActionError(messageOf(e, "Could not save the config change"));
+          } finally {
+            setBusy(false);
+          }
         }}
       />
     </div>
@@ -261,27 +333,39 @@ export function ConfigPage() {
 export function BundlesPage() {
   const [items, setItems] = useState<Array<{ id: number; version: string; active: boolean }> | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const load = () => adminApi<{ bundles: Array<{ id: number; version: string; active: boolean }> }>("/v1/admin/bundles").then((r) => setItems(r.bundles)).catch((e) => setError(e instanceof Error ? e.message : "Could not load bundles"));
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [busyId, setBusyId] = useState<number | null>(null);
+  const load = () => adminApi<{ bundles: Array<{ id: number; version: string; active: boolean }> }>("/v1/admin/bundles").then((r) => setItems(r.bundles ?? [])).catch((e) => setError(messageOf(e, "Could not load bundles")));
   useEffect(() => { void load(); }, []);
-  if (error) return <ErrorState message={error} onRetry={load} />;
+  if (error) return <ErrorState message={error} onRetry={() => { setError(null); void load(); }} />;
   if (!items) return <Skeleton className="h-40" />;
+  const toggle = async (id: number, active: boolean) => {
+    setBusyId(id);
+    setActionError(null);
+    try {
+      await adminApi(`/v1/admin/bundles/${encodeURIComponent(String(id))}`, {
+        method: "PATCH",
+        body: { active: !active },
+        headers: { "x-totp": await stepUpTotp() },
+      });
+      await load();
+    } catch (e) {
+      setActionError(messageOf(e, "Could not change the bundle state"));
+    } finally {
+      setBusyId(null);
+    }
+  };
   return (
     <div className="flex flex-col gap-4">
       <SectionTitle>OTA bundles</SectionTitle>
+      {actionError ? <p role="alert" className="text-[var(--text-sm)] font-semibold text-[var(--danger)]">{actionError}</p> : null}
       {items.length === 0 ? <EmptyState icon="📦" title="No bundles" /> : (
         <Card>
           {items.map((b) => (
             <div key={b.id} className="flex items-center gap-3 border-b border-[var(--border)] p-3 last:border-0">
               <span className="flex-1 text-[var(--text-sm)]">v{b.version}</span>
               <Badge tone={b.active ? "success" : "neutral"}>{b.active ? "active" : "inactive"}</Badge>
-              <Button size="sm" variant="ghost" onClick={async () => {
-                await adminApi(`/v1/admin/bundles/${b.id}`, {
-                  method: "PATCH",
-                  body: { active: !b.active },
-                  headers: { "x-totp": await stepUpTotp() },
-                });
-                load();
-              }}>{b.active ? "Deactivate" : "Activate"}</Button>
+              <Button size="sm" variant="ghost" loading={busyId === b.id} disabled={busyId !== null} onClick={() => void toggle(b.id, b.active)}>{b.active ? "Deactivate" : "Activate"}</Button>
             </div>
           ))}
         </Card>
@@ -295,7 +379,7 @@ export function AuditPage() {
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     adminApi<{ entries: Array<{ id: string; adminId: string; action: string; createdAt: string }> }>("/v1/admin/audit-log?limit=100")
-      .then((r) => setItems(r.entries)).catch((e) => setError(e instanceof Error ? e.message : "Could not load audit log"));
+      .then((r) => setItems(r.entries ?? [])).catch((e) => setError(e instanceof Error ? e.message : "Could not load audit log"));
   }, []);
   if (error) return <ErrorState message={error} onRetry={() => window.location.reload()} />;
   if (!items) return <Skeleton className="h-40" />;
@@ -342,14 +426,14 @@ export function SupportTicketsPage() {
   useEffect(() => {
     let cancelled = false;
     if (!selectedId) { setDetail(null); return; }
-    adminApi<TicketDetail>(`/v1/admin/support/tickets/${selectedId}`)
+    adminApi<TicketDetail>(`/v1/admin/support/tickets/${encodeURIComponent(selectedId)}`)
       .then((d) => { if (!cancelled) setDetail(d); })
       .catch((e) => { if (!cancelled) setError(e instanceof Error ? e.message : "Could not load ticket"); });
     return () => { cancelled = true; };
   }, [selectedId]);
 
   const reloadDetail = async (id: string) => {
-    try { setDetail(await adminApi<TicketDetail>(`/v1/admin/support/tickets/${id}`)); setError(null); }
+    try { setDetail(await adminApi<TicketDetail>(`/v1/admin/support/tickets/${encodeURIComponent(id)}`)); setError(null); }
     catch (e) { setError(e instanceof Error ? e.message : "Could not load ticket"); }
   };
 
@@ -357,7 +441,7 @@ export function SupportTicketsPage() {
     if (!selectedId || !replyBody.trim()) return;
     setBusy(true);
     try {
-      await adminApi(`/v1/admin/support/tickets/${selectedId}/reply`, { method: "POST", body: { body: replyBody.trim() } });
+      await adminApi(`/v1/admin/support/tickets/${encodeURIComponent(selectedId)}/reply`, { method: "POST", body: { body: replyBody.trim() } });
       setReplyBody("");
       await load();
       await reloadDetail(selectedId);
@@ -369,7 +453,7 @@ export function SupportTicketsPage() {
     if (!selectedId) return;
     setBusy(true);
     try {
-      await adminApi(`/v1/admin/support/tickets/${selectedId}/escalate`, { method: "POST", body: {} });
+      await adminApi(`/v1/admin/support/tickets/${encodeURIComponent(selectedId)}/escalate`, { method: "POST", body: {} });
       await load();
       await reloadDetail(selectedId);
     } catch (e) { setError(e instanceof Error ? e.message : "Could not escalate"); }
@@ -381,7 +465,7 @@ export function SupportTicketsPage() {
     if (!resolutionNote.trim()) { setError("A resolution note is required to resolve a ticket."); return; }
     setBusy(true);
     try {
-      await adminApi(`/v1/admin/support/tickets/${selectedId}/status`, { method: "PATCH", body: { status: "resolved", resolutionNote: resolutionNote.trim() } });
+      await adminApi(`/v1/admin/support/tickets/${encodeURIComponent(selectedId)}/status`, { method: "PATCH", body: { status: "resolved", resolutionNote: resolutionNote.trim() } });
       setResolutionNote("");
       await load();
       await reloadDetail(selectedId);

@@ -370,7 +370,10 @@ describe("crash settlement durability", () => {
       nonce: "1",
       crashPoint: "2.50",
     });
-    await h.repo.setRoundStatus(roundId, status);
+    // A RUNNING/CRASHED round always has a start time in Postgres. The fake
+    // must set it too, or reconciliation correctly reads a missing start as
+    // WAITING and refunds instead of settling the bet as a loss.
+    await h.repo.setRoundStatus(roundId, status, status === "waiting" ? {} : { startedAt: new Date().toISOString() });
     const betId = randomUUID();
     await h.repo.insertBet({
       id: betId,
@@ -395,7 +398,7 @@ describe("crash settlement durability", () => {
     expect(h.repo.rounds[0]!.status).toBe("settled");
   });
 
-  it("does not mark the round SETTLED while a settlement is still outstanding", async () => {
+  it("records a lost settlement fan-out durably without stranding the round", async () => {
     let failed = false;
     await expect(
       h.runOnce({
@@ -408,12 +411,24 @@ describe("crash settlement durability", () => {
           return null;
         },
       }),
-    ).rejects.toThrow("event bus down");
+    ).resolves.toBeDefined();
 
-    expect(h.repo.rounds[0]!.status).toBe("crashed");
-    // recovery closes the round from the same durable row
-    expect(await h.engine!.reconcileInterruptedRounds()).toBe(true);
+    // The bet row is final and the round closes: a fan-out failure is no longer
+    // an exception thrown after an irreversible claim that nobody can retry.
+    expect((await h.repo.getBet(h.repo.bets[0]!.id))!.status).toBe("lost");
     expect(h.repo.rounds[0]!.status).toBe("settled");
+    // The immediate retry succeeded, but the durable record stays until the
+    // replay route drains it, so a second outage cannot lose the event.
+    expect(h.published.filter((e) => e.type === "bet.settled")).toHaveLength(1);
+
+    const outbox = await h.redis.lrange("outbox:settlements", 0, -1);
+    expect(outbox).toHaveLength(1);
+    expect(JSON.parse(outbox[0]!)).toMatchObject({
+      betId: h.repo.bets[0]!.id,
+      userId: USER_ID,
+      status: "lost",
+      payout: "0",
+    });
   });
 
   it("reconciles an interrupted RUNNING round from Postgres with no live state", async () => {
@@ -444,7 +459,7 @@ describe("crash settlement durability", () => {
     expect((await h.repo.getBet(betId))!.status).toBe("cancelled");
     expect((await h.repo.getRound(roundId))!.status).toBe("settled");
     expect(h.published.filter((e) => e.type === "bet.settled")).toMatchObject([
-      { payload: { status: "cancelled", payout: "0" } },
+      { payload: { status: "cancelled", payout: "0", multiplier: "1" } },
     ]);
   });
 
@@ -462,6 +477,81 @@ describe("crash settlement durability", () => {
     expect(await engine.reconcileInterruptedRounds()).toBe(true);
     expect(wallet.balances.get(USER_ID)).toBe("120");
     expect(wallet.ledger.filter((e) => e.type === "payout")).toHaveLength(1);
+  });
+
+  it("stops writing round state once the leader lease is taken over", async () => {
+    const engine = h.makeEngine({ bets: [] });
+    // Simulate a process that led earlier and then lost the lease. Followers
+    // that never led stay unfenced; a former leader must fail closed.
+    const internals = engine as unknown as {
+      leaderFenced: boolean;
+      leader: boolean;
+      leaderLockValue: string | null;
+    };
+    internals.leaderFenced = true;
+    internals.leader = true;
+    internals.leaderLockValue = "old-lease";
+    await h.redis.set(LEADER_LOCK_KEY, "new-lease");
+
+    await expect(engine.runOneRound()).rejects.toThrow(/lease lost/);
+    expect(h.repo.rounds).toHaveLength(0);
+    expect(await h.redis.hgetall(ROUND_CURRENT_KEY)).toEqual({});
+  });
+
+  it("adds a live bet at most once so replay cannot double exposure", async () => {
+    const engine = h.makeEngine({ bets: [] });
+    const roundId = randomUUID();
+    const bet = { betId: randomUUID(), userId: USER_ID, amount: "10", autoCashout: null, status: "placed" as const };
+
+    await engine.addLiveBet(roundId, bet);
+    await engine.addLiveBet(roundId, bet);
+
+    expect(await h.redis.hlen(ROUND_BETS_KEY(roundId))).toBe(1);
+    expect(await h.redis.get(ROUND_EXPOSURE_KEY(roundId))).toBe("10");
+  });
+
+  it("claims a round before sweeping so a bet that lands mid-sweep is settled", async () => {
+    const { roundId, betId } = await seedRound("waiting");
+    const lateBetId = randomUUID();
+    h.repo.onRoundClaim = async () => {
+      await h.repo.insertBet({
+        id: lateBetId,
+        userId: USER_ID,
+        roundId,
+        gameId: 1,
+        amount: "5",
+        autoCashout: null,
+        clientSeed: "late",
+        nonce: "1",
+        idempotencyKey: `late-${lateBetId}`,
+      });
+    };
+    const wallet = new FakeWalletClient({ [USER_ID]: "100" });
+    await wallet.debit({ userId: USER_ID, amount: "10", type: "bet", idempotencyKey: `bet:${betId}` });
+    await wallet.debit({ userId: USER_ID, amount: "5", type: "bet", idempotencyKey: `bet:${lateBetId}` });
+    const engine = h.makeEngine({ bets: [], wallet });
+
+    expect(await engine.reconcileInterruptedRounds()).toBe(true);
+    expect((await h.repo.getBet(betId))!.status).toBe("cancelled");
+    expect((await h.repo.getBet(lateBetId))!.status).toBe("cancelled");
+    expect(wallet.ledger.filter((e) => e.type === "bet_refund")).toHaveLength(2);
+    expect((await h.repo.getRound(roundId))!.status).toBe("settled");
+  });
+
+  it("releases a reconciliation claim when a refund is still outstanding", async () => {
+    const { roundId, betId } = await seedRound("waiting");
+    const wallet = new FakeWalletClient({ [USER_ID]: "100" }, { failCredit: true });
+    await wallet.debit({ userId: USER_ID, amount: "10", type: "bet", idempotencyKey: `bet:${betId}` });
+    const engine = h.makeEngine({ bets: [], wallet });
+
+    expect(await engine.reconcileInterruptedRounds()).toBe(false);
+    expect((await h.repo.getRound(roundId))!.status).toBe("waiting");
+    expect((await h.repo.getBet(betId))!.status).toBe("placed");
+
+    wallet.opts.failCredit = false;
+    expect(await engine.reconcileInterruptedRounds()).toBe(true);
+    expect(wallet.ledger.filter((e) => e.type === "bet_refund")).toHaveLength(1);
+    expect((await h.repo.getRound(roundId))!.status).toBe("settled");
   });
 });
 

@@ -8,16 +8,31 @@ export function LeaderboardScreen({ compact = false }: { compact?: boolean }) {
   const [period, setPeriod] = useState<"daily" | "weekly">("daily");
   const [entries, setEntries] = useState<Entry[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
 
   useEffect(() => {
+    // A failure from the previous period must not survive a period change or a
+    // manual retry; and a slow answer from the old period must not overwrite the
+    // new period's rows after the user has switched tabs.
+    let active = true;
+    setError(null);
     setEntries(null);
     endpoints.leaderboard(period)
-      .then((r) => setEntries(r.entries))
-      .catch((e) => setError(e instanceof Error ? e.message : "Could not load leaderboard"));
-  }, [period]);
+      .then((r) => {
+        if (active) setEntries(r.entries);
+      })
+      .catch((e) => {
+        if (active) setError(e instanceof Error ? e.message : "Could not load leaderboard");
+      });
+    return () => {
+      active = false;
+    };
+  }, [period, reloadKey]);
 
-  if (error) return <ErrorState message={error} onRetry={() => window.location.reload()} />;
-
+  // Retry refetches through the effect instead of reloading the whole SPA
+  // (which would re-run the splash/OTA gate for a single failed query). The
+  // period tabs stay mounted so the player can switch period out of an error.
+  const retry = () => setReloadKey((n) => n + 1);
   const rows = compact ? (entries ?? []).slice(0, 5) : (entries ?? []);
 
   return (
@@ -28,7 +43,9 @@ export function LeaderboardScreen({ compact = false }: { compact?: boolean }) {
           <Chip active={period === "weekly"} onClick={() => setPeriod("weekly")} className="flex-1">Weekly</Chip>
         </div>
       ) : null}
-      {!entries ? (
+      {error ? (
+        <ErrorState message={error} onRetry={retry} />
+      ) : !entries ? (
         <SkeletonRows count={5} rowClassName="h-12 w-full" />
       ) : rows.length === 0 ? (
         <EmptyState icon="🏆" title="No winners yet" message="Settled wins will appear here." />

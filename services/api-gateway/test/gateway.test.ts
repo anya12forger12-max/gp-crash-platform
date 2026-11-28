@@ -27,16 +27,18 @@ const env = gatewayEnvSchema.parse({
 });
 
 const TEST_SID = "session-user-123";
+const LEGACY_SID = "session-user-legacy";
 const playerToken = jwt.sign(
   { sub: "user-123", role: "player", deviceId: "dev-1", sid: TEST_SID, type: "access" },
   env.JWT_ACCESS_SECRET,
   { algorithm: "HS256", issuer: "gp-auth" },
 );
 
-/** Access tokens now require a live session marker; seed the one every test uses. */
+/** Access tokens now require a live session marker; seed the ones tests use. */
 function liveRedis(): RedisClient {
   const redis = new Redis() as unknown as RedisClient;
   void redis.set(`session:${TEST_SID}`, "user-123");
+  void redis.set(`session:${LEGACY_SID}`, "user-legacy");
   return redis;
 }
 
@@ -49,8 +51,8 @@ const adminToken = (role = "risk", sub = "admin-1") =>
   );
 
 /** The scoped token realtime mints after a legacy socket completes `enterRoom`. */
-const legacyViewToken = (sub = "user-legacy", ttlSeconds = 900) =>
-  jwt.sign({ sub, type: LEGACY_VIEW_TOKEN_TYPE }, env.JWT_ACCESS_SECRET, {
+const legacyViewToken = (sub = "user-legacy", ttlSeconds = 900, sid = LEGACY_SID) =>
+  jwt.sign({ sub, sid, type: LEGACY_VIEW_TOKEN_TYPE }, env.JWT_ACCESS_SECRET, {
     algorithm: "HS256",
     issuer: "gp-auth",
     expiresIn: ttlSeconds,
@@ -738,6 +740,30 @@ describe("api-gateway", () => {
       await app.close();
     });
 
+    it("rejects a view token whose session has been revoked", async () => {
+      const proxy = fakeUpstream({});
+      const redis = liveRedis();
+      // logout deletes `session:<sid>`; the 15-minute token must not outlive it
+      const token = legacyViewToken("user-legacy", 900, "revoked-legacy-sid");
+      const app = await buildGateway({ responsibleGaming: async () => ({ allowed: true }), env, redis, proxy });
+      const res = await app.inject(postMyInfo({ "x-legacy-token": token }));
+      expect(res.statusCode).toBe(401);
+      expect(res.json().error.code).toBe("UNAUTHORIZED");
+      expect(proxy).not.toHaveBeenCalled();
+      await app.close();
+    });
+
+    it("rejects a view token minted for another user's session", async () => {
+      const proxy = fakeUpstream({});
+      const redis = liveRedis();
+      const token = legacyViewToken("someone-else", 900, TEST_SID);
+      const app = await buildGateway({ responsibleGaming: async () => ({ allowed: true }), env, redis, proxy });
+      const res = await app.inject(postMyInfo({ "x-legacy-token": token }));
+      expect(res.statusCode).toBe(401);
+      expect(proxy).not.toHaveBeenCalled();
+      await app.close();
+    });
+
     it("rejects a missing token before calling realtime", async () => {
       const proxy = fakeUpstream({});
       const app = await buildGateway({ responsibleGaming: async () => ({ allowed: true }), env, redis: liveRedis(), proxy });
@@ -751,6 +777,7 @@ describe("api-gateway", () => {
     it.each([
       ["an ordinary access token", () => jwt.sign({ sub: "user-legacy", type: "access" }, env.JWT_ACCESS_SECRET, { algorithm: "HS256", issuer: "gp-auth" })],
       ["a token with a forged signature", () => jwt.sign({ sub: "user-legacy", type: LEGACY_VIEW_TOKEN_TYPE }, "wrong-secret-value", { algorithm: "HS256", issuer: "gp-auth" })],
+      ["a session-less view token", () => jwt.sign({ sub: "user-legacy", type: LEGACY_VIEW_TOKEN_TYPE }, env.JWT_ACCESS_SECRET, { algorithm: "HS256", issuer: "gp-auth", expiresIn: 900 })],
       ["an expired token", () => legacyViewToken("user-legacy", -10)],
     ])("rejects %s", async (_label, makeToken) => {
       const proxy = fakeUpstream({});

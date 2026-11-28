@@ -42,7 +42,8 @@ Unresolved ambiguities and intentional deviations from the specs, recorded per A
 - **Bet placement is a wallet debit, cashout a wallet credit, both idempotent**: place debits `bet:{betId}` and inserts the bet row; cashout credits `cashout:{betId}`; cancel refunds as type `bet_refund` keyed `cancel:{betId}` — all through the wallet internal API (single source of truth for balances), so a retried place/cashout/cancel idempotently replays instead of double-moving.
 - **Cashout/credit timing**: a wallet credit is applied immediately at cashout time; on crash, remaining bets are settled. Auto-cashout credit failures are logged as `WALLET_UNAVAILABLE` and the bet stays `placed` for later reconciliation rather than silently dropped; the round still settles. `payout > maxPayout` → `422 BET_LIMIT`; other-user access → `403 FORBIDDEN`; betting while RUNNING → `422 BET_WINDOW_CLOSED`.
 - **Seed rotation is service-token only**: the task allowed a service token *or* an admin JWT; the service token alone is the simplest gate and matches 01_ARCHITECTURE.md's internal-auth contract. A player's `x-user-id` header can no longer reveal the global previous server seed.
-- **Settlement fan-out failure uses a Redis list outbox**: when `engine.cashOutBet` throws after the DB claim + wallet credit, the settled payload is pushed to `outbox:settlements` and an immediate `bet.settled` publish is attempted. The entry stays until `POST /internal/outbox/replay` republishes it and removes it with `lrem`; consumers dedupe by `betId`, so the fast-path publish plus a later replay is safe. Replay never re-credits the wallet — the payment is already final.
+- **Settlement fan-out failure uses a Redis list outbox**: the leader lease is checked *before* the terminal DB claim and wallet credit, never after them. Once a settlement is final, a failure updating live Redis or publishing `bet.settled` pushes the payload to `outbox:settlements` and attempts an immediate republish; it never throws back over the committed claim. The entry stays until `POST /internal/outbox/replay` republishes it and removes it with `lrem`; consumers dedupe by `betId`, so the fast-path publish plus a later replay is safe. Reconciliation also reannounces already-final bets, so a former leader that lost its lease between the claim and the fan-out cannot silently drop the event. Replay never re-credits the wallet — the payment is already final.
+- **A closed bet window writes a terminal `bet_rollbacks` row before refunding**: a debit can commit while the leader moves the round from WAITING to RUNNING, so the insert is refused. A one-shot credit left no durable evidence: a failed credit stranded the stake, and a successful one let a same-key retry replay the spent wallet debit into a later round as a free bet. The row is keyed by the client idempotency key, every retry receives the same terminal answer before touching the wallet, and the leader retries pending rows with the stored refund key. Migration `20261126130000_bet_rollbacks.sql` owns the table.
 - **`bet.placed` / `bet.settled` publish no username** (only IDs + amounts) — username joins are a consumer/history concern, matching the fixed-size event payload decision in the auth service.
 - **Config is hot-reloadable**: engine subscribes to the shared `config.updated` stream and hot-applies `minBet/maxBet/maxPayout/houseEdge/bettingWindowMs/tickIntervalMs` via `updateConfig` at the next idle boundary; per-round config is snapshotted at round start so a mid-round change never mutates an active round's odds.
 - **Engine is a `stopped = false` loop under a leader lock** (`game:lock`, `SET NX`): the active host schedules to the next boundary (`bettingWindowMs` then `tickIntervalMs`), other hosts idle. `readCurrentRound()` / `currentRound` getter is the public state read (tests use it, not private members). Per-round Redis keys: `round:current` (JSON), `round:{id}:bets` (hash), `round:{id}:exposure`.
@@ -1112,3 +1113,89 @@ Three go/no-go decisions resolved:
   than deleted, and the conflict is recorded in `ops/PUBLIC-APK-LINK.md`. The
   public download requirement is explicit, so a private-only policy cannot stay
   enabled on the same host.
+
+## Expert audit remediation (2026-11-26)
+
+Decisions behind the release-blocking fixes; the corresponding code changes carry
+regression tests. Details that remain operational rather than architectural are
+recorded in `PUBLIC-APK-LINK.md` outside the repository.
+
+- **Public distribution uses raw GitHub URLs on a public `apk-release` branch.**
+  A private repository cannot serve an Android-download link to an arbitrary
+  phone browser: raw asset requests follow redirects that drop the Authorization
+  header and return 404. The signed and debug APKs are therefore public, with
+  SHA-256 pins in `SHA256SUMS.txt`; the signing keystore itself is never tracked
+  and release signing is configured only through `GP_RELEASE_*` env vars.
+- **The newly signed release has a new signing identity.** `CN=Aviator, O=GP,
+  C=US` replaces the old keystore whose password/alias were unavailable. Android
+  treats it as a different app, so existing installs must be uninstalled before
+  the signed APK can be installed. Debug builds keep the debug signature.
+- **The gateway is an HTTPS origin, with a per-install override.** The APK bakes
+  the currently reachable gateway URL, but the in-app setting can replace it at
+  runtime; REST and Socket.IO share the same value. For native/release builds
+  the override accepts HTTPS only — plain HTTP is a debug-only exception —
+  because WebView would otherwise mix secure and cleartext traffic.
+- **A named Cloudflare tunnel was not available.** The account has no zones and
+  its API token is expired. Serveo tunnels expired within minutes, and Cloudflare
+  Quick Tunnel was intermittently blocked by QUIC timeouts; the current
+  HTTP/2-only Quick Tunnel is used until a permanent domain/tunnel is supplied.
+  The app's runtime gateway setting decouples APK lifetime from tunnel lifetime.
+- **The private CA is bundled for release builds only.** The local HTTPS stack
+  uses a private certificate; trusting it in a debug build would weaken the
+  default trust store on a user's device. Debug builds rely on publicly trusted
+  TLS, while signed release builds include only the CA needed for their baked
+  origin.
+- **Duplicate money events are resolved by classification, not by optimistic
+  release.** Referral credits distinguish `credited`, definite `rejected`, and
+  `ambiguous`. Only a definite rejection releases a claim and advances the
+  credit key; a timeout/network error/5xx keeps the original key so the stale
+  claim replays the exact wallet idempotency key instead of paying twice.
+- **Withdrawal rows are persisted before any wallet movement.** The persisted
+  payment id is the only source of debit, payout and reversal keys. Failed
+  payouts stay retryable, and reversals are retried from a durable outbox until
+  the wallet confirms; `failed` is terminal only after the reversal succeeds.
+- **The round database row is the betting-window authority.** The stake insert
+  is conditional on the round still being `waiting`; a race that debits after
+  the window closes refunds with the deterministic key. Replays repair the live
+  fan-out idempotently rather than double-counting exposure, and settled rounds
+  return the recorded outcome instead of a stale `placed` bet.
+- **Instant payouts write an intent before the first credit.** The decided win,
+  stable wallet key and game are durable before money moves; success finalizes
+  the intent conditionally and failure replays the same key. This closes the
+  gap between "wallet credited" and "outbox finally recorded".
+- **Leadership failures fail closed.** Redis errors or lost lease stop ticking,
+  round writes and settlement publishes. Reconciliation claims the round before
+  enumerating bets and re-lists after the claim, so a concurrent placement is
+  swept rather than stranded. Cancelled bets publish multiplier `"1"` — a
+  neutral documented value — not the stake amount, which was never a multiplier.
+- **The admin surface is network-gated at nginx.** The gateway is no longer
+  published on `0.0.0.0`; nginx is the sole public entry. Public player hosts
+  deny `/v1/admin*` with `403` before the general `/v1/` proxy, and the public
+  tunnel listener (`8444`) denies both `/v1/admin*` and `/api/v1/admin*`
+  unconditionally: a tunnel connects from loopback, where an IP allowlist would
+  otherwise treat every internet user as localhost. Only the separately
+  configured admin host uses an operator-owned allowlist (loopback by default,
+  with exact office/VPN CIDRs added by the operator). Trusted-proxy matching is
+  CIDR-aware but single-hop: only the immediate socket peer is trusted, so a
+  client-supplied `X-Forwarded-For` cannot spoof an IP limit.
+- **Legacy compatibility paths are proxied explicitly.** `/socket.io/` and
+  `/api/` are sent to the gateway rather than falling through to the landing
+  app, so the older Aviator client keeps its documented socket and REST surface.
+- **Realtime CORS is an explicit deployment setting.** `CORS_ORIGIN=*` is
+  rejected at startup in production; existing deployments must list their real
+  SPA origins. The generated stack now emits the localhost allowlist instead of
+  the schema's wildcard default, and `.env.example` documents the override.
+- **Revocation is checked on live sockets, not just at handshake.** Money and
+  private events re-check session liveness and token expiry; stale sockets are
+  disconnected. Legacy view tokens now carry the session id and are checked
+  against the live session marker, and authenticated password changes revoke all
+  sessions. Realtime CORS echoes only allowlisted origins and rejects wildcard
+  in production.
+- **OTA installs are explicit and verified.** The APK bundles
+  `@capgo/capacitor-updater` with `autoUpdate: "off"`, so Capgo never installs a
+  bundle on its own. The SPA fetches the declared ZIP, hashes the downloaded
+  bytes, and only then calls `set()` for mandatory or `next()` for optional
+  updates; missing native support fails closed. `notifyAppReady()` marks a good
+  boot and `reset()` is the manual rollback path. The Android compile SDK is 35
+  because Capgo's WorkManager dependency declares that metadata; `targetSdk`
+  remains 34 so runtime behaviour is unchanged.

@@ -66,6 +66,15 @@ COMMON = {
     "CDN_BASE_URL": "http://cdn.localhost:9000",
     "CRYPTO_PROVIDER_BASE_URL": "http://crypto-provider.localhost:4010",
     "FIAT_PROVIDER_BASE_URL": "http://fiat-provider.localhost:4011",
+    # nginx reaches the services over the Docker bridge, so the schema default
+    # (loopback only) would reject the real peer. Keep an operator override but
+    # still match only the immediate socket peer, never the whole XFF chain.
+    "TRUSTED_PROXY_IPS": "${TRUSTED_PROXY_IPS:-127.0.0.1,::1,::ffff:127.0.0.1,172.16.0.0/12}",
+}
+# A wildcard CORS origin is rejected at realtime startup; emitting it from the
+# generator made a freshly regenerated stack crash-loop.
+SERVICE_OVERRIDES = {
+    "realtime": {"CORS_ORIGIN": "https://localhost,http://localhost,http://localhost:5173"},
 }
 
 def base_keys():
@@ -281,6 +290,7 @@ for svc in sorted(port_of):
     # service-scoped scan misses them entirely -- which is why auth and api-gateway
     # both crash-looped on `JWT_ACCESS_SECRET: Required`.
     env.update(COMMON)
+    env.update(SERVICE_OVERRIDES.get(svc, {}))
     env = {k: v for k, v in env.items() if v is not None}
     body = [f"  {svc}:", f"    image: gp/{svc}:local", "    restart: unless-stopped",
             "    networks: [gp]"]

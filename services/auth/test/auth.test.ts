@@ -504,6 +504,26 @@ describe("auth-service", () => {
     await app.close();
   });
 
+  it("revokes all sessions and publishes session.revoked on an authenticated password change", async () => {
+    const app = await buildApp();
+    await app.inject({ method: "POST", url: "/v1/auth/register", payload: registerBody });
+    const sid = repo.sessions[0]!.id;
+    expect(await redis.get(`session:${sid}`)).toBe(repo.users[0]!.id);
+
+    const res = await app.inject({
+      method: "POST",
+      url: "/v1/auth/password/change",
+      headers: { "x-user-id": repo.users[0]!.id },
+      payload: { currentPassword: "supersecret1", newPassword: "newpassword1" },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(repo.sessions[0]!.revoked).toBe(true);
+    expect(await redis.get(`session:${sid}`)).toBeNull();
+    expect(await redis.get(`session:revoked:${sid}`)).not.toBeNull();
+    expect(published).toContainEqual({ type: "session.revoked", payload: { userId: repo.users[0]!.id } });
+    await app.close();
+  });
+
   it("sends an OTP on forgot, resets the password with the code, revokes old sessions", async () => {
     const app = await buildApp();
     await app.inject({ method: "POST", url: "/v1/auth/register", payload: registerBody });

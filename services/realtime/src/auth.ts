@@ -13,6 +13,8 @@ export interface SocketIdentity {
   userId: string;
   username?: string;
   roles: string[];
+  /** Exact verified token, so its expiry can be re-checked on a live socket. */
+  token: string;
   /**
    * Live-session id from the access token. Auth deletes `session:<sid>` on
    * logout, password reset and suspension, so its absence means the token is
@@ -49,6 +51,25 @@ export async function sessionStillLive(
 /** Prefer the gateway's internal header; the upstream URL stays token-free. */
 export function tokenFromGatewayHeader(headers: Record<string, unknown>): string | null {
   return extractToken(headers["x-gateway-token"]);
+}
+
+/**
+ * Re-check everything that can expire or be revoked *after* a socket connects.
+ *
+ * A WebSocket outlives the 15-minute access token it was opened with. The
+ * handshake check alone let a revoked or expired identity keep placing bets and
+ * reading private rooms for hours. The signature cannot change after the
+ * handshake, so re-checking the token's remaining lifetime plus the auth
+ * service's session key is sufficient; both fail closed on an unreadable store
+ * or a token with no usable `exp`.
+ */
+export async function identityStillAuthorized(
+  store: SessionStore | undefined,
+  identity: SocketIdentity,
+): Promise<boolean> {
+  const remaining = secondsUntilExpiry(identity.token);
+  if (remaining === null || remaining <= 0) return false;
+  return sessionStillLive(store, identity);
 }
 
 export type VerifyResult =
@@ -110,6 +131,7 @@ export function verifyHandshakeToken(
         username: typeof claims.username === "string" ? claims.username : undefined,
         roles: [role],
         sessionId: sid,
+        token: raw,
       },
     };
   } catch (err) {

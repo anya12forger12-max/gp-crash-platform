@@ -2,6 +2,7 @@ import { Redis } from "ioredis";
 import pg from "pg";
 import { loadEnv, assertDependenciesReachable } from "@gp/config";
 import { EventBus } from "@gp/event-bus";
+import { idSchema } from "@gp/shared-types";
 import { walletEnvSchema } from "./env.js";
 import { PgWalletRepository } from "./repo.js";
 import { buildWalletService, type WalletService } from "./app.js";
@@ -46,7 +47,15 @@ const app: WalletService = await buildWalletService({
 // failure; a `void` here turns a rejected write into an unhandled rejection,
 // which terminates the service on modern Node instead of reaching the DLQ.
 const stopConsuming = await bus.subscribe(
-  (envelope) => app.handleUserRegistered(envelope.payload),
+  async (envelope) => {
+    // `user_id` is a uuid column. Passing an arbitrary string to Postgres
+    // raises 22P02, which the retry loop would replay five times before
+    // dead-lettering. Validate at the boundary so a malformed event is still
+    // dead-lettered, but never reaches the driver.
+    const parsed = idSchema.safeParse((envelope.payload as { userId?: unknown })?.userId);
+    if (!parsed.success) throw new Error("user.registered payload has an invalid userId");
+    await app.handleUserRegistered({ userId: parsed.data });
+  },
   ["user.registered"],
   {
     group: "wallet-consumers",

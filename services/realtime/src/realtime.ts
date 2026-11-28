@@ -17,8 +17,16 @@ import {
   type LegacyStateEvent,
   type LegacyStateFanout,
 } from "./aviator.js";
-import { tokenFromGatewayHeader, verifyHandshakeToken, sessionStillLive, type SessionStore, type SocketIdentity } from "./auth.js";
-import { realtimeCorsOrigins, type RealtimeEnv } from "./env.js";
+import {
+  identityStillAuthorized,
+  sessionStillLive,
+  tokenFromGatewayHeader,
+  verifyHandshakeToken,
+  type SessionStore,
+  type SocketIdentity,
+} from "./auth.js";
+import { allowedOrigin, parseOrigins } from "./cors.js";
+import type { RealtimeEnv } from "./env.js";
 import { HttpGameClient, isValidAmount, isValidBetId, type GameClient } from "./game-client.js";
 
 /**
@@ -247,7 +255,6 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
   const feed = new BoundedFeed(env.FEED_MAX);
   const chatHistory: Array<{ username: string; text: string; at: number }> = [];
   const CHAT_MAX = 100;
-  const corsOrigins = realtimeCorsOrigins(env);
 
   /**
    * Process-wide for this gateway instance: the number of legacy sockets that
@@ -265,11 +272,20 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
     pendingLegacyCount = Math.max(0, pendingLegacyCount - 1);
   };
 
+  // The socket handshake is a browser cross-origin request too. Echo only
+  // allowlisted origins (with credentials); a wildcard here would let any site
+  // open a player socket and read the live feed.
+  const corsOrigins = parseOrigins(env.CORS_ORIGIN, env.NODE_ENV === "production");
+  const socketCors = {
+    origin: (origin: string | undefined, callback: (err: Error | null, allow: boolean) => void) =>
+      callback(null, allowedOrigin(origin, corsOrigins) !== null),
+    credentials: true,
+  };
   const io = opts.createServer
     ? opts.createServer(opts.httpServer)
     : opts.httpServer
-      ? new Server(opts.httpServer, { cors: { origin: corsOrigins, credentials: true } })
-      : new Server({ cors: { origin: corsOrigins, credentials: true } });
+      ? new Server(opts.httpServer, { cors: socketCors })
+      : new Server({ cors: socketCors });
 
   /**
    * The legacy Aviator client translates game frames, not platform rules: it
@@ -398,18 +414,49 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
     socket.onAny(onAny);
 
     const heartbeat = setInterval(() => {
-      if (now() - lastSeen.at > env.STALE_SOCKET_MS) {
-        log.warn({ userId: avatar, socketId: socket.id }, "disconnecting stale socket");
-        socket.disconnect(true);
-        return;
-      }
-      socket.emit("server:ping", { at: now() });
+      void (async () => {
+        // Auth revokes `session:<sid>` on logout, reset and suspension, and an
+        // access token is only valid for 15 minutes. A socket can stay open far
+        // longer than either, so the handshake verdict must be refreshed on a
+        // timer as well -- not just when the client happens to send a bet.
+        const liveIdentity = socket.data.identity as SocketIdentity | undefined;
+        if (liveIdentity && !(await identityStillAuthorized(opts.sessionStore, liveIdentity))) {
+          log.warn({ userId: liveIdentity.userId, socketId: socket.id }, "disconnecting socket with expired session");
+          socket.emit("session:revoked", {});
+          socket.disconnect(true);
+          return;
+        }
+        if (now() - lastSeen.at > env.STALE_SOCKET_MS) {
+          log.warn({ userId: avatar, socketId: socket.id }, "disconnecting stale socket");
+          socket.disconnect(true);
+          return;
+        }
+        socket.emit("server:ping", { at: now() });
+      })();
     }, env.HEARTBEAT_MS);
 
     socket.on("disconnect", () => {
       clearInterval(heartbeat);
       socket.offAny(onAny);
     });
+
+    /**
+     * Re-authorize an identity that was verified at the handshake (or at
+     * `enterRoom`) before any action that uses it. The cached identity alone is
+     * not authoritative: the session can be revoked or the token can expire
+     * while the socket stays open. Both failure modes end the connection so a
+     * client cannot keep retrying against a dead identity.
+     */
+    const requireLive = async (id: SocketIdentity, ack?: Ack): Promise<boolean> => {
+      if (await identityStillAuthorized(opts.sessionStore, id)) return true;
+      log.warn({ userId: id.userId, socketId: socket.id }, "refusing event: session revoked or expired");
+      socket.emit("session:revoked", {});
+      if (typeof ack === "function") {
+        ack({ ok: false, reason: "session revoked or expired", code: ERROR_CODES.UNAUTHORIZED });
+      }
+      socket.disconnect(true);
+      return false;
+    };
 
     /**
      * Per-connection event budget.
@@ -501,7 +548,7 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
                * `x-legacy-token`; the gateway verifies the signature before it
                * uses the id to query this player's settled bets.
                */
-              const viewToken = mintLegacyViewToken(env.JWT_ACCESS_SECRET, verified.userId);
+              const viewToken = mintLegacyViewToken(env.JWT_ACCESS_SECRET, verified.userId, verified.sessionId);
               socket.data.legacyViewToken = viewToken;
               if (typeof ack === "function") ack({ ok: true, viewToken });
             })
@@ -518,7 +565,10 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
           socket.emit(AVIATOR_SERVER_EVENTS.error, { index: "f", message: "not authenticated" });
           return;
         }
-        void aviator.playBet(socket, legacyIdentity, raw);
+        const id = legacyIdentity;
+        void requireLive(id).then((ok) => {
+          if (ok) void aviator.playBet(socket, id, raw);
+        });
       });
 
       socket.on(AVIATOR_CLIENT_EVENTS.cashOut, (raw: unknown) => {
@@ -527,7 +577,10 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
           socket.emit(AVIATOR_SERVER_EVENTS.error, { index: "f", message: "not authenticated" });
           return;
         }
-        void aviator.cashOut(socket, legacyIdentity, raw);
+        const id = legacyIdentity;
+        void requireLive(id).then((ok) => {
+          if (ok) void aviator.cashOut(socket, id, raw);
+        });
       });
 
       return;
@@ -553,26 +606,35 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
     // ---- client intents ----
     socket.on(CLIENT_EVENTS.betPlace, (raw: unknown, ack?: Ack) => {
       if (!withinBudget(ack)) return;
-      void placeBet(player, raw, ack);
+      void requireLive(player, ack).then((ok) => {
+        if (ok) void placeBet(player, raw, ack);
+      });
     });
     socket.on(CLIENT_EVENTS.betCashout, (raw: unknown, ack?: Ack) => {
       if (!withinBudget(ack)) return;
-      void betTransition(player, raw, ack, "cashout");
+      void requireLive(player, ack).then((ok) => {
+        if (ok) void betTransition(player, raw, ack, "cashout");
+      });
     });
     socket.on(CLIENT_EVENTS.betCancel, (raw: unknown, ack?: Ack) => {
       if (!withinBudget(ack)) return;
-      void betTransition(player, raw, ack, "cancel");
+      void requireLive(player, ack).then((ok) => {
+        if (ok) void betTransition(player, raw, ack, "cancel");
+      });
     });
 
     socket.on(CLIENT_EVENTS.chatSend, (raw: unknown) => {
       if (!withinBudget()) return;
-      const p = (raw ?? {}) as { message?: unknown };
-      const text = typeof p.message === "string" ? p.message.trim().slice(0, 200) : "";
-      if (!text) return;
-      const entry = { username: anonFor(player.userId), text, at: now() };
-      chatHistory.push(entry);
-      if (chatHistory.length > CHAT_MAX) chatHistory.splice(0, chatHistory.length - CHAT_MAX);
-      io.to(GAME_ROOM).emit(SERVER_EVENTS.chatMessage, entry);
+      void requireLive(player).then((ok) => {
+        if (!ok) return;
+        const p = (raw ?? {}) as { message?: unknown };
+        const text = typeof p.message === "string" ? p.message.trim().slice(0, 200) : "";
+        if (!text) return;
+        const entry = { username: anonFor(player.userId), text, at: now() };
+        chatHistory.push(entry);
+        if (chatHistory.length > CHAT_MAX) chatHistory.splice(0, chatHistory.length - CHAT_MAX);
+        io.to(GAME_ROOM).emit(SERVER_EVENTS.chatMessage, entry);
+      });
     });
 
     /**
@@ -593,19 +655,22 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
     socket.on(CLIENT_EVENTS.pokerJoin, (raw: unknown, ack?: Ack) => {
       lastSeen.at = now();
       if (!withinBudget(ack)) return;
-      const p = (raw ?? {}) as { tableId?: unknown };
-      if (typeof p.tableId !== "string" || p.tableId.length === 0 || p.tableId.length > 64) {
-        if (typeof ack === "function") {
-          ack({ ok: false, reason: "tableId required", code: ERROR_CODES.VALIDATION_ERROR });
+      void requireLive(player, ack).then((ok) => {
+        if (!ok) return;
+        const p = (raw ?? {}) as { tableId?: unknown };
+        if (typeof p.tableId !== "string" || p.tableId.length === 0 || p.tableId.length > 64) {
+          if (typeof ack === "function") {
+            ack({ ok: false, reason: "tableId required", code: ERROR_CODES.VALIDATION_ERROR });
+          }
+          return;
         }
-        return;
-      }
-      if (followedTable && followedTable !== p.tableId) {
-        void socket.leave(`poker:${followedTable}`);
-      }
-      followedTable = p.tableId;
-      void socket.join(`poker:${p.tableId}`);
-      if (typeof ack === "function") ack({ ok: true });
+        if (followedTable && followedTable !== p.tableId) {
+          void socket.leave(`poker:${followedTable}`);
+        }
+        followedTable = p.tableId;
+        void socket.join(`poker:${p.tableId}`);
+        if (typeof ack === "function") ack({ ok: true });
+      });
     });
 
     async function placeBet(id: SocketIdentity, raw: unknown, ack?: Ack): Promise<void> {
@@ -963,16 +1028,19 @@ export function makeToken(secret: string, userId: string, ttlSeconds = 3600): st
 export const LEGACY_VIEW_TOKEN_TTL_SECONDS = 15 * 60;
 
 /**
- * Scoped history-view credential for the legacy Aviator client. It carries only
- * the authenticated userId and a distinct `type`, so the gateway can accept it
- * on `/api/my-info` without treating it as a full player access token.
+ * Scoped history-view credential for the legacy Aviator client. It carries the
+ * authenticated userId, a distinct `type` and the live session id, so the
+ * gateway can accept it on `/api/my-info` without treating it as a full player
+ * access token -- and can revoke it immediately with `session:<sid>` instead of
+ * letting it live out its full 15-minute TTL after logout.
  */
 export function mintLegacyViewToken(
   secret: string,
   userId: string,
+  sessionId: string,
   ttlSeconds = LEGACY_VIEW_TOKEN_TTL_SECONDS,
 ): string {
-  return jwt.sign({ sub: userId, type: LEGACY_VIEW_TOKEN_TYPE }, secret, {
+  return jwt.sign({ sub: userId, sid: sessionId, type: LEGACY_VIEW_TOKEN_TYPE }, secret, {
     algorithm: "HS256",
     issuer: "gp-auth",
     expiresIn: ttlSeconds,

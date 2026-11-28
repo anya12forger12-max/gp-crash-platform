@@ -15,7 +15,9 @@ import {
   resolveNetwork,
   verifyWebhookSignature,
   withdrawalStatus,
+  withdrawalReversalKey,
 } from "../src/payment.js";
+import { processReversalOutbox } from "../src/reversal.js";
 
 const CRYPTO_SECRET = "crypto-provider-hmac-secret-1";
 const FIAT_SECRET = "fiat-provider-hmac-secret-12";
@@ -135,8 +137,11 @@ describe("payment service HTTP", () => {
     balanceLookupFails = false;
   });
 
-  const build = (wallet: boolean = true) =>
-    buildPaymentService({
+  const build = (wallet: boolean = true) => {
+    // Model Wallet's own idempotency ledger: a key that committed once is a
+    // no-op on replay even when the caller receives another 2xx response.
+    const paidCreditKeys = new Set<string>();
+    return buildPaymentService({
       env,
       repo,
       // keep the suite off the network: the rate limiter must not need a real Redis
@@ -144,7 +149,10 @@ describe("payment service HTTP", () => {
       wallet: wallet
         ? {
             credit: async (input) => {
-                credits.push({ userId: input.userId, amount: input.amount, idempotencyKey: input.idempotencyKey });
+                if (!paidCreditKeys.has(input.idempotencyKey)) {
+                  credits.push({ userId: input.userId, amount: input.amount, idempotencyKey: input.idempotencyKey });
+                  if (!credits.fail) paidCreditKeys.add(input.idempotencyKey);
+                }
                 return !credits.fail;
               },
             // risk scoring needs the real balance; a failed read must fail the withdrawal
@@ -170,6 +178,7 @@ describe("payment service HTTP", () => {
       },
       addressSeed: "test-seed",
     });
+  };
 
   const sign = (body: unknown, secret: string) =>
     createHmac("sha256", secret).update(JSON.stringify(body)).digest("hex");
@@ -321,6 +330,66 @@ describe("payment service HTTP", () => {
     await app.close();
   });
 
+  it("returns the persisted address and matching QR on a same-key crypto replay", async () => {
+    const app = await build();
+    const payload = { coin: "USDT", network: "TRC20", idempotencyKey: "deposit-replay-key" };
+    const a = await app.inject({ method: "POST", url: "/v1/payments/deposit/crypto", headers: user, payload });
+    const b = await app.inject({ method: "POST", url: "/v1/payments/deposit/crypto", headers: user, payload });
+    expect(a.statusCode).toBe(201);
+    expect(b.statusCode).toBe(201);
+    expect(a.json().data).toMatchObject({
+      paymentId: b.json().data.paymentId,
+      address: b.json().data.address,
+      qrData: b.json().data.qrData,
+    });
+    expect(b.json().data.qrData).toBe(`USDT:TRC20:${b.json().data.address}`);
+    expect(repo.addresses).toHaveLength(1);
+    expect((await repo.findById(a.json().data.paymentId))?.cryptoAddress).toBe(a.json().data.address);
+    await app.close();
+  });
+
+  it("returns one address for concurrent same-key crypto requests", async () => {
+    const app = await build();
+    const payload = { coin: "USDT", network: "TRC20", idempotencyKey: "deposit-concurrent-key" };
+    const [a, b] = await Promise.all([
+      app.inject({ method: "POST", url: "/v1/payments/deposit/crypto", headers: user, payload }),
+      app.inject({ method: "POST", url: "/v1/payments/deposit/crypto", headers: user, payload }),
+    ]);
+    expect(a.statusCode).toBe(201);
+    expect(b.statusCode).toBe(201);
+    expect(a.json().data.paymentId).toBe(b.json().data.paymentId);
+    expect(a.json().data.address).toBe(b.json().data.address);
+    expect(a.json().data.qrData).toBe(b.json().data.qrData);
+    expect(repo.addresses).toHaveLength(1);
+    await app.close();
+  });
+
+  it("credits once when a webhook arrives for a replayed deposit address", async () => {
+    const app = await build();
+    const payload = { coin: "USDT", network: "TRC20", idempotencyKey: "deposit-webhook-replay" };
+    const a = await app.inject({ method: "POST", url: "/v1/payments/deposit/crypto", headers: user, payload });
+    const replay = await app.inject({ method: "POST", url: "/v1/payments/deposit/crypto", headers: user, payload });
+    const address = a.json().data.address;
+    expect(replay.json().data.address).toBe(address);
+    const event = { eventId: "evt-replay-1", paymentId: a.json().data.paymentId, amount: "12", confirmations: 20, network: "TRX", txHash: "0x replayed", address };
+    const first = await app.inject({
+      method: "POST", url: "/v1/payments/webhook/crypto",
+      headers: { "x-signature": sign(event, CRYPTO_SECRET) }, payload: event,
+    });
+    expect(first.json().data).toMatchObject({ processed: true, credited: true });
+    const repeated = { ...event, eventId: "evt-replay-2" };
+    const redelivery = await app.inject({
+      method: "POST", url: "/v1/payments/webhook/crypto",
+      headers: { "x-signature": sign(repeated, CRYPTO_SECRET) }, payload: repeated,
+    });
+    // A redelivery is retried but the wallet key is the payment id, so the
+    // second credit is a no-op at Wallet rather than a second balance change.
+    expect(redelivery.json().data).toMatchObject({ processed: true, credited: true });
+    expect(credits).toHaveLength(1);
+    expect(credits[0]?.amount).toBe("12.00000000");
+    await app.close();
+  });
+
   it("does NOT credit the wallet below the confirmation threshold", async () => {
     const app = await build();
     const dep = await app.inject({ method: "POST", url: "/v1/payments/deposit/crypto", headers: user, payload: { coin: "USDT", network: "TRC20" } });
@@ -426,7 +495,7 @@ describe("payment service HTTP", () => {
     await app.close();
   });
 
-  it("refuses a withdrawal the balance cannot cover, and records nothing", async () => {
+  it("refuses a withdrawal the balance cannot cover and records a failed row", async () => {
     const app = await build();
     debits.fail = true;
     const res = await app.inject({
@@ -434,8 +503,13 @@ describe("payment service HTTP", () => {
       payload: { method: "crypto", amount: "50.00000000", destination: { address: "0xabc" } },
     });
     expect(res.statusCode).toBe(422);
-    // no withdrawal row the operator could pay out against money that was never taken
-    expect(repo.payments.filter((x) => x.direction === "withdrawal")).toHaveLength(0);
+    // The row is persisted first, but a failed debit moved no money, so it can
+    // be terminalised immediately with no reversal work.
+    const rows = repo.payments.filter((x) => x.direction === "withdrawal");
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.status).toBe("failed");
+    expect(payouts).toHaveLength(0);
+    expect(repo.reversals).toHaveLength(0);
     await app.close();
   });
 
@@ -1006,22 +1080,96 @@ describe("payment service HTTP", () => {
     await app.close();
   });
 
-  it("returns a provisional debit when the withdrawal row cannot be persisted", async () => {
+  it("does not debit before the withdrawal row is persisted", async () => {
     const app = await build();
-    const originalCreate = repo.create.bind(repo);
-    repo.create = async () => {
-      throw new Error("payments database unavailable");
-    };
+    repo.createError = new Error("payments database unavailable");
     const res = await app.inject({
       method: "POST", url: "/v1/payments/withdraw", headers: user,
       payload: { method: "crypto", amount: "50", destination: { address: "TXYZ" } },
     });
     expect(res.statusCode).toBeGreaterThanOrEqual(500);
     expect(repo.payments).toHaveLength(0);
+    expect(debits).toHaveLength(0);
+    expect(credits).toHaveLength(0);
+    expect(repo.reversals).toHaveLength(0);
+    await app.close();
+  });
+
+  it("keeps a withdrawal retryable when the reversal credit returns false", async () => {
+    const app = await build();
+    const idempotencyKey = randomUUID();
+    credits.fail = true;
+    payouts.fail = true;
+    const failed = await app.inject({
+      method: "POST", url: "/v1/payments/withdraw", headers: { ...user, "idempotency-key": idempotencyKey },
+      payload: { method: "crypto", amount: "50", destination: { address: "TXYZ" } },
+    });
+    expect(failed.statusCode).toBe(502);
+    const row = repo.payments.find((p) => p.direction === "withdrawal")!;
+    // A false reversal is not confirmation: no money has been guaranteed back.
+    expect(row.status).toBe("pending");
+    expect(repo.reversals).toHaveLength(1);
+    expect(repo.reversals[0]).toMatchObject({ status: "pending", paymentId: row.id });
+    expect(repo.reversals[0]!.idempotencyKey).toBe(withdrawalReversalKey(row.id));
+
+    credits.fail = false;
+    const drained = await processReversalOutbox(repo, {
+      credit: async (input) => {
+        credits.push({ userId: input.userId, amount: input.amount, idempotencyKey: input.idempotencyKey });
+        return !credits.fail;
+      },
+    });
+    expect(drained).toEqual({ claimed: 1, completed: 1, pending: 0 });
+    expect((await repo.findById(row.id))?.status).toBe("failed");
+    expect(repo.reversals[0]!.status).toBe("done");
+    // One failed attempt and one confirmed retry, both under the persisted key.
+    expect(credits.filter((c) => c.idempotencyKey === withdrawalReversalKey(row.id))).toHaveLength(2);
+    await app.close();
+  });
+
+  it("replays a failed provider withdrawal without a second debit or payout", async () => {
+    const app = await build();
+    const idempotencyKey = randomUUID();
+    credits.fail = true;
+    payouts.fail = true;
+    const first = await app.inject({
+      method: "POST", url: "/v1/payments/withdraw", headers: { ...user, "idempotency-key": idempotencyKey },
+      payload: { method: "crypto", amount: "50", destination: { address: "TXYZ" } },
+    });
+    expect(first.statusCode).toBe(502);
+    const row = repo.payments.find((p) => p.direction === "withdrawal")!;
+    const replay = await app.inject({
+      method: "POST", url: "/v1/payments/withdraw", headers: { ...user, "idempotency-key": idempotencyKey },
+      payload: { method: "crypto", amount: "50", destination: { address: "TXYZ" } },
+    });
+    expect(replay.statusCode).toBe(201);
+    expect(replay.json().data.paymentId).toBe(row.id);
     expect(debits).toHaveLength(1);
-    expect(credits).toHaveLength(1);
-    expect(credits[0]?.idempotencyKey).toMatch(/^withdrawal-reversal:/);
-    repo.create = originalCreate;
+    expect(payouts).toHaveLength(1);
+    expect(debits[0]?.idempotencyKey).toBe(`withdrawal:${row.id}`);
+    await app.close();
+  });
+
+  it("gives a concurrent same-key withdrawal loser no unpersisted debit", async () => {
+    const app = await build();
+    const idempotencyKey = randomUUID();
+    const [a, b] = await Promise.all([
+      app.inject({
+        method: "POST", url: "/v1/payments/withdraw", headers: { ...user, "idempotency-key": idempotencyKey },
+        payload: { method: "crypto", amount: "50", destination: { address: "TXYZ" } },
+      }),
+      app.inject({
+        method: "POST", url: "/v1/payments/withdraw", headers: { ...user, "idempotency-key": idempotencyKey },
+        payload: { method: "crypto", amount: "50", destination: { address: "TXYZ" } },
+      }),
+    ]);
+    expect(a.statusCode).toBe(201);
+    expect(b.statusCode).toBe(201);
+    expect(a.json().data.paymentId).toBe(b.json().data.paymentId);
+    const rows = repo.payments.filter((p) => p.direction === "withdrawal");
+    expect(rows).toHaveLength(1);
+    expect(debits).toHaveLength(1);
+    expect(debits[0]?.idempotencyKey).toBe(`withdrawal:${rows[0]!.id}`);
     await app.close();
   });
 });

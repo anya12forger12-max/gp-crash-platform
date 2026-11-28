@@ -511,6 +511,27 @@ describe("admin-risk-service", () => {
   });
 
   describe("config", () => {
+    it("internal config read requires the service token", async () => {
+      const app = await build();
+      await repo.setConfig({ key: "house_edge", value: 0.01, updatedBy: "seed" });
+      const ok = await app.inject({
+        method: "GET",
+        url: "/v1/admin/internal/config/house_edge",
+        headers: { "x-service-token": env.SERVICE_TOKEN },
+      });
+      expect(ok.statusCode).toBe(200);
+      expect(ok.json().data.value).toBe(0.01);
+
+      const bad = await app.inject({
+        method: "GET",
+        url: "/v1/admin/internal/config/house_edge",
+        headers: { "x-service-token": "wrong-token" },
+      });
+      expect(bad.statusCode).toBe(401);
+      expect(bad.json().error.code).toBe("UNAUTHORIZED");
+      await app.close();
+    });
+
     it("superadmin lists and updates config, publishing config.updated", async () => {
       const app = await build();
       const seed = await seedAdmin(repo, { role: "superadmin" });

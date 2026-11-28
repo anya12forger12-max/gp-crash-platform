@@ -29,6 +29,7 @@ import {
 } from "./payment.js";
 import { scoreWithdrawal } from "./risk.js";
 import { idempotencyFingerprint, idempotencyMatches, type IdempotencyPayload } from "./idempotency.js";
+import { attemptReversal, queueReversal } from "./reversal.js";
 
 declare module "fastify" {
   interface FastifyRequest {
@@ -215,34 +216,62 @@ export async function buildPaymentService(deps: PaymentAppDeps): Promise<Fastify
   };
 
   /**
+   * Persist reversal work before attempting it, and keep the payment in the
+   * retryable `pending` state until Wallet confirms the credit. Previously the
+   * refund was a log-only best effort and the row went straight to `failed` --
+   * a wallet outage permanently took the player's money. The outbox row is
+   * keyed by the persisted payment id, so every retry replays the same Wallet
+   * idempotency key.
+   */
+  const recordFailedPayout = async (row: PaymentRow, reason: string, req: FastifyRequest): Promise<void> => {
+    const wallet = deps.wallet;
+    const job = await queueReversal(repo, {
+      paymentId: row.id,
+      userId: row.userId,
+      amount: row.amount,
+      idempotencyKey: withdrawalReversalKey(row.id),
+    });
+    if (job.status === "done") return;
+    const current = await repo.findById(row.id);
+    if (current?.status !== "failed" && current?.status !== "completed") {
+      await repo.setStatus(row.id, "pending", { providerRef: reason });
+    }
+    if (!wallet) {
+      req.log.error({ paymentId: row.id }, "wallet not configured; reversal queued for retry");
+      return;
+    }
+    const confirmed = await attemptReversal(repo, wallet, job);
+    if (!confirmed) req.log.warn({ paymentId: row.id }, "reversal unconfirmed; durable outbox will retry");
+  };
+
+  /**
    * Debit, pay out via the provider, and only then mark the withdrawal completed.
    *
-   * Marking `approved` at the end of the old review route left a row that looked
-   * paid but had no payout call at all. The wallet debit alone did not send money
-   * anywhere. A failed payout is reversed back into the wallet and recorded as
-   * `failed`, so an operator can never treat the row as a settled obligation.
+   * The withdrawal row is persisted before this helper runs, so every money
+   * leg is keyed by the committed payment id. A provider failure does not
+   * terminalise the row: it becomes reversal work that is retried until Wallet
+   * confirms the refund.
    */
   const fulfilWithdrawal = async (
     row: PaymentRow,
     req: FastifyRequest,
-    /** The request path debits before creating the row so a failed debit records nothing. */
-    debitAlreadyTaken = false,
   ): Promise<{ ok: true } | { ok: false; status: number; code: string; message: string }> => {
     const wallet = deps.wallet;
     if (!wallet || !deps.payout) {
       req.log.error({ paymentId: row.id }, "payout or wallet not configured for withdrawal");
       return { ok: false, status: 503, code: ERROR_CODES.SERVICE_UNAVAILABLE, message: "payout rail unavailable" };
     }
-    if (!debitAlreadyTaken) {
-      const taken = await wallet.debit({
-        userId: row.userId,
-        amount: row.amount,
-        type: "withdrawal",
-        idempotencyKey: withdrawalDebitKey(row.id),
-      });
-      if (!taken.ok) {
-        return { ok: false, status: 422, code: taken.code ?? ERROR_CODES.INSUFFICIENT_FUNDS, message: taken.message ?? "withdrawal could not be taken" };
-      }
+    const taken = await wallet.debit({
+      userId: row.userId,
+      amount: row.amount,
+      type: "withdrawal",
+      idempotencyKey: withdrawalDebitKey(row.id),
+    });
+    if (!taken.ok) {
+      // No money moved, so unlike a failed reversal this may be terminalised
+      // immediately. The row exists because it is written before the debit.
+      await repo.setStatus(row.id, "failed", { providerRef: taken.code ?? "withdrawal_debit_failed" });
+      return { ok: false, status: 422, code: taken.code ?? ERROR_CODES.INSUFFICIENT_FUNDS, message: taken.message ?? "withdrawal could not be taken" };
     }
     const result = await deps.payout.send({
       paymentId: row.id,
@@ -254,38 +283,11 @@ export async function buildPaymentService(deps: PaymentAppDeps): Promise<Fastify
       destination: row.destination,
     });
     if (!result.ok) {
-      // The player's money has left the wallet but no payout reached them. Put
-      // it back with a stable key; a retry can then try the provider again
-      // without either doubling the credit or losing the funds.
-      const reversed = await wallet.credit({
-        userId: row.userId,
-        amount: row.amount,
-        type: "withdrawal_reversal",
-        referenceType: "payment",
-        referenceId: row.id,
-        idempotencyKey: withdrawalReversalKey(row.id),
-      });
-      if (!reversed) req.log.error({ paymentId: row.id }, "withdrawal reversal credit failed; manual reconciliation required");
-      await repo.setStatus(row.id, "failed", { providerRef: result.code ?? "payout_failed" });
+      await recordFailedPayout(row, result.code ?? "payout_failed", req);
       return { ok: false, status: 502, code: ERROR_CODES.SERVICE_UNAVAILABLE, message: result.message ?? "provider payout failed" };
     }
     await repo.setStatus(row.id, "completed", { providerRef: result.providerRef ?? withdrawalPayoutKey(row.id) });
     return { ok: true };
-  };
-
-  /** Return a provisional debit whose withdrawal row was never created. */
-  const releaseProvisionalDebit = async (paymentId: string, amount: string, userId: string, req: FastifyRequest) => {
-    const wallet = deps.wallet;
-    if (!wallet) return;
-    const restored = await wallet.credit({
-      userId,
-      amount,
-      type: "withdrawal_reversal",
-      referenceType: "payment",
-      referenceId: paymentId,
-      idempotencyKey: withdrawalReversalKey(paymentId),
-    });
-    if (!restored) req.log.error({ paymentId }, "provisional withdrawal debit could not be restored");
   };
 
   const app = Fastify({ logger: { level: env.LOG_LEVEL }, genReqId: () => randomUUID() });
@@ -389,6 +391,30 @@ export async function buildPaymentService(deps: PaymentAppDeps): Promise<Fastify
     return idempotencyMatches(created, expected) ? created : null;
   };
 
+  /**
+   * Serialise lookup + allocate + create per idempotency key inside this
+   * instance. Two same-key clicks must not each derive an address before either
+   * sees the existing payment. Across instances the unique index on
+   * `idempotency_key` is still the final guard; `repo.create` returns the
+   * committed row to the loser, and the caller returns THAT row's address.
+   */
+  const keyLocks = new Map<string, Promise<void>>();
+  const withIdempotencyLock = async <T>(key: string | null, work: () => Promise<T>): Promise<T> => {
+    if (!key) return work();
+    const previous = keyLocks.get(key) ?? Promise.resolve();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const tail = previous.then(() => gate);
+    keyLocks.set(key, tail);
+    await previous;
+    try {
+      return await work();
+    } finally {
+      release();
+      if (keyLocks.get(key) === tail) keyLocks.delete(key);
+    }
+  };
+
   app.get("/health", async () => ({ status: "ok", service: "payment" }));
   app.get("/ready", async (_req, reply) => {
     try {
@@ -422,47 +448,48 @@ export async function buildPaymentService(deps: PaymentAppDeps): Promise<Fastify
         amount: "0", // the real amount arrives with the confirmed tx
         provider: "crypto",
       };
-      // Look before allocating: a retry that lost the first response must be
-      // told to fund the address attached to the original payment, not a fresh
-      // one the webhook would later reject as an address mismatch.
-      const prior = idempotencyKey ? await repo.findByIdempotencyKey(idempotencyKey) : null;
-      if (prior && !idempotencyMatches(prior, expected)) return conflictDeny(reply);
+      const payment = await withIdempotencyLock(idempotencyKey, async (): Promise<PaymentRow | null> => {
+        // Look before allocating: a retry that lost the first response must be
+        // told to fund the address attached to the original payment, not a fresh
+        // one the webhook would later reject as an address mismatch.
+        const existing = idempotencyKey ? await repo.findByIdempotencyKey(idempotencyKey) : null;
+        if (existing) {
+          return idempotencyMatches(existing, expected) ? existing : null;
+        }
 
-      let address = prior?.cryptoAddress ?? null;
-      if (!address) {
         // One locked step: reserve the index, derive the address from it, and
         // store it. Splitting these is the race that handed two concurrent
         // deposits the same address.
-        const issued = await repo.allocateAddress(
+        const { address } = await repo.allocateAddress(
           { userId, ...resolved },
           (index) => deriveDepositAddress(userId, resolved.coin, resolved.network, index, seed),
         );
-        address = issued.address;
-      }
-
-      const payment = await withIdempotency(idempotencyKey, expected, () =>
-        repo.create({
-          userId,
-          direction: "deposit",
-          method: "crypto",
-          currency: resolved.coin,
-          amount: expected.amount,
+        return repo.create({
+          ...expected,
           status: "pending",
           provider: "crypto",
           cryptoAddress: address,
           idempotencyKey,
           idempotencyFingerprint: idempotencyFingerprint(expected),
-        }),
-      );
+        });
+      });
       if (!payment) return conflictDeny(reply);
-      const issuedAddress = payment.cryptoAddress ?? address;
+
+      // Always report the address the payment actually persisted. A concurrent
+      // same-key loser may have derived a different one before the unique index
+      // handed it the winner's row; returning its local address would recreate
+      // the replay bug without the HTTP race.
+      const address = payment.cryptoAddress;
+      if (!address) {
+        return deny(reply, 503, ERROR_CODES.SERVICE_UNAVAILABLE, "deposit address unavailable");
+      }
       return reply.code(201).send(
         success(
           {
             paymentId: payment.id,
-            address: issuedAddress,
+            address,
             // QR payload: coin + network + address, so a wallet can pre-fill
-            qrData: `${resolved.coin}:${resolved.network}:${issuedAddress}`,
+            qrData: `${resolved.coin}:${resolved.network}:${address}`,
             requiredConfirmations: required[canonicalNetwork(resolved.network)] ?? 3,
             expiresInSeconds: 3600,
           },
@@ -643,57 +670,48 @@ export async function buildPaymentService(deps: PaymentAppDeps): Promise<Fastify
         return deny(reply, 503, ERROR_CODES.SERVICE_UNAVAILABLE, "payout rail unavailable");
       }
       const paymentId = randomUUID();
-      if (isAutoApproved(status)) {
-        const taken = await wallet.debit({
-          userId: req.payment!.userId,
-          amount,
-          type: "withdrawal",
-          idempotencyKey: withdrawalDebitKey(paymentId),
-        });
-        if (!taken.ok) {
-          // the money stays with the player and no withdrawal is recorded, so this cannot
-          // become a "withdrawal approved" row an operator would pay out
-          return deny(reply, 422, taken.code ?? ERROR_CODES.INSUFFICIENT_FUNDS, taken.message ?? "withdrawal could not be taken");
-        }
-      }
-      let payment: PaymentRow | null;
+      /**
+       * Row first, money second. The old path debited under a local random id
+       * and only then inserted the payment; a DB failure or crash in between
+       * stranded the debit with no row to reverse against. Now the committed
+       * payment id owns every wallet/provider idempotency key.
+       */
+      let payment: PaymentRow;
       try {
-        payment = await withIdempotency(idempotencyKey, expected, () =>
-          repo.create({
-            id: paymentId,
-            ...expected,
-            status,
-            idempotencyKey,
-            idempotencyFingerprint: idempotencyFingerprint(expected),
-          }),
+        payment = await repo.create({
+          id: paymentId,
+          ...expected,
+          status,
+          idempotencyKey,
+          idempotencyFingerprint: idempotencyFingerprint(expected),
+        });
+      } catch {
+        // Nothing has been debited yet, so there is no provisional money to
+        // release and no durable work to record. A retry starts cleanly.
+        throw new Error("withdrawal could not be persisted before any money moved");
+      }
+      // The unique index returns the committed row to a concurrent same-key
+      // loser. Compare THAT row's fingerprint before replaying it, so a racing
+      // request with a different payload cannot inherit this response.
+      if (!idempotencyMatches(payment, expected)) return conflictDeny(reply);
+      if (payment.id !== paymentId) {
+        // A concurrent same-key request won the unique-index race. Its row is
+        // the one that owns the money legs; never debit under our unpersisted
+        // local id. The winner (or its replay) completes the payment.
+        return reply.code(201).send(
+          success(
+            {
+              paymentId: payment.id,
+              status: payment.status,
+              requiresApproval: payment.status === "awaiting_approval" || payment.status === "awaiting_second_approval",
+            },
+            reqId(req),
+          ),
         );
-      } catch (err) {
-        // A DB failure after the provisional debit must not strand the player's
-        // money under a payment id that was never persisted.
-        const persisted = await repo.findById(paymentId).catch(() => null);
-        if (!persisted && isAutoApproved(status)) {
-          await releaseProvisionalDebit(paymentId, amount, req.payment!.userId, req);
-        }
-        throw err;
-      }
-      if (!payment) {
-        // A conflicting concurrent replay won the key after our provisional
-        // debit; give that debit back instead of leaving an orphan charge.
-        if (isAutoApproved(status)) {
-          await releaseProvisionalDebit(paymentId, amount, req.payment!.userId, req);
-        }
-        return conflictDeny(reply);
-      }
-      if (payment.id !== paymentId && isAutoApproved(status)) {
-        // A concurrent request with the same idempotency key won the race. Our
-        // debit used a different provisional id; give it back before replaying
-        // the row that actually exists.
-        await releaseProvisionalDebit(paymentId, amount, req.payment!.userId, req);
       }
       let finalStatus = payment.status;
       if (isAutoApproved(payment.status)) {
-        const debitAlreadyTaken = payment.id === paymentId;
-        const fulfilled = await fulfilWithdrawal(payment, req, debitAlreadyTaken);
+        const fulfilled = await fulfilWithdrawal(payment, req);
         if (!fulfilled.ok) {
           return deny(reply, fulfilled.status, fulfilled.code, fulfilled.message);
         }

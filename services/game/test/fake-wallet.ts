@@ -14,6 +14,8 @@ export class FakeWalletClient implements WalletClient {
   balances: Map<string, Money> = new Map();
   /** How many credit calls have been made, so a retry can be observed. */
   creditAttempts?: number;
+  /** Observes the durable state at the exact moment a payout is attempted. */
+  onCredit?: (input: { idempotencyKey: string; type: string }) => void | Promise<void>;
   ledger: FakeLedgerEntry[] = [];
 
   constructor(
@@ -36,6 +38,7 @@ export class FakeWalletClient implements WalletClient {
     type: "payout" | "bet_refund";
     idempotencyKey: string;
   }): Promise<WalletMoveResult> {
+    await this.onCredit?.(input);
     if (this.opts.failCredit) {
       return { ok: false, balance: null, code: "WALLET_UNAVAILABLE", message: "credit temporarily unavailable" };
     }
