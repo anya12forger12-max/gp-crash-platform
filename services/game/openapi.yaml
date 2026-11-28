@@ -163,7 +163,7 @@ paths:
             format: uuid
       responses:
         "200":
-          description: Verification result (serverSeed null until revealed)
+          description: Verification result (serverSeed and crashPoint null until the round crashes and the seed is revealed)
           content:
             application/json:
               schema:
@@ -724,6 +724,32 @@ paths:
           description: Bet not found
         "422":
           description: BET_WINDOW_CLOSED (not waiting / bet not cancellable)
+  /internal/snapshot/{userId}:
+    get:
+      summary: Authoritative reconnect read model for one player
+      description: |
+        Used by the realtime gateway on every connect and reconnect. The live
+        round's crash point is masked, raw server seeds are never returned, and
+        only the requested user's bets are included. Wallet balance is added by
+        the caller from the Wallet service.
+      security:
+        - ServiceToken: []
+      operationId: getRoundSnapshot
+      parameters:
+        - name: userId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Current round, the player's bets, recent rounds and limits
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiSuccess"
+        "401":
+          description: Bad service token
   /internal/stats/live:
     get:
       summary: Live engine stats for dashboards (only internal services)

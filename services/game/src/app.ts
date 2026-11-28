@@ -1,7 +1,7 @@
 import { registerErrorHandler } from "@gp/config";
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
 import type { Redis } from "ioredis";
-import type { GameInfo, GameRules, RoundState, FairnessSeeds, FairnessVerifyResult, Money } from "@gp/shared-types";
+import type { GameInfo, GameRules, RoundState, RoundSnapshotPayload, FairnessSeeds, FairnessVerifyResult, Money } from "@gp/shared-types";
 import {
   ERROR_CODES,
   blackjackHandBodySchema,
@@ -2164,6 +2164,64 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
       verifiedAt: new Date().toISOString(),
     };
     return pub(reply, result);
+  });
+
+  /**
+   * Authoritative reconnect state for one player.
+   *
+   * Realtime is a transport and must not read Game's Redis or Postgres directly,
+   * so it asks for a read model here. Nothing in this payload can place a bet or
+   * move money: the current round's crash point is masked until it is over, and no
+   * raw server seed is ever returned. Balance is added by Realtime from Wallet.
+   */
+  app.get("/internal/snapshot/:userId", async (req, reply) => {
+    if (!serviceAuthed(req)) return denom(reply, 401, ERROR_CODES.UNAUTHORIZED, "invalid service token");
+    const userId = (req.params as { userId: string }).userId;
+    if (!userId) return denom(reply, 400, ERROR_CODES.VALIDATION_ERROR, "missing user id");
+
+    const config = await loadConfig();
+    const current = await engine.readCurrentRound();
+    const isTerminal = current?.status === "crashed" || current?.status === "settled";
+    const roundBets = current ? await repo.listRoundBets(current.roundId) : [];
+    const myBets = roundBets
+      .filter((bet) => bet.userId === userId)
+      .map((bet) => ({
+        betId: bet.id,
+        roundId: bet.roundId,
+        amount: bet.amount,
+        autoCashout: bet.autoCashout,
+        status: bet.status,
+        clientSeed: bet.clientSeed,
+        nonce: Number(bet.nonce),
+        payout: bet.payout,
+      }));
+    const recentHistory = (await repo.listRecentRounds(game.id, 20)).map((r) => ({
+      roundId: r.id,
+      status: r.status,
+      ...(r.status === "crashed" || r.status === "settled" ? { crashPoint: r.crashPoint } : {}),
+      serverSeedHash: r.seedHash,
+      ...(r.endedAt ? { endedAt: r.endedAt } : {}),
+    }));
+
+    const snapshot: RoundSnapshotPayload = {
+      roundId: current?.roundId ?? null,
+      status: current?.status ?? "idle",
+      ...(current?.serverSeedHash ? { serverSeedHash: current.serverSeedHash } : {}),
+      ...(current?.startsAt ? { startsAt: current.startsAt } : {}),
+      ...(current?.startedAt ? { startedAt: current.startedAt } : {}),
+      ...(current?.multiplier ? { multiplier: current.multiplier } : {}),
+      ...(current && isTerminal && current.crashPoint ? { crashPoint: current.crashPoint } : {}),
+      myBets,
+      recentHistory,
+      limits: {
+        minBet: config.minBet,
+        maxBet: config.maxBet,
+        maxPayout: config.maxPayout,
+        autoCashoutMin: "1.01000000",
+        autoCashoutMax: "1000.00000000",
+      },
+    };
+    return pub(reply, snapshot);
   });
 
   // ---------- internal: bets (called by realtime gateway) ----------

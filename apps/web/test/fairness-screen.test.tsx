@@ -94,6 +94,21 @@ describe("the fairness page", () => {
     expect(screen.getByTestId("commitment").textContent).toBe(serverSeedHash(SEED));
   });
 
+  it("pastes a commitment through an in-app dialog, never a native prompt", async () => {
+    const nativePrompt = vi.spyOn(window, "prompt").mockImplementation(() => null);
+    renderPage();
+    fireEvent.click(screen.getByRole("button", { name: /paste it manually/i }));
+    expect(screen.getByRole("dialog")).toBeTruthy();
+    expect(nativePrompt).not.toHaveBeenCalled();
+
+    const expected = serverSeedHash(SEED);
+    fireEvent.change(screen.getByTestId("pasted-commitment"), { target: { value: `  ${expected}  ` } });
+    fireEvent.click(screen.getByTestId("use-pasted-commitment"));
+    await waitFor(() => expect(screen.getByTestId("commitment").textContent).toBe(expected));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    nativePrompt.mockRestore();
+  });
+
   it("verifies a seed that genuinely matches the commitment", async () => {
     renderPage();
     await verifyWith(SEED, serverSeedHash(SEED));

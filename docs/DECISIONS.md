@@ -1237,3 +1237,28 @@ is the current public-artifact policy.
   boot and `reset()` is the manual rollback path. The Android compile SDK is 35
   because Capgo's WorkManager dependency declares that metadata; `targetSdk`
   remains 34 so runtime behaviour is unchanged.
+
+## Trust and disclosure tranche (2026-11-27)
+- **A crashed round reveals and rotates its seed in one step.** The server seed
+  is reused until rotation, so publishing a reveal without issuing a fresh
+  active seed would let a player derive the next round's crash point. The game
+  engine now marks the seed revealed, creates its replacement, and only then
+  publishes `serverSeed`/`clientSeed`/`nonce` with `round.crashed`. Cancelled
+  waiting rounds stay masked.
+- **Reconnects get a read model, not settlement state.** Realtime asks Game for
+  `GET /internal/snapshot/:userId` on every connect, adds the wallet balance,
+  and emits `round:snapshot`. The snapshot replaces stale client state, masks
+  an open round's crash point, carries only that player's bets, and never sends
+  a raw seed. If Game or Wallet is down the socket stays usable.
+- **A recent-round chip keeps the pre-play commitment.** The client stores the
+  `serverSeedHash` it saw while the round was waiting, so the detail sheet and
+  verifier check against a real pre-play commitment instead of a digest
+  recomputed from the revealed seed. A native `prompt()` was replaced with the
+  shared focus-trapped dialog.
+- **Porting to `origin/main` needs a dedicated migration.** An isolated cherry-pick
+  of this tranche onto `origin/main` produced 18 conflicts across 11 files. That
+  lineage also lacks the interrupted-round reconciliation infrastructure and the
+  full in-browser verifier surface this tranche builds on, so forcing the merge
+  would mask cross-lineage incompatibilities rather than preserve working code.
+  No changes were made to `main`; the validated integration is against
+  `feat/aviator-protocol-adapter`.

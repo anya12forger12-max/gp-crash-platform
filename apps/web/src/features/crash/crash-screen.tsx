@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
 import { useBetting } from "../../realtime/RealtimeProvider.js";
 import { realtimeSocket } from "../../realtime/socket.js";
 import { newIdempotencyKey } from "../../realtime/socket.js";
@@ -8,7 +7,8 @@ import { Button, AmountInput, Card, Multiplier, Badge, Chip, EmptyState, InlineM
 import { ChatPanel } from "../chat/chat-panel.js";
 import { CrashRenderer } from "./canvas.js";
 import { RulesDialog } from "../rules/rules-dialog.js";
-import type { RootState, AppDispatch } from "../../app/store.js";
+import { RoundDetailSheet } from "./round-detail-sheet.js";
+import type { RootState, AppDispatch, RecentRound } from "../../app/store.js";
 import { balanceUpdated, roundSnapshot } from "../../app/store.js";
 import { endpoints } from "../../api/client.js";
 
@@ -57,9 +57,8 @@ function refusalMessage(reason: string | undefined, code: string | undefined): s
 
 export function CrashScreen() {
   const dispatch = useDispatch<AppDispatch>();
-  const navigate = useNavigate();
   const crash = useSelector((s: RootState) => s.session.crash);
-  const recent = useSelector((s: RootState) => s.session.recentCrashPoints);
+  const recentRounds = useSelector((s: RootState) => s.session.recentRounds);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const rendererRef = useRef<CrashRenderer | null>(null);
   const [tab, setTab] = useState<"all" | "wins" | "mine" | "chat">("all");
@@ -88,6 +87,7 @@ export function CrashScreen() {
   const [autoAt, setAutoAt] = useState("2.00");
   const [autoAtError, setAutoAtError] = useState<string | null>(null);
   const [rulesOpen, setRulesOpen] = useState(false);
+  const [detailRound, setDetailRound] = useState<RecentRound | null>(null);
 
   /**
    * The player's own open bet.
@@ -412,14 +412,18 @@ export function CrashScreen() {
 
       {/* recent rounds */}
       <div className="gp-stagger no-scrollbar -mx-3 flex gap-2 overflow-x-auto px-3">
-        {recent.length === 0 ? (
+        {recentRounds.length === 0 ? (
           <span className="py-1 text-[var(--text-xs)] text-[var(--text-muted)]">
             Round history appears here after the first crash
           </span>
         ) : (
-          recent.map((cp, i) => (
-            <Chip key={`${cp}-${i}`} onClick={() => navigate("/fairness")}>
-              <Multiplier value={cp} size="sm" />
+          recentRounds.map((round, i) => (
+            <Chip
+              key={`${round.roundId}-${i}`}
+              data-testid={`recent-round-${i}`}
+              onClick={() => setDetailRound(round)}
+            >
+              <Multiplier value={round.crashPoint} size="sm" />
             </Chip>
           ))
         )}
@@ -617,6 +621,7 @@ export function CrashScreen() {
       </Card>
 
       <RulesDialog open={rulesOpen} onClose={() => setRulesOpen(false)} />
+      <RoundDetailSheet round={detailRound} onClose={() => setDetailRound(null)} />
     </div>
   );
 }

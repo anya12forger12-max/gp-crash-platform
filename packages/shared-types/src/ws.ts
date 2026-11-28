@@ -73,26 +73,57 @@ export interface RoundTickPayload {
 export interface RoundCrashPayload {
   roundId: string;
   crashPoint: Money;
+  /** Revealed only after the round has crashed; never published while betting is open. */
+  serverSeed?: string;
+  clientSeed?: string;
+  nonce?: number;
 }
 
 export interface MyBetSnapshot {
   betId: string;
+  roundId?: string;
   amount: Money;
   autoCashout: Money | null;
   status: string;
   clientSeed: string;
   nonce: number;
+  payout?: Money;
 }
 
-export interface RoundSnapshotPayload {
+export interface RecentRoundSnapshot {
   roundId: string;
   status: string;
-  serverSeedHash: string;
+  /** Masked for non-terminal rounds exactly like the public history endpoint. */
+  crashPoint?: Money;
+  serverSeedHash?: string;
+  endedAt?: string;
+}
+
+/**
+ * Authoritative state sent on every connect/reconnect.
+ *
+ * `roundId: null` means the game service has no live round yet. The payload never
+ * carries a raw server seed or crypto address: it is a read model for rendering,
+ * not a settlement input.
+ */
+export interface RoundSnapshotPayload {
+  roundId: string | null;
+  status: "idle" | "waiting" | "running" | "crashed" | "settled";
+  serverSeedHash?: string;
   startsAt?: string;
   startedAt?: string;
   multiplier?: Money;
   crashPoint?: Money;
+  balance?: Money;
   myBets: MyBetSnapshot[];
+  recentHistory: RecentRoundSnapshot[];
+  limits: {
+    minBet: Money;
+    maxBet: Money;
+    maxPayout: Money;
+    autoCashoutMin: Money;
+    autoCashoutMax: Money;
+  };
 }
 
 export interface TimeSyncPayload {

@@ -440,7 +440,12 @@ export class CrashRoundEngine {
     await this.writeCurrentRound(settled);
 
     await this.assertFencing();
-    await this.publish("round.crashed", { roundId, crashPoint });
+    // The same server seed is reused until it is revealed, so a finished round
+    // must reveal AND rotate before its result goes out. Publishing the reveal
+    // without rotating would let a player derive the next round's crash point
+    // from the seed they just learned.
+    const reveal = await this.revealRoundSeed({ serverSeedId: serverSeed.id, clientSeed, nonce });
+    await this.publish("round.crashed", { roundId, crashPoint, ...(reveal ?? {}) });
     await this.settleBets(roundId, crashPoint);
     // The round is not SETTLED until every bet has been transitioned. Marking it
     // first made a crash between the two writes permanent: on restart nothing
@@ -653,6 +658,18 @@ export class CrashRoundEngine {
       }
 
       if (complete) {
+        // A recovered running/crashed round is over. Rotate its seed before the
+        // next round opens so the reveal that makes this round verifiable cannot
+        // foretell the next one. A waiting round was cancelled, never played, and
+        // must stay masked.
+        if (status !== "waiting") {
+          await this.revealRoundSeed({
+            serverSeedId: claimed.serverSeedId,
+            clientSeed: claimed.clientSeed,
+            nonce: claimed.nonce,
+          });
+        }
+        await this.assertFencing();
         await this.redis.del(ROUND_BETS_KEY(claimed.id));
         await this.repo.finishRoundClaim(claimed.id);
       } else {
@@ -771,6 +788,29 @@ export class CrashRoundEngine {
   }
 
   // ---------- helpers shared with the HTTP layer ----------
+
+  /**
+   * Reveal the seed that decided a terminal round and immediately create its
+   * replacement. Both writes happen before the reveal is published, so a client
+   * learning this seed cannot use it to predict the next round.
+   */
+  private async revealRoundSeed(input: {
+    serverSeedId: string;
+    clientSeed: string;
+    nonce: string;
+  }): Promise<{ serverSeed: string; clientSeed: string; nonce: number } | null> {
+    const seed = await this.repo.getServerSeed(input.serverSeedId);
+    if (!seed) {
+      this.log(`cannot reveal round seed ${input.serverSeedId}: seed row missing`);
+      return null;
+    }
+    if (!seed.revealed) {
+      await this.repo.revealServerSeed(seed.id);
+      await this.repo.createServerSeed(randomBytesHex());
+      this.log(`revealed server seed ${seed.id} after nonce ${input.nonce} and rotated`);
+    }
+    return { serverSeed: seed.seed, clientSeed: input.clientSeed, nonce: Number(input.nonce) };
+  }
 
   liveRoundToHash(r: LiveRound): Record<string, string> {
     return {
