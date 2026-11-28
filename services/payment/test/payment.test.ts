@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach } from "vitest";
 import { createHmac } from "node:crypto";
 import TypeRedis from "ioredis";
 import RedisMock from "ioredis-mock";
+import { walletDebitSchema } from "@gp/shared-types";
 import { paymentEnvSchema, confirmationRequirements, type PaymentEnv } from "../src/env.js";
 import { buildPaymentService } from "../src/app.js";
 import { FakePaymentRepository } from "./fake-repo.js";
@@ -104,10 +105,12 @@ describe("payment rules", () => {
 describe("payment service HTTP", () => {
   let repo: FakePaymentRepository;
   let credits: Array<{ userId: string; amount: string; idempotencyKey: string }>;
-  let debits: Array<{ userId: string; amount: string; idempotencyKey: string }> & { fail?: boolean };
+  let debits: Array<{ userId: string; amount: string; idempotencyKey: string; referenceType: string; referenceId: string }> & { fail?: boolean };
   let published: Array<{ type: string; payload: Record<string, unknown> }>;
   let walletBalance: string | null;
-  const user = { "x-user-id": "user-1" };
+  // The real wallet schema requires a uuid userId; use one so the fake can
+  // parse the exact debit payload instead of accepting any object.
+  const user = { "x-user-id": "11111111-1111-4111-8111-111111111111" };
   const service = { "x-service-token": env.SERVICE_TOKEN };
 
   beforeEach(() => {
@@ -139,7 +142,16 @@ describe("payment service HTTP", () => {
             // withdrawals have to be able to take the money: without this the service had no
             // way to charge one, so an approved withdrawal left the balance untouched
             debit: async (input) => {
-                debits.push({ userId: input.userId, amount: input.amount, idempotencyKey: input.idempotencyKey });
+                // The old fake accepted any object and hid the missing reference
+                // fields; parse the shared contract the real wallet validates.
+                const parsed = walletDebitSchema.parse(input);
+                debits.push({
+                  userId: parsed.userId,
+                  amount: parsed.amount,
+                  idempotencyKey: parsed.idempotencyKey,
+                  referenceType: parsed.referenceType,
+                  referenceId: String(parsed.referenceId),
+                });
                 return debits.fail ? { ok: false, code: "INSUFFICIENT_FUNDS" } : { ok: true };
               },
           }
@@ -217,7 +229,7 @@ describe("payment service HTTP", () => {
       type: "payment.confirmed",
       payload: {
         paymentId,
-        userId: "user-1",
+        userId: user["x-user-id"],
         direction: "deposit",
         currency: "USDT",
         amount: "25.00000000",
@@ -398,6 +410,10 @@ describe("payment service HTTP", () => {
     expect(debits).toHaveLength(1);
     expect(debits[0]?.amount).toBe("50.00000000");
     expect(debits[0]?.userId).toBe(user["x-user-id"]);
+    // The fake parses walletDebitSchema, so reaching this point already proves
+    // the real wallet would accept the debit; assert the linkage explicitly.
+    expect(debits[0]?.referenceType).toBe("payment");
+    expect(debits[0]?.referenceId).toBeTruthy();
     await app.close();
   });
 
@@ -454,6 +470,8 @@ describe("payment service HTTP", () => {
     expect(second.statusCode).toBe(200);
     expect(debits).toHaveLength(1);
     expect(debits[0]?.amount).toBe("5000.00000000");
+    expect(debits[0]?.referenceType).toBe("payment");
+    expect(debits[0]?.referenceId).toBe(id);
     await app.close();
   });
 
