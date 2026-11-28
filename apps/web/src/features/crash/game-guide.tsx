@@ -34,6 +34,7 @@ const DEFAULT_HOW_TO_PLAY = [
 const DEFAULT_RULES = [
   "You can run two stakes in the same round, each with its own cash-out.",
   "Auto cash-out exits at your chosen multiplier; Auto Play repeats a set number of rounds with stop conditions.",
+  "Keyboard: press C while a live bet is active to cash it out; the button does the same thing.",
   "Recent crash points are shown above the table; tap one to check provable fairness.",
   "The server commits to a seed hash before every round and reveals the seed afterwards.",
   "The house edge is 1%. Outcomes are random and cannot be influenced by the device.",

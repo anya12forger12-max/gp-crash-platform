@@ -545,7 +545,7 @@ export function LandingScreen() {
                 </div>
                 <div className="mt-6 border-t border-[var(--hairline)] pt-4">
                   <p className="text-[var(--text-xs)] text-[var(--text-muted)]">
-                    Demo balance: <span className="font-mono font-bold text-[var(--cyan)]">{demoCredits.toLocaleString()}</span> simulated credits only.
+                    Demo balance: <span className="font-mono font-bold text-[var(--cyan)]">{demoCredits.toLocaleString()}</span> simulated credits only. This is an informational demo, not a wallet or gameplay sandbox: it never places a bet, moves a balance or opens a game socket.
                   </p>
                   <button
                     type="button"

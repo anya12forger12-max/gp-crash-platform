@@ -123,3 +123,52 @@ SPORTS_FEED_STALE_THRESHOLD_MS=   # from D2 above
 SPORTS_MAX_STAKE=                 # from D5 above
 SPORTS_MAX_PAYOUT=
 ```
+
+## G. Operator integration (owner: product + operator — blocks live settlement)
+
+The five Aviator PDFs describe a provider→operator contract (signed launch,
+operator-owned wallet callbacks, rollback/reconciliation). The repo specs keep
+the wallet authoritative and internal, so this is added as an opt-in bridge,
+not a replacement for wallet authority. All of the following are external
+inputs; until they are supplied the bridge stays fail-closed and no money or
+session state changes.
+
+- [ ] **G1 — Platform role.** Confirm this deployment acts as provider,
+  operator, or both. The bridge assumes *provider*, with the internal wallet
+  remaining the only balance writer; operator callbacks are settlement
+  notifications, never balance mutations.
+- [ ] **G2 — Money model.** Confirm free-play/social (D2 above) vs real-money.
+  Real-money settlement needs B1–B6 closed first.
+- [ ] **G3 — Operator callback base URL and TLS** for debit, credit and
+  rollback notifications.
+- [ ] **G4 — Signing secrets**: `OPERATOR_LAUNCH_SECRET` (HMAC for launch
+  tokens) and `OPERATOR_CALLBACK_SECRET` (HMAC for outbound callbacks), held
+  only in the deployment secret store.
+- [ ] **G5 — Launch URL, return URL and allowed origins** for the signed player
+  launch flow. `OPERATOR_LAUNCH_URL` is the operator-hosted page that receives
+  the short-lived token; `OPERATOR_LAUNCH_RETURN_URL` is the exact post-session
+  return URL.
+- [ ] **G6 — Reconciliation window and retry policy** (attempt count, backoff,
+  dead-letter owner) approved by finance/ops.
+- [ ] **G7 — Operator settlement identifiers** and the mapping to the repo's
+  UUID bet/round ids (no provider integer ids are invented).
+- [ ] **G8 — `OPERATOR_AUDIT_ADMIN_ID`**: an existing UUID admin account that
+  owns the bridge's hash-chained `OPERATOR_CALLBACK_FAILED` audit rows. This is
+  an attribution choice, not a new privilege.
+
+The bridge's `.env.example` carries these placeholders (gitignored `.env`
+holds real values; an unset or disabled bridge never moves money):
+
+```
+OPERATOR_INTEGRATION_ENABLED=false
+OPERATOR_ID=
+OPERATOR_CALLBACK_BASE_URL=
+OPERATOR_LAUNCH_SECRET=
+OPERATOR_CALLBACK_SECRET=
+OPERATOR_LAUNCH_TTL_SECONDS=60
+OPERATOR_CALLBACK_MAX_ATTEMPTS=5
+OPERATOR_CALLBACK_BACKOFF_MS=1000
+OPERATOR_LAUNCH_RETURN_URL=
+OPERATOR_LAUNCH_URL=
+OPERATOR_AUDIT_ADMIN_ID=
+```

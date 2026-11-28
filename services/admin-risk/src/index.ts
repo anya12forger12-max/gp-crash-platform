@@ -1,6 +1,6 @@
 import { Redis } from "ioredis";
 import pg from "pg";
-import { loadEnv } from "@gp/config";
+import { loadEnv, operatorBridgeEnabled } from "@gp/config";
 import { EventBus } from "@gp/event-bus";
 import { randomUUID } from "node:crypto";
 import { adminRiskEnvSchema } from "./env.js";
@@ -8,6 +8,7 @@ import { PgAdminRiskRepository } from "./repo.js";
 import { seedSuperAdmin } from "./seed.js";
 import { buildAdminService, AuthInternalClient } from "./app.js";
 import { detectMultiAccountCluster } from "./cluster.js";
+import { enqueueOperatorCallbackForEvent, startOperatorDispatcher } from "./operator.js";
 
 const env = loadEnv(adminRiskEnvSchema);
 
@@ -19,6 +20,31 @@ const repo = new PgAdminRiskRepository(pool);
 const publish = <T extends string>(type: T, payload: Record<string, unknown>): Promise<unknown> => bus.publish(type as "config.updated", payload);
 
 const authApi = new AuthInternalClient(env.AUTH_URL, env.SERVICE_TOKEN);
+
+const operatorAudit = async ({ entry, status, attempts, error }: {
+  entry: { id: string; type: string; amount: string };
+  status: number | null;
+  attempts: number;
+  error: string;
+}): Promise<void> => {
+  if (!env.OPERATOR_AUDIT_ADMIN_ID) throw new Error("OPERATOR_AUDIT_ADMIN_ID is required for operator audits");
+  await repo.audit({
+    adminId: env.OPERATOR_AUDIT_ADMIN_ID,
+    ipAddress: "127.0.0.1",
+    userAgent: "operator-dispatcher",
+    action: "OPERATOR_CALLBACK_FAILED",
+    targetResource: "operator_outbox",
+    targetId: entry.id,
+    afterState: { type: entry.type, amount: entry.amount, status, attempts, error },
+  });
+};
+
+const stopOperatorDispatcher = startOperatorDispatcher({
+  env,
+  repo,
+  audit: operatorAudit,
+  log: (message, error) => console.error(`[admin-risk] ${message}`, error ?? ""),
+});
 
 async function startRiskConsumers(): Promise<Array<() => Promise<void>>> {
   const stops: Array<() => Promise<void>> = [];
@@ -76,6 +102,23 @@ async function startRiskConsumers(): Promise<Array<() => Promise<void>>> {
     ),
   );
 
+  // Opt-in settlement notification mirror. The game service publishes these
+  // after its wallet transaction commits; the outbox never drives a balance.
+  if (operatorBridgeEnabled(env)) {
+    stops.push(
+      await bus.subscribe(
+        async (envelope) => {
+          await enqueueOperatorCallbackForEvent(
+            { env, repo },
+            { type: envelope.type, payload: envelope.payload as Record<string, unknown> },
+          );
+        },
+        ["bet.placed", "bet.settled"],
+        { group: "admin-risk-operator", consumer: `admin-risk-operator-${process.pid}`, maxRetries: 5, blockMs: 5000 },
+      ),
+    );
+  }
+
   return stops;
 }
 
@@ -89,6 +132,7 @@ try {
   await app.listen({ port: env.PORT, host: "0.0.0.0" });
 } catch (e) {
   app.log.fatal(e, "admin-risk failed to start");
+  await stopOperatorDispatcher();
   for (const s of stopConsumers) await s();
   await app.close();
   await pool.end();
@@ -98,6 +142,7 @@ try {
 }
 
 const stop = async (): Promise<void> => {
+  await stopOperatorDispatcher();
   for (const s of stopConsumers) await s();
   await app.close();
   await pool.end();

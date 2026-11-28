@@ -4,11 +4,15 @@ import type {
   AuditLogRow,
   CreateAdminInput,
   InsertAuditInput,
+  OperatorOutboxEntry,
+  OperatorOutboxInsert,
+  OperatorOutboxList,
+  OperatorOutboxStatus,
   RiskFlagRow,
   RiskFlagStatus,
   RiskFlagType,
 } from "../src/repo.js";
-import { auditHash, auditPayload } from "../src/repo.js";
+import { auditHash } from "../src/repo.js";
 import { randomUUID } from "node:crypto";
 
 const NULL_HASH = "0".repeat(64);
@@ -18,6 +22,7 @@ export class FakeAdminRiskRepository implements AdminRiskRepository {
   flags: RiskFlagRow[] = [];
   config = new Map<string, unknown>();
   auditLog: AuditLogRow[] = [];
+  operatorOutbox: OperatorOutboxEntry[] = [];
 
   async findByEmail(email: string): Promise<AdminRow | null> {
     return this.admins.find((a) => a.email === email) ?? null;
@@ -144,5 +149,68 @@ export class FakeAdminRiskRepository implements AdminRiskRepository {
 
   async getLatestAuditHash(): Promise<string | null> {
     return this.auditLog.length > 0 ? this.auditLog[this.auditLog.length - 1]!.currentHash : null;
+  }
+
+  async enqueueOperatorCallback(input: OperatorOutboxInsert): Promise<OperatorOutboxEntry> {
+    const existing = this.operatorOutbox.find((r) => r.id === input.id || (r as OperatorOutboxEntry & { idempotencyKey?: string }).idempotencyKey === input.idempotencyKey);
+    if (existing) return { ...existing };
+    const row: OperatorOutboxEntry = {
+      id: input.id,
+      betId: input.betId,
+      roundId: input.roundId,
+      userId: input.userId,
+      type: input.type,
+      amount: input.amount,
+      payload: input.payload,
+      status: "pending",
+      attempts: 0,
+      nextAttemptAt: input.nextAttemptAt ?? new Date().toISOString(),
+      lastError: null,
+      createdAt: new Date().toISOString(),
+    };
+    Object.assign(row, { idempotencyKey: input.idempotencyKey });
+    this.operatorOutbox.push(row);
+    return { ...row };
+  }
+
+  async listOperatorOutbox(filter: { status?: OperatorOutboxStatus; cursor?: string; limit: number }): Promise<OperatorOutboxList> {
+    let rows = [...this.operatorOutbox];
+    if (filter.status) rows = rows.filter((r) => r.status === filter.status);
+    rows.sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id));
+    if (filter.cursor) {
+      const cursor = this.operatorOutbox.find((r) => r.id === filter.cursor);
+      if (!cursor) return { items: [], nextCursor: null };
+      rows = rows.filter((r) => r.createdAt < cursor.createdAt || (r.createdAt === cursor.createdAt && r.id < cursor.id));
+    }
+    const hasMore = rows.length > filter.limit;
+    const items = (hasMore ? rows.slice(0, filter.limit) : rows).map((r) => ({ ...r }));
+    return { items, nextCursor: hasMore && items.length > 0 ? items[items.length - 1]!.id : null };
+  }
+
+  async claimOperatorCallbacks(limit: number, now: string): Promise<OperatorOutboxEntry[]> {
+    const nowMs = Date.parse(now);
+    const claimed = this.operatorOutbox
+      .filter((r) => r.status === "pending" && Date.parse(r.nextAttemptAt) <= nowMs)
+      .sort((a, b) => a.nextAttemptAt.localeCompare(b.nextAttemptAt))
+      .slice(0, limit);
+    const lease = new Date(nowMs + 60_000).toISOString();
+    for (const row of claimed) row.nextAttemptAt = lease;
+    return claimed.map((r) => ({ ...r }));
+  }
+
+  async markOperatorCallback(input: {
+    id: string;
+    status: OperatorOutboxStatus;
+    attempts: number;
+    nextAttemptAt: string;
+    lastError: string | null;
+  }): Promise<OperatorOutboxEntry | null> {
+    const row = this.operatorOutbox.find((r) => r.id === input.id);
+    if (!row) return null;
+    row.status = input.status;
+    row.attempts = input.attempts;
+    row.nextAttemptAt = input.nextAttemptAt;
+    row.lastError = input.lastError;
+    return { ...row };
   }
 }

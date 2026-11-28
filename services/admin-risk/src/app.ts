@@ -3,11 +3,14 @@ import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest }
 import bcrypt from "bcryptjs";
 import { randomUUID } from "node:crypto";
 import type { Redis } from "ioredis";
+import { z } from "zod";
 import { EventBus } from "@gp/event-bus";
+import { operatorBridgeEnabled } from "@gp/config";
 import type { InternalEventType } from "@gp/shared-types";
-import { ERROR_CODES, serviceTokenOk, toDecimal } from "@gp/shared-types";
+import { ERROR_CODES, idSchema, operatorLaunchBodySchema, serviceTokenOk, toDecimal } from "@gp/shared-types";
 import type { AdminRiskEnv } from "./env.js";
 import type { AdminRiskRepository, RiskFlagRow, RiskFlagStatus } from "./repo.js";
+import { createOperatorLaunch } from "./operator.js";
 import { totp, verifyTotp } from "./totp.js";
 import { mintAdminToken, verifyAdminToken, type AdminRole } from "./tokens.js";
 
@@ -61,6 +64,13 @@ function headerString(headers: Record<string, unknown>, name: string): string | 
   const v = headers[name];
   return typeof v === "string" && v.length > 0 ? v : null;
 }
+
+/** Operator-only outbox reads use the shared cursor contract from 00_shared_contracts.md. */
+const operatorOutboxQuerySchema = z.object({
+  status: z.enum(["pending", "delivered", "dead"]).optional(),
+  cursor: idSchema.optional(),
+  limit: z.coerce.number().int().min(1).max(100).default(50),
+});
 
 export async function buildAdminService(opts: AdminAppBuildOptions): Promise<FastifyInstance> {
   const { env, repo, redis } = opts;
@@ -682,6 +692,48 @@ export async function buildAdminService(opts: AdminAppBuildOptions): Promise<Fas
     const entries = await repo.listAudit(limit);
     await audit(admin.id, admin.ip, admin.ua, { action: "AUDIT_VIEW", targetResource: "audit_log" });
     return pub(reply, { entries });
+  });
+
+  // ---------- Opt-in operator bridge (17_OPERATOR_INTEGRATION.md) ----------
+  app.post("/v1/operator/launch", async (req, reply) => {
+    if (!serviceTokenOk(req.headers, env.SERVICE_TOKEN)) {
+      return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "service token required");
+    }
+    if (!operatorBridgeEnabled(env)) {
+      return deny(reply, 503, ERROR_CODES.SERVICE_UNAVAILABLE, "operator bridge is disabled");
+    }
+    const parsed = operatorLaunchBodySchema.safeParse(req.body);
+    if (!parsed.success) {
+      return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "invalid launch request", parsed.error.flatten());
+    }
+    if (!parsed.data.returnUrl || parsed.data.returnUrl !== env.OPERATOR_LAUNCH_RETURN_URL) {
+      return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "returnUrl must match the configured launch return URL");
+    }
+    const result = await createOperatorLaunch({ env, redis }, parsed.data);
+    if (!result) {
+      return deny(reply, 503, ERROR_CODES.SERVICE_UNAVAILABLE, "operator launch is unavailable");
+    }
+    return pub(reply, result);
+  });
+
+  app.get("/v1/admin/operator/outbox", { preHandler: requireRole(["finance", "superadmin"]) }, async (req, reply) => {
+    if (!operatorBridgeEnabled(env)) {
+      return deny(reply, 503, ERROR_CODES.SERVICE_UNAVAILABLE, "operator bridge is disabled");
+    }
+    const parsed = operatorOutboxQuerySchema.safeParse(req.query);
+    if (!parsed.success) {
+      return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "invalid outbox query", parsed.error.flatten());
+    }
+    const admin = adminOf(req);
+    const page = await repo.listOperatorOutbox(parsed.data);
+    await audit(admin.id, admin.ip, admin.ua, {
+      action: "OPERATOR_OUTBOX_VIEW",
+      targetResource: "operator_outbox",
+    });
+    // payload is internal contract material; the read surface exposes only the
+    // canonical row shape, with amount still an 8dp string.
+    const items = page.items.map(({ payload: _payload, ...row }) => row);
+    return pub(reply, { items, nextCursor: page.nextCursor });
   });
 
   // ---------- Threshold check (used by abnormal_win consumer thresholds) ----------

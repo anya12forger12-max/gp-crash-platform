@@ -22,6 +22,8 @@ and prose disagree, change the prose in the same commit as the code.
 | Cinematic motion engine | `packages/ui/src/motion.ts`, `packages/ui/src/motion.css`, `apps/web/src/motion/` | `16_MOTION_ENGINE.md` |
 | Admin RBAC / audit | `packages/shared-types/src/admin.ts` | `10_AUDIT.md`, admin security prompt |
 | Env validation | `packages/config/src` | `09_DEPLOYMENT.md` |
+| Operator settlement bridge | `packages/shared-types/src/operator.ts` | `17_OPERATOR_INTEGRATION.md` |
+| PDF-compatible additive UX | `apps/web/src` (existing components only) | `18_PDF_COMPAT_UX.md` |
 
 ## Identifier and time rules
 
