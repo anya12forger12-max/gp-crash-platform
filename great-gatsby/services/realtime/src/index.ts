@@ -2,7 +2,7 @@ import { loadRealtimeEnv } from "./env.js";
 import { createRealtimeService } from "./realtime.js";
 
 const env = loadRealtimeEnv();
-const service = createRealtimeService();
+const service = createRealtimeService(env.JWT_ACCESS_SECRET);
 
 const start = async () => {
   try {

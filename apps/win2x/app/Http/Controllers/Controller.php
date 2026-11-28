@@ -13,6 +13,8 @@ use Illuminate\Foundation\Bus\DispatchesJobs;
 use Illuminate\Routing\Controller as BaseController;
 use Illuminate\Foundation\Validation\ValidatesRequests;
 use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Redis;
 use Auth;
 use DB;
@@ -40,7 +42,11 @@ class Controller extends BaseController
         view()->share('messages', $this->chatMessage());
         view()->share('stats', $this->stats());
 		view()->share('settings', $this->settings);
-		view()->share('btcr', $this->btcr());
+		// Share the accessor, not the result: the ticker is only contacted when
+		// a view actually renders a BTC conversion, and then only via cache.
+		view()->share('btcr', function () {
+			return $this->btcr();
+		});
 		view()->share('rates', $this->rates());
     }
 	
@@ -76,11 +82,32 @@ class Controller extends BaseController
     }
 	
 	public function btcr() {
-        $all = file_get_contents("https://blockchain.info/ticker");
-		$res = json_decode($all);
-		$btcrate = $res->USD->last;
-		
-		return $btcrate;
+		// Cache the numeric rate so a slow/unreachable ticker cannot add latency
+		// or break every rendered page. A previous good value is preferred over
+		// the configured fallback when the provider is unavailable.
+		return Cache::remember('btc_rate_usd', 300, function () {
+			$fallback = (float) Cache::get('btc_rate_usd.last_good', (float) env('BTC_USD_FALLBACK', 1));
+			$context = stream_context_create([
+				'http' => ['timeout' => 2],
+				'ssl'  => ['verify_peer' => true, 'verify_peer_name' => true]
+			]);
+
+			try {
+				$body = @file_get_contents('https://blockchain.info/ticker', false, $context);
+				if($body !== false) {
+					$decoded = json_decode($body);
+					if(is_object($decoded) && isset($decoded->USD->last) && is_numeric($decoded->USD->last) && (float)$decoded->USD->last > 0) {
+						$rate = (float)$decoded->USD->last;
+						Cache::put('btc_rate_usd.last_good', $rate, now()->addDay());
+						return $rate;
+					}
+				}
+			} catch (\Throwable $e) {
+				// Fall through to the cached numeric value.
+			}
+
+			return $fallback > 0 ? $fallback : 1.0;
+		});
     }
 	
 	public function rates() {
@@ -100,7 +127,10 @@ class Controller extends BaseController
 			$this->ch = curl_init('https://www.coinpayments.net/api.php');
 			curl_setopt($this->ch, CURLOPT_FAILONERROR, TRUE);
 			curl_setopt($this->ch, CURLOPT_RETURNTRANSFER, TRUE);
-			curl_setopt($this->ch, CURLOPT_SSL_VERIFYPEER, 0);
+			curl_setopt($this->ch, CURLOPT_SSL_VERIFYPEER, TRUE);
+			curl_setopt($this->ch, CURLOPT_SSL_VERIFYHOST, 2);
+			curl_setopt($this->ch, CURLOPT_CONNECTTIMEOUT, 5);
+			curl_setopt($this->ch, CURLOPT_TIMEOUT, 15);
 		}
 		curl_setopt($this->ch, CURLOPT_HTTPHEADER, array('HMAC: '.$hmac));
 		curl_setopt($this->ch, CURLOPT_POSTFIELDS, $post_data);
@@ -162,6 +192,32 @@ class Controller extends BaseController
 			$t = $values[$i]; $values[$i] = $values[$j]; $values[$j] = $t;
 		}
 		$array = $values;
+	}
+
+	/**
+	 * End only the current session and drop only this user's rate-limit keys.
+	 * Cache::flush() here would clear every other player's action locks and the
+	 * shared BTC rate cache.
+	 */
+	protected function logoutCurrentUser(Request $request)
+	{
+		$userId = Auth::id();
+		if($userId) {
+			foreach ([
+				'action.user.' . $userId,
+				'addmsg.user.' . $userId,
+				'bal.balance.user.' . $userId,
+				'bal.bonus.user.' . $userId
+			] as $key) {
+				Cache::forget($key);
+			}
+		}
+
+		Auth::logout();
+		$request->session()->invalidate();
+		$request->session()->regenerateToken();
+
+		return redirect('/');
 	}
 
 }

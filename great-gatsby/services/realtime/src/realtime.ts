@@ -1,6 +1,7 @@
 import { Server as HttpServer } from "node:http";
 import { Server as IOServer, type Socket } from "socket.io";
 import { createServer } from "node:http";
+import jwt from "jsonwebtoken";
 import { z } from "zod";
 
 const JoinRoomSchema = z.object({
@@ -22,7 +23,7 @@ export interface RealtimeService {
   close: () => Promise<void>;
 }
 
-export function createRealtimeService(): RealtimeService {
+export function createRealtimeService(jwtAccessSecret: string): RealtimeService {
   const httpServer = createServer();
   const io = new IOServer(httpServer, {
     cors: { origin: true },
@@ -40,7 +41,7 @@ export function createRealtimeService(): RealtimeService {
       return next(new Error("missing authentication token"));
     }
     try {
-      const payload = verifySocketToken(token);
+      const payload = verifySocketToken(token, jwtAccessSecret);
       if (!payload) {
         return next(new Error("invalid authentication token"));
       }
@@ -127,15 +128,20 @@ export function createRealtimeService(): RealtimeService {
   return { io, httpServer, close };
 }
 
-function verifySocketToken(token: string): UserContext | null {
+/**
+ * A socket is a second door into the platform, so the handshake uses the same
+ * signature check as the REST gateway. Decoding the payload without verifying
+ * its signature let anyone mint a token for any player.
+ */
+function verifySocketToken(token: string, secret: string): UserContext | null {
   try {
-    const parts = token.split(".");
-    if (parts.length !== 3) return null;
-    const payload = JSON.parse(Buffer.from(parts[1], "base64").toString("utf8"));
-    if (payload.userId && payload.username && payload.exp && payload.exp * 1000 > Date.now()) {
-      return { userId: payload.userId, username: payload.username };
+    const decoded = jwt.verify(token, secret, { algorithms: ["HS256"] });
+    if (typeof decoded === "string") return null;
+    const { userId, username } = decoded as jwt.JwtPayload;
+    if (typeof userId !== "string" || typeof username !== "string" || !userId || !username) {
+      return null;
     }
-    return null;
+    return { userId, username };
   } catch {
     return null;
   }

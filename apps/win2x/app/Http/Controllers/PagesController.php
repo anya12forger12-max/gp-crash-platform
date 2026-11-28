@@ -792,57 +792,83 @@ class PagesController extends Controller
     }
 	
 	public function userWithdraw(Request $r) {
-		if(!\Cache::add('action.user.' . $this->user->id, '', 5)) return response()->json(['msg' => 'Wait before previous action!', 'type' => 'error']);
-		
-		if($this->settings->min_dep_withdraw) {
-			$dep = Deposit::where('user_id', $this->user->id)->where('status', 1)->sum('amount');
-			if($dep < $this->settings->min_dep_withdraw) return ['success' => false, 'msg' => 'To withdraw You need deposite '.$this->settings->min_dep_withdraw.'$!', 'type' => 'error'];
+		$userId = Auth::id();
+		if(!$userId) return response()->json(['msg' => 'Unauthenticated!', 'type' => 'error'], 401);
+
+		if(!\Cache::add('action.user.' . $userId, '', 5)) return response()->json(['msg' => 'Wait before previous action!', 'type' => 'error']);
+
+		$outcome = DB::transaction(function () use ($r, $userId) {
+			$fail = function ($msg) {
+				return ['response' => ['success' => false, 'msg' => $msg, 'type' => 'error'], 'broadcast' => null];
+			};
+
+			// The model cached at request start is stale by the time a retry or
+			// a concurrent payout reaches this code. Lock and re-read the row.
+			$user = User::where('id', $userId)->lockForUpdate()->first();
+			if(is_null($user)) return $fail('User not found!');
+
+			if($this->settings->min_dep_withdraw) {
+				$dep = Deposit::where('user_id', $userId)->where('status', 1)->sum('amount');
+				if($dep < $this->settings->min_dep_withdraw) return $fail('To withdraw You need deposite '.$this->settings->min_dep_withdraw.'$!');
+			}
+			$system = htmlspecialchars($r->get('system'));
+			$wallet = htmlspecialchars($r->get('wallet'));
+			$value = htmlspecialchars($r->get('value'));
+			$sum = round((float) preg_replace('/[^.0-9]/', '', $value), 2);
+			$com = null;
+			$min = null;
+			$max = 2000;
+			if($system == 'perfectmoney') {
+				$com = $this->settings->pm_fee;
+				$min = $this->settings->pm_min;
+			} else {
+				$com = $this->settings->coinpayments_fee;
+				$min = $this->settings->coinpayments_min;
+			}
+
+			$sumCom = round($sum-($sum/100*$com), 2);
+
+			if($user->requery < $sum) return $fail('Available for output '.$user->requery.'$!');
+			if(empty($wallet)) return $fail('Do not enter a wallet number!');
+			if($sum < 0) return $fail('Do not enter a withdrawal amount!');
+			if(is_null($com)) return $fail('Failed to calculate commission!');
+			if($sum < $min) return $fail('Minimum withdrawal amount '.$min.'$!');
+			if($sum > $max) return $fail('Maximum withdrawal amount '.$max.'$!');
+			if($sum > $user->balance) return $fail('Not enough funds to withdraw!');
+
+			// Atomic claim: both balances must still cover the amount at the
+			// moment of the debit. A conditional UPDATE fails on a stale
+			// balance instead of overdrawing the account.
+			$claimed = DB::table('users')
+				->where('id', $userId)
+				->where('balance', '>=', $sum)
+				->where('requery', '>=', $sum)
+				->decrement('balance', $sum);
+			if(!$claimed) return $fail('Not enough funds to withdraw!');
+			DB::table('users')->where('id', $userId)->decrement('requery', $sum);
+
+			Withdraw::insert([
+				'user_id' => $userId,
+				'value' => $sum,
+				'valueWithCom' => $sumCom,
+				'system' => $system,
+				'wallet' => $wallet,
+				'status' => 0
+			]);
+
+			$balance = DB::table('users')->where('id', $userId)->value('balance');
+			return [
+				'response' => ['success' => true, 'msg' => 'Payment is made to the you wallet! Expect to receive the money.', 'type' => 'success'],
+				'broadcast' => ['unique_id' => $user->unique_id, 'balance' => round((float)$balance, 2)]
+			];
+		});
+
+		// Publish only after commit so a rollback cannot announce a phantom balance.
+		if($outcome['broadcast']) {
+			$this->redis->publish('updateBalance', json_encode($outcome['broadcast']));
 		}
-		$system = htmlspecialchars($r->get('system'));
-		$wallet = htmlspecialchars($r->get('wallet'));
-		$value = htmlspecialchars($r->get('value'));
-		$sum = round((float) preg_replace('/[^.0-9]/', '', $value), 2);
-		$com = null;
-		$com_sum = null;
-		$min = null;
-		$max = 2000;
-		if($system == 'perfectmoney') {
-			$com = $this->settings->pm_fee; 
-			$min = $this->settings->pm_min;	
-        } else {
-			$com = $this->settings->coinpayments_fee; 
-			$min = $this->settings->coinpayments_min;
-        }
-		
-		$sumCom = round($sum-($sum/100*$com), 2);
-		
-		if($this->user->requery < $sum) return ['success' => false, 'msg' => 'Available for output '.$this->user->requery.'$!', 'type' => 'error'];
-		if(empty($wallet)) return ['success' => false, 'msg' => 'Do not enter a wallet number!', 'type' => 'error'];
-		if($sum < 0) return ['success' => false, 'msg' => 'Do not enter a withdrawal amount!', 'type' => 'error'];
-		if(is_null($com)) return ['success' => false, 'msg' => 'Failed to calculate commission!', 'type' => 'error'];
-		if($sum < $min) return ['success' => false, 'msg' => 'Minimum withdrawal amount '.$min.'$!', 'type' => 'error'];
-		if($sum > $max) return ['success' => false, 'msg' => 'Maximum withdrawal amount '.$max.'$!', 'type' => 'error'];
-		
-		if($sum > $this->user->balance) return ['success' => false, 'msg' => 'Not enough funds to withdraw!', 'type' => 'error'];
-		
-		Withdraw::insert([
-            'user_id' => $this->user->id,
-            'value' => $sum,
-            'valueWithCom' => $sumCom,
-            'system' => $system,
-            'wallet' => $wallet
-        ]);
-		
-		$this->user->balance -= $sum;
-		$this->user->requery -= $sum;
-		$this->user->save();
-		
-		$this->redis->publish('updateBalance', json_encode([
-            'unique_id'    => $this->user->unique_id,
-            'balance' => round($this->user->balance, 2)
-        ]));
-		
-        return ['success' => true, 'msg' => 'Payment is made to the you wallet! Expect to receive the money.', 'type' => 'success'];
+
+		return $outcome['response'];
 	}
 	
 	public function success() {
@@ -854,20 +880,41 @@ class PagesController extends Controller
 	}
 	
 	public function userWithdrawCancel(Request $r) {
-		if(!\Cache::add('action.user.' . $this->user->id, '', 2)) return response()->json(['success' => false, 'msg' => 'Wait before previous action!', 'type' => 'error']);
+		$userId = Auth::id();
+		if(!$userId) return response()->json(['success' => false, 'msg' => 'Unauthenticated!', 'type' => 'error'], 401);
+
+		if(!\Cache::add('action.user.' . $userId, '', 2)) return response()->json(['success' => false, 'msg' => 'Wait before previous action!', 'type' => 'error']);
 		$id = $r->get('id');
-        $withdraw = Withdraw::where('id', $id)->first();
-		if(is_null($withdraw)) return response()->json(['success' => false, 'msg' => 'Withdrawal not found!', 'type' => 'error']);
-		
-		if($withdraw->status > 0) return response()->json(['success' => false, 'msg' => 'You cannot cancel this withdraw!', 'type' => 'error']);
-		if($withdraw->user_id != $this->user->id) return response()->json(['success' => false, 'msg' => 'You cannot cancel another user`s withdraw!', 'type' => 'error']);
-		
-		$this->user->balance += $withdraw->value;
-		$this->user->requery += $withdraw->value;
-        $this->user->save();
-        $withdraw->status = 2;
-        $withdraw->save();
-		
-		return response()->json(['success' => true, 'msg' => 'You canceled the withdrawal on '.$withdraw->valueWithCom.'$', 'type' => 'success', 'id' => $id]);
+
+		return DB::transaction(function () use ($id, $userId) {
+			$fail = function ($msg) {
+				return response()->json(['success' => false, 'msg' => $msg, 'type' => 'error']);
+			};
+
+			// Fresh state under the transaction lock; a stale user model must
+			// never decide whether a refund is allowed.
+			$user = User::where('id', $userId)->lockForUpdate()->first();
+			if(is_null($user)) return $fail('User not found!');
+
+			// Only the request that flips status 0 -> 2 may refund the row.
+			// A concurrent cancel or an admin payout makes this affect 0 rows.
+			$claimed = DB::table('withdraw')
+				->where('id', $id)
+				->where('user_id', $userId)
+				->where('status', 0)
+				->update(['status' => 2]);
+			if(!$claimed) {
+				$withdraw = Withdraw::where('id', $id)->first();
+				if(is_null($withdraw)) return $fail('Withdrawal not found!');
+				if($withdraw->status > 0) return $fail('You cannot cancel this withdraw!');
+				return $fail('You cannot cancel another user`s withdraw!');
+			}
+
+			$withdraw = Withdraw::where('id', $id)->first();
+			DB::table('users')->where('id', $userId)->increment('balance', $withdraw->value);
+			DB::table('users')->where('id', $userId)->increment('requery', $withdraw->value);
+
+			return response()->json(['success' => true, 'msg' => 'You canceled the withdrawal on '.$withdraw->valueWithCom.'$', 'type' => 'success', 'id' => $id]);
+		});
 	}
 }

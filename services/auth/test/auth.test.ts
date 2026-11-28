@@ -25,9 +25,13 @@ describe("auth-service", () => {
   let redis: TypeRedis;
   let published: Array<{ type: string; payload: Record<string, unknown> }>;
   let otpCodes: string[];
+  let otpDestinations: string[];
+  let otpUserIds: string[];
 
-  const sendOtp = async (_userId: string, code: string) => {
+  const sendOtp = async (userId: string, code: string, destination: string) => {
     otpCodes.push(code);
+    otpDestinations.push(destination);
+    otpUserIds.push(userId);
   };
 
   beforeEach(async () => {
@@ -36,6 +40,8 @@ describe("auth-service", () => {
     await redis.flushall();
     published = [];
     otpCodes = [];
+    otpDestinations = [];
+    otpUserIds = [];
   });
 
   const buildApp = () =>
@@ -340,7 +346,16 @@ describe("auth-service", () => {
 
     const forgot = await app.inject({ method: "POST", url: "/v1/auth/password/forgot", payload: { login: "alice" } });
     expect(forgot.statusCode).toBe(200);
+    expect(otpCodes).toHaveLength(1);
     const otp = otpCodes[0]!;
+    // The adapter receives a deliverable destination and the raw code; only
+    // the HMAC is stored, and the TTL is the specified ten minutes.
+    expect(otpDestinations[0]).toBe("alice@example.com");
+    expect(otpUserIds[0]).toBe(repo.users[0]!.id);
+    expect(repo.resets[0]!.otpHash).not.toBe(otp);
+    expect(Date.parse(repo.resets[0]!.expiresAt) - Date.now()).toBeGreaterThan(9 * 60 * 1000);
+    expect(Date.parse(repo.resets[0]!.expiresAt) - Date.now()).toBeLessThanOrEqual(10 * 60 * 1000);
+    expect(await redis.get("otp:ratelimit:alice")).toBe("1");
 
     const reset = await app.inject({
       method: "POST",
@@ -376,6 +391,89 @@ describe("auth-service", () => {
     expect(res.statusCode).toBe(422);
     expect(res.json().error.code).toBe("INVALID_OTP");
     expect(repo.resets[0]!.attempts).toBe(1);
+    await app.close();
+  });
+
+  it("allows one OTP request per login per minute and five reset attempts", async () => {
+    const app = await buildApp();
+    await app.inject({ method: "POST", url: "/v1/auth/register", payload: registerBody });
+    const forgot = () => app.inject({ method: "POST", url: "/v1/auth/password/forgot", payload: { login: "alice" } });
+    expect((await forgot()).statusCode).toBe(200);
+    expect((await forgot()).statusCode).toBe(200);
+    expect(otpCodes).toHaveLength(1);
+    expect(repo.resets).toHaveLength(1);
+
+    const wrong = otpCodes[0] === "000000" ? "111111" : "000000";
+    for (let i = 0; i < 5; i += 1) {
+      const res = await app.inject({
+        method: "POST", url: "/v1/auth/password/reset",
+        payload: { login: "alice", otp: wrong, newPassword: "password123" },
+      });
+      expect(res.statusCode).toBe(422);
+    }
+    expect(repo.resets[0]!.attempts).toBe(5);
+    const again = await app.inject({
+      method: "POST", url: "/v1/auth/password/reset",
+      payload: { login: "alice", otp: otpCodes[0], newPassword: "password123" },
+    });
+    expect(again.statusCode).toBe(422);
+    expect(again.json().error.message).toBe("too many attempts");
+    expect(repo.resets[0]!.attempts).toBe(5);
+    await app.close();
+  });
+
+  it("canonicalises email and phone logins and rejects cross-column identifier collisions", async () => {
+    const app = await buildApp();
+    const body = {
+      ...registerBody,
+      username: "casey",
+      email: "Casey@Example.COM",
+      phone: "+1 (415) 555-0100",
+    };
+    expect((await app.inject({ method: "POST", url: "/v1/auth/register", payload: body })).statusCode).toBe(201);
+    expect(repo.users[0]!.email).toBe("casey@example.com");
+    expect(repo.users[0]!.phone).toBe("14155550100");
+
+    const login = (login: string) => app.inject({
+      method: "POST", url: "/v1/auth/login",
+      payload: { login, password: "supersecret1", deviceId: "device-1", appVersion: "1.0.0" },
+    });
+    expect((await login("CASEY@EXAMPLE.COM")).statusCode).toBe(200);
+    expect((await login("+1-415-555-0100")).statusCode).toBe(200);
+    expect((await login("1-415-555-0100")).statusCode).toBe(200);
+
+    for (const patch of [
+      { username: "casey2", email: "casey@example.com" },
+      // A digits-only username that is another account's phone must collide
+      // even though it targets a different identifier column.
+      { username: "14155550100", email: "other@example.com" },
+      { username: "casey3", phone: "+14155550100" },
+    ]) {
+      const res = await app.inject({
+        method: "POST", url: "/v1/auth/register",
+        payload: { ...registerBody, ...patch },
+      });
+      expect(res.statusCode).toBe(409);
+      expect(res.json().error.code).toBe("DUPLICATE");
+    }
+    expect(repo.users).toHaveLength(1);
+    await app.close();
+  });
+
+  it("resolves a login shared by a username and another account's email by explicit priority", async () => {
+    const app = await buildApp();
+    await app.inject({
+      method: "POST", url: "/v1/auth/register",
+      payload: { ...registerBody, username: "sharedlogin", email: "first@example.com" },
+    });
+    await app.inject({
+      method: "POST", url: "/v1/auth/register",
+      payload: { ...registerBody, username: "someoneelse", email: "sharedlogin@example.com" },
+    });
+    const byUsername = await repo.findByLogin("sharedlogin");
+    expect(byUsername?.username).toBe("sharedlogin");
+    const byEmail = await repo.findByLogin("sharedlogin@example.com");
+    expect(byEmail?.username).toBe("someoneelse");
     await app.close();
   });
 

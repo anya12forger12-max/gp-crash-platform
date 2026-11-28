@@ -131,6 +131,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const backdropVariants = useMotionVariants(overlayVariants);
   const drawerMotion = useMotionVariants(drawerVariants);
 
+  // Route changes must dismiss transient chrome. Browser Back or programmatic
+  // navigation that does not hit an in-panel link would otherwise leave the
+  // modal overlay, focus trap, and scroll lock active over the new route.
+  useEffect(() => {
+    setDrawerOpen(false);
+    setNotificationsOpen(false);
+  }, [location.pathname]);
+
   // Scroll restoration belongs to the shell, not the route: a persistent
   // scroll container lets page transitions run without losing back/forward
   // position. New navigations start at the top; POP restores the saved point.

@@ -153,7 +153,10 @@ class CoinPaymentHosted {
 			$this->ch = curl_init('https://www.coinpayments.net/api.php');
 			curl_setopt($this->ch, CURLOPT_FAILONERROR, TRUE);
 			curl_setopt($this->ch, CURLOPT_RETURNTRANSFER, TRUE);
-			curl_setopt($this->ch, CURLOPT_SSL_VERIFYPEER, 0);
+			curl_setopt($this->ch, CURLOPT_SSL_VERIFYPEER, TRUE);
+			curl_setopt($this->ch, CURLOPT_SSL_VERIFYHOST, 2);
+			curl_setopt($this->ch, CURLOPT_CONNECTTIMEOUT, 5);
+			curl_setopt($this->ch, CURLOPT_TIMEOUT, 15);
 		}
 		curl_setopt($this->ch, CURLOPT_HTTPHEADER, array('HMAC: '.$hmac));
 		curl_setopt($this->ch, CURLOPT_POSTFIELDS, $post_data);

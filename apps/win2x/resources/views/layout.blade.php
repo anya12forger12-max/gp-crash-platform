@@ -65,7 +65,7 @@
 		const moder = null;
 		@endauth
 		const settings = {!! json_encode($gws) !!};
-		const btcrate = {{ $btcr }};
+		const btcrate = {{ $btcr() }};
 		const rates = {!! $rates !!};
 	</script>
 </head>
@@ -500,13 +500,16 @@
 								</a>
 							</li>
 						</ul>
-						<a href="/logout" class="btn btn-logout">
-							<div class="item-icon">
-								<svg class="icon icon-logout">
-									<use xlink:href="/img/symbols.svg#icon-logout"></use>
-								</svg>
-							</div><span>Logout</span>
-						</a>
+						<form method="POST" action="{{ route('logout') }}">
+							@csrf
+							<button type="submit" class="btn btn-logout">
+								<div class="item-icon">
+									<svg class="icon icon-logout">
+										<use xlink:href="/img/symbols.svg#icon-logout"></use>
+									</svg>
+								</div><span>Logout</span>
+							</button>
+						</form>
 						@endauth
 					</div>
                 </div>

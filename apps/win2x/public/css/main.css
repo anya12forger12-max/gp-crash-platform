@@ -3866,6 +3866,13 @@ a:active,a:focus {
     width: 100%;
     padding: 0;
     background: transparent;
+    border: 0;
+    cursor: pointer;
+    display: -webkit-flex;
+    display: flex;
+    -webkit-align-items: center;
+    align-items: center;
+    text-align: left;
     font-weight: 400;
     font-size: 14px
 }

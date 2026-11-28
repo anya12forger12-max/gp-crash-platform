@@ -46,7 +46,12 @@ Route::group(['middleware' => 'auth'], function () {
 	Route::post('/free/getWheel', 'PagesController@freeGetWheel');
 	Route::post('/free/spin', 'PagesController@freeSpin');
 	Route::post('/promo/activate', 'PagesController@promoActivate');
-    Route::get('/logout', ['as' => 'logout.get', 'uses' => 'AuthController@logout']);
+    // Auth::routes() already registers the CSRF-protected POST /logout.
+    // The old GET link is kept only as a compatibility redirect: it must not
+    // log anyone out (a state change via GET is CSRF-able).
+    Route::get('/logout', function () {
+        return redirect('/');
+    })->name('logout.get');
 	Route::post('/chat', 'ChatController@add_message');
 	Route::post('/unbanMe', 'PagesController@unbanMe');
 	Route::post('/exchange', 'PagesController@exchange');

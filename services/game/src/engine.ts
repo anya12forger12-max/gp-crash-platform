@@ -300,7 +300,11 @@ export class CrashRoundEngine {
     for (const [betId, raw] of Object.entries(bets)) {
       const bet = JSON.parse(raw) as LiveBet;
       if (bet.status === "placed") {
-        await this.repo.setBetLost(betId);
+        // Redis is only a live snapshot; the bet row is authoritative. A manual
+        // cash-out can already have moved it to `cashed_out` while this stale
+        // `placed` entry survived, so claim the loss conditionally and publish
+        // only when this settlement actually performed the transition.
+        if (!(await this.repo.claimBetLost(betId))) continue;
         bet.status = "lost";
         await this.redis.hset(ROUND_BETS_KEY(roundId), betId, JSON.stringify(bet));
         await this.publish("bet.settled", {

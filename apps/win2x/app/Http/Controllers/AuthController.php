@@ -7,8 +7,6 @@ use Auth;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Input;
 use Illuminate\Support\Facades\Cookie;
-use Illuminate\Support\Facades\Cache;
-use Illuminate\Support\Facades\Session;
 
 class AuthController extends Controller {
 
@@ -100,11 +98,8 @@ class AuthController extends Controller {
         ]);
     }
 
-    public function logout()
+    public function logout(Request $r)
     {
-		Cache::flush();
-        Auth::logout();
-		Session::flush();
-        return redirect()->intended('/');
+        return $this->logoutCurrentUser($r);
     }
 }

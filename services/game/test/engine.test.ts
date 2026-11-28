@@ -137,11 +137,51 @@ describe("crash engine round lifecycle", () => {
 
     const bet = h.repo.bets[0]!;
     expect(bet.status).toBe("lost");
-    expect(bet.payout).toBe("0");
+    expect(bet.payout).toBe("0.00000000");
     const settled = h.published.filter((e) => e.type === "bet.settled");
     expect(settled.length).toBe(1);
     expect(settled[0]!.payload).toMatchObject({ betId: bet.id, payout: "0", status: "lost", amount: "50" });
     expect(h.repo.rounds[0]!.status).toBe("settled");
+  });
+
+  it("does not let a stale Redis placed snapshot overwrite a manual cash-out", async () => {
+    const roundId = randomUUID();
+    const betId = randomUUID();
+    await h.repo.insertBet({
+      id: betId,
+      userId: USER_ID,
+      roundId,
+      gameId: 1,
+      amount: "50",
+      autoCashout: null,
+      clientSeed: "chg-stale-cashout",
+      nonce: "1",
+      idempotencyKey: `bet-${betId}`,
+    });
+    // The cash-out committed in the database first; Redis still holds `placed`.
+    expect(await h.repo.claimBetCashout(betId, "2.00", "100")).not.toBeNull();
+    await h.redis.hset(
+      ROUND_BETS_KEY(roundId),
+      betId,
+      JSON.stringify({ betId, userId: USER_ID, amount: "50", autoCashout: null, status: "placed" }),
+    );
+    const published: Array<{ type: string; payload: Record<string, unknown> }> = [];
+    const engine = new CrashRoundEngine({
+      repo: h.repo,
+      redis: h.redis,
+      config,
+      wallet: h.wallet,
+      publish: async (type, payload) => {
+        published.push({ type, payload });
+        return { streamKey: "", id: "1" };
+      },
+    });
+    await (engine as unknown as { settleBets: (roundId: string, crashPoint: string) => Promise<void> })
+      .settleBets(roundId, "1.50");
+
+    expect(published.filter((e) => e.type === "bet.settled")).toHaveLength(0);
+    expect(h.repo.bets[0]!.status).toBe("cashed_out");
+    expect(h.repo.bets[0]!.payout).toBe("100");
   });
 
   it("credits the wallet for a bet that cashes out before the crash; other placed bets go lost", async () => {
@@ -174,7 +214,7 @@ describe("crash engine round lifecycle", () => {
 
     const loser = h.repo.bets.find((b) => b.id !== bet.id)!;
     expect(loser.status).toBe("lost");
-    expect(loser.payout).toBe("0");
+    expect(loser.payout).toBe("0.00000000");
     const settled = h.published.filter((e) => e.type === "bet.settled");
     expect(settled.length).toBe(2);
     const items = settled.map((e) => e.payload);
@@ -193,7 +233,7 @@ describe("crash engine round lifecycle", () => {
     });
     const bet = h.repo.bets[0]!;
     expect(bet.status).toBe("lost");
-    expect(bet.payout).toBe("0");
+    expect(bet.payout).toBe("0.00000000");
     expect(h.repo.rounds[0]!.status).toBe("settled");
   });
 
@@ -206,7 +246,7 @@ describe("crash engine round lifecycle", () => {
       const bet = h.repo.bets[0]!;
       if (bet.status === "lost") {
         found = true;
-        expect(bet.payout).toBe("0");
+        expect(bet.payout).toBe("0.00000000");
         expect(w.balances.get(USER_ID)).toBe("100");
       }
     }

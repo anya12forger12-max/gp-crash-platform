@@ -6,7 +6,7 @@ import { baseEnvSchema, DEFAULT_TRUSTED_PROXIES } from "@gp/config";
  * DATABASE_URL, REDIS_URL, LOG_LEVEL, NODE_ENV, base service URLs) plus the
  * the upstream URLs the gateway routes to that the base schema doesn't carry
  * (REALTIME_URL, VIP_URL, REFERRAL_URL, OTA_URL, REWARDS_URL, TOURNAMENTS_URL,
- * PROMOTIONS_URL) and the rate-limit knobs.
+ * PROMOTIONS_URL, plus the forked game services' URLs) and the rate-limit knobs.
  */
 export const gatewayEnvSchema = baseEnvSchema.extend({
   /**
@@ -41,6 +41,18 @@ export const gatewayEnvSchema = baseEnvSchema.extend({
   REWARDS_URL: z.string().url().optional(),
   TOURNAMENTS_URL: z.string().url().optional(),
   PROMOTIONS_URL: z.string().url().optional(),
+
+  /**
+   * Forked game services. Each owns its own port (3016-3021) and has a public
+   * `/v1/<name>` API; without an upstream URL its gateway prefix stays 404 even
+   * though the service is deployed in the generated stack.
+   */
+  CHAT_URL: z.string().url().optional(),
+  CODENAMES_URL: z.string().url().optional(),
+  GAME_ENGINE_URL: z.string().url().optional(),
+  GIN_RUMMY_URL: z.string().url().optional(),
+  LEADERBOARD_URL: z.string().url().optional(),
+  PICTIONARY_URL: z.string().url().optional(),
 
   /**
    * Which peers may set X-Forwarded-* headers. nginx is the edge in the

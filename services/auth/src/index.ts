@@ -5,6 +5,7 @@ import { EventBus } from "@gp/event-bus";
 import { authEnvSchema } from "./env.js";
 import { PgAuthRepository } from "./repo.js";
 import { buildAuthService } from "./app.js";
+import { buildOtpDelivery, otpSenderFromDelivery } from "./otp-delivery.js";
 
 const env = loadEnv(authEnvSchema);
 const { PORT, DATABASE_URL } = env;
@@ -17,11 +18,10 @@ const app = await buildAuthService({
   repo: new PgAuthRepository(pool),
   redis,
   publish: (type, payload) => new EventBus(env.REDIS_URL).publish(type, payload),
-  sendOtp: async (userId, _code) => {
-    // Security: never log the OTP value; delivery transport is injected via the
-    // adapter. Local dev exercises reset flows without a real provider.
-    app.log.info({ event: "auth_otp_sent", userId }, "auth otp sent");
-  },
+  // Production uses the configured webhook; local dev prints the code on stdout.
+  // The service factory has the same default, but wiring it here makes the
+  // production delivery path explicit at the composition root.
+  sendOtp: otpSenderFromDelivery(buildOtpDelivery(env)),
 });
 
 const start = async () => {
@@ -38,6 +38,6 @@ const start = async () => {
 
 void start();
 
-export type { AuthBuildOptions } from "./app.js";
+export type { AuthBuildOptions, OtpSender } from "./app.js";
 export { buildAuthService } from "./app.js";
 export { authEnvSchema, type AuthEnv } from "./env.js";

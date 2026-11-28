@@ -572,6 +572,65 @@ describe("admin-risk-service", () => {
       await app.close();
     });
 
+    it("only spends the step-up lockout budget on failed codes, resetting it after success", async () => {
+      const app = await build();
+      const seed = await seedAdmin(repo, { role: "superadmin" });
+      const token = { authorization: `Bearer ${tokenFor(seed.id, "superadmin")}` };
+      const failKey = `admin:totp:fail:${seed.id}`;
+      await repo.setConfig({ key: "house_edge", value: 0.01, updatedBy: seed.id });
+
+      const invalid = await app.inject({
+        method: "PATCH", url: "/v1/admin/config/house_edge",
+        headers: { ...token, "x-totp": "not-a-code" }, payload: { value: 0.02 },
+      });
+      expect(invalid.statusCode).toBe(401);
+      expect(await redis.get(failKey)).toBe("1");
+
+      const code = stepUp(seed);
+      const good = await app.inject({
+        method: "PATCH", url: "/v1/admin/config/house_edge",
+        headers: { ...token, ...code }, payload: { value: 0.03 },
+      });
+      expect(good.statusCode).toBe(200);
+      expect(await redis.get(failKey)).toBeNull();
+
+      // A replayed code is a failure, not a success that burns a slot.
+      const replay = await app.inject({
+        method: "PATCH", url: "/v1/admin/config/house_edge",
+        headers: { ...token, ...code }, payload: { value: 0.04 },
+      });
+      expect(replay.statusCode).toBe(401);
+      expect(await redis.get(failKey)).toBe("1");
+      await app.close();
+    });
+
+    it("rate-limits after five failures without inflating the counter on a valid code", async () => {
+      const app = await build();
+      const seed = await seedAdmin(repo, { role: "superadmin" });
+      const token = { authorization: `Bearer ${tokenFor(seed.id, "superadmin")}` };
+      const failKey = `admin:totp:fail:${seed.id}`;
+      await repo.setConfig({ key: "house_edge", value: 0.01, updatedBy: seed.id });
+
+      for (let i = 0; i < 5; i += 1) {
+        const res = await app.inject({
+          method: "PATCH", url: "/v1/admin/config/house_edge",
+          headers: { ...token, "x-totp": "not-a-code" }, payload: { value: 0.02 },
+        });
+        expect(res.statusCode).toBe(401);
+      }
+      expect(await redis.get(failKey)).toBe("5");
+
+      const valid = await app.inject({
+        method: "PATCH", url: "/v1/admin/config/house_edge",
+        headers: { ...token, ...stepUp(seed) }, payload: { value: 0.02 },
+      });
+      expect(valid.statusCode).toBe(429);
+      expect(valid.json().error.code).toBe("RATE_LIMITED");
+      expect(await redis.get(failKey)).toBe("5");
+      expect(repo.config.get("house_edge")).toBe(0.01);
+      await app.close();
+    });
+
     it("rejects an invalid config key and non-superadmin", async () => {
       const app = await build();
       const seed = await seedAdmin(repo, { role: "superadmin" });

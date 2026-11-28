@@ -1,4 +1,12 @@
-import type { WalletRepository, WalletRow, WalletTxRow, WalletMovementInput, WalletMovementResult } from "../src/repo.js";
+import {
+  decodeTransactionCursor,
+  encodeTransactionCursor,
+  type WalletRepository,
+  type WalletRow,
+  type WalletTxRow,
+  type WalletMovementInput,
+  type WalletMovementResult,
+} from "../src/repo.js";
 import type { Money } from "@gp/shared-types";
 import { toMoney, toDecimal } from "@gp/shared-types";
 import type Decimal from "decimal.js";
@@ -100,9 +108,23 @@ export class FakeWalletRepository implements WalletRepository {
   ): Promise<{ items: WalletTxRow[]; nextCursor: string | null }> {
     const wallet = this.wallets.find((w) => w.userId === userId);
     if (!wallet) return { items: [], nextCursor: null };
-    const txs = this.txs.filter((t) => t.walletId === wallet.id && (opts.type ? t.type === opts.type : true));
-    txs.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-    return { items: txs.slice(0, opts.limit), nextCursor: txs.length > opts.limit ? txs[opts.limit - 1]?.id ?? null : null };
+    const decoded = opts.cursor ? decodeTransactionCursor(opts.cursor) : null;
+    if (opts.cursor && !decoded) return { items: [], nextCursor: null };
+    const txs = this.txs
+      .filter((t) => t.walletId === wallet.id && (!opts.type || t.type === opts.type))
+      .filter((t) =>
+        !decoded ||
+        t.createdAt < decoded.createdAt ||
+        (t.createdAt === decoded.createdAt && t.id < decoded.id),
+      )
+      // matches the SQL `ORDER BY created_at DESC, id DESC`
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id));
+    const items = txs.slice(0, opts.limit);
+    const last = items[items.length - 1];
+    return {
+      items,
+      nextCursor: txs.length > opts.limit && last ? encodeTransactionCursor(last) : null,
+    };
   }
 
   async findEntryByKey(idempotencyKey: string): Promise<WalletTxRow | null> {

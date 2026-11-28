@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { CreatePaymentInput, PaymentRepository, PaymentRow } from "../src/repo.js";
-import type { PaymentStatus } from "../src/payment.js";
+import { normaliseAmount, type PaymentStatus } from "../src/payment.js";
 
 /** In-memory PaymentRepository mirroring the SQL constraints. */
 export class FakePaymentRepository implements PaymentRepository {
@@ -79,7 +79,7 @@ export class FakePaymentRepository implements PaymentRepository {
   async setStatus(
     id: string,
     status: PaymentStatus,
-    extra: { txHash?: string; confirmations?: number; providerRef?: string } = {},
+    extra: { txHash?: string; confirmations?: number; providerRef?: string; amount?: string } = {},
   ): Promise<PaymentRow | null> {
     const row = this.payments.find((p) => p.id === id);
     if (!row) return null;
@@ -87,6 +87,7 @@ export class FakePaymentRepository implements PaymentRepository {
     if (extra.txHash) row.txHash = extra.txHash;
     if (extra.confirmations !== undefined) row.confirmations = extra.confirmations;
     if (extra.providerRef) row.providerRef = extra.providerRef;
+    if (extra.amount !== undefined) row.amount = normaliseAmount(extra.amount);
     row.updatedAt = new Date().toISOString();
     return { ...row };
   }
@@ -124,14 +125,14 @@ export class FakePaymentRepository implements PaymentRepository {
     return { ...row };
   }
 
-  async releaseSecondApproval(id: string, adminId: string): Promise<void> {
+  async releaseSecondApproval(id: string, _adminId: string): Promise<void> {
     const row = this.payments.find((p) => p.id === id);
     if (row) row.secondApproverId = null;
   }
 
   async claimRejection(id: string, _adminId: string | null): Promise<PaymentRow | null> {
     const row = this.payments.find((p) => p.id === id);
-    if (!row || (row.status !== "awaiting_approval" && row.status !== "awaiting_second_approval")) return null;
+    if (!row || (row.status !== "awaiting_approval" && row.status !== "awaiting_second_approval") || row.secondApproverId) return null;
     row.status = "rejected";
     row.reviewedBy = _adminId;
     row.updatedAt = new Date().toISOString();

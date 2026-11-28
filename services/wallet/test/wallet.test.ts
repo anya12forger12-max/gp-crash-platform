@@ -380,6 +380,56 @@ describe("wallet-service", () => {
     await app.close();
   });
 
+  it("paginates tied created_at values without skipping or repeating rows", async () => {
+    const app = await buildApp();
+    const wallet = await repo.createWallet(auth["x-user-id"]!);
+    const shared = "2026-01-01T00:00:00.000Z";
+    // Postgres ids are random, and insertion order deliberately disagrees with
+    // lexicographic id order: an id-only cursor loses rows at this boundary.
+    const ids = [
+      "99999999-9999-4999-8999-999999999999",
+      "11111111-1111-4111-8111-111111111111",
+      "77777777-7777-4777-8777-777777777777",
+      "22222222-2222-4222-8222-222222222222",
+      "88888888-8888-4888-8888-888888888888",
+    ];
+    for (const id of ids) {
+      repo.txs.push({
+        id, walletId: wallet.id, type: "deposit", amount: "1.00000000", balanceAfter: "1.00000000",
+        referenceType: "payment", referenceId: null, idempotencyKey: `tie-${id}`, createdAt: shared,
+      });
+    }
+
+    const seen: string[] = [];
+    let cursor: string | undefined;
+    for (let page = 0; page < 10; page += 1) {
+      const url = `/v1/wallet/transactions?limit=2${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`;
+      const res = await app.inject({ method: "GET", url, headers: auth });
+      expect(res.statusCode).toBe(200);
+      const data = res.json().data as { items: Array<{ id: string }>; nextCursor: string | null };
+      seen.push(...data.items.map((item) => item.id));
+      cursor = data.nextCursor ?? undefined;
+      if (!cursor) break;
+    }
+
+    expect(seen).toEqual([...ids].sort().reverse());
+    expect(new Set(seen).size).toBe(ids.length);
+    await app.close();
+  });
+
+  it("rejects an id-only cursor issued before the compound cursor change", async () => {
+    const app = await buildApp();
+    await repo.createWallet(auth["x-user-id"]!);
+    const res = await app.inject({
+      method: "GET",
+      url: "/v1/wallet/transactions?cursor=11111111-1111-4111-8111-111111111111",
+      headers: auth,
+    });
+    expect(res.statusCode).toBe(400);
+    expect(res.json().error.code).toBe("VALIDATION_ERROR");
+    await app.close();
+  });
+
   it("internal /internal/wallet/:userId returns wallet and transactions", async () => {
     const app = await buildApp();
     await repo.createWallet(auth["x-user-id"]!);

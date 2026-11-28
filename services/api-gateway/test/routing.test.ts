@@ -38,6 +38,12 @@ const env = gatewayEnvSchema.parse({
   REWARDS_URL: "http://rewards:3013",
   TOURNAMENTS_URL: "http://tournaments:3014",
   PROMOTIONS_URL: "http://promotions:3022",
+  CHAT_URL: "http://chat:3016",
+  CODENAMES_URL: "http://codenames:3017",
+  GAME_ENGINE_URL: "http://game-engine:3018",
+  GIN_RUMMY_URL: "http://gin-rummy:3019",
+  LEADERBOARD_URL: "http://leaderboard:3020",
+  PICTIONARY_URL: "http://pictionary:3021",
 
   LOG_LEVEL: "silent",
 });
@@ -93,7 +99,14 @@ describe("gateway routes every prefix it maps", () => {
    * typo in the env key would have produced a 404 that only a real client would
    * ever see.
    */
-  const cases: Array<{ prefix: string; host: string; path: string; method: "GET" | "POST" }> = [
+  const cases: Array<{
+    prefix: string;
+    host: string;
+    path: string;
+    method: "GET" | "POST";
+    /** Only set where the upstream's own mount differs from the public prefix. */
+    upstreamPath?: string;
+  }> = [
     { prefix: "rewards", host: "http://rewards:3013", path: "/v1/rewards", method: "GET" },
     { prefix: "rewards", host: "http://rewards:3013", path: "/v1/rewards/progress", method: "GET" },
     { prefix: "rewards", host: "http://rewards:3013", path: "/v1/rewards/claim", method: "POST" },
@@ -110,16 +123,42 @@ describe("gateway routes every prefix it maps", () => {
     { prefix: "player", host: "http://responsible-gaming:3012", path: "/v1/player/limits", method: "GET" },
     { prefix: "player", host: "http://responsible-gaming:3012", path: "/v1/player/exclusions", method: "GET" },
     { prefix: "player", host: "http://responsible-gaming:3012", path: "/v1/player/attestation", method: "GET" },
+    // Forked game services: deployed by the generators but previously absent
+    // from ROUTE_MAP, so every one of these paths was a gateway 404.
+    { prefix: "chat", host: "http://chat:3016", path: "/v1/chat/rooms", method: "GET" },
+    { prefix: "chat", host: "http://chat:3016", path: "/v1/chat/rooms/lobby/messages", method: "POST" },
+    { prefix: "codenames", host: "http://codenames:3017", path: "/v1/codenames/games", method: "POST" },
+    { prefix: "codenames", host: "http://codenames:3017", path: "/v1/codenames/games/g-1/clue", method: "POST" },
+    {
+      prefix: "game-engine", host: "http://game-engine:3018",
+      path: "/v1/game-engine/sessions", upstreamPath: "/v1/game/sessions", method: "POST",
+    },
+    {
+      prefix: "game-engine", host: "http://game-engine:3018",
+      path: "/v1/game-engine/sessions/s-1/join", upstreamPath: "/v1/game/sessions/s-1/join", method: "POST",
+    },
+    { prefix: "gin-rummy", host: "http://gin-rummy:3019", path: "/v1/gin-rummy/games", method: "POST" },
+    { prefix: "pictionary", host: "http://pictionary:3021", path: "/v1/pictionary/rounds/r-1/guess", method: "POST" },
+    // Game-scoped leaderboard endpoints belong to the dedicated service.
+    { prefix: "leaderboard", host: "http://leaderboard:3020", path: "/v1/leaderboard/crash", method: "GET" },
+    { prefix: "leaderboard", host: "http://leaderboard:3020", path: "/v1/leaderboard/me", method: "GET" },
+    { prefix: "leaderboard", host: "http://leaderboard:3020", path: "/v1/leaderboard/scores", method: "POST" },
+    // Aggregate feeds keep the history service's response shape for the web client.
+    { prefix: "leaderboard", host: "http://history:3005", path: "/v1/leaderboard", method: "GET" },
+    { prefix: "leaderboard", host: "http://history:3005", path: "/v1/leaderboard/categorised", method: "GET" },
+    { prefix: "leaderboard", host: "http://history:3005", path: "/v1/leaderboard/top-wins", method: "GET" },
+    { prefix: "history", host: "http://history:3005", path: "/v1/history/bets", method: "GET" },
   ];
 
   for (const c of cases) {
-    it(`proxies ${c.method} ${c.path} to ${c.prefix}`, async () => {
+    it(`proxies ${c.method} ${c.path} to ${c.host}`, async () => {
       const { res, target } = await call(c.method, c.path);
       expect(res.statusCode, `${c.path} should proxy, not 404`).toBe(200);
       // the whole point: the prefix resolves to the configured service
       expect(target.startsWith(c.host)).toBe(true);
-      // and the upstream sees the original path, not a rewritten one
-      expect(target.endsWith(c.path)).toBe(true);
+      // and the upstream sees either the original path or, for game-engine,
+      // only its public prefix rewritten to the service's own mount point
+      expect(target.endsWith(c.upstreamPath ?? c.path)).toBe(true);
     });
   }
 
@@ -130,6 +169,9 @@ describe("gateway routes every prefix it maps", () => {
     for (const path of [
       "/v1/rewards/progress", "/v1/rewards/claim", "/v1/tournaments/winter-cup/enter",
       "/v1/promotions/WELCOME/claim",
+      "/v1/chat/rooms/lobby/messages", "/v1/codenames/games",
+      "/v1/game-engine/sessions", "/v1/gin-rummy/games",
+      "/v1/pictionary/rounds/r-1/guess", "/v1/leaderboard/scores",
     ]) {
       const { init } = await call("POST", path);
       const h = headersOf(init);

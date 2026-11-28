@@ -519,6 +519,15 @@ code {
         background-color: #252528;
         cursor: pointer;
 
+        button {
+          padding: 0;
+          border: 0;
+          background: transparent;
+          color: inherit;
+          font: inherit;
+          cursor: pointer;
+        }
+
         .history-i {
           color: #fff;
           width: 17px;

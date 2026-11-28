@@ -368,72 +368,79 @@ class BattleController extends Controller {
 	}
 	
 	public function sendWinMoney($game) {
-		$color = 'blue';
-		$comission = 0;
-		if($game->winner_team == 'red') $color = 'red'; 
-		// Only pay bets that have not already been settled. A bot restart or
-		// a retry after a partial failure must never credit the same bet twice.
-		$bets = BattleBets::where('game_id', $game->id)->where('color', $color)->where('win', 0)->get();
-		
-		foreach($bets as $bet) {
-			$user = User::where(['id' => $bet->user_id, 'fake' => 0])->first();
-			$winmoney = $bet->price * $this->getXForGame($game, $color);
-			$comission += round(($winmoney - $bet->price)/100 * $this->settings->battle_commission, 2);
-			$sum = $bet->price + round(($winmoney - $bet->price) - ($winmoney - $bet->price)/100*$this->settings->battle_commission, 2);
-			
-			if(!is_null($user)) {
-				if($bet->balType == 'balance') {
-					$user->balance += $sum;
-					$user->requery += round(($winmoney - $bet->price) - ($winmoney - $bet->price)/100*$this->settings->battle_commission, 2);
-					$user->save();
+		$color = ($game->winner_team == 'red') ? 'red' : 'blue';
 
-					if($user->ref_id) {
-						$ref = User::where('unique_id', $user->ref_id)->first();
-						if($ref) {
-							$ref_sum = round((($winmoney - $bet->price) - ($winmoney - $bet->price)/100*$this->settings->battle_commission)/100*$this->settings->ref_perc, 2);
-							if($ref_sum) {
-								$ref->ref_money += $ref_sum;
-								$ref->ref_money_all += $ref_sum;
-								$ref->save();
+		return DB::transaction(function () use ($game, $color) {
+			$comission = 0;
+			// Lock the unsettled winner rows and claim each one with a
+			// conditional UPDATE. A retry or a second settlement process can
+			// no longer credit the same bet twice.
+			$bets = BattleBets::where('game_id', $game->id)
+				->where('color', $color)
+				->where('win', 0)
+				->lockForUpdate()
+				->get();
 
-								Profit::create([
-									'game' => 'ref',
-									'sum' => -$ref_sum
-								]);
+			foreach($bets as $bet) {
+				$winmoney = $bet->price * $this->getXForGame($game, $color);
+				$profitRaw = ($winmoney - $bet->price) - ($winmoney - $bet->price)/100*$this->settings->battle_commission;
+				$comission += round(($winmoney - $bet->price)/100 * $this->settings->battle_commission, 2);
+				$sum = $bet->price + round($profitRaw, 2);
+
+				$claimed = DB::table('battle_bets')->where('id', $bet->id)->where('win', 0)
+					->update(['win' => 1, 'win_sum' => $sum]);
+				if(!$claimed) continue;
+
+				$user = User::where(['id' => $bet->user_id, 'fake' => 0])->first();
+				if(!is_null($user)) {
+					if($bet->balType == 'balance') {
+						DB::table('users')->where('id', $user->id)->increment('balance', $sum);
+						DB::table('users')->where('id', $user->id)->increment('requery', round($profitRaw, 2));
+
+						if($user->ref_id) {
+							$ref = User::where('unique_id', $user->ref_id)->first();
+							if($ref) {
+								$ref_sum = round($profitRaw/100*$this->settings->ref_perc, 2);
+								if($ref_sum) {
+									DB::table('users')->where('id', $ref->id)->increment('ref_money', $ref_sum);
+									DB::table('users')->where('id', $ref->id)->increment('ref_money_all', $ref_sum);
+
+									Profit::create([
+										'game' => 'ref',
+										'sum' => -$ref_sum
+									]);
+								}
 							}
 						}
+
+						if($comission > 0) Profit::create([
+							'game' => 'battle',
+							'sum' => $comission
+						]);
+
+						$balance = DB::table('users')->where('id', $user->id)->value('balance');
+						$this->redis->publish('updateBalanceAfter', json_encode([
+							'unique_id' => $user->unique_id,
+							'balance'	=> round((float)$balance, 2),
+							'timer'		=> 6
+						]));
 					}
 
-					if($comission > 0) Profit::create([
-						'game' => 'battle',
-						'sum' => $comission
-					]);
+					if($bet->balType == 'bonus') {
+						DB::table('users')->where('id', $user->id)->increment('bonus', $sum);
+						$bonus = DB::table('users')->where('id', $user->id)->value('bonus');
 
-					$this->redis->publish('updateBalanceAfter', json_encode([
-						'unique_id' => $user->unique_id,
-						'balance'	=> round($user->balance, 2),
-						'timer'		=> 6
-					]));
-				}
-
-				if($bet->balType == 'bonus') {
-					$user->bonus += $sum;
-					$user->save();
-
-					$this->redis->publish('updateBonusAfter', json_encode([
-						'unique_id' => $user->unique_id,
-						'bonus' 	=> round($user->bonus, 2),
-						'timer'		=> 6
-					]));
+						$this->redis->publish('updateBonusAfter', json_encode([
+							'unique_id' => $user->unique_id,
+							'bonus' 	=> round((float)$bonus, 2),
+							'timer'		=> 6
+						]));
+					}
 				}
 			}
-			
-			$bet->win = 1;
-			$bet->win_sum = $sum;
-			$bet->save();
-		}
-		
-		return $comission;
+
+			return $comission;
+		});
 	}
 	
 	private function findUser($id) {

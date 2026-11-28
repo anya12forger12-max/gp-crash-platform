@@ -114,11 +114,10 @@ Create a `.env` file in the project root (see `.env.example`):
 
 ## Database Migrations
 
-Each service manages its own database schema via `node-pg-migrate` migrations. Migrations run automatically on service startup (via the service's `start` script) or can be run manually:
+Each service manages its own database schema via `node-pg-migrate` migrations. `docker compose up` runs the one-shot `migrate` service first and every database-backed service waits for it to finish. To re-run migrations manually:
 
 ```bash
-# Run migrations for a specific service
-docker compose exec auth npx node-pg-migrate -m services/auth/migrations -t pgm_migrations --schema auth up
+docker compose run --rm migrate
 ```
 
 ## Scaling

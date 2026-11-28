@@ -80,6 +80,7 @@ async function build(opts: {
   seed?: string;
   balance?: Record<string, string>;
   failCredit?: boolean;
+  failCreditTimes?: number;
 } = {}): Promise<Built> {
   const repo = new FakeGameRepository();
   // /v1/games reads this table; blackjack is intentionally not in the engine
@@ -90,7 +91,7 @@ async function build(opts: {
   await redis.flushall();
   const wallet = new FakeWalletClient(
     opts.balance ?? { [USER]: "1000.00000000" },
-    opts.failCredit ? { failCredit: true } : {},
+    opts.failCredit ? { failCredit: true } : opts.failCreditTimes !== undefined ? { failCreditTimes: opts.failCreditTimes } : {},
   );
   const published: Built["published"] = [];
   const seed = await repo.createServerSeed(opts.seed ?? "blackjack-test-seed");
@@ -600,8 +601,9 @@ describe("settling a hand", () => {
     // the bet stays placed with no payout so history cannot book a phantom win
     expect(built.repo.bets[0]?.status).toBe("placed");
     expect(Number(built.repo.bets[0]?.payout)).toBe(0);
-    const event = built.published.find((e) => e.type === "bet.settled")!;
-    expect(event.payload).toMatchObject({ status: "placed", payout: "0.00000000" });
+    // No settlement event until the money lands, so the ledger and the
+    // metric consumers cannot count an unpaid bet as settled.
+    expect(built.published.filter((e) => e.type === "bet.settled")).toHaveLength(0);
 
     // standing again is the player's only retry surface; it re-attempts the same
     // stable payout key and still reports the truth when the wallet stays down
@@ -610,6 +612,46 @@ describe("settling a hand", () => {
     expect(retried.body.data?.payoutDelivered).toBe(false);
     expect(retried.body.data?.hand.payout).toBe("0.00000000");
     expect(credits(built.wallet)).toHaveLength(0);
-    expect(built.published.filter((e) => e.type === "bet.settled")).toHaveLength(1);
+    // A failed credit is not a settlement: no bet.settled event may reach the
+    // ledger or the envelope-deduped metric consumers yet.
+    expect(built.published.filter((e) => e.type === "bet.settled")).toHaveLength(0);
+  });
+
+  it("publishes one settlement when a failed payout finally lands", async () => {
+    const built = await build({ seed: naturalDeal().seed, failCreditTimes: 3 });
+    const dealt = await deal(built);
+    const handId = dealt.body.data!.hand.id;
+    const betId = dealt.body.data!.hand.betId;
+
+    // The first attempt failed, so no settlement event was published.
+    expect(dealt.body.data?.payoutDelivered).toBe(false);
+    const events = () => built.published.filter((e) => e.type === "bet.settled");
+    expect(events()).toHaveLength(0);
+
+    const retried = await stand(built, handId);
+    expect(retried.body.data?.payoutDelivered).toBe(true);
+    expect(retried.body.data?.hand.payout).toBe("25.00000000");
+    expect(credits(built.wallet)).toHaveLength(1);
+    expect(built.repo.bets[0]!.status).toBe("cashed_out");
+
+    // Exactly one event with the real figures: one bet, one count in history
+    // and in the envelope-deduped metric consumers.
+    expect(events()).toHaveLength(1);
+    expect(events()[0]!.payload).toMatchObject({
+      betId,
+      userId: USER,
+      roundId: built.repo.bets[0]!.roundId,
+      game: "blackjack",
+      amount: "10.00000000",
+      multiplier: "2.50000000",
+      payout: "25.00000000",
+      won: true,
+      status: "cashed_out",
+      eventId: expect.any(String),
+    });
+    // A duplicate retry replays the wallet credit but must not publish again.
+    const again = await stand(built, handId);
+    expect(again.body.data?.replay).toBe(true);
+    expect(events()).toHaveLength(1);
   });
 });

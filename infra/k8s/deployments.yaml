@@ -244,6 +244,16 @@ spec:
             secretKeyRef:
               name: gp-runtime
               key: CDN_BASE_URL
+        - name: CHAT_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: API_GATEWAY_CHAT_URL
+        - name: CODENAMES_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: API_GATEWAY_CODENAMES_URL
         - name: CORS_ORIGIN
           valueFrom:
             secretKeyRef:
@@ -269,11 +279,21 @@ spec:
             configMapKeyRef:
               name: gp-config
               key: API_GATEWAY_GAMEPLAY_RATE_LIMIT_WINDOW_MS
+        - name: GAME_ENGINE_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: API_GATEWAY_GAME_ENGINE_URL
         - name: GAME_URL
           valueFrom:
             configMapKeyRef:
               name: gp-config
               key: API_GATEWAY_GAME_URL
+        - name: GIN_RUMMY_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: API_GATEWAY_GIN_RUMMY_URL
         - name: HISTORY_URL
           valueFrom:
             configMapKeyRef:
@@ -289,6 +309,11 @@ spec:
             secretKeyRef:
               name: gp-runtime
               key: JWT_REFRESH_SECRET
+        - name: LEADERBOARD_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: API_GATEWAY_LEADERBOARD_URL
         - name: NODE_ENV
           valueFrom:
             configMapKeyRef:
@@ -304,6 +329,11 @@ spec:
             configMapKeyRef:
               name: gp-config
               key: API_GATEWAY_PAYMENT_URL
+        - name: PICTIONARY_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: API_GATEWAY_PICTIONARY_URL
         - name: PROMOTIONS_URL
           valueFrom:
             configMapKeyRef:
@@ -495,6 +525,21 @@ spec:
             configMapKeyRef:
               name: gp-config
               key: AUTH_NODE_ENV
+        - name: OTP_DELIVERY_MODE
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: OTP_DELIVERY_MODE
+        - name: OTP_DELIVERY_TOKEN
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: OTP_DELIVERY_TOKEN
+        - name: OTP_DELIVERY_URL
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: OTP_DELIVERY_URL
         - name: OTP_HMAC_SECRET
           valueFrom:
             secretKeyRef:

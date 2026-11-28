@@ -22,6 +22,7 @@ import {
   walletCreditKey,
   withdrawalStatus,
   withdrawalDebitKey,
+  withdrawalReversalKey,
   depositAddressMatches,
   isAutoApproved,
 } from "./payment.js";
@@ -209,8 +210,8 @@ export async function buildPaymentService(deps: PaymentAppDeps): Promise<Fastify
       paymentId: row.id,
       userId: row.userId,
       direction: row.direction,
-      // A crypto payment is created with amount 0; the provider's webhook is the
-      // first place the real amount exists, and that is what was credited.
+      // A crypto payment is created with amount 0; the persisted, provider-confirmed
+      // amount is the one that was credited and the one downstream risk checks sum.
       amount: creditedAmount,
       currency: row.currency,
     });
@@ -684,22 +685,27 @@ export async function buildPaymentService(deps: PaymentAppDeps): Promise<Fastify
       // already confirmed the deposit. Never move a confirmed payment back to
       // pending, or a duplicate credit would become possible.
       if (!wasConfirmed) {
-        await repo.setStatus(row.id, "pending", { txHash: body.txHash, confirmations });
+        // Persist progress (including the reported amount) so a later event -- or
+        // risk scoring -- reads the same figure the provider reported.
+        await repo.setStatus(row.id, "pending", { txHash: body.txHash, confirmations, amount });
       }
       return reply.code(200).send(success({ processed: true, credited: false, confirmations }, reqId(req)));
     }
 
     // final state first, then credit: a crash between them leaves a confirmed
     // payment that the reconciliation pass can finish, never a wallet credit
-    // with no record of it
-    await repo.setStatus(row.id, "confirmed", { txHash: body.txHash, confirmations });
-    if (!wasConfirmed) await publishConfirmed(row, amount);
+    // with no record of it. The amount returned by the UPDATE is authoritative:
+    // publishing the local webhook value left `payments.amount` at 0 and made
+    // depositedSince (and therefore turnover scoring) always see zero.
+    const confirmed = await repo.setStatus(row.id, "confirmed", { txHash: body.txHash, confirmations, amount });
+    const storedAmount = confirmed?.amount ?? amount;
+    if (!wasConfirmed) await publishConfirmed({ ...row, amount: storedAmount }, storedAmount);
     if (!deps.wallet) {
       return reply.code(200).send(success({ processed: true, credited: false, reason: "wallet_not_configured" }, reqId(req)));
     }
     const credited = await deps.wallet.credit({
       userId: row.userId,
-      amount,
+      amount: storedAmount,
       type: "deposit",
       referenceType: "payment",
       referenceId: row.id,
@@ -760,7 +766,7 @@ export async function buildPaymentService(deps: PaymentAppDeps): Promise<Fastify
         idempotencyKey: walletCreditKey(row.id),
       });
     }
-    if (newlyConfirmed) await publishConfirmed(row, row.amount);
+    if (newlyConfirmed && updated) await publishConfirmed(updated, updated.amount);
     return reply.code(200).send(success({ processed: true, status: updated?.status }, reqId(req)));
   });
 
@@ -894,7 +900,41 @@ export async function buildPaymentService(deps: PaymentAppDeps): Promise<Fastify
       if (!updated) {
         const current = await repo.findById(row.id);
         if (current?.status === "approved") return reply.code(200).send(success({ status: "approved" }, reqId(req)));
-        req.log.error({ paymentId: row.id, adminId }, "withdrawal debited but approval state did not finalize");
+        /**
+         * The debit has committed, so the player's money is already gone even though
+         * no approval transition owns it. Reverse it through the wallet -- the only
+         * balance writer -- under a key derived from the payment id, then park the
+         * payment in a terminal reconciliation state. Keeping `second_approver_id`
+         * intact preserves the evidence of who claimed the withdrawal; a terminal
+         * status stops another approver from trying to settle it again.
+         *
+         * `withdrawal_reversal` is a release movement: the wallet deliberately does
+         * not run the responsible-gaming gate on reversals, so a newly excluded
+         * player cannot have an already-debited withdrawal trapped in limbo.
+         */
+        let reversed: boolean;
+        try {
+          reversed = await deps.wallet.credit({
+            userId: row.userId,
+            amount: normaliseAmount(row.amount),
+            type: "withdrawal_reversal",
+            referenceType: "payment",
+            referenceId: row.id,
+            idempotencyKey: withdrawalReversalKey(row.id),
+          });
+        } catch (err) {
+          reversed = false;
+          req.log.error({ err, paymentId: row.id }, "withdrawal reversal could not be posted");
+        }
+        try {
+          await repo.setStatus(row.id, "needs_reconciliation");
+        } catch (err) {
+          req.log.error({ err, paymentId: row.id }, "could not mark unreconcilable withdrawal");
+        }
+        req.log.error(
+          { paymentId: row.id, adminId, reversalPosted: reversed },
+          "withdrawal debited but approval state did not finalize",
+        );
         return deny(reply, 500, ERROR_CODES.INTERNAL_ERROR, "withdrawal debited but approval state did not finalize");
       }
       return reply.code(200).send(success({ status: updated.status }, reqId(req)));

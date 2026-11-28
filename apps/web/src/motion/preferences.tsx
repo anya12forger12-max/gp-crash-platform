@@ -6,7 +6,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { useReducedMotion } from "framer-motion";
+import { useReducedMotion } from "@gp/ui";
 import { staticVariants, type Variants } from "./tokens.js";
 
 export type MotionQuality = "full" | "lite";

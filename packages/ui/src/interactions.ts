@@ -6,11 +6,13 @@ import {
   type MutableRefObject,
   type RefObject,
 } from "react";
-import { matchMediaOrNull } from "./motion.js";
+import { matchMediaOrNull, prefersReducedMotion } from "./motion.js";
 
 /** Keep a value subscribed to `prefers-reduced-motion`. */
 export function useReducedMotion(): boolean {
-  const [reduced, setReduced] = useState(false);
+  // Initialise synchronously so users with a stored OS preference never see a
+  // frame of full motion before the media-query effect runs.
+  const [reduced, setReduced] = useState(prefersReducedMotion);
   useEffect(() => {
     const mq = matchMediaOrNull("(prefers-reduced-motion: reduce)");
     if (!mq) return;

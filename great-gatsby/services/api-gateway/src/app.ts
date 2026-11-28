@@ -16,8 +16,24 @@ const PUBLIC_ROUTES = new Set([
   "POST /v1/auth/login",
   "GET /v1/chat/rooms",
   "GET /v1/leaderboard/",
-  "GET /v1/leaderboard/:gameType",
 ]);
+
+/** `req.url` is the concrete request path; `req.routerPath` is the route pattern. */
+function requestPath(req: FastifyRequest): string {
+  return req.url.split("?")[0] ?? "/";
+}
+
+function isPublicRoute(method: string, path: string): boolean {
+  if (PUBLIC_ROUTES.has(`${method} ${path}`)) return true;
+  // The concrete leaderboard path has a game type where the route has a param.
+  return method === "GET" && /^\/v1\/leaderboard\/[^/]+\/?$/.test(path);
+}
+
+function upstreamPath(req: FastifyRequest, prefix: string): string {
+  const queryIndex = req.url.indexOf("?");
+  const query = queryIndex === -1 ? "" : req.url.slice(queryIndex);
+  return requestPath(req).replace(prefix, "") + query;
+}
 
 export async function buildGatewayService(env: GatewayEnv): Promise<FastifyInstance> {
   const app = Fastify({ logger: { level: env.LOG_LEVEL } });
@@ -29,8 +45,7 @@ export async function buildGatewayService(env: GatewayEnv): Promise<FastifyInsta
   });
   // Auth middleware for protected routes
   app.addHook("onRequest", async (req, reply) => {
-    const key = `${req.method} ${req.routerPath}`;
-    if (PUBLIC_ROUTES.has(key)) return;
+    if (isPublicRoute(req.method, requestPath(req))) return;
 
     try {
       const token = req.headers.authorization?.replace("Bearer ", "");
@@ -50,37 +65,37 @@ export async function buildGatewayService(env: GatewayEnv): Promise<FastifyInsta
 
   // ---------- proxy to auth ----------
   app.all("/v1/auth/*", async (req, reply) => {
-    return proxyRequest(req, reply, env.AUTH_URL, req.routerPath.replace("/v1/auth", ""));
+    return proxyRequest(req, reply, env.AUTH_URL, upstreamPath(req, "/v1/auth"));
   });
 
   // ---------- proxy to chat ----------
   app.all("/v1/chat/*", async (req, reply) => {
-    return proxyRequest(req, reply, env.CHAT_URL, req.routerPath.replace("/v1/chat", ""));
+    return proxyRequest(req, reply, env.CHAT_URL, upstreamPath(req, "/v1/chat"));
   });
 
   // ---------- proxy to game-engine ----------
   app.all("/v1/game/*", async (req, reply) => {
-    return proxyRequest(req, reply, env.GAME_ENGINE_URL, req.routerPath.replace("/v1/game", ""));
+    return proxyRequest(req, reply, env.GAME_ENGINE_URL, upstreamPath(req, "/v1/game"));
   });
 
   // ---------- proxy to pictionary ----------
   app.all("/v1/pictionary/*", async (req, reply) => {
-    return proxyRequest(req, reply, env.PICTIONARY_URL, req.routerPath.replace("/v1/pictionary", ""));
+    return proxyRequest(req, reply, env.PICTIONARY_URL, upstreamPath(req, "/v1/pictionary"));
   });
 
   // ---------- proxy to codenames ----------
   app.all("/v1/codenames/*", async (req, reply) => {
-    return proxyRequest(req, reply, env.CODENAMES_URL, req.routerPath.replace("/v1/codenames", ""));
+    return proxyRequest(req, reply, env.CODENAMES_URL, upstreamPath(req, "/v1/codenames"));
   });
 
   // ---------- proxy to gin-rummy ----------
   app.all("/v1/gin-rummy/*", async (req, reply) => {
-    return proxyRequest(req, reply, env.GIN_RUMMY_URL, req.routerPath.replace("/v1/gin-rummy", ""));
+    return proxyRequest(req, reply, env.GIN_RUMMY_URL, upstreamPath(req, "/v1/gin-rummy"));
   });
 
   // ---------- proxy to leaderboard ----------
   app.all("/v1/leaderboard/*", async (req, reply) => {
-    return proxyRequest(req, reply, env.LEADERBOARD_URL, req.routerPath.replace("/v1/leaderboard", ""));
+    return proxyRequest(req, reply, env.LEADERBOARD_URL, upstreamPath(req, "/v1/leaderboard"));
   });
 
   return app;

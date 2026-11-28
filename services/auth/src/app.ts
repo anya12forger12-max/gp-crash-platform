@@ -19,6 +19,8 @@ import type { InternalEventType } from "@gp/shared-types";
 import { EventBus } from "@gp/event-bus";
 import type { AuthEnv } from "./env.js";
 import type { AuthRepository, AuthUserRow, AuthSessionRow } from "./repo.js";
+import { canonicalEmail, canonicalPhone } from "./identity.js";
+import { buildOtpDelivery, otpSenderFromDelivery, type OtpSender } from "./otp-delivery.js";
 import { newUuid, hashPassword, verifyPassword, generateOtp, hashOtp } from "./crypto.js";
 import {
   hashRefreshToken,
@@ -35,7 +37,7 @@ const RESET_OTP_MAX_ATTEMPTS = 5;
 const RESET_OTP_TTL_MS = 10 * 60 * 1000;
 
 export type PublishEvent = (type: InternalEventType, payload: Record<string, unknown>) => Promise<unknown>;
-export type OtpSender = (userId: string, code: string) => Promise<void>;
+export type { OtpSender };
 
 export interface AuthBuildOptions {
   env: AuthEnv;
@@ -73,6 +75,13 @@ function toSessionInfo(row: AuthSessionRow): AuthSessionInfo {
   };
 }
 
+/** Prefer a deliverable address; username is a last resort for legacy accounts. */
+function otpDestination(user: AuthUserRow): string | null {
+  if (user.email) return canonicalEmail(user.email);
+  if (user.phone) return canonicalPhone(user.phone);
+  return user.username ?? null;
+}
+
 export async function buildAuthService(opts: AuthBuildOptions): Promise<FastifyInstance> {
   const { env, repo, redis, sendOtp } = opts;
   const publish: PublishEvent = opts.publish ?? (async (type, payload) => new EventBus(env.REDIS_URL).publish(type, payload));
@@ -82,13 +91,11 @@ export async function buildAuthService(opts: AuthBuildOptions): Promise<FastifyI
   registerErrorHandler(app as any);
 
   /**
-   * Security: never log the OTP value. The default adapter emits only an audit
-   * signal; transport delivery is injected via `sendOtp` and must not echo the
-   * code into logs.
+   * Delivery is always real: webhook in production, console locally. The
+   * injected adapter exists for tests, but neither adapter logs the code to
+   * the structured logger, and neither logs the destination (PII).
    */
-  const otpSend: OtpSender = sendOtp ?? (async (userId, _code) => {
-    app.log.info({ event: "auth_otp_sent", userId }, "auth otp sent");
-  });
+  const otpSend: OtpSender = sendOtp ?? otpSenderFromDelivery(buildOtpDelivery(env));
   const sessionKey = (sid: string): string => `session:${sid}`;
   const mfaAttemptKey = (userId: string): string => `mfa:attempts:${userId}`;
   const MFA_MAX_ATTEMPTS = 5;
@@ -429,10 +436,24 @@ export async function buildAuthService(opts: AuthBuildOptions): Promise<FastifyI
       await repo.createPasswordReset({
         id: newUuid(),
         userId: user.id,
+        // Only the HMAC is persisted; the code exists in the delivery hand-off.
         otpHash: hashOtp(otp, env.OTP_HMAC_SECRET),
         expiresAt: new Date(Date.now() + RESET_OTP_TTL_MS).toISOString(),
       });
-      await otpSend(user.id, otp);
+      const destination = otpDestination(user);
+      if (destination === null) {
+        app.log.error({ event: "auth_otp_no_destination" }, "password reset has no delivery destination");
+      } else {
+        try {
+          await otpSend(user.id, otp, destination);
+          app.log.info({ event: "auth_otp_sent" }, "auth otp handed to delivery provider");
+        } catch (err) {
+          // Reply stays identical to the "no such account" path: a delivery
+          // failure must not become an account-existence oracle. Neither the
+          // code, the destination nor the webhook URL/token is logged.
+          app.log.error({ err, event: "auth_otp_delivery_failed" }, "otp delivery failed");
+        }
+      }
       await redis.set(`otp:ratelimit:${parsed.data.login}`, "1", "PX", 60_000);
     }
     return reply.code(200).send(publicSend(req, { ok: true }));

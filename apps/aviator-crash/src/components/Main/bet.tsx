@@ -42,7 +42,22 @@ const Bet = ({ index, add, setAdd }: BetProps) => {
 	const [betOpt, setBetOpt] = React.useState<BetOptType>("20");
 	const [showModal, setShowModal] = React.useState(false);
 	const [myBetAmount, setMyBetAmount] = React.useState(20);
+	const autoPlayModalRef = React.useRef<HTMLDivElement>(null);
 	// const { index } = props;
+
+	React.useEffect(() => {
+		if (!showModal) return;
+		const previouslyFocused = document.activeElement as HTMLElement | null;
+		const onKeyDown = (e: KeyboardEvent) => {
+			if (e.key === "Escape") setShowModal(false);
+		};
+		document.addEventListener("keydown", onKeyDown);
+		autoPlayModalRef.current?.focus();
+		return () => {
+			document.removeEventListener("keydown", onKeyDown);
+			previouslyFocused?.focus();
+		};
+	}, [showModal]);
 
 	const minus = (type: FieldNameType) => {
 		let value = state;
@@ -178,26 +193,19 @@ const Bet = ({ index, add, setAdd }: BetProps) => {
 		}
 	}
 
+	// Both slot flags are shared context, but each Bet instance may only cash
+	// out its own slot. The index guards and slot-specific deps stop the other
+	// instance's bet from emitting a cashout for this slot.
 	useEffect(() => {
-		if (fbetted) {
-			if (state.fautoCashoutState) {
-				if (cashOut < currentTarget) {
-					updateUserBetState({ [`${index}betted`]: false });
-					callCashOut(index);
-				}
-			}
-		}
+		if (index !== "f" || !fbetted || !state.fautoCashoutState || cashOut >= currentTarget) return;
+		updateUserBetState({ fbetted: false });
+		callCashOut("f");
 	}, [currentTarget, fbetted, state.fautoCashoutState, state.userInfo.f.target, cashOut, index, updateUserBetState])
 
 	useEffect(() => {
-		if (sbetted) {
-			if (state.sautoCashoutState) {
-				if (cashOut < currentTarget) {
-					updateUserBetState({ [`${index}betted`]: false });
-					callCashOut(index);
-				}
-			}
-		}
+		if (index !== "s" || !sbetted || !state.sautoCashoutState || cashOut >= currentTarget) return;
+		updateUserBetState({ sbetted: false });
+		callCashOut("s");
 	}, [currentTarget, sbetted, state.sautoCashoutState, state.userInfo.s.target, cashOut, index, updateUserBetState])
 
 	useEffect(() => {
@@ -208,9 +216,9 @@ const Bet = ({ index, add, setAdd }: BetProps) => {
 		<div className="bet-control">
 			<div className="controls">
 				{index === 'f' ? !add && (
-					<div className="sec-hand-btn add" onClick={() => setAdd(true)}></div>
+					<button type="button" className="sec-hand-btn add" aria-label="Add second bet" onClick={() => setAdd(true)}></button>
 				) : add &&
-				<div className="sec-hand-btn minus" onClick={() => setAdd(false)}></div>
+				<button type="button" className="sec-hand-btn minus" aria-label="Remove second bet" onClick={() => setAdd(false)}></button>
 				}
 				<div className="navigation">
 					<div className="navigation-switcher">
@@ -335,9 +343,9 @@ const Bet = ({ index, add, setAdd }: BetProps) => {
 											<span className="oval"></span>
 										</div>
 									) : (
-										<div onClick={() => { update({ [`${index}autoCashoutState`]: !autoCashoutState }) }} className={`input-switch ${autoCashoutState ? "" : "off"}`}>
+										<button type="button" aria-label={`Auto cash out for bet ${index}`} aria-pressed={autoCashoutState} onClick={() => { update({ [`${index}autoCashoutState`]: !autoCashoutState }) }} className={`input-switch ${autoCashoutState ? "" : "off"}`}>
 											<span className="oval"></span>
-										</div>
+										</button>
 									)}
 								</div>
 								<div className="cashout-snipper-wrapper">
@@ -364,13 +372,13 @@ const Bet = ({ index, add, setAdd }: BetProps) => {
 				}
 			</div >
 			{showModal &&
-				<div className="modal">
-					<div onClick={() => setShowModal(false)} className="back"></div>
+				<div className="modal" role="dialog" aria-modal="true" aria-label="Auto play options" tabIndex={-1} ref={autoPlayModalRef}>
+					<button type="button" onClick={() => setShowModal(false)} className="back" aria-label="Close auto play options"></button>
 					<div className="modal-dialog">
 						<div className="modal-content">
 							<div className="modal-header">
 								<span>Auto play options</span>
-								<button className="close" onClick={() => setShowModal(false)}>
+								<button type="button" className="close" aria-label="Close auto play options" onClick={() => setShowModal(false)}>
 									<span>x</span>
 								</button>
 							</div>
@@ -397,13 +405,13 @@ const Bet = ({ index, add, setAdd }: BetProps) => {
 									</div>
 								</div>
 								<div className="content-part">
-									<div className={`input-switch ${deState ? "" : "off"}`}
+									<button type="button" aria-label="Stop if cash decreases" aria-pressed={deState} className={`input-switch ${deState ? "" : "off"}`}
 										onClick={() => {
 											update({ [`${index}deState`]: !deState, [`${index}decrease`]: 0 });
 										}}
 									>
 										<span className="oval"></span>
-									</div>
+									</button>
 									<span className="title">Stop if cash decreases by</span>
 									<div className="spinner">
 										{deState ?
@@ -435,13 +443,13 @@ const Bet = ({ index, add, setAdd }: BetProps) => {
 									<span >INR</span>
 								</div>
 								<div className="content-part">
-									<div className={`input-switch ${inState ? "" : "off"}`}
+									<button type="button" aria-label="Stop if cash increases" aria-pressed={inState} className={`input-switch ${inState ? "" : "off"}`}
 										onClick={() => {
 											update({ [`${index}inState`]: !inState, [`${index}increase`]: 0 });
 										}}
 									>
 										<span className="oval"></span>
-									</div>
+									</button>
 									<span className="title">Stop if cash increases by</span>
 									<div className="spinner">
 										{inState ? <div className="m-spinner">
@@ -471,13 +479,13 @@ const Bet = ({ index, add, setAdd }: BetProps) => {
 									<span >INR</span>
 								</div>
 								<div className="content-part">
-									<div className={`input-switch ${single ? "" : "off"}`}
+									<button type="button" aria-label="Stop if single win exceeds" aria-pressed={single} className={`input-switch ${single ? "" : "off"}`}
 										onClick={() => {
 											update({ [`${index}single`]: !single, [`${index}singleAmount`]: 0 });
 										}}
 									>
 										<span className="oval"></span>
-									</div>
+									</button>
 									<span className="title">Stop if single win exceeds</span>
 									<div className="spinner">
 										{!!single ?

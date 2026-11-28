@@ -18,14 +18,14 @@ export default function History() {
           ))}
         </div>
       </div>
-      <div className="button-block" onClick={() => setShowHistory(!showHistory)}>
+      <button type="button" className="button-block" aria-label="Toggle round history" aria-expanded={showHistory} onClick={() => setShowHistory(!showHistory)}>
         <div className="button dropdown-toggle">
           <div className="trigger">
             <div className="history-icon"></div>
             <div className={`dd-icon ${showHistory ? "up" : ""}`}></div>
           </div>
         </div>
-      </div>
+      </button>
       {!!showHistory && <div className="dropdown-menu">
         <div className="wrapper">
           <div className="header-2">

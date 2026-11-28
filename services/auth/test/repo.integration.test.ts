@@ -59,4 +59,49 @@ describe.skipIf(!enabled)("auth repo (integration)", () => {
     await pool.query("DELETE FROM users WHERE id = $1", [userId]);
     await pool.end();
   });
+
+  it("canonicalises identifiers and resolves ambiguous logins by explicit priority", async () => {
+    const pool = new pg.Pool({ connectionString: DATABASE_URL });
+    const repo = new PgAuthRepository(pool);
+    const tag = Math.random().toString(36).slice(2, 10);
+    const username = `login_${tag}`;
+    const email = `Casey_${tag}@Example.COM`;
+    const phone = `+1 (415) 555-${Math.floor(Math.random() * 9000 + 1000)}`;
+    const canonicalPhone = `+1415555${phone.slice(-4)}`;
+    const first = await repo.createUser({
+      id: newUuid(),
+      username,
+      email,
+      phone,
+      passwordHash: await hashPassword("integrationpass1"),
+      language: "en",
+      theme: "dark",
+    });
+    // This account's email is the first account's username: the old unordered
+    // OR query could return either one for the login "login_<tag>".
+    const second = await repo.createUser({
+      id: newUuid(),
+      username: `loginmail_${tag}`,
+      email: `${username}@example.com`,
+      phone: null,
+      passwordHash: await hashPassword("integrationpass1"),
+      language: "en",
+      theme: "dark",
+    });
+
+    try {
+      expect(first.email).toBe(email.toLowerCase());
+      expect(first.phone).toBe(canonicalPhone);
+      expect((await repo.findByLogin(email.toUpperCase()))?.id).toBe(first.id);
+      expect((await repo.findByLogin(phone))?.id).toBe(first.id);
+      expect((await repo.findByLogin(username))?.id).toBe(first.id);
+      expect((await repo.findByLogin(`${username}@example.com`))?.id).toBe(second.id);
+      expect(await repo.emailExists(email.toLowerCase())).toBe(true);
+      expect(await repo.phoneExists(canonicalPhone.replace(/[() -]/g, ""))).toBe(true);
+      expect(await repo.usernameExists(username)).toBe(true);
+    } finally {
+      await pool.query("DELETE FROM users WHERE id = ANY($1::uuid[])", [[first.id, second.id]]);
+      await pool.end();
+    }
+  });
 });

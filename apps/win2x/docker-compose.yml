@@ -69,9 +69,14 @@ services:
       DB_PASSWORD: ${WIN2X_DB_PASSWORD:-win2x}
       REDIS_HOST: ${REDIS_HOST:-redis}
       REDIS_PORT: ${REDIS_PORT:-6379}
-      # Constant-time service token for /api/* control endpoints. When empty,
-      # the middleware falls back to the legacy same-host IP check.
+      # Internal game-control endpoints (/api/*) require this shared token as
+      # X-Service-Token (constant-time comparison). An empty value fails closed:
+      # the middleware rejects every request; production must set it.
       GAME_SERVICE_TOKEN: ${WIN2X_GAME_SERVICE_TOKEN:-}
+      # Production (HTTPS) should set SESSION_SECURE_COOKIE=true via the host
+      # environment; Lax blocks cross-site session use without breaking IPNs.
+      SESSION_SECURE_COOKIE: ${SESSION_SECURE_COOKIE:-false}
+      SESSION_SAME_SITE: ${SESSION_SAME_SITE:-lax}
 
 volumes:
   win2x-mysql:

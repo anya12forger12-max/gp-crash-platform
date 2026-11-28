@@ -229,7 +229,9 @@ export const Provider = ({ children }: any) => {
   const [rechargeState, setRechargeState] = React.useState(false);
   const [currentTarget, setCurrentTarget] = React.useState(0);
   const updateUserBetState = (attrs: Partial<UserStatusType>) => {
-    setUserBetState({ ...userBetState, ...attrs });
+    // Slot updates can be batched; merge into the latest state so one slot
+    // cannot overwrite the other slot's bet flags.
+    setUserBetState((prev) => ({ ...prev, ...attrs }));
   };
 
   const [betLimit, setBetLimit] = React.useState<GameBetLimit>({
@@ -401,10 +403,12 @@ export const Provider = ({ children }: any) => {
     });
 
     socket.on("error", (data) => {
-      setUserBetState({
-        ...userBetState,
+      // This listener is installed once; use the latest state so an error for
+      // one slot cannot undo a bet that was placed for the other slot.
+      setUserBetState((prev) => ({
+        ...prev,
         [`${data.index}betted`]: false,
-      });
+      }));
       toast.error(data.message);
     });
 
@@ -452,7 +456,8 @@ export const Provider = ({ children }: any) => {
           betStatus.fbetted = false;
           return;
         }
-        attrs.userInfo.balance -= state.userInfo.f.betAmount;
+        // Balance is authoritative on the server; wait for `myInfo` instead
+        // of mutating it locally (which left it debited after a rejected bet).
         socket.emit("playBet", data);
         betStatus.fbetState = false;
         betStatus.fbetted = true;
@@ -480,7 +485,7 @@ export const Provider = ({ children }: any) => {
           betStatus.sbetted = false;
           return;
         }
-        attrs.userInfo.balance -= state.userInfo.s.betAmount;
+        // See the f slot above: the server's `myInfo` owns the balance.
         socket.emit("playBet", data);
         betStatus.sbetState = false;
         betStatus.sbetted = true;

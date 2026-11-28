@@ -10,6 +10,21 @@ export default function Header() {
 
   const [howto, setHowto] = React.useState<'howto' | 'short' | 'more' | ''>("howto");
   const [, setFireSystem] = React.useState(false);
+  const howtoModalRef = React.useRef<HTMLDivElement>(null);
+
+  React.useEffect(() => {
+    if (howto !== "short" && howto !== "more") return;
+    const previouslyFocused = document.activeElement as HTMLElement | null;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setHowto("");
+    };
+    document.addEventListener("keydown", onKeyDown);
+    howtoModalRef.current?.focus();
+    return () => {
+      document.removeEventListener("keydown", onKeyDown);
+      previouslyFocused?.focus();
+    };
+  }, [howto]);
 
   // Refunds and play instructions belong to this platform. Never send a
   // player to an unrelated third-party site from inside the game.
@@ -44,13 +59,13 @@ export default function Header() {
           </div>
         </div>
       </div>
-      {howto === "short" && <div className="modal">
-        <div className="back" onClick={() => setHowto("howto")}></div>
+      {howto === "short" && <div className="modal" role="dialog" aria-modal="true" aria-label="How to Play?" tabIndex={-1} ref={howtoModalRef}>
+        <button type="button" className="back" aria-label="Close how to play" onClick={() => setHowto("howto")}></button>
         <div className="modal-dialog">
           <div className="modal-content">
             <div className="modal-header modal-bg text-uppercase">
               <span>How to Play?</span>
-              <button onClick={() => setHowto('')} className="close modal-close">
+              <button type="button" onClick={() => setHowto('')} className="close modal-close" aria-label="Close how to play">
                 <span>×</span>
               </button>
             </div>
@@ -92,13 +107,13 @@ export default function Header() {
         </div>
       </div>}
 
-      {howto === "more" && <div className="modal">
-        <div className="back" onClick={() => setHowto("howto")}></div>
+      {howto === "more" && <div className="modal" role="dialog" aria-modal="true" aria-label="Game rules" tabIndex={-1} ref={howtoModalRef}>
+        <button type="button" className="back" aria-label="Close game rules" onClick={() => setHowto("howto")}></button>
         <div className="modal-dialog">
           <div className="modal-content">
             <div className="modal-header ">
               <span className="text-uppercase">Game rules</span>
-              <button onClick={() => setHowto("howto")} className="close">
+              <button type="button" onClick={() => setHowto("howto")} className="close" aria-label="Close game rules">
                 <span>×</span>
               </button>
             </div>
