@@ -54,6 +54,18 @@ export class FakeAuthRepository implements AuthRepository {
     return row;
   }
 
+  async createUserIfUnused(input: { id: string; username: string; email: string | null; phone: string | null; passwordHash: string; language: string; theme: string }): Promise<AuthUserRow | null> {
+    const username = canonicalUsername(input.username);
+    const email = input.email === null ? null : canonicalEmail(input.email);
+    const phone = input.phone === null ? null : canonicalPhone(input.phone);
+    if (this.users.some((u) =>
+      u.username === username ||
+      (u.email !== null && canonicalEmail(u.email) === email) ||
+      (u.phone !== null && canonicalPhone(u.phone) === phone),
+    )) return null;
+    return this.createUser(input);
+  }
+
   async updatePassword(userId: string, passwordHash: string): Promise<void> {
     const u = this.users.find((x) => x.id === userId);
     if (u) { u.passwordHash = passwordHash; u.updatedAt = now(); }
