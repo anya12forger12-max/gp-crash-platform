@@ -77,12 +77,14 @@ describe("the provider is actually mounted", () => {
     expect(read("app/providers.tsx")).toMatch(/<Provider store=\{store\}>[\s\S]*<RealtimeProvider/);
   });
 
-  it("sends the token in the query string, which is the only place a pre-upgrade proxy can see it", () => {
+  it("sends the token in a WebSocket subprotocol, never in the URL", () => {
     // socket.io transmits `auth` as a payload frame AFTER the 101, so the
-    // gateway cannot authenticate the upgrade from it; the query is visible
-    // before the connection exists.
+    // gateway cannot authenticate the upgrade from it. A subprotocol is a
+    // handshake header: the gateway sees it pre-upgrade, but access logs and
+    // browser history do not.
     const src = read("realtime/socket.ts");
-    expect(src).toMatch(/query: \{ token \}/);
+    expect(src).not.toMatch(/query: \{ token \}/);
+    expect(src).toMatch(/protocols: \[`bearer\.\$\{token\}`\]/);
     expect(src).toMatch(/auth: \{ token \}/);
   });
 

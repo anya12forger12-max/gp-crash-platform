@@ -31,6 +31,8 @@ export const realtimeEnvSchema = z.object({
   /** Legacy Aviator bet limits, advertised with the `getBetLimits` frame. */
   AVIATOR_MIN_BET: z.string().default("1"),
   AVIATOR_MAX_BET: z.string().default("1000"),
+  /** Currency carried in `?v=1` snapshots and balance frames when Wallet cannot be read. */
+  AVIATOR_CURRENCY: z.string().min(3).max(10).default("INR"),
   /** Bounded UI history for the legacy `history` / `my-info` frames. */
   AVIATOR_HISTORY_MAX: z.coerce.number().int().positive().max(1000).default(100),
   /**
@@ -49,6 +51,12 @@ export const realtimeEnvSchema = z.object({
   RESPONSIBLE_GAMING_URL: z.string().url().optional(),
   /** spec: heartbeat/ping every 25s, disconnect stale sockets */
   HEARTBEAT_MS: z.coerce.number().int().positive().default(25_000),
+  /**
+   * Prompt 3 §12: session-time reminder delivered as a server frame on the
+   * opt-in Aviator socket. Default is 15 minutes; the canonical dialect is
+   * untouched so existing clients receive no new frame type.
+   */
+  AVIATOR_REALITY_CHECK_MS: z.coerce.number().int().positive().default(900_000),
   /**
    * How many client events one connection may send per window.
    *

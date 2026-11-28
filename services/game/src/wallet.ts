@@ -16,6 +16,8 @@ export interface WalletClient {
     type: "payout" | "bet_refund";
     idempotencyKey: string;
   }): Promise<WalletMoveResult>;
+  /** Read-only balance for reference API snapshots; never mutates the ledger. */
+  balance(userId: string): Promise<{ amount: Money; currency: string } | null>;
 }
 
 export class HttpWalletClient implements WalletClient {
@@ -86,5 +88,18 @@ export class HttpWalletClient implements WalletClient {
       return { ok: true, balance: body.data.balance ?? null };
     }
     return { ok: false, balance: null, code: body.error?.code, message: body.error?.message };
+  }
+
+  async balance(userId: string): Promise<{ amount: Money; currency: string } | null> {
+    const res = await fetch(`${this.baseUrl}/internal/wallet/balances/${encodeURIComponent(userId)}`, {
+      headers: { "x-service-token": this.serviceToken },
+    });
+    if (!res.ok) return null;
+    const body = (await res.json().catch(() => ({}))) as {
+      success?: boolean;
+      data?: { balance?: string; currency?: string };
+    };
+    if (!body.success || !body.data?.balance || !body.data.currency) return null;
+    return { amount: body.data.balance, currency: body.data.currency };
   }
 }

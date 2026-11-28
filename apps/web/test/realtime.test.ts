@@ -268,7 +268,7 @@ describe("idempotency keys", () => {
     expect(keys.size).toBe(500);
   });
 
-  it("carry a recognizable prefix", () => {
-    expect(newIdempotencyKey()).toMatch(/^bet-/);
+  it("are UUIDv4 values, as the REST contract requires", () => {
+    expect(newIdempotencyKey()).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
   });
 });

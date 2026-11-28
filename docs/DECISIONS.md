@@ -10,6 +10,10 @@ Unresolved ambiguities and intentional deviations from the specs, recorded per A
 - **APK MIME mapping lives in two places**: `apps/landing` Flask serves `application/vnd.android.package-archive` with range support; `infra/nginx/default.conf` (new, Phase 9) declares the same mapping at http level + an explicit `\.apk$` location block so the proxy never downgrades to `octet-stream`. Guarded by `scripts/predeploy/nginx-mime-check.sh` (asserts both blocks) + existing landing test (`test_download_sets_apk_content_type_and_length`).
 - **Pre-deploy gates are runnable scripts, not prose**: `scripts/predeploy/{predeploy,secret-scan,security-probes,assets-check,nginx-mime-check}.sh` implement checklist 0.6 (secret scan: PEM, tracked .env, signing props, Firebase configs), 5.1/5.2 (unauthenticated 401 probes against a live stack), and 2.5a/2.5c (shipped-APK versionName vs tag). Manual sections (device walks, permissions, a11y) remain WS-style checklists by design.
 
+## Realtime & Session Security
+- **Socket tokens travel in a subprotocol, not the URL.** Browser WebSockets cannot set arbitrary headers, but they can negotiate `Sec-WebSocket-Protocol`; the web client sends `bearer.<JWT>` there so the gateway can authenticate *before* dialling upstream without leaking a live token into history, referrers or access logs. Socket.IO's `auth` frame is retained for direct/native clients and `?token=` remains accepted during rollout.
+- **TOTP steps are one-time.** `verifyTOTPStep` returns the matched 30-second step and Auth claims it with an atomic `SET NX PX` keyed by `(userId, step)`. A code cannot be reused across login, enrollment confirmation or disable, even under concurrent requests. The trade-off is deliberate: two logins in the same step require waiting for the next code. A per-user `SETNX` was rejected because it would also block legitimate *different* codes for the whole window.
+
 ## Auth Service
 - **`devices` UNIQUE(user_id, device_id)**: 03_DATABASE.md only lists `INDEX devices(device_id)`. The auth code upserts devices in `ON CONFLICT (user_id, device_id)` to keep one row per (user, device). Migration `001_auth.ts` adds the unique constraint (plus an index on the same pair) so the upsert is well-defined. Without it, the conflict target clause would error at runtime.
 - **Refresh rotation keeps the session id**: `sessions.id` is the stable identity used by `X-Session-Id`, `revoke-all`, and the Redis `session:{id}` liveness key. On `/v1/auth/refresh` a new token pair is minted but bound to the **same** session row (hash rotated, expiry extended). `mintRefreshTokenPair` accepts a `sessionIdOverride` for this. `sid` claim in a refresh token identifies the session, not a rotation generation.
@@ -23,6 +27,7 @@ Unresolved ambiguities and intentional deviations from the specs, recorded per A
 - **Per-service Postgres schemas**: each service migrates into its own schema (`--schema=<name> --create-schema`; migrations table lands inside it) rather than the public schema — matches the checked-in migration convention and keeps service tables decoupled.
 
 ## Wallet Service
+- **Erasure closes the wallet, it does not delete the ledger.** `DELETE /internal/users/:userId` sets `wallets.closed_at` (migration `007_wallet_closure`); every credit/debit and bonus journal check rejects a closed wallet with `WALLET_CLOSED`/403. Ledger rows are retained for compliance, and a `wallet.closed` event records the cascade.
 - **Ledger model = 03_DATABASE.md (`wallets` + `wallet_transactions`)**: OPENCODE_FINANCIAL_INFRASTRUCTURE_PROMPT.md describes a double-entry ledger (`ledger_accounts` USER_MAIN/USER_BONUS/ESCROW_LOCK/PLATFORM_REVENUE/AFFILIATE_POOL + `journal_entries`/`journal_lines`). No spec or consumer references those tables yet (02_API, 05_SERVICE_LOGIC, shared-types, event payloads all use `balance`/`amount`/`balance_after` single-currency semantics). Implemented the authoritative 03_DATABASE model; double-entry journals can be added later as a reconciliation layer without API change.
 - **Single-currency wallet**: `wallets.currency` defaults `INR` and all movements operate on one balance. No per-currency sub-accounts — 03_DATABASE.md lists no currency table or multi-balance structure.
 - **`wallets.version` is a plain optimistic counter** (incremented per movement) as in 03_DATABASE.md; it is not used for CAS since `SELECT … FOR UPDATE` is the concurrency guard.
@@ -66,6 +71,7 @@ Unresolved ambiguities and intentional deviations from the specs, recorded per A
 - **`DATABASE_URL` must use `?options=-csearch_path%3D<schema>`** (e.g. `%3D` = `=`), matching the other services. node-postgres does **not** honour a bare `?search_path=admin` query parameter — it silently ignores unknown params, so tables resolve in `public` and every query fails with `relation "admins" does not exist`.
 
 ## API Gateway
+- **Breakers are per upstream, and only on real fetches.** `defaultProxy`/`defaultSocketProxy` wrap `fetchWithTimeout` in a `CircuitBreaker` keyed by origin (and by kind, so long-poll failures cannot open the API path). Injected proxies in tests stay unprotected because they are the unit under test.
 - **The gateway ships a bootstrap, lint script and image**: it was the only service with no `src/index.ts` (so `main: src/index.ts` pointed at nothing and the process had never actually been started — only `buildGateway()` was ever exercised from tests), no `lint` script (so `pnpm -r lint` silently skipped the public ingress), and no `Dockerfile`/`.env.example` despite being the only client-facing service. `src/index.ts` follows the other services: `loadEnv` → ioredis → `buildGateway` → `listen` on `PORT`, with SIGTERM/SIGINT draining the server then disconnecting Redis. `maxRetriesPerRequest: 3` is required because the rate limiter awaits Redis inline on every request — without it a Redis outage queues promises forever instead of failing fast.
 - **`zod` is an explicit gateway dependency**: `env.ts` imported it while `package.json` omitted it, so it only resolved via workspace hoisting. Tests, lint and typecheck all passed locally, but the filtered production install used by the Dockerfile does not hoist, and the image build failed with `TS2307: Cannot find module 'zod'`. Pinned to the same `3.23.8` as every other service. A phantom dependency is invisible to the hermetic test suite and only appears at image-build time.
 - **Verified by container smoke test** (gateway + admin-risk as two real containers, real HTTP between them): `/v1/health` 200 with `redis: up` and an echoed `x-request-id`; `/v1/admin/dashboard` without a token → 401 `missing bearer token`; an unrouted prefix → 401; a downed upstream (`AUTH_URL` pointing at a nonexistent host) → 502 `upstream unreachable`; `POST /v1/admin/auth/login` through the gateway issues a token that then works on `/v1/admin/dashboard` (200), a config change through the gateway returns 200, and replaying that token from a different forwarded IP → 401 `session binding mismatch`. The resulting `CONFIG_CHANGE` row in Postgres carries the operator's forwarded IP and User-Agent, confirming attribution survives the extra hop.
@@ -75,6 +81,14 @@ Unresolved ambiguities and intentional deviations from the specs, recorded per A
 
 - **The admin service is the config authority; each service mirrors what it consumes via `config.updated`**: admin writes `admin.platform_config` and publishes `{ key, value }`; the game service derives its engine config from *its own* `game.platform_config`. The `config.updated` consumer therefore mirrors the incoming value into the local table (idempotent upsert) and only then re-derives and applies (`services/game/src/config-sync.ts`). This was silently broken: the consumer re-read the local table without mirroring, and nothing ever called the game repo's `setConfig`, so a superadmin's change was discarded while the service still logged `game config updated` — an actively misleading success message on a financial parameter. The handler is also `await`ed now (it was `void`-ed fire-and-forget) so a failed mirror is retried by the bus and finally dead-lettered instead of lost. Covered by `services/game/test/config-sync.test.ts` (7 tests: per-key propagation, idempotent redelivery, ignored keys, propagated persistence failure, defaults, disabled game); removing the mirror line fails 3 of them with the old values.
 - **Event-bus integration tests skip with an actionable message when Redis is absent**: they are true integration tests (Streams, consumer groups, Pub/Sub) and previously failed with an opaque `MaxRetriesPerRequestError` after a retry storm, reading like a product bug. A module-load probe (top-level await — `describe.skipIf` is resolved during collection, *before* any `beforeAll` would run) skips the suite and prints the exact `docker run` command. With Redis up, all 4 run.
+
+## Aviator Reference Prompts
+- **The five PDFs are adapters, not forks**: prompt 1's `t`-typed socket dialect and root-level `/v1/*` player routes are additive surfaces over the canonical contracts. `apps/aviator-crash` stays untouched per `00_shared_contracts.md`; `apps/web` remains the modern player app. Canonical colon-separated events keep working for existing clients.
+- **Money stays 8-decimal strings**: the prompt's `"100.00"` examples are presentation projections. Every adapter schema reuses `moneySchema`, so no new float or 2-decimal ingress exists.
+- **Engine phases are mapped, not renamed**: platform `waiting` is the betting window and is exposed as Aviator `BETTING`; `running → FLYING`, `crashed → CRASHED`, `settled → SETTLING`. A round gap with no live round is `WAITING`. No wire event is renamed.
+- **The envelope wraps, rather than replaces, the platform contract**: Aviator REST results live in `data` inside `{ request_id, success, data }`. Aviator error codes appear in `error.code` on this adapter surface, with the canonical `ERROR_CODES` value in `error.details.platformCode` so metrics keep one vocabulary.
+- **Operator calls are a fictional sandbox**: `/v1/operator/wallet/*` and `/v1/operator/*` are HMAC-signed and idempotent but settle only the internal ledger. No real operator, payment rail or personal financial data is contacted. `demo` mode never reaches the wallet.
+- **Prompt 1's illustrative `edge = 0.03` is not adopted**: fairness continues to use the platform's config-driven house edge (default `0.01`) and `computeCrashPoint`; changing it would silently change every historical payout. Signature tolerance is 5 minutes; cursors are base64url JSON bound to their collection.
 
 ## Shared Packages / Containers
 - **Service images run with `node --import tsx`**: workspace packages (`@gp/config`, `@gp/event-bus`, `@gp/shared-types`) declare `main: src/index.ts` (source). `node services/<name>/dist/index.js` cannot load the `@gp/*` package sources (`ERR_UNKNOWN_FILE_EXTENSION: Unknown file extension ".ts"`) because pnpm symlinks the workspace source into `node_modules/@gp/*`. The Dockerfile CMD is therefore `node --import tsx services/<svc>/dist/index.js`, and `tsx` is a pinned **runtime** `dependencies` entry (not devDependencies) so it survives the `node:20-alpine` production stage's `--prod` prune. `pnpm -r build` still emits each service's compiled `dist/`; only cross-package resolution needs the loader. Applied to all three service images (auth/wallet/game share the pattern; game's image was verified green first, wallet's was verified broken before the fix).
@@ -778,6 +792,211 @@ Three go/no-go decisions resolved:
   separated value into an explicit allowlist. The referenced
   `docs/specs/00_shared_contracts.md` does not exist in this tree;
   `docs/00_MASTER_INSTRUCTIONS.md` plus specs 02/04 were used instead.
+
+- **The reset-OTP HMAC key is configuration, not source.** `OTP_HMAC_SECRET` is
+  required for Auth to start. Rotating it invalidates every outstanding
+  `password_resets.otp_hash` (a 10-minute window), so roll it deliberately — an
+  operator cannot recompute a valid digest from a leaked source constant any
+  more.
+
+- **The admin edge allowlist starts empty.** The original RFC1918 placeholders
+  in `infra/nginx/default.conf` were broader than any operator identity and
+  would silently allow any host on the private network to reach the admin
+  surface. With the real VPN/office CIDRs not supplied, the safest choice is to
+  default every address to denied and require an explicit deployment-time
+  allowlist entry. This is a deliberate fail-closed deviation from a convenient
+  local default: no wildcard is present, and adding ranges is an operator
+  decision, not a code default.
+
+## Prompt 1 reference API adapter (2026-11-26)
+
+- **Reference paths are additive, canonical paths are untouched.** The gateway
+  rewrites `/v1/me`, `/v1/rounds`, `/v1/bets`, `/v1/stats/top`,
+  `/v1/fairness/verify`, `/v1/rules` and `/v1/settings` to the Game service's
+  `/v1/aviator/*` adapter. Socket clients opt into `?v=1`; canonical
+  colon-delimited frames, the legacy `aviator=1` client and `/v1/games/*` remain
+  byte-for-byte unchanged for existing callers.
+- **Settings stay in the adapter's Redis surface.** Spec 11 originally said the
+  auth service owns `{ sound, language, theme }`, but auth's schema has no
+  `sound` and changing `/v1/user/settings` would alter a canonical contract.
+  Prompt 1's surface is intentionally a separate reference integration, so the
+  Game adapter owns it and the spec has been corrected rather than coupling two
+  services for a display preference.
+- **Pagination default is 50.** The shared Aviator schema originally defaulted
+  to `20`; `00_shared_contracts.md` says `50`. The shared schema and all
+  reference routes now use `50` with a hard cap of `100`.
+- **`mode: "real"` means play money.** The reference prompt's paid-launch label
+  is translated to the platform's `play` mode at schema parse time. No route,
+  token or wallet movement interprets it as real money.
+- **Launch URLs carry opaque tickets, not a second JWT credential.** The prompt
+  illustrates a short-lived signed JWT; this platform already has a verified
+  player session flow, and minting a parallel credential would need a separate
+  redemption and revocation path. `/v1/operator/launch` stores the payload under
+  a 32-hex-character random key with a 5-minute TTL, returns that key as
+  `launch`, and never puts a signing secret or player bearer token in the URL.
+- **Operator auth accepts both prompt and platform header styles.** `X-API-Key`
+  remains the canonical header; `Authorization: Bearer <operator_api_key>` is
+  also accepted on `/v1/operator/*` because the reference prompt uses it. Both
+  require `X-Timestamp` plus `X-Signature` over the exact raw bytes. The gateway
+  verifies the signature at the edge and forwards the original headers and
+  bytes to Wallet, which verifies them again; no `x-service-token` is forwarded
+  on public operator wallet calls.
+- **Signed operator routes fail closed on missing secrets.** `OPERATOR_API_KEY`
+  and `OPERATOR_WEBHOOK_SECRET` are optional at boot so unrelated routes can
+  run, but every operator route answers `503` until both are present. The
+  operator IP allowlist is empty by default and is independent of the admin
+  edge allowlist, which remains deny-all until real CIDRs are supplied.
+- **A crash frame may omit the seed.** Engine events do not always publish a
+  server seed alongside the crash multiplier, so the executable frame schema
+  makes `seed` optional. Verifying a recorded round still uses the settled
+  round REST view and `computeCrashPoint`; no in-flight outcome is disclosed.
+- **V1 sockets have their own budget and real cancellation.** The opt-in
+  dialect sits outside the canonical per-connection budget, so it enforces the
+  same ceiling itself and returns an Aviator `RATE_LIMITED` frame. `cancel_bet`
+  and the generic heartbeat no longer stop at an ack: cancellation calls the
+  Game `cancelBet` path, and V1 sockets never receive a colon-separated
+  `server:ping`.
+
+## Prompt 2 feature backend (2026-11-26)
+
+- **Five phases are an overlay, not a schema migration.** The engine stores four
+  statuses (`waiting/running/crashed/settled`). `waiting` *is* the betting
+  window, so the reference `BETTING` phase maps onto it and `SETTLING` maps onto
+  the post-crash `settled` step. `AVIATOR_PHASE_TRANSITIONS` enforces the order
+  in memory at each transition and a new `round.settled` bus event marks the
+  audit step; no stored column changes and no wire contract breaks.
+- **Auto-bet sessions live in the v1 adapter, not a new table yet.** The PDF's
+  `auto_sessions` table would add a migration before any persistence requirement
+  exists. Sessions are server-owned in `aviator-v1.ts`, keyed by player+panel,
+  and every stake still goes through the single `GameClient.placeBet` money path.
+  This also means a realtime process restart stops active sessions rather than
+  resuming an unattended bet — the safer default for a fictional gaming platform.
+- **Auto bets stop on disconnect.** The PDF leaves pause-vs-continue open. We
+  stop, because a player who left the app must not keep staking play credits on
+  subsequent rounds. Stop rules and the responsible-gaming check apply to auto
+  bets on exactly the same route as manual bets.
+- **Combined stake limit is enforced in the v1 adapter.** Two panels create two
+  independent bets, but `stakedThisRound` sums both against `AVIATOR_MAX_BET`
+  before any debit. Canonical `/v1/games/crash/bets` keeps its existing
+  per-request maximum; the reference dial is additive and opt-in.
+- **Demo mode has no separate wallet.** The entire platform settles fictional
+  play credits in the Wallet service; there is no real-money wallet and no
+  operator endpoint to call, so there is nothing to exclude from statistics or
+  RTP. `mode: "real"` is normalized to `play` (prompt 1) and `demo=1` is a launch
+  marker only. No route can reach a real payment rail.
+- **Operator wallet calls remain internal-ledger-only.** Prompt 2 describes
+  debit/credit/rollback against an external operator API. Prompt 1's signed
+  sandbox settles only the internal fictional ledger; the same boundary is kept
+  here. Idempotent transaction ids, retries and reconciliation already cover the
+  timeout cases the PDF raises.
+
+## Prompt 3 runtime workflow (2026-11-26)
+
+- **Engine restart voids the in-flight round.** The leader recovers the
+  persisted live round once after acquiring the lock, refunds each still-placed
+  stake with a stable `void:<betId>` key, and closes the round with an additive
+  `round.settled { voided: true }` audit event. This follows the prompt's own
+  "when in doubt, void and refund" rule and avoids guessing an outcome the
+  crashed process never recorded. A failed refund leaves the bet `placed` for
+  reconciliation instead of being lost.
+- **Reality checks are opt-in v1 server frames.** The PDF asks for session-time
+  reminders through the socket. Adding a new colon-separated event would change
+  the canonical contract, so `reality_check` is emitted only on `?v=1` sockets,
+  where it is an additive server frame. It is advisory and never blocks play.
+- **RTP convergence uses a deterministic sample.** The prompt's "millions of
+  rounds" is a capacity-planning exercise; CI runs 50,000 seeded rounds and
+  checks that a 2x strategy converges to `1 - houseEdge`. Keeping the seeds
+  derived from the round index makes the test reproducible instead of flaky.
+
+## Prompt 4 frontend design (2026-11-26)
+
+- **Prompt 4 is a presentation layer over the existing player app.** The PDF's
+  separate `web-client/` layout, Zustand/i18next/CSS-Modules stack and per-frame
+  token reads would duplicate the Redux + provider + token authority already
+  owned by `apps/web` and `packages/ui`. Components were added under the
+  existing `features/crash` tree; the canonical socket events, store shape and
+  money path are unchanged.
+- **Two bet panels, one money path.** The reference double-bet desk is real in
+  the UI: each panel has independent amount, Auto tab and queued next-round
+  intent. Both go through the same acked `useBetting().placeBet` call with their
+  own idempotency key, and the server enforces the combined per-round limit.
+  `AVIATOR_MAX_BET` is therefore a server control, not a second client clamp.
+  Panel one keeps its original test ids so the existing betting regression
+  suite remains an effective guard; panel two uses suffixed ids.
+- **The Auto tab does not create a client-side auto-bet loop.** Server-owned
+  multi-round sessions belong to the opt-in v1 adapter (prompt 2). Here Auto
+  sets `autoCashout` on one stake and offers a one-tap queued bet for the next
+  window. Disconnect, session revocation and stop rules stay server-side, so a
+  closed browser can never keep staking play credits.
+- **The feed is bounded, not virtualized.** `feed-slice.ts` already caps each
+  list at 200 server-confirmed rows. `BetsFeed` renders that bounded set in a
+  fixed-height scroller; adding TanStack Virtual here would add a dependency
+  without making an uncapped feed safe. If the upstream cap is raised, the
+  virtualizer belongs at that boundary.
+- **No iframe/postMessage bridge.** §21 leaves standalone versus embedded open,
+  and there is no operator origin allowlist in this play-money platform.
+  Theming uses the existing `gp.theme` localStorage value; accepting arbitrary
+  postMessage theme/feature commands would let any embedded origin drive the UI.
+- **Prompt 3's `reality_check` is not a canonical web event.** The frame is
+  opt-in on `?v=1` sockets, so this canonical surface surfaces responsible-
+  gambling *refusals* with their control names instead. A bare server reason is
+  not actionable when the player needs to know which limit to change.
+- **Sound is opt-in and generated locally.** No audio assets or third-party
+  service is added: Web Audio synthesises the four cues, stored at `gp.sound`
+  and off by default, so a WebView never plays unexpectedly.
+- **No full performance-budget measurement.** The renderer resolves CSS tokens
+  once per theme change, stops while the tab is hidden and simplifies effects
+  under reduced motion, but the PDF's frame/CPU/memory budget is a device-level
+  QA gate, not something the hermetic test suite can measure. Reduced motion,
+  44px targets, labelled icons and live regions are asserted where practical;
+  manual APK walks remain in the predeploy checklist.
+- **The fairness verifier is duplicated, not shared.** `@gp/shared-types` uses
+  `node:crypto`, which cannot be bundled into the player app. Browser Web Crypto
+  implements SHA-256/HMAC and now the 52-bit BigInt crash formula; cross-check
+  tests compare both implementations against real vectors. RTL is not applied:
+  English, Hindi and Telugu are all LTR, and dates/numbers use `Intl`.
+
+## Prompt 5 reference architecture (2026-11-26)
+
+- **The reference tree maps onto the monorepo instead of being recreated.** A
+  second `apps/web-client`, `services/fairness`, `services/social`,
+  `packages/protocol` or `packages/common` would split ownership of the client,
+  RNG, feed and wire schemas. `services/game-engine` belongs to an unrelated
+  product; the authoritative crash round loop is `services/game/engine.ts`.
+  `prompt5-architecture.test.ts` guards both boundaries with a layout check.
+- **Auditability uses the existing `round.*` events plus the phase guard.** The
+  PDF says every transition is an audit event. Adding a new internal event type
+  would change `packages/shared-types/src/events.ts` for every consumer, so the
+  five-phase guard (`12_FEATURE_BACKEND.md`) and the distinct `round.waiting`,
+  `round.started`, `round.crashed`, `round.settled` publishes carry the trail;
+  the `CRASHED → SETTLING` boundary is asserted by the engine tests. No new
+  wire event was introduced for a documentation prompt.
+- **The seed is revealed on idle rotation, not immediately per round.** The
+  PDF's "reveal after the round" is implemented as rotation
+  (`POST /v1/games/fairness/rotate`), which refuses while a round is
+  `waiting`/`running`. Revealing earlier would let a player who can read the
+  event stream bet only on known winners; the commitment chain stays verifiable
+  and the crash point is still fixed before betting closes.
+- **The 2dp `rounds`/`bets`/`ledger` columns are projections.** Canonical money
+  remains `NUMERIC(20,8)` with unpadded strings and `decimal.js`; panel is a v1
+  intent rather than a database column, and bet statuses use the engine's
+  `placed/cashed_out/lost/cancelled` names. The architecture spec records the
+  column mapping so no adapter is tempted to add a 2dp money table.
+- **The operator wallet remains the fictional sandbox.** The prompt's external
+  operator API maps to the HMAC-signed `/v1/operator/wallet/*` routes, which
+  settle only the internal ledger. Idempotent `bet:`/`cashout:`/`void:`/
+  `cancel:` keys and the ledger, not live Redis state, are the reconciliation
+  source.
+- **"Millions of rounds" and per-operator sharding are not CI/deployment
+  goals here.** RTP uses 50,000 deterministic seeded rounds, and there is one
+  fictional operator. One Redis leader per room, Pub/Sub tick fan-out and
+  off-critical-path chat already provide the scaling properties the PDF asks
+  for without provisioning infrastructure the play-money build cannot use.
+- **This prompt's test is a conformance guard, not a second behaviour suite.**
+  It asserts the layout, canonical/v1 protocol shapes, phase cycle and seed
+  commitment; RTP, restart recovery, wallet replay and socket/chat isolation
+  are already owned by the service suites and are re-run unchanged.
+
 
 ## Aviator-only feature parity (approved spec amendment)
 - **Scope**: The request to complete the Aviator-only gaps is treated as an

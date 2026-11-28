@@ -1,0 +1,234 @@
+import { randomUUID } from "node:crypto";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import TypeRedis from "ioredis";
+import RedisMock from "ioredis-mock";
+import {
+  computeCrashPoint,
+  decodeAviatorCursor,
+  encodeAviatorCursor,
+  serverSeedHash,
+} from "@gp/shared-types";
+import { buildGameService } from "../src/app.js";
+import { CrashRoundEngine, type RoundEngineConfig } from "../src/engine.js";
+import { gameEnvSchema, type GameEnv } from "../src/env.js";
+import { FakeGameRepository } from "./fake-repo.js";
+import { FakeWalletClient } from "./fake-wallet.js";
+
+const env: GameEnv = gameEnvSchema.parse({
+  NODE_ENV: "test",
+  SERVICE_TOKEN: "0123456789abcdef0123456789",
+  DATABASE_URL: "postgres://gp:gp_dev_password@localhost:5432/gp",
+  WALLET_URL: "http://localhost:3002",
+});
+
+const ENGINE_CONFIG: RoundEngineConfig = {
+  gameCode: "crash",
+  bettingWindowMs: 5000,
+  tickIntervalMs: 100,
+  houseEdge: 0.01,
+  minBet: "1",
+  maxBet: "1000000",
+  maxPayout: "1000000",
+  gapMs: 100,
+};
+
+const USER_ID = "00000000-0000-4000-8000-000000000001";
+const OTHER_USER_ID = "00000000-0000-4000-8000-000000000002";
+const SEED = "bb".repeat(32);
+
+function makeRedis(): TypeRedis {
+  return new RedisMock() as unknown as TypeRedis;
+}
+
+describe("prompt 1 player REST adapter", () => {
+  let repo: FakeGameRepository;
+  let redis: TypeRedis;
+  let app: Awaited<ReturnType<typeof buildGameService>>;
+
+  beforeEach(async () => {
+    repo = new FakeGameRepository();
+    redis = makeRedis();
+    await redis.flushall();
+  });
+
+  afterEach(async () => {
+    await app?.close();
+  });
+
+  async function build() {
+    const wallet = new FakeWalletClient({ [USER_ID]: "250.00000000" });
+    const engine = new CrashRoundEngine({
+      repo,
+      redis,
+      config: ENGINE_CONFIG,
+      wallet,
+      publish: async (type) => ({ streamKey: `events:${type}`, id: "1" }),
+    });
+    app = await buildGameService({ env, repo, redis, engine, wallet });
+    return app;
+  }
+
+  const auth = { "x-user-id": USER_ID, "x-request-id": "req-adapter-1" };
+
+  async function seedRound(roundNumber: string, status: "waiting" | "crashed" | "settled", createdAt?: string) {
+    const serverSeed = await repo.createServerSeed(SEED);
+    const row = await repo.createRound({
+      id: randomUUID(),
+      gameId: 1,
+      roundNumber,
+      serverSeedId: serverSeed.id,
+      seedHash: serverSeed.seedHash,
+      clientSeed: "client-a",
+      nonce: roundNumber,
+      crashPoint: "2.50",
+    });
+    await repo.setRoundStatus(row.id, status);
+    if (createdAt) row.createdAt = createdAt;
+    return { row, serverSeed };
+  }
+
+  it("returns balance, limits and persisted settings from /me", async () => {
+    await build();
+    const saved = { sound: false, language: "hi", theme: "light" as const };
+    const put = await app.inject({ method: "PUT", url: "/v1/aviator/settings", headers: auth, payload: saved });
+    expect(put.statusCode).toBe(200);
+    expect(put.json().data).toEqual(saved);
+    expect(put.json().request_id).toBe("req-adapter-1");
+
+    const res = await app.inject({ method: "GET", url: "/v1/aviator/me", headers: auth });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().data).toEqual({
+      playerId: USER_ID,
+      currency: "INR",
+      balance: "250.00000000",
+      limits: { minBet: "1.00000000", maxBet: "1000000.00000000", maxWin: "1000000.00000000" },
+      settings: saved,
+    });
+  });
+
+  it("rejects a protected read without a player identity", async () => {
+    await build();
+    const res = await app.inject({ method: "GET", url: "/v1/aviator/bets" });
+    expect(res.statusCode).toBe(401);
+    expect(res.json().error.code).toBe("UNAUTHORIZED");
+    expect(res.json().error.details.platformCode).toBeTruthy();
+  });
+
+  it("never reveals the crash point or server seed for a live round", async () => {
+    await build();
+    const { row } = await seedRound("1", "waiting");
+    const res = await app.inject({ method: "GET", url: `/v1/aviator/rounds/${row.id}` });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().data.state).toBe("BETTING");
+    expect(res.json().data.crashPoint).toBeUndefined();
+    expect(res.json().data.serverSeed).toBeUndefined();
+  });
+
+  it("reveals the committed seed and outcome only after settlement", async () => {
+    await build();
+    const { row } = await seedRound("2", "settled");
+    await repo.revealServerSeed(row.serverSeedId);
+    const res = await app.inject({ method: "GET", url: `/v1/aviator/rounds/${row.id}` });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().data.state).toBe("SETTLING");
+    expect(res.json().data.crashPoint).toBe("2.50");
+    expect(res.json().data.serverSeed).toBe(SEED);
+  });
+
+  it("paginates settled rounds with collection-bound cursors", async () => {
+    await build();
+    await seedRound("1", "crashed", "2026-01-01T00:00:00.000Z");
+    await seedRound("2", "settled", "2026-01-02T00:00:00.000Z");
+    await seedRound("3", "crashed", "2026-01-03T00:00:00.000Z");
+
+    const first = await app.inject({ method: "GET", url: "/v1/aviator/rounds?limit=2" });
+    expect(first.statusCode).toBe(200);
+    expect(first.json().data.items).toHaveLength(2);
+    const cursor = first.json().data.nextCursor as string;
+    expect(decodeAviatorCursor(cursor, "rounds")).not.toBeNull();
+
+    const second = await app.inject({ method: "GET", url: `/v1/aviator/rounds?limit=2&cursor=${encodeURIComponent(cursor)}` });
+    expect(second.statusCode).toBe(200);
+    expect(second.json().data.items).toHaveLength(1);
+    expect(second.json().data.nextCursor).toBeNull();
+
+    const wrongCollection = encodeAviatorCursor({ v: 1, kind: "bets", id: randomUUID(), createdAt: "2026-01-01T00:00:00.000Z" });
+    const rejected = await app.inject({ method: "GET", url: `/v1/aviator/rounds?cursor=${encodeURIComponent(wrongCollection)}` });
+    expect(rejected.statusCode).toBe(422);
+    expect(rejected.json().error.code).toBe("VALIDATION_FAILED");
+  });
+
+  it("binds a bet read to the JWT subject", async () => {
+    await build();
+    const { row: round } = await seedRound("4", "crashed");
+    const bet = await repo.insertBet({
+      id: randomUUID(),
+      userId: USER_ID,
+      roundId: round.id,
+      gameId: 1,
+      amount: "10",
+      autoCashout: null,
+      clientSeed: "client-a",
+      nonce: "1",
+      idempotencyKey: randomUUID(),
+    });
+
+    const denied = await app.inject({
+      method: "GET",
+      url: `/v1/aviator/bets/${bet.id}`,
+      headers: { "x-user-id": OTHER_USER_ID },
+    });
+    expect(denied.statusCode).toBe(404);
+
+    const allowed = await app.inject({ method: "GET", url: `/v1/aviator/bets/${bet.id}`, headers: auth });
+    expect(allowed.statusCode).toBe(200);
+    expect(allowed.json().data).toMatchObject({ betId: bet.id, stake: "10.00000000", cashedAt: null, payout: "0.00000000" });
+    expect([1, 2]).toContain(allowed.json().data.panel);
+  });
+
+  it("recomputes fairness with the authoritative house edge", async () => {
+    await build();
+    const nonce = 7;
+    const expected = computeCrashPoint(SEED, "client-a", nonce, 0.01).toFixed(2);
+    const res = await app.inject({
+      method: "POST",
+      url: "/v1/aviator/fairness/verify",
+      payload: { serverSeed: SEED, clientSeed: "client-a", nonce },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().data).toEqual({
+      seedHash: serverSeedHash(SEED),
+      crashPoint: expected,
+      algorithm: "hmac-sha256-v1",
+    });
+  });
+
+  it("publishes masked top wins and play-money rules", async () => {
+    await build();
+    const { row: round } = await seedRound("5", "crashed");
+    const bet = await repo.insertBet({
+      id: randomUUID(),
+      userId: USER_ID,
+      roundId: round.id,
+      gameId: 1,
+      amount: "10",
+      autoCashout: "2.50",
+      clientSeed: "client-a",
+      nonce: "1",
+      idempotencyKey: randomUUID(),
+    });
+    bet.status = "cashed_out";
+    bet.cashoutMultiplier = "2.50";
+    bet.payout = "25";
+
+    const wins = await app.inject({ method: "GET", url: "/v1/aviator/stats/top?period=day" });
+    expect(wins.statusCode).toBe(200);
+    expect(wins.json().data.items[0]).toMatchObject({ betId: bet.id, multiplier: "2.50", payout: "25.00000000" });
+    expect(wins.json().data.items[0].username).not.toContain(USER_ID);
+
+    const rules = await app.inject({ method: "GET", url: "/v1/aviator/rules" });
+    expect(rules.statusCode).toBe(200);
+    expect(rules.json().data.houseEdge).toBe("0.0100");
+    expect(rules.json().data.rules.join(" ")).toContain("play-money");
+  });
+});

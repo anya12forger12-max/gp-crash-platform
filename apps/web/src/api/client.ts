@@ -58,6 +58,73 @@ export async function serverLogout(): Promise<void> {
   }
 }
 
+/**
+ * Cryptographically strong identifier. `getRandomValues` is available even in
+ * non-secure WebViews, unlike `randomUUID`; there is deliberately no
+ * `Math.random` fallback because predictable device ids defeat abuse
+ * clustering and make idempotency keys guessable.
+ */
+export function secureRandomId(bytes = 16): string {
+  if (typeof crypto === "undefined" || typeof crypto.getRandomValues !== "function") {
+    throw new Error("secure randomness is unavailable in this browser");
+  }
+  const buf = new Uint8Array(bytes);
+  crypto.getRandomValues(buf);
+  return Array.from(buf, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+/**
+ * The REST contract requires `Idempotency-Key: <UUIDv4>` (REST prompt §1).
+ * Derive the version/variant nibbles from CSPRNG bytes rather than adding a
+ * second randomness source: the key stays unpredictable and schema-valid.
+ */
+export function uuidV4(): string {
+  const h = secureRandomId(16);
+  const variant = ((parseInt(h[16] ?? "0", 16) & 0x3) | 0x8).toString(16);
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-${variant}${h.slice(17, 20)}-${h.slice(20)}`;
+}
+
+/**
+ * Best-effort browser fingerprint for risk clustering on the backend. It is
+ * telemetry, not authentication: a stable digest of ambient device signals,
+ * never a secret. Hashed so raw renderer/screen details do not leave the
+ * device. Computation is cached because reading WebGL/canvas is expensive.
+ */
+let fingerprint: Promise<string> | null = null;
+function deviceFingerprint(): Promise<string> {
+  if (fingerprint) return fingerprint;
+  fingerprint = (async () => {
+    let renderer = "";
+    if (typeof WebGLRenderingContext !== "undefined") {
+      try {
+        const gl = document.createElement("canvas").getContext("webgl");
+        const ext = gl?.getExtension("WEBGL_debug_renderer_info");
+        renderer = ext ? String(gl?.getParameter(ext.UNMASKED_RENDERER_WEBGL)) : "";
+      } catch {
+        // headless/Privacy modes deny WebGL; the remaining signals still help
+      }
+    }
+    const nav = globalThis.navigator;
+    const signals = [
+      renderer,
+      `${globalThis.screen?.width ?? 0}x${globalThis.screen?.height ?? 0}x${globalThis.screen?.colorDepth ?? 0}`,
+      nav?.language ?? "",
+      Intl.DateTimeFormat().resolvedOptions().timeZone,
+      String((nav as { hardwareConcurrency?: number } | undefined)?.hardwareConcurrency ?? 0),
+      String((nav as { deviceMemory?: number } | undefined)?.deviceMemory ?? 0),
+    ].join("|");
+    if (globalThis.crypto?.subtle) {
+      const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(signals));
+      return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
+    }
+    // Deterministic fallback for WebViews without SubtleCrypto.
+    let hash = 2166136261;
+    for (let i = 0; i < signals.length; i++) hash = Math.imul(hash ^ signals.charCodeAt(i), 16777619);
+    return (hash >>> 0).toString(16).padStart(8, "0");
+  })();
+  return fingerprint;
+}
+
 export interface RequestOptions {
   method?: "GET" | "POST" | "PATCH" | "PUT" | "DELETE";
   body?: unknown;
@@ -102,6 +169,10 @@ export async function api<T>(path: string, opts: RequestOptions = {}): Promise<T
   const timeoutId = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
 
   const hasBody = opts.body !== undefined;
+  const bodyRecord = hasBody && typeof opts.body === "object" && opts.body !== null && !Array.isArray(opts.body)
+    ? opts.body as Record<string, unknown>
+    : undefined;
+  const idempotencyKey = bodyRecord?.idempotencyKey;
   const res = await fetch(`${BASE}${path}`, {
     method: opts.method ?? "GET",
     headers: {
@@ -110,6 +181,11 @@ export async function api<T>(path: string, opts: RequestOptions = {}): Promise<T
       // must not claim a JSON body; sending one made every logout answer 400.
       ...(hasBody ? { "content-type": "application/json" } : {}),
       ...(token ? { authorization: `Bearer ${token}` } : {}),
+      // Balance-changing endpoints already carry the key in the body for the
+      // services that accept it there. Promote the same value to the contract
+      // header so strict upstreams can dedupe without a second code path.
+      ...(typeof idempotencyKey === "string" ? { "idempotency-key": idempotencyKey } : {}),
+      "x-device-fingerprint": await deviceFingerprint(),
     },
     body: hasBody ? JSON.stringify(opts.body) : undefined,
     signal: opts.signal ?? controller.signal,
@@ -544,7 +620,7 @@ export const endpoints = {
   // the spec (02_API.md:37-38). Omitting it made both routes answer 400
   // VALIDATION_ERROR, so the web sign-in/sign-up forms could never succeed --
   // found driving the real screen in a browser.
-  login: (body: { login: string; password: string; deviceId: string; appVersion: string }) =>
+  login: (body: { login: string; password: string; deviceId: string; appVersion: string; code?: string }) =>
     api<AuthSessionPayload>("/v1/auth/login", { method: "POST", body, anonymous: true }),
   register: (body: {
     username: string;
@@ -641,12 +717,18 @@ export const endpoints = {
   depositCrypto: (body: { coin: string; network: string; idempotencyKey?: string }) =>
     api<{ paymentId: string; address: string; qrData: string; requiredConfirmations: number; expiresInSeconds: number }>(
       "/v1/payments/deposit/crypto",
-      { method: "POST", body },
+      { method: "POST", body: { ...body, idempotencyKey: body.idempotencyKey ?? uuidV4() } },
     ),
   depositFiat: (body: { amount: string; currency?: string; provider?: string; idempotencyKey?: string }) =>
-    api<{ paymentId: string; redirectUrl: string }>("/v1/payments/deposit/fiat", { method: "POST", body }),
+    api<{ paymentId: string; redirectUrl: string }>("/v1/payments/deposit/fiat", {
+      method: "POST",
+      body: { ...body, idempotencyKey: body.idempotencyKey ?? uuidV4() },
+    }),
   createWithdrawal: (body: { method?: string; amount: string; currency?: string; destination: Record<string, unknown>; idempotencyKey?: string }) =>
-    api<{ paymentId: string; status: string; requiresApproval: boolean }>("/v1/payments/withdraw", { method: "POST", body }),
+    api<{ paymentId: string; status: string; requiresApproval: boolean }>("/v1/payments/withdraw", {
+      method: "POST",
+      body: { ...body, idempotencyKey: body.idempotencyKey ?? uuidV4() },
+    }),
   paymentStatus: (id: string) =>
     api<{
       id: string; direction: string; method: string; currency: string; amount: string;

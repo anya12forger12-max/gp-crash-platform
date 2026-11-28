@@ -44,6 +44,32 @@ describe("provably fair", () => {
     }
   });
 
+  it("converges to the declared house edge over a large deterministic round simulation", () => {
+    // Prompt 3 §18: a fixed target must return ~1 - houseEdge over many rounds.
+    // The sample is deterministic (derived from the round index), so CI never
+    // sees a flaky statistical test; 50k rounds is enough to keep tolerance tight.
+    const rounds = 50_000;
+    const target = 2;
+    const edge = 0.01;
+    let returned = 0;
+    let survived = 0;
+    for (let i = 0; i < rounds; i += 1) {
+      const crash = computeCrashPoint(`sim-seed-${i}`, "sim-client", i, edge);
+      if (crash.gte(target)) {
+        returned += target;
+        survived += 1;
+      }
+    }
+    const rtp = returned / rounds;
+    expect(rtp).toBeGreaterThan(0.97);
+    expect(rtp).toBeLessThan(1.01);
+    // The crash distribution also has to be plausible: roughly half the rounds
+    // clear 2x, and no round may clear the 10000x cap.
+    expect(survived / rounds).toBeGreaterThan(0.46);
+    expect(survived / rounds).toBeLessThan(0.54);
+    expect(computeCrashPoint("cap-seed", "c", 0, edge).lte(10000)).toBe(true);
+  });
+
   it("first52Bits works for an all-zero digest", () => {
     expect(first52Bits("0".repeat(64)).toString()).toBe("0");
   });
