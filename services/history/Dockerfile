@@ -5,6 +5,7 @@ ENV NODE_OPTIONS=--dns-result-order=ipv4first
 WORKDIR /app
 COPY pnpm-lock.yaml package.json pnpm-workspace.yaml tsconfig.base.json ./
 COPY patches ./patches
+COPY apps/aviator-crash/security-patches ./apps/aviator-crash/security-patches
 COPY packages ./packages
 COPY services/history ./services/history
 RUN corepack enable && pnpm install --frozen-lockfile --filter @gp/history-service...

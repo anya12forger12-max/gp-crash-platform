@@ -65,13 +65,17 @@ for f in $(git ls-files | grep -E 'google-services\.json|GoogleService-Info\.pli
 done
 [ "$fail" -eq 0 ] && echo "PASS: no real Firebase config tracked" || true
 
-# The generated stack file must not carry usable credentials, even "local" ones.
-# It is allowed to reference the operator's environment (see .env.example).
-if grep -nE 'gp_dev_password|local-(admin|access|refresh|internal-service|otp)-secret|LLLLLLLLLLLLLLLL' infra/docker-compose.stack.yml 2>/dev/null; then
-  echo "FAIL: hardcoded credential in infra/docker-compose.stack.yml"
+# Generated Compose files must not carry usable credentials, even "local" ones.
+# The generator's generic string fallback emits 32 L's, which satisfies the
+# schemas' min(16) and is therefore a real (publicly known) credential. Both
+# the local stack and the production companion are generated from the same
+# graph, so a generator regression can put one in either file. They may only
+# reference the operator's environment (see .env.example).
+if grep -nE 'gp_dev_password|local-(admin|access|refresh|internal-service|otp)-secret|LLLLLLLLLLLLLLLL' infra/docker-compose.stack.yml infra/docker-compose.prod.yml 2>/dev/null; then
+  echo "FAIL: hardcoded credential in a generated Compose file"
   fail=1
 else
-  echo "PASS: stack file contains no hardcoded credentials"
+  echo "PASS: generated Compose files contain no hardcoded credentials"
 fi
 
 # No tracked source/config file may contain a high-confidence secret assignment.
