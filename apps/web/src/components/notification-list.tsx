@@ -59,7 +59,7 @@ export function NotificationList({ onNavigate }: { onNavigate?: () => void }) {
                 key={n.id}
                 type="button"
                 onClick={() => open(n)}
-                className={`flex items-start gap-3 rounded-[var(--radius-input)] border p-3 text-left transition-colors ${
+                className={`flex min-h-[var(--tap-min)] items-start gap-3 rounded-[var(--radius-input)] border p-3 text-left transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--border-focus)] ${
                   n.read
                     ? "bg-[var(--surface-2)]"
                     : "border-[var(--border)] bg-[color-mix(in_srgb,var(--primary)_8%,transparent)]"

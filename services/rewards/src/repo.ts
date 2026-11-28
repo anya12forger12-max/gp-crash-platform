@@ -7,11 +7,9 @@ import type { MilestoneMetric, PlayerProgress, RewardDefinition, RewardKind } fr
  * Two things are load-bearing here and both exist because the obvious version is
  * wrong under concurrency:
  *
- *   * `applyBetMetrics` is an UPSERT that recomputes every counter from the
- *     incoming event rather than incrementing a stored number. An increment is
- *     cheaper and is also lossy: replayed or out-of-order events would double
- *     count or walk a counter backwards, and a milestone is a liability, so the
- *     stored figure has to be derivable from the events that produced it.
+ *   * `applyBetMetrics` claims the event-bus envelope id in the same transaction
+ *     as the counter update. The bus is at-least-once, and a milestone is a
+ *     liability: an unclaimed redelivery used to advance progress twice.
  *   * `insertClaim` is the idempotency boundary. The unique constraint on
  *     (user_id, reward_code, period_key) is what actually prevents double
  *     payment; the service checks first, but two concurrent taps can both pass a
@@ -19,6 +17,8 @@ import type { MilestoneMetric, PlayerProgress, RewardDefinition, RewardKind } fr
  */
 
 export interface BetMetricsEvent {
+  /** event-bus envelope id; when present, replay is rejected atomically with the update */
+  eventId?: string;
   userId: string;
   game: string;
   amount: string;
@@ -172,16 +172,16 @@ export class PgRewardsRepository implements RewardsRepository {
   /**
    * Fold one settled bet into the player's progress.
    *
-   * Counters are recomputed with GREATEST/max rather than incremented, so a
-   * replayed event cannot inflate a figure and a stale event cannot lower it.
-   * `distinct_games` is the exception: it needs the set of games a player has
+   * Counters are incremented once per envelope id: the event bus is at-least-once,
+   * so a redelivery must not advance a milestone twice. The best-of figures use
+   * GREATEST so a stale event cannot lower them. `distinct_games` is the exception:
+   * it needs the set of games a player has
    * touched, so a scalar column cannot express it. It is derived from the
    * history service's own record rather than guessed here -- see
    * `syncDistinctGames`, which is called with an authoritative count.
    */
-  async applyBetMetrics(event: BetMetricsEvent): Promise<boolean> {
-    const amount = event.amount;
-    const res = await this.pool.query(
+  private async foldBetMetrics(q: { query(sql: string, values: unknown[]): Promise<{ rowCount: number | null }> }, event: BetMetricsEvent): Promise<boolean> {
+    const res = await q.query(
       `INSERT INTO player_progress
          (user_id, bets_placed, total_wagered, winning_bets, best_multiplier, best_streak)
        VALUES ($1, 1, $2::numeric, $3, GREATEST($4, 0)::numeric, GREATEST($5, 0))
@@ -193,9 +193,38 @@ export class PgRewardsRepository implements RewardsRepository {
          best_streak     = GREATEST(player_progress.best_streak, EXCLUDED.best_streak),
          updated_at      = now()
        RETURNING user_id`,
-      [event.userId, amount, event.won ? 1 : 0, event.bestMultiplier ?? "0", event.bestStreak ?? 0],
+      [event.userId, event.amount, event.won ? 1 : 0, event.bestMultiplier ?? "0", event.bestStreak ?? 0],
     );
     return res.rowCount === 1;
+  }
+
+  async applyBetMetrics(event: BetMetricsEvent): Promise<boolean> {
+    if (!event.eventId) return this.foldBetMetrics(this.pool, event);
+
+    // The claim on the envelope id and the counter update must commit together:
+    // a mark that lands first would lose the event on a crash, a mark that lands
+    // last would pay twice. Both statements share one transaction.
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      const claimed = await client.query(
+        `INSERT INTO processed_bet_events (event_id) VALUES ($1)
+         ON CONFLICT (event_id) DO NOTHING RETURNING event_id`,
+        [event.eventId],
+      );
+      if (!claimed.rows[0]) {
+        await client.query("ROLLBACK");
+        return false;
+      }
+      const applied = await this.foldBetMetrics(client, event);
+      await client.query("COMMIT");
+      return applied;
+    } catch (err) {
+      await client.query("ROLLBACK");
+      throw err;
+    } finally {
+      client.release();
+    }
   }
 
   /**

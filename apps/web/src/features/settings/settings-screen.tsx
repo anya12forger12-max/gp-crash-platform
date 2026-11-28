@@ -6,7 +6,7 @@ import { Link, useNavigate } from "react-router-dom";
 import type { AppDispatch, RootState } from "../../app/store.js";
 import { logoutSession } from "../../lib/logout.js";
 import { endpoints } from "../../api/client.js";
-import { ThemeSettings, MultiplierLegend } from "./theme-settings.js";
+import { ThemeSettings, MotionSettings, MultiplierLegend } from "./theme-settings.js";
 
 export function SettingsScreen() {
   const dispatch = useDispatch<AppDispatch>();
@@ -30,6 +30,7 @@ export function SettingsScreen() {
   return (
     <div className="flex flex-col gap-4 p-3">
       <ThemeSettings />
+      <MotionSettings />
       <MultiplierLegend />
 
       <Card className="flex flex-col gap-3 p-3">

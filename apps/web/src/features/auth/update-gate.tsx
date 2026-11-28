@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { createContext, useEffect, useState, type ReactNode } from "react";
 import { Button, Card } from "@gp/ui";
 import { RefreshCw, Download, RotateCcw, Smartphone } from "lucide-react";
 import {
@@ -7,6 +7,7 @@ import {
   isVerifiableUpdate,
   type AppVersionAnswer,
 } from "../../api/client.js";
+import { getAppInfo } from "../../lib/native-bridge.js";
 
 /**
  * The mandatory-update decision, shared by the splash and the router.
@@ -46,11 +47,11 @@ export function useVersionCheck(enabled = true): VersionGateState {
       setError(null);
       let version: AppVersionAnswer | null = null;
       try {
-        // The version injected from package.json, not a hardcoded literal.
-        version = await endpoints.appVersion(
-          import.meta.env.VITE_APP_VERSION,
-          import.meta.env.VITE_APP_VERSION,
-        );
+        // `current` is the web bundle; `native` is the APK shell version from
+        // Capacitor. Passing the bundle version twice compared min_native_version
+        // against the wrong number and forced needless APK upgrades.
+        const nativeVersion = (await getAppInfo()).version || import.meta.env.VITE_APP_VERSION;
+        version = await endpoints.appVersion(import.meta.env.VITE_APP_VERSION, nativeVersion);
       } catch (e) {
         // An unreachable OTA endpoint is not an update decision. Report it,
         // but let the session bootstrap continue: a transient outage must not

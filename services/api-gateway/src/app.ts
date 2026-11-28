@@ -835,12 +835,12 @@ export async function buildGateway(opts: GatewayBuildOptions): Promise<FastifyIn
       return deny(reply, 503, ERROR_CODES.SERVICE_UNAVAILABLE, "player block store unavailable");
     }
 
-    const rgBody = req.body as { amount?: unknown } | undefined;
+    const rgBody = req.body as { amount?: unknown; stake?: unknown } | undefined;
+    const candidate = rgBody?.amount ?? rgBody?.stake;
     const rgAmount =
-      (action === "deposit" || action === "withdraw") &&
-      rgBody &&
-      (typeof rgBody.amount === "string" || typeof rgBody.amount === "number")
-        ? String(rgBody.amount)
+      (action === "deposit" || action === "withdraw" || action === "play") &&
+      (typeof candidate === "string" || typeof candidate === "number")
+        ? String(candidate)
         : undefined;
     const rg = await (opts.responsibleGaming ?? checkResponsibleGaming)({
       redis,
@@ -850,6 +850,9 @@ export async function buildGateway(opts: GatewayBuildOptions): Promise<FastifyIn
       method: req.method,
       path,
       amount: rgAmount,
+      // The session limit is measured from this login's start, not from the
+      // refresh token's expiry; rotating a refresh must not reset the clock.
+      sessionId: verified.sessionId ?? undefined,
     });
     if (!rg.allowed) {
       reply.header("x-rg-until", rg.until);
@@ -1217,6 +1220,9 @@ export async function buildGateway(opts: GatewayBuildOptions): Promise<FastifyIn
         ...(req.headers["content-type"] ? { "content-type": req.headers["content-type"] } : {}),
         "x-request-id": String(req.headers["x-request-id"] ?? ""),
         "authorization": req.headers.authorization ?? "",
+        // Support/user-account actions re-enter the operator's TOTP at the
+        // point of use. Dropping it here let the UI prompt but never step up.
+        ...(req.headers["x-totp"] ? { "x-totp": String(req.headers["x-totp"]) } : {}),
       };
       /**
        * REST prompt §1 / 02_API.md: balance-changing requests carry the

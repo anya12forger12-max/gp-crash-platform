@@ -573,6 +573,10 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
         userId: id.userId,
         method: "POST",
         path: "/v1/games/instant/bets",
+        // The stake matters: without it the loss-limit check can only see a
+        // loss that already happened, which is too late to refuse the bet.
+        amount: p.amount,
+        sessionId: id.sessionId,
       });
       if (!verdict.allowed) {
         log.warn({ userId: id.userId, code: verdict.code }, "bet refused by a responsible gaming control");

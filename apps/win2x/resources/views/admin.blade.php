@@ -6,7 +6,7 @@
 		<meta name="description" content="">
 		<meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no">
 
-		<script src="https://ajax.googleapis.com/ajax/libs/webfont/1.6.16/webfont.js"></script>
+		<script src="https://ajax.googleapis.com/ajax/libs/webfont/1.6.16/webfont.js" integrity="sha384-0bIyOfFEbXDmR9pWVT6PKyzSRIx8gTXuOsrfXQA51wfXn3LRXt+ih6riwq9Zv2yn" crossorigin="anonymous"></script>
 		<script>
 			WebFont.load({
 				google: {
@@ -17,7 +17,6 @@
 				}
 			});
 		</script>
-		<link rel="stylesheet" href="https://use.fontawesome.com/releases/v5.8.1/css/all.css" integrity="sha384-50oBUHEmvpQ+1lW4y57PTFmhCaXp0ML5d60M1M7uH2+nqUivzIebhndOJK28anvf" crossorigin="anonymous">
 		<link href="/dash/css/perfect-scrollbar.css" rel="stylesheet" type="text/css" />
 		<link href="/dash/css/line-awesome.css" rel="stylesheet" type="text/css" />
 		<link href="/dash/css/flaticon.css" rel="stylesheet" type="text/css" />
@@ -27,7 +26,7 @@
 		<link href="/dash/css/datatables.bundle.min.css" rel="stylesheet" type="text/css" />
 		
 		<script src="/dash/js/jquery.min.js" type="text/javascript"></script>
-		<script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.8.4/socket.io.js"></script>
+		<script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.8.4/socket.io.js" integrity="sha512-dDCXSKyPaEikucluA6BrNqHngOGByBEhxwwlP+GvVt90XOe0BpmZEdnIJi849R2q9rG23Yzxhiy4uKCdnrJySw==" crossorigin="anonymous"></script>
     	<script src="/js/wnoty.js" type="text/javascript"></script>
 		<script src="/dash/js/popper.min.js" type="text/javascript"></script>
 		<script src="/dash/js/bootstrap.min.js" type="text/javascript"></script>
@@ -250,7 +249,7 @@
 		</div>
 		
 		<div id="kt_scrolltop" class="kt-scrolltop">
-			<i class="fa fa-arrow-up"></i>
+			<i class="la la-arrow-up"></i>
 		</div>
 		@if(session('error'))
 			<script>

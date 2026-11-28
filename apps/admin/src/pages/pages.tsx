@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useNavigate, useLocation } from "react-router-dom";
 import { useSelector, useDispatch } from "react-redux";
-import { Button, Card, Stat, Skeleton, ErrorState, EmptyState, ConfirmDialog, Input, Badge, ProgressBar, useEscape, useFocusTrap, useScrollLock } from "@gp/ui";
+import { Badge, BrandBadge, BrandDivider, BrandLogo, Button, Card, Stat, Skeleton, ErrorState, EmptyState, ConfirmDialog, Input, ProgressBar, Icon, IconButton, SearchInput, useEscape, useFocusTrap, useScrollLock } from "@gp/ui";
 import {
   LogOut,
   LayoutDashboard,
@@ -13,9 +13,6 @@ import {
   SlidersHorizontal,
   Package,
   ScrollText,
-  ChevronRight,
-  Menu as MenuIcon,
-  X,
   AlertTriangle,
   Search,
   Radio,
@@ -187,14 +184,14 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
                   className={[
                     "group relative flex min-h-11 items-center gap-3 rounded-[var(--radius-input)] px-3 text-left text-[var(--text-sm)] font-semibold transition-all duration-press",
                     active
-                      ? "bg-[color-mix(in_srgb,var(--primary)_18%,transparent)] text-[var(--text)] shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--primary)_30%,transparent)]"
+                      ? "motion-nav-active bg-[color-mix(in_srgb,var(--primary)_18%,transparent)] text-[var(--text)] shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--primary)_30%,transparent)]"
                       : "text-[var(--text-muted)] hover:bg-[color-mix(in_srgb,var(--text)_6%,transparent)] hover:text-[var(--text)]",
                   ].join(" ")}
                 >
                   {active ? <span aria-hidden className="absolute left-0 top-2 h-7 w-1 rounded-r-full bg-brand" /> : null}
                   <p.icon size={17} className={active ? "text-[var(--primary)]" : "text-[var(--text-muted)] group-hover:text-[var(--text)]"} />
                   <span className="flex-1">{p.label}</span>
-                  {active ? <ChevronRight size={14} className="text-[var(--primary)]" /> : null}
+                  {active ? <Icon name="chevron-right" size={14} className="text-[var(--primary)]" /> : null}
                 </button>
               );
             })}
@@ -235,16 +232,14 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
       <aside className="glass sticky top-0 hidden h-screen w-64 shrink-0 flex-col border-r lg:flex">
         <div className="border-b border-[var(--hairline)] p-4">
           <div className="flex items-center gap-2.5">
-            <span aria-hidden className="grid h-10 w-10 place-items-center rounded-xl bg-brand text-white shadow-glow">
-              <ShieldCheck size={20} />
-            </span>
-            <span className="font-display text-[var(--text-lg)] font-extrabold tracking-tight">
-              GP<span className="text-[var(--primary)]">ADMIN</span>
-            </span>
+            <BrandLogo variant="horizontal" height={30} tone="auto" decorative />
           </div>
+          <p className="mt-2 text-[9px] font-bold uppercase tracking-[var(--tracking-label)] text-[var(--brand-cyan)]">
+            Command · Aviator
+          </p>
           <div className="mt-3 flex items-center gap-2">
-            <Badge tone={ENV === "PRODUCTION" ? "danger" : "warning"}>{ENV}</Badge>
-            <Badge tone="success"><span aria-hidden className="h-1.5 w-1.5 rounded-full bg-current" /> Online</Badge>
+            <BrandBadge accent={ENV === "PRODUCTION" ? "pink" : "gold"}>{ENV}</BrandBadge>
+            <BrandBadge accent="cyan">Online</BrandBadge>
           </div>
         </div>
         <div className="flex-1 overflow-y-auto p-3">{nav()}</div>
@@ -264,20 +259,10 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
 
       {/* mobile top bar */}
       <div className="glass sticky top-0 z-30 flex h-14 w-full items-center gap-2 border-b px-3 lg:hidden">
-        <button
-          type="button"
-          aria-label="Open navigation"
-          onClick={() => setMobileOpen(true)}
-          className="grid h-11 w-11 place-items-center rounded-[var(--radius-input)] border border-[var(--hairline)]"
-        >
-          <MenuIcon size={20} />
-        </button>
-        <span className="flex items-center gap-2 font-display font-extrabold">
-          <span aria-hidden className="grid h-8 w-8 place-items-center rounded-lg bg-brand text-white"><ShieldCheck size={16} /></span>
-          GP<span className="text-[var(--primary)]">ADMIN</span>
-        </span>
+        <IconButton label="Open navigation" icon="menu" variant="outlined" onClick={() => setMobileOpen(true)} />
+        <BrandLogo variant="horizontal" height={26} tone="auto" decorative />
         <span className="flex-1" />
-        <Badge tone={ENV === "PRODUCTION" ? "danger" : "warning"}>{ENV}</Badge>
+        <BrandBadge accent={ENV === "PRODUCTION" ? "pink" : "gold"}>{ENV}</BrandBadge>
       </div>
 
       {mobileOpen ? (
@@ -286,18 +271,21 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
             type="button"
             aria-label="Close navigation"
             onClick={() => setMobileOpen(false)}
-            className="absolute inset-0 animate-fade-in bg-black/65 backdrop-blur-sm"
+            className="ds-backdrop ds-focusable animate-fade-in"
           />
           <aside
             ref={mobileNavRef}
             role="dialog"
             aria-modal="true"
             aria-label="Admin navigation"
-            className="glass absolute inset-y-0 left-0 flex w-[86%] max-w-xs animate-drawer-in flex-col border-r shadow-lg"
+            className="motion-drawer glass absolute inset-y-0 left-0 flex w-[86%] max-w-xs flex-col border-r shadow-lg"
           >
-            <div className="flex items-center justify-between border-b border-[var(--hairline)] p-4">
-              <span className="font-display text-lg font-extrabold">GP<span className="text-[var(--primary)]">ADMIN</span></span>
-              <button type="button" aria-label="Close navigation" onClick={() => setMobileOpen(false)} className="grid h-10 w-10 place-items-center rounded-lg border border-[var(--border)]"><X size={18} /></button>
+            <div className="border-b border-[var(--hairline)] p-4">
+              <div className="flex items-center justify-between">
+                <BrandLogo variant="horizontal" height={28} tone="auto" decorative />
+                <IconButton label="Close navigation" icon="close" variant="ghost" onClick={() => setMobileOpen(false)} />
+              </div>
+              <div className="mt-3"><BrandDivider label="Command" /></div>
             </div>
             <div className="flex-1 overflow-y-auto p-3">{nav(() => setMobileOpen(false))}</div>
             <div className="border-t border-[var(--hairline)] p-3">{logoutButton}</div>
@@ -312,7 +300,12 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
               <AlertTriangle size={16} /> Production environment — every change is written to the audit log.
             </div>
           ) : null}
-          {children}
+          {/* CSS-only page choreography: admin has no Framer Motion dependency.
+              The key remounts the surface on route change; reduced motion is
+              handled by the shared stylesheet. */}
+          <div key={location.pathname} className="motion-enter">
+            {children}
+          </div>
         </div>
       </main>
     </div>
@@ -564,15 +557,14 @@ export function UsersPage() {
         description="Look up an account by ID. Account changes are step-up protected and audited."
       />
       <Card className="flex flex-wrap gap-2 p-3">
-        <div className="relative min-w-[220px] flex-1">
-          <Search size={16} aria-hidden className="absolute left-3 top-1/2 -translate-y-1/2 text-[var(--text-muted)]" />
-          <input
+        <div className="min-w-[220px] flex-1">
+          <SearchInput
             value={q}
             onChange={(e) => setQ(e.target.value)}
             onKeyDown={(e) => { if (e.key === "Enter") void search(); }}
+            onClear={() => setQ("")}
             placeholder="User ID"
             aria-label="User ID"
-            className="h-12 w-full rounded-[var(--radius-input)] border border-[var(--border)] bg-[var(--surface-2)] pl-9 pr-3 text-[var(--text)] outline-none transition-shadow focus:ring-2 focus:ring-[var(--info)]"
           />
         </div>
         <Button onClick={() => void search()}><Search size={16} /> Search</Button>
@@ -755,8 +747,10 @@ export function AuditPage() {
   const [error, setError] = useState<string | null>(null);
   const load = useCallback(() => {
     setError(null);
-    adminApi<{ items: Array<{ id: string; adminId: string; action: string; createdAt: string }> }>("/v1/admin/audit-log?limit=100")
-      .then((r) => setItems(r.items)).catch((e) => setError(e instanceof Error ? e.message : "Could not load audit log"));
+    // admin-risk answers `{ entries }`; reading `{ items }` left the audit
+    // viewer permanently empty even when the chain had records.
+    adminApi<{ entries: Array<{ id: string; adminId: string; action: string; createdAt: string }> }>("/v1/admin/audit-log?limit=100")
+      .then((r) => setItems(r.entries ?? [])).catch((e) => setError(e instanceof Error ? e.message : "Could not load audit log"));
   }, []);
   useEffect(() => { load(); }, [load]);
   if (error) return <ErrorState message={error} onRetry={() => void load()} />;
@@ -833,7 +827,10 @@ export function SupportTicketsPage() {
     if (!selectedId || !replyBody.trim()) return;
     setBusy(true);
     try {
-      await adminApi(`/v1/admin/support/tickets/${selectedId}/reply`, { method: "POST", body: { body: replyBody.trim() } });
+      await adminApi(`/v1/admin/support/tickets/${selectedId}/reply`, {
+        method: "POST", body: { body: replyBody.trim() },
+        headers: { "x-totp": await stepUpTotp() },
+      });
       setReplyBody("");
       await load();
       await reloadDetail(selectedId);
@@ -845,7 +842,10 @@ export function SupportTicketsPage() {
     if (!selectedId) return;
     setBusy(true);
     try {
-      await adminApi(`/v1/admin/support/tickets/${selectedId}/escalate`, { method: "POST", body: {} });
+      await adminApi(`/v1/admin/support/tickets/${selectedId}/escalate`, {
+        method: "POST", body: {},
+        headers: { "x-totp": await stepUpTotp() },
+      });
       await load();
       await reloadDetail(selectedId);
     } catch (e) { setError(e instanceof Error ? e.message : "Could not escalate"); }
@@ -857,7 +857,10 @@ export function SupportTicketsPage() {
     if (!resolutionNote.trim()) { setError("A resolution note is required to resolve a ticket."); return; }
     setBusy(true);
     try {
-      await adminApi(`/v1/admin/support/tickets/${selectedId}/status`, { method: "PATCH", body: { status: "resolved", resolutionNote: resolutionNote.trim() } });
+      await adminApi(`/v1/admin/support/tickets/${selectedId}/status`, {
+        method: "PATCH", body: { status: "resolved", resolutionNote: resolutionNote.trim() },
+        headers: { "x-totp": await stepUpTotp() },
+      });
       setResolutionNote("");
       await load();
       await reloadDetail(selectedId);
@@ -886,7 +889,7 @@ export function SupportTicketsPage() {
               type="button"
               onClick={() => setSelectedId(t.id)}
               className={[
-                "flex w-full items-center gap-3 border-b border-[var(--hairline)] p-3 text-left transition-colors last:border-0 hover:bg-[color-mix(in_srgb,var(--text)_4%,transparent)]",
+                "flex min-h-[var(--tap-min)] w-full items-center gap-3 border-b border-[var(--hairline)] p-3 text-left transition-colors last:border-0 hover:bg-[color-mix(in_srgb,var(--text)_4%,transparent)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--border-focus)]",
                 selectedId === t.id ? "bg-[color-mix(in_srgb,var(--primary)_10%,transparent)]" : "",
               ].join(" ")}
             >
@@ -900,7 +903,7 @@ export function SupportTicketsPage() {
                   {t.userId} · {t.category} · priority {t.priority}
                 </span>
               </span>
-              <ChevronRight size={16} className="text-[var(--text-muted)]" />
+              <Icon name="chevron-right" size={16} className="text-[var(--text-muted)]" />
             </button>
           ))}
         </Card>

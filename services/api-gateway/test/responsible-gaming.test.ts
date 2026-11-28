@@ -89,8 +89,10 @@ describe("classify", () => {
     // a player who cannot read why they are blocked will try to work around it.
     // These are the paths the service actually serves and the web client calls;
     // an /v1/rg/* alias here was dead while /v1/player/* 404'd at the gateway.
+    // `control` is allowed before the exclusion branch in the evaluator, unlike
+    // `read`, which the service refuses for an excluded account.
     for (const p of ["/v1/player/exclusions", "/v1/player/limits", "/v1/player/attestation", "/v1/auth/me"]) {
-      expect(classify("GET", p)).toBe("read");
+      expect(classify("GET", p)).toBe("control");
     }
   });
 
@@ -121,7 +123,24 @@ describe("enforcement decisions", () => {
     expect(d.message).toMatch(/self-excluded/i);
   });
 
-  it("blocks an unverified account", async () => {
+  it("sends the login session id and bet stake to the evaluator", async () => {
+    let body: Record<string, unknown> = {};
+    const fetchImpl = (async (_url: unknown, init?: RequestInit) => {
+      body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      return new Response(JSON.stringify({ data: { decision: { allowed: true } } }));
+    }) as unknown as typeof fetch;
+    await checkResponsibleGaming({
+      ...fresh(), url: "http://rg", method: "POST", path: "/v1/games/instant/slot/bets",
+      amount: "25.00000000", sessionId: "11111111-1111-4111-8111-111111111111", fetchImpl,
+    });
+    expect(body).toMatchObject({
+      action: "play",
+      amount: "25.00000000",
+      sessionId: "11111111-1111-4111-8111-111111111111",
+    });
+  });
+
+  it("refuses an unverified account", async () => {
     const d = await checkResponsibleGaming({
       ...fresh(), url: "http://rg", method: "POST", path: "/v1/game/bets",
       fetchImpl: respond({ allowed: false, code: "AGE_UNVERIFIED" }),

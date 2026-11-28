@@ -420,6 +420,11 @@ components:
           type: string
           minLength: 8
           maxLength: 128
+        sessionId:
+          type: string
+          minLength: 8
+          maxLength: 128
+          description: login sid, for the last-mile session-limit check
     WalletDebit:
       allOf:
         - $ref: "#/components/schemas/WalletMovementBase"

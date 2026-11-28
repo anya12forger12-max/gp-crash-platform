@@ -14,16 +14,26 @@ const repo = new PgPromotionsRepository(pool);
 
 const wallet = env.WALLET_URL
   ? {
-      credit: async (input: { userId: string; amount: string; type: string; referenceType: string; referenceId: string; idempotencyKey: string }): Promise<boolean> => {
+      creditBonus: async (input: { userId: string; amount: string; rewardId: string; reason: string }): Promise<{ ok: boolean; code?: string; message?: string }> => {
+        if (!env.WALLET_URL) return { ok: false, code: "SERVICE_UNAVAILABLE", message: "wallet is not configured" };
         try {
-          const res = await fetchWithTimeout(`${env.WALLET_URL}/internal/wallet/credit`, {
+          const res = await fetchWithTimeout(`${env.WALLET_URL.replace(/\/$/, "")}/internal/wallet/credit-bonus`, {
             method: "POST",
             headers: { "content-type": "application/json", "x-service-token": env.SERVICE_TOKEN },
             body: JSON.stringify(input),
           });
-          return res.ok;
+          const body = (await res.json().catch(() => ({}))) as {
+            success?: boolean;
+            error?: { code?: string; message?: string };
+          };
+          if (res.status === 200 && body.success) return { ok: true };
+          return {
+            ok: false,
+            code: body.error?.code ?? "SERVICE_UNAVAILABLE",
+            message: body.error?.message ?? `wallet returned ${res.status}`,
+          };
         } catch {
-          return false;
+          return { ok: false, code: "SERVICE_UNAVAILABLE", message: "wallet request failed" };
         }
       },
     }

@@ -66,6 +66,19 @@ describe("api-gateway", () => {
     await app.close();
   });
 
+  it("serves the documented OpenAPI document anonymously at /docs", async () => {
+    const app = await buildGateway({ responsibleGaming: async () => ({ allowed: true }), env, redis: new Redis() });
+    const res = await app.inject({ method: "GET", url: "/docs" });
+    expect(res.statusCode).toBe(200);
+    expect(res.headers["content-type"]).toContain("application/json");
+    // The spec is assembled from the checked-in service files, not a second
+    // hand-maintained document at process.cwd(), which the image does not have.
+    expect(res.json().openapi).toBe("3.0.3");
+    expect(res.json().paths).toHaveProperty("/v1/health");
+    expect(res.json().paths).toHaveProperty("/v1/payments/withdraw");
+    await app.close();
+  });
+
   it("reports /v1/health with redis down", async () => {
     const proxy = fakeUpstream({});
     const app = await buildGateway({ responsibleGaming: async () => ({ allowed: true }), env, redis: { ping: async () => { throw new Error("down"); } } as never, proxy });
@@ -297,6 +310,23 @@ describe("api-gateway", () => {
     expect(headers["authorization"]).toBe(`Bearer ${token}`);
     expect(headers["x-user-id"]).toBeUndefined();
     expect(headers["x-user-role"]).toBeUndefined();
+    await app.close();
+  });
+
+  it("forwards the operator's step-up code to admin-risk", async () => {
+    const proxy = fakeUpstream({ body: JSON.stringify({ success: true, data: { ok: true } }) });
+    const app = await buildGateway({ responsibleGaming: async () => ({ allowed: true }), env, redis: new Redis(), proxy });
+    const token = adminToken("support");
+    const res = await app.inject({
+      method: "POST",
+      url: "/v1/admin/support/tickets/ticket-1/reply",
+      headers: { authorization: `Bearer ${token}`, "x-totp": "123456" },
+      payload: { body: "We are reviewing this." },
+    });
+    expect(res.statusCode).toBe(200);
+    const calls = (proxy as ReturnType<typeof vi.fn>).mock.calls as [string, RequestInit][];
+    const headers = calls[0]?.[1]?.headers as Record<string, string>;
+    expect(headers["x-totp"]).toBe("123456");
     await app.close();
   });
 
@@ -679,6 +709,35 @@ describe("api-gateway", () => {
     await app.close();
   });
 
+  it("routes /v1/leaderboard/top-wins to the history service", async () => {
+    const proxy = fakeUpstream({ body: JSON.stringify({ success: true, data: { period: "day", entries: [] } }) });
+    const app = await buildGateway({ responsibleGaming: async () => ({ allowed: true }), env, redis: new Redis(), proxy });
+    const res = await app.inject({
+      method: "GET",
+      url: "/v1/leaderboard/top-wins?period=month",
+      headers: { authorization: `Bearer ${playerToken}` },
+    });
+    expect(res.statusCode).toBe(200);
+    const calls = (proxy as ReturnType<typeof vi.fn>).mock.calls as [string, RequestInit][];
+    expect(calls[0]?.[0]).toContain("http://history:3005/v1/leaderboard/top-wins?period=month");
+    await app.close();
+  });
+
+  it("forwards a Top wins validation error unchanged", async () => {
+    const proxy = fakeUpstream({ status: 400, body: JSON.stringify({ success: false, error: { code: "VALIDATION_ERROR", message: "period must be day, month or year" } }) });
+    const app = await buildGateway({ responsibleGaming: async () => ({ allowed: true }), env, redis: new Redis(), proxy });
+    const res = await app.inject({
+      method: "GET",
+      url: "/v1/leaderboard/top-wins?period=century",
+      headers: { authorization: `Bearer ${playerToken}` },
+    });
+    expect(res.statusCode).toBe(400);
+    expect(res.json().error.code).toBe("VALIDATION_ERROR");
+    const calls = (proxy as ReturnType<typeof vi.fn>).mock.calls as [string, RequestInit][];
+    expect(calls[0]?.[0]).toContain("period=century");
+    await app.close();
+  });
+
   it("returns 429 with Retry-After when the rate limit is exceeded", async () => {
     const proxy = fakeUpstream({});
     const app = await buildGateway({ responsibleGaming: async () => ({ allowed: true }), env: { ...env, RATE_LIMIT_MAX_REQUESTS: 2 },
@@ -803,6 +862,37 @@ describe("api-gateway", () => {
     });
     expect(res.statusCode).toBe(200);
     expect(seen[0]).toEqual({ path: "/v1/payments/deposit/fiat", amount: "50000.00000000" });
+    await app.close();
+  });
+
+  it("passes the session id and bet stake to the responsible-gaming check", async () => {
+    const sid = "session-rg";
+    const redis = new Redis();
+    await redis.set(`session:${sid}`, "user-123");
+    const token = jwt.sign(
+      { sub: "user-123", role: "player", deviceId: "dev-1", sid },
+      env.JWT_ACCESS_SECRET,
+      { algorithm: "HS256" },
+    );
+    const seen: Array<{ sessionId?: string; amount?: string }> = [];
+    const proxy = fakeUpstream({ body: JSON.stringify({ success: true, data: {} }) });
+    const app = await buildGateway({
+      responsibleGaming: async (opts) => {
+        seen.push({ sessionId: opts.sessionId, amount: opts.amount });
+        return { allowed: true };
+      },
+      env,
+      redis,
+      proxy,
+    });
+    const res = await app.inject({
+      method: "POST",
+      url: "/v1/games/instant/slot/bets",
+      headers: { authorization: `Bearer ${token}` },
+      payload: { roundId: "r-1", amount: "25.00000000", idempotencyKey: "bet-key-1234" },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(seen[0]).toEqual({ sessionId: sid, amount: "25.00000000" });
     await app.close();
   });
 

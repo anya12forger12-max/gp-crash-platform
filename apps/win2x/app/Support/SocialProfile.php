@@ -48,9 +48,23 @@ final class SocialProfile
         return new self(
             strtolower($provider),
             $providerId !== '' ? $providerId : 'unknown',
-            $name !== '' ? $name : 'Player',
+            $name !== '' ? self::sanitizeName($name) : 'Player',
             $avatar,
         );
+    }
+
+    /**
+     * Provider display names bypass the registration validator, so constrain
+     * them to the same characters and length before storing them.
+     */
+    private static function sanitizeName(string $name): string
+    {
+        $name = (string) preg_replace('/[^A-Za-z0-9 ._-]/', '', $name);
+        $name = trim($name);
+
+        if($name === '') return 'Player';
+
+        return substr($name, 0, 255);
     }
 
     /**
@@ -66,14 +80,14 @@ final class SocialProfile
     }
 
     /**
-     * Legacy rows stored the bare provider id; keep accepting them for existing
-     * accounts so upgrading does not duplicate or lock out players.
+     * Only the provider-qualified identity is trusted. Bare provider ids are
+     * not unique across providers and must never authenticate an account.
      *
      * @return string[]
      */
     public function lookupIds(): array
     {
-        return array_values(array_unique([$this->identity(), $this->providerId]));
+        return [$this->identity()];
     }
 
     private static function firstNonEmpty(array $values, string $default = ''): string

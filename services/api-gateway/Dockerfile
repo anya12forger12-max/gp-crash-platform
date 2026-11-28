@@ -1,12 +1,9 @@
 FROM node:20-alpine AS build
-# Some hosts resolve the npm registry to AAAA records with no IPv6 route;
-# force IPv4 for corepack/npm during image builds.
-ENV NODE_OPTIONS=--dns-result-order=ipv4first
 WORKDIR /app
 COPY pnpm-lock.yaml package.json pnpm-workspace.yaml tsconfig.base.json ./
 COPY packages ./packages
-# `/docs` consolidates every service's openapi.yaml, so the build needs all of
-# them even though only the gateway itself is installed and compiled here.
+# /docs merges every service's openapi.yaml at runtime, so the image needs all
+# of them, not just the gateway's own source.
 COPY services ./services
 RUN corepack enable && pnpm install --frozen-lockfile --filter @gp/api-gateway...
 # build THIS service. The previous images ran `pnpm --filter <other> build`, so

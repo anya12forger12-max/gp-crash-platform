@@ -1,13 +1,14 @@
 # Aviator Platform
 
-Real-money crash game platform: 12 Fastify microservices, a React web client, a
+Real-money crash game platform: 21 Fastify services, a React web client, a
 Capacitor Android shell, and a red-team detection harness.
 
-**Status: partial implementation — not deployable.** Several declared services
-have no source code (currently: `chat`, `codenames`, `game-engine`, `gin-rummy`,
-`leaderboard`, `pictionary` — only `node_modules/` present). It is **not** licensed to operate,
-and it has not been through the regulatory work that real-money gaming requires.
-See [Licensing and compliance](#licensing-and-compliance) — that section is not
+**Status: deployable as a local stack, not licensed for real-money operation.**
+All declared services have source code and `docker compose -f
+infra/docker-compose.stack.yml up -d --build` brings the whole platform up after
+`pnpm migrate`. It is **not** licensed to operate, and it has not been through
+the regulatory work that real-money gaming requires. See
+[Licensing and compliance](#licensing-and-compliance) — that section is not
 boilerplate, and it is the reason this README does not claim the platform is
 production-ready.
 
@@ -29,7 +30,7 @@ production-ready.
 
 ## What is here
 
-### Services (12)
+### Services (21)
 
 | Service | Port | Responsibility |
 |---|---|---|
@@ -44,6 +45,15 @@ production-ready.
 | `ota` | 3009 | Bundle registry gated on the native wrapper version |
 | `realtime` | 3010 | Socket.io gateway, rooms, live bet feed |
 | `admin-risk` | 3011 | Operator dashboard, audit log, risk rules, config |
+| `responsible-gaming` | 3012 | Deposit/loss/session limits, cooling-off and self-exclusion |
+| `rewards` | 3013 | Loyalty rewards and rakeback claims |
+| `tournaments` | 3014 | Tournament entry, settlement and prize rules |
+| `chat` | 3016 | Moderated player chat |
+| `codenames` | 3017 | Codenames game state and seating |
+| `game-engine` | 3018 | Shared game-engine primitives |
+| `gin-rummy` | 3019 | Gin rummy game state and seating |
+| `leaderboard` | 3020 | Masked leaderboard aggregation |
+| `pictionary` | 3021 | Pictionary game state and seating |
 | `promotions` | 3022 | Promotion catalogue, claims and wagering progress |
 
 ### Apps
@@ -139,7 +149,7 @@ docker compose -f infra/docker-compose.stack.yml ps    # wait for "healthy"
 | Component | URL | Notes |
 |---|---|---|
 | API gateway (only API entry point) | `http://localhost:8080` | Auth, wallet, game, realtime |
-| Web client | `http://localhost:5173` | `pnpm --filter web dev` |
+| Web client | `http://localhost:5173` | `pnpm --filter @gp/web dev` |
 | Aviator client (imported) | `http://localhost:4000` | Static SPA; nginx proxies `/api/*` and `/socket.io/*` to the gateway |
 | Win2x (imported) | `http://localhost:8100` | Laravel + its own MySQL container; schema imported once on first boot |
 | aviator-bot (imported) | — | Headless companion; exits if `BOT_BASE_URL` is unreachable, never restart-loops |
@@ -163,13 +173,10 @@ docker run -d --name gp-redis -p 6379:6379 redis:7-alpine
 
 cp .env.example .env   # then fill in real values; never commit it
 
-# every service that owns a schema. Each uses its own `--schema`, so a service
-# directory name is not always its schema name: `responsible-gaming` owns
-# `responsible_gaming`.
-for svc in auth wallet game history payment ota vip referral admin-risk \
-          responsible-gaming rewards tournaments promotions; do
-  (cd services/$svc && npm run migrate)
-done
+# pnpm migrate walks every service that owns a schema, including chat,
+# codenames, game-engine, gin-rummy, leaderboard and pictionary. Each package
+# uses its own --schema, so the directory name is not always the schema name.
+pnpm migrate
 
 pnpm -r dev            # or run services individually
 ```
@@ -191,7 +198,7 @@ that exist because a real class of defect was invisible to everything else.
 | `pnpm migrate:check` | migrations that do not run, or run wrongly |
 | `pnpm dockerfile:check` | images that build the wrong code or expose the wrong port |
 | `tools/detection evasion --max-recall-cost` | a detector weakened by a cheap adversary |
-| `ci.yml` `secrets` job | committed credentials, including full git history |
+| `ci.yml` `secrets` job | credentials in `main` push/PR commits or tracked files at HEAD |
 
 The last three are not ceremony. Each one exists because the failure it targets
 passed every other gate:
@@ -213,8 +220,11 @@ pollution reaches the repository through `git add -A` unnoticed.
 
 **Authentication.** One HS256 access token, verified by the gateway with an
 explicit algorithm allowlist and checked against the same secret the realtime
-handshake uses. Tokens are short-lived and bound to `SHA256(ip || user-agent)`,
-so a stolen token replayed from another address is rejected.
+handshake uses. Player access tokens are short-lived and carry a session ID
+(`sid`); revoking the session invalidates them. They are **not** bound to an IP
+or User-Agent. Only admin access tokens carry `SHA256(ip || user-agent)` binding,
+so a stolen player token remains usable until the session is revoked or it
+expires.
 
 **Service-to-service.** A shared `SERVICE_TOKEN` per deployment, compared with
 `crypto.timingSafeEqual`. Seven plain `===` comparisons previously leaked the
@@ -233,8 +243,8 @@ compliance posture, not decoration.
 
 **Real-time path.** Upgrades are authenticated and rate limited *before* dialling
 upstream, so an unauthenticated flood never causes a connection to the realtime
-service. A rate-limiter failure is treated as allow (availability over
-strictness); authentication still applies behind it.
+service. The limiter fails closed: if Redis is unavailable, REST requests get
+429 and upgrades are rejected until it recovers.
 
 **Red-team tooling.** `tools/detection` may only transform data it generated
 (`require_synthetic` refuses anything else), generates client addresses solely
@@ -297,9 +307,10 @@ configuration flag.
 - **Secret scanning and push protection are enabled.** Note: on this repository's
   plan they are reported as enabled by the API but are **not active** — private
   repositories on a free plan do not get them, and the API accepts the request
-  while doing nothing. The `ci.yml` `secrets` job runs gitleaks across the full
-  git history as the compensating control. **Verify push protection really
-  triggers before relying on it.**
+  while doing nothing. The `ci.yml` `secrets` job runs gitleaks on commits in
+  `main` pushes and pull requests, plus a tracked-file pattern scan at HEAD, as
+  the compensating control. It does not scan older history. **Verify push
+  protection really triggers before relying on it.**
 - **Branch protection is not enabled** and cannot be on this plan: GitHub returns
   *"Upgrade to GitHub Pro or make this repository public to enable this
   feature."* Rulesets are gated identically. Until that is resolved, nothing
@@ -313,16 +324,18 @@ configuration flag.
 
 Honest list of what is missing or unproven:
 
-- **No integration test runs the services together.** Every service is tested in
-  isolation against fakes and an in-memory bus. A wiring bug *between* services
-  would not be caught by anything in this repository.
+- **No integration test runs the services together in CI.** Every service is
+  tested in isolation against fakes and an in-memory bus. `scripts/integration-test.sh`
+  can start real Postgres and Redis locally, but it is opt-in and needs Docker;
+  CI only provides Redis. A wiring bug *between* services would not be caught
+  by the default gates.
 - **The socket path is proven over loopback**, with real socket.io clients and
   servers, but not from a browser or the Capacitor shell.
 - **Money is credited in-app and by webhook only.** No card, e-wallet, or bank
   transfer rail is implemented; `payment` handles a crypto rail and a fiat
   adapter shape.
-- **Rakeback is a VIP-tier feature only.** No bonus, promotion, or campaign
-  engine exists.
+- **Promotions are intentionally simple.** The catalogue/claims engine and VIP
+  rakeback exist, but there is no general campaign or bonus builder.
 - **No customer support surface** — no tickets, no escalation, no audit of
   support access to player accounts.
 - **The game catalogue is a single crash game.** The engine is hardcoded to one

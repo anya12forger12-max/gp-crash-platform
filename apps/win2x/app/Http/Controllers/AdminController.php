@@ -492,7 +492,7 @@ class AdminController extends Controller {
             $fresh->requery += $withdraw->value;
             $fresh->save();
             DB::commit();
-        } catch(Exception $e) {
+        } catch(\Exception $e) {
             DB::rollBack();
             DB::table('withdraw')->where('id', $id)->where('status', 2)->update(['status' => 0]);
             return redirect()->route('admin.withdraws')->with('error', 'Something went wrong...');
@@ -642,6 +642,7 @@ class AdminController extends Controller {
         }
         
 		$user = User::where('user_id', $r->get('user_id'))->first();
+		if(is_null($user)) return response()->json(['message' => 'The user is not found!', 'status' => 'error']);
 		
         $messages = $r->get('message');
         if(\Cache::has('addmsg.user.' . $user->id)) return response()->json(['message' => 'You send messages too often!', 'status' => 'error']);

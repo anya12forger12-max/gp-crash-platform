@@ -9,6 +9,9 @@ import {
   type PokerTableData,
 } from "../../api/client.js";
 import { balanceUpdated, type AppDispatch, type RootState } from "../../app/store.js";
+import { GameGuide } from "../crash/game-guide.js";
+import { EnvironmentBackground } from "../../components/spatial/index.js";
+import { MotionFeedback } from "../../motion/index.js";
 
 /**
  * Poker: the shared-table screen.
@@ -78,6 +81,7 @@ export function PokerScreen() {
   const [table, setTable] = useState<PokerTableData | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [guideOpen, setGuideOpen] = useState(false);
 
   const apply = useCallback(
     (data: PokerTableData) => {
@@ -140,14 +144,27 @@ export function PokerScreen() {
   const iWon = Boolean(resultWinner && user && resultWinner.userId === user.id);
 
   return (
-    <section className="mx-auto w-full max-w-2xl p-4" aria-labelledby="poker-heading">
-      <div className="flex items-baseline justify-between">
+    <section className="game-stage relative isolate mx-auto w-full max-w-2xl p-4" aria-labelledby="poker-heading">
+      <EnvironmentBackground scene="poker" className="game-stage__environment" />
+      <div className="relative z-10">
+      <div className="flex items-baseline justify-between gap-2">
         <h1 id="poker-heading" className="text-xl font-bold text-[var(--text-2xl)]">
           Poker
         </h1>
-        <Link to="/fairness" className="text-[var(--text-sm)] font-semibold text-[var(--primary)]">
-          Provably fair
-        </Link>
+        <div className="flex items-center gap-2">
+          <Link to="/fairness" className="game-fairness-link text-[var(--text-sm)] font-semibold text-[var(--primary)]">
+            Provably fair
+          </Link>
+          <button
+            type="button"
+            onClick={() => setGuideOpen(true)}
+            aria-label="How to play Poker"
+            data-testid="game-guide-open"
+            className="glass min-h-11 min-w-11 rounded-[var(--radius-chip)] px-3 text-[var(--text-xs)] font-bold text-[var(--text)] transition-colors hover:border-[var(--primary)]"
+          >
+            ? Rules
+          </button>
+        </div>
       </div>
       <p className="mt-2 text-sm text-[var(--text-muted)]">
         2–6 players, one fixed installment per round, four rounds of fold-or-post. One seat left
@@ -319,6 +336,7 @@ export function PokerScreen() {
       )}
 
       {view?.status === "complete" && view.result ? (
+        <MotionFeedback state={JSON.stringify(view.result)} role="status" ariaLive="polite">
         <Card className="mt-3 p-3" data-testid="result">
           <SectionTitle
             action={
@@ -344,7 +362,34 @@ export function PokerScreen() {
             </p>
           ) : null}
         </Card>
+        </MotionFeedback>
       ) : null}
+      <GameGuide
+        open={guideOpen}
+        onClose={() => setGuideOpen(false)}
+        eyebrow="Poker"
+        title="How to play Poker"
+        howToPlay={[
+          "Join a seat, then deal a hand when the table is ready. Each player receives two private hole cards.",
+          "When it is your turn, choose Post to add the fixed installment or Fold. There are no raises or all-in moves.",
+          "The service runs the four rounds and settles the pot; the result panel shows who took it and whether the payout is still pending.",
+        ]}
+        rules={[
+          "A table seats 2–6 players. Every round uses the same fixed installment and four rounds of fold-or-post.",
+          "If every other seat folds, the last player takes the pot without a showdown.",
+          "At showdown the best five of seven cards wins; exactly equal hands split the pot.",
+          "Your hole cards are private to your seat and the server decides the community cards and the result.",
+          "Settlement happens on the next table read; a payout that has not reached the wallet is logged for reconciliation.",
+          "Play responsibly: limits, cooling-off and self-exclusion are under Play Responsibly. 18+ only.",
+        ]}
+        footer={
+          <p className="rounded-[var(--radius-input)] border border-[var(--border)] bg-[var(--surface-2)] p-3 text-[var(--text-muted)]">
+            Need the math? Open <strong>Provably Fair</strong> from the header link to verify the
+            committed seed, client seed and nonce.
+          </p>
+        }
+      />
+      </div>
     </section>
   );
 }

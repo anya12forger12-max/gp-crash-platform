@@ -14,8 +14,16 @@ export const responsibleGamingEnvSchema = z.object({
   DATABASE_URL: z.string().min(1).url(),
   REDIS_URL: z.string().min(1).url(),
   SERVICE_TOKEN: z.string().min(16),
+  /**
+   * Auth is called on its internal logout-all route when an exclusion is
+   * created. The decision cache alone cannot close sockets that are already
+   * open, so this hop is part of the RG control, not a best-effort notification.
+   */
+  AUTH_URL: z.string().url().default("http://localhost:3001"),
   /** refuse all play for accounts that have not completed age attestation */
   REQUIRE_AGE_ATTESTATION: z.coerce.boolean().default(true),
+  /** minimum age accepted from a date-of-birth declaration (never stored) */
+  MIN_AGE: z.coerce.number().int().min(16).max(21).default(18),
   /**
    * Hard ceiling on a single deposit, regardless of what the account's own limit
    * says. A per-account limit can be raised; this cannot be raised by a player.

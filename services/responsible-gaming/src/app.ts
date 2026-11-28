@@ -23,6 +23,8 @@ export interface BuildOptions {
   cache?: DecisionCache;
   /** injectable for tests */
   now?: () => Date;
+  /** injectable for tests; Auth owns session liveness and session.revoked */
+  fetchImpl?: typeof fetch;
 }
 
 const headerString = (v: string | string[] | undefined): string | null => {
@@ -69,7 +71,41 @@ const internalCheckBodySchema = z.object({
   action: z.enum(DECISION_ACTIONS),
   /** money crosses service boundaries as a string; the evaluator validates it */
   amount: z.string().max(64).optional(),
+  /** sid from the caller's JWT, used for the session-length limit */
+  sessionId: z.string().min(8).max(128).optional(),
 });
+
+const ageDeclarationBodySchema = z.object({
+  // DOB crosses the boundary only to be checked. It is never written to a
+  // table: attestations store an age band, not personal identity data.
+  dateOfBirth: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+});
+
+/** Whole years at `now`, or null for an impossible/future date. */
+export function ageFromDob(dateOfBirth: string, now: Date): number | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateOfBirth);
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const born = new Date(Date.UTC(year, month - 1, day));
+  if (
+    born.getUTCFullYear() !== year ||
+    born.getUTCMonth() !== month - 1 ||
+    born.getUTCDate() !== day ||
+    born.getTime() > now.getTime()
+  ) {
+    return null;
+  }
+  let age = now.getUTCFullYear() - year;
+  if (
+    now.getUTCMonth() < month - 1 ||
+    (now.getUTCMonth() === month - 1 && now.getUTCDate() < day)
+  ) {
+    age -= 1;
+  }
+  return age;
+}
 
 const internalAttestationBodySchema = z.object({
   userId: z.string().uuid(),
@@ -122,17 +158,53 @@ export async function buildResponsibleGamingService(opts: BuildOptions) {
     return true;
   };
 
+  /**
+   * Cache invalidation stops future decisions from being served stale, but it
+   * cannot close a socket or revoke a JWT that is already live. Auth owns
+   * session liveness and publishes `session.revoked`; Realtime uses that event
+   * to disconnect the account's sockets. This is the link between the two
+   * controls, and it must not be best-effort: a 201 that hides a failed
+   * revocation tells an excluded player they are safe while their session
+   * remains open.
+   */
+  const revokeUserSessions = async (userId: string): Promise<void> => {
+    const url = `${env.AUTH_URL.replace(/\/$/, "")}/internal/users/${encodeURIComponent(userId)}/logout-all`;
+    const res = await (opts.fetchImpl ?? fetch)(url, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-service-token": env.SERVICE_TOKEN },
+      signal: AbortSignal.timeout(3000),
+    });
+    if (!res.ok) throw new Error(`Auth session revocation returned ${res.status}`);
+  };
+
+  /**
+   * The exclusion row is committed before revocation is attempted. Auth's
+   * logout-all is idempotent, so a failed call can be retried; report the
+   * incomplete operation instead of claiming success.
+   */
+  const revokeAfterExclusion = async (userId: string): Promise<boolean> => {
+    try {
+      await revokeUserSessions(userId);
+      return true;
+    } catch (err) {
+      app.log.error({ err, userId }, "exclusion created but Auth session revocation failed");
+      return false;
+    }
+  };
+
   /** gather everything the decision needs, in parallel */
-  async function gather(userId: string, windowSince: string) {
+  async function gather(userId: string, windowSince: string, sessionId?: string) {
     const at = nowIso();
-    const [exclusion, limits, attestation, depositedInWindow, netLossInWindow] = await Promise.all([
-      repo.activeExclusion(userId, at),
-      repo.getLimits(userId),
-      repo.getAttestation(userId),
-      repo.depositedSince(userId, windowSince),
-      repo.netLossSince(userId, windowSince),
-    ]);
-    return { exclusion, limits, attestation, depositedInWindow, netLossInWindow };
+    const [exclusion, limits, attestation, depositedInWindow, netLossInWindow, sessionStartedAt] =
+      await Promise.all([
+        repo.activeExclusion(userId, at),
+        repo.getLimits(userId),
+        repo.getAttestation(userId),
+        repo.depositedSince(userId, windowSince),
+        repo.netLossSince(userId, windowSince),
+        sessionId ? repo.sessionStartedAt(userId, sessionId) : Promise.resolve(null),
+      ]);
+    return { exclusion, limits, attestation, depositedInWindow, netLossInWindow, sessionStartedAt };
   }
 
   const defaults = () => ({
@@ -146,6 +218,14 @@ export async function buildResponsibleGamingService(opts: BuildOptions) {
     new Date(now().getTime() - env.DEPOSIT_LIMIT_WINDOW_HOURS * 3600_000).toISOString();
 
   app.get("/health", async () => ({ status: "ok", service: "responsible-gaming" }));
+  app.get("/ready", async (_req, reply) => {
+    try {
+      await repo.getLimits("00000000-0000-0000-0000-000000000000");
+      return reply.code(200).send({ status: "ready" });
+    } catch {
+      return reply.code(503).send({ status: "not_ready", reason: "database unavailable" });
+    }
+  });
 
   // ---- the enforcement endpoint the gateway calls on every request ----
   app.post("/v1/internal/check", async (req, reply) => {
@@ -165,14 +245,15 @@ export async function buildResponsibleGamingService(opts: BuildOptions) {
         `invalid request body (${firstField(parsed.error)})`,
       );
     }
-    const { userId, action, amount } = parsed.data;
-    const facts = await gather(userId, windowSince());
+    const { userId, action, amount, sessionId } = parsed.data;
+    const facts = await gather(userId, windowSince(), sessionId);
     const decision = evaluate({
       userId,
       ...facts,
       defaults: defaults(),
       action,
       amount,
+      sessionStartedAt: facts.sessionStartedAt,
       windowSince: windowSince(),
       requireAgeAttestation: env.REQUIRE_AGE_ATTESTATION,
       now: nowIso(),
@@ -189,9 +270,14 @@ export async function buildResponsibleGamingService(opts: BuildOptions) {
     if (!userId) return reply;
     const body = (req.body ?? {}) as { type?: string; reason?: string; days?: number };
 
-    // refusing when already excluded, rather than stacking records
+    // Refusing when already excluded avoids stacking records, but a player who
+    // saw 409 after a failed revocation must still be able to finish it: Auth's
+    // logout-all is idempotent, so retry it before returning the conflict.
     const existing = await repo.activeExclusion(userId, nowIso());
     if (existing) {
+      if (!(await revokeAfterExclusion(userId))) {
+        return deny(reply, 502, "SESSION_REVOCATION_FAILED", "exclusion is active but sessions could not be revoked; please retry");
+      }
       return deny(reply, 409, "ALREADY_EXCLUDED", "this account is already excluded");
     }
 
@@ -207,6 +293,9 @@ export async function buildResponsibleGamingService(opts: BuildOptions) {
       // drop the cached decision immediately: the player must be locked out now,
       // not in up to DECISION_TTL_SECONDS
       await opts.cache?.invalidate(userId);
+      if (!(await revokeAfterExclusion(userId))) {
+        return deny(reply, 502, "SESSION_REVOCATION_FAILED", "exclusion saved but open sessions could not be revoked; please retry");
+      }
       return reply.code(201).send(success(reply, { exclusion: created }));
     }
 
@@ -227,6 +316,9 @@ export async function buildResponsibleGamingService(opts: BuildOptions) {
         setBy: "player",
       });
       await opts.cache?.invalidate(userId);
+      if (!(await revokeAfterExclusion(userId))) {
+        return deny(reply, 502, "SESSION_REVOCATION_FAILED", "exclusion saved but open sessions could not be revoked; please retry");
+      }
       return reply.code(201).send(success(reply, { exclusion: created }));
     }
 
@@ -297,6 +389,44 @@ export async function buildResponsibleGamingService(opts: BuildOptions) {
     const userId = await requireUser(req, reply);
     if (!userId) return reply;
     return reply.code(200).send(success(reply, { attestation: await repo.getAttestation(userId) }));
+  });
+
+  /**
+   * Player-side age declaration.
+   *
+   * A date of birth is checked here (server-side, no DOB stored) and becomes a
+   * `pending` attestation. It is deliberately NOT a `verified` one: a self-typed
+   * date is not identity evidence. Play stays refused until the operator/vendor
+   * callback records a verified outcome, which is what makes the existing
+   * AGE_UNVERIFIED gate real rather than cosmetic.
+   */
+  app.post("/v1/player/age-verification", async (req, reply) => {
+    const userId = await requireUser(req, reply);
+    if (!userId) return reply;
+    const parsed = ageDeclarationBodySchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "a date of birth in YYYY-MM-DD format is required");
+    }
+    const age = ageFromDob(parsed.data.dateOfBirth, now());
+    if (age === null) {
+      return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "date of birth must be a real date in the past");
+    }
+    if (age < env.MIN_AGE) {
+      return deny(reply, 403, ERROR_CODES.FORBIDDEN, `You must be at least ${env.MIN_AGE} to use this platform.`);
+    }
+    const existing = await repo.getAttestation(userId);
+    if (existing?.ageStatus === "verified") {
+      return reply.code(200).send(success(reply, { attestation: existing }));
+    }
+    const attestation = await repo.setAttestation({
+      userId,
+      ageStatus: "pending",
+      ageBand: "adult",
+      kycStatus: "unverified",
+      kycReference: null,
+    });
+    await opts.cache?.invalidate(userId);
+    return reply.code(200).send(success(reply, { attestation }));
   });
 
   /**

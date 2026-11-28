@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
 import { useDispatch, useSelector } from "react-redux";
-import { Card, SectionTitle } from "@gp/ui";
+import { Card, SectionTitle, Switch } from "@gp/ui";
 import type { AppDispatch, RootState } from "../../app/store.js";
 import { themeChanged } from "../../app/store.js";
-import { Moon, Sun, Monitor, Plane } from "lucide-react";
+import { Moon, Sun, Monitor, Plane, Sparkles, MousePointer2 } from "lucide-react";
+import { useMotionPreferences } from "../../motion/index.js";
 
 type Theme = "dark" | "light" | "system" | "aviator";
 
@@ -35,7 +36,7 @@ export function useTheme(): ThemeController {
       // keep the Android status bar / browser chrome matching the theme, so a
       // light theme doesn't leave a dark strip at the top of the WebView
       const meta = document.querySelector('meta[name="theme-color"]');
-      meta?.setAttribute("content", next === "light" ? "#F5F7FA" : next === "aviator" ? "#07162D" : "#0B0E14");
+      meta?.setAttribute("content", next === "light" ? "#F3F6FC" : "#07090D");
     };
     apply();
     if (theme !== "system") return;
@@ -63,7 +64,7 @@ export function ThemeSettings() {
             type="button"
             onClick={() => set(id)}
             aria-pressed={theme === id}
-            className="flex min-h-[var(--tap-min)] flex-col items-center justify-center gap-1 rounded-[var(--radius-input)] border text-[var(--text-sm)] font-semibold transition-colors"
+            className="flex min-h-[var(--tap-min)] flex-col items-center justify-center gap-1 rounded-[var(--radius-input)] border text-[var(--text-sm)] font-semibold transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--border-focus)]"
             style={{
               borderColor: theme === id ? "var(--primary)" : "var(--border)",
               background: theme === id ? "color-mix(in srgb, var(--primary) 16%, var(--surface-2))" : "var(--surface-2)",
@@ -78,6 +79,44 @@ export function ThemeSettings() {
       <p className="text-[var(--text-xs)] text-[var(--text-muted)]">
         Currently showing the <span className="font-semibold text-[var(--text)]">{resolved}</span> theme
         {theme === "system" ? " (follows your device)" : ""}.
+      </p>
+    </Card>
+  );
+}
+
+/**
+ * Motion preferences are local to this device: the OS reduced-motion setting
+ * always wins, and the halo cursor is only offered on a desktop pointer.
+ */
+export function MotionSettings() {
+  const { ambient, cursor, reduced, systemReduced, finePointer, quality, setAmbient, setCursor } = useMotionPreferences();
+  const cursorAvailable = finePointer && !systemReduced && quality === "full";
+  return (
+    <Card className="flex flex-col gap-3 p-3">
+      <SectionTitle>Motion</SectionTitle>
+      <div className="flex min-h-[var(--tap-min)] items-center justify-between gap-3">
+        <span className="flex items-center gap-2 text-[var(--text-sm)] text-[var(--text-muted)]">
+          <Sparkles size={16} /> Ambient depth &amp; scroll storytelling
+          {systemReduced ? <span className="text-[var(--text-xs)]">(disabled by your device)</span> : null}
+        </span>
+        <Switch value={ambient} onChange={setAmbient} label="Ambient motion" />
+      </div>
+      <div className="flex min-h-[var(--tap-min)] items-center justify-between gap-3">
+        <span className="flex items-center gap-2 text-[var(--text-sm)] text-[var(--text-muted)]">
+          <MousePointer2 size={16} /> Halo cursor
+          {!cursorAvailable ? <span className="text-[var(--text-xs)]">(desktop only)</span> : null}
+        </span>
+        <Switch
+          value={cursor}
+          onChange={setCursor}
+          label="Halo cursor"
+          disabled={!cursorAvailable}
+        />
+      </div>
+      <p className="text-[var(--text-xs)] text-[var(--text-muted)]">
+        {reduced
+          ? "Motion is paused. Essential controls, results and money values remain unchanged."
+          : `Rendering quality: ${quality}. Pointer effects stay off on touch devices.`}
       </p>
     </Card>
   );

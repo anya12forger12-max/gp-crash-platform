@@ -1,0 +1,3878 @@
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: admin-risk
+  labels:
+    app.kubernetes.io/name: gp
+    app.kubernetes.io/component: admin-risk
+spec:
+  replicas: 1
+  revisionHistoryLimit: 5
+  minReadySeconds: 5
+  progressDeadlineSeconds: 600
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: gp
+      app.kubernetes.io/component: admin-risk
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: gp
+        app.kubernetes.io/component: admin-risk
+    spec:
+      terminationGracePeriodSeconds: 30
+      imagePullSecrets:
+      - name: ghcr-creds
+      containers:
+      - name: admin-risk
+        image: __REGISTRY__/admin-risk:__IMAGE_TAG__
+        imagePullPolicy: IfNotPresent
+        ports:
+        - name: http
+          containerPort: 3011
+          protocol: TCP
+        env:
+        - name: ADMIN_JWT_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: ADMIN_JWT_SECRET
+        - name: ADMIN_JWT_TTL_MS
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: ADMIN_RISK_ADMIN_JWT_TTL_MS
+        - name: ADMIN_RISK_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: ADMIN_RISK_ADMIN_RISK_URL
+        - name: AUTH_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: ADMIN_RISK_AUTH_URL
+        - name: CDN_BASE_URL
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: CDN_BASE_URL
+        - name: CORS_ORIGIN
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: CORS_ORIGIN
+        - name: CRYPTO_PROVIDER_BASE_URL
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: CRYPTO_PROVIDER_BASE_URL
+        - name: DATABASE_URL
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: ADMIN_RISK_DATABASE_URL
+        - name: FIAT_PROVIDER_BASE_URL
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: FIAT_PROVIDER_BASE_URL
+        - name: GAME_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: ADMIN_RISK_GAME_URL
+        - name: HISTORY_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: ADMIN_RISK_HISTORY_URL
+        - name: JWT_ACCESS_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: JWT_ACCESS_SECRET
+        - name: JWT_REFRESH_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: JWT_REFRESH_SECRET
+        - name: NODE_ENV
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: ADMIN_RISK_NODE_ENV
+        - name: OTA_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: ADMIN_RISK_OTA_URL
+        - name: PAYMENT_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: ADMIN_RISK_PAYMENT_URL
+        - name: REDIS_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: ADMIN_RISK_REDIS_URL
+        - name: SEED_ADMIN_EMAIL
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: SEED_ADMIN_EMAIL
+        - name: SEED_ADMIN_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: SEED_ADMIN_PASSWORD
+        - name: SEED_ADMIN_TOTP_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: SEED_ADMIN_TOTP_SECRET
+        - name: SERVICE_TOKEN
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: SERVICE_TOKEN
+        - name: SUPPORT_URL
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: SUPPORT_URL
+        - name: TRUSTED_PROXY_IPS
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: ADMIN_RISK_TRUSTED_PROXY_IPS
+        - name: WALLET_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: ADMIN_RISK_WALLET_URL
+        resources:
+          requests:
+            cpu: '0.5'
+            memory: 128M
+          limits:
+            cpu: '0.5'
+            memory: 512M
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: http
+            scheme: HTTP
+          initialDelaySeconds: 15
+          periodSeconds: 15
+          timeoutSeconds: 3
+          failureThreshold: 3
+        readinessProbe:
+          httpGet:
+            path: /ready
+            port: http
+            scheme: HTTP
+          initialDelaySeconds: 5
+          periodSeconds: 5
+          timeoutSeconds: 3
+          failureThreshold: 3
+
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: api-gateway
+  labels:
+    app.kubernetes.io/name: gp
+    app.kubernetes.io/component: api-gateway
+spec:
+  replicas: 2
+  revisionHistoryLimit: 5
+  minReadySeconds: 5
+  progressDeadlineSeconds: 600
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: gp
+      app.kubernetes.io/component: api-gateway
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: gp
+        app.kubernetes.io/component: api-gateway
+    spec:
+      terminationGracePeriodSeconds: 30
+      imagePullSecrets:
+      - name: ghcr-creds
+      containers:
+      - name: api-gateway
+        image: __REGISTRY__/api-gateway:__IMAGE_TAG__
+        imagePullPolicy: IfNotPresent
+        ports:
+        - name: http
+          containerPort: 8080
+          protocol: TCP
+        env:
+        - name: ADMIN_JWT_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: ADMIN_JWT_SECRET
+        - name: ADMIN_RISK_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: API_GATEWAY_ADMIN_RISK_URL
+        - name: AUTH_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: API_GATEWAY_AUTH_URL
+        - name: CDN_BASE_URL
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: CDN_BASE_URL
+        - name: CORS_ORIGIN
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: CORS_ORIGIN
+        - name: CRYPTO_PROVIDER_BASE_URL
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: CRYPTO_PROVIDER_BASE_URL
+        - name: FIAT_PROVIDER_BASE_URL
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: FIAT_PROVIDER_BASE_URL
+        - name: GAMEPLAY_RATE_LIMIT_MAX_REQUESTS
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: API_GATEWAY_GAMEPLAY_RATE_LIMIT_MAX_REQUESTS
+        - name: GAMEPLAY_RATE_LIMIT_WINDOW_MS
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: API_GATEWAY_GAMEPLAY_RATE_LIMIT_WINDOW_MS
+        - name: GAME_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: API_GATEWAY_GAME_URL
+        - name: HISTORY_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: API_GATEWAY_HISTORY_URL
+        - name: JWT_ACCESS_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: JWT_ACCESS_SECRET
+        - name: JWT_REFRESH_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: JWT_REFRESH_SECRET
+        - name: NODE_ENV
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: API_GATEWAY_NODE_ENV
+        - name: OTA_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: API_GATEWAY_OTA_URL
+        - name: PAYMENT_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: API_GATEWAY_PAYMENT_URL
+        - name: PROMOTIONS_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: API_GATEWAY_PROMOTIONS_URL
+        - name: REALTIME_SOCKET_PATH
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: API_GATEWAY_REALTIME_SOCKET_PATH
+        - name: REALTIME_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: API_GATEWAY_REALTIME_URL
+        - name: REDIS_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: API_GATEWAY_REDIS_URL
+        - name: REFERRAL_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: API_GATEWAY_REFERRAL_URL
+        - name: RESPONSIBLE_GAMING_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: API_GATEWAY_RESPONSIBLE_GAMING_URL
+        - name: REWARDS_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: API_GATEWAY_REWARDS_URL
+        - name: SERVICE_TOKEN
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: SERVICE_TOKEN
+        - name: TOURNAMENTS_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: API_GATEWAY_TOURNAMENTS_URL
+        - name: TRUSTED_PROXY_IPS
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: API_GATEWAY_TRUSTED_PROXY_IPS
+        - name: VIP_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: API_GATEWAY_VIP_URL
+        - name: WALLET_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: API_GATEWAY_WALLET_URL
+        resources:
+          requests:
+            cpu: '1.0'
+            memory: 128M
+          limits:
+            cpu: '1.0'
+            memory: 1G
+        livenessProbe:
+          httpGet:
+            path: /v1/health
+            port: http
+            scheme: HTTP
+          initialDelaySeconds: 15
+          periodSeconds: 15
+          timeoutSeconds: 3
+          failureThreshold: 3
+        readinessProbe:
+          httpGet:
+            path: /ready
+            port: http
+            scheme: HTTP
+          initialDelaySeconds: 5
+          periodSeconds: 5
+          timeoutSeconds: 3
+          failureThreshold: 3
+
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: auth
+  labels:
+    app.kubernetes.io/name: gp
+    app.kubernetes.io/component: auth
+spec:
+  replicas: 1
+  revisionHistoryLimit: 5
+  minReadySeconds: 5
+  progressDeadlineSeconds: 600
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: gp
+      app.kubernetes.io/component: auth
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: gp
+        app.kubernetes.io/component: auth
+    spec:
+      terminationGracePeriodSeconds: 30
+      imagePullSecrets:
+      - name: ghcr-creds
+      containers:
+      - name: auth
+        image: __REGISTRY__/auth:__IMAGE_TAG__
+        imagePullPolicy: IfNotPresent
+        ports:
+        - name: http
+          containerPort: 3001
+          protocol: TCP
+        env:
+        - name: ADMIN_JWT_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: ADMIN_JWT_SECRET
+        - name: ADMIN_RISK_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: AUTH_ADMIN_RISK_URL
+        - name: AUTH_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: AUTH_AUTH_URL
+        - name: CDN_BASE_URL
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: CDN_BASE_URL
+        - name: CORS_ORIGIN
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: CORS_ORIGIN
+        - name: CRYPTO_PROVIDER_BASE_URL
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: CRYPTO_PROVIDER_BASE_URL
+        - name: DATABASE_URL
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: AUTH_DATABASE_URL
+        - name: FIAT_PROVIDER_BASE_URL
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: FIAT_PROVIDER_BASE_URL
+        - name: GAME_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: AUTH_GAME_URL
+        - name: HISTORY_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: AUTH_HISTORY_URL
+        - name: JWT_ACCESS_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: JWT_ACCESS_SECRET
+        - name: JWT_REFRESH_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: JWT_REFRESH_SECRET
+        - name: NODE_ENV
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: AUTH_NODE_ENV
+        - name: OTP_HMAC_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: OTP_HMAC_SECRET
+        - name: PAYMENT_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: AUTH_PAYMENT_URL
+        - name: RATELIMIT_MAX_REQUESTS
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: AUTH_RATELIMIT_MAX_REQUESTS
+        - name: RATELIMIT_WINDOW_MS
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: AUTH_RATELIMIT_WINDOW_MS
+        - name: REDIS_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: AUTH_REDIS_URL
+        - name: SERVICE_TOKEN
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: SERVICE_TOKEN
+        - name: TRUSTED_PROXY_IPS
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: AUTH_TRUSTED_PROXY_IPS
+        - name: WALLET_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: AUTH_WALLET_URL
+        resources:
+          requests:
+            cpu: '0.5'
+            memory: 128M
+          limits:
+            cpu: '0.5'
+            memory: 512M
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: http
+            scheme: HTTP
+          initialDelaySeconds: 15
+          periodSeconds: 15
+          timeoutSeconds: 3
+          failureThreshold: 3
+        readinessProbe:
+          httpGet:
+            path: /ready
+            port: http
+            scheme: HTTP
+          initialDelaySeconds: 5
+          periodSeconds: 5
+          timeoutSeconds: 3
+          failureThreshold: 3
+
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: chat
+  labels:
+    app.kubernetes.io/name: gp
+    app.kubernetes.io/component: chat
+spec:
+  replicas: 1
+  revisionHistoryLimit: 5
+  minReadySeconds: 5
+  progressDeadlineSeconds: 600
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: gp
+      app.kubernetes.io/component: chat
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: gp
+        app.kubernetes.io/component: chat
+    spec:
+      terminationGracePeriodSeconds: 30
+      imagePullSecrets:
+      - name: ghcr-creds
+      containers:
+      - name: chat
+        image: __REGISTRY__/chat:__IMAGE_TAG__
+        imagePullPolicy: IfNotPresent
+        ports:
+        - name: http
+          containerPort: 3016
+          protocol: TCP
+        env:
+        - name: ADMIN_JWT_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: ADMIN_JWT_SECRET
+        - name: ADMIN_RISK_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: CHAT_ADMIN_RISK_URL
+        - name: AUTH_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: CHAT_AUTH_URL
+        - name: CDN_BASE_URL
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: CDN_BASE_URL
+        - name: CORS_ORIGIN
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: CORS_ORIGIN
+        - name: CRYPTO_PROVIDER_BASE_URL
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: CRYPTO_PROVIDER_BASE_URL
+        - name: DATABASE_URL
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: CHAT_DATABASE_URL
+        - name: FIAT_PROVIDER_BASE_URL
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: FIAT_PROVIDER_BASE_URL
+        - name: GAME_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: CHAT_GAME_URL
+        - name: HISTORY_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: CHAT_HISTORY_URL
+        - name: JWT_ACCESS_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: JWT_ACCESS_SECRET
+        - name: JWT_REFRESH_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: JWT_REFRESH_SECRET
+        - name: NODE_ENV
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: CHAT_NODE_ENV
+        - name: PAYMENT_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: CHAT_PAYMENT_URL
+        - name: REALTIME_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: CHAT_REALTIME_URL
+        - name: REDIS_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: CHAT_REDIS_URL
+        - name: SERVICE_TOKEN
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: SERVICE_TOKEN
+        - name: TRUSTED_PROXY_IPS
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: CHAT_TRUSTED_PROXY_IPS
+        - name: WALLET_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: CHAT_WALLET_URL
+        resources:
+          requests:
+            cpu: '0.5'
+            memory: 128M
+          limits:
+            cpu: '0.5'
+            memory: 512M
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: http
+            scheme: HTTP
+          initialDelaySeconds: 15
+          periodSeconds: 15
+          timeoutSeconds: 3
+          failureThreshold: 3
+        readinessProbe:
+          httpGet:
+            path: /ready
+            port: http
+            scheme: HTTP
+          initialDelaySeconds: 5
+          periodSeconds: 5
+          timeoutSeconds: 3
+          failureThreshold: 3
+
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: codenames
+  labels:
+    app.kubernetes.io/name: gp
+    app.kubernetes.io/component: codenames
+spec:
+  replicas: 1
+  revisionHistoryLimit: 5
+  minReadySeconds: 5
+  progressDeadlineSeconds: 600
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: gp
+      app.kubernetes.io/component: codenames
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: gp
+        app.kubernetes.io/component: codenames
+    spec:
+      terminationGracePeriodSeconds: 30
+      imagePullSecrets:
+      - name: ghcr-creds
+      containers:
+      - name: codenames
+        image: __REGISTRY__/codenames:__IMAGE_TAG__
+        imagePullPolicy: IfNotPresent
+        ports:
+        - name: http
+          containerPort: 3017
+          protocol: TCP
+        env:
+        - name: ADMIN_JWT_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: ADMIN_JWT_SECRET
+        - name: ADMIN_RISK_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: CODENAMES_ADMIN_RISK_URL
+        - name: AUTH_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: CODENAMES_AUTH_URL
+        - name: CDN_BASE_URL
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: CDN_BASE_URL
+        - name: CORS_ORIGIN
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: CORS_ORIGIN
+        - name: CRYPTO_PROVIDER_BASE_URL
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: CRYPTO_PROVIDER_BASE_URL
+        - name: DATABASE_URL
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: CODENAMES_DATABASE_URL
+        - name: FIAT_PROVIDER_BASE_URL
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: FIAT_PROVIDER_BASE_URL
+        - name: GAME_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: CODENAMES_GAME_URL
+        - name: HISTORY_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: CODENAMES_HISTORY_URL
+        - name: JWT_ACCESS_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: JWT_ACCESS_SECRET
+        - name: JWT_REFRESH_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: JWT_REFRESH_SECRET
+        - name: NODE_ENV
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: CODENAMES_NODE_ENV
+        - name: PAYMENT_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: CODENAMES_PAYMENT_URL
+        - name: REALTIME_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: CODENAMES_REALTIME_URL
+        - name: REDIS_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: CODENAMES_REDIS_URL
+        - name: SERVICE_TOKEN
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: SERVICE_TOKEN
+        - name: TRUSTED_PROXY_IPS
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: CODENAMES_TRUSTED_PROXY_IPS
+        - name: WALLET_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: CODENAMES_WALLET_URL
+        resources:
+          requests:
+            cpu: '0.5'
+            memory: 128M
+          limits:
+            cpu: '0.5'
+            memory: 512M
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: http
+            scheme: HTTP
+          initialDelaySeconds: 15
+          periodSeconds: 15
+          timeoutSeconds: 3
+          failureThreshold: 3
+        readinessProbe:
+          httpGet:
+            path: /ready
+            port: http
+            scheme: HTTP
+          initialDelaySeconds: 5
+          periodSeconds: 5
+          timeoutSeconds: 3
+          failureThreshold: 3
+
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: game
+  labels:
+    app.kubernetes.io/name: gp
+    app.kubernetes.io/component: game
+spec:
+  replicas: 2
+  revisionHistoryLimit: 5
+  minReadySeconds: 5
+  progressDeadlineSeconds: 600
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: gp
+      app.kubernetes.io/component: game
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: gp
+        app.kubernetes.io/component: game
+    spec:
+      terminationGracePeriodSeconds: 30
+      imagePullSecrets:
+      - name: ghcr-creds
+      containers:
+      - name: game
+        image: __REGISTRY__/game:__IMAGE_TAG__
+        imagePullPolicy: IfNotPresent
+        ports:
+        - name: http
+          containerPort: 3003
+          protocol: TCP
+        env:
+        - name: ADMIN_JWT_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: ADMIN_JWT_SECRET
+        - name: ADMIN_RISK_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: GAME_ADMIN_RISK_URL
+        - name: AUTH_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: GAME_AUTH_URL
+        - name: CDN_BASE_URL
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: CDN_BASE_URL
+        - name: CORS_ORIGIN
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: CORS_ORIGIN
+        - name: CRYPTO_PROVIDER_BASE_URL
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: CRYPTO_PROVIDER_BASE_URL
+        - name: DATABASE_URL
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: GAME_DATABASE_URL
+        - name: FIAT_PROVIDER_BASE_URL
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: FIAT_PROVIDER_BASE_URL
+        - name: GAME_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: GAME_GAME_URL
+        - name: HISTORY_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: GAME_HISTORY_URL
+        - name: JWT_ACCESS_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: JWT_ACCESS_SECRET
+        - name: JWT_REFRESH_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: JWT_REFRESH_SECRET
+        - name: NODE_ENV
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: GAME_NODE_ENV
+        - name: PAYMENT_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: GAME_PAYMENT_URL
+        - name: RATELIMIT_MAX_REQUESTS
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: GAME_RATELIMIT_MAX_REQUESTS
+        - name: RATELIMIT_WINDOW_MS
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: GAME_RATELIMIT_WINDOW_MS
+        - name: REDIS_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: GAME_REDIS_URL
+        - name: SERVICE_TOKEN
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: SERVICE_TOKEN
+        - name: TRUSTED_PROXY_IPS
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: GAME_TRUSTED_PROXY_IPS
+        - name: WALLET_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: GAME_WALLET_URL
+        resources:
+          requests:
+            cpu: '1.0'
+            memory: 128M
+          limits:
+            cpu: '1.0'
+            memory: 1G
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: http
+            scheme: HTTP
+          initialDelaySeconds: 15
+          periodSeconds: 15
+          timeoutSeconds: 3
+          failureThreshold: 3
+        readinessProbe:
+          httpGet:
+            path: /ready
+            port: http
+            scheme: HTTP
+          initialDelaySeconds: 5
+          periodSeconds: 5
+          timeoutSeconds: 3
+          failureThreshold: 3
+
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: game-engine
+  labels:
+    app.kubernetes.io/name: gp
+    app.kubernetes.io/component: game-engine
+spec:
+  replicas: 1
+  revisionHistoryLimit: 5
+  minReadySeconds: 5
+  progressDeadlineSeconds: 600
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: gp
+      app.kubernetes.io/component: game-engine
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: gp
+        app.kubernetes.io/component: game-engine
+    spec:
+      terminationGracePeriodSeconds: 30
+      imagePullSecrets:
+      - name: ghcr-creds
+      containers:
+      - name: game-engine
+        image: __REGISTRY__/game-engine:__IMAGE_TAG__
+        imagePullPolicy: IfNotPresent
+        ports:
+        - name: http
+          containerPort: 3018
+          protocol: TCP
+        env:
+        - name: ADMIN_JWT_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: ADMIN_JWT_SECRET
+        - name: ADMIN_RISK_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: GAME_ENGINE_ADMIN_RISK_URL
+        - name: AUTH_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: GAME_ENGINE_AUTH_URL
+        - name: CDN_BASE_URL
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: CDN_BASE_URL
+        - name: CORS_ORIGIN
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: CORS_ORIGIN
+        - name: CRYPTO_PROVIDER_BASE_URL
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: CRYPTO_PROVIDER_BASE_URL
+        - name: DATABASE_URL
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: GAME_ENGINE_DATABASE_URL
+        - name: FIAT_PROVIDER_BASE_URL
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: FIAT_PROVIDER_BASE_URL
+        - name: GAME_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: GAME_ENGINE_GAME_URL
+        - name: HISTORY_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: GAME_ENGINE_HISTORY_URL
+        - name: JWT_ACCESS_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: JWT_ACCESS_SECRET
+        - name: JWT_REFRESH_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: JWT_REFRESH_SECRET
+        - name: NODE_ENV
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: GAME_ENGINE_NODE_ENV
+        - name: PAYMENT_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: GAME_ENGINE_PAYMENT_URL
+        - name: REALTIME_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: GAME_ENGINE_REALTIME_URL
+        - name: REDIS_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: GAME_ENGINE_REDIS_URL
+        - name: SERVICE_TOKEN
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: SERVICE_TOKEN
+        - name: TRUSTED_PROXY_IPS
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: GAME_ENGINE_TRUSTED_PROXY_IPS
+        - name: WALLET_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: GAME_ENGINE_WALLET_URL
+        resources:
+          requests:
+            cpu: '0.5'
+            memory: 128M
+          limits:
+            cpu: '0.5'
+            memory: 512M
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: http
+            scheme: HTTP
+          initialDelaySeconds: 15
+          periodSeconds: 15
+          timeoutSeconds: 3
+          failureThreshold: 3
+        readinessProbe:
+          httpGet:
+            path: /ready
+            port: http
+            scheme: HTTP
+          initialDelaySeconds: 5
+          periodSeconds: 5
+          timeoutSeconds: 3
+          failureThreshold: 3
+
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gin-rummy
+  labels:
+    app.kubernetes.io/name: gp
+    app.kubernetes.io/component: gin-rummy
+spec:
+  replicas: 1
+  revisionHistoryLimit: 5
+  minReadySeconds: 5
+  progressDeadlineSeconds: 600
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: gp
+      app.kubernetes.io/component: gin-rummy
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: gp
+        app.kubernetes.io/component: gin-rummy
+    spec:
+      terminationGracePeriodSeconds: 30
+      imagePullSecrets:
+      - name: ghcr-creds
+      containers:
+      - name: gin-rummy
+        image: __REGISTRY__/gin-rummy:__IMAGE_TAG__
+        imagePullPolicy: IfNotPresent
+        ports:
+        - name: http
+          containerPort: 3019
+          protocol: TCP
+        env:
+        - name: ADMIN_JWT_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: ADMIN_JWT_SECRET
+        - name: ADMIN_RISK_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: GIN_RUMMY_ADMIN_RISK_URL
+        - name: AUTH_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: GIN_RUMMY_AUTH_URL
+        - name: CDN_BASE_URL
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: CDN_BASE_URL
+        - name: CORS_ORIGIN
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: CORS_ORIGIN
+        - name: CRYPTO_PROVIDER_BASE_URL
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: CRYPTO_PROVIDER_BASE_URL
+        - name: DATABASE_URL
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: GIN_RUMMY_DATABASE_URL
+        - name: FIAT_PROVIDER_BASE_URL
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: FIAT_PROVIDER_BASE_URL
+        - name: GAME_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: GIN_RUMMY_GAME_URL
+        - name: HISTORY_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: GIN_RUMMY_HISTORY_URL
+        - name: JWT_ACCESS_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: JWT_ACCESS_SECRET
+        - name: JWT_REFRESH_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: JWT_REFRESH_SECRET
+        - name: NODE_ENV
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: GIN_RUMMY_NODE_ENV
+        - name: PAYMENT_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: GIN_RUMMY_PAYMENT_URL
+        - name: REALTIME_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: GIN_RUMMY_REALTIME_URL
+        - name: REDIS_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: GIN_RUMMY_REDIS_URL
+        - name: SERVICE_TOKEN
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: SERVICE_TOKEN
+        - name: TRUSTED_PROXY_IPS
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: GIN_RUMMY_TRUSTED_PROXY_IPS
+        - name: WALLET_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: GIN_RUMMY_WALLET_URL
+        resources:
+          requests:
+            cpu: '0.5'
+            memory: 128M
+          limits:
+            cpu: '0.5'
+            memory: 512M
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: http
+            scheme: HTTP
+          initialDelaySeconds: 15
+          periodSeconds: 15
+          timeoutSeconds: 3
+          failureThreshold: 3
+        readinessProbe:
+          httpGet:
+            path: /ready
+            port: http
+            scheme: HTTP
+          initialDelaySeconds: 5
+          periodSeconds: 5
+          timeoutSeconds: 3
+          failureThreshold: 3
+
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: history
+  labels:
+    app.kubernetes.io/name: gp
+    app.kubernetes.io/component: history
+spec:
+  replicas: 1
+  revisionHistoryLimit: 5
+  minReadySeconds: 5
+  progressDeadlineSeconds: 600
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: gp
+      app.kubernetes.io/component: history
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: gp
+        app.kubernetes.io/component: history
+    spec:
+      terminationGracePeriodSeconds: 30
+      imagePullSecrets:
+      - name: ghcr-creds
+      containers:
+      - name: history
+        image: __REGISTRY__/history:__IMAGE_TAG__
+        imagePullPolicy: IfNotPresent
+        ports:
+        - name: http
+          containerPort: 3005
+          protocol: TCP
+        env:
+        - name: ADMIN_JWT_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: ADMIN_JWT_SECRET
+        - name: ADMIN_RISK_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: HISTORY_ADMIN_RISK_URL
+        - name: AUTH_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: HISTORY_AUTH_URL
+        - name: CDN_BASE_URL
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: CDN_BASE_URL
+        - name: CORS_ORIGIN
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: CORS_ORIGIN
+        - name: CRYPTO_PROVIDER_BASE_URL
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: CRYPTO_PROVIDER_BASE_URL
+        - name: DATABASE_URL
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: HISTORY_DATABASE_URL
+        - name: FIAT_PROVIDER_BASE_URL
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: FIAT_PROVIDER_BASE_URL
+        - name: GAME_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: HISTORY_GAME_URL
+        - name: HISTORY_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: HISTORY_HISTORY_URL
+        - name: JWT_ACCESS_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: JWT_ACCESS_SECRET
+        - name: JWT_REFRESH_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: JWT_REFRESH_SECRET
+        - name: LEADERBOARD_MASK
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: HISTORY_LEADERBOARD_MASK
+        - name: NODE_ENV
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: HISTORY_NODE_ENV
+        - name: PAYMENT_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: HISTORY_PAYMENT_URL
+        - name: REDIS_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: HISTORY_REDIS_URL
+        - name: SERVICE_TOKEN
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: SERVICE_TOKEN
+        - name: TRUSTED_PROXY_IPS
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: HISTORY_TRUSTED_PROXY_IPS
+        - name: WALLET_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: HISTORY_WALLET_URL
+        resources:
+          requests:
+            cpu: '0.5'
+            memory: 128M
+          limits:
+            cpu: '0.5'
+            memory: 512M
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: http
+            scheme: HTTP
+          initialDelaySeconds: 15
+          periodSeconds: 15
+          timeoutSeconds: 3
+          failureThreshold: 3
+        readinessProbe:
+          httpGet:
+            path: /ready
+            port: http
+            scheme: HTTP
+          initialDelaySeconds: 5
+          periodSeconds: 5
+          timeoutSeconds: 3
+          failureThreshold: 3
+
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: leaderboard
+  labels:
+    app.kubernetes.io/name: gp
+    app.kubernetes.io/component: leaderboard
+spec:
+  replicas: 1
+  revisionHistoryLimit: 5
+  minReadySeconds: 5
+  progressDeadlineSeconds: 600
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: gp
+      app.kubernetes.io/component: leaderboard
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: gp
+        app.kubernetes.io/component: leaderboard
+    spec:
+      terminationGracePeriodSeconds: 30
+      imagePullSecrets:
+      - name: ghcr-creds
+      containers:
+      - name: leaderboard
+        image: __REGISTRY__/leaderboard:__IMAGE_TAG__
+        imagePullPolicy: IfNotPresent
+        ports:
+        - name: http
+          containerPort: 3020
+          protocol: TCP
+        env:
+        - name: ADMIN_JWT_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: ADMIN_JWT_SECRET
+        - name: ADMIN_RISK_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: LEADERBOARD_ADMIN_RISK_URL
+        - name: AUTH_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: LEADERBOARD_AUTH_URL
+        - name: CDN_BASE_URL
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: CDN_BASE_URL
+        - name: CORS_ORIGIN
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: CORS_ORIGIN
+        - name: CRYPTO_PROVIDER_BASE_URL
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: CRYPTO_PROVIDER_BASE_URL
+        - name: DATABASE_URL
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: LEADERBOARD_DATABASE_URL
+        - name: FIAT_PROVIDER_BASE_URL
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: FIAT_PROVIDER_BASE_URL
+        - name: GAME_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: LEADERBOARD_GAME_URL
+        - name: HISTORY_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: LEADERBOARD_HISTORY_URL
+        - name: JWT_ACCESS_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: JWT_ACCESS_SECRET
+        - name: JWT_REFRESH_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: JWT_REFRESH_SECRET
+        - name: NODE_ENV
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: LEADERBOARD_NODE_ENV
+        - name: PAYMENT_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: LEADERBOARD_PAYMENT_URL
+        - name: REDIS_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: LEADERBOARD_REDIS_URL
+        - name: SERVICE_TOKEN
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: SERVICE_TOKEN
+        - name: TRUSTED_PROXY_IPS
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: LEADERBOARD_TRUSTED_PROXY_IPS
+        - name: WALLET_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: LEADERBOARD_WALLET_URL
+        resources:
+          requests:
+            cpu: '0.5'
+            memory: 128M
+          limits:
+            cpu: '0.5'
+            memory: 512M
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: http
+            scheme: HTTP
+          initialDelaySeconds: 15
+          periodSeconds: 15
+          timeoutSeconds: 3
+          failureThreshold: 3
+        readinessProbe:
+          httpGet:
+            path: /ready
+            port: http
+            scheme: HTTP
+          initialDelaySeconds: 5
+          periodSeconds: 5
+          timeoutSeconds: 3
+          failureThreshold: 3
+
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ota
+  labels:
+    app.kubernetes.io/name: gp
+    app.kubernetes.io/component: ota
+spec:
+  replicas: 1
+  revisionHistoryLimit: 5
+  minReadySeconds: 5
+  progressDeadlineSeconds: 600
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: gp
+      app.kubernetes.io/component: ota
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: gp
+        app.kubernetes.io/component: ota
+    spec:
+      terminationGracePeriodSeconds: 30
+      imagePullSecrets:
+      - name: ghcr-creds
+      containers:
+      - name: ota
+        image: __REGISTRY__/ota:__IMAGE_TAG__
+        imagePullPolicy: IfNotPresent
+        ports:
+        - name: http
+          containerPort: 3009
+          protocol: TCP
+        env:
+        - name: ADMIN_JWT_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: ADMIN_JWT_SECRET
+        - name: ADMIN_RISK_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: OTA_ADMIN_RISK_URL
+        - name: APK_DOWNLOAD_URL
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: APK_DOWNLOAD_URL
+        - name: AUTH_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: OTA_AUTH_URL
+        - name: CDN_BASE_URL
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: CDN_BASE_URL
+        - name: CORS_ORIGIN
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: CORS_ORIGIN
+        - name: CRYPTO_PROVIDER_BASE_URL
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: CRYPTO_PROVIDER_BASE_URL
+        - name: DATABASE_URL
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: OTA_DATABASE_URL
+        - name: FIAT_PROVIDER_BASE_URL
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: FIAT_PROVIDER_BASE_URL
+        - name: GAME_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: OTA_GAME_URL
+        - name: HISTORY_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: OTA_HISTORY_URL
+        - name: JWT_ACCESS_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: JWT_ACCESS_SECRET
+        - name: JWT_REFRESH_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: JWT_REFRESH_SECRET
+        - name: NODE_ENV
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: OTA_NODE_ENV
+        - name: PAYMENT_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: OTA_PAYMENT_URL
+        - name: RATELIMIT_MAX_REQUESTS
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: OTA_RATELIMIT_MAX_REQUESTS
+        - name: RATELIMIT_WINDOW_MS
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: OTA_RATELIMIT_WINDOW_MS
+        - name: REDIS_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: OTA_REDIS_URL
+        - name: REQUIRE_BUNDLE_CHECKSUM
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: OTA_REQUIRE_BUNDLE_CHECKSUM
+        - name: SERVICE_TOKEN
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: SERVICE_TOKEN
+        - name: TRUSTED_PROXY_IPS
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: OTA_TRUSTED_PROXY_IPS
+        - name: WALLET_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: OTA_WALLET_URL
+        resources:
+          requests:
+            cpu: '0.5'
+            memory: 128M
+          limits:
+            cpu: '0.5'
+            memory: 512M
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: http
+            scheme: HTTP
+          initialDelaySeconds: 15
+          periodSeconds: 15
+          timeoutSeconds: 3
+          failureThreshold: 3
+        readinessProbe:
+          httpGet:
+            path: /ready
+            port: http
+            scheme: HTTP
+          initialDelaySeconds: 5
+          periodSeconds: 5
+          timeoutSeconds: 3
+          failureThreshold: 3
+
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: payment
+  labels:
+    app.kubernetes.io/name: gp
+    app.kubernetes.io/component: payment
+spec:
+  replicas: 2
+  revisionHistoryLimit: 5
+  minReadySeconds: 5
+  progressDeadlineSeconds: 600
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: gp
+      app.kubernetes.io/component: payment
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: gp
+        app.kubernetes.io/component: payment
+    spec:
+      terminationGracePeriodSeconds: 30
+      imagePullSecrets:
+      - name: ghcr-creds
+      containers:
+      - name: payment
+        image: __REGISTRY__/payment:__IMAGE_TAG__
+        imagePullPolicy: IfNotPresent
+        ports:
+        - name: http
+          containerPort: 3006
+          protocol: TCP
+        env:
+        - name: ADMIN_JWT_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: ADMIN_JWT_SECRET
+        - name: ADMIN_RISK_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: PAYMENT_ADMIN_RISK_URL
+        - name: AUTH_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: PAYMENT_AUTH_URL
+        - name: CDN_BASE_URL
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: CDN_BASE_URL
+        - name: CORS_ORIGIN
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: CORS_ORIGIN
+        - name: CRYPTO_CONFIRMATIONS
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: PAYMENT_CRYPTO_CONFIRMATIONS
+        - name: CRYPTO_PROVIDER_BASE_URL
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: CRYPTO_PROVIDER_BASE_URL
+        - name: CRYPTO_WEBHOOK_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: CRYPTO_PROVIDER_WEBHOOK_SECRET
+        - name: DATABASE_URL
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: PAYMENT_DATABASE_URL
+        - name: FIAT_PROVIDER_BASE_URL
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: FIAT_PROVIDER_BASE_URL
+        - name: FIAT_WEBHOOK_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: FIAT_PROVIDER_WEBHOOK_SECRET
+        - name: GAME_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: PAYMENT_GAME_URL
+        - name: HISTORY_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: PAYMENT_HISTORY_URL
+        - name: JWT_ACCESS_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: JWT_ACCESS_SECRET
+        - name: JWT_REFRESH_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: JWT_REFRESH_SECRET
+        - name: NODE_ENV
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: PAYMENT_NODE_ENV
+        - name: PAYMENT_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: PAYMENT_PAYMENT_URL
+        - name: RATELIMIT_MAX_REQUESTS
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: PAYMENT_RATELIMIT_MAX_REQUESTS
+        - name: RATELIMIT_WINDOW_MS
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: PAYMENT_RATELIMIT_WINDOW_MS
+        - name: REDIS_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: PAYMENT_REDIS_URL
+        - name: SERVICE_TOKEN
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: SERVICE_TOKEN
+        - name: TRUSTED_PROXY_IPS
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: PAYMENT_TRUSTED_PROXY_IPS
+        - name: WALLET_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: PAYMENT_WALLET_URL
+        - name: WITHDRAW_REVIEW_THRESHOLD
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: PAYMENT_WITHDRAW_REVIEW_THRESHOLD
+        resources:
+          requests:
+            cpu: '0.5'
+            memory: 128M
+          limits:
+            cpu: '0.5'
+            memory: 512M
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: http
+            scheme: HTTP
+          initialDelaySeconds: 15
+          periodSeconds: 15
+          timeoutSeconds: 3
+          failureThreshold: 3
+        readinessProbe:
+          httpGet:
+            path: /ready
+            port: http
+            scheme: HTTP
+          initialDelaySeconds: 5
+          periodSeconds: 5
+          timeoutSeconds: 3
+          failureThreshold: 3
+
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: pictionary
+  labels:
+    app.kubernetes.io/name: gp
+    app.kubernetes.io/component: pictionary
+spec:
+  replicas: 1
+  revisionHistoryLimit: 5
+  minReadySeconds: 5
+  progressDeadlineSeconds: 600
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: gp
+      app.kubernetes.io/component: pictionary
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: gp
+        app.kubernetes.io/component: pictionary
+    spec:
+      terminationGracePeriodSeconds: 30
+      imagePullSecrets:
+      - name: ghcr-creds
+      containers:
+      - name: pictionary
+        image: __REGISTRY__/pictionary:__IMAGE_TAG__
+        imagePullPolicy: IfNotPresent
+        ports:
+        - name: http
+          containerPort: 3021
+          protocol: TCP
+        env:
+        - name: ADMIN_JWT_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: ADMIN_JWT_SECRET
+        - name: ADMIN_RISK_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: PICTIONARY_ADMIN_RISK_URL
+        - name: AUTH_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: PICTIONARY_AUTH_URL
+        - name: CDN_BASE_URL
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: CDN_BASE_URL
+        - name: CORS_ORIGIN
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: CORS_ORIGIN
+        - name: CRYPTO_PROVIDER_BASE_URL
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: CRYPTO_PROVIDER_BASE_URL
+        - name: DATABASE_URL
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: PICTIONARY_DATABASE_URL
+        - name: FIAT_PROVIDER_BASE_URL
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: FIAT_PROVIDER_BASE_URL
+        - name: GAME_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: PICTIONARY_GAME_URL
+        - name: HISTORY_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: PICTIONARY_HISTORY_URL
+        - name: JWT_ACCESS_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: JWT_ACCESS_SECRET
+        - name: JWT_REFRESH_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: JWT_REFRESH_SECRET
+        - name: NODE_ENV
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: PICTIONARY_NODE_ENV
+        - name: PAYMENT_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: PICTIONARY_PAYMENT_URL
+        - name: REALTIME_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: PICTIONARY_REALTIME_URL
+        - name: REDIS_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: PICTIONARY_REDIS_URL
+        - name: SERVICE_TOKEN
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: SERVICE_TOKEN
+        - name: TRUSTED_PROXY_IPS
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: PICTIONARY_TRUSTED_PROXY_IPS
+        - name: WALLET_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: PICTIONARY_WALLET_URL
+        resources:
+          requests:
+            cpu: '0.5'
+            memory: 128M
+          limits:
+            cpu: '0.5'
+            memory: 512M
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: http
+            scheme: HTTP
+          initialDelaySeconds: 15
+          periodSeconds: 15
+          timeoutSeconds: 3
+          failureThreshold: 3
+        readinessProbe:
+          httpGet:
+            path: /ready
+            port: http
+            scheme: HTTP
+          initialDelaySeconds: 5
+          periodSeconds: 5
+          timeoutSeconds: 3
+          failureThreshold: 3
+
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: promotions
+  labels:
+    app.kubernetes.io/name: gp
+    app.kubernetes.io/component: promotions
+spec:
+  replicas: 1
+  revisionHistoryLimit: 5
+  minReadySeconds: 5
+  progressDeadlineSeconds: 600
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: gp
+      app.kubernetes.io/component: promotions
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: gp
+        app.kubernetes.io/component: promotions
+    spec:
+      terminationGracePeriodSeconds: 30
+      imagePullSecrets:
+      - name: ghcr-creds
+      containers:
+      - name: promotions
+        image: __REGISTRY__/promotions:__IMAGE_TAG__
+        imagePullPolicy: IfNotPresent
+        ports:
+        - name: http
+          containerPort: 3022
+          protocol: TCP
+        env:
+        - name: ADMIN_JWT_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: ADMIN_JWT_SECRET
+        - name: ADMIN_RISK_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: PROMOTIONS_ADMIN_RISK_URL
+        - name: AUTH_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: PROMOTIONS_AUTH_URL
+        - name: CDN_BASE_URL
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: CDN_BASE_URL
+        - name: CORS_ORIGIN
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: CORS_ORIGIN
+        - name: CRYPTO_PROVIDER_BASE_URL
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: CRYPTO_PROVIDER_BASE_URL
+        - name: DATABASE_URL
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: PROMOTIONS_DATABASE_URL
+        - name: FIAT_PROVIDER_BASE_URL
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: FIAT_PROVIDER_BASE_URL
+        - name: GAME_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: PROMOTIONS_GAME_URL
+        - name: HISTORY_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: PROMOTIONS_HISTORY_URL
+        - name: JWT_ACCESS_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: JWT_ACCESS_SECRET
+        - name: JWT_REFRESH_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: JWT_REFRESH_SECRET
+        - name: NODE_ENV
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: PROMOTIONS_NODE_ENV
+        - name: PAYMENT_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: PROMOTIONS_PAYMENT_URL
+        - name: REDIS_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: PROMOTIONS_REDIS_URL
+        - name: RESPONSIBLE_GAMING_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: PROMOTIONS_RESPONSIBLE_GAMING_URL
+        - name: SERVICE_TOKEN
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: SERVICE_TOKEN
+        - name: TRUSTED_PROXY_IPS
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: PROMOTIONS_TRUSTED_PROXY_IPS
+        - name: WALLET_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: PROMOTIONS_WALLET_URL
+        resources:
+          requests:
+            cpu: '0.5'
+            memory: 128M
+          limits:
+            cpu: '0.5'
+            memory: 512M
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: http
+            scheme: HTTP
+          initialDelaySeconds: 15
+          periodSeconds: 15
+          timeoutSeconds: 3
+          failureThreshold: 3
+        readinessProbe:
+          httpGet:
+            path: /ready
+            port: http
+            scheme: HTTP
+          initialDelaySeconds: 5
+          periodSeconds: 5
+          timeoutSeconds: 3
+          failureThreshold: 3
+
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: realtime
+  labels:
+    app.kubernetes.io/name: gp
+    app.kubernetes.io/component: realtime
+spec:
+  replicas: 2
+  revisionHistoryLimit: 5
+  minReadySeconds: 5
+  progressDeadlineSeconds: 600
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: gp
+      app.kubernetes.io/component: realtime
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: gp
+        app.kubernetes.io/component: realtime
+    spec:
+      terminationGracePeriodSeconds: 30
+      imagePullSecrets:
+      - name: ghcr-creds
+      containers:
+      - name: realtime
+        image: __REGISTRY__/realtime:__IMAGE_TAG__
+        imagePullPolicy: IfNotPresent
+        ports:
+        - name: http
+          containerPort: 3010
+          protocol: TCP
+        env:
+        - name: ADMIN_JWT_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: ADMIN_JWT_SECRET
+        - name: ADMIN_RISK_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: REALTIME_ADMIN_RISK_URL
+        - name: AUTH_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: REALTIME_AUTH_URL
+        - name: AVIATOR_HISTORY_MAX
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: REALTIME_AVIATOR_HISTORY_MAX
+        - name: AVIATOR_MAX_BET
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: REALTIME_AVIATOR_MAX_BET
+        - name: AVIATOR_MIN_BET
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: REALTIME_AVIATOR_MIN_BET
+        - name: CDN_BASE_URL
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: CDN_BASE_URL
+        - name: CORS_ORIGIN
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: CORS_ORIGIN
+        - name: CRYPTO_PROVIDER_BASE_URL
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: CRYPTO_PROVIDER_BASE_URL
+        - name: FIAT_PROVIDER_BASE_URL
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: FIAT_PROVIDER_BASE_URL
+        - name: GAME_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: REALTIME_GAME_URL
+        - name: HISTORY_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: REALTIME_HISTORY_URL
+        - name: JWT_ACCESS_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: JWT_ACCESS_SECRET
+        - name: JWT_REFRESH_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: JWT_REFRESH_SECRET
+        - name: MAX_BET_AMOUNT
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: REALTIME_MAX_BET_AMOUNT
+        - name: NODE_ENV
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: REALTIME_NODE_ENV
+        - name: PAYMENT_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: REALTIME_PAYMENT_URL
+        - name: REDIS_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: REALTIME_REDIS_URL
+        - name: RESPONSIBLE_GAMING_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: REALTIME_RESPONSIBLE_GAMING_URL
+        - name: SERVICE_TOKEN
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: SERVICE_TOKEN
+        - name: TRUSTED_PROXY_IPS
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: REALTIME_TRUSTED_PROXY_IPS
+        - name: WALLET_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: REALTIME_WALLET_URL
+        resources:
+          requests:
+            cpu: '1.0'
+            memory: 128M
+          limits:
+            cpu: '1.0'
+            memory: 1G
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: http
+            scheme: HTTP
+          initialDelaySeconds: 15
+          periodSeconds: 15
+          timeoutSeconds: 3
+          failureThreshold: 3
+        readinessProbe:
+          httpGet:
+            path: /ready
+            port: http
+            scheme: HTTP
+          initialDelaySeconds: 5
+          periodSeconds: 5
+          timeoutSeconds: 3
+          failureThreshold: 3
+
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: referral
+  labels:
+    app.kubernetes.io/name: gp
+    app.kubernetes.io/component: referral
+spec:
+  replicas: 1
+  revisionHistoryLimit: 5
+  minReadySeconds: 5
+  progressDeadlineSeconds: 600
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: gp
+      app.kubernetes.io/component: referral
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: gp
+        app.kubernetes.io/component: referral
+    spec:
+      terminationGracePeriodSeconds: 30
+      imagePullSecrets:
+      - name: ghcr-creds
+      containers:
+      - name: referral
+        image: __REGISTRY__/referral:__IMAGE_TAG__
+        imagePullPolicy: IfNotPresent
+        ports:
+        - name: http
+          containerPort: 3008
+          protocol: TCP
+        env:
+        - name: ADMIN_JWT_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: ADMIN_JWT_SECRET
+        - name: ADMIN_RISK_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: REFERRAL_ADMIN_RISK_URL
+        - name: AUTH_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: REFERRAL_AUTH_URL
+        - name: CDN_BASE_URL
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: CDN_BASE_URL
+        - name: CORS_ORIGIN
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: CORS_ORIGIN
+        - name: CRYPTO_PROVIDER_BASE_URL
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: CRYPTO_PROVIDER_BASE_URL
+        - name: DATABASE_URL
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: REFERRAL_DATABASE_URL
+        - name: FIAT_PROVIDER_BASE_URL
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: FIAT_PROVIDER_BASE_URL
+        - name: GAME_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: REFERRAL_GAME_URL
+        - name: HISTORY_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: REFERRAL_HISTORY_URL
+        - name: JWT_ACCESS_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: JWT_ACCESS_SECRET
+        - name: JWT_REFRESH_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: JWT_REFRESH_SECRET
+        - name: NODE_ENV
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: REFERRAL_NODE_ENV
+        - name: PAYMENT_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: REFERRAL_PAYMENT_URL
+        - name: REDIS_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: REFERRAL_REDIS_URL
+        - name: REFERRAL_MAX_TIERS
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: REFERRAL_REFERRAL_MAX_TIERS
+        - name: REFERRAL_TIER_PERCENTS
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: REFERRAL_REFERRAL_TIER_PERCENTS
+        - name: SERVICE_TOKEN
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: SERVICE_TOKEN
+        - name: TRUSTED_PROXY_IPS
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: REFERRAL_TRUSTED_PROXY_IPS
+        - name: WALLET_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: REFERRAL_WALLET_URL
+        resources:
+          requests:
+            cpu: '0.5'
+            memory: 128M
+          limits:
+            cpu: '0.5'
+            memory: 512M
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: http
+            scheme: HTTP
+          initialDelaySeconds: 15
+          periodSeconds: 15
+          timeoutSeconds: 3
+          failureThreshold: 3
+        readinessProbe:
+          httpGet:
+            path: /ready
+            port: http
+            scheme: HTTP
+          initialDelaySeconds: 5
+          periodSeconds: 5
+          timeoutSeconds: 3
+          failureThreshold: 3
+
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: responsible-gaming
+  labels:
+    app.kubernetes.io/name: gp
+    app.kubernetes.io/component: responsible-gaming
+spec:
+  replicas: 1
+  revisionHistoryLimit: 5
+  minReadySeconds: 5
+  progressDeadlineSeconds: 600
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: gp
+      app.kubernetes.io/component: responsible-gaming
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: gp
+        app.kubernetes.io/component: responsible-gaming
+    spec:
+      terminationGracePeriodSeconds: 30
+      imagePullSecrets:
+      - name: ghcr-creds
+      containers:
+      - name: responsible-gaming
+        image: __REGISTRY__/responsible-gaming:__IMAGE_TAG__
+        imagePullPolicy: IfNotPresent
+        ports:
+        - name: http
+          containerPort: 3012
+          protocol: TCP
+        env:
+        - name: ADMIN_JWT_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: ADMIN_JWT_SECRET
+        - name: ADMIN_RISK_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: RESPONSIBLE_GAMING_ADMIN_RISK_URL
+        - name: ALLOW_OPERATOR_LIMIT_RAISE
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: RESPONSIBLE_GAMING_ALLOW_OPERATOR_LIMIT_RAISE
+        - name: AUTH_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: RESPONSIBLE_GAMING_AUTH_URL
+        - name: CDN_BASE_URL
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: CDN_BASE_URL
+        - name: CORS_ORIGIN
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: CORS_ORIGIN
+        - name: CRYPTO_PROVIDER_BASE_URL
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: CRYPTO_PROVIDER_BASE_URL
+        - name: DATABASE_URL
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: RESPONSIBLE_GAMING_DATABASE_URL
+        - name: DECISION_TTL_SECONDS
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: RESPONSIBLE_GAMING_DECISION_TTL_SECONDS
+        - name: DEFAULT_DEPOSIT_LIMIT
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: RESPONSIBLE_GAMING_DEFAULT_DEPOSIT_LIMIT
+        - name: DEFAULT_SESSION_LIMIT_MINUTES
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: RESPONSIBLE_GAMING_DEFAULT_SESSION_LIMIT_MINUTES
+        - name: DEFAULT_WEEKLY_LOSS_LIMIT
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: RESPONSIBLE_GAMING_DEFAULT_WEEKLY_LOSS_LIMIT
+        - name: DEPOSIT_LIMIT_WINDOW_HOURS
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: RESPONSIBLE_GAMING_DEPOSIT_LIMIT_WINDOW_HOURS
+        - name: FIAT_PROVIDER_BASE_URL
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: FIAT_PROVIDER_BASE_URL
+        - name: GAME_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: RESPONSIBLE_GAMING_GAME_URL
+        - name: HISTORY_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: RESPONSIBLE_GAMING_HISTORY_URL
+        - name: JWT_ACCESS_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: JWT_ACCESS_SECRET
+        - name: JWT_REFRESH_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: JWT_REFRESH_SECRET
+        - name: MAX_DEPOSIT_AMOUNT
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: RESPONSIBLE_GAMING_MAX_DEPOSIT_AMOUNT
+        - name: NODE_ENV
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: RESPONSIBLE_GAMING_NODE_ENV
+        - name: PAYMENT_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: RESPONSIBLE_GAMING_PAYMENT_URL
+        - name: REDIS_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: RESPONSIBLE_GAMING_REDIS_URL
+        - name: SERVICE_TOKEN
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: SERVICE_TOKEN
+        - name: TRUSTED_PROXY_IPS
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: RESPONSIBLE_GAMING_TRUSTED_PROXY_IPS
+        - name: WALLET_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: RESPONSIBLE_GAMING_WALLET_URL
+        resources:
+          requests:
+            cpu: '0.5'
+            memory: 128M
+          limits:
+            cpu: '0.5'
+            memory: 512M
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: http
+            scheme: HTTP
+          initialDelaySeconds: 15
+          periodSeconds: 15
+          timeoutSeconds: 3
+          failureThreshold: 3
+        readinessProbe:
+          httpGet:
+            path: /ready
+            port: http
+            scheme: HTTP
+          initialDelaySeconds: 5
+          periodSeconds: 5
+          timeoutSeconds: 3
+          failureThreshold: 3
+
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: rewards
+  labels:
+    app.kubernetes.io/name: gp
+    app.kubernetes.io/component: rewards
+spec:
+  replicas: 1
+  revisionHistoryLimit: 5
+  minReadySeconds: 5
+  progressDeadlineSeconds: 600
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: gp
+      app.kubernetes.io/component: rewards
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: gp
+        app.kubernetes.io/component: rewards
+    spec:
+      terminationGracePeriodSeconds: 30
+      imagePullSecrets:
+      - name: ghcr-creds
+      containers:
+      - name: rewards
+        image: __REGISTRY__/rewards:__IMAGE_TAG__
+        imagePullPolicy: IfNotPresent
+        ports:
+        - name: http
+          containerPort: 3013
+          protocol: TCP
+        env:
+        - name: ADMIN_JWT_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: ADMIN_JWT_SECRET
+        - name: ADMIN_RISK_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: REWARDS_ADMIN_RISK_URL
+        - name: AUTH_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: REWARDS_AUTH_URL
+        - name: CDN_BASE_URL
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: CDN_BASE_URL
+        - name: CORS_ORIGIN
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: CORS_ORIGIN
+        - name: CRYPTO_PROVIDER_BASE_URL
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: CRYPTO_PROVIDER_BASE_URL
+        - name: DATABASE_URL
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: REWARDS_DATABASE_URL
+        - name: FIAT_PROVIDER_BASE_URL
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: FIAT_PROVIDER_BASE_URL
+        - name: GAME_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: REWARDS_GAME_URL
+        - name: HISTORY_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: REWARDS_HISTORY_URL
+        - name: JWT_ACCESS_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: JWT_ACCESS_SECRET
+        - name: JWT_REFRESH_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: JWT_REFRESH_SECRET
+        - name: MAX_MONETARY_REWARD
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: REWARDS_MAX_MONETARY_REWARD
+        - name: MAX_REWARD_VS_LOSS_LIMIT
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: REWARDS_MAX_REWARD_VS_LOSS_LIMIT
+        - name: MONETARY_REWARDS_ENABLED
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: REWARDS_MONETARY_REWARDS_ENABLED
+        - name: NODE_ENV
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: REWARDS_NODE_ENV
+        - name: PAYMENT_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: REWARDS_PAYMENT_URL
+        - name: REDIS_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: REWARDS_REDIS_URL
+        - name: RESPONSIBLE_GAMING_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: REWARDS_RESPONSIBLE_GAMING_URL
+        - name: SERVICE_TOKEN
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: SERVICE_TOKEN
+        - name: TRUSTED_PROXY_IPS
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: REWARDS_TRUSTED_PROXY_IPS
+        - name: WALLET_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: REWARDS_WALLET_URL
+        resources:
+          requests:
+            cpu: '0.5'
+            memory: 128M
+          limits:
+            cpu: '0.5'
+            memory: 512M
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: http
+            scheme: HTTP
+          initialDelaySeconds: 15
+          periodSeconds: 15
+          timeoutSeconds: 3
+          failureThreshold: 3
+        readinessProbe:
+          httpGet:
+            path: /ready
+            port: http
+            scheme: HTTP
+          initialDelaySeconds: 5
+          periodSeconds: 5
+          timeoutSeconds: 3
+          failureThreshold: 3
+
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: tournaments
+  labels:
+    app.kubernetes.io/name: gp
+    app.kubernetes.io/component: tournaments
+spec:
+  replicas: 1
+  revisionHistoryLimit: 5
+  minReadySeconds: 5
+  progressDeadlineSeconds: 600
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: gp
+      app.kubernetes.io/component: tournaments
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: gp
+        app.kubernetes.io/component: tournaments
+    spec:
+      terminationGracePeriodSeconds: 30
+      imagePullSecrets:
+      - name: ghcr-creds
+      containers:
+      - name: tournaments
+        image: __REGISTRY__/tournaments:__IMAGE_TAG__
+        imagePullPolicy: IfNotPresent
+        ports:
+        - name: http
+          containerPort: 3014
+          protocol: TCP
+        env:
+        - name: ADMIN_JWT_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: ADMIN_JWT_SECRET
+        - name: ADMIN_RISK_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: TOURNAMENTS_ADMIN_RISK_URL
+        - name: AUTH_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: TOURNAMENTS_AUTH_URL
+        - name: CDN_BASE_URL
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: CDN_BASE_URL
+        - name: CORS_ORIGIN
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: CORS_ORIGIN
+        - name: CRYPTO_PROVIDER_BASE_URL
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: CRYPTO_PROVIDER_BASE_URL
+        - name: DATABASE_URL
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: TOURNAMENTS_DATABASE_URL
+        - name: ENTRY_FEE_CAP
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: TOURNAMENTS_ENTRY_FEE_CAP
+        - name: FIAT_PROVIDER_BASE_URL
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: FIAT_PROVIDER_BASE_URL
+        - name: GAME_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: TOURNAMENTS_GAME_URL
+        - name: HISTORY_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: TOURNAMENTS_HISTORY_URL
+        - name: JWT_ACCESS_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: JWT_ACCESS_SECRET
+        - name: JWT_REFRESH_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: JWT_REFRESH_SECRET
+        - name: MAX_ENTRIES
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: TOURNAMENTS_MAX_ENTRIES
+        - name: NODE_ENV
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: TOURNAMENTS_NODE_ENV
+        - name: PAYMENT_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: TOURNAMENTS_PAYMENT_URL
+        - name: PRIZE_TO_STAKE_MINIMUM
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: TOURNAMENTS_PRIZE_TO_STAKE_MINIMUM
+        - name: RATELIMIT_MAX_REQUESTS
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: TOURNAMENTS_RATELIMIT_MAX_REQUESTS
+        - name: RATELIMIT_WINDOW_MS
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: TOURNAMENTS_RATELIMIT_WINDOW_MS
+        - name: REDIS_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: TOURNAMENTS_REDIS_URL
+        - name: RESPONSIBLE_GAMING_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: TOURNAMENTS_RESPONSIBLE_GAMING_URL
+        - name: SERVICE_TOKEN
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: SERVICE_TOKEN
+        - name: SETTLE_ATTEMPTS
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: TOURNAMENTS_SETTLE_ATTEMPTS
+        - name: TRUSTED_PROXY_IPS
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: TOURNAMENTS_TRUSTED_PROXY_IPS
+        - name: WALLET_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: TOURNAMENTS_WALLET_URL
+        resources:
+          requests:
+            cpu: '0.5'
+            memory: 128M
+          limits:
+            cpu: '0.5'
+            memory: 512M
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: http
+            scheme: HTTP
+          initialDelaySeconds: 15
+          periodSeconds: 15
+          timeoutSeconds: 3
+          failureThreshold: 3
+        readinessProbe:
+          httpGet:
+            path: /ready
+            port: http
+            scheme: HTTP
+          initialDelaySeconds: 5
+          periodSeconds: 5
+          timeoutSeconds: 3
+          failureThreshold: 3
+
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: vip
+  labels:
+    app.kubernetes.io/name: gp
+    app.kubernetes.io/component: vip
+spec:
+  replicas: 1
+  revisionHistoryLimit: 5
+  minReadySeconds: 5
+  progressDeadlineSeconds: 600
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: gp
+      app.kubernetes.io/component: vip
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: gp
+        app.kubernetes.io/component: vip
+    spec:
+      terminationGracePeriodSeconds: 30
+      imagePullSecrets:
+      - name: ghcr-creds
+      containers:
+      - name: vip
+        image: __REGISTRY__/vip:__IMAGE_TAG__
+        imagePullPolicy: IfNotPresent
+        ports:
+        - name: http
+          containerPort: 3007
+          protocol: TCP
+        env:
+        - name: ADMIN_JWT_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: ADMIN_JWT_SECRET
+        - name: ADMIN_RISK_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: VIP_ADMIN_RISK_URL
+        - name: AUTH_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: VIP_AUTH_URL
+        - name: CDN_BASE_URL
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: CDN_BASE_URL
+        - name: CORS_ORIGIN
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: CORS_ORIGIN
+        - name: CRYPTO_PROVIDER_BASE_URL
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: CRYPTO_PROVIDER_BASE_URL
+        - name: DATABASE_URL
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: VIP_DATABASE_URL
+        - name: FIAT_PROVIDER_BASE_URL
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: FIAT_PROVIDER_BASE_URL
+        - name: GAME_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: VIP_GAME_URL
+        - name: HISTORY_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: VIP_HISTORY_URL
+        - name: JWT_ACCESS_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: JWT_ACCESS_SECRET
+        - name: JWT_REFRESH_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: JWT_REFRESH_SECRET
+        - name: NODE_ENV
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: VIP_NODE_ENV
+        - name: PAYMENT_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: VIP_PAYMENT_URL
+        - name: RATELIMIT_MAX_REQUESTS
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: VIP_RATELIMIT_MAX_REQUESTS
+        - name: RATELIMIT_WINDOW_MS
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: VIP_RATELIMIT_WINDOW_MS
+        - name: REDIS_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: VIP_REDIS_URL
+        - name: SERVICE_TOKEN
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: SERVICE_TOKEN
+        - name: TRUSTED_PROXY_IPS
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: VIP_TRUSTED_PROXY_IPS
+        - name: WALLET_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: VIP_WALLET_URL
+        resources:
+          requests:
+            cpu: '0.5'
+            memory: 128M
+          limits:
+            cpu: '0.5'
+            memory: 512M
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: http
+            scheme: HTTP
+          initialDelaySeconds: 15
+          periodSeconds: 15
+          timeoutSeconds: 3
+          failureThreshold: 3
+        readinessProbe:
+          httpGet:
+            path: /ready
+            port: http
+            scheme: HTTP
+          initialDelaySeconds: 5
+          periodSeconds: 5
+          timeoutSeconds: 3
+          failureThreshold: 3
+
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: wallet
+  labels:
+    app.kubernetes.io/name: gp
+    app.kubernetes.io/component: wallet
+spec:
+  replicas: 2
+  revisionHistoryLimit: 5
+  minReadySeconds: 5
+  progressDeadlineSeconds: 600
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: gp
+      app.kubernetes.io/component: wallet
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: gp
+        app.kubernetes.io/component: wallet
+    spec:
+      terminationGracePeriodSeconds: 30
+      imagePullSecrets:
+      - name: ghcr-creds
+      containers:
+      - name: wallet
+        image: __REGISTRY__/wallet:__IMAGE_TAG__
+        imagePullPolicy: IfNotPresent
+        ports:
+        - name: http
+          containerPort: 3002
+          protocol: TCP
+        env:
+        - name: ADMIN_JWT_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: ADMIN_JWT_SECRET
+        - name: ADMIN_RISK_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: WALLET_ADMIN_RISK_URL
+        - name: AUTH_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: WALLET_AUTH_URL
+        - name: CDN_BASE_URL
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: CDN_BASE_URL
+        - name: CORS_ORIGIN
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: CORS_ORIGIN
+        - name: CRYPTO_PROVIDER_BASE_URL
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: CRYPTO_PROVIDER_BASE_URL
+        - name: DATABASE_URL
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: WALLET_DATABASE_URL
+        - name: FIAT_PROVIDER_BASE_URL
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: FIAT_PROVIDER_BASE_URL
+        - name: GAME_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: WALLET_GAME_URL
+        - name: HISTORY_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: WALLET_HISTORY_URL
+        - name: JWT_ACCESS_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: JWT_ACCESS_SECRET
+        - name: JWT_REFRESH_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: JWT_REFRESH_SECRET
+        - name: NODE_ENV
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: WALLET_NODE_ENV
+        - name: PAYMENT_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: WALLET_PAYMENT_URL
+        - name: RATELIMIT_MAX_REQUESTS
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: WALLET_RATELIMIT_MAX_REQUESTS
+        - name: RATELIMIT_WINDOW_MS
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: WALLET_RATELIMIT_WINDOW_MS
+        - name: REDIS_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: WALLET_REDIS_URL
+        - name: RESPONSIBLE_GAMING_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: WALLET_RESPONSIBLE_GAMING_URL
+        - name: SERVICE_TOKEN
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: SERVICE_TOKEN
+        - name: TRUSTED_PROXY_IPS
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: WALLET_TRUSTED_PROXY_IPS
+        - name: WALLET_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: WALLET_WALLET_URL
+        resources:
+          requests:
+            cpu: '0.5'
+            memory: 128M
+          limits:
+            cpu: '0.5'
+            memory: 512M
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: http
+            scheme: HTTP
+          initialDelaySeconds: 15
+          periodSeconds: 15
+          timeoutSeconds: 3
+          failureThreshold: 3
+        readinessProbe:
+          httpGet:
+            path: /ready
+            port: http
+            scheme: HTTP
+          initialDelaySeconds: 5
+          periodSeconds: 5
+          timeoutSeconds: 3
+          failureThreshold: 3
+
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: admin
+  labels:
+    app.kubernetes.io/name: gp
+    app.kubernetes.io/component: admin
+spec:
+  replicas: 1
+  revisionHistoryLimit: 5
+  minReadySeconds: 5
+  progressDeadlineSeconds: 600
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: gp
+      app.kubernetes.io/component: admin
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: gp
+        app.kubernetes.io/component: admin
+    spec:
+      terminationGracePeriodSeconds: 30
+      imagePullSecrets:
+      - name: ghcr-creds
+      containers:
+      - name: admin
+        image: __REGISTRY__/admin:__IMAGE_TAG__
+        imagePullPolicy: IfNotPresent
+        ports:
+        - name: http
+          containerPort: 80
+          protocol: TCP
+        env: []
+        resources:
+          requests:
+            cpu: '0.5'
+            memory: 128M
+          limits:
+            cpu: '0.5'
+            memory: 512M
+        livenessProbe:
+          httpGet:
+            path: /
+            port: http
+            scheme: HTTP
+          initialDelaySeconds: 15
+          periodSeconds: 15
+          timeoutSeconds: 3
+          failureThreshold: 3
+        readinessProbe:
+          httpGet:
+            path: /
+            port: http
+            scheme: HTTP
+          initialDelaySeconds: 5
+          periodSeconds: 5
+          timeoutSeconds: 3
+          failureThreshold: 3
+
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: aviator-crash
+  labels:
+    app.kubernetes.io/name: gp
+    app.kubernetes.io/component: aviator-crash
+spec:
+  replicas: 1
+  revisionHistoryLimit: 5
+  minReadySeconds: 5
+  progressDeadlineSeconds: 600
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: gp
+      app.kubernetes.io/component: aviator-crash
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: gp
+        app.kubernetes.io/component: aviator-crash
+    spec:
+      terminationGracePeriodSeconds: 30
+      imagePullSecrets:
+      - name: ghcr-creds
+      containers:
+      - name: aviator-crash
+        image: __REGISTRY__/aviator-crash:__IMAGE_TAG__
+        imagePullPolicy: IfNotPresent
+        ports:
+        - name: http
+          containerPort: 80
+          protocol: TCP
+        env: []
+        resources:
+          requests:
+            cpu: '0.5'
+            memory: 128M
+          limits:
+            cpu: '0.5'
+            memory: 512M
+        livenessProbe:
+          httpGet:
+            path: /
+            port: http
+            scheme: HTTP
+          initialDelaySeconds: 15
+          periodSeconds: 15
+          timeoutSeconds: 3
+          failureThreshold: 3
+        readinessProbe:
+          httpGet:
+            path: /
+            port: http
+            scheme: HTTP
+          initialDelaySeconds: 5
+          periodSeconds: 5
+          timeoutSeconds: 3
+          failureThreshold: 3
+
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: win2x
+  labels:
+    app.kubernetes.io/name: gp
+    app.kubernetes.io/component: win2x
+spec:
+  replicas: 1
+  revisionHistoryLimit: 5
+  minReadySeconds: 5
+  progressDeadlineSeconds: 600
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: gp
+      app.kubernetes.io/component: win2x
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: gp
+        app.kubernetes.io/component: win2x
+    spec:
+      terminationGracePeriodSeconds: 30
+      imagePullSecrets:
+      - name: ghcr-creds
+      containers:
+      - name: win2x
+        image: __REGISTRY__/win2x:__IMAGE_TAG__
+        imagePullPolicy: IfNotPresent
+        ports:
+        - name: http
+          containerPort: 80
+          protocol: TCP
+        env:
+        - name: APP_DEBUG
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: WIN2X_APP_DEBUG
+        - name: APP_ENV
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: WIN2X_APP_ENV
+        - name: APP_KEY
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: WIN2X_APP_KEY
+        - name: APP_URL
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: WIN2X_APP_URL
+        - name: DB_CONNECTION
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: WIN2X_DB_CONNECTION
+        - name: DB_DATABASE
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: WIN2X_DB_NAME
+        - name: DB_HOST
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: WIN2X_DB_HOST
+        - name: DB_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: WIN2X_DB_PASSWORD
+        - name: DB_PORT
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: WIN2X_DB_PORT
+        - name: DB_USERNAME
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: WIN2X_DB_USER
+        - name: GAME_SERVICE_TOKEN
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: WIN2X_GAME_SERVICE_TOKEN
+        - name: REDIS_HOST
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: WIN2X_REDIS_HOST
+        - name: REDIS_PORT
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: WIN2X_REDIS_PORT
+        - name: WIN2X_ADMINER_ENABLED
+          valueFrom:
+            secretKeyRef:
+              name: gp-runtime
+              key: WIN2X_ADMINER_ENABLED
+        resources:
+          requests:
+            cpu: '0.5'
+            memory: 128M
+          limits:
+            cpu: '0.5'
+            memory: 512M
+        livenessProbe:
+          httpGet:
+            path: /
+            port: http
+            scheme: HTTP
+          initialDelaySeconds: 15
+          periodSeconds: 15
+          timeoutSeconds: 3
+          failureThreshold: 3
+        readinessProbe:
+          httpGet:
+            path: /
+            port: http
+            scheme: HTTP
+          initialDelaySeconds: 5
+          periodSeconds: 5
+          timeoutSeconds: 3
+          failureThreshold: 3

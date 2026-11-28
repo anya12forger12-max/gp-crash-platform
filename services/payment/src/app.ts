@@ -42,6 +42,22 @@ function headerString(headers: Record<string, unknown>, name: string): string | 
   return typeof value === "string" && value.length > 0 ? value : null;
 }
 
+/** payments.idempotency_key is varchar(120); never let an oversized key reach PG. */
+const IDEMPOTENCY_KEY_MAX = 120;
+/**
+ * openapi.yaml declares Idempotency-Key as a *header* on deposit and withdrawal,
+ * so a caller following the contract must get the same replay protection as a
+ * caller sending it in the body. Header wins when both are present.
+ */
+function resolveIdempotencyKey(req: FastifyRequest, bodyKey: unknown): { key: string | null; invalid: boolean } {
+  const raw = headerString(req.headers, "idempotency-key") ?? (typeof bodyKey === "string" ? bodyKey : "");
+  const key = raw.trim();
+  if (!key) return { key: null, invalid: false };
+  return key.length <= IDEMPOTENCY_KEY_MAX
+    ? { key, invalid: false }
+    : { key: null, invalid: true };
+}
+
 function success<T>(data: T, requestId: string): ApiSuccessResponse<T> {
   return { request_id: requestId, success: true, data };
 }
@@ -90,7 +106,14 @@ export interface PaymentAppDeps {
      * request and a larger one on review, and neither charged anything -- so the balance a
      * player sees never fell, however many withdrawals had been paid out.
      */
-    debit(input: { userId: string; amount: string; type: string; idempotencyKey: string }): Promise<{ ok: boolean; code?: string; message?: string }>;
+    debit(input: {
+      userId: string;
+      amount: string;
+      type: string;
+      referenceType: string;
+      referenceId: string;
+      idempotencyKey: string;
+    }): Promise<{ ok: boolean; code?: string; message?: string }>;
     /**
      * Current withdrawable (main) balance, used by the withdrawal risk score.
      * `null` means the balance could not be read; the caller must then fail
@@ -269,7 +292,11 @@ export async function buildPaymentService(deps: PaymentAppDeps): Promise<Fastify
       if (!resolved) {
         return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "unsupported coin or network");
       }
-      const idempotencyKey = body.idempotencyKey ?? null;
+      const resolvedKey = resolveIdempotencyKey(req, body.idempotencyKey);
+      if (resolvedKey.invalid) {
+        return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, `idempotencyKey must be at most ${IDEMPOTENCY_KEY_MAX} characters`);
+      }
+      const idempotencyKey = resolvedKey.key;
       const baseInput: CreatePaymentInput = {
         userId: req.payment!.userId,
         direction: "deposit",
@@ -348,6 +375,10 @@ export async function buildPaymentService(deps: PaymentAppDeps): Promise<Fastify
       if (!provider) {
         return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "unsupported fiat provider");
       }
+      const resolvedKey = resolveIdempotencyKey(req, body.idempotencyKey);
+      if (resolvedKey.invalid) {
+        return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, `idempotencyKey must be at most ${IDEMPOTENCY_KEY_MAX} characters`);
+      }
       const created = await createIdempotent({
         userId: req.payment!.userId,
         direction: "deposit",
@@ -356,7 +387,7 @@ export async function buildPaymentService(deps: PaymentAppDeps): Promise<Fastify
         amount,
         status: "pending",
         provider,
-        idempotencyKey: body.idempotencyKey ?? null,
+        idempotencyKey: resolvedKey.key,
       });
       if ("conflict" in created) {
         return deny(reply, 409, ERROR_CODES.IDEMPOTENCY_CONFLICT, "idempotency key belongs to a different payment");
@@ -391,7 +422,17 @@ export async function buildPaymentService(deps: PaymentAppDeps): Promise<Fastify
       }
       const method = body.method === "fiat" ? "fiat" : "crypto";
       const currency = String(body.currency ?? "INR").toUpperCase();
-      const idempotencyKey = body.idempotencyKey ?? null;
+      const resolvedKey = resolveIdempotencyKey(req, body.idempotencyKey);
+      if (resolvedKey.invalid) {
+        return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, `idempotencyKey must be at most ${IDEMPOTENCY_KEY_MAX} characters`);
+      }
+      // A withdrawal takes real money. Without a caller-owned key a retry after
+      // a lost response creates a second payment and a second wallet debit.
+      // Deposits can derive their key from the created row; withdrawals cannot.
+      if (!resolvedKey.key) {
+        return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "idempotencyKey is required for withdrawals");
+      }
+      const idempotencyKey = resolvedKey.key;
       const expectedInput: CreatePaymentInput = {
         userId: req.payment!.userId,
         direction: "withdrawal",
@@ -468,25 +509,33 @@ export async function buildPaymentService(deps: PaymentAppDeps): Promise<Fastify
        * they had paid out.
        *
        * Charged *before* the row is written so a later failure leaves no approved withdrawal
-       * the operator might pay out against a balance that was never touched. The key is
-       * provisional here and replaced with the payment's own key below; the request-level
-       * idempotency key wraps the pair, so a retry cannot charge twice either way.
+       * the operator might pay out against a balance that was never touched. The debit key
+       * is derived from the caller's required idempotency key, so a lost-response retry
+       * resolves to the same wallet move and cannot charge twice.
        */
       if (isAutoApproved(status)) {
         if (!deps.wallet) {
           return deny(reply, 503, ERROR_CODES.SERVICE_UNAVAILABLE, "wallet not configured");
         }
+        // Allocate the payment id up front so the ledger movement can
+        // reference the row it pays for. walletDebitSchema requires
+        // referenceType and a uuid referenceId; omitting them made the real
+        // wallet reject every withdrawal debit with 400.
+        const paymentId = randomUUID();
         const taken = await deps.wallet.debit({
           userId: req.payment!.userId,
           amount,
           type: "withdrawal",
-          idempotencyKey: withdrawalDebitKey(`requested:${String(body.idempotencyKey ?? randomUUID())}`),
+          referenceType: "payment",
+          referenceId: paymentId,
+          idempotencyKey: withdrawalDebitKey(`requested:${idempotencyKey}`),
         });
         if (!taken.ok) {
           // the money stays with the player and no withdrawal is recorded, so this cannot
           // become a "withdrawal approved" row an operator would pay out
           return deny(reply, 422, taken.code ?? ERROR_CODES.INSUFFICIENT_FUNDS, taken.message ?? "withdrawal could not be taken");
         }
+        expectedInput.id = paymentId;
       }
       const created = await createIdempotent({ ...expectedInput, status });
       if ("conflict" in created) {
@@ -838,6 +887,8 @@ export async function buildPaymentService(deps: PaymentAppDeps): Promise<Fastify
         userId: row.userId,
         amount: row.amount,
         type: "withdrawal",
+        referenceType: "payment",
+        referenceId: row.id,
         idempotencyKey: withdrawalDebitKey(row.id),
       });
       if (!taken.ok) {

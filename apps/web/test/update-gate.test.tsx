@@ -52,6 +52,9 @@ describe("the global update gate", () => {
     );
     expect(screen.queryByTestId("protected")).toBeNull();
     expect(screen.getByText(/checking for updates/i)).toBeTruthy();
+    // The native shell version is read before the OTA request, so wait for the
+    // controlled promise to be created rather than assuming it is synchronous.
+    await waitFor(() => expect(typeof release).toBe("function"));
     release(answer({ updateAvailable: false, mandatory: false }));
     await waitFor(() => expect(screen.getByTestId("protected")).toBeTruthy());
   });

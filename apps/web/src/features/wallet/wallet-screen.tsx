@@ -47,7 +47,7 @@ export function WalletScreen() {
   );
 
   return (
-    <div className="flex flex-col gap-4 p-3">
+    <div className="motion-enter flex flex-col gap-4 p-3">
       <Card
         className="p-4"
         style={{ background: "linear-gradient(135deg, color-mix(in srgb, var(--success) 18%, var(--surface)), var(--surface))" }}

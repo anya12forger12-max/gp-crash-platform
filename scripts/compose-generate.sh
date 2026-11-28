@@ -18,6 +18,8 @@ cd "$ROOT"
 python3 - <<'PY'
 import json, pathlib, re
 
+import yaml
+
 port_of, url = {}, {}
 for df in sorted(pathlib.Path("services").glob("*/Dockerfile")):
     m = re.search(r"ENV PORT=(\d+)", df.read_text())
@@ -53,10 +55,10 @@ OPTIONAL = {
 # shared internal secrets for a LOCAL stack. Development values only; the production
 # shape is documented in .env.example and supplied by the environment.
 COMMON = {
-    "SERVICE_TOKEN": "local-internal-service-token-0123456789",
-    "JWT_ACCESS_SECRET": "local-access-secret-0123456789abcdef",
-    "JWT_REFRESH_SECRET": "local-refresh-secret-0123456789abcdef",
-    "ADMIN_JWT_SECRET": "local-admin-secret-0123456789abcdefghi",
+    "SERVICE_TOKEN": "${SERVICE_TOKEN:?set SERVICE_TOKEN in .env (see .env.example)}",
+    "JWT_ACCESS_SECRET": "${JWT_ACCESS_SECRET:?set JWT_ACCESS_SECRET in .env (see .env.example)}",
+    "JWT_REFRESH_SECRET": "${JWT_REFRESH_SECRET:?set JWT_REFRESH_SECRET in .env (see .env.example)}",
+    "ADMIN_JWT_SECRET": "${ADMIN_JWT_SECRET:?set ADMIN_JWT_SECRET in .env (see .env.example)}",
     # Derived schemas declare this as a plain string, so the generic 32-L
     # placeholder would be parsed as a CIDR and reject every proxy hop. Use
     # the same private ranges @gp/config trusts in code.
@@ -81,16 +83,73 @@ def base_keys():
             for m in re.finditer(r"^\s{2}([A-Z][A-Z0-9_]*):\s*(.+?),?$", block, re.M)}
 
 def schema_keys(svc):
+    # A key's zod expression is often wrapped across lines, e.g.
+    #   APK_DOWNLOAD_URL: z
+    #     .union([z.string().url(), z.literal("")])
+    #     .default("")
+    # Reading only the first line silently omitted the key from Compose and
+    # Kubernetes, so operators could not configure it at all. Join indented
+    # continuation lines before deciding whether the key belongs to the schema.
     src = pathlib.Path(f"services/{svc}/src/env.ts").read_text()
-    out = []
+    entries = []
+    current = None
     for line in src.splitlines():
-        m = re.match(r"^  ([A-Z][A-Z0-9_]*):\s*(.+?),?$", line)
-        if m and m.group(2).lstrip().startswith("z."):
-            out.append((m.group(1), m.group(2)))
-    return out
+        m = re.match(r"^  ([A-Z][A-Z0-9_]*):\s*(.*)$", line)
+        if m:
+            if current:
+                entries.append(current)
+            current = (m.group(1), m.group(2).strip())
+        elif current and line.startswith("    "):
+            stripped = line.strip()
+            if stripped and not stripped.startswith(("//", "*")):
+                current = (current[0], current[1] + " " + stripped)
+    if current:
+        entries.append(current)
+    # `APK_DOWNLOAD_URL: z` puts the dot on the next continuation line, so the
+    # joined rule starts with `z .union(...)`, not `z.union(...)`.
+    return [(key, rule.rstrip(",")) for key, rule in entries if re.match(r"^z\s*\.", rule.lstrip())]
+
+def numeric_default(expr):
+    """Evaluate the plain integer arithmetic JS uses in schema defaults.
+
+    Zod defaults such as `60_000` and `15 * 60 * 1000` are common here. Parsing
+    only the leading digits used to turn a minute into `60` (and, via the
+    generic positive-number fallback, into `1`), which silently broke token
+    lifetimes, rate-limit windows and tournament capacity.
+    """
+    compact = expr.replace("_", "")
+    if not re.fullmatch(r"\d+(?:\s*\*\s*\d+)*", compact):
+        return None
+    value = 1
+    for factor in compact.split("*"):
+        value *= int(factor.strip())
+    return str(value)
+
+# Shared secrets are never written into the generated stack. The compose file
+# references the operator's environment instead, so a leaked checkout cannot
+# leak a usable credential and a missing value fails at startup rather than
+# silently running with an empty one.
+SECRET_KEYS = {
+    "SERVICE_TOKEN",
+    "JWT_ACCESS_SECRET",
+    "JWT_REFRESH_SECRET",
+    "ADMIN_JWT_SECRET",
+    "OTP_HMAC_SECRET",
+    "SEED_ADMIN_EMAIL",
+    "SEED_ADMIN_PASSWORD",
+    "SEED_ADMIN_TOTP_SECRET",
+    "CRYPTO_WEBHOOK_SECRET",
+    "CRYPTO_PROVIDER_WEBHOOK_SECRET",
+    "FIAT_WEBHOOK_SECRET",
+    "FIAT_PROVIDER_WEBHOOK_SECRET",
+    "PAYOUT_API_TOKEN",
+}
 
 def value_for(key, rule):
     """A value that satisfies the zod rule beside the key."""
+    if key in SECRET_KEYS:
+        # Require the operator's value; do not embed a usable default.
+        return "${" + key + ":?set " + key + " in .env (see .env.example)}"
     if key.endswith("_URL"):
         # `OTA_URL` names the `ota` service; the constant is upper case and the
         # service name is not, so a plain lookup misses every one of them
@@ -109,6 +168,11 @@ def value_for(key, rule):
     dm = re.search(r"\.default\(\s*([\"'])(.*?)\1\s*\)", rule)
     if dm:
         return dm.group(2)
+    dm = re.search(r"\.default\(\s*([^)]+)\s*\)", rule)
+    if dm:
+        n = numeric_default(dm.group(1))
+        if n is not None:
+            return n
     dm = re.search(r"\.default\(\s*(-?\d+(?:\.\d+)?|true|false)\s*\)", rule)
     if dm:
         return dm.group(1)
@@ -156,7 +220,7 @@ lines = [
 "    image: postgres:16-alpine",
 "    environment:",
 "      POSTGRES_USER: gp",
-"      POSTGRES_PASSWORD: gp_dev_password",
+"      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env (see .env.example)}",
 "      POSTGRES_DB: gp",
 "    ports: [\"5432:5432\"]",
 "    networks: [gp]",
@@ -202,7 +266,10 @@ for svc in sorted(port_of):
     schema = schema_of(svc)
     has_db = schema is not None
     if has_db:
-        env["DATABASE_URL"] = f"postgres://gp:gp_dev_password@postgres:5432/gp?options=-csearch_path%3D{schema}"
+        # Keep this interpolation free of `:`/`?` so urlparse in stack-check can
+        # read `options=-csearch_path%3D...`; the required POSTGRES_PASSWORD
+        # entry above still makes a missing value fail at compose interpolation.
+        env["DATABASE_URL"] = f"postgres://gp:${{POSTGRES_PASSWORD}}@postgres:5432/gp?options=-csearch_path%3D{schema}"
     env["REDIS_URL"] = "redis://redis:6379"
     # COMMON goes last: several services take the required secrets from
     # `baseEnvSchema` in @gp/config rather than declaring them locally, so a
@@ -228,6 +295,27 @@ for svc in sorted(port_of):
 # their own MySQL instance are published/created.
 EXTENSIONS = """
   # --- Imported gaming extensions -------------------------------------------
+  # Admin dashboard: static SPA on nginx. The documented admin.<domain> host
+  # must reach the dashboard, not admin-risk's JSON API. /v1/admin/* calls are
+  # proxied to the gateway by apps/admin/nginx.conf.
+  admin:
+    build:
+      context: ..
+      dockerfile: apps/admin/Dockerfile
+    image: gp/admin:local
+    restart: unless-stopped
+    networks: [gp]
+    ports: ["5174:80"]
+    depends_on:
+      api-gateway:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1/ >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+
   # Aviator client: static SPA on nginx. Its nginx config proxies the legacy
   # /api/* and /socket.io/* surfaces to the gateway, so the browser only ever
   # talks to one origin and never sees a service token.
@@ -308,6 +396,7 @@ EXTENSIONS = """
       DB_PASSWORD: "${WIN2X_DB_PASSWORD:-win2x}"
       REDIS_HOST: redis
       REDIS_PORT: "6379"
+      GAME_SERVICE_TOKEN: "${WIN2X_GAME_SERVICE_TOKEN:-}"
       # Off by default: adminer.php exposes the full database and .env secrets.
       WIN2X_ADMINER_ENABLED: "${WIN2X_ADMINER_ENABLED:-false}"
     healthcheck:
@@ -318,11 +407,160 @@ EXTENSIONS = """
       start_period: 30s
 """
 lines[2] = ("# The whole platform as one stack: 21 core services, Postgres, Redis and "
-            "3 imported extensions.")
+            "4 static/bot extensions.")
 lines += [EXTENSIONS]
 lines += ["volumes:", "  pgdata:", "  win2x-mysql:", ""]
 pathlib.Path("infra/docker-compose.stack.yml").write_text("\n".join(lines))
-print(f"wrote infra/docker-compose.stack.yml with {len(port_of)} core services + 3 extensions")
+print(f"wrote infra/docker-compose.stack.yml with {len(port_of)} core services + 4 static/bot extensions")
+
+# A production companion, derived from the same generated graph. The local stack
+# deliberately bakes in development secrets and publishes every service port; a
+# deployment must pull pre-built images, take secrets from the environment, bind
+# only the public entrypoints to loopback and cap container resources. Keeping it
+# in this generator means a new service cannot be missing from production.
+prod = yaml.safe_load("\n".join(lines))
+SECRET_KEYS = {
+    "SERVICE_TOKEN", "JWT_ACCESS_SECRET", "JWT_REFRESH_SECRET", "ADMIN_JWT_SECRET",
+    "OTP_HMAC_SECRET", "SEED_ADMIN_PASSWORD", "SEED_ADMIN_EMAIL", "SEED_ADMIN_TOTP_SECRET",
+    "PROTOCOL_API_KEY", "PROTOCOL_API_SECRET",
+}
+OPTIONAL_SECRET_KEYS = {
+    "CRYPTO_PROVIDER_API_KEY", "CRYPTO_PROVIDER_WEBHOOK_SECRET",
+    "FIAT_PROVIDER_API_KEY", "FIAT_PROVIDER_WEBHOOK_SECRET",
+}
+# Service env names that differ from the documented .env.example names.
+RENAMED_ENV = {
+    "CRYPTO_WEBHOOK_SECRET": "CRYPTO_PROVIDER_WEBHOOK_SECRET",
+    "FIAT_WEBHOOK_SECRET": "FIAT_PROVIDER_WEBHOOK_SECRET",
+}
+# Local-stack placeholders that must never survive into a production compose file.
+REQUIRED_ENV = {
+    "CDN_BASE_URL", "CORS_ORIGIN", "SUPPORT_URL", "APK_DOWNLOAD_URL",
+    "CRYPTO_PROVIDER_BASE_URL", "FIAT_PROVIDER_BASE_URL",
+}
+LOOPBACK_PORTS = {"api-gateway", "aviator-crash", "win2x"}
+LIMITS = {
+    "postgres": ("2.0", "2G"), "mysql": ("1.0", "1G"), "redis": ("0.5", "512M"),
+    "api-gateway": ("1.0", "1G"), "realtime": ("1.0", "1G"), "game": ("1.0", "1G"),
+}
+INFRA_IMAGES = {"postgres", "redis", "mysql"}
+for name, service in prod["services"].items():
+    service.pop("build", None)
+    if name not in INFRA_IMAGES:
+        service["image"] = (
+            "${REGISTRY:-ghcr.io/anya12forger12-max/gp-crash-platform}/"
+            f"{name}:${{IMAGE_TAG:?required}}"
+        )
+    if name == "aviator-bot":
+        # A tool that drives an external site, not a public API. Deploy it only
+        # when explicitly requested with --profile tools.
+        service["profiles"] = ["tools"]
+        service["restart"] = "no"
+    if name == "postgres":
+        # Runtime DSNs now come from DATABASE_URL (the same managed database CI
+        # migrates). Keep the local Postgres for dev parity, but never start it
+        # in a production `up` unless explicitly requested.
+        service["profiles"] = ["local-db"]
+    if name != "postgres" and "depends_on" in service:
+        service["depends_on"].pop("postgres", None)
+        if not service["depends_on"]:
+            service.pop("depends_on")
+    service.pop("ports", None)
+    if name in LOOPBACK_PORTS:
+        published = "8080:8080" if name == "api-gateway" else ("4000:80" if name == "aviator-crash" else "8100:80")
+        service["ports"] = [f"127.0.0.1:{published}"]
+    service["restart"] = "unless-stopped" if name != "aviator-bot" else "no"
+    cpu, memory = LIMITS.get(name, ("0.5", "512M"))
+    service["deploy"] = {
+        "resources": {
+            "limits": {"cpus": cpu, "memory": memory},
+            "reservations": {"memory": "128M"},
+        }
+    }
+    service["logging"] = {
+        "driver": "json-file",
+        "options": {"max-size": "10m", "max-file": "3"},
+    }
+    env = service.get("environment") or {}
+    for key, value in list(env.items()):
+        text = str(value)
+        if name == "postgres" and key in ("POSTGRES_USER", "POSTGRES_PASSWORD", "POSTGRES_DB"):
+            env[key] = "${" + key + (":-gp}" if key == "POSTGRES_DB" else ":?required}")
+        elif name == "mysql" and key.startswith("MYSQL_"):
+            source = {
+                "MYSQL_ROOT_PASSWORD": "WIN2X_DB_ROOT_PASSWORD",
+                "MYSQL_DATABASE": "WIN2X_DB_NAME",
+                "MYSQL_USER": "WIN2X_DB_USER",
+                "MYSQL_PASSWORD": "WIN2X_DB_PASSWORD",
+            }[key]
+            env[key] = "${" + source + ":?required}"
+        elif name == "win2x" and key == "APP_ENV":
+            env[key] = "production"
+        elif name == "win2x" and key == "APP_DEBUG":
+            env[key] = "false"
+        elif name == "win2x" and key in ("APP_KEY", "APP_URL"):
+            env[key] = "${WIN2X_" + ("APP_KEY" if key == "APP_KEY" else "APP_URL") + ":?required}"
+        elif name == "win2x" and key == "GAME_SERVICE_TOKEN":
+            # The legacy middleware fails closed; an unset token would make every
+            # internal game-control endpoint unusable in production.
+            env[key] = "${WIN2X_GAME_SERVICE_TOKEN:?required}"
+        elif name == "win2x" and key in ("DB_DATABASE", "DB_USERNAME", "DB_PASSWORD"):
+            source = {
+                "DB_DATABASE": "WIN2X_DB_NAME",
+                "DB_USERNAME": "WIN2X_DB_USER",
+                "DB_PASSWORD": "WIN2X_DB_PASSWORD",
+            }[key]
+            env[key] = "${" + source + ":?required}"
+        elif key in RENAMED_ENV:
+            # The service marks these optional for dev/test, but payment hard-fails
+            # in production when a webhook secret is missing. An explicit empty
+            # value (`:-`) fails schema parsing before that error can be reported,
+            # so production Compose must require a real value.
+            env[key] = "${" + RENAMED_ENV[key] + ":?required}"
+        elif key in SECRET_KEYS:
+            env[key] = "${" + key + ":?required}"
+        elif key in OPTIONAL_SECRET_KEYS:
+            env[key] = "${" + key + ":-}"
+        elif key in REQUIRED_ENV:
+            env[key] = "${" + key + ":?required}"
+        elif key == "DATABASE_URL":
+            # CI migrates with secrets.DATABASE_URL. Runtime pods must reach
+            # that same managed database, not the in-stack dev Postgres, and
+            # only need to add their own search_path to the base DSN.
+            schema = re.search(r"search_path(?:%3D|=)([A-Za-z0-9_]+)", text)
+            if not schema:
+                raise SystemExit(f"{name}: DATABASE_URL has no search_path: {text}")
+            env[key] = "${DATABASE_URL:?required}?options=-csearch_path%3D" + schema.group(1)
+        elif key == "REDIS_URL":
+            env[key] = "redis://redis:6379"
+    if env:
+        service["environment"] = env
+
+prod_header = """# GENERATED by scripts/compose-generate.sh -- do not hand-edit.
+#
+# Production deployment of the same services as infra/docker-compose.stack.yml.
+# Images are pulled (never built on the host), secrets come from the environment,
+# databases and internal services are not published, and only the three public
+# entrypoints bind to 127.0.0.1 for a host reverse proxy.
+#
+# DATABASE_URL is the single base DSN: CI uses it for migrations and each
+# runtime service derives its own search_path from it. The local Postgres
+# service is kept only under the `local-db` profile and is not started by a
+# normal production `up`.
+#
+# Usage:
+#   set -a; . ./.env; set +a
+#   docker compose --env-file .env -f infra/docker-compose.prod.yml pull
+#   docker compose --env-file .env -f infra/docker-compose.prod.yml up -d
+#
+# REGISTRY and IMAGE_TAG select the pushed image tag. IMAGE_TAG is required:
+# CI never publishes a :latest alias, so a missing tag must fail before a pull
+# silently targets a stale or non-existent image. Every other :?required
+# variable must be present or Compose fails before starting anything.
+"""
+prod_path = pathlib.Path("infra/docker-compose.prod.yml")
+prod_path.write_text(prod_header + "\n" + yaml.safe_dump(prod, sort_keys=False, default_flow_style=False))
+print(f"wrote infra/docker-compose.prod.yml with {len(prod['services'])} services")
 PY
 
 python3 -c "

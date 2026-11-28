@@ -1,0 +1,14 @@
+# The generated resources are rendered by scripts/k8s-render.sh before apply:
+# placeholders for registry, image tag, domain, admin CIDRs and managed datastore
+# hosts must be filled. `gp-runtime` and `ghcr-creds` are created outside git.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - namespace.yaml
+  - configmap.yaml
+  - external-services.yaml
+  - services.yaml
+  - deployments.yaml
+  - ingress.yaml
+  - hpa.yaml
+  - pdb.yaml

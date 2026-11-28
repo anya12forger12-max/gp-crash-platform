@@ -61,8 +61,8 @@ interface Built {
   seed: ServerSeedRow;
 }
 
-async function build(withRegistry = true, walletOverride?: FakeWalletClient): Promise<Built> {
-  const repo = new FakeGameRepository();
+async function build(withRegistry = true, walletOverride?: FakeWalletClient, repoOverride?: FakeGameRepository): Promise<Built> {
+  const repo = repoOverride ?? new FakeGameRepository();
   const redis = makeRedis();
   await redis.flushall();
   const wallet = walletOverride ?? new FakeWalletClient({ [USER]: "100000.00000000" });
@@ -111,6 +111,33 @@ async function build(withRegistry = true, walletOverride?: FakeWalletClient): Pr
 }
 
 const asUser = () => ({ "x-user-id": USER }) as Record<string, string>;
+
+/** Forces the second request past the wallet pre-check before the first bet row lands. */
+class ObservedWallet extends FakeWalletClient {
+  debitCalls = 0;
+  onSecondDebit?: () => void;
+
+  override async debit(input: Parameters<FakeWalletClient["debit"]>[0]) {
+    this.debitCalls += 1;
+    if (this.debitCalls === 2) this.onSecondDebit?.();
+    return super.debit(input);
+  }
+}
+
+class GatedRepo extends FakeGameRepository {
+  insertCalls = 0;
+  private releaseFirst!: () => void;
+  readonly firstInsert = new Promise<void>((resolve) => { this.releaseFirst = resolve; });
+
+  releaseFirstInsert(): void {
+    this.releaseFirst();
+  }
+
+  override async insertBet(input: Parameters<FakeGameRepository["insertBet"]>[0]) {
+    if (++this.insertCalls === 1) await this.firstInsert;
+    return super.insertBet(input);
+  }
+}
 
 describe("instant games through the service", () => {
   it("lists registered games and their mode, so a client can hide the cash-out control", async () => {
@@ -528,5 +555,52 @@ describe("instant games through the service", () => {
     });
     expect(res.statusCode).toBe(401);
     expect(wallet.ledger).toHaveLength(0);
+  });
+
+  it("creates a ledger round when a migrated database has none for the game", async () => {
+    const { app, repo } = await build();
+    // Migrations register slot/roulette but start no round producer for them.
+    repo.rounds = [];
+    const res = await app.inject({
+      method: "POST",
+      url: "/v1/games/instant/slot/bets",
+      headers: asUser(),
+      payload: { userId: USER, amount: "10.00000000", idempotencyKey: randomUUID() },
+    });
+    expect(res.statusCode).toBe(200);
+    const rounds = repo.rounds.filter((r) => r.gameId === 2);
+    expect(rounds).toHaveLength(1);
+    expect(res.json().data.bet.roundId).toBe(rounds[0]!.id);
+  });
+
+  it("takes one stake when two identical instant requests race", async () => {
+    const repo = new GatedRepo();
+    const wallet = new ObservedWallet({ [USER]: "100.00000000" });
+    const { app } = await build(true, wallet, repo);
+    // Round creation is covered separately; remove the harness round so this
+    // race exercises exactly the migrated-database state.
+    repo.rounds = [];
+    // Release the first insert as soon as the second request reaches the wallet,
+    // so the second request wins the database unique-key race rather than the
+    // wallet pre-check race.
+    wallet.onSecondDebit = () => repo.releaseFirstInsert();
+
+    const key = randomUUID();
+    const payload = { userId: USER, amount: "10.00000000", idempotencyKey: key };
+    const [first, second] = await Promise.all([
+      app.inject({ method: "POST", url: "/v1/games/instant/slot/bets", headers: asUser(), payload }),
+      app.inject({ method: "POST", url: "/v1/games/instant/slot/bets", headers: asUser(), payload }),
+    ]);
+
+    expect(first.statusCode).toBe(200);
+    expect(second.statusCode).toBe(200);
+    expect([first.json().data.replay, second.json().data.replay]).toContain(true);
+    expect(repo.bets).toHaveLength(1);
+    const stakes = wallet.ledger.filter((e) => e.type === "bet");
+    expect(stakes).toHaveLength(1);
+    // Both request paths derived the wallet key from the client key, so the
+    // wallet itself saw the same key twice rather than two random bet ids.
+    expect(new Set(stakes.map((e) => e.idempotencyKey)).size).toBe(1);
+    expect(second.json().data.bet.id).toBe(first.json().data.bet.id);
   });
 });

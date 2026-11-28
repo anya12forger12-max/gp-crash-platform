@@ -274,7 +274,7 @@ class JackpotController extends Controller {
 			]);
 
 			DB::commit();
-		} catch(Exception $e) {
+		} catch(\Exception $e) {
 			DB::rollback();
 			return [
 				'success' => false,
@@ -406,7 +406,7 @@ class JackpotController extends Controller {
 			]);
 
 			DB::commit();
-		} catch(Exception $e) {
+		} catch(\Exception $e) {
 			DB::rollback();
 			return [
 				'success' => false,
@@ -544,7 +544,7 @@ class JackpotController extends Controller {
 			]);
 
 			DB::commit();
-		} catch(Exception $e) {
+		} catch(\Exception $e) {
 			DB::rollback();
 			return [
 				'success' => false,
@@ -596,6 +596,11 @@ class JackpotController extends Controller {
 			'msg' => 'Found game #'.$game->id.'. Not constitute #'.$r->get('game')
 		];
 
+		if($game->status >= 2) return [
+			'success' => false,
+			'msg' => 'This game has already been settled!'
+		];
+
 		$data = $this->parseJackpotGame($game->id);
 		if(!$data['success']) return [
 			'success' => false,
@@ -625,16 +630,28 @@ class JackpotController extends Controller {
 
 		DB::beginTransaction();
 		try {
-			DB::table('jackpot')->where('id', $game->id)->update([
-				'winner_id' => $winnerBet['user']['user_id'],
-				'winner_ticket' => $winnerTicket,
-				'status' => 2
-			]);
+			// Only an unsettled game may claim a winner. Concurrent replays
+			// block on this conditional UPDATE and see zero affected rows.
+			$claimed = DB::table('jackpot')
+				->where('id', $game->id)
+				->whereIn('status', [0, 1])
+				->update([
+					'winner_id' => $winnerBet['user']['user_id'],
+					'winner_ticket' => $winnerTicket,
+					'status' => 2
+				]);
+			if(!$claimed) {
+				DB::rollback();
+				return [
+					'success' => false,
+					'msg' => 'This game has already been settled!'
+				];
+			}
 			
 			$winner_money = $this->sendMoney($winnerBet['user']['user_id'], $game->id);
 
 			DB::commit();
-		} catch(Exception $e) {
+		} catch(\Exception $e) {
 			DB::rollback();
 			return [
 				'success' => false,

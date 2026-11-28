@@ -1,0 +1,276 @@
+name: Deploy (Kubernetes)
+
+# Kubernetes is a second production target alongside `deploy.yml`. It stays
+# inert until the cluster and environment secrets exist: preflight reports
+# "skipped" instead of failing every push with a missing kubeconfig. No cluster
+# state, domain, CIDR or credential is stored in this repository.
+on:
+  push:
+    branches: [main]
+    tags: ["v*.*.*"]
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Target environment (informational; the cluster is chosen by kubeconfig)
+        required: true
+        default: staging
+        type: choice
+        options: [staging, production]
+      image_tag:
+        description: Image tag to deploy (defaults to the commit SHA)
+        required: false
+        type: string
+
+permissions:
+  contents: read
+  packages: write
+  # Read-only: the CI gate below only lists workflow runs, it never dispatches
+  # CI (which would recurse) and never writes checks.
+  actions: read
+
+concurrency:
+  # main (staging) and v* tags (production) share one kubeconfig/namespace.
+  # Keying on `github.ref` would let the two run at once and overwrite each
+  # other's rollout; serialize by repository instead.
+  group: deploy-k8s-${{ github.repository }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    name: preflight
+    runs-on: ubuntu-latest
+    outputs:
+      enabled: ${{ steps.meta.outputs.enabled }}
+      environment: ${{ steps.meta.outputs.environment }}
+      image_tag: ${{ steps.meta.outputs.image_tag }}
+      registry: ${{ steps.meta.outputs.registry }}
+      services: ${{ steps.meta.outputs.services }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Resolve deployment target
+        id: meta
+        env:
+          KUBE_CONFIG: ${{ secrets.KUBE_CONFIG }}
+          K8S_DOMAIN: ${{ secrets.K8S_DOMAIN }}
+          K8S_ADMIN_CIDRS: ${{ secrets.K8S_ADMIN_CIDRS }}
+          K8S_REDIS_HOST: ${{ secrets.K8S_REDIS_HOST }}
+          K8S_MYSQL_HOST: ${{ secrets.K8S_MYSQL_HOST }}
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          INPUT_ENVIRONMENT: ${{ inputs.environment }}
+          INPUT_IMAGE_TAG: ${{ inputs.image_tag }}
+        run: |
+          set -euo pipefail
+          python3 -m pip install --quiet pyyaml
+          if [ -n "${INPUT_ENVIRONMENT:-}" ]; then
+            target="$INPUT_ENVIRONMENT"
+          elif [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            target=production
+          else
+            target=staging
+          fi
+          tag="${INPUT_IMAGE_TAG:-}"
+          [ -n "$tag" ] || tag="$GITHUB_SHA"
+          registry="ghcr.io/${GITHUB_REPOSITORY,,}"
+
+          configured=true
+          if [ -z "${KUBE_CONFIG:-}" ] || [ -z "${K8S_DOMAIN:-}" ] || \
+             [ -z "${K8S_ADMIN_CIDRS:-}" ] || [ -z "${K8S_REDIS_HOST:-}" ] || \
+             [ -z "${K8S_MYSQL_HOST:-}" ] || [ -z "${DATABASE_URL:-}" ]; then
+            configured=false
+            echo "Kubernetes secrets (KUBE_CONFIG, K8S_DOMAIN, K8S_ADMIN_CIDRS, K8S_REDIS_HOST, K8S_MYSQL_HOST, DATABASE_URL) are not configured; skipping." >&2
+          fi
+
+          services="$(python3 - <<'PY'
+          import json, pathlib
+          import yaml
+
+          compose = yaml.safe_load(pathlib.Path("infra/docker-compose.prod.yml").read_text())
+          excluded = {"postgres", "redis", "mysql", "aviator-bot"}
+          out = []
+          for name in compose["services"]:
+              if name in excluded:
+                  continue
+              if name == "admin":
+                  # Workspace build: needs the root lockfile and @gp/ui.
+                  context, dockerfile = ".", "apps/admin/Dockerfile"
+                  out.append({"name": name, "context": context, "dockerfile": dockerfile})
+                  continue
+              candidate = pathlib.Path("apps", name, "Dockerfile")
+              if candidate.exists():
+                  context, dockerfile = f"apps/{name}", str(candidate)
+              else:
+                  context, dockerfile = ".", f"services/{name}/Dockerfile"
+              out.append({"name": name, "context": context, "dockerfile": dockerfile})
+          print(json.dumps(out, separators=(",", ":")))
+          PY
+          )"
+
+          {
+            echo "enabled=$configured"
+            echo "environment=$target"
+            echo "image_tag=$tag"
+            echo "registry=$registry"
+            echo "services=$services"
+          } >> "$GITHUB_OUTPUT"
+          echo "target=$target tag=$tag registry=$registry"
+
+      # Branch protection is unavailable on this plan, so ci.yml is advisory:
+      # without this gate a red push could still reach the cluster. Read the CI
+      # run for this exact commit and wait for its conclusion. Nothing is
+      # dispatched here, so this cannot create a recursive trigger. Tags must
+      # point at a commit that already ran CI on main; otherwise fail closed.
+      - name: Require green CI for this commit
+        if: steps.meta.outputs.enabled == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -uo pipefail
+          deadline=$((SECONDS + 1800))
+          while :; do
+            ci="$(gh api --paginate --slurp \
+              -H 'Accept: application/vnd.github+json' \
+              "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?head_sha=${GITHUB_SHA}&per_page=100" \
+              | jq -r 'map(.workflow_runs[]) | sort_by(.id) | last // empty | .status + ":" + (.conclusion // "null")')" || ci="api-error"
+            if [ "$ci" = "completed:success" ]; then
+              echo "CI succeeded for $GITHUB_SHA"
+              exit 0
+            fi
+            if [ "$SECONDS" -ge "$deadline" ]; then
+              echo "::error::CI did not succeed for $GITHUB_SHA (latest run: ${ci:-not started}); refusing to deploy" >&2
+              exit 1
+            fi
+            echo "waiting for CI on $GITHUB_SHA (latest run: ${ci:-not started})"
+            sleep 20
+          done
+
+  build:
+    name: build ${{ matrix.service.name }}
+    needs: prepare
+    if: needs.prepare.outputs.enabled == 'true'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        service: ${{ fromJSON(needs.prepare.outputs.services) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: ${{ matrix.service.context }}
+          file: ${{ matrix.service.dockerfile }}
+          push: true
+          tags: ${{ needs.prepare.outputs.registry }}/${{ matrix.service.name }}:${{ needs.prepare.outputs.image_tag }}
+          cache-from: type=gha,scope=${{ matrix.service.name }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.service.name }}
+
+  migrate:
+    name: apply migrations
+    # A failed image build must not mutate the production database. The deploy
+    # job still waits for both jobs, so rollout happens only after this succeeds.
+    needs: [prepare, build]
+    if: needs.prepare.outputs.enabled == 'true'
+    runs-on: ubuntu-latest
+    env:
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Migrate every service schema
+        run: pnpm migrate
+
+  deploy:
+    name: deploy to ${{ needs.prepare.outputs.environment }} cluster
+    needs: [prepare, build, migrate]
+    if: needs.prepare.outputs.enabled == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/setup-kubectl@v4
+
+      - name: Render manifests and apply to the cluster
+        id: apply
+        env:
+          KUBE_CONFIG: ${{ secrets.KUBE_CONFIG }}
+          K8S_DOMAIN: ${{ secrets.K8S_DOMAIN }}
+          K8S_ADMIN_CIDRS: ${{ secrets.K8S_ADMIN_CIDRS }}
+          K8S_REDIS_HOST: ${{ secrets.K8S_REDIS_HOST }}
+          K8S_MYSQL_HOST: ${{ secrets.K8S_MYSQL_HOST }}
+          REGISTRY: ${{ needs.prepare.outputs.registry }}
+          IMAGE_TAG: ${{ needs.prepare.outputs.image_tag }}
+        run: |
+          set -euo pipefail
+          umask 077
+          export KUBECONFIG="$RUNNER_TEMP/gp-kubeconfig"
+          printf '%s\n' "$KUBE_CONFIG" > "$KUBECONFIG"
+
+          # The rendered stream lives outside the checkout: no cluster detail is
+          # written into the repository or left as a CI artifact.
+          bash scripts/k8s-render.sh \
+            --domain "$K8S_DOMAIN" \
+            --tag "$IMAGE_TAG" \
+            --registry "$REGISTRY" \
+            --admin-cidrs "$K8S_ADMIN_CIDRS" \
+            --redis-host "$K8S_REDIS_HOST" \
+            --mysql-host "$K8S_MYSQL_HOST" > "$RUNNER_TEMP/gp-k8s.yaml"
+
+          kubectl create namespace gp --dry-run=client -o yaml | kubectl apply -f -
+          for secret in gp-runtime ghcr-creds; do
+            if ! kubectl get secret "$secret" -n gp >/dev/null 2>&1; then
+              echo "::error::external Secret $secret must exist in namespace gp before deploy"
+              exit 1
+            fi
+          done
+
+          # Every namespaced object must land in gp: the runtime Secret is
+          # namespace-local, so applying into `default` makes every pod fail
+          # with CreateContainerConfigError while the wait below watches gp.
+          # Mark the apply as attempted before touching the cluster so a
+          # failure here can trigger rollback; earlier failures cannot.
+          echo "started=true" >> "$GITHUB_OUTPUT"
+          kubectl apply -n gp -f "$RUNNER_TEMP/gp-k8s.yaml" -o name \
+            | grep '^deployment\.apps/' > "$RUNNER_TEMP/gp-deployments.txt"
+          # Waiting on `deployment --all` would also wait on (and later roll
+          # back) unrelated workloads that share the namespace. Track only the
+          # Deployments this apply actually touched. `wait --for=Available`
+          # can return immediately on the previous generation's condition, so
+          # use rollout status to require THIS revision to finish.
+          mapfile -t deployments < "$RUNNER_TEMP/gp-deployments.txt"
+          test "${#deployments[@]}" -gt 0
+          for deployment in "${deployments[@]}"; do
+            kubectl rollout status -n gp --timeout=300s "$deployment"
+          done
+          kubectl exec -n gp deploy/api-gateway -- wget -qO- http://127.0.0.1:8080/v1/health >/dev/null
+          echo "deployment $IMAGE_TAG is healthy"
+
+      - name: Roll back on failed rollout
+        # Only undo a rollout that this job actually started. Without the
+        # `started` guard, a missing Secret or a render failure rolled back
+        # every healthy Deployment in gp.
+        if: failure() && needs.prepare.outputs.enabled == 'true' && steps.apply.outputs.started == 'true'
+        env:
+          KUBE_CONFIG: ${{ secrets.KUBE_CONFIG }}
+        run: |
+          set -uo pipefail
+          umask 077
+          export KUBECONFIG="$RUNNER_TEMP/gp-kubeconfig"
+          printf '%s\n' "$KUBE_CONFIG" > "$KUBECONFIG"
+          if [ -s "$RUNNER_TEMP/gp-deployments.txt" ]; then
+            while IFS= read -r deployment; do
+              kubectl rollout undo -n gp "$deployment" || true
+            done < "$RUNNER_TEMP/gp-deployments.txt"
+            echo "best-effort rollback attempted for applied deployments"
+          else
+            echo "no deployments were applied; skipping rollback"
+          fi

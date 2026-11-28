@@ -3,37 +3,57 @@
  * page and the installed app read as one product.
  */
 :root {
-  --bg: #0b0e14;
-  --surface: #141923;
-  --surface-2: #1c2330;
-  --border: #262f3f;
-  --text: #e8ecf2;
-  --text-muted: #8a94a6;
-  --primary: #e5383b;
+  color-scheme: dark;
+  /* NEON EMPIRE primitives — kept identical to @gp/ui tokens. */
+  --brand-void: #07090d;
+  --brand-obsidian: #0b1018;
+  --brand-graphite: #10141c;
+  --brand-elevated: #171d29;
+  --brand-cyan: #00e5ff;
+  --brand-blue: #397bff;
+  --brand-purple: #9b5cff;
+  --brand-pink: #ff2daa;
+  --brand-gold: #d8b56a;
+  --brand-text: #f3f6fc;
+  --brand-text-muted: #a5afbf;
+
+  --bg: var(--brand-void);
+  --surface: var(--brand-obsidian);
+  --surface-2: var(--brand-elevated);
+  --border: color-mix(in srgb, var(--brand-text-muted) 18%, var(--brand-graphite));
+  --text: var(--brand-text);
+  --text-muted: var(--brand-text-muted);
+  --primary: var(--brand-blue);
   --success: #22c55e;
-  --warning: #f59e0b;
-  --danger: #ef4444;
-  --info: #3b82f6;
-  --mult-low: #3b82f6;
-  --mult-mid: #a855f7;
-  --mult-high: #ec4899;
+  --warning: var(--brand-gold);
+  --danger: #ff4d6d;
+  --info: var(--brand-cyan);
+  --mult-low: var(--brand-cyan);
+  --mult-mid: var(--brand-purple);
+  --mult-high: var(--brand-pink);
+  --grad-signature: linear-gradient(120deg, var(--brand-cyan), var(--brand-blue) 38%, var(--brand-purple) 70%, var(--brand-pink));
   --radius-input: 8px;
   --radius-card: 12px;
   --ease: cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 [data-theme="light"] {
-  --bg: #f5f7fa;
+  color-scheme: light;
+  --bg: #f3f6fc;
   --surface: #ffffff;
-  --surface-2: #eef1f5;
-  --border: #dce1e8;
-  --text: #111827;
-  --text-muted: #5b6472;
-  --primary: #d62828;
+  --surface-2: #e8edf5;
+  --border: #d6dee9;
+  --text: #10141c;
+  --text-muted: #4c586b;
+  --primary: #2d5fd9;
   --success: #16a34a;
-  --warning: #d97706;
-  --danger: #dc2626;
-  --info: #2563eb;
+  --warning: #8a6a2e;
+  --danger: #c92a48;
+  --info: #007f96;
+  --mult-low: #007f96;
+  --mult-mid: #6d3bd1;
+  --mult-high: #b41f7d;
+  --grad-signature: linear-gradient(120deg, #007f96, #2d5fd9 38%, #6d3bd1 70%, #b41f7d);
 }
 
 * { box-sizing: border-box; }
@@ -61,11 +81,14 @@ header, main, footer { position: relative; z-index: 1; }
   max-width: 720px; margin: 0 auto;
 }
 .brand { display: flex; align-items: center; gap: 10px; font-size: 20px; font-weight: 800; text-decoration: none; color: var(--text); }
-.brand b { color: var(--primary); }
+.brand b { color: var(--brand-gold); }
 .brand-mark {
-  display: grid; place-items: center; width: 38px; height: 38px; border-radius: 12px; font-size: 19px;
-  background: linear-gradient(135deg, var(--primary), var(--mult-high));
+  display: grid; place-items: center; width: 38px; height: 38px; border-radius: 12px;
+  background: var(--brand-graphite); border: 1px solid color-mix(in srgb, var(--brand-cyan) 34%, transparent);
 }
+.brand-mark svg { width: 26px; height: 26px; }
+.brand-caption { display: block; font-size: 9px; font-weight: 700; letter-spacing: 0.24em; color: var(--brand-cyan); }
+.brand-word { display: block; line-height: 1.05; }
 .icon-btn {
   min-width: 44px; min-height: 44px; border-radius: var(--radius-input);
   border: 1px solid var(--border); background: var(--surface); color: var(--text); font-size: 18px; cursor: pointer;
@@ -81,7 +104,7 @@ main { max-width: 720px; margin: 0 auto; padding: 8px 20px 40px; display: flex; 
 }
 h1 { margin: 0 0 12px; font-size: clamp(30px, 8vw, 46px); line-height: 1.08; letter-spacing: -0.02em; }
 .grad {
-  background: linear-gradient(135deg, var(--primary), var(--mult-high));
+  background: var(--grad-signature);
   -webkit-background-clip: text; background-clip: text; color: transparent;
 }
 .lede { margin: 0 auto 20px; max-width: 46ch; color: var(--text-muted); font-size: 15px; }
@@ -100,8 +123,8 @@ h1 { margin: 0 0 12px; font-size: clamp(30px, 8vw, 46px); line-height: 1.08; let
   display: flex; align-items: center; justify-content: center; gap: 12px;
   min-height: 60px; margin: 0 auto; max-width: 420px; padding: 12px 22px;
   border-radius: var(--radius-card); text-decoration: none; color: #fff;
-  background: linear-gradient(135deg, var(--primary), var(--mult-high));
-  box-shadow: 0 10px 30px -12px color-mix(in srgb, var(--primary) 70%, transparent);
+  background: var(--grad-signature);
+  box-shadow: 0 10px 30px -12px color-mix(in srgb, var(--brand-blue) 70%, transparent);
   transition: transform 150ms var(--ease), filter 150ms var(--ease);
 }
 .cta:hover { filter: brightness(1.07); }

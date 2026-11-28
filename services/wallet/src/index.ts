@@ -1,6 +1,6 @@
 import { Redis } from "ioredis";
 import pg from "pg";
-import { loadEnv, assertDependenciesReachable } from "@gp/config";
+import { loadEnv, assertDependenciesReachable, checkResponsibleGaming } from "@gp/config";
 import { EventBus } from "@gp/event-bus";
 import { walletEnvSchema } from "./env.js";
 import { PgWalletRepository } from "./repo.js";
@@ -38,6 +38,22 @@ const app: WalletService = await buildWalletService({
   redis,
   ledger,
   publish: (type, payload) => bus.publish(type, payload),
+  // The wallet is the last place every real movement passes through, including
+  // payment webhooks and internal bet debits that never see the gateway. Use
+  // the same shared control as the gateway, with explicit intent rather than a
+  // synthetic HTTP path.
+  checkRg: async ({ userId, action, amount, sessionId }) =>
+    checkResponsibleGaming({
+      redis,
+      url: env.RESPONSIBLE_GAMING_URL,
+      serviceToken: env.SERVICE_TOKEN,
+      userId,
+      action,
+      amount,
+      sessionId,
+      method: "POST",
+      path: "/v1/wallet/internal",
+    }),
 });
 
 // Consume user.registered so a brand-new account always has a wallet before the

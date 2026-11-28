@@ -7,7 +7,6 @@
     <meta content="ie=edge" http-equiv="x-ua-compatible">
     <meta content="width=device-width, initial-scale=1" name="viewport">
     <link href="/favicon.ico" rel="shortcut icon">
-    <link rel="stylesheet" href="https://use.fontawesome.com/releases/v5.3.1/css/all.css" integrity="sha384-mzrmE5qonljUremFsqc01SB46JvROS7bZs3IO2EmfFsd15uHvIt+Y8vEf7N7fWAU" crossorigin="anonymous">
     <link href="css/pre.css" rel="stylesheet">
 </head>
 <body>
@@ -15,7 +14,7 @@
 		<img src="/img/logo.png" alt="">
 		<span class="title">You are banned!</span>
 		<span class="text">{{$u->ban_reason}}</span>
-		@if($settings->vk_url)<a href="{{$settings->vk_url}}" class="vk" target="_blank"><span>Go to group </span><i class="fab fa-facebook"></i></a>@endif
+		@if($settings->vk_url)<a href="{{$settings->vk_url}}" class="vk" target="_blank"><span>Go to group </span><svg width="16" height="16"><use xlink:href="/img/symbols.svg#icon-vk"></use></svg></a>@endif
 	</div>
 </body>
 @else
@@ -32,7 +31,7 @@
     <link rel="stylesheet" href="/css/notify.css">
     <link rel="stylesheet" href="/css/animation.css">
     <link rel="stylesheet" href="/css/media.css">
-    <script src="https://code.jquery.com/jquery-3.3.1.min.js" integrity="sha256-FgpCb/KJQlLNfOu91ta32o/NMZxltwRo8QtmkMRdAu8=" crossorigin="anonymous"></script>
+    <script src="/dash/js/jquery.min.js"></script>
     <meta name="csrf-token" content="{{ csrf_token() }}">
     <script>
         $.ajaxSetup({ headers: { "X-CSRF-TOKEN": $('meta[name="csrf-token"]').attr("content") } });
@@ -45,9 +44,9 @@
         }
     </script>
     {!! NoCaptcha::renderJs() !!}
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/popper.js/1.14.3/umd/popper.min.js"></script>
-    <script src="https://stackpath.bootstrapcdn.com/bootstrap/4.1.1/js/bootstrap.min.js"></script>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.8.4/socket.io.js"></script>
+    <script src="/dash/js/popper.min.js"></script>
+    <script src="/dash/js/bootstrap.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.8.4/socket.io.js" integrity="sha512-dDCXSKyPaEikucluA6BrNqHngOGByBEhxwwlP+GvVt90XOe0BpmZEdnIJi849R2q9rG23Yzxhiy4uKCdnrJySw==" crossorigin="anonymous"></script>
     <script type="text/javascript" src="/js/perfect-scrollbar.min.js"></script>
     <script type="text/javascript" src="/js/wnoty.js"></script>
     @if(Auth::user() and $u->is_admin == 1 || $u->is_moder == 1)

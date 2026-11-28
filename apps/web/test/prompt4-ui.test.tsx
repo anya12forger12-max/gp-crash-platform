@@ -214,11 +214,15 @@ describe("crash screen prompt 4 integration", () => {
 
   it("exposes rules and fairness from the game surface", async () => {
     renderScreen();
-    fireEvent.click(screen.getByTestId("rules-button"));
-    expect(await screen.findByText(/how to play/i)).toBeTruthy();
-    fireEvent.keyDown(document, { key: "Escape" });
-    fireEvent.click(screen.getByTestId("fairness-button"));
-    expect(await screen.findByText(/provably fair/i)).toBeTruthy();
+    // The surviving main-line crash surface opens the in-game guide from the
+    // canvas and links fairness to the dedicated verification route; the
+    // prompt-4 dialogs themselves are covered directly above.
+    fireEvent.click(screen.getByTestId("game-guide-open"));
+    expect(await screen.findByRole("dialog")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("guide-close-action"));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    const fairness = screen.getByTestId("fairness-link");
+    expect(fairness.getAttribute("aria-label")).toMatch(/verify fairness/i);
   });
 
   it("cash out works with the C shortcut", async () => {
@@ -239,28 +243,24 @@ describe("crash screen prompt 4 integration", () => {
 
   it("renders the Top tab from confirmed wins", async () => {
     renderScreen();
-    fireEvent.click(screen.getByRole("button", { name: /top/i }));
-    expect(await screen.findByTestId("top-wins")).toBeTruthy();
+    fireEvent.click(screen.getByRole("tab", { name: /top/i }));
+    expect(await screen.findByTestId("top-wins-panel")).toBeTruthy();
   });
 
   it("supports the second panel as an independent server-acked stake", async () => {
     renderScreen();
-    fireEvent.click(screen.getByTestId("place-bet-2"));
+    fireEvent.click(screen.getByRole("switch", { name: /add second stake/i }));
+    fireEvent.change(screen.getByLabelText(/second wager/i), { target: { value: "50" } });
+    fireEvent.click(screen.getByTestId("place-second-bet"));
     await waitFor(() => expect(api.placeBet).toHaveBeenCalled());
     expect(api.placeBet.mock.calls[0]![0].amount).toBe("50");
-    expect(screen.getByTestId("cancel-bet-2")).toBeTruthy();
+    expect(screen.getByTestId("cancel-second-bet")).toBeTruthy();
   });
 
-  it("exposes the Auto tab without paying a bet locally", async () => {
+  it("exposes server-owned Auto Play without paying a bet locally", async () => {
     renderScreen();
-    const panel = screen.getByTestId("bet-panel");
-    const autoTab = Array.from(panel.querySelectorAll("button")).find((button) =>
-      button.textContent?.includes("Auto"),
-    );
-    expect(autoTab).toBeTruthy();
-    fireEvent.click(autoTab!);
-    expect(await screen.findByTestId("auto-settings")).toBeTruthy();
-    fireEvent.click(screen.getByRole("switch", { name: /bet panel 1 auto cash-out/i }));
+    expect(await screen.findByTestId("autoplay-panel")).toBeTruthy();
+    expect(screen.getByRole("switch", { name: /stop if cash decreases by/i })).toBeTruthy();
     expect(api.placeBet).not.toHaveBeenCalled();
   });
 });

@@ -36,7 +36,7 @@ export function SupportScreen() {
   ];
 
   return (
-    <div className="flex flex-col gap-4 p-3 sm:p-4">
+    <div className="motion-enter flex flex-col gap-4 p-3 sm:p-4">
       <Card className="p-5" style={{ background: "var(--grad-hero)" }}>
         <Badge tone="info" className="mb-3">Help centre</Badge>
         <h1 className="font-display text-2xl font-extrabold">How can we help?</h1>
@@ -60,7 +60,7 @@ export function SupportScreen() {
               {signedIn ? null : <span className="ml-auto text-[10px] font-bold uppercase tracking-wider text-[var(--text-muted)]">Sign in</span>}
             </>
           );
-          const className = "glass flex items-center gap-3 rounded-[var(--radius-card)] p-4 transition-all hover:-translate-y-0.5 hover:border-[var(--primary)]";
+          const className = "glass flex min-h-[var(--tap-min)] items-center gap-3 rounded-[var(--radius-card)] p-4 transition-all hover:-translate-y-0.5 hover:border-[var(--primary)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--border-focus)]";
           return (
             <div key={c.id} id={c.id}>
               {signedIn ? (
@@ -98,7 +98,7 @@ export function SupportScreen() {
         </p>
         <Link
           to="/legal/terms"
-          className="mt-3 inline-flex items-center gap-2 text-xs font-bold text-[var(--primary)] hover:underline"
+          className="support-legal-link mt-3 inline-flex items-center gap-2 text-xs font-bold text-[var(--primary)] hover:underline"
         >
           <FileText size={13} /> Read the terms of service
         </Link>

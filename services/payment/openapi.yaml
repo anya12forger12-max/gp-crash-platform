@@ -107,14 +107,14 @@ paths:
         not here, so a rejected withdrawal never removes the balance.
       operationId: createWithdrawal
       parameters:
-        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/WithdrawalIdempotencyKey"
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
-              required: [amount, destination]
+              required: [amount, destination, idempotencyKey]
               properties:
                 method: { type: string, enum: [crypto, fiat], default: crypto }
                 amount: { $ref: "#/components/schemas/Money" }
@@ -122,6 +122,7 @@ paths:
                 destination:
                   type: object
                   description: Provider-specific payout details. Never returned in a read response.
+                idempotencyKey: { type: string, maxLength: 120, description: "Caller-owned key; a retry must reuse it." }
       responses:
         "201":
           description: Withdrawal created
@@ -297,6 +298,14 @@ components:
       description: >-
         Replaying the same key returns the original payment instead of creating a
         second one (OPENCODE_REST_API_MASTER_PROMPT.md section 1).
+    WithdrawalIdempotencyKey:
+      in: header
+      name: Idempotency-Key
+      required: true
+      schema: { type: string, maxLength: 120 }
+      description: >-
+        Required for withdrawals because the wallet debit and payment row must
+        be replay-safe. The same key may also be sent in the request body.
   schemas:
     Money:
       type: string

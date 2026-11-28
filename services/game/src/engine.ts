@@ -287,7 +287,7 @@ export class CrashRoundEngine {
       if (this.stopped) return round;
       const elapsedMs = this.now() - startedAtMs;
       const multiplier = multiplierAtElapsedMs(elapsedMs);
-      await this.processAutoCashouts(roundId, multiplier);
+      await this.processAutoCashouts(roundId, multiplier, crashPoint);
       const multDecimal = toDecimal(multiplier);
       if (multDecimal.gte(crashDecimal)) break;
 
@@ -350,16 +350,27 @@ export class CrashRoundEngine {
     await this.redis.hdel(ROUND_CURRENT_KEY, "multiplier");
   }
 
-  private async processAutoCashouts(roundId: string, multiplier: Money): Promise<void> {
+  private async processAutoCashouts(roundId: string, multiplier: Money, crashPoint: Money): Promise<void> {
     const bets = await this.redis.hgetall(ROUND_BETS_KEY(roundId));
     const mult2 = toDecimal(multiplier);
+    const crash2 = toDecimal(crashPoint);
+    const maxPayout = toDecimal(this.config.maxPayout);
     for (const raw of Object.values(bets)) {
       const bet = JSON.parse(raw) as LiveBet;
       if (bet.status !== "placed" || bet.autoCashout === null) continue;
       const auto = toDecimal(bet.autoCashout);
+      // A tick can overshoot the crash point. Paying an auto-cashout above the
+      // final multiplier pays a bet that has already lost.
+      if (auto.gte(crash2)) continue;
       if (mult2.gte(auto)) {
-        const payout = toMoney(toDecimal(bet.amount).times(auto));
-        await this.autoCashOut(roundId, bet, payout, bet.autoCashout);
+        const requestedPayout = toDecimal(bet.amount).times(auto);
+        const cappedPayout = requestedPayout.gt(maxPayout) ? maxPayout : requestedPayout;
+        const payout = toMoney(cappedPayout);
+        // Cap the recorded multiplier too, so the row and the wallet agree.
+        const effectiveMultiplier = cappedPayout.eq(maxPayout)
+          ? toMoney(maxPayout.div(bet.amount))
+          : bet.autoCashout;
+        await this.autoCashOut(roundId, bet, payout, effectiveMultiplier);
       }
     }
   }
@@ -385,8 +396,20 @@ export class CrashRoundEngine {
    * path both use the same `cashout:{betId}` idempotency key, so a retried credit
    * is a no-op and a bet can never be paid twice.
    */
-  async cashOutBet(roundId: string, bet: LiveBet, payout: Money, multiplier: Money): Promise<void> {
-    await this.repo.setBetCashout(bet.betId, multiplier, payout);
+  async cashOutBet(
+    roundId: string,
+    bet: LiveBet,
+    payout: Money,
+    multiplier: Money,
+    alreadyClaimed = false,
+  ): Promise<void> {
+    if (!alreadyClaimed) {
+      // Only the request that atomically moves `placed -> cashed_out` may publish.
+      // The wallet credit is already idempotent by bet id; the event was not,
+      // so a manual/auto race could double-accrue VIP and rewards.
+      const claim = await this.repo.claimBetCashout(bet.betId, multiplier, payout, roundId);
+      if (!claim) return;
+    }
     await this.redis.hset(ROUND_BETS_KEY(roundId), bet.betId, JSON.stringify({ ...bet, status: "cashed_out" }));
     await this.publish("bet.settled", {
       betId: bet.betId,

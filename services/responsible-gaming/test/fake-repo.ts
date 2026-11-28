@@ -17,6 +17,7 @@ export class FakeResponsibleGamingRepository implements ResponsibleGamingReposit
   losses = new Map<string, string>();
   /** the one thing this fake must enforce for real */
   endableCalls: string[] = [];
+  sessionStarts = new Map<string, string>();
 
   async activeExclusion(userId: string, at: string): Promise<Exclusion | null> {
     return (
@@ -104,6 +105,10 @@ export class FakeResponsibleGamingRepository implements ResponsibleGamingReposit
 
   async netLossSince(userId: string): Promise<string> {
     return this.losses.get(userId) ?? "0";
+  }
+
+  async sessionStartedAt(userId: string, sessionId: string): Promise<string | null> {
+    return this.sessionStarts.get(`${userId}:${sessionId}`) ?? null;
   }
 
   async deleteUser(userId: string): Promise<void> {

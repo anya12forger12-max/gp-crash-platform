@@ -74,6 +74,8 @@ export interface ResponsibleGamingRepository {
   depositedSince(userId: string, since: string): Promise<string>;
   /** net loss inside the rolling window */
   netLossSince(userId: string, since: string): Promise<string>;
+  /** start of the auth login session, for the session-length limit */
+  sessionStartedAt(userId: string, sessionId: string): Promise<string | null>;
 
   /** GDPR right-to-erasure: remove all responsible-gaming records for a user. */
   deleteUser(userId: string): Promise<void>;
@@ -286,6 +288,20 @@ export class PgResponsibleGamingRepository implements ResponsibleGamingRepositor
     return res.rows[0]?.total ?? "0";
   }
 
+  async sessionStartedAt(userId: string, sessionId: string): Promise<string | null> {
+    // auth.sessions is the authoritative login clock. Refresh rotates the
+    // refresh token but keeps the sid, so this cannot be reset by refreshing.
+    // A missing/revoked session returns null and is treated as unchecked here;
+    // the gateway already refuses requests with no live Redis session binding.
+    const res = await this.pool.query<{ created_at: Date | string }>(
+      `SELECT created_at FROM auth.sessions
+        WHERE id::text = $1 AND user_id = $2::uuid AND revoked = false`,
+      [sessionId, userId],
+    );
+    const value = res.rows[0]?.created_at;
+    return value ? new Date(value).toISOString() : null;
+  }
+
   async deleteUser(userId: string): Promise<void> {
     // GDPR right-to-erasure: remove exclusions, limits, attestation.
     await this.pool.query("DELETE FROM responsible_gaming.exclusions WHERE user_id = $1", [userId]);
@@ -310,6 +326,7 @@ export class DecisionCache {
       get(key: string): Promise<string | null>;
       set(key: string, value: string, mode: "EX", seconds: number): Promise<unknown>;
       del(key: string): Promise<unknown>;
+      keys?(pattern: string): Promise<string[]>;
     },
     private readonly ttlSeconds: number,
   ) {}
@@ -330,6 +347,12 @@ export class DecisionCache {
 
   async invalidate(userId: string): Promise<void> {
     await this.redis.del(this.key(userId));
+    // The gateway checker caches under `rg:decision:{userId}:{action}...`.
+    // Invalidating only the service's own key left a freshly excluded player
+    // able to continue for the remainder of the checker's TTL; every write to
+    // a control must clear every cached view of that player.
+    const keys = this.redis.keys ? await this.redis.keys(`rg:decision:${userId}:*`) : [];
+    for (const key of keys) await this.redis.del(key);
   }
 }
 

@@ -784,6 +784,15 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
     return reply.code(200).send({ status: "ok", service: "game" });
   });
 
+  app.get("/ready", async (_req, reply) => {
+    try {
+      await repo.listGames();
+      return reply.code(200).send({ status: "ready" });
+    } catch {
+      return reply.code(503).send({ status: "not_ready", reason: "database unavailable" });
+    }
+  });
+
   // ---------- public: games ----------
   app.get("/v1/games", async (_req, reply) => {
     const rows = await repo.listGames();
@@ -890,13 +899,12 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
       return denom(reply, 503, ERROR_CODES.SERVICE_UNAVAILABLE, `game ${code} is not enabled`);
     }
 
-    // resolved before the wallet is touched: a bet cannot be recorded without a round
-    // to record it against, and discovering that after the debit would take the
-    // player's money and then refuse to store it
-    const latestRoundId = await repo.getLatestRoundId(gameRow.id);
-    if (!latestRoundId) {
-      return denom(reply, 503, ERROR_CODES.SERVICE_UNAVAILABLE, "no round exists yet, cannot record a bet");
-    }
+    // A migrated database registers slot and roulette in `games` but starts no
+    // round producer for them. Waiting for a round made every advertised instant
+    // bet return 503; create the ledger round lazily instead, as the other
+    // non-crash games already do. Resolve it before the wallet is touched so a
+    // bet can never be debited without a round to record it against.
+    const roundId = await ensureLedgerRound(gameRow.id, `${code}-ledger`);
 
     // The wager is validated before it reaches the wallet. An unusable bet must
     // be a 400, not a debit followed by a settlement the player never asked for.
@@ -916,9 +924,10 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
     const nonce = await repo.nextUserSeedNonce(body.userId, seed.id);
 
     const betId = randomUUID();
-    // Derive the wallet key from the client's key, not the random bet id, so
-    // two concurrent requests with the same idempotency key cannot debit twice.
+    // Both money movements derive from the client's key, not the random bet id,
+    // so two concurrent requests with the same key cannot debit or credit twice.
     const walletKey = `bet:${deterministicUuid(idem.key)}`;
+    const payoutKey = `instant-payout:${deterministicUuid(idem.key)}`;
     const wm = await wallet.debit({
       userId: body.userId,
       amount,
@@ -971,7 +980,7 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
         // game_rounds(id)) and it must be the slot game's round, not crash's: passing
         // game.id here recorded every slot bet against a crash round, so any consumer
         // joining bets -> game_rounds -> games read the spin as a crash bet.
-        roundId: latestRoundId,
+        roundId: roundId,
         gameId: gameRow.id,
         amount,
         autoCashout: null,
@@ -987,7 +996,19 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
       if (isUniqueViolation(err)) {
         const twin = await findReplayBet(repo, idem.key, body.userId);
         if (twin) return pub(reply, { bet: twin, replay: true, balance: null });
+        // The debit was deduped under the same key but the row is not visible
+        // yet; never refund or report a bet we cannot name.
+        return denom(reply, 409, ERROR_CODES.IDEMPOTENCY_CONFLICT, "concurrent bet is still being recorded");
       }
+      // A real insert failure means no bet exists, but the stake is already
+      // held. Refund under a deterministic key so the compensation is itself
+      // replayable and a retry cannot credit twice.
+      await wallet.credit({
+        userId: body.userId,
+        amount,
+        type: "bet_refund",
+        idempotencyKey: `bet-rollback:${deterministicUuid(idem.key)}`,
+      });
       throw err;
     }
 
@@ -999,7 +1020,7 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
         userId: body.userId,
         amount: payout,
         type: "payout",
-        idempotencyKey: `instant-payout:${betId}`,
+        idempotencyKey: payoutKey,
       });
       if (!paid.ok) {
         /**
@@ -1026,7 +1047,7 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
       // the round this bet was recorded against. History drops a settlement
       // whose roundId is absent (`if (!p.roundId ...) return`), so without
       // this the spin never reached the ledger even though it was paid.
-      roundId: latestRoundId,
+      roundId: roundId,
       game: code,
       amount,
       // History also requires a valid `status` and records the payout verbatim.
@@ -2083,7 +2104,7 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
     }
 
     try {
-      await engine.cashOutBet(current.roundId, { betId: bet.id, userId: bet.userId, amount: bet.amount, autoCashout: bet.autoCashout, status: "placed" }, claim.payout, claim.cashoutMultiplier);
+      await engine.cashOutBet(current.roundId, { betId: bet.id, userId: bet.userId, amount: bet.amount, autoCashout: bet.autoCashout, status: "placed" }, claim.payout, claim.cashoutMultiplier, true);
     } catch (err) {
       /**
        * The settlement is already committed in the DB (claimBetCashout) and the

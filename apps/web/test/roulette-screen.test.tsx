@@ -164,3 +164,26 @@ describe("playing roulette", () => {
     expect(placeInstantBet).not.toHaveBeenCalled();
   });
 });
+
+describe("roulette game guide", () => {
+  it("opens from a visible Rules button and explains the wheel", () => {
+    renderPage();
+    const button = screen.getByTestId("game-guide-open");
+    expect(button.textContent).toBe("? Rules");
+    expect(button.getAttribute("aria-label")).toBe("How to play Roulette");
+    fireEvent.click(button);
+    expect(screen.getByRole("dialog", { name: /how to play roulette/i })).toBeTruthy();
+    expect(screen.getByTestId("guide-how-to-play").textContent).toMatch(/straight number/i);
+    expect(screen.getByTestId("guide-rules").textContent).toMatch(/columns are interleaved/i);
+    fireEvent.click(screen.getByTestId("guide-close-action"));
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("closes the guide on Escape", () => {
+    renderPage();
+    fireEvent.click(screen.getByTestId("game-guide-open"));
+    expect(screen.getByRole("dialog")).toBeTruthy();
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+});

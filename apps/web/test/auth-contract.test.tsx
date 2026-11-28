@@ -81,7 +81,12 @@ describe("register screen against the auth contract", () => {
     renderScreen(<RegisterScreen />);
     fireEvent.change(screen.getByLabelText(/username/i), { target: { value: "contractuser" } });
     fireEvent.change(screen.getByLabelText(/^password/i), { target: { value: "live-verify-pass1" } });
-    fireEvent.click(screen.getByRole("button", { name: /sign up/i }));
+    const signUp = screen.getByRole("button", { name: /sign up/i }) as HTMLButtonElement;
+    // an explicit declaration is required before the account can be created
+    expect(signUp.disabled).toBe(true);
+    fireEvent.click(screen.getByTestId("age-confirm"));
+    expect(signUp.disabled).toBe(false);
+    fireEvent.click(signUp);
 
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
 
@@ -89,6 +94,7 @@ describe("register screen against the auth contract", () => {
     // the 400: without this field the service refuses the payload
     expect(typeof body.appVersion).toBe("string");
     expect((body.appVersion as string).length).toBeGreaterThan(0);
+    expect(body.ageConfirmed).toBe(true);
     expect(String(fetchMock.mock.calls[0]?.[0])).toContain("/v1/auth/register");
 
     await waitFor(() => expect(store.getState().session.status).toBe("authenticated"));
@@ -121,6 +127,25 @@ describe("login screen against the auth contract", () => {
     expect(session.accessToken).toBe(ACCESS);
     expect(session.refreshToken).toBe(REFRESH);
     expect(session.user?.username).toBe("contractuser");
+  });
+
+  it("submits through a real form so Enter and the submit button share one path", async () => {
+    renderScreen(<LoginScreen />);
+    const signIn = screen.getByRole("button", { name: /sign in/i }) as HTMLButtonElement;
+    expect(signIn.type).toBe("submit");
+    const form = signIn.closest("form");
+    expect(form).not.toBeNull();
+
+    fireEvent.change(screen.getByLabelText(/email, phone or username/i), {
+      target: { value: "contractuser" },
+    });
+    fireEvent.change(screen.getByLabelText(/^password/i), { target: { value: "live-verify-pass1" } });
+    // the browser's implicit submission (Enter) dispatches submit on this form
+    fireEvent.submit(form!);
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    expect(sentBody()).toMatchObject({ login: "contractuser", password: "live-verify-pass1" });
+    await waitFor(() => expect(store.getState().session.status).toBe("authenticated"));
   });
 });
 

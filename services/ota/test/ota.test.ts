@@ -11,6 +11,9 @@ const rawEnv = {
   SERVICE_TOKEN: "0123456789abcdef0123456789",
   CDN_BASE_URL: "https://cdn.example.com/bundles",
   REQUIRE_BUNDLE_CHECKSUM: "true",
+  // Every test app shares one loopback IP; keep the rate limiter from turning
+  // later assertions into 429s. The limiter itself is covered in @gp/config.
+  RATELIMIT_MAX_REQUESTS: "100000",
 } as const;
 const env: OtaEnv = otaEnvSchema.parse(rawEnv);
 

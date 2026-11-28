@@ -48,6 +48,9 @@ jobs:
         with:
           body_path: CHANGELOG_ENTRY.md
           draft: false
-          prerelease: false
+          # v1.2.3-rc.1 matches the tag trigger but must not be published as a
+          # stable release. RCs still get a GitHub Release for changelog/test
+          # artefacts, just marked as prerelease.
+          prerelease: ${{ contains(github.ref_name, '-') }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

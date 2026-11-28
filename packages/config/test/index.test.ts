@@ -36,9 +36,15 @@ describe("responsible-gaming route classification", () => {
    * allow-list used to name /v1/rg/* instead -- paths no service serves -- so the
    * routes a blocked player needs to read were classified against nothing.
    */
-  it("treats the real player control-state routes as reads", () => {
-    for (const path of ["/v1/player/limits", "/v1/player/exclusions", "/v1/player/attestation"]) {
-      expect(classify("GET", path)).toBe("read");
+  it("treats the real player control-state routes as control, not read", () => {
+    // `control` is evaluated before an exclusion in the RG service; a plain
+    // `read` is refused for an excluded account, so a blocked player could not
+    // reach the screen that explains the block.
+    for (const path of [
+      "/v1/player/limits", "/v1/player/exclusions", "/v1/player/attestation",
+      "/v1/player/age-verification",
+    ]) {
+      expect(classify("GET", path)).toBe("control");
     }
   });
 

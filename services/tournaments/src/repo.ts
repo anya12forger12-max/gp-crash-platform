@@ -44,12 +44,28 @@ export interface TournamentsRepository {
     { ok: true; entryId: string; entries: number } | { ok: false; reason: string }
   >;
 
+  /**
+   * Undo a reservation whose fee was never taken. The wallet client cannot know
+   * whether a failed debit committed, so a failed entry must release the seat and
+   * the pool rather than compensate with a fresh credit that mints money.
+   */
+  releaseEntry(tournamentId: string, entryId: string): Promise<boolean>;
+
+  /**
+   * Fold a settled bet into an entry. `eventId` is the durable bus envelope id;
+   * when provided, the claim and the standings update commit together so an
+   * at-least-once redelivery cannot add the same winnings twice.
+   */
   recordPlay(input: {
     tournamentId: string;
     userId: string;
     winnings: string;
     bestMultiplier: string;
+    eventId?: string;
   }): Promise<void>;
+
+  /** Resolve the tournament an entered player is currently playing. */
+  activeTournamentForUser(userId: string): Promise<string | null>;
 
   standingsFor(tournamentId: string, limit: number): Promise<Array<Omit<Standing, "rank">>>;
   markSettled(tournamentId: string): Promise<boolean>;
@@ -209,30 +225,108 @@ export class PgTournamentsRepository implements TournamentsRepository {
     }
   }
 
+  async releaseEntry(tournamentId: string, entryId: string): Promise<boolean> {
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      const removed = await client.query<{ stake: string }>(
+        `DELETE FROM tournament_entries
+          WHERE id = $1 AND tournament_id = $2 AND winnings = 0 AND paid_out = false
+          RETURNING stake::text AS stake`,
+        [entryId, tournamentId],
+      );
+      const row = removed.rows[0];
+      if (!row) {
+        await client.query("ROLLBACK");
+        return false;
+      }
+      await client.query(
+        `UPDATE tournaments SET prize_pool = prize_pool - $2::numeric WHERE id = $1`,
+        [tournamentId, row.stake],
+      );
+      await client.query("COMMIT");
+      return true;
+    } catch (err) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+
   /**
    * Fold a settled bet into an entry.
    *
    * GREATEST rather than addition for the best multiplier so a replayed event
-   * cannot invent a record; winnings accumulate because they genuinely can.
+   * cannot invent a record; winnings accumulate because they genuinely can,
+   * which is why an envelope id must be claimed in the SAME transaction. Doing
+   * it in a separate query would either lose the effect on a crash between the
+   * two, or allow a concurrent replay to pass the claim check before the first
+   * caller commits.
    */
   async recordPlay(input: {
     tournamentId: string;
     userId: string;
     winnings: string;
     bestMultiplier: string;
+    eventId?: string;
   }): Promise<void> {
     // The parameter array is [1, 2, 4, 5] because the placeholders are, and a
     // positional gap is the whole problem: the stray `null` this used to pass as
     // $3 was never referenced by the SQL, so Postgres could not infer a type for
     // it and every call failed with "could not determine data type of parameter
     // $3". A fake repository never notices, because it is not Postgres.
-    await this.pool.query(
-      `UPDATE tournament_entries
+    const update = `UPDATE tournament_entries
           SET winnings = winnings + $3::numeric,
               best_multiplier = GREATEST(best_multiplier, $4::numeric)
-        WHERE tournament_id = $1 AND user_id = $2`,
-      [input.tournamentId, input.userId, input.winnings, input.bestMultiplier],
+        WHERE tournament_id = $1 AND user_id = $2`;
+    const params = [input.tournamentId, input.userId, input.winnings, input.bestMultiplier];
+
+    if (!input.eventId) {
+      await this.pool.query(update, params);
+      return;
+    }
+
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      const claim = await client.query(
+        `INSERT INTO processed_bet_events (event_id) VALUES ($1) ON CONFLICT DO NOTHING`,
+        [input.eventId],
+      );
+      // Zero rows means another delivery already claimed the effect. Returning
+      // normally lets the bus ACK this duplicate instead of retrying forever.
+      if (claim.rowCount === 0) {
+        await client.query("ROLLBACK");
+        return;
+      }
+      await client.query(update, params);
+      await client.query("COMMIT");
+    } catch (err) {
+      await client.query("ROLLBACK");
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+
+  async activeTournamentForUser(userId: string): Promise<string | null> {
+    // Game events have no tournament id: the game service does not know which
+    // tournament a stake belongs to. The entry row does, so resolve the live
+    // tournament from the player's entry instead of dropping the settlement
+    // (or paying prizes from arbitrary standings with zero play).
+    const res = await this.pool.query<{ id: string }>(
+      `SELECT t.id
+         FROM tournament_entries e
+         JOIN tournaments t ON t.id = e.tournament_id
+        WHERE e.user_id = $1
+          AND t.status IN ('open', 'running')
+          AND now() BETWEEN t.starts_at AND t.ends_at
+        ORDER BY t.starts_at DESC
+        LIMIT 1`,
+      [userId],
     );
+    return res.rows[0]?.id ?? null;
   }
 
   async standingsFor(tournamentId: string, limit: number): Promise<Array<Omit<Standing, "rank">>> {

@@ -132,7 +132,7 @@ Run each phase in sequence. Test and commit after completing each phase.
 - **GitHub Actions Workflow (`.github/workflows/apk-release.yml`)**:
   - Triggered on tag `apk-v*`.
   - Decodes release keystore from CI secret `RELEASE_KEYSTORE_B64`.
-  - Runs `pnpm --filter web build` and `npx cap sync android`.
+  - Runs `pnpm --filter @gp/web build` and `npx cap sync android`.
   - Compiles release APK: `./gradlew assembleRelease`.
   - Verifies signature: `apksigner verify --print-certs build/outputs/apk/release/app-release.apk`.
   - Uploads `app-release.apk` artifact to GitHub Release with SHA-256 checksum block.

@@ -8,6 +8,8 @@
   "exports": {
     ".": "./src/index.ts",
     "./tokens.css": "./src/tokens.css",
+    "./brand.css": "./src/brand.css",
+    "./motion.css": "./src/motion.css",
     "./tailwind-preset": "./tailwind-preset.cjs"
   },
   "scripts": {

@@ -67,11 +67,23 @@ final class SocialProfileTest extends TestCase
         $this->assertNotSame($facebook->identity(), $google->identity());
     }
 
-    public function testLegacyBareIdsRemainLookupable(): void
+    public function testOnlyProviderQualifiedIdsAreLookupable(): void
     {
         $profile = SocialProfile::fromSocialite((object) ['id' => '777'], 'facebook');
 
-        $this->assertSame(['facebook:777', '777'], $profile->lookupIds());
+        // A bare provider id cannot prove which provider issued it, so accepting
+        // one would let a same-id account on another provider take it over.
+        $this->assertSame(['facebook:777'], $profile->lookupIds());
+    }
+
+    public function testProviderNamesAreConstrainedToSafeUsernameCharacters(): void
+    {
+        $profile = SocialProfile::fromSocialite(
+            (object) ['id' => '777', 'name' => '"><img src=x onerror=alert(1)>'],
+            'facebook',
+        );
+
+        $this->assertSame('img srcx onerroralert1', $profile->name);
     }
 
     public function testMissingDisplayFieldsUseSafeDefaults(): void

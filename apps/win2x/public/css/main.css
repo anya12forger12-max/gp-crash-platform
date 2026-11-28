@@ -1,4 +1,52 @@
-@import url('https://fonts.googleapis.com/css?family=Exo+2:600,800|Open+Sans:300,400,600,700'); * {
+@font-face {
+    font-family: "Exo 2";
+    font-style: normal;
+    font-weight: 600;
+    font-display: swap;
+    src: url(../fonts/exo-2-600.woff2) format("woff2"), url(../fonts/exo-2-600.woff) format("woff")
+}
+
+@font-face {
+    font-family: "Exo 2";
+    font-style: normal;
+    font-weight: 800;
+    font-display: swap;
+    src: url(../fonts/exo-2-800.woff2) format("woff2"), url(../fonts/exo-2-800.woff) format("woff")
+}
+
+@font-face {
+    font-family: "Open Sans";
+    font-style: normal;
+    font-weight: 300;
+    font-display: swap;
+    src: url(../fonts/open-sans-300.woff2) format("woff2"), url(../fonts/open-sans-300.woff) format("woff")
+}
+
+@font-face {
+    font-family: "Open Sans";
+    font-style: normal;
+    font-weight: 400;
+    font-display: swap;
+    src: url(../fonts/open-sans-400.woff2) format("woff2"), url(../fonts/open-sans-400.woff) format("woff")
+}
+
+@font-face {
+    font-family: "Open Sans";
+    font-style: normal;
+    font-weight: 600;
+    font-display: swap;
+    src: url(../fonts/open-sans-600.woff2) format("woff2"), url(../fonts/open-sans-600.woff) format("woff")
+}
+
+@font-face {
+    font-family: "Open Sans";
+    font-style: normal;
+    font-weight: 700;
+    font-display: swap;
+    src: url(../fonts/open-sans-700.woff2) format("woff2"), url(../fonts/open-sans-700.woff) format("woff")
+}
+
+* {
     margin: 0;
     padding: 0;
     box-sizing: border-box;
