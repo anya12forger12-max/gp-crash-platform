@@ -6,7 +6,7 @@ export default tseslint.config(
   {
     // generated / vendored trees are not ours to lint
     ignores: [
-      "**/dist/**", "**/build/**", "**/node_modules/**", "**/*.d.ts", "**/coverage/**",
+      "**/dist/**", "**/dist-static/**", "**/build/**", "**/node_modules/**", "**/*.d.ts", "**/coverage/**",
       "**/migrations/**/*.cjs", "**/migrations/**/*.js",
       // Capacitor generates the whole native project; Gradle/Groovy/XML is not TS
       "apps/mobile/android/**",

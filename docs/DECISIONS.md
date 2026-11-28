@@ -1015,6 +1015,16 @@ Three go/no-go decisions resolved:
   `e48d62c95a75b6b5be5929a43e34c383e7efa1cd357323795824a62ce4a72a4c`. The
   signing keystore was regenerated after a host restart wiped `/tmp`, so
   devices with an older release must uninstall before installing this APK.
+- **Stable public demo URL without infrastructure credentials:** GitHub Pages
+  hosts a backend-free static build at
+  `https://anya12forger12-max.github.io/gp-city-of-lights-demo/`. It reuses the
+  same landing, legal and simulated-auth surfaces, makes no gateway/account/
+  wallet/payment requests, and is published with
+  `pnpm static-demo:publish` from a dedicated public repo containing only built
+  assets (source stays private). Verified with `pnpm static-demo:qa`:
+  15/15 browser checks passed. This is the durable demo link; the rotating
+  tunnel manifest remains the live-backend link used by the APK, and neither is
+  a production deployment.
 - **A stable free tunnel URL is not available without an account.** localhost.run
   documents that free domains change regularly specifically to prevent phishing
   sites from establishing themselves; only paid custom domains are stable, and

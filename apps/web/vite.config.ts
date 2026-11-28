@@ -4,6 +4,11 @@ import { readFileSync } from "node:fs";
 
 const gateway = process.env.VITE_API_URL ?? "http://localhost:8080";
 
+// Backend-free demo for a static HTTPS host (GitHub Pages). It has its own
+// entry point and output directory so a normal app build is never affected.
+const staticDemo = process.env.GP_STATIC_DEMO === "1";
+const staticInput = new URL("./static-demo.html", import.meta.url).pathname;
+
 // The version this client reports to the OTA service, taken from package.json.
 //
 // It was the string "1.0.0" written into the splash screen, while package.json
@@ -17,6 +22,7 @@ const pkg = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), 
 };
 
 export default defineConfig({
+  base: staticDemo ? (process.env.GP_STATIC_BASE ?? "/gp-crash-platform/") : "/",
   // Obfuscation used to run here with `enforce: post` on every source module.
   // javascript-obfuscator rewrites dynamic import specifiers into runtime
   // variables, so Rollup could no longer split those routes: several legal
@@ -47,5 +53,10 @@ export default defineConfig({
   // targets are combined (the dev server dies with 574 transform errors).
   // Pin it to the same es2022 target the production build already uses.
   optimizeDeps: { esbuildOptions: { target: "es2022" } },
-  build: { outDir: "dist", sourcemap: false, target: "es2022" },
+  build: {
+    outDir: staticDemo ? "dist-static" : "dist",
+    sourcemap: false,
+    target: "es2022",
+    ...(staticDemo ? { rollupOptions: { input: staticInput } } : {}),
+  },
 });
