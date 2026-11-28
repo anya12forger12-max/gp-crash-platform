@@ -29,6 +29,22 @@ describe("personalization service", () => {
 
   const asUser = (userId: string | null) => (userId ? { "x-user-id": userId } : {});
 
+  it("answers the readiness probe only when the repository can read", async () => {
+    const ok = await app.inject({ method: "GET", url: "/ready" });
+    expect(ok.statusCode).toBe(200);
+    expect(ok.json()).toEqual({ status: "ready" });
+    expect(repo.preferences.size).toBe(0);
+    expect(repo.events).toHaveLength(0);
+
+    const broken = Object.create(repo) as FakeRepo;
+    broken.getPreferences = async () => { throw new Error("database down"); };
+    const failing = await buildPersonalizationService({ env, repo: broken });
+    const res = await failing.app.inject({ method: "GET", url: "/ready" });
+    expect(res.statusCode).toBe(503);
+    expect(res.json().error.code).toBe("SERVICE_UNAVAILABLE");
+    await failing.app.close();
+  });
+
   it("returns documented defaults for a player who never chose anything", async () => {
     const res = await app.inject({ method: "GET", url: "/v1/personalization/preferences", headers: asUser(USER) });
     expect(res.statusCode).toBe(200);

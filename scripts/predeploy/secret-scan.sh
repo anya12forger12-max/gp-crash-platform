@@ -76,7 +76,10 @@ fi
 
 # No tracked source/config file may contain a high-confidence secret assignment.
 # .env.example is a template and is intentionally excluded.
-if git grep -n -I -E '(AKIA[0-9A-Z]{16}|ghp_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{40,}|sk-[A-Za-z0-9]{32,}|xox[baprs]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{35}|-----BEGIN (RSA |EC |OPENSSH |PGP )?PRIVATE KEY-----)' HEAD -- ':!*.lock' ':!pnpm-lock.yaml' ':!*.md' ':!*.example' ':!**/testdata/**' 2>/dev/null; then
+# test/ota-publish.test.ts pins AWS's published SigV4 reference vector, whose
+# access key deliberately has the AKIA shape. It is documentation, not a
+# credential; every other test file remains in scope.
+if git grep -n -I -E '(AKIA[0-9A-Z]{16}|ghp_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{40,}|sk-[A-Za-z0-9]{32,}|xox[baprs]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{35}|-----BEGIN (RSA |EC |OPENSSH |PGP )?PRIVATE KEY-----)' HEAD -- ':!*.lock' ':!pnpm-lock.yaml' ':!*.md' ':!*.example' ':!**/testdata/**' ':!test/ota-publish.test.ts' 2>/dev/null; then
   echo "FAIL: tracked file contains a high-confidence secret"
   fail=1
 else
