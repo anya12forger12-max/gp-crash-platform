@@ -178,7 +178,10 @@ export function findDeployArtifactIssues(root = ROOT) {
     "vercel.json": ["pnpm --filter @gp/web build"],
     "apps/admin/Dockerfile": ["pnpm --filter @gp/admin build"],
     "apps/admin/nginx.conf": ["proxy_pass http://api-gateway:8080"],
-    "infra/k8s/secret-keys.txt": ["JWT_ACCESS_SECRET", "SEED_ADMIN_TOTP_SECRET"],
+    "infra/k8s/secret-keys.txt": [
+      "JWT_ACCESS_SECRET", "SEED_ADMIN_TOTP_SECRET", "OPERATOR_API_KEY", "OPERATOR_WEBHOOK_SECRET",
+      "OPERATOR_LAUNCH_BASE_URL",
+    ],
     ".env.example": ["SEED_ADMIN_TOTP_SECRET"],
     "services/admin-risk/src/seed.ts": ["SEED_ADMIN_TOTP_SECRET is required", "fromBase32"],
     "services/admin-risk/src/index.ts": ["seedSuperAdmin(repo, env, app.log)"],
@@ -217,6 +220,24 @@ export function findDeployArtifactIssues(root = ROOT) {
     // listener still runs. Vite also adds its /ws proxy listener after these
     // hooks, so the guard has to intercept emit for all current/future listeners.
     "apps/web/vite.config.ts": ["installDemoHostUpgradeGuard(httpServer", "server.emit = function"],
+    // Optional operator/OTP credentials must remain runtime-supplied. The
+    // generator's generic string fallback produces a 32-L value that satisfies
+    // min(16), and Kubernetes must be able to inject the values pods need.
+    "scripts/compose-generate.sh": ["LOCAL_OPTIONAL_SECRET_KEYS", "OPERATOR_API_KEY", "OPERATOR_WEBHOOK_SECRET"],
+    "infra/docker-compose.stack.yml": [
+      'OTP_DELIVERY_TOKEN: "${OTP_DELIVERY_TOKEN:-}"',
+      'OPERATOR_API_KEY: "${OPERATOR_API_KEY:-}"',
+      'OPERATOR_WEBHOOK_SECRET: "${OPERATOR_WEBHOOK_SECRET:-}"',
+      'OPERATOR_LAUNCH_BASE_URL: "${OPERATOR_LAUNCH_BASE_URL:-}"',
+    ],
+    "infra/docker-compose.prod.yml": [
+      "OPERATOR_API_KEY: ${OPERATOR_API_KEY:-}",
+      "OPERATOR_WEBHOOK_SECRET: ${OPERATOR_WEBHOOK_SECRET:-}",
+      "OPERATOR_LAUNCH_BASE_URL: ${OPERATOR_LAUNCH_BASE_URL:?required}",
+    ],
+    "infra/k8s/deployments.yaml": [
+      "key: OPERATOR_API_KEY", "key: OPERATOR_WEBHOOK_SECRET", "key: OPERATOR_LAUNCH_BASE_URL",
+    ],
   };
   for (const [file, needles] of Object.entries(required)) {
     const full = path.join(root, file);
