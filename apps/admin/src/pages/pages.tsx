@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useNavigate, useLocation } from "react-router-dom";
 import { useSelector, useDispatch } from "react-redux";
-import { Badge, BrandBadge, BrandDivider, BrandLogo, Button, Card, Stat, Skeleton, ErrorState, EmptyState, ConfirmDialog, Input, ProgressBar, Icon, IconButton, useEscape, useFocusTrap, useScrollLock } from "@gp/ui";
+import { Badge, BrandBadge, BrandDivider, BrandLogo, Button, Card, Stat, Skeleton, ErrorState, EmptyState, ConfirmDialog, Input, ProgressBar, Icon, IconButton, SearchInput, useEscape, useFocusTrap, useScrollLock } from "@gp/ui";
 import {
   LogOut,
   LayoutDashboard,
@@ -566,15 +566,14 @@ export function UsersPage() {
         description="Look up an account by ID. Account changes are step-up protected and audited."
       />
       <Card className="flex flex-wrap gap-2 p-3">
-        <div className="relative min-w-[220px] flex-1">
-          <Search size={16} aria-hidden className="absolute left-3 top-1/2 -translate-y-1/2 text-[var(--text-muted)]" />
-          <input
+        <div className="min-w-[220px] flex-1">
+          <SearchInput
             value={q}
             onChange={(e) => setQ(e.target.value)}
             onKeyDown={(e) => { if (e.key === "Enter") void search(); }}
+            onClear={() => setQ("")}
             placeholder="User ID"
             aria-label="User ID"
-            className="h-12 w-full rounded-[var(--radius-input)] border border-[var(--border)] bg-[var(--surface-2)] pl-9 pr-3 text-[var(--text)] outline-none transition-shadow focus:ring-2 focus:ring-[var(--info)]"
           />
         </div>
         <Button onClick={() => void search()}><Search size={16} /> Search</Button>
@@ -1032,7 +1031,7 @@ export function SupportTicketsPage() {
               type="button"
               onClick={() => setSelectedId(t.id)}
               className={[
-                "flex w-full items-center gap-3 border-b border-[var(--hairline)] p-3 text-left transition-colors last:border-0 hover:bg-[color-mix(in_srgb,var(--text)_4%,transparent)]",
+                "flex min-h-[var(--tap-min)] w-full items-center gap-3 border-b border-[var(--hairline)] p-3 text-left transition-colors last:border-0 hover:bg-[color-mix(in_srgb,var(--text)_4%,transparent)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--border-focus)]",
                 selectedId === t.id ? "bg-[color-mix(in_srgb,var(--primary)_10%,transparent)]" : "",
               ].join(" ")}
             >

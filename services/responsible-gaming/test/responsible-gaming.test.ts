@@ -315,12 +315,17 @@ describe("age declaration", () => {
 
 describe("http surface", () => {
   let repo: FakeResponsibleGamingRepository;
-  let build: () => ReturnType<typeof buildResponsibleGamingService>;
+  let build: (fetchImpl?: typeof fetch) => ReturnType<typeof buildResponsibleGamingService>;
+
+  /** Exclusions fail closed when Auth cannot revoke sessions, so tests need a
+   * successful logout-all hop unless they are explicitly testing failure. */
+  const authOk = (async () =>
+    new Response("{}", { status: 200, headers: { "content-type": "application/json" } })) as unknown as typeof fetch;
 
   beforeEach(() => {
     repo = new FakeResponsibleGamingRepository();
-    build = () =>
-      buildResponsibleGamingService({ env, repo, now: () => NOW });
+    build = (fetchImpl = authOk) =>
+      buildResponsibleGamingService({ env, repo, now: () => NOW, fetchImpl });
   });
 
   const uuid = () => randomUUID();
@@ -336,6 +341,40 @@ describe("http surface", () => {
     expect(body.endsAt).toBeNull();
     expect(body.setBy).toBe("player");
     await app.close();
+  });
+
+  it("does not report success when Auth cannot revoke live sessions", async () => {
+    // A 201 would tell an excluded player they are safe while their socket and
+    // JWT stay live. The exclusion row is still saved, so retrying the same
+    // exclusion through the 409 path must finish the idempotent revocation.
+    const attempts: number[] = [];
+    const failingFetch = (async () => {
+      attempts.push(1);
+      return new Response("down", { status: 503 });
+    }) as unknown as typeof fetch;
+    const okFetch = (async () => {
+      attempts.push(1);
+      return new Response("{}", { status: 200, headers: { "content-type": "application/json" } });
+    }) as unknown as typeof fetch;
+
+    const id = uuid();
+    const failed = await build(failingFetch);
+    const first = await failed.app.inject({
+      method: "POST", url: "/v1/player/exclusions", headers: { "x-user-id": id },
+      payload: { type: "self_exclusion" },
+    });
+    expect(first.statusCode).toBe(502);
+    expect(first.json().error.code).toBe("SESSION_REVOCATION_FAILED");
+
+    const retried = await build(okFetch);
+    const second = await retried.app.inject({
+      method: "POST", url: "/v1/player/exclusions", headers: { "x-user-id": id },
+      payload: { type: "self_exclusion" },
+    });
+    expect(second.statusCode).toBe(409);
+    expect(attempts).toHaveLength(2); // failed once, retried on the 409 path
+    await retried.app.close();
+    await failed.app.close();
   });
 
   it("has no route that lifts a self-exclusion", async () => {
@@ -523,7 +562,7 @@ describe("http surface", () => {
       keys: async () => keys,
     };
     const cache = new DecisionCache(redis as never, 15);
-    const { app } = await buildResponsibleGamingService({ env, repo, cache, now: () => NOW });
+    const { app } = await buildResponsibleGamingService({ env, repo, cache, now: () => NOW, fetchImpl: authOk });
     const res = await app.inject({
       method: "POST", url: "/v1/player/exclusions", headers: user, payload: { type: "self_exclusion" },
     });

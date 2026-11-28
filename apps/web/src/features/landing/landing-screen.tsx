@@ -21,6 +21,7 @@ import {
   Wallet,
   X,
 } from "lucide-react";
+import { ToastViewport, type NotificationData } from "@gp/ui";
 import { AppShell } from "../../components/app-shell.js";
 import { SplashScreen } from "../auth/splash-screen.js";
 import { ART, ArtImage, Reveal, Surface } from "../../components/visual-system.js";
@@ -224,6 +225,18 @@ export function LandingScreen() {
 
   const activeLabel = SECTIONS.find((section) => section.id === activeSection)?.label ?? "Home";
 
+  // A small, explicitly simulated demo balance. Main's accessible toast
+  // viewport announces each change without stealing focus.
+  const [demoCredits, setDemoCredits] = useState(5000);
+  const [toasts, setToasts] = useState<NotificationData[]>([]);
+  const notify = (msg: string) =>
+    setToasts((current) => [
+      { id: `${Date.now()}-${Math.random().toString(36).slice(2)}`, tone: "information" as const, title: msg },
+      ...current,
+    ].slice(0, 3));
+  const dismissToast = (id: string) => setToasts((current) => current.filter((toast) => toast.id !== id));
+  const claimDemo = () => { setDemoCredits((c) => c + 500); notify("+500 demo credits added. Simulated only."); };
+
   return (
     <div className="landing min-h-full bg-[var(--bg)] text-[var(--text)]" data-scene={activeSection}>
       <a
@@ -233,9 +246,11 @@ export function LandingScreen() {
         Skip to content
       </a>
 
+      <ToastViewport toasts={toasts} onDismiss={dismissToast} duration={2400} />
+
       <header className="landing-header glass-float fixed inset-x-0 top-0 z-50" data-scrolled={scrolled}>
         <div className="mx-auto flex h-[68px] max-w-7xl items-center justify-between gap-4 px-4 sm:px-6">
-          <a href="#experience" aria-label="NeonVegas home" className="flex min-h-11 items-center">
+          <a href="#experience" aria-label="NeonVegas home" className="flex min-h-[var(--tap-min)] items-center rounded-lg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--cyan)]">
             <Brand />
           </a>
 
@@ -521,6 +536,18 @@ export function LandingScreen() {
                       <BadgeCheck size={16} className="mt-0.5 shrink-0 text-[var(--cyan)]" aria-hidden /> {line}
                     </div>
                   ))}
+                </div>
+                <div className="mt-6 border-t border-[var(--hairline)] pt-4">
+                  <p className="text-[var(--text-xs)] text-[var(--text-muted)]">
+                    Demo balance: <span className="font-mono font-bold text-[var(--cyan)]">{demoCredits.toLocaleString()}</span> simulated credits only.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={claimDemo}
+                    className="glass mt-3 inline-flex min-h-11 items-center gap-2 rounded-[var(--radius-chip)] px-5 font-display text-[var(--text-sm)] font-bold text-[var(--text)] hover:border-[var(--cyan)]"
+                  >
+                    Claim demo credits <Gift size={16} aria-hidden />
+                  </button>
                 </div>
               </Surface>
             </Reveal>

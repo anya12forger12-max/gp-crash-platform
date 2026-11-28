@@ -2,7 +2,9 @@ FROM node:20-alpine AS build
 WORKDIR /app
 COPY pnpm-lock.yaml package.json pnpm-workspace.yaml tsconfig.base.json ./
 COPY packages ./packages
-COPY services/api-gateway ./services/api-gateway
+# /docs merges every service's openapi.yaml at runtime, so the image needs all
+# of them, not just the gateway's own source.
+COPY services ./services
 RUN corepack enable && pnpm install --frozen-lockfile --filter @gp/api-gateway...
 # build THIS service. The previous images ran `pnpm --filter <other> build`, so
 # the artifact this container starts was never produced inside it.

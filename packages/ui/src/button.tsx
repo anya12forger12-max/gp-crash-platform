@@ -110,6 +110,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
       data-state={feedback}
       className={buttonClasses({ variant: resolvedVariant, size, fullWidth, iconOnly: iconOnly || resolvedVariant === "icon" || resolvedVariant === "fab", className })}
       {...rest}
+      aria-label={iconOnly ? rest["aria-label"] ?? "Action" : rest["aria-label"]}
     >
       <span aria-hidden className="ds-button__sheen" />
       <span className="relative inline-flex items-center justify-center gap-2">
@@ -119,6 +120,8 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
         {leftIcon ? <Icon name={leftIcon} size={16} /> : null}
         {children}
         {rightIcon ? <Icon name={rightIcon} size={16} /> : null}
+        {feedback === "success" ? <span className="sr-only">Success</span> : null}
+        {feedback === "error" ? <span className="sr-only">Failed</span> : null}
       </span>
     </button>
   );

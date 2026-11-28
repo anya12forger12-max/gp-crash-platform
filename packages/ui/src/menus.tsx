@@ -160,7 +160,7 @@ export const MenuItem = forwardRef<HTMLButtonElement, MenuItemProps>(function Me
       role={resolvedRole}
       disabled={disabled}
       aria-checked={checked !== undefined ? checked : undefined}
-      aria-selected={!isCheckbox ? selected === true : undefined}
+      data-selected={!isCheckbox && selected ? "" : undefined}
       aria-keyshortcuts={shortcut || undefined}
       data-ds-menu-control=""
       data-danger={danger ? "" : undefined}
@@ -494,15 +494,14 @@ export function NotificationMenu({ count, items, onMarkAllRead }: NotificationMe
   const visibleCount = Math.max(0, Math.trunc(count));
   return (
     <DropdownMenu
-      label="Notifications"
+      label={visibleCount > 0 ? `Notifications, ${visibleCount} unread` : "Notifications"}
       trigger={
         <span className="inline-flex min-w-0 items-center gap-[var(--space-2)]">
           <Icon name="notifications" aria-hidden />
-          <span>Notifications</span>
+          <span aria-hidden>Notifications</span>
           {visibleCount > 0 ? (
             <>
               <span aria-hidden className="ds-unread" />
-              <span className="sr-only">{visibleCount} unread</span>
               <span aria-hidden className="brand-badge">{visibleCount}</span>
             </>
           ) : null}

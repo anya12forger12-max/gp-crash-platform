@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { Input } from "@gp/ui";
 import { useSelector } from "react-redux";
 import { Send } from "lucide-react";
 import { EmptyState, MaskedName } from "@gp/ui";
@@ -89,13 +90,13 @@ export function ChatPanel() {
         ) : null}
       </div>
       <div className="flex items-center gap-2 border-t border-[var(--border)] p-2">
-        <input
+        <Input
           value={text}
           onChange={(e) => setText(e.target.value.slice(0, 200))}
           onKeyDown={(e) => { if (e.key === "Enter") send(); }}
           placeholder="Message…"
           aria-label="Chat message"
-          className="h-11 flex-1 rounded-[var(--radius-input)] border border-[var(--border)] bg-[var(--surface-2)] px-3"
+          className="flex-1"
         />
         <span className="text-[var(--text-xs)] text-[var(--text-muted)]">{text.length}/200</span>
         <button

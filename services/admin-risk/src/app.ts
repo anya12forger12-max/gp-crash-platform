@@ -66,7 +66,7 @@ export async function buildAdminService(opts: AdminAppBuildOptions): Promise<Fas
   const app = Fastify({ logger: { level: env.LOG_LEVEL } });
   registerErrorHandler(app);
 
-  const authApi = new AuthInternalClient(env.AUTH_URL, env.SERVICE_TOKEN);
+  const authApi = new AuthInternalClient(env.AUTH_URL, env.SERVICE_TOKEN, opts.fetchImpl ?? fetch);
   const walletApi = env.WALLET_URL ? new WalletInternalClient(env.WALLET_URL, env.SERVICE_TOKEN) : null;
   const gameApi = env.GAME_URL ? new GameInternalClient(env.GAME_URL, env.SERVICE_TOKEN) : null;
   const paymentApi = env.PAYMENT_URL ? new PaymentInternalClient(env.PAYMENT_URL, env.SERVICE_TOKEN, opts.fetchImpl ?? fetch) : null;
@@ -683,8 +683,20 @@ export async function buildAdminService(opts: AdminAppBuildOptions): Promise<Fas
 
 interface InternalResponse<T> { success?: boolean; data?: T; error?: unknown }
 
+// Peer paths are assembled from operator-supplied identifiers. encodeURIComponent
+// leaves dots untouched, so also encode them to prevent ".." from becoming a URL
+// dot-segment after the peer client builds the final URL.
+function peerSegment(value: string): string {
+  return encodeURIComponent(value).replace(/\./g, "%2E");
+}
+
 async function internalRequest<T>(method: "GET" | "POST" | "PATCH", baseUrl: string | undefined, path: string, token: string, body?: unknown, fetchImpl: typeof fetch = fetch): Promise<T | null> {
   if (!baseUrl) return null;
+  // Defence in depth: never let a peer path alter the endpoint structure, even
+  // if a future caller forgets to use peerSegment(). The query string is
+  // intentional for ticket filtering, so only inspect the path portion.
+  const pathname = path.split("?", 1)[0] ?? "";
+  if (/(^|\/)\.\.(\/|$|\\)/.test(pathname) || pathname.includes("\\")) return null;
   const url = `${baseUrl.replace(/\/$/, "")}${path}`;
   try {
     const res = await fetchImpl(url, {
@@ -705,22 +717,22 @@ async function internalRequest<T>(method: "GET" | "POST" | "PATCH", baseUrl: str
 }
 
 export class AuthInternalClient {
-  constructor(private readonly base: string | undefined, private readonly token: string) {}
+  constructor(private readonly base: string | undefined, private readonly token: string, private readonly fetchImpl: typeof fetch = fetch) {}
 
   async getUser(id: string): Promise<Record<string, unknown> | null> {
-    return internalRequest<{ user: Record<string, unknown> }>("GET", this.base, `/internal/users/${id}`, this.token).then((d) => d?.user ?? null);
+    return internalRequest<{ user: Record<string, unknown> }>("GET", this.base, `/internal/users/${peerSegment(id)}`, this.token, undefined, this.fetchImpl).then((d) => d?.user ?? null);
   }
   async getUserDevices(id: string): Promise<unknown[]> {
-    return internalRequest<{ devices: unknown[] }>("GET", this.base, `/internal/users/${id}/devices`, this.token).then((d) => d?.devices ?? []);
+    return internalRequest<{ devices: unknown[] }>("GET", this.base, `/internal/users/${peerSegment(id)}/devices`, this.token, undefined, this.fetchImpl).then((d) => d?.devices ?? []);
   }
   async getUserIdsForDevice(deviceId: string): Promise<string[]> {
-    return internalRequest<{ userIds: string[] }>("GET", this.base, `/internal/devices/${deviceId}/users`, this.token).then((d) => d?.userIds ?? []);
+    return internalRequest<{ userIds: string[] }>("GET", this.base, `/internal/devices/${peerSegment(deviceId)}/users`, this.token, undefined, this.fetchImpl).then((d) => d?.userIds ?? []);
   }
   async setUserStatus(id: string, status: string): Promise<boolean> {
-    return (await internalRequest("PATCH", this.base, `/internal/users/${id}/status`, this.token, { status })) !== null;
+    return (await internalRequest("PATCH", this.base, `/internal/users/${peerSegment(id)}/status`, this.token, { status }, this.fetchImpl)) !== null;
   }
   async logoutAll(id: string): Promise<boolean> {
-    return (await internalRequest("POST", this.base, `/internal/users/${id}/logout-all`, this.token)) !== null;
+    return (await internalRequest("POST", this.base, `/internal/users/${peerSegment(id)}/logout-all`, this.token, undefined, this.fetchImpl)) !== null;
   }
 }
 
@@ -728,7 +740,7 @@ export class WalletInternalClient {
   constructor(private readonly base: string, private readonly token: string) {}
 
   async getWallet(userId: string): Promise<Record<string, unknown> | null> {
-    return internalRequest<{ wallet: Record<string, unknown> }>("GET", this.base, `/internal/wallet/${userId}`, this.token).then((d) => d?.wallet ?? null);
+    return internalRequest<{ wallet: Record<string, unknown> }>("GET", this.base, `/internal/wallet/${peerSegment(userId)}`, this.token).then((d) => d?.wallet ?? null);
   }
 }
 
@@ -739,10 +751,10 @@ export class GameInternalClient {
     return internalRequest("GET", this.base, "/internal/stats/live", this.token);
   }
   async getRoundExposure(roundId: string): Promise<string | null> {
-    return internalRequest<{ exposure: string }>("GET", this.base, `/internal/rounds/${roundId}/exposure`, this.token).then((d) => d?.exposure ?? null);
+    return internalRequest<{ exposure: string }>("GET", this.base, `/internal/rounds/${peerSegment(roundId)}/exposure`, this.token).then((d) => d?.exposure ?? null);
   }
   async countRoundBets(roundId: string): Promise<number | null> {
-    return internalRequest<{ count: number }>("GET", this.base, `/internal/rounds/${roundId}/bets/count`, this.token).then((d) => d?.count ?? null);
+    return internalRequest<{ count: number }>("GET", this.base, `/internal/rounds/${peerSegment(roundId)}/bets/count`, this.token).then((d) => d?.count ?? null);
   }
 }
 
@@ -787,7 +799,7 @@ export class OtaInternalClient {
     return (await internalRequest("POST", this.base, "/internal/bundles", this.token, bundle, this.fetchImpl)) !== null;
   }
   async setBundleActive(id: string, active: boolean): Promise<boolean> {
-    return (await internalRequest("PATCH", this.base, `/internal/bundles/${id}`, this.token, { active }, this.fetchImpl)) !== null;
+    return (await internalRequest("PATCH", this.base, `/internal/bundles/${peerSegment(id)}`, this.token, { active }, this.fetchImpl)) !== null;
   }
 }
 
@@ -808,29 +820,29 @@ export class SupportInternalClient {
   }
 
   async getTicket(id: string): Promise<{ ticket: unknown; messages: unknown[] } | null> {
-    return internalRequest("GET", this.base, `/internal/tickets/${id}`, this.token, undefined, this.fetchImpl);
+    return internalRequest("GET", this.base, `/internal/tickets/${peerSegment(id)}`, this.token, undefined, this.fetchImpl);
   }
 
   async viewTicket(id: string, justification: string): Promise<{ ticket: unknown; messages: unknown[] } | null> {
-    return internalRequest("POST", this.base, `/internal/tickets/${id}/view`, this.token, { justification }, this.fetchImpl);
+    return internalRequest("POST", this.base, `/internal/tickets/${peerSegment(id)}/view`, this.token, { justification }, this.fetchImpl);
   }
 
   async addReply(id: string, body: string): Promise<{ message: unknown } | null> {
-    return internalRequest("POST", this.base, `/internal/tickets/${id}/reply`, this.token, { body }, this.fetchImpl);
+    return internalRequest("POST", this.base, `/internal/tickets/${peerSegment(id)}/reply`, this.token, { body }, this.fetchImpl);
   }
 
   async assignTicket(id: string, adminId: string): Promise<{ ticket: unknown } | null> {
-    return internalRequest("POST", this.base, `/internal/tickets/${id}/assign`, this.token, { adminId }, this.fetchImpl);
+    return internalRequest("POST", this.base, `/internal/tickets/${peerSegment(id)}/assign`, this.token, { adminId }, this.fetchImpl);
   }
 
   async changeStatus(id: string, status: string, resolutionNote: string): Promise<{ ticket: unknown } | null> {
     const body: Record<string, unknown> = { status };
     if (resolutionNote) body.resolutionNote = resolutionNote;
-    return internalRequest("PATCH", this.base, `/internal/tickets/${id}/status`, this.token, body, this.fetchImpl);
+    return internalRequest("PATCH", this.base, `/internal/tickets/${peerSegment(id)}/status`, this.token, body, this.fetchImpl);
   }
 
   async escalateTicket(id: string, note: string): Promise<{ ticket: unknown } | null> {
-    return internalRequest("POST", this.base, `/internal/tickets/${id}/escalate`, this.token, { note }, this.fetchImpl);
+    return internalRequest("POST", this.base, `/internal/tickets/${peerSegment(id)}/escalate`, this.token, { note }, this.fetchImpl);
   }
 }
 

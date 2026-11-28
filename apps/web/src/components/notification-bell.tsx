@@ -30,7 +30,7 @@ export function NotificationBell({
       aria-controls="notification-panel"
       aria-expanded={expanded}
       onClick={onOpen}
-      className="glass relative grid h-11 w-11 shrink-0 place-items-center rounded-[var(--radius-input)] text-[var(--text)] transition-colors hover:border-[var(--primary)]"
+      className="glass relative grid h-11 w-11 shrink-0 place-items-center rounded-[var(--radius-input)] text-[var(--text)] transition-colors hover:border-[var(--primary)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--border-focus)]"
     >
       <Bell size={20} />
       {unreadCount > 0 ? (

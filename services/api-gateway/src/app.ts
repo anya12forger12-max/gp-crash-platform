@@ -1,5 +1,7 @@
 import { canonicalClientIp, parseTrustedProxies, registerErrorHandler, fetchWithTimeout } from "@gp/config";
 import { randomUUID } from "node:crypto";
+import { fileURLToPath } from "node:url";
+import { parse as parseYaml } from "yaml";
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
 import cors, { type FastifyCorsOptions } from "@fastify/cors";
 import helmet from "@fastify/helmet";
@@ -43,6 +45,9 @@ const PUBLIC_PATHS = new Set<string>([
   "/api/get-year-history",
   "/socket.io",
   "/socket.io/",
+  // Documented public contract endpoint (docs/specs/02_API.md); it contains no
+  // player data. A bearer gate here made the published API surface unreadable.
+  "/docs",
 ]);
 
 /**
@@ -230,6 +235,72 @@ function deny(
     },
   };
   return reply.code(status).send(body);
+}
+
+interface OpenApiDoc {
+  openapi?: string;
+  info?: Record<string, unknown>;
+  servers?: unknown[];
+  paths?: Record<string, Record<string, unknown>>;
+  components?: Record<string, Record<string, unknown>>;
+  tags?: Array<{ name: string; [key: string]: unknown }>;
+}
+
+let openApiJson: Promise<Record<string, unknown>> | null = null;
+
+/**
+ * docs/specs/02_API.md requires one OpenAPI document at `/docs`. The per-service
+ * YAML files are the source of truth; merge them instead of duplicating a spec
+ * that drifts the moment an endpoint changes. Resolve paths from this module,
+ * not process.cwd(): the image runs from /app while tests run from the package.
+ */
+async function consolidatedOpenApi(): Promise<Record<string, unknown>> {
+  if (openApiJson) return openApiJson;
+  openApiJson = (async () => {
+    const { readdir, readFile } = await import("node:fs/promises");
+    const { join } = await import("node:path");
+    const root = fileURLToPath(new URL("../../..", import.meta.url));
+    const merged: Required<Pick<OpenApiDoc, "openapi" | "info" | "servers" | "paths" | "components" | "tags">> = {
+      openapi: "3.0.3",
+      info: {
+        title: "GP Platform API",
+        version: "0.1.0",
+        description: "Consolidated gateway and service API surface; per-service openapi.yaml files remain authoritative.",
+      },
+      servers: [{ url: "http://localhost:8080" }],
+      paths: {},
+      components: {},
+      tags: [],
+    };
+    for (const entry of await readdir(join(root, "services"), { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue;
+      let text: string;
+      try {
+        text = await readFile(join(root, "services", entry.name, "openapi.yaml"), "utf-8");
+      } catch {
+        continue;
+      }
+      const spec = parseYaml(text) as OpenApiDoc | null;
+      if (!spec || typeof spec !== "object") continue;
+      for (const [path, operations] of Object.entries(spec.paths ?? {})) {
+        merged.paths[path] = { ...(merged.paths[path] ?? {}), ...operations };
+      }
+      for (const [section, values] of Object.entries(spec.components ?? {})) {
+        if (!values || typeof values !== "object") continue;
+        merged.components[section] = { ...(merged.components[section] ?? {}), ...values };
+      }
+      for (const tag of spec.tags ?? []) {
+        if (tag && typeof tag.name === "string" && !merged.tags.some((t) => t.name === tag.name)) {
+          merged.tags.push(tag);
+        }
+      }
+    }
+    return merged as unknown as Record<string, unknown>;
+  })().catch((err: unknown) => {
+    openApiJson = null;
+    throw err;
+  });
+  return openApiJson;
 }
 
 /** Outbound fetch-based proxy (overridable in tests via opts.proxy). */
@@ -564,26 +635,14 @@ export async function buildGateway(opts: GatewayBuildOptions): Promise<FastifyIn
   app.get("/ready", healthHandler);
   app.get("/v1/health", healthHandler);
 
-  // Consolidated OpenAPI spec (REST DoD #4). Serves the gateway's own spec;
-  // upstream specs live in each service's openapi.yaml and are linked here.
-  // Read the spec once, not on every docs request. undefined means "not read
-  // yet", null means "absent"; both are cheap to serve from memory afterwards.
-  let openApiSpec: string | null | undefined;
+  // Consolidated OpenAPI spec (REST DoD #4), assembled from the service specs.
   app.get("/docs", async (_req, reply) => {
-    if (openApiSpec === undefined) {
-      const { readFile } = await import("node:fs/promises");
-      const { join } = await import("node:path");
-      try {
-        openApiSpec = await readFile(join(process.cwd(), "openapi.yaml"), "utf-8");
-      } catch {
-        openApiSpec = null;
-      }
+    try {
+      const spec = await consolidatedOpenApi();
+      return reply.header("content-type", "application/json; charset=utf-8").code(200).send(spec);
+    } catch {
+      return deny(reply, 503, ERROR_CODES.SERVICE_UNAVAILABLE, "OpenAPI spec unavailable");
     }
-    if (openApiSpec === null) {
-      return reply.code(404).send({ error: { code: "NOT_FOUND", message: "OpenAPI spec not found" } });
-    }
-    reply.header("content-type", "application/yaml");
-    return reply.code(200).send(openApiSpec);
   });
 
   /**

@@ -465,19 +465,20 @@ export function GameOverlay({ open, title, children, onClose, className = "" }: 
   const titleId = useId();
   useEscape(onClose ?? NOOP, open && Boolean(onClose));
   useScrollLock(open);
-  useFocusTrap(panelRef, open);
+  /* A non-dismissible overlay must not become a keyboard trap. */
+  useFocusTrap(panelRef, open && Boolean(onClose));
   if (!open) return null;
   return (
     <div className="fixed inset-0 z-[var(--z-modal)] grid place-items-center p-[var(--space-4)] motion-reduce:transition-none">
       {onClose ? (
-        <button type="button" aria-label="Close overlay" onClick={onClose} className="ds-backdrop ds-focusable" />
+        <button type="button" tabIndex={-1} aria-label="Close overlay" onClick={onClose} className="ds-backdrop" />
       ) : (
         <div aria-hidden className="ds-backdrop" />
       )}
       <div
         ref={panelRef}
         role="dialog"
-        aria-modal="true"
+        aria-modal={onClose ? true : undefined}
         aria-labelledby={titleId}
         data-variant="game"
         className={["ds-dialog ds-focusable", className].filter(Boolean).join(" ")}

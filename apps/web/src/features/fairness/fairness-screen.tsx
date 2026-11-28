@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Card } from "@gp/ui";
+import { Card, Input } from "@gp/ui";
 
 import { endpoints } from "../../api/client.js";
 import { verifyServerSeed } from "./verify.js";
@@ -104,31 +104,27 @@ export function FairnessScreen() {
 
       <Card className="mt-4 p-4">
         <h2 className="text-sm font-semibold text-[var(--text-2xl)]">2. Verify the revealed seed</h2>
-        <label className="mt-2 block text-xs text-[var(--text-muted)]" htmlFor="revealed-seed">
-          Revealed server seed
-        </label>
-        <input
+        <Input
+          label="Revealed server seed"
           id="revealed-seed"
           data-testid="revealed-seed"
-          className="mt-1 w-full rounded-lg border border-[var(--border)] bg-[var(--surface-2)] px-3 py-2 font-mono text-sm"
           value={seed}
           onChange={(e) => setSeed(e.target.value)}
           placeholder="the seed revealed for that round"
           autoComplete="off"
           spellCheck={false}
+          className="mt-2"
         />
-        <label className="mt-3 block text-xs text-[var(--text-muted)]" htmlFor="expected-commitment">
-          Commitment recorded above
-        </label>
-        <input
+        <Input
+          label="Commitment recorded above"
           id="expected-commitment"
           data-testid="expected-commitment"
-          className="mt-1 w-full rounded-lg border border-[var(--border)] bg-[var(--surface-2)] px-3 py-2 font-mono text-sm"
           value={commitment}
           onChange={(e) => setCommitment(e.target.value)}
           placeholder="64-character SHA-256 hex"
           autoComplete="off"
           spellCheck={false}
+          className="mt-3"
         />
         <button
           type="button"

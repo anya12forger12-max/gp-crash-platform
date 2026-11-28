@@ -136,9 +136,22 @@
   --dur-sheet: 250ms;
   --dur-slow: 600ms;
   --dur-cinematic: 720ms;
+  /* ambient loops are motion too — keep their timing in the same vocabulary */
+  --dur-ambient-fast: 1.6s;
+  --dur-ambient: 6s;
+  --dur-ambient-slow: 9s;
+  --dur-pulse: 2.4s;
+  --dur-pulse-slow: 3.5s;
+  --dur-spin-slow: 18s;
+  --dur-dash: 1s;
+  --dur-fade-up: 420ms;
+  --dur-pop: 360ms;
   --ease-standard: cubic-bezier(0.2, 0.8, 0.2, 1);
   --ease-emphasized: cubic-bezier(0.16, 1, 0.3, 1);
   --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --ease-linear: linear;
+  --ease-loop: ease-in-out;
+  --ease-out: ease-out;
   --ease: var(--ease-emphasized);
 
   /* focus and stacking are reserved, never ad-hoc */

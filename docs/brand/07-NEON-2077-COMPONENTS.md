@@ -75,3 +75,12 @@ All components are exported from `@gp/ui`.
   roles/actions, data states, charts, breadcrumbs and the game HUD shell.
 - Responsive QA targets: 3840×2160, 2560×1440, 1920×1080, 1440×900, 768×1024,
   390×844 and 360×800, in dark/light/aviator themes and with reduced motion.
+
+## Completion pass (post-merge hardening)
+
+- **Token bridge:** `tailwind-preset.cjs` aliases DS surface/glass/focus/text tokens and tokenizes animation durations/easings; `tokens.css` adds ambient/pulse/easing vars; `motion.ts` aligns with CSS durations.
+- **A11y hardening:** Tabs/Switch 44px targets; Dialog described-by/backdrop inert; Sheet always closable; ConfirmDialog body described; Checkbox description linked; OtpInput keyboard/paste/refs/error wiring; GameOverlay focus trap only when closable; interactive Card keyboard activation; NavList tab order preserved; collapsed Sidebar labels `sr-only`.
+- **Notifications/menus:** ToastViewport passes duration and avoids competing viewport live region (toasts keep own roles); NotificationCenter applies tone/icon; MenuItem no invalid `aria-selected`; NotificationMenu accessible unread label; RankingIndicator role+tap target.
+- **Interactions:** magnetic/tilt subscribe to reactive reduced-motion/fine-pointer media queries; click-outside dismisses on focusin; overlay position updates on resize/scroll.
+- **Real-screen adoption:** raw form controls replaced with `@gp/ui` Input/DateInput/SearchInput in wallet, fairness, responsible-gaming, crash auto-cashout/autoplay, chat; landing local toast uses `ToastViewport`; progression uses `ProgressBar`; admin search/ticket rows/guard CTA and web support/auth/breadcrumb/notification tap targets hardened; notification panel uses shared `Sheet`.
+- **Known remaining gaps:** `packages/ui/src/game-ui.tsx` has no safe app adoption yet (needs additive presentational wiring without changing gameplay/data/testids); some marketing/admin surfaces still contain hardcoded colors/legacy styles; full 7-size visual QA and doc screenshots should be rerun after any further HUD migration.

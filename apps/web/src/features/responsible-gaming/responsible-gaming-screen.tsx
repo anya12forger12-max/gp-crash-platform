@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Badge, Button, Card, ConfirmDialog, SectionTitle } from "@gp/ui";
+import { Badge, Button, Card, ConfirmDialog, DateInput, Input, SectionTitle } from "@gp/ui";
 
 import {
   endpoints,
@@ -252,17 +252,13 @@ export function ResponsibleGamingScreen() {
         </p>
 
         <div className="mt-3 flex flex-wrap items-end gap-2 rounded-lg border border-[var(--border)] bg-[var(--surface-2)] p-3">
-          <label className="text-xs text-[var(--text-muted)]">
-            Date of birth
-            <input
-              data-testid="date-of-birth"
-              type="date"
-              className="mt-1 block rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 font-mono text-sm"
-              value={dateOfBirth}
-              onChange={(e) => setDateOfBirth(e.target.value)}
-              disabled={busy}
-            />
-          </label>
+          <DateInput
+            label="Date of birth"
+            data-testid="date-of-birth"
+            value={dateOfBirth}
+            onChange={(e) => setDateOfBirth(e.target.value)}
+            disabled={busy}
+          />
           <Button data-testid="verify-age" size="sm" disabled={busy || !dateOfBirth} onClick={() => void verifyAge()}>
             Submit age declaration
           </Button>
@@ -273,42 +269,33 @@ export function ResponsibleGamingScreen() {
         </div>
 
         <div className="mt-3 grid gap-2 sm:grid-cols-3">
-          <label className="text-xs text-[var(--text-muted)]">
-            Daily deposit limit
-            <input
-              data-testid="deposit-limit"
-              className="mt-1 w-full rounded-lg border border-[var(--border)] bg-[var(--surface-2)] px-2 py-1.5 font-mono text-sm"
-              value={depositLimit}
-              onChange={(e) => setDepositLimit(e.target.value)}
-              placeholder="e.g. 50.00000000"
-              inputMode="decimal"
-              autoComplete="off"
-            />
-          </label>
-          <label className="text-xs text-[var(--text-muted)]">
-            Weekly loss limit
-            <input
-              data-testid="loss-limit"
-              className="mt-1 w-full rounded-lg border border-[var(--border)] bg-[var(--surface-2)] px-2 py-1.5 font-mono text-sm"
-              value={lossLimit}
-              onChange={(e) => setLossLimit(e.target.value)}
-              placeholder="e.g. 100.00000000"
-              inputMode="decimal"
-              autoComplete="off"
-            />
-          </label>
-          <label className="text-xs text-[var(--text-muted)]">
-            Session length (5–1440 min)
-            <input
-              data-testid="session-limit"
-              className="mt-1 w-full rounded-lg border border-[var(--border)] bg-[var(--surface-2)] px-2 py-1.5 font-mono text-sm"
-              value={sessionMinutes}
-              onChange={(e) => setSessionMinutes(e.target.value)}
-              placeholder="e.g. 60"
-              inputMode="numeric"
-              autoComplete="off"
-            />
-          </label>
+          <Input
+            label="Daily deposit limit"
+            data-testid="deposit-limit"
+            value={depositLimit}
+            onChange={(e) => setDepositLimit(e.target.value)}
+            placeholder="e.g. 50.00000000"
+            inputMode="decimal"
+            autoComplete="off"
+          />
+          <Input
+            label="Weekly loss limit"
+            data-testid="loss-limit"
+            value={lossLimit}
+            onChange={(e) => setLossLimit(e.target.value)}
+            placeholder="e.g. 100.00000000"
+            inputMode="decimal"
+            autoComplete="off"
+          />
+          <Input
+            label="Session length (5–1440 min)"
+            data-testid="session-limit"
+            value={sessionMinutes}
+            onChange={(e) => setSessionMinutes(e.target.value)}
+            placeholder="e.g. 60"
+            inputMode="numeric"
+            autoComplete="off"
+          />
         </div>
         <Button className="mt-3" onClick={() => void saveLimits()} disabled={busy} data-testid="save-limits">
           Tighten my limits

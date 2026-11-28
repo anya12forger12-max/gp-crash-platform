@@ -4,7 +4,7 @@ import { useBetting, type BetResult } from "../../realtime/RealtimeProvider.js";
 import { realtimeSocket } from "../../realtime/socket.js";
 import { newIdempotencyKey } from "../../realtime/socket.js";
 import { useDispatch, useSelector } from "react-redux";
-import { Button, AmountInput, Card, Multiplier, Badge, Chip, EmptyState, Switch } from "@gp/ui";
+import { Button, AmountInput, Card, Multiplier, Badge, Chip, EmptyState, Input, Switch } from "@gp/ui";
 // Leaf import only -- the shared-types barrel pulls in server HMAC helpers.
 import { toDecimal } from "@gp/shared-types/money";
 import { ChatPanel } from "../chat/chat-panel.js";
@@ -185,6 +185,11 @@ export function CrashScreen() {
   const recent = useSelector((s: RootState) => s.session.recentCrashPoints);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const rendererRef = useRef<CrashRenderer | null>(null);
+  // Some WebViews and headless browsers have no usable WebGL context. Pixi
+  // rejects `Application.init()` there; without a catch that became an
+  // unhandled rejection and an empty black canvas. The live HUD is plain DOM,
+  // so the round stays fully playable -- only the flight drawing is skipped.
+  const [canvasFailed, setCanvasFailed] = useState(false);
   const [tab, setTab] = useState<FeedTab>("all");
   const [guideOpen, setGuideOpen] = useState(false);
   const [autoplay, setAutoplay] = useState<AutoPlayConfig>(DEFAULT_AUTOPLAY);
@@ -325,6 +330,10 @@ export function CrashScreen() {
         });
         renderer.tickEffects(performance.now());
       });
+    }).catch(() => {
+      // WebGL/WebGPU unavailable: keep the DOM HUD authoritative and show a
+      // calm fallback instead of a blank canvas plus an unhandled rejection.
+      if (!disposed) setCanvasFailed(true);
     });
     return () => {
       disposed = true;
@@ -924,6 +933,16 @@ export function CrashScreen() {
         style={{ height: "42vh", minHeight: 220 }}
       >
         <canvas ref={canvasRef} className="block h-full w-full" />
+        {canvasFailed ? (
+          <div className="pointer-events-none absolute inset-0 grid place-items-center bg-[radial-gradient(circle_at_50%_120%,color-mix(in_srgb,var(--primary)_28%,transparent),transparent_65%)]">
+            <div className="text-center">
+              <div aria-hidden className="text-4xl opacity-70">✈</div>
+              <p className="mt-1 text-xs text-[var(--text-muted)]">
+                Flight animation unavailable here — live multiplier is shown above.
+              </p>
+            </div>
+          </div>
+        ) : null}
         <div aria-hidden className="pointer-events-none absolute -right-16 -top-16 h-48 w-48 rounded-full bg-[var(--primary)] opacity-20 blur-3xl" />
         <div className="pointer-events-none absolute inset-x-0 top-0 flex items-start justify-between gap-2 p-3">
           <div className="flex items-center gap-2">
@@ -1058,7 +1077,7 @@ export function CrashScreen() {
         </div>
         {autoCashout ? (
           <div className="flex items-center gap-2">
-            <input
+            <Input
               inputMode="decimal"
               value={autoAt}
               onChange={(e) => {
@@ -1067,7 +1086,7 @@ export function CrashScreen() {
                 setAutoAt(e.target.value.replace(/[^\d.]/g, ""));
               }}
               aria-label="Auto cash-out multiplier"
-              className="tabular-nums h-11 flex-1 rounded-[var(--radius-input)] border border-[var(--border)] bg-[var(--surface-2)] px-3 text-[var(--text-base)] font-bold"
+              className="flex-1 [&_input]:font-bold"
             />
             <span className="text-[var(--text-sm)] text-[var(--text-muted)]">×</span>
           </div>
@@ -1148,14 +1167,14 @@ export function CrashScreen() {
           </div>
           {secondAutoCashout ? (
             <div className="flex items-center gap-2">
-              <input
+              <Input
                 inputMode="decimal"
                 value={secondAutoAt}
                 onChange={(e) => {
                   setSecondAutoAt(e.target.value.replace(/[^\d.]/g, ""));
                 }}
                 aria-label="Second auto cash-out multiplier"
-                className="tabular-nums h-11 flex-1 rounded-[var(--radius-input)] border border-[var(--border)] bg-[var(--surface-2)] px-3 text-[var(--text-base)] font-bold"
+                className="flex-1 [&_input]:font-bold"
               />
               <span className="text-[var(--text-sm)] text-[var(--text-muted)]">×</span>
             </div>

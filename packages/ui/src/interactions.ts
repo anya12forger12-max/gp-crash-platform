@@ -6,7 +6,7 @@ import {
   type MutableRefObject,
   type RefObject,
 } from "react";
-import { isFinePointer, matchMediaOrNull, prefersReducedMotion } from "./motion.js";
+import { matchMediaOrNull } from "./motion.js";
 
 /** Keep a value subscribed to `prefers-reduced-motion`. */
 export function useReducedMotion(): boolean {
@@ -25,8 +25,10 @@ export function useReducedMotion(): boolean {
 /** Subtle magnetic attraction for premium desktop buttons. */
 export function useMagnetic(strength = 0.18, enabled = true): MutableRefObject<HTMLElement | null> {
   const ref = useRef<HTMLElement | null>(null);
+  const reduced = useReducedMotion();
+  const fine = useMediaQuery("(hover: hover) and (pointer: fine)");
   useEffect(() => {
-    if (!enabled || prefersReducedMotion() || !isFinePointer()) return;
+    if (!enabled || reduced || !fine) return;
     const el = ref.current;
     if (!el) return;
     let raf = 0;
@@ -53,15 +55,17 @@ export function useMagnetic(strength = 0.18, enabled = true): MutableRefObject<H
       el.removeEventListener("pointerleave", onLeave);
       el.style.transform = "";
     };
-  }, [enabled, strength]);
+  }, [enabled, strength, reduced, fine]);
   return ref;
 }
 
 /** Pointer-driven 3D tilt for cards and premium surfaces. */
 export function useTilt(max = 8, enabled = true): MutableRefObject<HTMLElement | null> {
   const ref = useRef<HTMLElement | null>(null);
+  const reduced = useReducedMotion();
+  const fine = useMediaQuery("(hover: hover) and (pointer: fine)");
   useEffect(() => {
-    if (!enabled || prefersReducedMotion() || !isFinePointer()) return;
+    if (!enabled || reduced || !fine) return;
     const el = ref.current;
     if (!el) return;
     let raf = 0;
@@ -98,7 +102,7 @@ export function useTilt(max = 8, enabled = true): MutableRefObject<HTMLElement |
       el.style.removeProperty("--glare-x");
       el.style.removeProperty("--glare-y");
     };
-  }, [enabled, max]);
+  }, [enabled, max, reduced, fine]);
   return ref;
 }
 
@@ -119,21 +123,24 @@ export function useMediaQuery(query: string): boolean {
 /** Dismiss overlays and menus without shipping a second implementation. */
 export function useClickOutside<T extends HTMLElement>(
   ref: RefObject<T>,
-  handler: (event: MouseEvent | TouchEvent) => void,
+  handler: (event: Event) => void,
   active = true,
 ): void {
   useEffect(() => {
     if (!active) return;
-    const onPointer = (event: MouseEvent | TouchEvent) => {
+    const onOutside = (event: Event) => {
       const node = ref.current;
       const target = event.target as Node | null;
       if (node && target && !node.contains(target)) handler(event);
     };
-    document.addEventListener("mousedown", onPointer);
-    document.addEventListener("touchstart", onPointer);
+    document.addEventListener("mousedown", onOutside);
+    document.addEventListener("touchstart", onOutside);
+    /* Keyboard focus leaving the menu should dismiss it too. */
+    document.addEventListener("focusin", onOutside);
     return () => {
-      document.removeEventListener("mousedown", onPointer);
-      document.removeEventListener("touchstart", onPointer);
+      document.removeEventListener("mousedown", onOutside);
+      document.removeEventListener("touchstart", onOutside);
+      document.removeEventListener("focusin", onOutside);
     };
   }, [ref, handler, active]);
 }
@@ -163,20 +170,29 @@ export function useListNavigation(
 export function useOverlayPosition(
   anchor: RefObject<HTMLElement>,
   open: boolean,
-  size = { width: 260, height: 320 },
+  size = { width: 280, height: 384 },
 ): { top: number; left: number } {
   const [position, setPosition] = useState({ top: 0, left: 0 });
   useEffect(() => {
     if (!open) return;
-    const el = anchor.current;
-    if (!el) return;
-    const rect = el.getBoundingClientRect();
-    const gap = 6;
-    const top = rect.bottom + gap + size.height > window.innerHeight
-      ? Math.max(gap, rect.top - gap - size.height)
-      : rect.bottom + gap;
-    const left = Math.min(Math.max(gap, rect.left), Math.max(gap, window.innerWidth - size.width - gap));
-    setPosition({ top, left });
+    const update = () => {
+      const el = anchor.current;
+      if (!el) return;
+      const rect = el.getBoundingClientRect();
+      const gap = 6;
+      const top = rect.bottom + gap + size.height > window.innerHeight
+        ? Math.max(gap, rect.top - gap - size.height)
+        : rect.bottom + gap;
+      const left = Math.min(Math.max(gap, rect.left), Math.max(gap, window.innerWidth - size.width - gap));
+      setPosition({ top, left });
+    };
+    update();
+    window.addEventListener("resize", update);
+    window.addEventListener("scroll", update, true);
+    return () => {
+      window.removeEventListener("resize", update);
+      window.removeEventListener("scroll", update, true);
+    };
   }, [anchor, open, size.width, size.height]);
   return position;
 }

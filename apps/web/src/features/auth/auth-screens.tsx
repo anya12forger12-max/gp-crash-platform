@@ -58,9 +58,32 @@ const RETURN_PREFIXES = [
 export function authReturnPath(state: unknown): string | null {
   const from = (state as { from?: unknown } | null)?.from;
   if (typeof from !== "string" || !from.startsWith("/")) return null;
-  return RETURN_PREFIXES.some((prefix) => from === prefix || from.startsWith(`${prefix}/`))
-    ? from
-    : null;
+  // `//host` is a network-path reference: React Router hands it to the History
+  // API and the browser leaves the app's origin after login. Backslashes and
+  // control characters are normalized the same way by browsers.
+  const hasUnsafeChar = Array.from(from).some((char) => {
+    const code = char.codePointAt(0) ?? 0;
+    return char === "\\" || code <= 0x1f || code === 0x7f;
+  });
+  if (from.startsWith("//") || hasUnsafeChar) return null;
+  // A stale state pointing at an auth screen would only create a redirect loop.
+  if (from === "/login" || from === "/register" || from === "/forgot") return null;
+  try {
+    const base = typeof window === "undefined" ? "http://localhost" : window.location.origin;
+    const url = new URL(from, base);
+    if (url.origin !== base) return null;
+    const path = url.pathname;
+    // Only known in-app destinations may become a post-auth redirect. Validate
+    // the normalized pathname so query strings and hashes cannot smuggle a
+    // different route past the allowlist.
+    const allowed = path === "/" || RETURN_PREFIXES.some(
+      (prefix) => path === prefix || path.startsWith(`${prefix}/`),
+    );
+    if (!allowed) return null;
+    return `${path}${url.search}${url.hash}`;
+  } catch {
+    return null;
+  }
 }
 
 export function RequireAuth({ children }: { children: ReactNode }) {
@@ -232,7 +255,7 @@ export function LoginScreen() {
           <Link
             to="/register"
             state={from ? { from } : undefined}
-            className="font-bold text-[var(--primary)] hover:underline"
+            className="inline-flex min-h-[var(--tap-min)] items-center px-1 font-bold text-[var(--primary)] hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--border-focus)]"
           >
             Create an account <ArrowRight size={13} className="inline" />
           </Link>
@@ -264,7 +287,7 @@ export function LoginScreen() {
               type="button"
               aria-label={show ? "Hide password" : "Show password"}
               onClick={() => setShow((v) => !v)}
-              className="grid h-9 w-9 place-items-center rounded-lg text-[var(--text-muted)] transition-colors hover:text-[var(--text)]"
+              className="grid h-11 w-11 place-items-center rounded-lg text-[var(--text-muted)] transition-colors hover:text-[var(--text)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--border-focus)]"
             >
               {show ? <EyeOff size={17} /> : <Eye size={17} />}
             </button>
@@ -282,14 +305,14 @@ export function LoginScreen() {
         <Link
           to="/forgot"
           state={from ? { from } : undefined}
-          className="font-semibold text-[var(--info)] transition-colors hover:underline"
+          className="inline-flex min-h-[var(--tap-min)] items-center px-1 font-semibold text-[var(--info)] transition-colors hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--border-focus)]"
         >
           Forgot password?
         </Link>
-        <Link to="/support" className="font-semibold text-[var(--text-muted)] transition-colors hover:text-[var(--primary)]">
+        <Link to="/support" className="inline-flex min-h-[var(--tap-min)] items-center px-1 font-semibold text-[var(--text-muted)] transition-colors hover:text-[var(--primary)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--border-focus)]">
           Need help?
         </Link>
-        <Link to="/legal/terms" className="text-[var(--text-muted)] transition-colors hover:text-[var(--primary)]">
+        <Link to="/legal/terms" className="inline-flex min-h-[var(--tap-min)] items-center px-1 text-[var(--text-muted)] transition-colors hover:text-[var(--primary)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--border-focus)]">
           Terms
         </Link>
       </div>
@@ -385,7 +408,7 @@ export function RegisterScreen() {
           <Link
             to="/login"
             state={from ? { from } : undefined}
-            className="font-bold text-[var(--primary)] hover:underline"
+            className="inline-flex min-h-[var(--tap-min)] items-center px-1 font-bold text-[var(--primary)] hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--border-focus)]"
           >
             Sign in
           </Link>
@@ -431,13 +454,13 @@ export function RegisterScreen() {
         <input
           type="checkbox"
           data-testid="age-confirm"
-          className="mt-0.5 h-4 w-4 accent-[var(--primary)]"
+          className="h-11 w-11 shrink-0 accent-[var(--primary)]"
           checked={ageConfirmed}
           onChange={(e) => setAgeConfirmed(e.target.checked)}
         />
         <span>
           I confirm I am at least 18 years old and agree to the{" "}
-          <Link to="/legal/age-verification" className="font-bold text-[var(--primary)] hover:underline">
+          <Link to="/legal/age-verification" className="inline-flex min-h-[var(--tap-min)] items-center px-1 font-bold text-[var(--primary)] hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--border-focus)]">
             age verification policy
           </Link>
           . A declaration is not proof of age; verification may be required before money actions.
@@ -519,7 +542,7 @@ export function ForgotPasswordScreen() {
         <Link
           to="/login"
           state={from ? { from } : undefined}
-          className="inline-flex items-center gap-1 font-bold text-[var(--primary)] hover:underline"
+          className="inline-flex min-h-[var(--tap-min)] items-center gap-1 px-1 font-bold text-[var(--primary)] hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--border-focus)]"
         >
           <ArrowLeft size={13} /> Back to sign in
         </Link>
