@@ -41,14 +41,24 @@ for svc in "${SERVICES[@]}"; do
 
   pkg="$(node -e "console.log(require('./services/$svc/package.json').name)")"
   build_target="$(grep -oE 'pnpm --filter @gp/[a-z0-9-]+ build' "$df" | head -1 | grep -oE '@gp/[a-z0-9-]+')"
-  copy_target="$(grep -oE '^COPY services/[a-z0-9-]+ ' "$df" | head -1 | awk '{print $2}')"
+  # The gateway image copies the whole services tree because it merges every
+  # service's openapi.yaml at runtime. Record the source and destination so a
+  # whole-tree copy is recognised as containing this service, while a copy of
+  # a *different* single service is still rejected.
+  copy_decl="$(grep -E '^COPY services' "$df" | head -1)"
+  copy_source="$(echo "$copy_decl" | awk '{print $2}')"
+  copy_dest="$(echo "$copy_decl" | awk '{print $3}')"
   run_target="$(grep -oE 'services/[a-z0-9-]+/dist/index\.js' "$df" | head -1 | cut -d/ -f2)"
   expose="$(grep -oE '^EXPOSE [0-9]+' "$df" | awk '{print $2}')"
   health_port="$(grep -oE 'HEALTHCHECK CMD wget -qO- http://[^ /]*:[0-9]+' "$df" | grep -oE '[0-9]+$' | head -1)"
 
   problems=()
   [[ "$build_target" == "$pkg" ]] || problems+=("builds $build_target, expected $pkg")
-  [[ "$copy_target" == "services/$svc" ]] || problems+=("copies $copy_target, expected services/$svc")
+  case "$copy_source:$copy_dest" in
+    "services/$svc":*) ;;
+    "services:./services"|"services:services"|"services:/app/services") ;;
+    *) problems+=("copies $copy_source $copy_dest, expected services/$svc or the whole services tree") ;;
+  esac
   [[ "$run_target" == "$svc" ]] || problems+=("runs $run_target, expected $svc")
 
   # The CMD string being well formed says nothing about the file existing. Both

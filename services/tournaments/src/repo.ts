@@ -51,11 +51,17 @@ export interface TournamentsRepository {
    */
   releaseEntry(tournamentId: string, entryId: string): Promise<boolean>;
 
+  /**
+   * Fold a settled bet into an entry. `eventId` is the durable bus envelope id;
+   * when provided, the claim and the standings update commit together so an
+   * at-least-once redelivery cannot add the same winnings twice.
+   */
   recordPlay(input: {
     tournamentId: string;
     userId: string;
     winnings: string;
     bestMultiplier: string;
+    eventId?: string;
   }): Promise<void>;
 
   /** Resolve the tournament an entered player is currently playing. */
@@ -252,26 +258,56 @@ export class PgTournamentsRepository implements TournamentsRepository {
    * Fold a settled bet into an entry.
    *
    * GREATEST rather than addition for the best multiplier so a replayed event
-   * cannot invent a record; winnings accumulate because they genuinely can.
+   * cannot invent a record; winnings accumulate because they genuinely can,
+   * which is why an envelope id must be claimed in the SAME transaction. Doing
+   * it in a separate query would either lose the effect on a crash between the
+   * two, or allow a concurrent replay to pass the claim check before the first
+   * caller commits.
    */
   async recordPlay(input: {
     tournamentId: string;
     userId: string;
     winnings: string;
     bestMultiplier: string;
+    eventId?: string;
   }): Promise<void> {
     // The parameter array is [1, 2, 4, 5] because the placeholders are, and a
     // positional gap is the whole problem: the stray `null` this used to pass as
     // $3 was never referenced by the SQL, so Postgres could not infer a type for
     // it and every call failed with "could not determine data type of parameter
     // $3". A fake repository never notices, because it is not Postgres.
-    await this.pool.query(
-      `UPDATE tournament_entries
+    const update = `UPDATE tournament_entries
           SET winnings = winnings + $3::numeric,
               best_multiplier = GREATEST(best_multiplier, $4::numeric)
-        WHERE tournament_id = $1 AND user_id = $2`,
-      [input.tournamentId, input.userId, input.winnings, input.bestMultiplier],
-    );
+        WHERE tournament_id = $1 AND user_id = $2`;
+    const params = [input.tournamentId, input.userId, input.winnings, input.bestMultiplier];
+
+    if (!input.eventId) {
+      await this.pool.query(update, params);
+      return;
+    }
+
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      const claim = await client.query(
+        `INSERT INTO processed_bet_events (event_id) VALUES ($1) ON CONFLICT DO NOTHING`,
+        [input.eventId],
+      );
+      // Zero rows means another delivery already claimed the effect. Returning
+      // normally lets the bus ACK this duplicate instead of retrying forever.
+      if (claim.rowCount === 0) {
+        await client.query("ROLLBACK");
+        return;
+      }
+      await client.query(update, params);
+      await client.query("COMMIT");
+    } catch (err) {
+      await client.query("ROLLBACK");
+      throw err;
+    } finally {
+      client.release();
+    }
   }
 
   async activeTournamentForUser(userId: string): Promise<string | null> {

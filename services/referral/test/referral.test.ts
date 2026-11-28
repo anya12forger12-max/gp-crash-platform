@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import { referralEnvSchema, type ReferralEnv } from "../src/env.js";
 import { buildReferralService } from "../src/app.js";
+import { runBatchCredit } from "../src/batch.js";
 import { FakeReferralRepository } from "./fake-repo.js";
 import {
   DEFAULT_TIER_PERCENTS,
@@ -294,6 +295,48 @@ describe("referral service HTTP", () => {
     const again = await app.inject({ method: "POST", url: "/v1/referral/claim", headers: auth });
     expect(again.statusCode).toBe(422);
     expect(credits).toHaveLength(1);
+    await app.close();
+  });
+
+  it("does not pay twice when a claim races the batch timer", async () => {
+    // The wallet replays a movement with an idempotency key it has already
+    // seen. Claim and batch used different key prefixes for the same rows, so
+    // a timer tick during the claim's in-flight credit paid the referrer twice.
+    await repo.insertCommission({
+      referrerId: "user-1", referredId: "referee-1", betId: "race-bet", roundId: "race-round",
+      tierLevel: 1, amount: "5.00000000",
+    });
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const seen = new Set<string>();
+    const paid: string[] = [];
+    let first = true;
+    const wallet = {
+      credit: async (input: { userId: string; amount: string; idempotencyKey: string }) => {
+        // hold the claim's credit open so the timer can read the same row
+        if (first) {
+          first = false;
+          await gate;
+        }
+        if (seen.has(input.idempotencyKey)) return true; // wallet replay
+        seen.add(input.idempotencyKey);
+        paid.push(input.amount);
+        return true;
+      },
+    };
+    const app = await buildReferralService({
+      env, repo, wallet, auth: { getUserIdsForDevice: async () => [] },
+      publicBaseUrl: "https://app.example.com",
+    });
+
+    const claim = app.inject({ method: "POST", url: "/v1/referral/claim", headers: auth });
+    await new Promise((r) => setTimeout(r, 20));
+    await runBatchCredit(repo, wallet);
+    release();
+    const res = await claim;
+    expect(res.statusCode).toBe(200);
+    expect(paid).toEqual(["5.00000000"]);
+    expect(repo.commissions.every((c) => c.credited)).toBe(true);
     await app.close();
   });
 

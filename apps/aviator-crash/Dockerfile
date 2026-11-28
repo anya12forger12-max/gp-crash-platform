@@ -6,6 +6,9 @@
 # nginx proxy them to the gateway on the compose network. That keeps every
 # browser request same-origin and the service token server-side.
 FROM node:20-bookworm-slim AS build
+# Some hosts resolve the npm registry to AAAA records with no IPv6 route;
+# force IPv4 for corepack/npm during image builds.
+ENV NODE_OPTIONS=--dns-result-order=ipv4first
 
 WORKDIR /app
 COPY package.json package-lock.json .npmrc ./

@@ -213,7 +213,7 @@ export interface GameRepository {
   // bets
   insertBet(input: InsertBetInput): Promise<BetRow>;
   getBet(id: string): Promise<BetRow | null>;
-  findBetByIdempotencyKey(key: string): Promise<BetRow | null>;
+  findBetByIdempotencyKey(key: string, userId: string): Promise<BetRow | null>;
   listRoundBets(roundId: string): Promise<BetRow[]>;
   setBetCashout(betId: string, multiplier: Money, payout: Money): Promise<void>;
   /**
@@ -276,7 +276,7 @@ export interface GameRepository {
   // blackjack hands
   insertBlackjackHand(input: InsertBlackjackHandInput): Promise<BlackjackHandRow>;
   getBlackjackHand(id: string): Promise<BlackjackHandRow | null>;
-  findBlackjackHandByIdempotencyKey(key: string): Promise<BlackjackHandRow | null>;
+  findBlackjackHandByIdempotencyKey(key: string, userId: string): Promise<BlackjackHandRow | null>;
   /**
    * Conditional update: only the request that still sees `player_turn` at the
    * expected shoe position may change the hand. Two concurrent hits therefore
@@ -546,14 +546,16 @@ export class PgGameRepository implements GameRepository {
     );
   }
 
-  async findBetByIdempotencyKey(key: string): Promise<BetRow | null> {
+  async findBetByIdempotencyKey(key: string, userId: string): Promise<BetRow | null> {
+    // Scoped by owner: a client-supplied key is not a secret, and returning a
+    // bet that belongs to another player leaks their stake, seeds and outcome.
     return this.one<BetRow>(
       `SELECT id, user_id AS "userId", round_id AS "roundId", game_id AS "gameId", amount AS "amount",
               auto_cashout AS "autoCashout", cashout_multiplier AS "cashoutMultiplier", payout,
               status, client_seed AS "clientSeed", nonce, idempotency_key AS "idempotencyKey",
               settled_at AS "settledAt", created_at AS "createdAt"
-       FROM bets WHERE idempotency_key = $1`,
-      [key],
+       FROM bets WHERE idempotency_key = $1 AND user_id = $2`,
+      [key, userId],
     );
   }
 
@@ -680,12 +682,14 @@ export class PgGameRepository implements GameRepository {
     );
   }
 
-  async findBlackjackHandByIdempotencyKey(key: string): Promise<BlackjackHandRow | null> {
+  async findBlackjackHandByIdempotencyKey(key: string, userId: string): Promise<BlackjackHandRow | null> {
+    // A client-supplied key is not a secret: without the owner scope, reusing a
+    // known key would replay another player's cards and outcome.
     return this.one<BlackjackHandRow>(
       `SELECT ${BLACKJACK_COLUMNS}
        FROM blackjack_hands h JOIN server_seeds s ON s.id = h.server_seed_id
-       WHERE h.idempotency_key = $1`,
-      [key],
+       WHERE h.idempotency_key = $1 AND h.user_id = $2`,
+      [key, userId],
     );
   }
 

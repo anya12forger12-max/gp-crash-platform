@@ -142,6 +142,130 @@ test("a real publish registers the checksum and activates only when asked", asyn
   }
 });
 
+test("a retried --activate reuses a matching duplicate registration", async () => {
+  const requests = [];
+  let registered;
+  const server = createServer((req, res) => {
+    let raw = "";
+    req.on("data", (chunk) => {
+      raw += chunk;
+    });
+    req.on("end", () => {
+      const body = JSON.parse(raw || "{}");
+      requests.push({ method: req.method, url: req.url, body });
+      if (req.method === "POST" && req.url === "/internal/bundles") {
+        registered = body;
+        res.writeHead(409, { "content-type": "application/json" });
+        res.end(
+          JSON.stringify({ request_id: "test", success: false, error: { code: "DUPLICATE", message: "version already registered" } }),
+        );
+        return;
+      }
+      if (req.method === "GET" && req.url === "/internal/bundles") {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(
+          JSON.stringify({
+            request_id: "test",
+            success: true,
+            data: {
+              items: [
+                {
+                  id: 12,
+                  version: registered.version,
+                  checksum: registered.checksum,
+                  bundleUrl: `https://cdn.example.com/${registered.filename}`,
+                },
+              ],
+            },
+          }),
+        );
+        return;
+      }
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ request_id: "test", success: true, data: { id: 12 } }));
+    });
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const dir = mkdtempSync(path.join(tmpdir(), "gp-ota-retry-"));
+  try {
+    writeFileSync(path.join(dir, "index.html"), "<html>retry</html>");
+    const manifest = await run(
+      ["--skip-build", "--activate", "--version", "4.0.0", "--dist", dir, "--out", path.join(dir, "out")],
+      {
+        OTA_URL: `http://127.0.0.1:${server.address().port}`,
+        OTA_SERVICE_TOKEN: "retry-token",
+        OTA_BUNDLE_DIR: path.join(dir, "out"),
+      },
+    );
+    assert.deepEqual(
+      requests.map(({ method, url }) => `${method} ${url}`),
+      ["POST /internal/bundles", "GET /internal/bundles", "PATCH /internal/bundles/12"],
+    );
+    assert.equal(requests[2].body.active, true);
+    assert.ok(!JSON.stringify(manifest).includes("retry-token"));
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a duplicate OTA version with different bytes is not activated", async () => {
+  const requests = [];
+  const server = createServer((req, res) => {
+    let raw = "";
+    req.on("data", (chunk) => {
+      raw += chunk;
+    });
+    req.on("end", () => {
+      requests.push(`${req.method} ${req.url}`);
+      if (req.method === "GET") {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(
+          JSON.stringify({
+            request_id: "test",
+            success: true,
+            data: {
+              items: [
+                {
+                  id: 13,
+                  version: "5.0.0",
+                  checksum: "f".repeat(64),
+                  bundleUrl: "https://cdn.example.com/web-5.0.0.zip",
+                },
+              ],
+            },
+          }),
+        );
+        return;
+      }
+      res.writeHead(409, { "content-type": "application/json" });
+      res.end(
+        JSON.stringify({ request_id: "test", success: false, error: { code: "DUPLICATE", message: "version already registered" } }),
+      );
+    });
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const dir = mkdtempSync(path.join(tmpdir(), "gp-ota-mismatch-"));
+  try {
+    writeFileSync(path.join(dir, "index.html"), "<html>mismatch</html>");
+    await assert.rejects(
+      run(
+        ["--skip-build", "--activate", "--version", "5.0.0", "--dist", dir, "--out", path.join(dir, "out")],
+        {
+          OTA_URL: `http://127.0.0.1:${server.address().port}`,
+          OTA_SERVICE_TOKEN: "retry-token",
+          OTA_BUNDLE_DIR: path.join(dir, "out"),
+        },
+      ),
+      /different content/,
+    );
+    assert.deepEqual(requests, ["POST /internal/bundles", "GET /internal/bundles"]);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("S3 publishing uploads the zip bytes that the manifest checksum describes", async () => {
   const uploads = [];
   const registrations = [];

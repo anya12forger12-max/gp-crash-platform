@@ -120,6 +120,13 @@ export function NavList({ items, orientation = "horizontal", label }: NavListPro
       aria-label={label}
       className={`ds-nav ${orientation === "vertical" ? "flex-col" : "flex-wrap"}`}
       onKeyDown={navigate}
+      onFocus={(event) => {
+        // Tab moves focus directly to any link. Keep `active` (the index arrow
+        // keys step from) aligned with the focused control; otherwise tabbing
+        // to the third link and pressing ArrowDown jumps to the second one.
+        const index = navControls(listRef.current).indexOf(event.target as HTMLElement);
+        if (index >= 0) setActive(index);
+      }}
     >
       {items.map((item, index) => (
         <li

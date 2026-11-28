@@ -261,13 +261,14 @@ function headers(userId = USER): Record<string, string> {
 
 async function deal(
   built: Built,
-  opts: { key?: string; userId?: string; amount?: string; header?: string | null } = {},
+  opts: { key?: string; userId?: string; amount?: string; header?: string | null; idempotencyHeader?: string } = {},
 ) {
   const key = opts.key ?? randomUUID();
   const userId = opts.userId ?? USER;
-  const headersOut = headers();
+  const headersOut = headers(userId);
   if (opts.header === null) delete headersOut["x-user-id"];
   else if (opts.header !== undefined) headersOut["x-user-id"] = opts.header;
+  if (opts.idempotencyHeader) headersOut["idempotency-key"] = opts.idempotencyHeader;
   const res = await built.app.inject({
     method: "POST",
     url: "/v1/games/blackjack/hands",
@@ -351,6 +352,26 @@ describe("dealing a blackjack hand", () => {
     expect(built.repo.bets).toHaveLength(1);
     expect(built.repo.blackjackHands).toHaveLength(1);
     expect(Number(built.wallet.balances.get(USER))).toBe(990);
+  });
+
+  it("does not replay another player's hand when the idempotency key is reused", async () => {
+    const built = await build({
+      seed: openDeal().seed,
+      balance: { [USER]: "1000.00000000", [OTHER]: "1000.00000000" },
+    });
+    const key = randomUUID();
+    const first = await deal(built, { key });
+    const second = await deal(built, { key, userId: OTHER, idempotencyHeader: key });
+
+    expect(first.res.statusCode).toBe(200);
+    // The collision is refused, never rewarded with the first player's cards.
+    expect(second.res.statusCode).toBe(409);
+    expect(second.body.error?.code).toBe("IDEMPOTENCY_CONFLICT");
+    expect(built.repo.blackjackHands).toHaveLength(1);
+    // The second player's debit was rolled back: a rejected deal cannot hold stake.
+    expect(debits(built.wallet, OTHER)).toHaveLength(1);
+    expect(credits(built.wallet, OTHER)).toHaveLength(1);
+    expect(Number(built.wallet.balances.get(OTHER))).toBe(1000);
   });
 
   it("turns two simultaneous deals with one key into one hand", async () => {

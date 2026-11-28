@@ -1,6 +1,9 @@
 # syntax=docker/dockerfile:1
 # Build stage
 FROM node:20-alpine AS builder
+# Some hosts resolve the npm registry to AAAA records with no IPv6 route;
+# force IPv4 for corepack/npm during image builds.
+ENV NODE_OPTIONS=--dns-result-order=ipv4first
 WORKDIR /app
 
 RUN corepack enable

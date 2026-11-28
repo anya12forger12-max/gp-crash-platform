@@ -1,5 +1,5 @@
 import { registerErrorHandler } from "@gp/config";
-import Fastify, { type FastifyInstance, type FastifyReply } from "fastify";
+import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
 import type { Redis } from "ioredis";
 import type { GameInfo, RoundState, FairnessSeeds, FairnessVerifyResult, Money } from "@gp/shared-types";
 import {
@@ -93,6 +93,43 @@ function deterministicUuid(input: string): string {
 }
 
 /**
+ * UUID v4 as mandated for the `Idempotency-Key` header. The version/variant
+ * nibbles matter: a plain 36-character check would also admit v1/v3/v5 values
+ * the contract disallows.
+ */
+const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+/**
+ * Resolve replay protection for a player-facing, balance-changing route.
+ *
+ * The REST contract puts the key in the `Idempotency-Key` header. Older web
+ * clients sent `idempotencyKey` in the body instead, so both are accepted: the
+ * header wins when present (so a retry that changes only the body cannot move
+ * money twice), and a malformed header is refused rather than silently ignored.
+ * The returned body has the key merged in so the existing zod schemas -- which
+ * validate every other field -- remain the single source of body validation.
+ */
+function idempotentBody(req: FastifyRequest, raw: unknown): { ok: true; body: unknown; key: string } | { ok: false } {
+  const header = req.headers["idempotency-key"];
+  if (header !== undefined) {
+    if (typeof header !== "string" || !UUID_V4.test(header)) return { ok: false };
+    const body = typeof raw === "object" && raw !== null
+      ? { ...(raw as Record<string, unknown>), idempotencyKey: header }
+      : { idempotencyKey: header };
+    return { ok: true, body, key: header };
+  }
+  const key = typeof raw === "object" && raw !== null
+    ? (raw as Record<string, unknown>).idempotencyKey
+    : undefined;
+  // same bounds as the body schemas; the schema still re-checks every other field
+  return typeof key === "string" && key.length >= 8 && key.length <= 128
+    ? { ok: true, body: raw, key }
+    : { ok: false };
+}
+
+const INVALID_IDEMPOTENCY_KEY = "invalid or missing Idempotency-Key";
+
+/**
  * Find the bet a duplicate request belongs to, waiting briefly for it to appear.
  *
  * The wallet conflict that identifies the loser of a double-tap is raised when the
@@ -109,8 +146,10 @@ function deterministicUuid(input: string): string {
 export async function findReplayBet(
   repo: Pick<GameRepository, "findBetByIdempotencyKey">,
   key: string,
+  userId: string,
   opts: { attempts?: number; delayMs?: number; sleep?: (ms: number) => Promise<void> } = {},
 ): Promise<BetRow | null> {
+  if (!userId) return null;
   /**
    * Bounded by the *client's* acknowledgement budget, not by a round number.
    *
@@ -134,7 +173,7 @@ export async function findReplayBet(
   let lastError: unknown;
   for (let i = 0; i < attempts; i++) {
     try {
-      const bet = await repo.findBetByIdempotencyKey(key);
+      const bet = await repo.findBetByIdempotencyKey(key, userId);
       if (bet) return bet;
       lastError = undefined;
     } catch (err) {
@@ -323,9 +362,10 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
    * the real hand instead of answering a conflict with no hand id -- the same
    * reasoning as `findReplayBet`, but for the hand row rather than the bet.
    */
-  const findReplayBlackjackHand = async (key: string): Promise<BlackjackHandRow | null> => {
+  const findReplayBlackjackHand = async (key: string, userId: string): Promise<BlackjackHandRow | null> => {
+    if (!userId) return null;
     for (let i = 0; i < 60; i++) {
-      const hand = await repo.findBlackjackHandByIdempotencyKey(key);
+      const hand = await repo.findBlackjackHandByIdempotencyKey(key, userId);
       if (hand) return hand;
       await new Promise<void>((resolve) => setTimeout(resolve, 50));
     }
@@ -873,7 +913,9 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
       return denom(reply, 422, ERROR_CODES.VALIDATION_ERROR, `${code} is a timed game; use the crash bet route`);
     }
 
-    const parsedBet = instantBetBodySchema.safeParse(req.body);
+    const idem = idempotentBody(req, req.body);
+    if (!idem.ok) return denom(reply, 400, ERROR_CODES.VALIDATION_ERROR, INVALID_IDEMPOTENCY_KEY);
+    const parsedBet = instantBetBodySchema.safeParse(idem.body);
     if (!parsedBet.success) {
       // shape and money-grammar failures are a 400 naming the problem, never a
       // debit -- the player must not pay for a request that never named a valid
@@ -897,7 +939,7 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
 
     // idempotency is checked before the wallet is touched, so a retried request
     // replays the stored outcome rather than betting the stake twice
-    const existing = await repo.findBetByIdempotencyKey(body.idempotencyKey);
+    const existing = await repo.findBetByIdempotencyKey(idem.key, body.userId);
     if (existing) {
       return pub(reply, { bet: existing, replay: true, balance: null });
     }
@@ -934,8 +976,8 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
     // Both money movements must derive from the client's key. A random betId here
     // made concurrent replays debit under different wallet keys, so the wallet
     // could not dedupe them and both requests took the stake.
-    const walletKey = `bet:${deterministicUuid(body.idempotencyKey)}`;
-    const payoutKey = `instant-payout:${deterministicUuid(body.idempotencyKey)}`;
+    const walletKey = `bet:${deterministicUuid(idem.key)}`;
+    const payoutKey = `instant-payout:${deterministicUuid(idem.key)}`;
     const wm = await wallet.debit({
       userId: body.userId,
       amount,
@@ -946,7 +988,7 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
       if (wm.code === "IDEMPOTENCY_CONFLICT") {
         // The twin of this request won the wallet race. Wait for its bet row so
         // the player gets the real outcome, not a failure for a bet that exists.
-        const settled = await findReplayBet(repo, body.idempotencyKey);
+        const settled = await findReplayBet(repo, idem.key, body.userId);
         if (settled) return pub(reply, { bet: settled, replay: true, balance: null });
         return denom(reply, 409, ERROR_CODES.IDEMPOTENCY_CONFLICT, "concurrent bet is still being recorded");
       }
@@ -998,15 +1040,15 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
         autoCashout: null,
         clientSeed,
         nonce,
-        idempotencyKey: body.idempotencyKey,
+        idempotencyKey: idem.key,
       });
     } catch (err) {
-      if (isUniqueViolation(err) && body.idempotencyKey) {
+      if (isUniqueViolation(err)) {
         // The unique key is the last defence against two concurrent requests. The
         // wallet key is derived from the same client key, so the stake was taken
         // once; replay the winner instead of charging again or refunding a bet
         // that actually exists.
-        const settled = await findReplayBet(repo, body.idempotencyKey);
+        const settled = await findReplayBet(repo, idem.key, body.userId);
         if (settled) return pub(reply, { bet: settled, replay: true, balance: null });
         return denom(reply, 409, ERROR_CODES.IDEMPOTENCY_CONFLICT, "concurrent bet is still being recorded");
       }
@@ -1017,7 +1059,7 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
         userId: body.userId,
         amount,
         type: "bet_refund",
-        idempotencyKey: `bet-rollback:${deterministicUuid(body.idempotencyKey)}`,
+        idempotencyKey: `bet-rollback:${deterministicUuid(idem.key)}`,
       });
       throw err;
     }
@@ -1125,7 +1167,9 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
 
   // Deal an opening hand and debit the stake.
   app.post("/v1/games/blackjack/hands", async (req, reply) => {
-    const parsedHand = blackjackHandBodySchema.safeParse(req.body);
+    const idem = idempotentBody(req, req.body);
+    if (!idem.ok) return denom(reply, 400, ERROR_CODES.VALIDATION_ERROR, INVALID_IDEMPOTENCY_KEY);
+    const parsedHand = blackjackHandBodySchema.safeParse(idem.body);
     if (!parsedHand.success) {
       // the deal debits the stake, so an unshapeable body must be refused before
       // any wallet movement -- the same fail-closed rule the instant route uses
@@ -1142,7 +1186,7 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
 
     // idempotency before the wallet, so a retried deal replays the hand rather
     // than staking the player twice
-    const existing = await repo.findBlackjackHandByIdempotencyKey(body.idempotencyKey);
+    const existing = await repo.findBlackjackHandByIdempotencyKey(idem.key, body.userId);
     if (existing) {
       return pub(reply, {
         hand: blackjackView(existing),
@@ -1185,11 +1229,11 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
     // Deterministic from the client key: a double-tap produces the same bet id,
     // so the wallet's own idempotency dedupes the debit instead of taking two
     // stakes, and the losing request can replay the winner's hand.
-    const betId = deterministicUuid(`blackjack-bet:${body.userId}:${body.idempotencyKey}`);
+    const betId = deterministicUuid(`blackjack-bet:${body.userId}:${idem.key}`);
     const wm = await wallet.debit({ userId: body.userId, amount, type: "bet", idempotencyKey: `bet:${betId}` });
     if (!wm.ok) {
       if (wm.code === "IDEMPOTENCY_CONFLICT") {
-        const twin = await findReplayBlackjackHand(body.idempotencyKey);
+        const twin = await findReplayBlackjackHand(idem.key, body.userId);
         if (twin) {
           return pub(reply, {
             hand: blackjackView(twin),
@@ -1215,11 +1259,11 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
         autoCashout: null,
         clientSeed,
         nonce,
-        idempotencyKey: body.idempotencyKey,
+        idempotencyKey: idem.key,
       });
     } catch (err) {
       if (isUniqueViolation(err)) {
-        const twin = await findReplayBlackjackHand(body.idempotencyKey);
+        const twin = await findReplayBlackjackHand(idem.key, body.userId);
         if (twin) {
           return pub(reply, {
             hand: blackjackView(twin),
@@ -1230,7 +1274,20 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
               : {}),
           });
         }
-        return denom(reply, 409, "IDEMPOTENCY_CONFLICT", "a duplicate hand is still being created");
+        // The key belongs to another player's hand. This player's debit already
+        // committed under a user-scoped wallet key, so return that stake rather
+        // than answering 409 while leaving money escrowed against no hand.
+        const refund = await wallet.credit({
+          userId: body.userId,
+          amount,
+          type: "bet_refund",
+          idempotencyKey: `blackjack-rollback:${betId}`,
+        });
+        req.log.error(
+          { err, userId: body.userId, refunded: refund.ok },
+          "blackjack bet insert collided; stake returned",
+        );
+        return denom(reply, 409, "IDEMPOTENCY_CONFLICT", "idempotency key belongs to another player");
       }
       // no hand exists and the stake is already held: return it rather than leave
       // the money in escrow for a hand that cannot be recorded
@@ -1263,11 +1320,11 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
         serverSeedId: seed.id,
         clientSeed,
         nonce,
-        idempotencyKey: body.idempotencyKey,
+        idempotencyKey: idem.key,
       });
     } catch (err) {
       if (isUniqueViolation(err)) {
-        const twin = await findReplayBlackjackHand(body.idempotencyKey);
+        const twin = await findReplayBlackjackHand(idem.key, body.userId);
         if (twin) {
           return pub(reply, {
             hand: blackjackView(twin),
@@ -1648,7 +1705,7 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
         }
         ledgerRoundId = await ensureLedgerRound(gameRow.id, "poker-ledger");
 
-        let bet = await repo.findBetByIdempotencyKey(postKey);
+        let bet = await repo.findBetByIdempotencyKey(postKey, body.userId);
         if (!bet) {
           const wm = await wallet.debit({
             userId: body.userId,
@@ -1660,7 +1717,7 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
             if (wm.code === "IDEMPOTENCY_CONFLICT") {
               // the twin's debit committed before its bet row; wait for the
               // row so the loser reports the post that exists, not a conflict
-              const twin = await findReplayBet(repo, postKey);
+              const twin = await findReplayBet(repo, postKey, body.userId);
               if (twin) bet = twin;
             }
             if (!bet) {
@@ -1693,7 +1750,7 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
               });
             } catch (err) {
               if (isUniqueViolation(err)) {
-                const twin = await repo.findBetByIdempotencyKey(postKey);
+                const twin = await repo.findBetByIdempotencyKey(postKey, body.userId);
                 if (twin) bet = twin;
               }
               if (!bet) {
@@ -1939,7 +1996,7 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
      *     returns the first one's bet rather than an error the player would read as
      *     "the bet failed" -- when in fact the bet succeeded.
      */
-    const existing = await repo.findBetByIdempotencyKey(body.idempotencyKey);
+    const existing = await repo.findBetByIdempotencyKey(body.idempotencyKey, body.userId);
     if (existing) return pub(reply, { bet: existing, replay: true });
 
     const betId = randomUUID();
@@ -1962,7 +2019,7 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
       // telling them their bet failed would be the wrong answer.
       if (wm.code === "IDEMPOTENCY_CONFLICT") {
         // the winner has paid but may not have written its bet row yet, so wait for it
-        const settled = await findReplayBet(repo, body.idempotencyKey);
+        const settled = await findReplayBet(repo, body.idempotencyKey, body.userId);
         if (settled) return pub(reply, { bet: settled, replay: true });
       }
       const code = wm.code === "INSUFFICIENT_FUNDS" ? wm.code : wm.code ?? ERROR_CODES.UNAUTHORIZED;
@@ -1999,7 +2056,7 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
         // the conflicting row is committed by the time 23505 surfaces, so this lookup
         // normally hits first time; it shares the helper so both replay paths behave
         // identically rather than one of them being quietly racy
-        const settled = await findReplayBet(repo, body.idempotencyKey);
+        const settled = await findReplayBet(repo, body.idempotencyKey, body.userId);
         if (settled) return pub(reply, { bet: settled, replay: true });
       }
       /**

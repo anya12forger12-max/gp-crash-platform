@@ -56,10 +56,10 @@ describe.skipIf(!enabled)("responsible-gaming repo (integration)", () => {
   /**
    * Wallet amounts are signed: a bet is -20 and a winning payout is +50. The
    * old query summed only negative rows, so the win made the player look like
-   * they had lost 20 instead of won 30. A losing account must also stay a loss
-   * when a withdrawal_reversal credit lands in the same window.
+   * they had lost 20 instead of won 30. Withdrawals and their reversals move
+   * already-settled money and must not be counted as wagering either.
    */
-  it("nets signed wagering amounts, excluding deposits and bonuses", async () => {
+  it("nets signed wagering amounts, excluding deposits, bonuses and withdrawals", async () => {
     const pool = new pg.Pool({ connectionString: DATABASE_URL });
     const repo = new PgResponsibleGamingRepository(pool);
     const userId = (await pool.query<{ id: string }>("SELECT gen_random_uuid() AS id")).rows[0]!.id;
@@ -82,12 +82,12 @@ describe.skipIf(!enabled)("responsible-gaming repo (integration)", () => {
       await movement("bet", "-20", "bet");               // wagering debit
       await movement("payout", "50", "payout");          // wagering credit, larger than the bet
       await movement("rakeback", "2", "rakeback");       // excluded bonus credit
-      await movement("withdrawal", "-10", "withdrawal"); // wagering debit
-      await movement("withdrawal_reversal", "5", "reversal"); // included credit
+      await movement("withdrawal", "-10", "withdrawal"); // excluded: settled money
+      await movement("withdrawal_reversal", "5", "reversal"); // excluded with it
 
       const since = new Date(Date.now() - 60_000).toISOString();
-      // -( -20 + 50 - 10 + 5 ) = -25: a net win, never a 20-unit loss
-      expect(Number(await repo.netLossSince(userId, since))).toBeCloseTo(-25, 8);
+      // -(-20 + 50) = -30, clamped to 0: a net win consumes no loss allowance.
+      expect(Number(await repo.netLossSince(userId, since))).toBe(0);
     } finally {
       await pool.query("DELETE FROM wallet.wallets WHERE user_id = $1", [userId]);
       await pool.end();
