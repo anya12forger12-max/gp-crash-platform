@@ -1022,7 +1022,10 @@ Three go/no-go decisions resolved:
   wallet/payment requests, and is published with
   `pnpm static-demo:publish` from a dedicated public repo containing only built
   assets (source stays private). Verified with `pnpm static-demo:qa`:
-  15/15 browser checks passed. This is the durable demo link; the rotating
+  15/15 browser checks passed. An Actions-based publisher was attempted but
+  this account's plan has no usable hosted runners (every job terminates with
+  zero steps and `runner_id: 0`), so republishing stays a deliberate local
+  command rather than a red CI job. This is the durable demo link; the rotating
   tunnel manifest remains the live-backend link used by the APK, and neither is
   a production deployment.
 - **A stable free tunnel URL is not available without an account.** localhost.run
