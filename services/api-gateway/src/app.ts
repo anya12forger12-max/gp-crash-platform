@@ -1,5 +1,6 @@
 import { canonicalClientIp, parseTrustedProxies, registerErrorHandler, fetchWithTimeout } from "@gp/config";
 import { randomUUID } from "node:crypto";
+import { Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { parse as parseYaml } from "yaml";
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
@@ -25,6 +26,8 @@ import {
 declare module "fastify" {
   interface FastifyRequest {
     gateway?: GatewayContext;
+    /** Exact provider bytes for HMAC-authenticated payment webhooks. */
+    rawBody?: string;
   }
 }
 
@@ -32,6 +35,10 @@ const PUBLIC_PATHS = new Set<string>([
   "/v1/auth/register",
   "/v1/auth/login",
   "/v1/auth/refresh",
+  // Password recovery is explicitly unauthenticated (02_API.md / 06_FRONTEND.md):
+  // a logged-out player has no bearer token to present here.
+  "/v1/auth/password/forgot",
+  "/v1/auth/password/reset",
   "/v1/app/version",
   "/v1/payments/webhook/crypto",
   "/v1/payments/webhook/fiat",
@@ -67,6 +74,10 @@ const RATE_LIMITED_PUBLIC_PATHS = new Set<string>([
   "/v1/auth/register",
   "/v1/auth/login",
   "/v1/auth/refresh",
+  // OTP guessing is credential guessing too: keep recovery on the same tight
+  // per-IP budget as login while leaving the routes anonymous.
+  "/v1/auth/password/forgot",
+  "/v1/auth/password/reset",
   "/v1/admin/auth/login",
 ]);
 
@@ -420,6 +431,29 @@ export async function buildGateway(opts: GatewayBuildOptions): Promise<FastifyIn
   });
   registerErrorHandler(app);
 
+  /**
+   * Payment providers sign the exact bytes they sent. Parsing and re-serialising
+   * the body here changes whitespace, key order and non-ASCII escaping, so the
+   * downstream HMAC check fails for legitimate callbacks and deposits are never
+   * credited. Capture the raw bytes on the webhook paths only, then hand a copy
+   * of the same stream back to Fastify's normal JSON parser.
+   */
+  app.addHook("preParsing", async (req, _reply, payload) => {
+    if (!req.url?.startsWith("/v1/payments/webhook/")) return payload;
+    if (!payload) return payload;
+    const chunks: Buffer[] = [];
+    if (typeof payload === "string") {
+      chunks.push(Buffer.from(payload, "utf8"));
+    } else if (Buffer.isBuffer(payload)) {
+      chunks.push(payload);
+    } else {
+      for await (const chunk of payload as AsyncIterable<Buffer>) chunks.push(Buffer.from(chunk));
+    }
+    const raw = Buffer.concat(chunks);
+    req.rawBody = raw.toString("utf8");
+    return Readable.from([raw]);
+  });
+
   // Baseline response headers. This is a JSON API that fronts every other
   // service, so it is the one place that has to get these right on behalf of all
   // of them: no stack disclosure, a referrer policy, and HSTS in production.
@@ -751,6 +785,25 @@ export async function buildGateway(opts: GatewayBuildOptions): Promise<FastifyIn
         // point of use. Dropping it here let the UI prompt but never step up.
         ...(req.headers["x-totp"] ? { "x-totp": String(req.headers["x-totp"]) } : {}),
       };
+      /**
+       * Balance-changing routes carry their replay key in the standard header.
+       * The strict whitelist otherwise drops it, leaving services to fall back
+       * to the legacy body field -- which a retry can change. Forward it
+       * verbatim; the receiving service owns UUIDv4 validation and replay.
+       */
+      const idempotencyKey = req.headers["idempotency-key"];
+      if (typeof idempotencyKey === "string" && idempotencyKey.length > 0) {
+        headers["idempotency-key"] = idempotencyKey;
+      }
+      // Provider webhooks authenticate with an HMAC in these headers. The
+      // normal strict whitelist must not drop them for the payment service's
+      // signature check, or legitimate callbacks can never credit a deposit.
+      if (path.startsWith("/v1/payments/webhook/")) {
+        for (const name of ["x-signature", "x-provider-signature"]) {
+          const value = req.headers[name];
+          if (typeof value === "string") headers[name] = value;
+        }
+      }
       // Player identity headers are only meaningful for player-scoped upstreams;
       // admin-risk derives its own identity from the admin JWT and must receive
       // the bearer token untouched so its ip/user-agent binding check still holds.
@@ -778,7 +831,14 @@ export async function buildGateway(opts: GatewayBuildOptions): Promise<FastifyIn
       if (typeof userAgent === "string" && userAgent.length > 0) {
         headers["user-agent"] = userAgent;
       }
-      const body = req.body === undefined ? undefined : JSON.stringify(req.body);
+      // Webhook signatures cover the provider's exact bytes, so forward the
+      // captured original instead of our re-serialisation of the parsed JSON.
+      const isWebhook = path.startsWith("/v1/payments/webhook/");
+      const body = isWebhook && req.rawBody !== undefined
+        ? req.rawBody
+        : req.body === undefined
+          ? undefined
+          : JSON.stringify(req.body);
       try {
         const res = await proxy(target.toString(), {
           method: req.method,

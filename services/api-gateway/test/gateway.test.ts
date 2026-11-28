@@ -169,6 +169,48 @@ describe("api-gateway", () => {
     await app.close();
   });
 
+  it("lets logged-out players use password recovery anonymously", async () => {
+    const proxy = fakeUpstream({ body: JSON.stringify({ success: true }) });
+    const app = await buildGateway({ responsibleGaming: async () => ({ allowed: true }), env, redis: new Redis(), proxy });
+    const forgot = await app.inject({
+      method: "POST",
+      url: "/v1/auth/password/forgot",
+      payload: { login: "player_1" },
+    });
+    const reset = await app.inject({
+      method: "POST",
+      url: "/v1/auth/password/reset",
+      payload: { login: "player_1", otp: "123456", newPassword: "new-pass-123" },
+    });
+    expect(forgot.statusCode).toBe(200);
+    expect(reset.statusCode).toBe(200);
+    const calls = (proxy as ReturnType<typeof vi.fn>).mock.calls as [string, RequestInit][];
+    expect(calls.map(([url]) => url)).toEqual([
+      "http://auth:3001/v1/auth/password/forgot",
+      "http://auth:3001/v1/auth/password/reset",
+    ]);
+    await app.close();
+  });
+
+  it("rate limits password recovery per IP because it carries an OTP", async () => {
+    const proxy = fakeUpstream({ body: JSON.stringify({ success: true }) });
+    const app = await buildGateway({
+      responsibleGaming: async () => ({ allowed: true }),
+      env: { ...env, PUBLIC_RATE_LIMIT_MAX_REQUESTS: 1 },
+      redis: new Redis(),
+      proxy,
+    });
+    const attempt = () => app.inject({
+      method: "POST",
+      url: "/v1/auth/password/forgot",
+      headers: { "x-forwarded-for": "198.51.100.7" },
+      payload: { login: "player_1" },
+    });
+    expect((await attempt()).statusCode).toBe(200);
+    expect((await attempt()).statusCode).toBe(429);
+    await app.close();
+  });
+
   it("proxies a public route without authentication", async () => {
     const proxy = fakeUpstream({ body: JSON.stringify({ version: "1.0.0" }) });
     const app = await buildGateway({ responsibleGaming: async () => ({ allowed: true }), env, redis: new Redis(), proxy });
@@ -205,6 +247,23 @@ describe("api-gateway", () => {
     expect(headers["x-user-id"]).toBe("user-123");
     expect(headers["x-device-id"]).toBe("dev-1");
     expect(headers["x-user-role"]).toBe("player");
+    await app.close();
+  });
+
+  it("forwards the Idempotency-Key header to balance-changing upstreams", async () => {
+    const proxy = fakeUpstream({});
+    const app = await buildGateway({ responsibleGaming: async () => ({ allowed: true }), env, redis: new Redis(), proxy });
+    const key = "9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d";
+    const res = await app.inject({
+      method: "POST",
+      url: "/v1/payments/withdraw",
+      headers: { authorization: `Bearer ${playerToken}`, "idempotency-key": key },
+      payload: { amount: "10", destination: {} },
+    });
+    expect(res.statusCode).toBe(200);
+    const calls = (proxy as ReturnType<typeof vi.fn>).mock.calls as [string, RequestInit][];
+    const headers = calls[0]?.[1].headers as Record<string, string>;
+    expect(headers["idempotency-key"]).toBe(key);
     await app.close();
   });
 
@@ -436,6 +495,30 @@ describe("api-gateway", () => {
         expect(res.statusCode).toBe(200);
       }
       expect(proxy).toHaveBeenCalledTimes(12);
+      await app.close();
+    });
+
+    it("forwards provider signature headers and the exact webhook bytes", async () => {
+      const proxy = fakeUpstream({ body: JSON.stringify({ success: true }) });
+      const app = await buildGateway({ responsibleGaming: async () => ({ allowed: true }), env, redis: new Redis(), proxy });
+      // A provider may use spacing and non-ASCII characters. Re-serialising this
+      // body would change the bytes an HMAC was computed over.
+      const raw = '{ "eventId": "evt-1", "memo": "café" }';
+      const res = await app.inject({
+        method: "POST",
+        url: "/v1/payments/webhook/crypto",
+        headers: {
+          "content-type": "application/json",
+          "x-signature": "sha256=provider-signature",
+        },
+        payload: raw,
+      });
+      expect(res.statusCode).toBe(200);
+      const calls = (proxy as ReturnType<typeof vi.fn>).mock.calls as [string, RequestInit][];
+      const [, init] = calls[0] ?? ["", {} as RequestInit];
+      const headers = init.headers as Record<string, string>;
+      expect(headers["x-signature"]).toBe("sha256=provider-signature");
+      expect(init.body).toBe(raw);
       await app.close();
     });
 
