@@ -43,14 +43,15 @@ a stale CDN response cannot trigger a restart loop.
   in a mode-600 file and passed explicitly.
 - The live launcher contains local secrets and is deliberately not versioned;
   only the sanitized `.example` is stored here.
-- A failed visibility read no longer aborts gateway publication: the refresh
-  retries the idempotent `private=false` PATCH so raw APK and pointer downloads
-  cannot silently become private again.
+- Repository visibility for `aviator-crash` is owned by
+  `keep-aviator-private.timer`, which checks every 10 seconds and forces the
+  repo back to private. The gateway refresh never patches visibility, and raw
+  anonymous APK/pointer downloads are not part of the current design.
 - The cold-start wrapper checks listener health, not just the nginx process
   name, and retires a stale master before starting a new one. The user unit
   retries on failure, so an interrupted boot cannot leave the runtime failed
   until someone logs in.
-- A conflicting private-only timer was re-enabled once after being disabled, so
-  its action is now neutralized by
-  `systemd/keep-aviator-private.service.d/override.conf`. Re-enabling the timer
-  alone can no longer make the APK repo private again.
+- The earlier `systemd/keep-aviator-private.service.d/override.conf` that
+  replaced the guard's `ExecStart` with `/bin/true` was removed. The override is
+  retained only as an empty stub so a deployment step expecting that path does
+  not recreate the neutralizing drop-in.

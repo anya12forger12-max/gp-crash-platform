@@ -1098,3 +1098,8 @@ Three go/no-go decisions resolved:
   its `ExecStart` with `/bin/true`; re-enabling the timer alone can no longer
   reverse public visibility. The public download requirement is explicit, so a
   private-only policy cannot stay effective on the same host.
+- **Superseded on 2026-11-28:** the privacy requirement took precedence. The
+  refresh script no longer issues `private=false`, the `/bin/true` drop-in was
+  removed, and `keep-aviator-private.timer` is active. `aviator-crash` is
+  private; the public artifact is the backend-free static demo repo
+  `gp-city-of-lights-demo`, whose README is shipped from `apps/web/public/`.

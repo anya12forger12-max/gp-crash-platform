@@ -105,13 +105,8 @@ if [ "$restart" -eq 1 ] && [ -n "$old_pids" ]; then
     gp-old-tunnel-grace "$CACHE_GRACE_SECONDS" $old_pids >> "$LOG" 2>&1 9>&- &
 fi
 
-# The APK repo must be publicly readable for the pointer and downloads.
-# A failed visibility read must not stop the refresh: assume the repo may be
-# private and retry the idempotent PATCH so raw downloads stay public.
-private=$(retry 5 gh api "repos/$REPO" --jq .private 2>/dev/null || echo unknown)
-if [ "$private" != "false" ]; then
-  retry 5 gh api -X PATCH "repos/$REPO" -f private=false >/dev/null
-fi
+# Repository visibility is managed by keep-aviator-private.timer. Do not change
+# it here: raw pointer publication is no longer part of this workflow.
 
 if [ ! -d "$PUBLIC/.git" ]; then
   retry 5 git clone --branch apk-release --single-branch \

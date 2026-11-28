@@ -32,13 +32,15 @@ documentation fix that does not affect the APK bytes.
 - Signing env: `/home/anya/.gp-release-signing.env` (mode 600, not in git)
 - This is a new self-signed key; devices with an older signing identity must uninstall before installing.
 
-Both URLs are served anonymously and checksum-verified from a clean download.
-If the raw URLs return 404, check that the repo is still public:
+`aviator-crash` is now **private** by requirement. The raw APK and pointer
+URLs below are historical and are not expected to remain anonymously reachable.
+The durable public artifact is the backend-free City of Lights demo at
+<https://anya12forger12-max.github.io/gp-city-of-lights-demo/>.
 
 ```sh
-gh api repos/anya12forger12-max/aviator-crash --jq .private
-# expected: false
-gh api -X PATCH repos/anya12forger12-max/aviator-crash -f private=false
+# Confirm the enforced visibility:
+gh api repos/anya12forger12-max/aviator-crash --jq .visibility
+# expected: private
 ```
 
 ## Gateway — ephemeral, with a stable bootstrap pointer
@@ -75,12 +77,10 @@ gh api -X PATCH repos/anya12forger12-max/aviator-crash -f private=false
   lingering enabled). It runs `/home/anya/gp-start-runtime.sh`, an idempotent
   wrapper that starts Postgres, Redis, nginx on 8444, the app services and the
   watchdog. Check with `systemctl --user status gp-runtime.service`.
-- A conflicting `keep-aviator-private.timer` had been forcing this repository
-  back to private every 10 seconds, which broke raw APK and pointer downloads.
-  It is stopped and disabled, and a systemd drop-in replaces its action with
-  `/bin/true` so a re-enabled timer cannot reverse visibility. The gateway
-  refresh also retries the idempotent `private=false` PATCH even when the
-  visibility read fails.
+- `keep-aviator-private.timer` is active and forces `aviator-crash` private
+  every 10 seconds. The `/bin/true` drop-in was removed and the gateway refresh
+  no longer patches visibility, so raw anonymous APK and pointer downloads are
+  not part of the current design. Use the static demo URL for public access.
 - Quick tunnel targets hardened nginx port 8444: `/health`, REST, `/socket.io/`,
   and `/ws/` are reachable, while `/v1/admin`, `/api/v1/admin`, and case
   variants such as `/V1/admin` return 403. Realtime CORS only allows the local
