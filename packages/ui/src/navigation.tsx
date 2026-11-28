@@ -9,6 +9,7 @@ export interface RenderLinkProps {
   className: string;
   children: ReactNode;
   "aria-current"?: "page";
+  onClick?: () => void;
 }
 
 export interface NavItemProps {
@@ -52,7 +53,7 @@ export function NavItem({
   const current = active ? ("page" as const) : undefined;
 
   if (to && renderLink) {
-    return renderLink({ className, children: content, "aria-current": current });
+    return renderLink({ className, children: content, "aria-current": current, onClick });
   }
   if (href || to) {
     return (
@@ -100,12 +101,7 @@ export function NavList({ items, orientation = "horizontal", label }: NavListPro
     setActive((previous) => Math.min(previous, Math.max(0, items.length - 1)));
   }, [items.length]);
 
-  useEffect(() => {
-    const controls = navControls(listRef.current);
-    controls.forEach((control, index) => {
-      control.tabIndex = index === active ? 0 : -1;
-    });
-  }, [items, orientation, active]);
+  /* Links stay in the normal Tab order; arrow keys are an additive shortcut. */
 
   useEffect(() => {
     if (!shouldFocus.current) return;
@@ -153,7 +149,8 @@ export function Sidebar({ brand, items, footer, collapsed = false, onToggle }: S
       className={[
         "flex h-full min-h-0 flex-col gap-[var(--space-4)] border-r border-[var(--border-glass)] p-[var(--space-3)]",
         collapsed ? "w-[var(--control-h-lg)]" : "w-[var(--nav-rail-w)]",
-        collapsed ? "[&_.ds-nav__item__label]:hidden" : "",
+        /* Keep labels in the accessibility tree when the rail is collapsed. */
+        collapsed ? "[&_.ds-nav__item__label]:sr-only" : "",
       ]
         .filter(Boolean)
         .join(" ")}

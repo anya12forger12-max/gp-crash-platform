@@ -9,7 +9,7 @@ import {
 } from "react";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
 import { ReactReduxContext } from "react-redux";
-import { Button, Card, CopyField, ErrorState, SectionTitle, Select, Skeleton, Badge } from "@gp/ui";
+import { Button, Card, CopyField, ErrorState, Input, SectionTitle, Select, Skeleton, Badge } from "@gp/ui";
 import { endpoints } from "../../api/client.js";
 import { DepositQr } from "./qr-code.js";
 
@@ -170,12 +170,12 @@ export function FiatDepositScreen() {
     <div className="flex flex-col gap-4 p-3">
       <SectionTitle>Fiat deposit</SectionTitle>
       <Card className="flex flex-col gap-3 p-4">
-        <input
+        <Input
+          label="Amount"
           inputMode="decimal"
           value={amount}
           onChange={(e) => setAmount(e.target.value.replace(/[^\d.]/g, ""))}
           aria-label="Amount"
-          className="h-12 rounded-[var(--radius-input)] border border-[var(--border)] bg-[var(--surface-2)] px-3"
         />
         <Select label="Provider" value={provider} onChange={setProvider} options={[{ value: "p2p", label: "P2P" }, { value: "upi", label: "UPI" }]} />
         {!online ? <OfflineNotice /> : null}
@@ -269,19 +269,19 @@ export function WithdrawScreen() {
     <div className="flex flex-col gap-4 p-3">
       <SectionTitle>Withdraw</SectionTitle>
       <Card className="flex flex-col gap-3 p-4">
-        <input
+        <Input
+          label="Amount"
           inputMode="decimal"
           value={amount}
           onChange={(e) => setAmount(e.target.value.replace(/[^\d.]/g, ""))}
           aria-label="Amount"
-          className="h-12 rounded-[var(--radius-input)] border border-[var(--border)] bg-[var(--surface-2)] px-3"
         />
-        <input
+        <Input
+          label="Destination"
           value={destination}
           onChange={(e) => setDestination(e.target.value)}
           placeholder="Destination address / account"
           aria-label="Destination"
-          className="h-12 rounded-[var(--radius-input)] border border-[var(--border)] bg-[var(--surface-2)] px-3"
         />
         {!online ? <OfflineNotice /> : null}
         {!confirming ? (

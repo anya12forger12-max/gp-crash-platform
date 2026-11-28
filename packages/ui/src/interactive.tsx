@@ -222,7 +222,7 @@ export function Tabs({
           aria-selected={active === tab.id}
           onClick={() => onChange(tab.id)}
           className={[
-            "ds-nav__item ds-focusable min-h-10 flex-1 rounded-[var(--radius-chip)] px-3 text-[var(--text-sm)] font-bold",
+            "ds-nav__item ds-focusable min-h-[var(--tap-min)] flex-1 rounded-[var(--radius-chip)] px-3 text-[var(--text-sm)] font-bold",
             active === tab.id ? "ds-nav__item--active" : "text-[var(--text-muted)]",
           ].join(" ")}
         >
@@ -252,13 +252,17 @@ export function Switch({
       aria-label={label}
       disabled={disabled}
       onClick={() => onChange(!value)}
-      className={[
-        "ds-switch ds-focusable relative h-7 w-12 shrink-0 rounded-full border transition-all duration-press",
-        value ? "ds-switch--on" : "border-[var(--border)] bg-[var(--surface-sunken)]",
-      ].join(" ")}
+      className="ds-switch ds-focusable relative inline-flex min-h-[var(--tap-min)] min-w-[var(--tap-min)] shrink-0 items-center justify-center rounded-full"
     >
-      <span className="ds-switch__thumb" aria-hidden>
-        {value ? <Icon name="check" size={10} /> : null}
+      <span
+        className={[
+          "ds-switch__track relative h-7 w-12 rounded-full border transition-all duration-press",
+          value ? "ds-switch--on" : "border-[var(--border)] bg-[var(--surface-sunken)]",
+        ].join(" ")}
+      >
+        <span className="ds-switch__thumb" aria-hidden>
+          {value ? <Icon name="check" size={10} /> : null}
+        </span>
       </span>
     </button>
   );
@@ -324,6 +328,8 @@ export interface DialogProps {
   onClose: () => void;
   title: string;
   description?: string;
+  /** Id of in-body content that should be announced as the dialog description. */
+  describedBy?: string;
   children: ReactNode;
   actions?: ReactNode;
   variant?: DialogVariant;
@@ -343,6 +349,7 @@ export function Dialog({
   onClose,
   title,
   description,
+  describedBy,
   children,
   actions,
   variant = "standard",
@@ -351,18 +358,21 @@ export function Dialog({
 }: DialogProps) {
   const ref = useRef<HTMLDivElement>(null);
   const titleId = useId();
+  const descriptionId = useId();
   useEscape(onClose, open);
   useScrollLock(open);
   useFocusTrap(ref, open);
   if (!open) return null;
+  const describedByValue = [description ? descriptionId : undefined, describedBy].filter(Boolean).join(" ") || undefined;
   return (
     <div className="fixed inset-0 z-[var(--z-modal)] grid place-items-center p-4" role="presentation">
-      <button type="button" aria-label="Close dialog" onClick={onClose} className="ds-backdrop ds-focusable" />
+      <button type="button" tabIndex={-1} aria-label="Close dialog" onClick={onClose} className="ds-backdrop" />
       <div
         ref={ref}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
+        aria-describedby={describedByValue}
         data-variant={variant}
         className={[
           "ds-dialog",
@@ -374,7 +384,7 @@ export function Dialog({
         <div className="ds-dialog__header">
           <div className="min-w-0">
             <h2 id={titleId} className="ds-dialog__title">{title}</h2>
-            {description ? <p className="ds-help mt-1">{description}</p> : null}
+            {description ? <p id={descriptionId} className="ds-help mt-1">{description}</p> : null}
           </div>
           <IconButton label="Close dialog" icon="close" variant="ghost" onClick={onClose} />
         </div>
@@ -417,7 +427,7 @@ export function Sheet({
   if (!open) return null;
   return (
     <div className="fixed inset-0 z-[var(--z-modal)]" role="presentation">
-      <button type="button" aria-label="Close panel" onClick={onClose} className="ds-backdrop ds-focusable" />
+      <button type="button" tabIndex={-1} aria-label="Close panel" onClick={onClose} className="ds-backdrop" />
       <div
         ref={ref}
         role="dialog"
@@ -429,12 +439,10 @@ export function Sheet({
         className={`ds-sheet ds-sheet--${side} ds-dialog ds-focusable safe-bottom ${className}`.trim()}
       >
         {side === "bottom" ? <div aria-hidden className="mx-auto mb-3 h-1 w-10 rounded-full bg-[var(--border-strong)]" /> : null}
-        {title ? (
-          <div className="ds-dialog__header">
-            <h2 id={titleId} className="ds-dialog__title">{title}</h2>
-            <IconButton label="Close panel" icon="close" variant="ghost" onClick={onClose} />
-          </div>
-        ) : null}
+        <div className={title ? "ds-dialog__header" : "ds-dialog__header justify-end"}>
+          {title ? <h2 id={titleId} className="ds-dialog__title">{title}</h2> : <span className="sr-only">Panel</span>}
+          <IconButton label="Close panel" icon="close" variant="ghost" onClick={onClose} />
+        </div>
         <div className="ds-dialog__body">{children}</div>
       </div>
     </div>
@@ -460,11 +468,13 @@ export function ConfirmDialog({
   loading?: boolean;
   error?: string | null;
 }) {
+  const bodyId = useId();
   return (
     <Dialog
       open={open}
       onClose={onClose}
       title={title}
+      describedBy={bodyId}
       variant="confirmation"
       size="sm"
       actions={
@@ -474,7 +484,7 @@ export function ConfirmDialog({
         </>
       }
     >
-      <p className="ds-body">{body}</p>
+      <p id={bodyId} className="ds-body">{body}</p>
       {error ? <p role="alert" className="ds-error mt-3 rounded-[var(--radius-input)] border border-[color-mix(in_srgb,var(--danger)_35%,transparent)] bg-[color-mix(in_srgb,var(--danger)_12%,transparent)] p-3">{error}</p> : null}
     </Dialog>
   );

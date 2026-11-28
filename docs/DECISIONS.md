@@ -956,3 +956,7 @@ Three go/no-go decisions resolved:
   gate results are measured; device FPS/CPU/memory cannot be profiled in this
   hermetic workspace, so the report separates measured data from unmeasured
   runtime smoothness.
+## NEON-2077 completion hardening
+- **Post-merge gap pass stays additive.** Token bridge aliases, reduced-motion/focus/44px fixes, notification/menu ARIA corrections, and raw-input replacements were applied without changing routes, `/v1` envelopes, money-string formatting, idempotency, auth/session behavior, or server-authoritative gameplay.
+- **Shared primitives preferred over local duplicates.** Web/admin raw inputs, search, landing toast, progression bar, notification panel, and tap-target/focus issues were moved toward `@gp/ui` primitives where behavior could be preserved.
+- **Game HUD remains conservative.** `packages/ui/src/game-ui.tsx` is presentational; app adoption must not invent data, duplicate controls, or replace testid-bearing gameplay controls. Remaining HUD wiring is tracked as follow-up work if it cannot be proven behavior-preserving.

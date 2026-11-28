@@ -4,7 +4,7 @@ import { useBetting, type BetResult } from "../../realtime/RealtimeProvider.js";
 import { realtimeSocket } from "../../realtime/socket.js";
 import { newIdempotencyKey } from "../../realtime/socket.js";
 import { useDispatch, useSelector } from "react-redux";
-import { Button, AmountInput, Card, Multiplier, Badge, Chip, EmptyState, Switch } from "@gp/ui";
+import { Button, AmountInput, Card, Multiplier, Badge, Chip, EmptyState, Input, Switch } from "@gp/ui";
 // Leaf import only -- the shared-types barrel pulls in server HMAC helpers.
 import { toDecimal } from "@gp/shared-types/money";
 import { ChatPanel } from "../chat/chat-panel.js";
@@ -1058,7 +1058,7 @@ export function CrashScreen() {
         </div>
         {autoCashout ? (
           <div className="flex items-center gap-2">
-            <input
+            <Input
               inputMode="decimal"
               value={autoAt}
               onChange={(e) => {
@@ -1067,7 +1067,7 @@ export function CrashScreen() {
                 setAutoAt(e.target.value.replace(/[^\d.]/g, ""));
               }}
               aria-label="Auto cash-out multiplier"
-              className="tabular-nums h-11 flex-1 rounded-[var(--radius-input)] border border-[var(--border)] bg-[var(--surface-2)] px-3 text-[var(--text-base)] font-bold"
+              className="flex-1 [&_input]:font-bold"
             />
             <span className="text-[var(--text-sm)] text-[var(--text-muted)]">×</span>
           </div>
@@ -1148,14 +1148,14 @@ export function CrashScreen() {
           </div>
           {secondAutoCashout ? (
             <div className="flex items-center gap-2">
-              <input
+              <Input
                 inputMode="decimal"
                 value={secondAutoAt}
                 onChange={(e) => {
                   setSecondAutoAt(e.target.value.replace(/[^\d.]/g, ""));
                 }}
                 aria-label="Second auto cash-out multiplier"
-                className="tabular-nums h-11 flex-1 rounded-[var(--radius-input)] border border-[var(--border)] bg-[var(--surface-2)] px-3 text-[var(--text-base)] font-bold"
+                className="flex-1 [&_input]:font-bold"
               />
               <span className="text-[var(--text-sm)] text-[var(--text-muted)]">×</span>
             </div>

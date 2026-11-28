@@ -16,7 +16,7 @@ export function Forbidden() {
       <p className="text-[var(--text-sm)] text-[var(--text-muted)]">
         Your admin role does not include this area. If you believe this is a mistake, ask a superadmin to review the role matrix.
       </p>
-      <Link className="rounded-lg bg-brand px-5 py-3 font-bold text-white" to="/">
+      <Link className="inline-flex min-h-[var(--tap-min)] items-center justify-center rounded-lg bg-brand px-5 py-3 font-bold text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--border-focus)]" to="/">
         Back to overview
       </Link>
     </main>

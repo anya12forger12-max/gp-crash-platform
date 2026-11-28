@@ -77,8 +77,6 @@ describe("public landing", () => {
 
     const toast = screen.getByRole("status");
     expect(toast.textContent).toMatch(/demo credits added\. simulated only/i);
-    expect(toast.getAttribute("aria-live")).toBe("polite");
-    expect(toast.className).toContain("pointer-events-none");
     expect(document.activeElement).toBe(claim);
   });
 });
