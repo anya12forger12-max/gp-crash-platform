@@ -14,6 +14,7 @@ import {
   moneySub,
   toMoney,
 } from "../src/money.js";
+import { paginationQuerySchema } from "../src/api.js";
 
 describe("money", () => {
   it("rounds to 8 decimals", () => {
@@ -23,6 +24,15 @@ describe("money", () => {
   it("adds/subtracts decimals without float drift", () => {
     expect(moneyAdd("0.1", "0.2")).toBe("0.3");
     expect(moneySub("0.3", "0.1")).toBe("0.2");
+  });
+});
+
+describe("pagination", () => {
+  it("accepts a service-owned compound cursor instead of assuming a bare UUID", () => {
+    const cursor = "2026-11-28T05:00:00.000Z|aaaaaaaa-1111-4111-8111-aaaaaaaa1111";
+    expect(paginationQuerySchema.parse({ cursor }).cursor).toBe(cursor);
+    expect(paginationQuerySchema.safeParse({ cursor: "" }).success).toBe(false);
+    expect(paginationQuerySchema.safeParse({ cursor: "x".repeat(257) }).success).toBe(false);
   });
 });
 

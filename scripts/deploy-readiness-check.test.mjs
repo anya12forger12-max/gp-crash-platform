@@ -122,6 +122,43 @@ test("Win2x Process calls use the symfony/process v8 array constructor", () => {
   }
 });
 
+test("referral claim and batch share the per-referrer credit lock", () => {
+  const root = mkdtempSync(path.join(tmpdir(), "gp-referral-lock-"));
+  try {
+    const dir = path.join(root, "services", "referral", "src");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(path.join(dir, "credit-lock.ts"), "if (tails.get(referrerId) === tail) tails.delete(referrerId);");
+    writeFileSync(path.join(dir, "app.ts"), "const wallet = deps.wallet;\nreturn withReferrerCreditLock(userId, async () => wallet.credit());");
+    writeFileSync(path.join(dir, "batch.ts"), "await withReferrerCreditLock(referrerId, async () => wallet.credit());");
+    const good = findDeployArtifactIssues(root);
+    assert.ok(!good.some((issue) => issue.includes("does not contain withReferrerCreditLock")));
+
+    writeFileSync(path.join(dir, "app.ts"), "const wallet = deps.wallet;\nreturn wallet.credit();");
+    writeFileSync(path.join(dir, "batch.ts"), "await wallet.credit();");
+    const bad = findDeployArtifactIssues(root);
+    assert.ok(bad.some((issue) => issue.includes("app.ts does not contain withReferrerCreditLock(userId")));
+    assert.ok(bad.some((issue) => issue.includes("batch.ts does not contain withReferrerCreditLock(referrerId")));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("the demo Host guard owns upgrade events instead of prepending a listener", () => {
+  const root = mkdtempSync(path.join(tmpdir(), "gp-upgrade-guard-"));
+  try {
+    const dir = path.join(root, "apps", "web");
+    mkdirSync(dir, { recursive: true });
+    const file = path.join(dir, "vite.config.ts");
+    writeFileSync(file, "installDemoHostUpgradeGuard(httpServer);\nserver.emit = function (event, ...args) { return originalEmit.call(this, event, ...args); };");
+    assert.ok(!findDeployArtifactIssues(root).some((issue) => issue.includes("prepended upgrade listener")));
+
+    writeFileSync(file, 'httpServer.prependListener("upgrade", (req, socket) => guard(req, socket));');
+    assert.ok(findDeployArtifactIssues(root).some((issue) => issue.includes("prepended upgrade listener")));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("production deploy artifacts exist and are wired to real commands", () => {
   const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
   assert.deepEqual(findDeployArtifactIssues(root), []);

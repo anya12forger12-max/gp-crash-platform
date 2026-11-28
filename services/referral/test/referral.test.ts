@@ -299,13 +299,16 @@ describe("referral service HTTP", () => {
   });
 
   it("does not pay twice when a claim races the batch timer", async () => {
-    // The wallet replays a movement with an idempotency key it has already
-    // seen. Claim and batch used different key prefixes for the same rows, so
-    // a timer tick during the claim's in-flight credit paid the referrer twice.
+    // The batch timer and the claim used to read the same uncredited row while
+    // a wallet credit was in flight and pay it twice. The timer now owns the
+    // per-referrer lock until its credit and mark have finished, so the claim
+    // either replays the same key or finds nothing left to claim.
     await repo.insertCommission({
       referrerId: "user-1", referredId: "referee-1", betId: "race-bet", roundId: "race-round",
       tierLevel: 1, amount: "5.00000000",
     });
+    let entered: () => void = () => undefined;
+    const batchReading = new Promise<void>((resolve) => { entered = resolve; });
     let release: () => void = () => undefined;
     const gate = new Promise<void>((resolve) => { release = resolve; });
     const seen = new Set<string>();
@@ -313,9 +316,10 @@ describe("referral service HTTP", () => {
     let first = true;
     const wallet = {
       credit: async (input: { userId: string; amount: string; idempotencyKey: string }) => {
-        // hold the claim's credit open so the timer can read the same row
+        // hold the batch's credit open so the claim queues behind its lock
         if (first) {
           first = false;
+          entered();
           await gate;
         }
         if (seen.has(input.idempotencyKey)) return true; // wallet replay
@@ -329,13 +333,73 @@ describe("referral service HTTP", () => {
       publicBaseUrl: "https://app.example.com",
     });
 
+    const batch = runBatchCredit(repo, wallet);
+    await batchReading;
     const claim = app.inject({ method: "POST", url: "/v1/referral/claim", headers: auth });
-    await new Promise((r) => setTimeout(r, 20));
-    await runBatchCredit(repo, wallet);
     release();
+    await batch;
     const res = await claim;
-    expect(res.statusCode).toBe(200);
+    expect([200, 422]).toContain(res.statusCode);
     expect(paid).toEqual(["5.00000000"]);
+    expect(repo.commissions.every((c) => c.credited)).toBe(true);
+    await app.close();
+  });
+
+  it("does not pay twice when a new commission lands between the batch read and the claim read", async () => {
+    // The shared idempotency key alone only dedupes identical id sets. With
+    // three rows read by the batch and four by the claim, the keys differ and
+    // the wallet pays 3 + 4 for four commissions. Both paths now queue on the
+    // same per-referrer lock, and the batch re-reads under that lock.
+    for (let i = 1; i <= 3; i += 1) {
+      await repo.insertCommission({
+        referrerId: "user-1", referredId: `referee-${i}`, betId: `race-bet-${i}`, roundId: "race-round",
+        tierLevel: 1, amount: "1.00000000",
+      });
+    }
+    let entered: () => void = () => undefined;
+    const batchReading = new Promise<void>((resolve) => { entered = resolve; });
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const seen = new Set<string>();
+    const paid: string[] = [];
+    let first = true;
+    const wallet = {
+      credit: async (input: { userId: string; amount: string; idempotencyKey: string }) => {
+        if (first) {
+          first = false;
+          entered();
+          await gate;
+        }
+        if (seen.has(input.idempotencyKey)) return true; // wallet replay
+        seen.add(input.idempotencyKey);
+        paid.push(input.amount);
+        return true;
+      },
+    };
+    const app = await buildReferralService({
+      env, repo, wallet, auth: { getUserIdsForDevice: async () => [] },
+      publicBaseUrl: "https://app.example.com",
+    });
+
+    const batch = runBatchCredit(repo, wallet);
+    await batchReading;
+    await repo.insertCommission({
+      referrerId: "user-1", referredId: "referee-4", betId: "race-bet-4", roundId: "race-round",
+      tierLevel: 1, amount: "1.00000000",
+    });
+    const claim = app.inject({ method: "POST", url: "/v1/referral/claim", headers: auth });
+    // Let the claim dispatch and read before unblocking the batch. Without the
+    // lock it reads four rows while the batch is still holding three; with the
+    // lock it queues here and reads only the fourth after the batch has marked
+    // the others.
+    await new Promise((r) => setTimeout(r, 50));
+    release();
+    await batch;
+    const res = await claim;
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json().data).toMatchObject({ claimed: "1.00000000", count: 1 });
+    expect(paid).toEqual(["3.00000000", "1.00000000"]);
     expect(repo.commissions.every((c) => c.credited)).toBe(true);
     await app.close();
   });

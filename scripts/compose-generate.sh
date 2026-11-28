@@ -157,6 +157,13 @@ LOCAL_OPTIONAL_SECRET_KEYS = {
 LOCAL_ENV_FROM_ENV = {
     "OPERATOR_LAUNCH_BASE_URL",
 }
+# The generated local stack runs auth with NODE_ENV=production, where console
+# OTP delivery is rejected by the auth schema. Those two values must come from
+# the operator just as they do in the production compose.
+LOCAL_REQUIRED_ENV = {
+    "OTP_DELIVERY_MODE",
+    "OTP_DELIVERY_URL",
+}
 
 def value_for(key, rule):
     """A value that satisfies the zod rule beside the key."""
@@ -165,6 +172,8 @@ def value_for(key, rule):
         return "${" + key + ":?set " + key + " in .env (see .env.example)}"
     if key in LOCAL_OPTIONAL_SECRET_KEYS or key in LOCAL_ENV_FROM_ENV:
         return "${" + key + ":-}"
+    if key in LOCAL_REQUIRED_ENV:
+        return "${" + key + ":?required}"
     if key.endswith("_URL"):
         # `OTA_URL` names the `ota` service; the constant is upper case and the
         # service name is not, so a plain lookup misses every one of them

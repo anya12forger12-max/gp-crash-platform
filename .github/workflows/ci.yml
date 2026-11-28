@@ -60,9 +60,12 @@ jobs:
           # private-key headers, matched on tracked files only
           # -l prints only file names: with -n the matched line (and therefore
           # the discovered credential) would be written into the Actions log.
+          # The OTA test carries AWS's public SigV4 reference access key; the
+          # gitleaks step allowlists that literal, so skip only this fixture
+          # here instead of weakening the provider-key pattern.
           if git grep -lIE \
             '(AKIA[0-9A-Z]{16}|ghp_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{40,}|sk-[A-Za-z0-9]{32,}|xox[baprs]-[A-Za-z0-9-]{10,}|-----BEGIN (RSA |EC |OPENSSH |PGP )?PRIVATE KEY-----|eyJhbGciOi[A-Za-z0-9_.-]+)' \
-            -- ':!*.lock' ':!pnpm-lock.yaml' ':!docs/**' ':!tools/detection/**' ; then
+            -- ':!*.lock' ':!pnpm-lock.yaml' ':!docs/**' ':!tools/detection/**' ':!test/ota-publish.test.ts' ; then
             echo "::error::a high-confidence secret pattern is present in a tracked file"
             fail=1
           fi

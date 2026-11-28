@@ -28,8 +28,14 @@ export const nonNegativeMoneySchema = z
       ctx.addIssue({ code: "custom", message: describeMoneyProblem(checkMoney(v, { allowZero: true }).problem) });
     }
   });
+/**
+ * Continuation tokens are opaque to every caller. The wallet's ledger cursor is
+ * a compound `createdAt|uuid` value; a bare-UUID schema rejects the rows the
+ * service itself issued. Each service owns the encoding it validates.
+ */
+export const cursorSchema = z.string().min(1).max(256);
 export const paginationQuerySchema = z.object({
-  cursor: idSchema.optional(),
+  cursor: cursorSchema.optional(),
   limit: z.coerce.number().int().min(1).max(100).default(50),
 });
 

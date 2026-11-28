@@ -51,6 +51,12 @@ export type InternalEvent =
         multiplier: Money;
         payout: Money;
         status: "cashed_out" | "lost" | "cancelled";
+        /**
+         * Stable business id for consumers that dedupe on the payload rather
+         * than on the EventBus envelope's per-publish ULID. Blackjack's single
+         * authoritative settlement sets it; legacy publishers may omit it.
+         */
+        eventId?: string;
       };
     }
   | { type: "poker.table"; payload: { tableId: string; view: PokerTableSnapshot } }

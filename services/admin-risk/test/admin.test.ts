@@ -572,6 +572,28 @@ describe("admin-risk-service", () => {
       await app.close();
     });
 
+    it("surfaces the terminal reconciliation queue without offering approval", async () => {
+      const urls: string[] = [];
+      const fetchImpl = (async (url: string | URL | Request) => {
+        const path = String(url);
+        urls.push(path);
+        return okResponse({ items: [{ id: withdrawalId, status: "needs_reconciliation", amount: "1000.00000000" }] });
+      }) as unknown as typeof fetch;
+      const app = await buildWithPayment(fetchImpl);
+      const seed = await seedAdmin(repo, { role: "finance" });
+      const res = await app.inject({
+        method: "GET",
+        url: "/v1/admin/withdrawals?status=needs_reconciliation",
+        headers: { authorization: `Bearer ${tokenFor(seed.id, "finance")}` },
+      });
+      expect(res.statusCode).toBe(200);
+      expect(res.json().data.items).toEqual([
+        { id: withdrawalId, status: "needs_reconciliation", amount: "1000.00000000" },
+      ]);
+      expect(urls).toEqual([`${paymentUrl}/internal/payments?status=needs_reconciliation`]);
+      await app.close();
+    });
+
     it("refuses a financial approval without a valid TOTP code", async () => {
       let calls = 0;
       const fetchImpl = (async () => { calls += 1; return okResponse({}); }) as unknown as typeof fetch;
