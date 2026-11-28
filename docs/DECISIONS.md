@@ -1015,6 +1015,13 @@ Three go/no-go decisions resolved:
   `e48d62c95a75b6b5be5929a43e34c383e7efa1cd357323795824a62ce4a72a4c`. The
   signing keystore was regenerated after a host restart wiped `/tmp`, so
   devices with an older release must uninstall before installing this APK.
+- **Tagged demo release:** `demo-2026-11-28` records this branch's deliverable
+  and attaches the signed APK (SHA-256
+  `e48d62c95a75b6b5be5929a43e34c383e7efa1cd357323795824a62ce4a72a4c`) at
+  `https://github.com/anya12forger12-max/gp-crash-platform/releases/tag/demo-2026-11-28`.
+  It was tagged instead of merging into `main` because that branch is a
+  different product lineage with 100+ merge conflicts; merging would replace
+  explicitly requested City of Lights behavior.
 - **Stable public demo URL without infrastructure credentials:** GitHub Pages
   hosts a backend-free static build at
   `https://anya12forger12-max.github.io/gp-city-of-lights-demo/`. It reuses the
