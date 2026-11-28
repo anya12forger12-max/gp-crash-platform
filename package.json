@@ -15,6 +15,7 @@
     "test": "pnpm -r test",
     "migrate": "pnpm -r --workspace-concurrency=1 --filter \"./services/*\" migrate",
     "ota:publish": "node --import tsx scripts/ota-publish.ts",
+    "gateway:publish": "bash scripts/publish-gateway-manifest.sh",
     "migrate:check": "bash scripts/migrate-check.sh",
     "dockerfile:check": "bash scripts/dockerfile-check.sh",
     "env:validate": "node scripts/validate-env.mjs",
@@ -59,7 +60,8 @@
       "minimatch": "11.0.1",
       "uuid": "11.1.1",
       "glob": "14.0.2",
-      "webpack-dev-server": "5.2.6"
+      "webpack-dev-server": "5.2.6",
+      "elliptic": "file:./apps/aviator-crash/security-patches/elliptic-6.6.2.tgz"
     },
     "patchedDependencies": {
       "@capacitor/cli@6.2.3": "patches/@capacitor__cli@6.2.3.patch"

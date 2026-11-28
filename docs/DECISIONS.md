@@ -1017,3 +1017,27 @@ Three go/no-go decisions resolved:
   the client: the supported workaround is the existing Settings → Gateway URL
   override, which survives restarts via stored preferences. A durable public
   release still requires the domain/VPS/TLS deploy pipeline.
+
+## Tunnel rotation fix and selective PR 21 fix port (2026-11-27)
+- **Endpoint manifest fixes the rebuild-on-rotation bug.** The client now reads
+  `VITE_GATEWAY_MANIFEST_URL` at boot, validates a minimal `{version: 1,
+  apiBase}` payload (bare HTTPS origin, no credentials, path, query or hash),
+  health-checks `/v1/health`, and adopts the origin only when healthy. The
+  manifest is a public GitHub gist served from `gist.githubusercontent.com`
+  with `Access-Control-Allow-Origin: *`; `pnpm gateway:publish <https-url>`
+  updates it through the authenticated `gh` CLI (gist scope). A Gateway URL
+  saved in Settings always wins, and a discovered value is never persisted, so
+  the next launch re-reads the manifest instead of freezing a dead hostname.
+  This is demo infrastructure only: the gist is not a signed config service and
+  carries no secrets; production still uses a real domain and TLS.
+- **PR 21 was mined for fixes, not merged as a lineage.** Four standalone
+  fixes were ported onto the validated branch: realtime wildcard-CORS rejection
+  in production, constant-time internal service-token comparison, wallet
+  survival of malformed registration events, and the vendored patched-elliptic
+  tarball that clears the last low audit advisory. Six further PR 21 fixes were
+  inspected and deliberately skipped because this branch already contains
+  equivalent protections (XFF overwrite at nginx, crash-point masking, admin
+  TOTP step-up, revocation/suspension, withdrawal-review wiring, forwarded-IP
+  trust model). The payment-event and admin-audit patches conflict with this
+  branch's stricter, independently tested implementations and were not forced.
+  The divergent aviator/win2x product commits remain out of scope.
