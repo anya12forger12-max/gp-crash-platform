@@ -80,6 +80,13 @@ fi
 # so it must never ship a fake credential. Only code lines are scanned; the
 # setup instructions in comments are allowed to name the secrets.
 # ---------------------------------------------------------------------------
+printf '%s\n' '--- OTA release wiring ---'
+if bash scripts/predeploy/ota-workflow-check.sh; then
+  pass 'ota-workflow-check.sh'
+else
+  bad 'ota-workflow-check.sh'
+fi
+
 printf '%s\n' '--- production secret hygiene ---'
 deploy_workflow='.github/workflows/deploy.yml'
 if [ -f "$deploy_workflow" ]; then

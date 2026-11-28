@@ -936,6 +936,13 @@ Three go/no-go decisions resolved:
   real browser check of routing/rendering without provider credentials. The
   full-stack walkthrough in `08_TESTING.md` still needs a provisioned staging
   stack; neither substitutes for the other.
+- **OTA releases use the socket variables the client reads and fail on version
+  drift.** `ota-publish.yml` now supplies `VITE_REALTIME_URL` /
+  `VITE_REALTIME_PATH` (the old `VITE_WS_URL` was ignored by Vite) and derives
+  `OTA_VERSION` from the `web-v*` tag or the manual input. The resolved version
+  must equal `apps/web/package.json`, which remains the Web SPA version source
+  in the version-control prompt; publishing a tag with a stale manifest would
+  make the zip, release notes and embedded client version disagree.
 - **Backup encryption uses one validated variable name.** Both `backup-db.sh`
   and `restore-db.sh` read `BACKUP_ENCRYPTION_PASSPHRASE` (the name already
   required in staging/production by `validate-env.mjs`). The old

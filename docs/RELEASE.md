@@ -15,8 +15,10 @@ separate gates.
 
 SemVer `MAJOR.MINOR.PATCH+BUILD` applies to every layer. Conventional commits
 feed the structured changelog (Features, Bug Fixes, Performance, Security &
-Refactoring) and the SHA-256 table for APK/OTA artefacts. Never edit a
-published tag; create a new patch release instead.
+Refactoring) and the SHA-256 table for APK/OTA artefacts. A `web-v*` tag must
+match `apps/web/package.json`; the OTA workflow fails rather than publishing a
+bundle whose version disagrees with its release notes. Never edit a published
+tag; create a new patch release instead.
 
 ## Release IDs
 
