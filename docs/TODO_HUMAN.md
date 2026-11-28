@@ -79,7 +79,11 @@ being blocked on missing values once the decisions are made.
   TLS (Let's Encrypt / CDN).
 - [ ] **E3 — Release keystore** for `apps/mobile` (outside the repo,
   0600, per DECISIONS.md Android section) and the CI secret that signs
-  it (`apk-release.yml`).
+  it (`apk-release.yml`). Locally, export `RELEASE_KEYSTORE`,
+  `RELEASE_STORE_PASSWORD`, `RELEASE_KEY_ALIAS` and
+  `RELEASE_KEY_PASSWORD` before `pnpm --filter @gp/mobile apk:release`;
+  the tracked `configure-release-signing.mjs` injects signing into the
+  gitignored generated Android project and refuses an unsigned release.
 - [ ] **E4 — Push credentials** if native push is wanted: FCM/APNs
   project, store consent copy. In-app real-time does not need this.
 - [ ] **E5 — Payment-processor account** if fiat rails beyond the crypto
