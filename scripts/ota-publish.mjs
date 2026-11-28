@@ -283,13 +283,41 @@ async function registerBundle(manifest, env, activate) {
       mandatory: manifest.mandatory,
     }),
   });
-  if (!registered.ok) {
+  let id;
+  if (registered.ok) {
+    id = (await registered.json())?.data?.id;
+  } else {
     const body = (await registered.text()).slice(0, 300);
-    throw new Error(`OTA registration failed (${registered.status}): ${body}`);
+    // An --activate run can register the bundle, then fail at the PATCH on a
+    // transient 5xx. Re-running used to die on the POST with 409 and could
+    // never finish activation. Reuse the existing row only when its version,
+    // checksum and filename match the bytes we just built; never blindly
+    // activate a different bundle that happens to claim the same version.
+    if (registered.status !== 409 || !/"code"\s*:\s*"DUPLICATE"/.test(body)) {
+      throw new Error(`OTA registration failed (${registered.status}): ${body}`);
+    }
+    const listed = await fetch(`${base}/internal/bundles`, { headers });
+    if (!listed.ok) {
+      const detail = (await listed.text()).slice(0, 300);
+      throw new Error(`OTA bundle lookup after duplicate failed (${listed.status}): ${detail}`);
+    }
+    const items = (await listed.json())?.data?.items;
+    const match = Array.isArray(items)
+      ? items.find(
+          (item) =>
+            item?.version === manifest.version &&
+            String(item?.checksum ?? "").toLowerCase() === manifest.checksum.toLowerCase() &&
+            String(item?.bundleUrl ?? "").endsWith(`/${manifest.filename}`),
+        )
+      : undefined;
+    if (!match?.id) {
+      throw new Error(
+        `OTA version ${manifest.version} is already registered with different content; refusing to activate it`,
+      );
+    }
+    id = match.id;
   }
-  const registeredBody = await registered.json();
   if (!activate) return "registered (inactive)";
-  const id = registeredBody?.data?.id;
   if (!id) throw new Error("OTA registration response did not include a bundle id; bundle was NOT activated");
   const activated = await fetch(`${base}/internal/bundles/${id}`, {
     method: "PATCH",

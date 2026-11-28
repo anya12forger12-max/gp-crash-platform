@@ -165,6 +165,11 @@ export function createAviatorAdapter(opts: AviatorAdapterOptions): AviatorAdapte
   const maxBet = new Decimal(env.AVIATOR_MAX_BET);
 
   const openBets = new Map<string, Partial<Record<Slot, OpenBet>>>();
+  // Slot occupancy cannot be published to openBets until the game call returns,
+  // but playBet awaits RG and the game client. A double-tapped frame arrives
+  // during that window; without this synchronous reservation both calls pass
+  // the openBets check and the wallet is debited twice for one stake.
+  const pendingSlots = new Set<string>();
   const usernames = new Map<string, string>();
   const usersByName = new Map<string, string>();
   const balances = new Map<string, string>();
@@ -461,31 +466,36 @@ export function createAviatorAdapter(opts: AviatorAdapterOptions): AviatorAdapte
       socket.emit(AVIATOR_SERVER_EVENTS.error, { index: slot, message: "bet already placed" });
       return;
     }
-
-    const verdict = await checkRg({
-      url: env.RESPONSIBLE_GAMING_URL,
-      serviceToken: env.SERVICE_TOKEN,
-      userId: identity.userId,
-      method: "POST",
-      path: "/v1/games/instant/bets",
-      amount,
-      sessionId: identity.sessionId,
-    });
-    if (!verdict.allowed) {
-      socket.emit(AVIATOR_SERVER_EVENTS.error, {
-        index: slot,
-        message: verdict.message ?? "blocked by a responsible gaming control",
-      });
+    const reservation = `${identity.userId}:${slot}`;
+    if (pendingSlots.has(reservation)) {
+      socket.emit(AVIATOR_SERVER_EVENTS.error, { index: slot, message: "bet already placed" });
       return;
     }
-
-    const roundId = await currentRoundId();
-    if (!roundId) {
-      socket.emit(AVIATOR_SERVER_EVENTS.error, { index: slot, message: "no active round" });
-      return;
-    }
-
+    pendingSlots.add(reservation);
     try {
+      const verdict = await checkRg({
+        url: env.RESPONSIBLE_GAMING_URL,
+        serviceToken: env.SERVICE_TOKEN,
+        userId: identity.userId,
+        method: "POST",
+        path: "/v1/games/instant/bets",
+        amount,
+        sessionId: identity.sessionId,
+      });
+      if (!verdict.allowed) {
+        socket.emit(AVIATOR_SERVER_EVENTS.error, {
+          index: slot,
+          message: verdict.message ?? "blocked by a responsible gaming control",
+        });
+        return;
+      }
+
+      const roundId = await currentRoundId();
+      if (!roundId) {
+        socket.emit(AVIATOR_SERVER_EVENTS.error, { index: slot, message: "no active round" });
+        return;
+      }
+
       const result = await game.placeBet({
         userId: identity.userId,
         roundId,
@@ -514,6 +524,8 @@ export function createAviatorAdapter(opts: AviatorAdapterOptions): AviatorAdapte
     } catch (err) {
       log.error({ err, userId: identity.userId }, "aviator playBet failed");
       socket.emit(AVIATOR_SERVER_EVENTS.error, { index: slot, message: "could not place bet" });
+    } finally {
+      pendingSlots.delete(reservation);
     }
   }
 

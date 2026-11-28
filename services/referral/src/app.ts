@@ -1,7 +1,8 @@
 import { registerErrorHandler } from "@gp/config";
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
 import cors, { type FastifyCorsOptions } from "@fastify/cors";
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
+import { batchCreditKey } from "./batch.js";
 import Decimal from "decimal.js";
 import { ERROR_CODES, toDecimal, type ApiErrorResponse, type ApiSuccessResponse, type InternalEventType, serviceTokenOk } from "@gp/shared-types";
 import type { ReferralEnv } from "./env.js";
@@ -215,7 +216,11 @@ export async function buildReferralService(deps: ReferralAppDeps): Promise<Fasti
     if (Number(pending) <= 0) {
       return deny(reply, 422, ERROR_CODES.VALIDATION_ERROR, "nothing to claim");
     }
-    const rows = await repo.listUncredited(1000);
+    // Keep the claim window the same size as the batch window below: both
+    // paths derive their wallet idempotency key from the rows they selected,
+    // and a different window for the same referrer would produce a different
+    // key and let the two paths pay the same commission twice in a race.
+    const rows = await repo.listUncredited(500);
     const mine = rows.filter((r) => r.referrerId === userId);
 
     /**
@@ -239,25 +244,18 @@ export async function buildReferralService(deps: ReferralAppDeps): Promise<Fasti
     }
 
     /**
-     * One idempotency key for the whole claim, hashed rather than concatenated.
+     * Use the SAME wallet idempotency key as the 60-second batch credit path.
      *
-     * The key used to embed every commission id, so its length grew by 37 characters
-     * per commission: `referral-claim:<36-char userId>:<36-char uuid>` is 88
-     * characters for one commission, 125 for two, and **162 for three** -- past the
-     * wallet schema's 128-character maximum. A player with three or more uncredited
-     * commissions therefore could not claim *at all*: the wallet rejected the payload
-     * as invalid, the route answered 502 "wallet rejected the credit", and nothing
-     * explained why. The commissions stayed uncredited, so it failed identically
-     * forever.
-     *
-     * That is a payout blocked by an identifier, for a player who had earned more than
-     * a couple of commissions. Hashing the sorted id set keeps the key stable for a
-     * retry of the same claim, distinct for a different one, and a fixed length.
+     * The old claim-only key was hashed and fixed-length (so a large claim was
+     * no longer blocked by varchar(128)), but it differed from the batch key
+     * for the identical set of commissions. If a claim and a timer tick read the
+     * still-uncredited rows while the wallet credit was in flight, both calls
+     * succeeded and both marked the rows: the referrer was paid twice for one
+     * bet. The wallet replays a movement with an already-seen key instead of
+     * debiting again, so sharing `batchCreditKey` closes that race while
+     * keeping retries of the same claim stable and the key length bounded.
      */
-    const claimKey = `referral-claim:${userId}:${createHash("sha256")
-      .update(mine.map((r) => r.id).sort().join(","))
-      .digest("hex")
-      .slice(0, 32)}`;
+    const claimKey = batchCreditKey(userId, mine.map((r) => r.id));
 
     const ok = await deps.wallet.credit({
       userId,

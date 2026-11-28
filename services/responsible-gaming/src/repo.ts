@@ -249,9 +249,13 @@ export class PgResponsibleGamingRepository implements ResponsibleGamingRepositor
   }
 
   async netLossSince(userId: string, since: string): Promise<string> {
-    // losses are negative: debits for bet/withdrawal minus credits for payout.
-    // The sign convention matters, so it is computed in SQL rather than by
-    // summing magnitudes in application code.
+    // wallet amounts are signed: negative = debit, positive = credit. Net
+    // wagering loss is debits minus credits, so SUM(-amount) over betting rows
+    // is the figure the loss limit must compare. The previous expression only
+    // summed debits: a 10 stake followed by a 100 payout read as a 10 loss
+    // instead of a 90 gain, and a 90 withdrawal was counted as another loss.
+    // Withdrawals move already-settled money out of the wallet; they are not
+    // gambling results and must not contribute to a responsible-gaming limit.
     const res = await this.pool.query<{ total: string | null }>(
       /**
        * Schema-qualified on purpose.
@@ -277,11 +281,11 @@ export class PgResponsibleGamingRepository implements ResponsibleGamingRepositor
        * that filters on `user_id` fails with "column user_id does not exist" --
        * the same 500, from a second independent cause.
        */
-      `SELECT COALESCE(SUM(CASE WHEN t.amount < 0 THEN -t.amount ELSE 0 END), 0)::text AS total
+      `SELECT GREATEST(COALESCE(SUM(-t.amount), 0), 0)::text AS total
          FROM wallet.wallet_transactions t
          JOIN wallet.wallets w ON w.id = t.wallet_id
         WHERE w.user_id = $1
-          AND t.type IN ('bet', 'payout', 'withdrawal', 'bet_refund')
+          AND t.type IN ('bet', 'payout', 'bet_refund')
           AND t.created_at >= $2::timestamptz`,
       [userId, since],
     );

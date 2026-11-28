@@ -96,6 +96,16 @@ describe("the provider is actually mounted", () => {
     expect(src).toContain("VITE_API_URL");
   });
 
+  it("treats empty VITE_REALTIME_* values as unset, not as socket overrides", () => {
+    // ota.yml/android.yml pass repository variables straight into Vite. GitHub
+    // expands an unset variable to "", and `??` would happily bake that empty
+    // string into the bundle, producing a socket URL with no host. The optional
+    // overrides must fall back when empty as well as when absent.
+    const src = read("realtime/socket.ts");
+    expect(src).toMatch(/VITE_REALTIME_URL as string \| undefined\) \|\| defaultRealtimeUrl/);
+    expect(src).toMatch(/VITE_REALTIME_PATH as string \| undefined\) \|\| "\/ws"/);
+  });
+
   it("only the provider calls connectRealtime", () => {
     // a screen opening its own socket would duplicate the feed and leave a
     // second authenticated connection behind on navigation
