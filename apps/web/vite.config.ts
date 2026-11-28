@@ -49,9 +49,7 @@ export function demoHostGuardMiddleware(allowedHosts?: string[]) {
 
 /**
  * Connect middlewares never see HTTP `upgrade` requests, so the HMR and /ws
- * WebSockets need the same check on the raw server. `prependListener` puts this
- * ahead of Vite's own upgrade listeners, so a rejected socket is closed before
- * either HMR or the gateway proxy can accept it.
+ * WebSockets need the same check on the raw server.
  */
 export function demoHostGuardUpgrade(allowedHosts?: string[]) {
   return (req: GuardRequest, socket: GuardSocket): boolean => {
@@ -59,6 +57,31 @@ export function demoHostGuardUpgrade(allowedHosts?: string[]) {
     socket.write("HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
     socket.destroy();
     return true;
+  };
+}
+
+export interface UpgradeServer {
+  emit(event: string, ...args: unknown[]): boolean;
+}
+
+/**
+ * EventEmitter invokes every `upgrade` listener even when one of them destroys
+ * the socket. `prependListener` therefore only sent the client a 403: Vite's
+ * HMR and /ws proxy listeners still ran and forwarded the attacker's headers
+ * upstream. Vite registers its proxy listener after `configureServer`, so
+ * capturing existing listeners is not enough either. Intercept `emit` itself:
+ * a rejected Host never reaches any upgrade listener, including ones added
+ * later.
+ */
+export function installDemoHostUpgradeGuard(server: UpgradeServer, allowedHosts?: string[]): void {
+  const guard = demoHostGuardUpgrade(allowedHosts);
+  const originalEmit = server.emit;
+  server.emit = function (this: UpgradeServer, event, ...args) {
+    if (event === "upgrade") {
+      const [req, socket] = args as [GuardRequest, GuardSocket];
+      if (guard(req, socket)) return false;
+    }
+    return originalEmit.call(this, event, ...args);
   };
 }
 
@@ -70,10 +93,7 @@ function demoHostGuardPlugin(allowedHosts?: string[]): Plugin {
       server.middlewares.use(demoHostGuardMiddleware(allowedHosts));
       const httpServer = server.httpServer;
       if (httpServer) {
-        const guard = demoHostGuardUpgrade(allowedHosts);
-        httpServer.prependListener("upgrade", (req, socket) => {
-          guard(req, socket);
-        });
+        installDemoHostUpgradeGuard(httpServer as unknown as UpgradeServer, allowedHosts);
       }
     },
   };

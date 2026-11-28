@@ -207,6 +207,16 @@ export function findDeployArtifactIssues(root = ROOT) {
     // deposit endpoint must enforce it; a settings-only cap is not a control.
     "apps/win2x/app/Http/Controllers/PagesController.php": ["settings->max_dep"],
     "apps/win2x/app/Http/Controllers/AdminController.php": ["new Process(['pm2'"],
+    // A claim and the batch timer select uncredited commissions before calling
+    // the wallet. Without one shared per-referrer queue their idempotency keys
+    // describe different id sets and the wallet pays the same rows twice.
+    "services/referral/src/credit-lock.ts": ["tails.get(referrerId) === tail"],
+    "services/referral/src/app.ts": ["withReferrerCreditLock(userId", "const wallet = deps.wallet"],
+    "services/referral/src/batch.ts": ["withReferrerCreditLock(referrerId"],
+    // prependListener only closes the client socket: every other upgrade
+    // listener still runs. Vite also adds its /ws proxy listener after these
+    // hooks, so the guard has to intercept emit for all current/future listeners.
+    "apps/web/vite.config.ts": ["installDemoHostUpgradeGuard(httpServer", "server.emit = function"],
   };
   for (const [file, needles] of Object.entries(required)) {
     const full = path.join(root, file);
@@ -231,6 +241,10 @@ export function findDeployArtifactIssues(root = ROOT) {
         issues.push(`apps/win2x/app/Http/Controllers/${entry.name}: Process() requires an array command (symfony/process v8)`);
       }
     }
+  }
+  const webConfig = path.join(root, "apps/web/vite.config.ts");
+  if (existsSync(webConfig) && /prependListener\(\s*["']upgrade["']/.test(readFileSync(webConfig, "utf8"))) {
+    issues.push("apps/web/vite.config.ts: a prepended upgrade listener cannot stop Vite's /ws proxy from forwarding a rejected Host");
   }
   // `deployment --all` makes one broken unrelated workload fail this deploy and
   // (via the rollback step) undo every Deployment in the namespace.

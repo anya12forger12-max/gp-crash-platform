@@ -1,5 +1,6 @@
 import Decimal from "decimal.js";
 import { stableRef } from "@gp/shared-types";
+import { withReferrerCreditLock } from "./credit-lock.js";
 import type { CommissionRow, ReferralRepository } from "./repo.js";
 
 /**
@@ -94,22 +95,30 @@ export async function runBatchCredit(
     else byReferrer.set(row.referrerId, [row]);
   }
 
-  for (const [referrerId, rows] of byReferrer) {
-    const total = sumCommissions(rows);
-    const ok = await wallet.credit({
-      userId: referrerId,
-      amount: total.toFixed(8),
-      type: "referral_commission",
-      referenceType: "referral",
-      referenceId: referrerId,
-      idempotencyKey: batchCreditKey(referrerId, rows.map((r) => r.id)),
+  for (const [referrerId] of byReferrer) {
+    await withReferrerCreditLock(referrerId, async () => {
+      // Re-read under the lock. A commission inserted after the first read but
+      // before this referrer's turn must be paid here; using the stale `rows`
+      // from above made the claim path build a different key for the same rows
+      // and the wallet paid both credits.
+      const rows = (await repo.listUncredited(500)).filter((r) => r.referrerId === referrerId);
+      if (rows.length === 0) return;
+      const total = sumCommissions(rows);
+      const ok = await wallet.credit({
+        userId: referrerId,
+        amount: total.toFixed(8),
+        type: "referral_commission",
+        referenceType: "referral",
+        referenceId: referrerId,
+        idempotencyKey: batchCreditKey(referrerId, rows.map((r) => r.id)),
+      });
+      if (ok) {
+        await repo.markCredited(rows.map((r) => r.id));
+        result.credited += 1;
+      } else {
+        result.failed += 1;
+      }
     });
-    if (ok) {
-      await repo.markCredited(rows.map((r) => r.id));
-      result.credited += 1;
-    } else {
-      result.failed += 1;
-    }
   }
   return result;
 }
