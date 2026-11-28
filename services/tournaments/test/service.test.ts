@@ -94,7 +94,20 @@ class FakeTournamentsRepository implements TournamentsRepository {
     if (t) t.prizePool = (Number(t.prizePool) - Number(entry!.stake)).toFixed(8);
     return true;
   }
-  async recordPlay(input: { tournamentId: string; userId: string; winnings: string; bestMultiplier: string }) {
+  processedBetEvents = new Set<string>();
+  async recordPlay(input: {
+    tournamentId: string;
+    userId: string;
+    winnings: string;
+    bestMultiplier: string;
+    eventId?: string;
+  }) {
+    // Mirror the repository's atomic claim so replay tests exercise the same
+    // exactly-once contract the Postgres implementation provides.
+    if (input.eventId) {
+      if (this.processedBetEvents.has(input.eventId)) return;
+      this.processedBetEvents.add(input.eventId);
+    }
     const e = this.entries.find((x) => x.tournamentId === input.tournamentId && x.userId === input.userId);
     if (!e) return;
     e.winnings = (Number(e.winnings) + Number(input.winnings)).toFixed(8);
@@ -375,6 +388,55 @@ describe("tournaments service", () => {
     const standings = h.repo.entries.find((e) => e.userId === U1)!;
     expect(standings.winnings).toBe("25.00000000");
     expect(standings.bestMultiplier).toBe("2.5");
+  });
+
+  it("does not add the same settlement twice when the bus replays an envelope", async () => {
+    await h.repo.tryReserveEntry("t-1", U1, "10.00000000");
+    const envelope = {
+      id: "01JREPLAY000000000000000001",
+      type: "bet.settled",
+      publishedAt: new Date().toISOString(),
+      payload: { userId: U1, payout: "25.00000000", multiplier: "2.50", status: "cashed_out" },
+    } as never;
+    await h.settledConsumer!(envelope);
+    // A failed XACK after the first handler run is redelivered unchanged.
+    await h.settledConsumer!(envelope);
+
+    const entry = h.repo.entries.find((e) => e.userId === U1)!;
+    expect(entry.winnings).toBe("25.00000000");
+    expect(entry.bestMultiplier).toBe("2.5");
+    expect(h.repo.processedBetEvents.size).toBe(1);
+  });
+
+  it("ignores losing crash settlements so a crash point cannot become a best multiplier", async () => {
+    await h.repo.tryReserveEntry("t-1", U1, "10.00000000");
+    await h.settledConsumer!({
+      id: "01JLOSS00000000000000000001",
+      type: "bet.settled",
+      publishedAt: new Date().toISOString(),
+      // The engine publishes the round's crash point as `multiplier` on a loss.
+      payload: { userId: U1, payout: "0", multiplier: "99.00", status: "lost" },
+    } as never);
+
+    const entry = h.repo.entries.find((e) => e.userId === U1)!;
+    expect(entry.winnings).toBe("0.00000000");
+    expect(entry.bestMultiplier).toBe("0.00");
+  });
+
+  it("keeps distinct envelopes additive so two real wins both count", async () => {
+    await h.repo.tryReserveEntry("t-1", U1, "10.00000000");
+    for (const [id, payout, multiplier] of [
+      ["01JWIN000000000000000000001", "25.00000000", "2.50"],
+      ["01JWIN000000000000000000002", "10.00000000", "1.80"],
+    ]) {
+      await h.settledConsumer!({
+        id, type: "bet.settled", publishedAt: new Date().toISOString(),
+        payload: { userId: U1, payout, multiplier, status: "cashed_out" },
+      } as never);
+    }
+    const entry = h.repo.entries.find((e) => e.userId === U1)!;
+    expect(entry.winnings).toBe("35.00000000");
+    expect(entry.bestMultiplier).toBe("2.5");
   });
 
   it("settles a finished tournament and pays the ladder", async () => {

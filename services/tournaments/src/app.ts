@@ -228,8 +228,23 @@ export async function buildTournamentsService(
         payout?: string;
         bestMultiplier?: string;
         multiplier?: string;
+        status?: string;
+        won?: boolean;
       };
       if (!p.userId) return;
+
+      // Only a settled WIN may move standings. Losing crash bets publish the
+      // round's crash point as `multiplier`, so folding every event into
+      // GREATEST(best_multiplier) let a player win the tie-break with a
+      // multiplier they never cashed out. Legacy publishers that omit `status`
+      // are still accepted when they explicitly report a win or a paid payout;
+      // a malformed payout fails closed.
+      const payout = Number(p.payout ?? "0");
+      const won =
+        p.status === "cashed_out" ||
+        (p.status === undefined && (p.won === true || (Number.isFinite(payout) && payout > 0)));
+      if (!won) return;
+
       // Game services cannot know a tournament id, so an entered player's live
       // entry is the authoritative association when the event omits one.
       const tournamentId = p.tournamentId ?? (await opts.repo.activeTournamentForUser(p.userId));
@@ -240,6 +255,9 @@ export async function buildTournamentsService(
         winnings: p.payout ?? "0",
         // Crash publishes `multiplier`, not `bestMultiplier`.
         bestMultiplier: p.bestMultiplier ?? p.multiplier ?? "0",
+        // The bus is at-least-once: an XACK failure replays this envelope. The
+        // repository claims the id atomically with the winnings update.
+        eventId: envelope.id,
       });
     },
     ["bet.settled" as never],
