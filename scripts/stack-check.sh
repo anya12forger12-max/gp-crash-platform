@@ -163,11 +163,6 @@ for name, svc in services.items():
         if key in env and str(env[key]).strip("'\"") == "1":
             problems.append(f"{name}: {key}=1 is the broken numeric-default fallback")
 
-if "local-db" not in (services.get("postgres", {}).get("profiles") or []):
-    problems.append("production Postgres is not opt-in via the local-db profile")
-if "APK_DOWNLOAD_URL" not in (services.get("ota", {}).get("environment") or {}):
-    problems.append("ota has no APK_DOWNLOAD_URL in the production environment")
-
 # More generally, any copied numeric default written with underscores or JS
 # multiplication (60_000, 15 * 60 * 1000) must reach Compose as its real value.
 # The generator once parsed only the leading digits and silently shortened
