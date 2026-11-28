@@ -1042,6 +1042,13 @@ Three go/no-go decisions resolved:
   `e48d62c95a75b6b5be5929a43e34c383e7efa1cd357323795824a62ce4a72a4c`. The
   signing keystore was regenerated after a host restart wiped `/tmp`, so
   devices with an older release must uninstall before installing this APK.
+- **Tagged demo release:** `demo-2026-11-28` records this branch's deliverable
+  and attaches the signed APK (SHA-256
+  `e48d62c95a75b6b5be5929a43e34c383e7efa1cd357323795824a62ce4a72a4c`) at
+  `https://github.com/anya12forger12-max/gp-crash-platform/releases/tag/demo-2026-11-28`.
+  It was tagged instead of merging into `main` because that branch is a
+  different product lineage with 100+ merge conflicts; merging would replace
+  explicitly requested City of Lights behavior.
 - **Stable public demo URL without infrastructure credentials:** GitHub Pages
   hosts a backend-free static build at
   `https://anya12forger12-max.github.io/gp-city-of-lights-demo/`. It reuses the
@@ -1133,14 +1140,20 @@ Three go/no-go decisions resolved:
   removed, and `keep-aviator-private.timer` is active. `aviator-crash` is
   private; the public artifact is the backend-free static demo repo
   `gp-city-of-lights-demo`, whose README is shipped from `apps/web/public/`.
+- **Reinstated 2026-11-28:** with no physical phone available for verification,
+  the actionable path was to restore public APK/pointer access. The refresh
+  script issues `private=false` again, the `/bin/true` drop-in is restored, the
+  private-only timer is disabled, and raw APK/pointer URLs are re-verified. The
+  static demo remains an additional public surface; it does not replace the APK
+  download requirement.
 
 ## Expert audit remediation (2026-11-26)
 
 Decisions behind the release-blocking fixes; the corresponding code changes carry
 regression tests. Details that remain operational rather than architectural are
 recorded in `PUBLIC-APK-LINK.md` outside the repository. Distribution details
-below reflect the November 26 audit runtime; the 2026-11-28 decision above is the
-current public-artifact policy.
+below reflect the November 26 audit runtime; the 2026-11-28 reinstatement above
+is the current public-artifact policy.
 
 - **Public distribution used raw GitHub URLs on a public `apk-release` branch.**
   A private repository cannot serve an Android-download link to an arbitrary
@@ -1148,8 +1161,9 @@ current public-artifact policy.
   header and return 404. At the time of the audit the signed and debug APKs were
   therefore public, with SHA-256 pins in `SHA256SUMS.txt`; the signing keystore
   itself is never tracked and release signing is configured only through
-  `GP_RELEASE_*` env vars. The later privacy decision replaces the public-repo
-  policy, not these signing and checksum rules.
+  `GP_RELEASE_*` env vars. The intervening privacy decision was itself
+  reinstated to public access on 2026-11-28; neither change altered these
+  signing and checksum rules.
 - **The newly signed release has a new signing identity.** `CN=Aviator, O=GP,
   C=US` replaces the old keystore whose password/alias were unavailable. Android
   treats it as a different app, so existing installs must be uninstalled before
