@@ -12,6 +12,7 @@ import { feedReducer } from "../src/realtime/feed-slice.js";
 import { chatReducer } from "../src/realtime/chat-slice.js";
 import type { BetResult } from "../src/realtime/RealtimeProvider.js";
 import { endpoints } from "../src/api/client.js";
+import { soundEnabled } from "../src/features/crash/sound.js";
 
 /**
  * The crash screen, betting for real.
@@ -126,6 +127,7 @@ const originalClipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard"
 
 beforeEach(() => {
   vi.clearAllMocks();
+  window.localStorage.removeItem("gp.sound");
   api.connected = true;
   api.placeBet.mockResolvedValue({ ok: true, betId: "bet-1" } as BetResult);
   api.cashout.mockResolvedValue({ ok: true });
@@ -196,6 +198,52 @@ describe("placing a real bet", () => {
     expect(cashout.textContent ?? "").not.toMatch(/₹/);
     fireEvent.click(cashout);
     await waitFor(() => expect(api.cashout).toHaveBeenCalledWith("bet-1"));
+  });
+
+  it("uses the single prompt-4 sound preference on the game surface", () => {
+    renderScreen();
+    const toggle = screen.getByTestId("sound-toggle");
+    const control = toggle.querySelector("button")!;
+    expect(control.getAttribute("aria-checked")).toBe("false");
+    expect(soundEnabled()).toBe(false);
+    fireEvent.click(control);
+    expect(soundEnabled()).toBe(true);
+    expect(control.getAttribute("aria-checked")).toBe("true");
+  });
+
+  it("supports a guarded C shortcut that only invokes the existing cash-out action", async () => {
+    const store = configureStore({ reducer: { session: sessionReducer, feed: feedReducer, chat: chatReducer } });
+    store.dispatch(roundSnapshot({ roundId: "round-1", status: "waiting", serverSeedHash: "a".repeat(64) }));
+    const value: RealtimeApi = {
+      connected: true,
+      placeBet: api.placeBet as unknown as RealtimeApi["placeBet"],
+      cashout: api.cashout as unknown as RealtimeApi["cashout"],
+      cancel: api.cancel as unknown as RealtimeApi["cancel"],
+    };
+    render(
+      <Provider store={store}>
+        <RealtimeContext.Provider value={value}>
+          <MemoryRouter>
+            <CrashScreen />
+          </MemoryRouter>
+        </RealtimeContext.Provider>
+      </Provider>,
+    );
+    fireEvent.click(screen.getByTestId("place-bet"));
+    expect(await screen.findByTestId("cancel-bet")).toBeTruthy();
+    store.dispatch(roundSnapshot({ roundId: "round-1", status: "running", startedAt: Date.now() }));
+    await screen.findByTestId("cash-out");
+
+    // typing in an input, held keys and repeats must never cash out
+    fireEvent.keyDown(screen.getByLabelText("Bet amount"), { key: "c" });
+    fireEvent.keyDown(window, { key: "c", repeat: true });
+    expect(api.cashout).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(window, { key: "c" });
+    await waitFor(() => expect(api.cashout).toHaveBeenCalledTimes(1));
+    expect(api.cashout).toHaveBeenCalledWith("bet-1");
+    fireEvent.keyDown(window, { key: "c" });
+    expect(api.cashout).toHaveBeenCalledTimes(1);
   });
 
   it("clears a losing bet on the crash so the next round can be bet again", async () => {

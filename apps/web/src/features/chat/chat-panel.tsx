@@ -7,6 +7,7 @@ import { MessageCircle } from "lucide-react";
 import type { RootState } from "../../app/store.js";
 import { realtimeSocket } from "../../realtime/socket.js";
 import { MotionFeedback } from "../../motion/index.js";
+import { Link } from "react-router-dom";
 
 /**
  * Lobby chat panel (spec 06 Part 3): auto-scroll unless the user scrolled up,
@@ -108,6 +109,20 @@ export function ChatPanel() {
         >
           <Send size={18} />
         </button>
+      </div>
+      {/*
+        There is no client-side moderation contract (no report/mute event or
+        endpoint). This is only a route to the existing support form: it does
+        not alter chat state, claim enforcement, or add a per-message control.
+      */}
+      <div className="flex items-center justify-between gap-2 border-t border-[var(--border)] px-3 py-1">
+        <span className="text-[var(--text-xs)] text-[var(--text-muted)]">Concerned about a message?</span>
+        <Link
+          to="/support"
+          className="inline-flex min-h-[var(--tap-min)] items-center px-1 text-[var(--text-xs)] font-semibold text-[var(--info)] hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
+        >
+          Contact support
+        </Link>
       </div>
     </div>
   );

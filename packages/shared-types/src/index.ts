@@ -10,6 +10,7 @@ export * from "./aviator.js";
 export * from "./ref";
 export * from "./ulid";
 export * from "./admin";
+export * from "./operator";
 
 export { Decimal };
 export * from "./crypto.js";
