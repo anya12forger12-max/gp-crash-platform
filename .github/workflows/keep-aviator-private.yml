@@ -1,0 +1,33 @@
+name: Keep aviator-crash private
+
+on:
+  schedule:
+    - cron: '* * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  enforce:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ensure aviator-crash is private
+        env:
+          TOKEN: ${{ secrets.AVIATOR_PRIVATE_TOKEN }}
+          REPO: anya12forger12-max/aviator-crash
+        run: |
+          set -euo pipefail
+          current=$(curl -sS -H "Authorization: Bearer $TOKEN" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/$REPO" | jq -r .visibility)
+          echo "Current visibility: $current"
+          if [ "$current" != "private" ]; then
+            echo "Forcing repository to private"
+            curl -sS -X PATCH \
+              -H "Authorization: Bearer $TOKEN" \
+              -H "Accept: application/vnd.github+json" \
+              -H "X-GitHub-Api-Version: 2026-03-10" \
+              -H "Content-Type: application/json" \
+              -d '{"private":true}' \
+              "https://api.github.com/repos/$REPO" >/dev/null
+            echo "Visibility forced to private"
+          fi
