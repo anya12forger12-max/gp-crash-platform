@@ -143,6 +143,39 @@ describe("OTA publish pipeline", () => {
       .rejects.toThrow(/409.*version already registered/);
   });
 
+  it("accepts a duplicate registration only when the registered bytes match", async () => {
+    const config = publishConfig(env);
+    const bundle = { filename: "a.zip", checksum: "c".repeat(64) };
+    const calls: string[] = [];
+    let listed: unknown[] | null = null;
+    const impl = async (url: string, init: Record<string, unknown>) => {
+      calls.push(`${String(init.method)} ${url}`);
+      if (init.method === "POST") {
+        return {
+          ok: false,
+          status: 409,
+          text: async () => '{"error":{"code":"DUPLICATE","message":"already registered"}}',
+        };
+      }
+      return {
+        ok: true,
+        status: 200,
+        text: async () => "",
+        json: async () => ({ data: { items: listed } }),
+      };
+    };
+    listed = [{ id: 7, version: "1.2.3", checksum: bundle.checksum, bundleUrl: "https://cdn.example.com/bundles/a.zip" }];
+    const match = await registerBundle(config, bundle as never, "1.2.3", impl as never);
+    expect(match.id).toBe(7);
+    expect(calls).toEqual([
+      "POST http://127.0.0.1:3009/internal/bundles",
+      "GET http://127.0.0.1:3009/internal/bundles",
+    ]);
+
+    listed = [{ id: 7, version: "1.2.3", checksum: "f".repeat(64), bundleUrl: "https://cdn.example.com/bundles/a.zip" }];
+    await expect(registerBundle(config, bundle as never, "1.2.3", impl as never)).rejects.toThrow(/different content/);
+  });
+
   it("dry run produces a bundle without needing credentials or network", async () => {
     const network = (() => { throw new Error("network during dry run"); }) as never;
     const result = await publish({

@@ -227,8 +227,8 @@ export class FakeGameRepository implements GameRepository {
     return this.bets.find((b) => b.id === id) ?? null;
   }
 
-  async findBetByIdempotencyKey(key: string): Promise<BetRow | null> {
-    return this.bets.find((b) => b.idempotencyKey === key) ?? null;
+  async findBetByIdempotencyKey(key: string, userId: string): Promise<BetRow | null> {
+    return this.bets.find((b) => b.idempotencyKey === key && b.userId === userId) ?? null;
   }
 
   async listRoundBets(roundId: string): Promise<BetRow[]> {
@@ -364,8 +364,8 @@ export class FakeGameRepository implements GameRepository {
     return this.blackjackHands.find((h) => h.id === id) ?? null;
   }
 
-  async findBlackjackHandByIdempotencyKey(key: string): Promise<BlackjackHandRow | null> {
-    return this.blackjackHands.find((h) => h.idempotencyKey === key) ?? null;
+  async findBlackjackHandByIdempotencyKey(key: string, userId: string): Promise<BlackjackHandRow | null> {
+    return this.blackjackHands.find((h) => h.idempotencyKey === key && h.userId === userId) ?? null;
   }
 
   async updateBlackjackHand(

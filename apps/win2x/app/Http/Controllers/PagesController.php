@@ -607,10 +607,15 @@ class PagesController extends Controller
 	public function pay(Request $r) {
 		if(!\Cache::add('action.user.' . $this->user->id, '', 5)) return response()->json(['msg' => 'Wait before previous action!', 'type' => 'error']);
 		
-		if($r->get('amount') < $this->settings->min_dep) return response()->json(['success' => false, 'msg' => 'Minimum deposit amount '.$this->settings->min_dep.'$!', 'type' => 'error']);
-		if(!$r->get('type')) return response()->json(['success' => false, 'msg' => 'You have not chosen a payment system!', 'type' => 'error']);
-		
 		$amount = floatval($r->get('amount'));
+		if($r->get('amount') < $this->settings->min_dep) return response()->json(['success' => false, 'msg' => 'Minimum deposit amount '.$this->settings->min_dep.'$!', 'type' => 'error']);
+		// max_dep is configurable in admin settings and shipped as 1000 in
+		// data.sql, but pay() never read it. Without this check an operator
+		// could not cap deposits: any amount was accepted and turned into a
+		// pending CoinPayments/Perfect Money payment. Zero/null keeps the
+		// legacy "no maximum" behaviour for installs that rely on it.
+		if($this->settings->max_dep > 0 && $amount > floatval($this->settings->max_dep)) return response()->json(['success' => false, 'msg' => 'Maximum deposit amount '.$this->settings->max_dep.'$!', 'type' => 'error']);
+		if(!$r->get('type')) return response()->json(['success' => false, 'msg' => 'You have not chosen a payment system!', 'type' => 'error']);
 		
 		if($r->get('type') == 'coinpayments') {
 			$usdamo = $amount + ($amount/100*$this->settings->fee_dep);

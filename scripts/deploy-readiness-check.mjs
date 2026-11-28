@@ -142,13 +142,13 @@ export function findDeployArtifactIssues(root = ROOT) {
   const required = {
     "infra/docker-compose.prod.yml": ["127.0.0.1:8080:8080", "IMAGE_TAG"],
     ".github/workflows/deploy.yml": ["pnpm migrate", "needs: [prepare, build]", "docker-compose.prod.yml", "Rollback on failed smoke test", "apps/admin/Dockerfile", "steps.pull-start.outputs.started == 'true'", "actions/workflows/ci.yml/runs?head_sha="],
-    ".github/workflows/ota.yml": ["pnpm ota:publish", "OTA_SERVICE_TOKEN", "VITE_API_URL", "ota-${{ github.repository }}", "semver="],
+    ".github/workflows/ota.yml": ["pnpm ota:publish", "OTA_SERVICE_TOKEN", "VITE_API_URL", "ota-${{ github.repository }}", "semver=", '[[ "${OTA_S3_ENDPOINT:-}" == https://* ]]'],
     ".github/workflows/android.yml": ["verify --verbose", "ANDROID_KEYSTORE_BASE64", "cap add android"],
     ".github/workflows/release.yml": ["prerelease: ${{ contains(github.ref_name, '-') }}"],
     "scripts/k8s-generate.sh": ["infra/k8s", "gp-runtime"],
     "scripts/k8s-render.sh": ["__ADMIN_CIDRS__", "K8S_REDIS_HOST"],
     "scripts/k8s-check.sh": ["k8s-generate.sh", "readinessProbe"],
-    ".github/workflows/deploy-k8s.yml": ["k8s-render.sh", "KUBE_CONFIG", "Roll back on failed rollout", "kubectl apply -n gp", "steps.apply.outputs.started", "kubectl rollout status", "needs: [prepare, build]", "apps/admin/Dockerfile", "actions/workflows/ci.yml/runs?head_sha="],
+    ".github/workflows/deploy-k8s.yml": ["k8s-render.sh", "KUBE_CONFIG", "Roll back on failed rollout", "kubectl apply -n gp", "steps.apply.outputs.started", "kubectl rollout status", "needs: [prepare, build]", "apps/admin/Dockerfile", "actions/workflows/ci.yml/runs?head_sha=", "group: deploy-${{ github.repository }}"],
     ".github/workflows/ci.yml": ["git grep -lIE", "gitleaks"],
     "scripts/predeploy/secret-scan.sh": ["git rev-parse --verify -q HEAD", "git grep -q --no-color -E -e", "could not be scanned"],
     "docs/specs/09_DEPLOYMENT.md": ["kubectl apply -n gp", "kubectl create secret generic gp-runtime -n gp", "VITE_API_URL", "Load balancer → api-gateway (proxies /ws to realtime)", "APK_DOWNLOAD_URL", "scripts/integration-test.sh"],
@@ -188,6 +188,9 @@ export function findDeployArtifactIssues(root = ROOT) {
     "services/api-gateway/src/app.ts": ["\"/docs\",", "consolidatedOpenApi()"],
     "services/api-gateway/Dockerfile": ["COPY services ./services"],
     "services/api-gateway/package.json": ["\"yaml\": \"2.9.1\""],
+    // Win2x ships `max_dep` in data.sql and exposes it in admin settings. The
+    // deposit endpoint must enforce it; a settings-only cap is not a control.
+    "apps/win2x/app/Http/Controllers/PagesController.php": ["settings->max_dep"],
   };
   for (const [file, needles] of Object.entries(required)) {
     const full = path.join(root, file);

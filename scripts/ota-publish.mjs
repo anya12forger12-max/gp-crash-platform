@@ -164,14 +164,15 @@ export async function uploadBundle(config, filename, bytes, fetchImpl = fetch) {
   return url;
 }
 
-/** Register metadata only. A 409 is reported verbatim rather than overwritten. */
+/** Register metadata only. Never activates: activation stays a TOTP admin action. */
 export async function registerBundle(config, bundle, version, fetchImpl = fetch) {
+  const headers = {
+    "Content-Type": "application/json",
+    "x-service-token": config.serviceToken,
+  };
   const response = await fetchImpl(`${config.serviceUrl}/internal/bundles`, {
     method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "x-service-token": config.serviceToken,
-    },
+    headers,
     body: JSON.stringify({
       version,
       filename: bundle.filename,
@@ -180,9 +181,34 @@ export async function registerBundle(config, bundle, version, fetchImpl = fetch)
       mandatory: config.mandatory,
     }),
   });
-  const text = await response.text();
-  if (!response.ok) throw new Error(`Bundle registration failed (${response.status}): ${text.slice(0, 300)}`);
-  return JSON.parse(text);
+  if (response.ok) return JSON.parse(await response.text());
+  const text = (await response.text()).slice(0, 300);
+  if (response.status !== 409 || !/"code"\s*:\s*"DUPLICATE"/.test(text)) {
+    throw new Error(`Bundle registration failed (${response.status}): ${text}`);
+  }
+  // A retry after a transient failure may already have registered these exact
+  // bytes. Accept it only after verifying version, checksum and filename; a
+  // different bundle claiming the same version must never be reused.
+  const listed = await fetchImpl(`${config.serviceUrl}/internal/bundles`, {
+    method: "GET",
+    headers,
+  });
+  if (!listed.ok) {
+    throw new Error(`Bundle lookup after duplicate failed (${listed.status})`);
+  }
+  const items = (await listed.json())?.data?.items;
+  const match = Array.isArray(items)
+    ? items.find(
+        (item) =>
+          item?.version === version &&
+          String(item?.checksum ?? "").toLowerCase() === bundle.checksum.toLowerCase() &&
+          String(item?.bundleUrl ?? "").endsWith(`/${bundle.filename}`),
+      )
+    : undefined;
+  if (!match?.id) {
+    throw new Error(`Bundle version ${version} is already registered with different content; refusing to reuse it`);
+  }
+  return match;
 }
 
 /**

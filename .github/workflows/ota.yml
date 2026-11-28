@@ -29,14 +29,27 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: "22"
           cache: pnpm
 
-      - name: Require a release tag
+      - name: Require a release tag and HTTPS targets
+        env:
+          S3_ENDPOINT: ${{ vars.OTA_S3_ENDPOINT }}
+          CDN_BASE_URL: ${{ vars.OTA_CDN_BASE_URL }}
         run: |
           set -euo pipefail
           if [ "$GITHUB_REF_TYPE" != "tag" ]; then
             echo "::error::OTA publish must run on a web-v* tag, not a branch"
+            exit 1
+          fi
+          # SigV4 credentials and the zip bytes travel to this endpoint, and the
+          # registered CDN URL is baked into the bundle. Neither may be plaintext.
+          if [[ "${S3_ENDPOINT:-}" != https://* ]]; then
+            echo "::error::OTA_S3_ENDPOINT must be an HTTPS URL"
+            exit 1
+          fi
+          if [[ "${CDN_BASE_URL:-}" != https://* ]]; then
+            echo "::error::OTA_CDN_BASE_URL must be an HTTPS URL"
             exit 1
           fi
 

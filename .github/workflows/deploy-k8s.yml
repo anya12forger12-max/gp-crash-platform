@@ -30,9 +30,12 @@ permissions:
 
 concurrency:
   # main (staging) and v* tags (production) share one kubeconfig/namespace.
-  # Keying on `github.ref` would let the two run at once and overwrite each
-  # other's rollout; serialize by repository instead.
-  group: deploy-k8s-${{ github.repository }}
+  # The Compose workflow shares the same production DATABASE_URL and runs
+  # `pnpm migrate` on a push as well. A separate concurrency group let both
+  # migration jobs race; node-pg-migrate's advisory lock is non-blocking, so
+  # one rollout failed with "Another migration is already running". Use the
+  # same repository-wide group as deploy.yml so either target runs serially.
+  group: deploy-${{ github.repository }}
   cancel-in-progress: false
 
 jobs:
