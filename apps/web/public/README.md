@@ -45,3 +45,8 @@ This demo is for interface evaluation only. Do not attach it to a live backend, 
 ## License
 
 No `LICENSE` file is present here because this repository contains build output only. Licensing for the application source is documented in the private source repository.
+
+## Quick start — 1 or 2 commands
+
+No install is needed — this repository contains published build assets only. Open the demo at
+<https://anya12forger12-max.github.io/gp-city-of-lights-demo/>.
