@@ -36,6 +36,17 @@ export type InternalEvent =
   | { type: "round.crashed"; payload: { roundId: string; crashPoint: Money } }
   | { type: "round.settled"; payload: { roundId: string; game: string; voided?: boolean } }
   | {
+      type: "round.revealed";
+      payload: {
+        roundId: string;
+        crashPoint: Money;
+        serverSeedHash: string;
+        serverSeed: string;
+        clientSeed: string;
+        nonce: number;
+      };
+    }
+  | {
       type: "bet.placed";
       payload: { betId: string; userId: string; username: string; roundId: string; game: string; amount: Money };
     }
