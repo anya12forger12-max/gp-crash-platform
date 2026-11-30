@@ -4,7 +4,11 @@
 set -euo pipefail
 
 ADB=/home/anya/.android-sdk/platform-tools/adb
-APK=${GP_APK:-/tmp/opencode/gp-final2/gp-aviator-release.apk}
+APK=${GP_APK:-/home/anya/rudra/gp-aviator-release.apk}
+# Published artifact pin (ops/PUBLIC-APK-LINK.md). Override only when verifying
+# a deliberately different build with GP_EXPECTED_SHA256 and GP_EXPECTED_CERT.
+EXPECTED_SHA256=${GP_EXPECTED_SHA256:-d588536aff04d0aad4be44539dae57630265a7629c0953becf9119b57c929677}
+EXPECTED_CERT=${GP_EXPECTED_CERT:-a8b758c357110b3e6b72634f41ccf7c204f6b13914494a5f0d36d8688cb01bc0}
 CDP_PORT=${GP_DEVICE_CDP_PORT:-9224}
 WAIT=${GP_DEVICE_WAIT_SECONDS:-0}
 VERIFY_DIR=/home/anya/gp-device-verify
@@ -30,7 +34,18 @@ if [ -z "$SERIAL" ]; then
   exit 1
 fi
 
-/home/anya/.android-sdk/build-tools/35.0.0/apksigner verify --print-certs "$APK" >/dev/null
+actual_sha256=$(sha256sum "$APK" | awk '{print $1}')
+if [ "$actual_sha256" != "$EXPECTED_SHA256" ]; then
+  echo "error: APK checksum mismatch: expected $EXPECTED_SHA256, got $actual_sha256" >&2
+  exit 1
+fi
+
+certs=$(/home/anya/.android-sdk/build-tools/35.0.0/apksigner verify --print-certs "$APK" 2>/dev/null)
+if ! grep -q "Signer #1 certificate SHA-256 digest: $EXPECTED_CERT" <<<"$certs"; then
+  echo "error: APK signer certificate does not match the published identity" >&2
+  exit 1
+fi
+printf 'apk_sha256=%s\n' "$actual_sha256"
 
 $ADB -s "$SERIAL" wait-for-device
 $ADB forward --remove "tcp:$CDP_PORT" >/dev/null 2>&1 || true

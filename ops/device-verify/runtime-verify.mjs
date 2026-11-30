@@ -130,7 +130,7 @@ if (auth.token) {
   `);
 }
 
-console.log(JSON.stringify({
+const result = {
   page: page.url,
   userAgent: (await evaluate("navigator.userAgent")).includes("wv"),
   dummyLoginStatus: badLoginStatus,
@@ -138,6 +138,17 @@ console.log(JSON.stringify({
   loginStatus: auth.login,
   tokenReceived: Boolean(auth.token),
   socket,
-}, null, 2));
-
+};
+console.log(JSON.stringify(result, null, 2));
 cdp.close();
+
+// Print-only diagnostics cannot gate a release: a failed login or a socket
+// that never connected must give the shell wrapper a non-zero exit status.
+const ok =
+  result.userAgent &&
+  result.dummyLoginStatus === 401 &&
+  result.registerStatus === 201 &&
+  result.loginStatus === 200 &&
+  result.tokenReceived &&
+  result.socket?.connected === true;
+if (!ok) process.exit(1);

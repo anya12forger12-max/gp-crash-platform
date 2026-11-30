@@ -77,18 +77,16 @@ const fresh = await call("Runtime.evaluate", {
 });
 if (fresh.exceptionDetails) throw new Error("fresh pointer fetch failed in WebView");
 
-console.log(
-  JSON.stringify(
-    {
-      page: page.url,
-      bootRequestedPointer: requests.some((r) => r.endsWith("/gateway-url.txt")),
-      bootPointerValue,
-      freshWebViewPointer: fresh.result.value,
-      expected,
-      matches: fresh.result.value?.text === expected && bootPointerValue === expected,
-    },
-    null,
-    2,
-  ),
-);
+const result = {
+  page: page.url,
+  bootRequestedPointer: requests.some((r) => r.endsWith("/gateway-url.txt")),
+  bootPointerValue,
+  freshWebViewPointer: fresh.result.value,
+  expected,
+  matches: fresh.result.value?.status === 200 && fresh.result.value?.text === expected && bootPointerValue === expected,
+};
+console.log(JSON.stringify(result, null, 2));
 cdp.close();
+// A printed `matches: false` used to leave the shell wrapper with exit 0, so a
+// stale pointer in the WebView still counted as a successful device check.
+if (!result.bootRequestedPointer || !result.matches) process.exit(1);
