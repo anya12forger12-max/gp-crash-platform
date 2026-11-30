@@ -115,6 +115,12 @@ jobs:
           node --test scripts/deploy-readiness-check.test.mjs
           pnpm exec vitest run test/ota-publish.test.ts
 
+      # Re-run the Compose generator from the checked-out source so a hand-edited
+      # or stale Compose file cannot pass review. The generator reads service
+      # Dockerfiles, package.json files and env schemas, not just its own script.
+      - name: Compose files stay generated from service schemas
+        run: bash scripts/compose-drift-check.sh
+
       # The Kubernetes manifests are generated from the production Compose file.
       # Re-run the generator in CI so a hand-edited or stale manifest cannot pass
       # review, then prove the whole set renders with placeholder values only.

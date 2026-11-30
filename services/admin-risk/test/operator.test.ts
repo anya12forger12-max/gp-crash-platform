@@ -175,6 +175,20 @@ describe("operator settlement outbox", () => {
     ]);
   });
 
+  it("pads short game amounts to the 8dp operator wire form", async () => {
+    const repo = new FakeAdminRiskRepository();
+    const short = { ...placed, amount: "10", payout: "25" };
+    expect(await enqueueOperatorCallbackForEvent({ env: enabledEnv, repo }, { type: "bet.placed", payload: short }, NOW)).not.toBeNull();
+    expect(await enqueueOperatorCallbackForEvent({ env: enabledEnv, repo }, { type: "bet.settled", payload: { ...short, status: "cashed_out" } }, NOW)).not.toBeNull();
+    expect(await enqueueOperatorCallbackForEvent({ env: enabledEnv, repo }, { type: "bet.settled", payload: { ...short, status: "cancelled" } }, NOW)).not.toBeNull();
+    expect(repo.operatorOutbox.map((r) => [r.type, r.amount])).toEqual([
+      ["debit", "10.00000000"],
+      ["credit", "25.00000000"],
+      ["rollback", "10.00000000"],
+    ]);
+    expect(repo.operatorOutbox.every((r) => typeof r.payload.amount === "string" && /^\d+\.\d{8}$/.test(r.payload.amount))).toBe(true);
+  });
+
   it("does not enqueue anything when disabled or on malformed events", async () => {
     const repo = new FakeAdminRiskRepository();
     expect(await enqueueOperatorCallbackForEvent({ env: disabledEnv, repo }, { type: "bet.placed", payload: placed }, NOW)).toBeNull();

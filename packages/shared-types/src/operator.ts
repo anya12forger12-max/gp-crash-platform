@@ -15,6 +15,7 @@ import { createHash, createHmac, randomUUID } from "node:crypto";
 import { z } from "zod";
 import { idSchema, moneySchema } from "./api.js";
 import { safeEqualHex } from "./crypto.js";
+import { toDecimal } from "./money.js";
 
 export const OPERATOR_EVENT_TYPES = ["debit", "credit", "rollback"] as const;
 export const operatorEventTypeSchema = z.enum(OPERATOR_EVENT_TYPES);
@@ -45,14 +46,12 @@ export interface OperatorLaunchResponse {
 }
 
 /**
- * Settlement notifications use the canonical 8dp wire form, unlike generic
- * ingress which also accepts shorter decimal strings. The operator cannot be
- * asked to re-format an amount for us.
+ * Settlement notifications use the canonical 8dp wire form. Internal game
+ * events carry validated money such as `"10"`, so the boundary pads it rather
+ * than silently dropping a callback whose amount is not already 8dp. Invalid
+ * values still fail `moneySchema` before the transform runs.
  */
-export const operatorMoneySchema = moneySchema.refine(
-  (v) => /^\d+\.\d{8}$/.test(v),
-  "amount must use exactly 8 decimal places",
-);
+export const operatorMoneySchema = moneySchema.transform((v) => toDecimal(v).toFixed(8));
 
 export const operatorCallbackBodySchema = z.object({
   type: operatorEventTypeSchema,

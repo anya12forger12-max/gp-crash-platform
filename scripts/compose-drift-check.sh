@@ -14,14 +14,13 @@ for file in infra/docker-compose.stack.yml infra/docker-compose.prod.yml; do
   cp "$file" "$tmp/committed-$(basename "$file")"
 done
 
-# Generate in a temporary worktree of the current commit, so this check cannot
-# dirty the tracked files even if generation fails partway through. Uncommitted
-# changes to the generator itself are copied over explicitly.
+# Generate in a throwaway copy of the WORKING TREE, not a worktree of HEAD.
+# The generator reads service Dockerfiles, package.json, shared config and each
+# service's env.ts; generating from HEAD made an uncommitted change to any of
+# those inputs invisible, so the gate could pass on a stale Compose file.
 scratch="$tmp/repo"
-git worktree add --detach -q "$scratch" HEAD
-trap 'git -C "$ROOT" worktree remove --force "$scratch" >/dev/null 2>&1 || true; rm -rf "$tmp"' EXIT
-mkdir -p "$scratch/scripts"
-cp scripts/compose-generate.sh "$scratch/scripts/"
+mkdir -p "$scratch"
+tar --exclude=.git --exclude=node_modules --exclude=dist -cf - . | tar -xf - -C "$scratch"
 (
   cd "$scratch"
   bash scripts/compose-generate.sh >/dev/null
