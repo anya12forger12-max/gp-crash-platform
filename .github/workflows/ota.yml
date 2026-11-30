@@ -43,6 +43,20 @@ jobs:
             echo "::error::OTA publish must run on a web-v* tag, not a branch"
             exit 1
           fi
+          # RELEASE.md promises strict semver: a four-part tag used to pass the
+          # `web-v*` trigger and register a bundle under the package version
+          # instead. Fail before install/build/upload, and require the tag to
+          # name the version actually built into this bundle.
+          version="${GITHUB_REF_NAME#web-v}"
+          if [[ ! "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::OTA tag must be strict semver (web-vx.y.z); got $GITHUB_REF_NAME"
+            exit 1
+          fi
+          package_version="$(node -p "require('./apps/web/package.json').version")"
+          if [ "$version" != "$package_version" ]; then
+            echo "::error::OTA tag version $version does not match apps/web/package.json ($package_version)"
+            exit 1
+          fi
           # SigV4 credentials and the zip bytes travel to this endpoint, and the
           # registered CDN URL is baked into the bundle. Neither may be plaintext.
           if [[ "${S3_ENDPOINT:-}" != https://* ]]; then

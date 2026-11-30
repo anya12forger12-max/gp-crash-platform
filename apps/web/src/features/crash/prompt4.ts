@@ -77,20 +77,34 @@ export function cssColorVar(name: string, fallback: number): number {
   return fallback;
 }
 
-/** A cached answer is enough: the OS setting is not expected to change mid-round. */
+/**
+ * Cache the first answer but keep it subscribed: the OS preference can change
+ * while the app is open, and the crash canvas/history strip must follow it
+ * without a reload just like the rest of the UI.
+ */
 let reducedMotion: boolean | null = null;
+let motionQuery: MediaQueryList | null = null;
+let motionListener: (() => void) | null = null;
 export function prefersReducedMotion(): boolean {
   if (reducedMotion !== null) return reducedMotion;
   if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
     reducedMotion = false;
     return reducedMotion;
   }
-  reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  motionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
+  motionListener = () => {
+    reducedMotion = motionQuery?.matches ?? false;
+  };
+  motionQuery.addEventListener?.("change", motionListener);
+  reducedMotion = motionQuery.matches;
   return reducedMotion;
 }
 
 /** Reset for tests that simulate a changed OS preference. */
 export function clearReducedMotionCache(): void {
+  if (motionQuery && motionListener) motionQuery.removeEventListener?.("change", motionListener);
+  motionQuery = null;
+  motionListener = null;
   reducedMotion = null;
 }
 

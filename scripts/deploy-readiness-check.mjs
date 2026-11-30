@@ -152,18 +152,21 @@ export function findDeployArtifactIssues(root = ROOT) {
       "SERVICE_TOKEN: ${{ secrets.SERVICE_TOKEN }}",
       "VITE_API_URL: ${{ vars.RELEASE_API_URL }}",
       'if [ "$GITHUB_REF_TYPE" != "tag" ]',
+      'OTA tag must be strict semver',
+      'node -p "require(\'./apps/web/package.json\').version"',
       '[[ "${S3_ENDPOINT:-}" != https://* ]]',
       '[[ "${CDN_BASE_URL:-}" != https://* ]]',
       'OTA_MANDATORY: "false"',
     ],
     ".github/workflows/android.yml": ["verify --verbose", "ANDROID_KEYSTORE_BASE64", "cap add android", "2000000000 + BUILD_NUMBER"],
     ".github/workflows/imported-extensions.yml": ["WIN2X_APP_KEY: base64:config-check-only", '--env-file "$tmp_env"'],
-    "scripts/dockerfile-check.sh": ['copy_target="services/api-gateway"'],
+    "scripts/dockerfile-check.sh": ['copy_target="services/api-gateway"', 'LEGACY_SERVICES=(chat codenames game-engine gin-rummy leaderboard pictionary)'],
     ".github/workflows/release.yml": ["prerelease: ${{ contains(github.ref_name, '-') }}"],
     "scripts/k8s-generate.sh": ["infra/k8s", "gp-runtime"],
     "scripts/k8s-render.sh": ["__ADMIN_CIDRS__", "K8S_REDIS_HOST"],
-    "scripts/k8s-check.sh": ["k8s-generate.sh", "readinessProbe"],
-    ".github/workflows/deploy-k8s.yml": ["k8s-render.sh", "KUBE_CONFIG", "Roll back on failed rollout", "kubectl apply -n gp", "steps.apply.outputs.started", "kubectl rollout status", "needs: [prepare, build]", "apps/admin/Dockerfile", "actions/workflows/ci.yml/runs?head_sha=", 'select(.event == "push" and .head_branch == "main")', "image_tag must be a 40-char commit SHA", "group: deploy-${{ github.repository }}"],
+    "scripts/k8s-check.sh": ["k8s-generate.sh", "readinessProbe", "git worktree add --detach -q"],
+    ".github/workflows/deploy-k8s.yml": ["k8s-render.sh", "KUBE_CONFIG", "Roll back on failed rollout", "kubectl apply -n gp", "steps.apply.outputs.started", "kubectl rollout status", "needs: [prepare, build]", "apps/admin/Dockerfile", "actions/workflows/ci.yml/runs?head_sha=", 'select(.event == "push" and .head_branch == "main")', "image_tag must be a 40-char commit SHA", '"$tag" != "$GITHUB_SHA"', "DATABASE_URL", "group: deploy-${{ github.repository }}"],
+    ".github/workflows/deploy.yml": ['INPUT_IMAGE_TAG:-', '"$tag" != "$GITHUB_SHA"', "docker/build-push-action@v6"],
     ".github/workflows/ci.yml": ["git grep -lIE", "gitleaks"],
     "scripts/predeploy/secret-scan.sh": ["git rev-parse --verify -q HEAD", "git grep -q --no-color -E -e", "could not be scanned"],
     "docs/specs/09_DEPLOYMENT.md": ["kubectl apply -n gp", "kubectl create secret generic gp-runtime -n gp", "VITE_API_URL", "Load balancer → api-gateway (proxies /ws to realtime)", "APK_DOWNLOAD_URL", "scripts/integration-test.sh"],
@@ -289,21 +292,35 @@ export function findDeployArtifactIssues(root = ROOT) {
   if (existsSync(k8sDeploy) && /kubectl wait[^\n]*deployment --all/.test(readFileSync(k8sDeploy, "utf8"))) {
     issues.push("deploy-k8s.yml waits on every Deployment in gp instead of the applied set");
   }
-  // The standalone great-gatsby stack has its own Dockerfiles. Each build script
-  // reads tsconfig.build.json, and --prod does not install the dev-only tsx loader.
-  const legacy = ["api-gateway", "auth", "chat", "codenames", "game-engine", "gin-rummy", "leaderboard", "pictionary", "realtime"];
-  for (const svc of legacy) {
-    const dockerfile = path.join(root, `great-gatsby/services/${svc}/Dockerfile`);
-    if (!existsSync(dockerfile)) {
-      issues.push(`great-gatsby/services/${svc}/Dockerfile is missing`);
-      continue;
-    }
-    const content = readFileSync(dockerfile, "utf8");
-    if (!content.includes(`COPY services/${svc}/tsconfig.build.json`)) {
-      issues.push(`great-gatsby/services/${svc}/Dockerfile does not copy tsconfig.build.json used by the build script`);
-    }
-    if (!content.includes('CMD ["node", "dist/index.js"]')) {
-      issues.push(`great-gatsby/services/${svc}/Dockerfile must start compiled dist/index.js without tsx`);
+  // The @gg services are built from services/<name>/Dockerfile by deploy.yml;
+  // great-gatsby/ holds the older standalone copies. Checking only the latter
+  // let a broken deployed Dockerfile pass this gate.
+  const ggServices = ["chat", "codenames", "game-engine", "gin-rummy", "leaderboard", "pictionary"];
+  const ggStandalone = ["api-gateway", "auth", "realtime"];
+  for (const base of ["services", "great-gatsby/services"]) {
+    // api-gateway/auth/realtime are built as @gp services in services/ and as
+    // standalone @gg services only under great-gatsby/.
+    const names = base === "services" ? ggServices : [...ggServices, ...ggStandalone];
+    for (const svc of names) {
+      const rel = `${base}/${svc}/Dockerfile`;
+      const dockerfile = path.join(root, rel);
+      if (!existsSync(dockerfile)) {
+        issues.push(`${rel} is missing`);
+        continue;
+      }
+      const content = readFileSync(dockerfile, "utf8");
+      if (!content.includes(`pnpm --filter @gg/${svc} build`)) {
+        issues.push(`${rel} does not build @gg/${svc}`);
+      }
+      if (!content.includes(`services/${svc}/tsconfig.build.json`)) {
+        issues.push(`${rel} does not copy tsconfig.build.json used by the build script`);
+      }
+      if (!content.includes(`COPY services/${svc}/src`)) {
+        issues.push(`${rel} does not copy ${svc}'s own source`);
+      }
+      if (!new RegExp(`CMD \\["node"(?:, "--import", "tsx")?, "(?:services/${svc}/)?dist/index\\.js"\\]`).test(content)) {
+        issues.push(`${rel} must start its compiled dist/index.js`);
+      }
     }
   }
   const realtimeDockerfile = path.join(root, "great-gatsby/services/realtime/Dockerfile");

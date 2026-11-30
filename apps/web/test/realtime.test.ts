@@ -129,6 +129,29 @@ describe("connect ordering", () => {
   });
 });
 
+describe("session revocation", () => {
+  it("signs the player out with a safe, mapped reason and closes the socket", () => {
+    const store = makeStore();
+    const { socket } = connect(store);
+    socket.deliver("session:revoked", { reason: "ACCOUNT_SUSPENDED" });
+
+    expect(store.getState().session.status).toBe("anonymous");
+    expect(store.getState().session.revocationReason).toMatch(/suspended/i);
+    expect(socket.disconnected).toBe(true);
+  });
+
+  it("never echoes a hostile reason from the wire into the UI", () => {
+    const store = makeStore();
+    const { socket } = connect(store);
+    socket.deliver("session:revoked", { reason: "<img src=x onerror=alert(1)>" });
+
+    expect(store.getState().session.revocationReason).toBe(
+      "Your session was revoked. Please sign in again.",
+    );
+    expect(socket.disconnected).toBe(true);
+  });
+});
+
 describe("feed wiring", () => {
   let store: ReturnType<typeof makeStore>;
   beforeEach(() => {

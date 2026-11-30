@@ -5,6 +5,16 @@ const BASE = import.meta.env.VITE_API_URL ?? "";
 let token: string | null = null;
 export function setAdminToken(t: string | null) { token = t; }
 
+let onUnauthorized: (() => void) | null = null;
+export function setAdminUnauthorized(fn: () => void) { onUnauthorized = fn; }
+let unauthorizedNotice = false;
+/** True once per login screen mount after a privileged request expired. */
+export function consumeAdminUnauthorizedNotice(): boolean {
+  const notice = unauthorizedNotice;
+  unauthorizedNotice = false;
+  return notice;
+}
+
 export async function adminApi<T>(path: string, opts: { method?: "GET" | "POST" | "PATCH" | "PUT" | "DELETE"; body?: unknown; headers?: Record<string, string> } = {}): Promise<T> {
   const res = await fetch(`${BASE}${path}`, {
     method: opts.method ?? "GET",
@@ -18,6 +28,13 @@ export async function adminApi<T>(path: string, opts: { method?: "GET" | "POST" 
   const text = await res.text();
   const parsed = text ? (JSON.parse(text) as { data?: T; error?: { code: string; message: string } }) : {};
   if (!res.ok) {
+    if (res.status === 401 && token) {
+      // A 15-minute admin token can expire while the console is open. Clear
+      // the local authority so Gate stops rendering privileged pages; the
+      // login screen then explains why the operator was signed out.
+      unauthorizedNotice = true;
+      onUnauthorized?.();
+    }
     throw new Error(parsed.error?.message ?? `Request failed (${res.status})`);
   }
   return (parsed.data ?? (parsed as unknown)) as T;

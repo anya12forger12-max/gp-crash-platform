@@ -472,7 +472,10 @@ export function ConfirmDialog({
   return (
     <Dialog
       open={open}
-      onClose={onClose}
+      // A privileged action must not be dismissable mid-flight. Escape and the
+      // backdrop route through onClose; swallowing it keeps busy/error state
+      // attached to the dialog until the request settles.
+      onClose={loading ? () => undefined : onClose}
       title={title}
       describedBy={bodyId}
       variant="confirmation"

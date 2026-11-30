@@ -461,16 +461,20 @@ class CrashController extends Controller {
     }
 
     public function newGame() {
-        $this->game->status = 2;
-        $this->game->save();
-
-        $bets = CrashBets::where('round_id', $this->game->id)
-                        ->where('withdraw', '>', 0)
-                        ->where('status', 0)
-                        ->get();
-                
         DB::beginTransaction();
         try {
+            // Close the round, pay every eligible auto-cashout and open the
+            // next round in one transaction. Closing it first and swallowing a
+            // payout error used to publish a new round while claimed bets were
+            // still unpaid on a round nobody could settle again.
+            $this->game->status = 2;
+            $this->game->save();
+
+            $bets = CrashBets::where('round_id', $this->game->id)
+                            ->where('withdraw', '>', 0)
+                            ->where('status', 0)
+                            ->get();
+
             foreach($bets as $bet) {
                 $user = DB::table('users')->where('fake', 0)->where('id', $bet->user_id)->first();
                 if(is_null($user) || $bet->withdraw >= $this->game->multiplier) continue;
@@ -514,23 +518,33 @@ class CrashController extends Controller {
                     }
                 }
             }
+
+            $bets = CrashBets::where('fake', 0)->where('round_id', $this->game->id)->get();
+            $total = 0;
+            foreach($bets as $bet) if($bet->status == 1 && $bet->balType == 'balance') $total -= $bet->won-$bet->price; else $total += $bet->price;
+
+            if($total != 0) Profit::create([
+                'game' => 'crash',
+                'sum' => $total
+            ]);
+
+            $nextGame = Crash::create([
+                'hash' => $this->getSecret()
+            ]);
             DB::commit();
         } catch(\Exception $e) {
-            DB::rollback();
+            DB::rollBack();
+            // The model still holds status=2 after the rollback. Restore the
+            // committed state so a retry settles the same open round instead
+            // of treating it as finished.
+            $this->game->refresh();
+            return [
+                'success' => false,
+                'msg' => 'Something went wrong...'
+            ];
         }
 
-        $bets = CrashBets::where('fake', 0)->where('round_id', $this->game->id)->get();
-        $total = 0;
-        foreach($bets as $bet) if($bet->status == 1 && $bet->balType == 'balance') $total -= $bet->won-$bet->price; else $total += $bet->price;
-		
-		if($total != 0) Profit::create([
-			'game' => 'crash',
-			'sum' => $total
-		]);
-
-        $this->game = Crash::create([
-            'hash' => $this->getSecret()
-        ]);
+        $this->game = $nextGame;
 
         $this->redis->publish('crash', json_encode([
             'type' => 'game',
@@ -538,7 +552,7 @@ class CrashController extends Controller {
             'hash' => $this->game->hash,
             'history' => $this->getHistory()
         ]));
-		
+
         return [
             'success' => true,
             'id' => $this->game->id

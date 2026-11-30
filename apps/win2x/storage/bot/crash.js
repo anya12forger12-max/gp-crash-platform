@@ -118,8 +118,17 @@ exports.newGame = async() => {
 
     if(res.success) 
     {
+        this.cvars.newGameRetries = 0;
         this.startTimer();
+        return;
     }
+
+    // A failed settlement leaves the round open so the controller can retry
+    // it. Never advance the client from stale state; retry with a bound and
+    // reload if the database stays unhealthy.
+    this.cvars.newGameRetries = (this.cvars.newGameRetries || 0) + 1;
+    if(this.cvars.newGameRetries > 10) return this.reload();
+    setTimeout(() => this.newGame(), 1000);
 }
 
 exports.getFrame = (float) => {
@@ -136,7 +145,9 @@ exports.getFrame = (float) => {
 
 exports.request = (path, body) => {
     return new Promise(async(response, reject) => {
-        requestify.post(options.protocol + '://' + config.domain + '/api/' + path, body || {})
+        requestify.post(options.protocol + '://' + config.domain + '/api/' + path, body || {}, {
+            headers: { 'X-Service-Token': config.serviceToken || '' }
+        })
         .then((res) => {
             return response(JSON.parse(res.body));
         }, (err) => {

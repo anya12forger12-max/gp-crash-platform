@@ -83,6 +83,13 @@ jobs:
             echo "::error::image_tag must be a 40-char commit SHA or sha256 digest; mutable tags are cached by IfNotPresent and can leave old pods in service" >&2
             exit 1
           fi
+          # The build job below pushes the checked-out commit under this tag.
+          # A digest or someone else's SHA would be overwritten with different
+          # bytes while the rollout and rollback record still name that ref.
+          if [ -n "${INPUT_IMAGE_TAG:-}" ] && [ "$tag" != "$GITHUB_SHA" ]; then
+            echo "::error::image_tag must equal the checked-out commit $GITHUB_SHA; this workflow builds and pushes that commit" >&2
+            exit 1
+          fi
           registry="ghcr.io/${GITHUB_REPOSITORY,,}"
 
           configured=true
@@ -244,6 +251,13 @@ jobs:
               exit 1
             fi
           done
+          # The runtime secret is created outside git; require the documented
+          # base DATABASE_URL key before apply so pods do not fail later with a
+          # missing key. Per-service DSNs are derived in the rendered manifest.
+          if ! kubectl get secret gp-runtime -n gp -o jsonpath='{.data.DATABASE_URL}' 2>/dev/null | grep -q .; then
+            echo "::error::gp-runtime must contain DATABASE_URL (single base DSN; services append their own search_path)"
+            exit 1
+          fi
 
           # Every namespaced object must land in gp: the runtime Secret is
           # namespace-local, so applying into `default` makes every pod fail

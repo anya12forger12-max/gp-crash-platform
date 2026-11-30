@@ -33,7 +33,7 @@ import {
   UserRound,
   Ticket,
 } from "lucide-react";
-import { adminApi, can, setAdminToken, stepUpTotp, ADMIN_PAGES } from "../api.js";
+import { adminApi, can, consumeAdminUnauthorizedNotice, setAdminToken, stepUpTotp, ADMIN_PAGES } from "../api.js";
 import type { AdminRootState } from "../admin-store.js";
 import { login, logout } from "../admin-store.js";
 import type { AdminRole } from "../admin-store.js";
@@ -1151,6 +1151,7 @@ export function AdminLogin() {
   const [password, setPassword] = useState("");
   const [totp, setTotp] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [sessionExpired] = useState(() => consumeAdminUnauthorizedNotice());
   const [busy, setBusy] = useState(false);
   return (
     <div className="app-atmosphere relative grid min-h-screen place-items-center p-4">
@@ -1167,6 +1168,11 @@ export function AdminLogin() {
             <Input label="Email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="username" />
             <Input label="Password" type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" />
             <Input label="6-digit TOTP" value={totp} onChange={(e) => setTotp(e.target.value.replace(/\D/g, "").slice(0, 6))} hint="From your authenticator app" inputMode="numeric" />
+            {sessionExpired ? (
+              <p role="status" className="rounded-[var(--radius-input)] border border-[color-mix(in_srgb,var(--warning)_35%,transparent)] bg-[color-mix(in_srgb,var(--warning)_12%,transparent)] p-3 text-[var(--text-sm)] font-semibold">
+                Your admin session expired. Sign in again to continue.
+              </p>
+            ) : null}
             {error ? (
               <p role="alert" className="animate-pop-in rounded-[var(--radius-input)] border border-[color-mix(in_srgb,var(--danger)_35%,transparent)] bg-[color-mix(in_srgb,var(--danger)_12%,transparent)] p-3 text-[var(--text-sm)] font-semibold text-[var(--danger)]">
                 {error}

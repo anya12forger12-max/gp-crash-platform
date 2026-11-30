@@ -12,6 +12,9 @@ module.exports = {
 	domain: port && port !== defaultPort ? domain + ':' + port : domain,
     port: port,
     https: https,
+    // The bot reads the same .env as Laravel. Protected /api/* routes require
+    // this token; an unset value still fails closed at the PHP middleware.
+    serviceToken: process.env.GAME_SERVICE_TOKEN || '',
     ssl: {
         key: process.env.SSL_KEY_PATH || null,
         cert: process.env.SSL_CERT_PATH || ''

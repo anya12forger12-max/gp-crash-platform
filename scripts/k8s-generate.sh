@@ -111,6 +111,16 @@ for name in app_services:
     labels = {"app.kubernetes.io/name": "gp", "app.kubernetes.io/component": name}
     env = []
     for key, value in sorted((svc.get("environment") or {}).items()):
+        # 09_DEPLOYMENT: DATABASE_URL is one base DSN in the gp-runtime Secret;
+        # each service appends its own search_path. Kubernetes expands $(VAR)
+        # only when the referenced var is defined earlier in the same list.
+        if key == "DATABASE_URL":
+            schema = re.search(r"search_path(?:%3D|=)([A-Za-z0-9_]+)", str(value))
+            if schema:
+                env.append({"name": "DATABASE_URL_BASE", "valueFrom": {"secretKeyRef": {"name": RUNTIME_SECRET, "key": "DATABASE_URL"}}})
+                env.append({"name": "DATABASE_URL", "value": f"$(DATABASE_URL_BASE)?options=-csearch_path%3D{schema.group(1)}"})
+                secret_keys.add("DATABASE_URL")
+                continue
         source, secret_key = env_source(name, key, value)
         env.append(source)
         if secret_key:
