@@ -25,11 +25,7 @@ gh api --method PUT repos/OWNER/REPO/branches/BRANCH/protection --input - <<'JSO
 {
   "required_status_checks": { "strict": false, "contexts": [] },
   "enforce_admins": false,
-  "required_pull_request_reviews": {
-    "dismiss_stale_reviews": false,
-    "require_code_owner_reviews": false,
-    "required_approving_review_count": 0
-  },
+  "required_pull_request_reviews": null,
   "required_linear_history": false,
   "allow_force_pushes": false,
   "allow_deletions": false,
