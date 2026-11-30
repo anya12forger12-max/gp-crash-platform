@@ -141,8 +141,14 @@ describe("admin-risk-service", () => {
       const body = res.json();
       expect(body.success).toBe(true);
       expect(body.data.token).toBeTruthy();
+      expect(body.data.tokenType).toBe("Bearer");
+      expect(body.data.expiresInMs).toBe(env.ADMIN_JWT_TTL_MS);
+      // The console consumes this nested identity; a flat adminId/role pair
+      // silently produced an unauthenticated-looking dashboard.
+      expect(body.data.admin.id).toBe(seed.id);
       expect(body.data.admin.email).toBe(seed.email);
       expect(body.data.admin.role).toBe("superadmin");
+      expect(body.data.adminId).toBeUndefined();
       expect(repo.auditLog.some((e) => e.action === "ADMIN_LOGIN")).toBe(true);
 
       // token works on a protected route from the same ip/ua

@@ -16,22 +16,28 @@
  */
 
 import { io, type Socket } from "socket.io-client";
-import type { RoundSnapshotPayload } from "@gp/shared-types";
+import type {
+  ConnectionReadyPayload,
+  RoundSnapshotPayload,
+  ServerToClientEvents,
+} from "@gp/shared-types";
 import { getApiBase } from "../api/config.js";
 import type { PokerTableSnapshot } from "../api/client.js";
 import type { AppDispatch, RootState } from "../app/store.js";
 import {
   balanceUpdated,
+  errorRaised,
   roundCrashed,
   roundSnapshot,
   roundRestored,
   roundTick,
+  sessionCleared,
 } from "../app/store.js";
 import { notificationAdded } from "../app/store.js";
 import type { FeedEntry } from "./feed-slice.js";
 
 export interface ServerToClient {
-  "connection:ready": (p: { userId: string; heartbeatMs: number; feed: FeedEntry[] }) => void;
+  "connection:ready": (p: ConnectionReadyPayload) => void;
   "round:waiting": (p: { roundId: string; serverSeedHash: string; startsAt: string }) => void;
   "round:start": (p: { roundId: string; startedAt: string }) => void;
   "round:tick": (p: { roundId: string; multiplier: string; elapsedMs: number }) => void;
@@ -45,7 +51,11 @@ export interface ServerToClient {
   "feed:live_wins": (e: FeedEntry) => void;
   "chat:message": (p: { username: string; text: string; at: number; vipTier?: string }) => void;
   "chat:snapshot": (p: { messages: Array<{ username: string; text: string; at: number; vipTier?: string }> }) => void;
-  "server:ping": (p: { at: number }) => void;
+  "server:ping": ServerToClientEvents["server:ping"];
+  /** Gateway drain signal: reconnect now, never reuse a stale round. */
+  "server:reconnect": ServerToClientEvents["server:reconnect"];
+  /** Auth revoked this session: forget it everywhere and stop retrying. */
+  "session:revoked": ServerToClientEvents["session:revoked"];
   "notification:bet.accepted": (p: {
     id: string; betId: string; amount: string; at: number;
   }) => void;
@@ -376,6 +386,38 @@ export function connectRealtime(opts: RealtimeOptions): RealtimeConnection {
       read: false,
       link: "/responsible-gaming",
     }));
+  });
+
+  /**
+   * A drain signal from a gateway being taken out of rotation. The socket.io
+   * manager normally reconnects on the following close, but waiting for that
+   * close left the last round and its bets on screen; clear them here and ask
+   * for a fresh authoritative snapshot rather than merging with stale state.
+   */
+  socket.on("server:reconnect", () => {
+    forgetOwnBets();
+    socket.io.reconnection(true);
+    dispatch({ type: "feed/cleared" });
+    dispatch({ type: "feed/disconnected" });
+    dispatch(roundRestored({ roundId: null, status: "idle" }));
+    socket.emit("app:ping", {}, () => undefined);
+    if (!socket.connected) socket.connect();
+  });
+
+  /**
+   * Auth revokes sessions on logout, reset and suspension. A revoked token must
+   * not keep a live authenticated socket or be retried forever with the same
+   * dead credentials, so the manager is stopped before the socket is closed.
+   */
+  socket.on("session:revoked", () => {
+    forgetOwnBets();
+    socket.io.reconnection(false);
+    // Remove listeners before disconnecting: a late `disconnect` frame must not
+    // repopulate feed state after the user-scoped reset below.
+    socket.removeAllListeners();
+    socket.disconnect();
+    dispatch(sessionCleared());
+    dispatch(errorRaised("Your session was revoked. Sign in again to continue."));
   });
 
   /**

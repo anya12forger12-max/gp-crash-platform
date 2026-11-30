@@ -210,20 +210,35 @@ export async function getAppInfo(): Promise<{ name: string; version: string; bui
   );
 }
 
-// 8. Browser open
+// 8. Browser open. The APK must not offer an in-app browser for arbitrary
+// links: a phishing page there shares the WebView's session storage. Only
+// absolute HTTPS URLs are accepted, and native opens them in the system browser.
+export function safeExternalUrl(raw: string): string | null {
+  try {
+    const url = new URL(raw);
+    if (url.protocol !== "https:" || !url.hostname) return null;
+    return url.toString();
+  } catch {
+    return null;
+  }
+}
+
 export async function openBrowser(url: string): Promise<void> {
+  const safeUrl = safeExternalUrl(url);
+  if (!safeUrl) throw new Error("Only absolute HTTPS links may be opened");
   return safe(
     async () => {
-      const { Browser } = await import("@capacitor/browser");
-      await Browser.open({ url });
+      // Capacitor maps `_system` to the OS browser, outside the app WebView.
+      window.open(safeUrl, "_system");
     },
     () => {
-      window.open(url, "_blank");
+      window.open(safeUrl, "_blank", "noopener,noreferrer");
     },
   );
 }
 
-// 9. Status bar
+// 9. Status bar. `style` names the icon tone, not the page background:
+// light icons belong on a dark page, dark icons on a light page.
 export async function setStatusBarStyle(style: "light" | "dark"): Promise<void> {
   if (!isNative()) return;
   try {
@@ -231,6 +246,36 @@ export async function setStatusBarStyle(style: "light" | "dark"): Promise<void> 
     await StatusBar.setStyle({ style: style === "light" ? Style.Light : Style.Dark });
   } catch {
     // no-op
+  }
+}
+
+/**
+ * Advisory device signals available with the Capacitor plugins already in the
+ * APK. These are *not* root/hooking detection and must never be presented as a
+ * security control; see apps/mobile/HARDENING.md for the explicit limits.
+ */
+export interface NativeIntegritySignal {
+  available: boolean;
+  emulator: boolean;
+  debuggableBuild: boolean;
+}
+
+export async function nativeIntegritySignal(): Promise<NativeIntegritySignal> {
+  const unavailable: NativeIntegritySignal = { available: false, emulator: false, debuggableBuild: false };
+  if (!isNative()) return unavailable;
+  try {
+    const [{ Device }, { App }] = await Promise.all([
+      import("@capacitor/device"),
+      import("@capacitor/app"),
+    ]);
+    const [device, app] = await Promise.all([Device.getInfo(), App.getInfo()]);
+    return {
+      available: true,
+      emulator: device.isVirtual === true,
+      debuggableBuild: /debug/i.test(app.build ?? ""),
+    };
+  } catch {
+    return unavailable;
   }
 }
 
@@ -303,4 +348,54 @@ export function onAppResume(cb: () => void): () => void {
     remove?.();
     remove = null;
   };
+}
+
+/**
+ * Android hardware back button. On the web Escape is the closest equivalent;
+ * in the APK the Capacitor App plugin supplies the event. The same disposed
+ * flag as `onAppResume` prevents a late listener from calling unmounted UI.
+ */
+export function onBackButton(cb: () => void): () => void {
+  let disposed = false;
+  if (!isNative()) {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !disposed) cb();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => {
+      disposed = true;
+      window.removeEventListener("keydown", onKey);
+    };
+  }
+  let remove: (() => void) | null = null;
+  void (async () => {
+    try {
+      const { App } = await import("@capacitor/app");
+      const handle = await App.addListener("backButton", () => {
+        if (!disposed) cb();
+      });
+      if (disposed) {
+        handle.remove();
+        return;
+      }
+      remove = () => handle.remove();
+    } catch {
+      // no listener was registered
+    }
+  })();
+  return () => {
+    disposed = true;
+    remove?.();
+    remove = null;
+  };
+}
+
+export async function exitApp(): Promise<void> {
+  if (!isNative()) return;
+  try {
+    const { App } = await import("@capacitor/app");
+    await App.exitApp();
+  } catch {
+    // a locked-down WebView may refuse; the app is already at its home screen
+  }
 }

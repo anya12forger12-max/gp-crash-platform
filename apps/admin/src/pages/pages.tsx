@@ -1,24 +1,132 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate, useLocation } from "react-router-dom";
 import { useSelector, useDispatch } from "react-redux";
-import { Button, Card, SectionTitle, Stat, Skeleton, ErrorState, EmptyState, ConfirmDialog, Input, Badge } from "@gp/ui";
+import { Button, Card, Dialog, SectionTitle, Stat, Skeleton, ErrorState, EmptyState, ConfirmDialog, Input, Badge } from "@gp/ui";
 import { LogOut } from "lucide-react";
 import { ADMIN_PAGES, adminApi, can, setAdminToken, stepUpTotp } from "../api.js";
+import type { AdminLoginResponse } from "../api.js";
 import type { AdminRootState } from "../admin-store.js";
-import { logout } from "../admin-store.js";
-import type { AdminRole } from "../admin-store.js";
+import { login, logout } from "../admin-store.js";
 
 const ENV = import.meta.env.VITE_ENV ?? "STAGING";
+
+/** 06_FRONTEND.md Part 5: 30-minute idle session, warning at 28 minutes. */
+export const ADMIN_IDLE_WARNING_MS = 28 * 60_000;
+export const ADMIN_IDLE_LOGOUT_MS = 30 * 60_000;
+/** The token itself can expire earlier than the idle window (service TTL). */
+export const ADMIN_EXPIRY_WARNING_MS = 2 * 60_000;
 
 function messageOf(e: unknown, fallback: string): string {
   return e instanceof Error ? e.message : fallback;
 }
 
+export type AdminSessionNotice = "idle" | "expiry" | null;
+
+/**
+ * Pure idle/expiry decision, kept separate from the timers so the 28/30-minute
+ * rule can be tested without waiting half an hour.
+ */
+export function adminSessionNotice(
+  now: number,
+  lastActivityAt: number,
+  expiresAt: number | null,
+): AdminSessionNotice {
+  if (expiresAt !== null && expiresAt - now <= ADMIN_EXPIRY_WARNING_MS) return "expiry";
+  if (now - lastActivityAt >= ADMIN_IDLE_WARNING_MS) return "idle";
+  return null;
+}
+
+/**
+ * A visible session guard. It does not extend the JWT -- admin-risk is the only
+ * issuer -- but a benign authenticated read proves the token still works and
+ * resets the idle clock. A failed read signs the operator out locally.
+ */
+export function AdminSessionGuard({
+  expiresAt,
+  onLogout,
+}: {
+  expiresAt: number | null;
+  onLogout: (reason: string) => void;
+}) {
+  const lastActivityAt = useRef(Date.now());
+  const [notice, setNotice] = useState<AdminSessionNotice>(null);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    const touch = () => {
+      lastActivityAt.current = Date.now();
+      setNotice(null);
+    };
+    const events = ["pointerdown", "keydown"] as const;
+    for (const event of events) window.addEventListener(event, touch, { passive: true });
+    const timer = window.setInterval(() => {
+      const now = Date.now();
+      const next = adminSessionNotice(now, lastActivityAt.current, expiresAt);
+      setNotice(next);
+      if (
+        now - lastActivityAt.current >= ADMIN_IDLE_LOGOUT_MS ||
+        (expiresAt !== null && now >= expiresAt)
+      ) {
+        onLogout(expiresAt !== null && now >= expiresAt
+          ? "Your admin session expired. Sign in again to continue."
+          : "Your admin session ended after 30 minutes of inactivity.");
+      }
+    }, 5_000);
+    return () => {
+      window.clearInterval(timer);
+      for (const event of events) window.removeEventListener(event, touch);
+    };
+  }, [expiresAt, onLogout]);
+
+  async function staySignedIn(): Promise<void> {
+    setBusy(true);
+    try {
+      await adminApi("/v1/admin/dashboard");
+      lastActivityAt.current = Date.now();
+      setNotice(null);
+    } catch {
+      onLogout("Your admin session is no longer valid. Sign in again.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Dialog
+      open={notice !== null}
+      onClose={() => setNotice(null)}
+      title={notice === "expiry" ? "Session expiring" : "Still there?"}
+      actions={
+        <>
+          <Button variant="ghost" onClick={() => onLogout("You have been signed out.")}>
+            Sign out
+          </Button>
+          <Button loading={busy} disabled={busy} onClick={() => void staySignedIn()}>
+            Continue session
+          </Button>
+        </>
+      }
+    >
+      <p className="text-[var(--text-sm)] text-[var(--text-muted)]">
+        {notice === "expiry"
+          ? "Your admin token is about to expire. Continue to confirm the session is still valid."
+          : "You have been idle for 28 minutes. You will be signed out at 30 minutes."}
+      </p>
+    </Dialog>
+  );
+}
+
 export function AdminShell({ children }: { children: React.ReactNode }) {
-  const { role, adminId } = useSelector((s: AdminRootState) => s.admin);
+  const { role, adminId, email, expiresAt } = useSelector((s: AdminRootState) => s.admin);
   const dispatch = useDispatch();
   const navigate = useNavigate();
   const location = useLocation();
+  const finishLogout = useCallback((reason?: string) => {
+    setAdminToken(null);
+    dispatch(logout());
+    navigate("/login", reason ? { state: { reason } } : undefined);
+  }, [dispatch, navigate]);
+  const onSessionEnd = useCallback((reason: string) => finishLogout(reason), [finishLogout]);
   if (!role) return null;
   return (
     <div className="flex min-h-screen bg-[var(--bg)]">
@@ -42,7 +150,7 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
             </button>
           ))}
         </nav>
-        <p className="mt-4 px-2 text-[var(--text-xs)] text-[var(--text-muted)]">{adminId} · {role}</p>
+        <p className="mt-4 px-2 text-[var(--text-xs)] text-[var(--text-muted)]">{email ?? adminId} · {role}</p>
         <Button
           variant="ghost"
           fullWidth
@@ -53,15 +161,14 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
               // clear local state even if the gateway is unreachable; the token
               // expiry is the backstop
             }
-            setAdminToken(null);
-            dispatch(logout());
-            navigate("/login");
+            finishLogout();
           }}
         >
           <LogOut size={16} /> Logout
         </Button>
       </aside>
       <main className="flex-1 p-4">{children}</main>
+      <AdminSessionGuard expiresAt={expiresAt} onLogout={onSessionEnd} />
     </div>
   );
 }
@@ -539,10 +646,12 @@ export function SupportTicketsPage() {
 export function AdminLogin() {
   const dispatch = useDispatch();
   const navigate = useNavigate();
+  const location = useLocation();
+  const sessionReason = (location.state as { reason?: string } | null)?.reason;
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [totp, setTotp] = useState("");
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(sessionReason ?? null);
   const [busy, setBusy] = useState(false);
   return (
     <div className="grid min-h-screen place-items-center bg-[var(--bg)] p-4">
@@ -556,10 +665,10 @@ export function AdminLogin() {
           <Button fullWidth loading={busy} disabled={!email || !password || totp.length !== 6} onClick={async () => {
             setBusy(true);
             try {
-              const r = await adminApi<{ token: string; adminId: string; role: AdminRole }>("/v1/admin/auth/login", { method: "POST", body: { email, password, totp } });
+              const r = await adminApi<AdminLoginResponse>("/v1/admin/auth/login", { method: "POST", body: { email, password, totp } });
               setAdminToken(r.token);
-              dispatch((await import("../admin-store.js")).login(r));
-              navigate("/");
+              dispatch(login({ token: r.token, admin: r.admin, expiresInMs: r.expiresInMs }));
+              navigate("/", { replace: true });
             } catch (e) { setError(e instanceof Error ? e.message : "Login failed"); }
             finally { setBusy(false); }
           }}>

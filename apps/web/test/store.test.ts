@@ -1,5 +1,7 @@
 import { describe, it, expect } from "vitest";
+import { configureStore } from "@reduxjs/toolkit";
 import {
+  rootReducer,
   sessionReducer,
   sessionEstablished,
   balanceUpdated,
@@ -39,6 +41,27 @@ describe("session slice", () => {
     expect(out.status).toBe("anonymous");
     expect(out.user).toBeNull();
     expect(out.accessToken).toBeNull();
+  });
+
+  it("clears chat, feed and notifications at the root so a new user inherits nothing", () => {
+    const store = configureStore({ reducer: rootReducer });
+    store.dispatch(sessionEstablished({ user, accessToken: "t", refreshToken: "r" }));
+    store.dispatch(balanceUpdated("999"));
+    store.dispatch({ type: "feed/ownBet", payload: { betId: "b1", amount: "5", balance: "90", at: 1 } });
+    store.dispatch({ type: "chat/message", payload: { id: "c1", username: "alice", text: "hi", at: 1 } });
+    store.dispatch({ type: "notification/added", payload: {
+      id: "n1", type: "system", title: "old", body: "old user", at: 1, read: false,
+    } });
+
+    store.dispatch(sessionCleared());
+
+    const s = store.getState();
+    expect(s.session.balance).toBe("0");
+    expect(s.session.recentRounds).toEqual([]);
+    expect(s.feed.mine).toEqual([]);
+    expect(s.chat.messages).toEqual([]);
+    expect(s.notification.items).toEqual([]);
+    expect(s.notification.unreadCount).toBe(0);
   });
 
   it("keeps the balance as a decimal string, never a float", () => {

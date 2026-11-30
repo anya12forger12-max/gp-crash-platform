@@ -1,4 +1,4 @@
-import { configureStore, createSlice, type PayloadAction } from "@reduxjs/toolkit";
+import { combineReducers, configureStore, createSlice, type PayloadAction } from "@reduxjs/toolkit";
 import { feedReducer } from "../realtime/feed-slice.js";
 import { chatReducer } from "../realtime/chat-slice.js";
 import notificationSlice, {
@@ -228,6 +228,14 @@ const slice = createSlice({
       state.user = null;
       state.accessToken = null;
       state.refreshToken = null;
+      // A new user must not inherit the previous user's money, bets or history.
+      // Theme and connectivity are device state, not session state, so they stay.
+      state.balance = "0";
+      state.vipTier = "Bronze";
+      state.crash = { roundId: "", status: "waiting", startedAt: null, multiplier: 1 };
+      state.recentCrashPoints = [];
+      state.recentRounds = [];
+      state.lastError = null;
       // including the stored copy: a 401 through onUnauthorized lands here too,
       // and a revoked token left on disk would be replayed on the next boot
       clearStoredTokens();
@@ -349,15 +357,38 @@ export {
   notificationTypeToggled,
 };
 
-/** Single store. Kept here (not in a component) so tests can import state freely. */
-export const store = configureStore({
-  reducer: {
-    session: sessionReducer,
-    feed: feedReducer,
-    chat: chatReducer,
-    notification: notificationReducer,
-  },
+const combinedReducer = combineReducers({
+  session: sessionReducer,
+  feed: feedReducer,
+  chat: chatReducer,
+  notification: notificationReducer,
 });
+
+/**
+ * `sessionCleared` is a session-wide reset, not just an auth-slice action.
+ *
+ * Doing this at the root keeps every user-scoped slice in step without making
+ * the high-frequency slices import the auth module (which would be circular).
+ * The session slice handles the action first; the other slices are rebuilt from
+ * their initial state so a second account cannot inherit chat, notifications,
+ * live bets or a stale balance from the previous one.
+ */
+export function rootReducer(
+  state: ReturnType<typeof combinedReducer> | undefined,
+  action: Parameters<typeof combinedReducer>[1],
+): ReturnType<typeof combinedReducer> {
+  const next = combinedReducer(state, action);
+  if (action.type !== sessionCleared.type) return next;
+  return {
+    ...next,
+    feed: feedReducer(undefined, action),
+    chat: chatReducer(undefined, action),
+    notification: notificationReducer(undefined, action),
+  };
+}
+
+/** Single store. Kept here (not in a component) so tests can import state freely. */
+export const store = configureStore({ reducer: rootReducer });
 
 export type RootState = ReturnType<typeof store.getState>;
 export type AppDispatch = typeof store.dispatch;

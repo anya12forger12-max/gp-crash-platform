@@ -1,6 +1,11 @@
-import type { AdminRootState, AdminRole } from "./admin-store.js";
+import type { AdminLoginPayload, AdminRootState, AdminRole } from "./admin-store.js";
 
 const BASE = import.meta.env.VITE_API_URL ?? "";
+
+/** Server envelope for login: identity is nested under `admin`, not flattened. */
+export type AdminLoginResponse = AdminLoginPayload & {
+  tokenType?: string;
+};
 
 let token: string | null = null;
 export function setAdminToken(t: string | null) { token = t; }

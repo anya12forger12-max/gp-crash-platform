@@ -11,6 +11,8 @@ export interface ClientToServerEvents {
 
 /** Server -> Client WebSocket events. */
 export interface ServerToClientEvents {
+  /** Sent the instant a socket joins the game room, before any round event. */
+  "connection:ready": (payload: ConnectionReadyPayload) => void;
   "round:waiting": (payload: RoundWaitingPayload) => void;
   "round:start": (payload: RoundStartPayload) => void;
   "round:tick": (payload: RoundTickPayload) => void;
@@ -26,6 +28,7 @@ export interface ServerToClientEvents {
   "feed:snapshot": (payload: FeedSnapshotPayload) => void;
   "chat:message": (payload: ChatMessagePayload) => void;
   "chat:snapshot": (payload: ChatSnapshotPayload) => void;
+  "server:ping": (payload: ServerPingPayload) => void;
   "server:reconnect": (payload: Record<string, never>) => void;
   "session:revoked": (payload: Record<string, never>) => void;
   error: (payload: { code: string; message: string }) => void;
@@ -33,6 +36,17 @@ export interface ServerToClientEvents {
 
 // ---------- Payload types ----------
 export type Ack = (res: { ok: true; data?: unknown } | { ok: false; error: { code: string; message: string } }) => void;
+
+/** The backfill attached to the realtime service's `connection:ready` frame. */
+export interface ConnectionReadyPayload {
+  userId: string;
+  heartbeatMs: number;
+  feed: Array<FeedBetRow & { game: string; at: number }>;
+}
+
+export interface ServerPingPayload {
+  at: number;
+}
 
 export interface BetPlacePayload {
   roundId: string;

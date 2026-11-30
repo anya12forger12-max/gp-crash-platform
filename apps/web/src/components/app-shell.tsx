@@ -1,11 +1,13 @@
-import { NavLink, useNavigate } from "react-router-dom";
+import { NavLink, useLocation, useNavigate } from "react-router-dom";
 import { useDispatch, useSelector } from "react-redux";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Money, OfflineBanner, Badge, useDialogFocus } from "@gp/ui";
 import { Home, Plane, Wallet as WalletIcon, History, Menu as MenuIcon, LogOut, User as UserIcon, Disc, Bell } from "lucide-react";
 import type { RootState, AppDispatch } from "../app/store.js";
 import { connectivityChanged } from "../app/store.js";
 import { logoutSession } from "../lib/logout.js";
+import { exitApp, onBackButton, onNetworkChange, setStatusBarStyle, showToast } from "../lib/native-bridge.js";
+import { decideNativeBack } from "../lib/native-back.js";
 import { NotificationBell } from "./notification-bell.js";
 import { NotificationPanel } from "./notification-panel.js";
 import { RulesDialog } from "../features/rules/rules-dialog.js";
@@ -47,21 +49,16 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [rulesOpen, setRulesOpen] = useState(false);
   const navigate = useNavigate();
+  const location = useLocation();
+  const lastBackAt = useRef(0);
   // The drawer is modal when open: keep Tab inside it and restore focus to the
   // opener on close, matching Dialog/Sheet in the shared UI package.
   const drawerRef = useDialogFocus<HTMLElement>(drawerOpen, () => setDrawerOpen(false));
 
-  // connectivity drives the offline banner and disables money actions
-  useEffect(() => {
-    const on = () => dispatch(connectivityChanged(true));
-    const off = () => dispatch(connectivityChanged(false));
-    window.addEventListener("online", on);
-    window.addEventListener("offline", off);
-    return () => {
-      window.removeEventListener("online", on);
-      window.removeEventListener("offline", off);
-    };
-  }, [dispatch]);
+  // Connectivity drives the offline banner and disables money actions. Use the
+  // Capacitor Network plugin in the APK; window events alone miss device-only
+  // network transitions inside the WebView.
+  useEffect(() => onNetworkChange((status) => dispatch(connectivityChanged(status.connected))), [dispatch]);
 
   // Keep <html data-theme> and the browser chrome in sync from anywhere in the
   // app. The Settings-only useTheme() hook stops listening once you navigate
@@ -73,6 +70,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       const resolved =
         theme === "system" ? (media.matches ? "light" : "dark") : theme;
       document.documentElement.dataset.theme = resolved;
+      // Style names the icon tone: light icons for dark themes, dark for light.
+      void setStatusBarStyle(resolved === "light" ? "dark" : "light");
       const meta = document.querySelector('meta[name="theme-color"]');
       meta?.setAttribute(
         "content",
@@ -90,6 +89,41 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     media.addEventListener("change", apply);
     return () => media.removeEventListener("change", apply);
   }, [theme]);
+
+  // Android back: close what is on top before navigating; exit only from the
+  // lobby and only after a second deliberate press.
+  useEffect(() => onBackButton(() => {
+    const action = decideNativeBack({
+      pathname: location.pathname,
+      hasDialog: Boolean(document.querySelector('[role="dialog"]')),
+      drawerOpen,
+      notificationsOpen,
+      rulesOpen,
+      lastBackAt: lastBackAt.current,
+      now: Date.now(),
+    });
+    switch (action.kind) {
+      case "closeDialog":
+        document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+        break;
+      case "closeOverlay":
+        setRulesOpen(false);
+        setNotificationsOpen(false);
+        setDrawerOpen(false);
+        break;
+      case "navigateBack":
+        navigate(-1);
+        break;
+      case "warn":
+        lastBackAt.current = Date.now();
+        void showToast("Press again to exit");
+        break;
+      case "exit":
+        lastBackAt.current = 0;
+        void exitApp();
+        break;
+    }
+  }), [location.pathname, drawerOpen, notificationsOpen, rulesOpen, navigate]);
 
   return (
     <div className="gp-app-shell flex h-full flex-col bg-[var(--bg)]">

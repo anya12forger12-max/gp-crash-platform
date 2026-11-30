@@ -1,9 +1,12 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent, waitFor, cleanup } from "@testing-library/react";
+import { configureStore } from "@reduxjs/toolkit";
+import { Provider } from "react-redux";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 
 import { computeCrashPoint, serverSeedHash } from "@gp/shared-types";
+import { rootReducer, roundRestored } from "../src/app/store.js";
 import { FairnessScreen } from "../src/features/fairness/fairness-screen.js";
 import { endpoints } from "../src/api/client.js";
 
@@ -41,11 +44,44 @@ const fairnessVerify = endpoints.fairnessVerify as unknown as ReturnType<typeof 
 const gameRules = endpoints.gameRules as unknown as ReturnType<typeof vi.fn>;
 const SEED = "server-seed-0001";
 
-function renderPage() {
+type Recent = { roundId: string; crashPoint: number; serverSeedHash?: string };
+
+function makeStore(recentRounds: Recent[] = []) {
+  const store = configureStore({ reducer: rootReducer });
+  if (recentRounds.length) {
+    store.dispatch(roundRestored({
+      roundId: null,
+      status: "idle",
+      recentHistory: recentRounds.map((r) => ({
+        roundId: r.roundId,
+        status: "settled",
+        crashPoint: r.crashPoint,
+        serverSeedHash: r.serverSeedHash,
+      })),
+    }));
+  }
+  return store;
+}
+
+function renderPage(over: { recentRounds?: Recent[] } = {}) {
   return render(
-    <MemoryRouter>
-      <FairnessScreen />
-    </MemoryRouter>,
+    <Provider store={makeStore(over.recentRounds)}>
+      <MemoryRouter>
+        <FairnessScreen />
+      </MemoryRouter>
+    </Provider>,
+  );
+}
+
+function renderRoundLink(roundId: string, commitment?: string, recentRounds: Recent[] = []) {
+  return render(
+    <Provider store={makeStore(recentRounds)}>
+      <MemoryRouter initialEntries={[{ pathname: `/fairness/verify/${roundId}`, state: commitment ? { commitment } : undefined }]}>
+        <Routes>
+          <Route path="/fairness/verify/:roundId" element={<FairnessScreen />} />
+        </Routes>
+      </MemoryRouter>
+    </Provider>,
   );
 }
 
@@ -151,13 +187,7 @@ describe("the fairness page", () => {
       crashPoint,
       verifiedAt: new Date().toISOString(),
     });
-    render(
-      <MemoryRouter initialEntries={[{ pathname: "/fairness/verify/round-1", state: { commitment: serverSeedHash(SEED) } }]}>
-        <Routes>
-          <Route path="/fairness/verify/:roundId" element={<FairnessScreen />} />
-        </Routes>
-      </MemoryRouter>,
-    );
+    renderRoundLink("round-1", serverSeedHash(SEED));
 
     await waitFor(() => expect((screen.getByTestId("published-crash-point") as HTMLInputElement).value).toBe(crashPoint));
     expect((screen.getByTestId("round-client-seed") as HTMLInputElement).value).toBe(clientSeed);
@@ -184,17 +214,41 @@ describe("the fairness page", () => {
       crashPoint: "9.99",
       verifiedAt: new Date().toISOString(),
     });
-    render(
-      <MemoryRouter initialEntries={[{ pathname: "/fairness/verify/round-1", state: { commitment: serverSeedHash(SEED) } }]}>
-        <Routes>
-          <Route path="/fairness/verify/:roundId" element={<FairnessScreen />} />
-        </Routes>
-      </MemoryRouter>,
-    );
+    renderRoundLink("round-1", serverSeedHash(SEED));
 
     await waitFor(() => expect((screen.getByTestId("published-crash-point") as HTMLInputElement).value).toBe("9.99"));
     fireEvent.click(screen.getByRole("button", { name: /^verify$/i }));
     await waitFor(() => expect(screen.getByTestId("verdict").textContent).toMatch(/does not match the published result/i));
     expect(screen.getByTestId("computed-crash").textContent).toContain("crash point differs");
+  });
+
+  it("prefills a historical commitment from the round already held in history state", async () => {
+    const clientSeed = "salt-1";
+    const crashPoint = computeCrashPoint(SEED, clientSeed, 3, 0.01).toFixed(2);
+    fairnessVerify.mockResolvedValue({
+      roundId: "round-1",
+      game: "crash",
+      serverSeed: SEED,
+      clientSeed,
+      nonce: 3,
+      crashPoint,
+      verifiedAt: new Date().toISOString(),
+    });
+    // A direct link carries no navigation state; the disclosed hash comes from
+    // the recent-round history the socket already delivered, never from the
+    // seed the verify endpoint reveals.
+    renderRoundLink("round-1", undefined, [
+      { roundId: "round-1", crashPoint: Number(crashPoint), serverSeedHash: serverSeedHash(SEED) },
+    ]);
+
+    await waitFor(() => expect((screen.getByTestId("expected-commitment") as HTMLInputElement).value).toBe(serverSeedHash(SEED)));
+    fireEvent.click(screen.getByRole("button", { name: /^verify$/i }));
+    await waitFor(() => expect(screen.getByTestId("verdict").textContent).toMatch(/recomputes to/i));
+    expect(screen.getByTestId("computed-crash").textContent).toContain("commitment matches");
+  });
+
+  it("refuses to verify a deep link whose historical commitment is unavailable", async () => {
+    renderRoundLink("round-without-hash");
+    await waitFor(() => expect(screen.getByTestId("verdict").textContent).toMatch(/commitment is unavailable/i));
   });
 });

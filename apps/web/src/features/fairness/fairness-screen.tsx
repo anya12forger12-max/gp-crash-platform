@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
 import { useLocation, useParams } from "react-router-dom";
+import { useSelector } from "react-redux";
 import { Card, Dialog, InlineMessage } from "@gp/ui";
 
+import type { RootState } from "../../app/store.js";
 import { endpoints } from "../../api/client.js";
 import { verifyRound, verifyServerSeed } from "./verify.js";
 
@@ -40,20 +42,37 @@ interface Verdict {
 export function FairnessScreen() {
   const { roundId } = useParams();
   const location = useLocation();
-  // The history detail screen already knows the round's published commitment.
-  // Hand it over so "Verify this round" opens the verifier prefilled instead
-  // of dropping the user on a blank form.
-  const prefilled = (location.state as { commitment?: string } | null)?.commitment;
+  // The commitment is disclosed by the *history* surface before the seed is
+  // revealed: a navigation state from the round detail sheet, or the hash the
+  // reconnect snapshot already stored for this round. Hashing the seed learned
+  // from `/fairness/verify/:roundId` would be circular and prove nothing.
+  const historicalCommitment = useSelector((s: RootState) =>
+    s.session.recentRounds.find((r) => r.roundId === roundId)?.serverSeedHash,
+  );
+  const prefilled = (location.state as { commitment?: string } | null)?.commitment ?? historicalCommitment;
   const [seed, setSeed] = useState("");
   const [commitment, setCommitment] = useState(prefilled ?? "");
   const [clientSeed, setClientSeed] = useState("");
   const [nonce, setNonce] = useState("0");
   const [houseEdge, setHouseEdge] = useState("0.01");
   const [publishedCrashPoint, setPublishedCrashPoint] = useState("");
-  const [result, setResult] = useState<Verdict | null>(null);
+  const [result, setResult] = useState<Verdict | null>(
+    roundId && !prefilled
+      ? { ok: false, problem: "this round's pre-play commitment is unavailable here; open it from recent rounds or bet history" }
+      : null,
+  );
   const [busy, setBusy] = useState(false);
   const [pasteOpen, setPasteOpen] = useState(false);
   const [pasted, setPasted] = useState("");
+
+  // A direct link can open before the reconnect snapshot has delivered history.
+  // Fill the disclosed commitment in as soon as it arrives, but never overwrite
+  // a value the player fetched or pasted themselves.
+  useEffect(() => {
+    if (!prefilled || commitment) return;
+    setCommitment(prefilled);
+    setResult((current) => current?.problem?.startsWith("this round's pre-play commitment") ? null : current);
+  }, [prefilled, commitment]);
 
   // The house edge is configuration, not a constant copied into the client. The
   // verifier asks the public rules endpoint so an operator change cannot make the
@@ -169,14 +188,16 @@ export function FairnessScreen() {
           Do this before the round settles. A commitment copied afterwards is not evidence of anything.
         </p>
         <div className="mt-2 flex flex-wrap gap-2">
-          <button
-            type="button"
-            className="gp-pressable gp-focus-ring inline-flex min-h-11 items-center rounded-lg bg-[var(--primary)] px-3 text-sm font-semibold text-[var(--on-primary)] disabled:opacity-60"
-            onClick={() => void loadCommitment()}
-            disabled={busy}
-          >
-            Fetch the current round&rsquo;s commitment
-          </button>
+          {roundId ? null : (
+            <button
+              type="button"
+              className="gp-pressable gp-focus-ring inline-flex min-h-11 items-center rounded-lg bg-[var(--primary)] px-3 text-sm font-semibold text-[var(--on-primary)] disabled:opacity-60"
+              onClick={() => void loadCommitment()}
+              disabled={busy}
+            >
+              Fetch the current round&rsquo;s commitment
+            </button>
+          )}
           <button
             type="button"
             className="gp-pressable gp-focus-ring inline-flex min-h-11 items-center rounded-lg border border-[var(--border)] px-3 text-sm disabled:opacity-60"

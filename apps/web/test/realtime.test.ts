@@ -2,8 +2,8 @@ import { describe, it, expect, beforeEach } from "vitest";
 import { configureStore } from "@reduxjs/toolkit";
 import type { RoundSnapshotPayload } from "@gp/shared-types";
 
-import { sessionReducer } from "../src/app/store.js";
-import { feedReducer, type FeedEntry } from "../src/realtime/feed-slice.js";
+import { rootReducer } from "../src/app/store.js";
+import type { FeedEntry } from "../src/realtime/feed-slice.js";
 import {
   connectRealtime,
   forgetOwnBets,
@@ -26,8 +26,15 @@ class FakeSocket {
   disconnected = false;
   connectedFlag = true;
   emitted: Array<[string, unknown]> = [];
+  reconnectionCalls: boolean[] = [];
   /** operations in order, for the ordering assertions */
   ops: string[] = [];
+  io = {
+    reconnection: (enabled?: boolean) => {
+      if (typeof enabled === "boolean") this.reconnectionCalls.push(enabled);
+      return this.io;
+    },
+  };
 
   on(event: string, fn: (...args: never[]) => void) {
     this.ops.push(`on:${event}`);
@@ -46,6 +53,7 @@ class FakeSocket {
   connect() {
     this.ops.push("connect");
     this.connectCalls++;
+    this.connectedFlag = true;
   }
   disconnect() {
     this.disconnected = true;
@@ -62,7 +70,7 @@ class FakeSocket {
 }
 
 function makeStore() {
-  return configureStore({ reducer: { session: sessionReducer, feed: feedReducer } });
+  return configureStore({ reducer: rootReducer });
 }
 
 function connect(store: ReturnType<typeof makeStore>) {
@@ -96,7 +104,7 @@ describe("connect ordering", () => {
     expect(connectIdx).toBeGreaterThan(0);
     // the greeting carries the feed backfill; if it is registered after connect
     // the client silently renders an empty feed on join
-    for (const required of ["connection:ready", "round:start", "round:tick", "round:crash", "round:snapshot", "feed:all_bets", "feed:live_wins", "wallet:update", "server:ping"]) {
+    for (const required of ["connection:ready", "round:start", "round:tick", "round:crash", "round:snapshot", "feed:all_bets", "feed:live_wins", "wallet:update", "server:ping", "server:reconnect", "session:revoked"]) {
       const idx = socket.ops.indexOf(`on:${required}`);
       expect(idx, `${required} must be registered before connect`).toBeGreaterThanOrEqual(0);
       expect(idx, `${required} must be registered before connect`).toBeLessThan(connectIdx);
@@ -296,6 +304,59 @@ describe("heartbeat keep-alive", () => {
 
     expect(pingsAfter).toBe(pingsBefore + 2);
     expect(socket.emitted.at(-1)?.[0]).toBe("app:ping");
+  });
+});
+
+describe("session lifecycle frames", () => {
+  it("forgets every user-scoped slice and stops reconnecting on session:revoked", () => {
+    const store = makeStore();
+    const { socket } = connect(store);
+    forgetOwnBets();
+    store.dispatch({ type: "session/sessionEstablished", payload: {
+      user: { id: "u1", username: "alice", role: "player" }, accessToken: "t", refreshToken: "r",
+    } });
+    store.dispatch({ type: "session/balanceUpdated", payload: "123.45" });
+    socket.deliver("bet:accepted", { betId: "b1", amount: "10", balance: "90" });
+    store.dispatch({ type: "chat/message", payload: { id: "c1", username: "alice", text: "hi", at: 1 } });
+    store.dispatch({ type: "notification/added", payload: {
+      id: "n1", type: "system", title: "Old", body: "previous user", at: 1, read: false,
+    } });
+
+    socket.deliver("session:revoked", {});
+
+    const state = store.getState();
+    expect(state.session.status).toBe("anonymous");
+    expect(state.session.user).toBeNull();
+    expect(state.session.accessToken).toBeNull();
+    expect(state.session.balance).toBe("0");
+    expect(state.session.recentRounds).toEqual([]);
+    expect(state.feed.mine).toEqual([]);
+    expect(state.chat.messages).toEqual([]);
+    expect(state.notification.items).toEqual([]);
+    expect(ownBetIds()).toEqual([]);
+    expect(socket.reconnectionCalls.at(-1)).toBe(false);
+    expect(socket.disconnected).toBe(true);
+    expect(state.session.lastError).toMatch(/revoked/i);
+  });
+
+  it("re-enables reconnection and clears stale round state on server:reconnect", () => {
+    const store = makeStore();
+    const { socket } = connect(store);
+    socket.reconnectionCalls.length = 0;
+    socket.connectedFlag = false;
+    store.dispatch({ type: "session/roundSnapshot", payload: { roundId: "old", status: "running", multiplier: 9 } });
+    socket.deliver("bet:accepted", { betId: "old-bet", amount: "5", balance: "95" });
+
+    socket.deliver("server:reconnect", {});
+
+    const state = store.getState();
+    expect(socket.reconnectionCalls).toEqual([true]);
+    expect(socket.connectCalls).toBe(2);
+    expect(socket.emitted.some(([event]) => event === "app:ping")).toBe(true);
+    expect(state.session.crash.roundId).toBe("");
+    expect(state.session.crash.multiplier).toBe(1);
+    expect(state.feed.mine).toEqual([]);
+    expect(ownBetIds()).toEqual([]);
   });
 });
 
