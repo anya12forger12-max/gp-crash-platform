@@ -169,6 +169,10 @@ describe("responsible-gambling controls", () => {
     });
     renderPage();
     await waitFor(() => expect(screen.getByTestId("age-status").textContent).toMatch(/verified/i));
+    expect(screen.getByLabelText(/date of birth/i)).toBeTruthy();
+    expect(screen.getByLabelText(/daily deposit limit/i)).toBeTruthy();
+    expect(screen.getByLabelText(/weekly loss limit/i)).toBeTruthy();
+    expect(screen.getByLabelText(/session length/i)).toBeTruthy();
     expect(screen.getByText(/recorded/i)).toBeTruthy();
 
     attestation.mockResolvedValue({

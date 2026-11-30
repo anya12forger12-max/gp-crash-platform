@@ -180,51 +180,53 @@ export function RouletteScreen() {
 
       <Card className="mt-4 p-3">
         <SectionTitle>Wheel</SectionTitle>
-        <div className="roulette-board mt-3 flex flex-col gap-2">
-          <div className="flex justify-center">
-            {zero.map((n) => (
-              <button
-                key={n}
-                type="button"
-                data-testid={`cell-${n}`}
-                aria-label={`Straight ${n}`}
-                aria-pressed={wager?.kind === "straight" && wager.number === n}
-                onClick={() => setWager({ kind: "straight", number: n })}
-                className="h-10 w-12 rounded-[var(--radius-input)] border text-sm font-bold text-white"
-                style={{
-                  background: "var(--success)",
-                  outline: wager?.kind === "straight" && wager.number === n ? "2px solid var(--primary)" : "none",
-                }}
-              >
-                {n}
-              </button>
+        <div className="roulette-board mt-3 overflow-x-auto pb-1">
+          <div className="mx-auto flex min-w-[42rem] flex-col gap-2 sm:min-w-0">
+            <div className="flex justify-center">
+              {zero.map((n) => (
+                <button
+                  key={n}
+                  type="button"
+                  data-testid={`cell-${n}`}
+                  aria-label={`Straight ${n}`}
+                  aria-pressed={wager?.kind === "straight" && wager.number === n}
+                  onClick={() => setWager({ kind: "straight", number: n })}
+                  className="h-10 w-12 rounded-[var(--radius-input)] border text-sm font-bold text-white"
+                  style={{
+                    background: "var(--success)",
+                    outline: wager?.kind === "straight" && wager.number === n ? "2px solid var(--primary)" : "none",
+                  }}
+                >
+                  {n}
+                </button>
+              ))}
+            </div>
+            {[first, second, third].map((row, i) => (
+              <div key={i} className="grid grid-cols-12 gap-1">
+                {row.map((n) => {
+                  const colour = colourOf(n);
+                  const selected = wager?.kind === "straight" && wager.number === n;
+                  return (
+                    <button
+                      key={n}
+                      type="button"
+                      data-testid={`cell-${n}`}
+                      aria-label={`Straight ${n}`}
+                      aria-pressed={selected}
+                      onClick={() => setWager({ kind: "straight", number: n })}
+                      className="h-9 min-w-0 rounded-[var(--radius-input)] border text-xs font-bold text-white"
+                      style={{
+                        background: colour === "red" ? "var(--danger)" : "#1a1a1a",
+                        outline: selected ? "2px solid var(--primary)" : "none",
+                      }}
+                    >
+                      {n}
+                    </button>
+                  );
+                })}
+              </div>
             ))}
           </div>
-          {[first, second, third].map((row, i) => (
-            <div key={i} className="grid grid-cols-12 gap-1">
-              {row.map((n) => {
-                const colour = colourOf(n);
-                const selected = wager?.kind === "straight" && wager.number === n;
-                return (
-                  <button
-                    key={n}
-                    type="button"
-                    data-testid={`cell-${n}`}
-                    aria-label={`Straight ${n}`}
-                    aria-pressed={selected}
-                    onClick={() => setWager({ kind: "straight", number: n })}
-                    className="h-9 rounded-[var(--radius-input)] border text-xs font-bold text-white"
-                    style={{
-                      background: colour === "red" ? "var(--danger)" : "#1a1a1a",
-                      outline: selected ? "2px solid var(--primary)" : "none",
-                    }}
-                  >
-                    {n}
-                  </button>
-                );
-              })}
-            </div>
-          ))}
         </div>
 
         <div className="mt-3 grid grid-cols-3 gap-2">

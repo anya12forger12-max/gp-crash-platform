@@ -74,7 +74,7 @@ export function SplashScreen() {
   }
 
   return (
-    <div className="app-atmosphere relative min-h-full">
+    <div className="app-atmosphere relative min-h-full" data-testid="splash-screen">
       <span className="aurora-orb left-[-8%] top-[6%] h-64 w-64 bg-[var(--primary)]" />
       <span className="aurora-orb bottom-[4%] right-[-10%] h-72 w-72 bg-[var(--accent-2)]" />
       <div className="pointer-events-auto relative z-10 flex min-h-full flex-col items-center justify-center gap-7 p-6">

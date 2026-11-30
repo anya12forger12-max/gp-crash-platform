@@ -71,6 +71,7 @@ export function Input({
           aria-busy={loading || undefined}
           aria-invalid={error ? true : undefined}
           aria-describedby={hasMessage ? messageId : undefined}
+          aria-label={rest["aria-label"] ?? (label ? undefined : rest.placeholder ?? rest.name)}
           className={[
             "ds-control ds-focusable",
             icon ? "pl-10" : "",
