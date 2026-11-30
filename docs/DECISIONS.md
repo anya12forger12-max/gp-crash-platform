@@ -1269,3 +1269,40 @@ is the current public-artifact policy.
   would mask cross-lineage incompatibilities rather than preserve working code.
   No changes were made to `main`; the validated integration is against
   `feat/aviator-protocol-adapter`.
+
+## Aviator conformance override (2026-11-28)
+- **Explicit user override of `AGENTS.md` scope for three PDF-only items.** The
+  user selected the gameplay implementation work and then answered the
+  spec-conflict question with `12`, authorizing both alternatives: record the
+  override and implement the PDF-specific behaviour additively. This narrow
+  authorization covers (a) server-side auto-bet sessions with two independent
+  player panels, (b) the Aviator JSON envelope protocol (`t`, echoed `reqId`,
+  named frames and a full connect snapshot), and (c) per-round seed reveal with
+  a transition audit. It does **not** authorize operator/B2B custody, payment
+  rails, real-money wagering, or a production deployment.
+- **Workspace specs remain authoritative for the canonical dialect.** The
+  existing Socket.io colon events (`bet:place`, `round:tick`, …), the canonical
+  wallet-only balance mutation, decimal money and the authoritative engine are
+  preserved. The PDF dialect and dual panels are adapters layered on those
+  contracts, never replacements that weaken them.
+- **The new REST contract for auto-bet sessions is additive.** Game exposes
+  `GET /v1/games/crash/auto-sessions`, `POST /v1/games/crash/auto-sessions`
+  and `POST /v1/games/crash/auto-sessions/:id/stop`. Panel IDs are `f` and `s`
+  to align with the existing legacy adapter. Both the web `stopRules` shape and
+  the flat `stopOnLoss`/`stopProfit`/`targetMultiplier` shape are accepted. A
+  session stores its stake, auto-cashout/target, rounds remaining and stop
+  rules; the engine places the bet only at a waiting-round boundary and the
+  normal settlement paths apply.
+- **The new socket envelope is additive.** Clients may emit a `protocol` event
+  carrying `{ t, reqId?, data? }` or the flattened `{ t, reqId?, ...data }`
+  form; the server answers on the same event with `{ t, reqId?, data?, ok? }`.
+  Canonical colon events keep working unchanged. `reqId` is replay-deduplicated
+  per connection, and a full `snapshot` is sent on connect/reconnect.
+- **Per-round fairness disclosure is staged, never premature.** Unlike the
+  earlier rotate-and-reveal policy recorded above, each round now owns a fresh
+  server seed: only `SHA256(serverSeed)` is public during betting. The public
+  crash frame is outcome-only; a separate post-settlement `round.revealed`
+  event emits the seed-bearing crash frame, and the fairness verify endpoint
+  returns the tuple only after that reveal. Legal state transitions are
+  append-only and audited; a failed wallet settlement leaves the round
+  unfinished rather than allowing an illegal transition.
