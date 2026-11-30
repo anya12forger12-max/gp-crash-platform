@@ -2,7 +2,7 @@ import { registerErrorHandler } from "@gp/config";
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
 import cors, { type FastifyCorsOptions } from "@fastify/cors";
 import { randomUUID } from "node:crypto";
-import { batchCreditKey } from "./batch.js";
+import { creditReferrerAttempt, type ReferrerCreditOutcome } from "./batch.js";
 import { CreditLockBusyError, defaultCreditLock, type CreditLock } from "./credit-lock.js";
 import Decimal from "decimal.js";
 import { ERROR_CODES, toDecimal, type ApiErrorResponse, type ApiSuccessResponse, type InternalEventType, serviceTokenOk } from "@gp/shared-types";
@@ -217,39 +217,14 @@ export async function buildReferralService(deps: ReferralAppDeps): Promise<Fasti
       return deny(reply, 503, ERROR_CODES.SERVICE_UNAVAILABLE, "wallet service not configured");
     }
     const wallet = deps.wallet;
-    type ClaimOutcome =
-      | { status: "empty" }
-      | { status: "unavailable" }
-      | { status: "ok"; total: string; count: number };
-
-    let outcome: ClaimOutcome;
+    let outcome: ReferrerCreditOutcome;
     try {
-      outcome = await creditLock.withReferrerLock(userId, async (): Promise<ClaimOutcome> => {
-        // Read only after the shared lock is held. A pre-lock read lets a new
-        // commission land between two pods' reads; the resulting idempotency
-        // keys differ and the wallet pays both sets.
-        const rows = await repo.listUncreditedForReferrer(userId, 500);
-        // Decimal, never JS floats: 8-decimal money must stay exact.
-        const total = rows.reduce((acc, r) => acc.plus(toDecimal(r.amount)), new Decimal(0));
-        if (total.lte(0)) {
-          await repo.markCredited(rows.map((r) => r.id));
-          return { status: "empty" };
-        }
-        // Same key as the 60-second batch path, so a retry replays one wallet
-        // movement rather than paying the same commissions twice.
-        const claimKey = batchCreditKey(userId, rows.map((r) => r.id));
-        const ok = await wallet.credit({
-          userId,
-          amount: total.toFixed(8),
-          type: "referral_commission",
-          referenceType: "referral",
-          referenceId: userId,
-          idempotencyKey: claimKey,
-        });
-        if (!ok) return { status: "unavailable" };
-        await repo.markCredited(rows.map((r) => r.id));
-        return { status: "ok", total: total.toFixed(8), count: rows.length };
-      });
+      // The shared lock covers the durable attempt too. A retry replays the
+      // stored idempotency key even if new commissions landed after a failed
+      // mark, so the old set cannot be paid a second time.
+      outcome = await creditLock.withReferrerLock(userId, () =>
+        creditReferrerAttempt(repo, wallet, userId, 500),
+      );
     } catch (err) {
       // Only a busy lock fails closed. Wallet/repository failures keep their
       // normal error handling instead of being mislabelled as contention.

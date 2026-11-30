@@ -112,6 +112,16 @@ export class FakeVipRepository implements VipRepository {
     if (claim && claim.status === "pending") claim.status = "credited";
   }
 
+  async settleClaim(input: { id: string; userId: string }): Promise<boolean> {
+    const claim = this.claims.find((c) => c.id === input.id && c.userId === input.userId);
+    if (!claim || claim.status !== "pending") return false;
+    // All three updates commit together, mirroring the Pg transaction.
+    claim.status = "credited";
+    await this.subtractRakebackAccrued(input.userId, claim.amount);
+    await this.addLoyaltyCoins(input.userId, claim.loyaltyCoins);
+    return true;
+  }
+
   async applyTierChange(input: {
     userId: string;
     toTierId: number;
