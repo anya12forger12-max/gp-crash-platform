@@ -58,6 +58,8 @@ export const SERVER_EVENTS = {
   pokerTable: "poker:table",
   pokerHand: "poker:hand",
   hello: "connection:ready",
+  /** Gateway drain notice: clear transient state and reconnect to a live node. */
+  serverReconnect: "server:reconnect",
   chatMessage: "chat:message",
   chatSnapshot: "chat:snapshot",
   /** Auth publishes `session.revoked`; the app uses this frame to force logout. */
@@ -1040,6 +1042,11 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
     },
     shutdown: async () => {
       aviator.close();
+      // Tell connected clients this node is draining before their socket is
+      // closed. Without this frame the web client waits for the close event,
+      // leaving the last round and the player's bets on screen until the
+      // manager reconnects. It is a connectivity hint, never a game outcome.
+      io.emit(SERVER_EVENTS.serverReconnect, {});
       await Promise.allSettled(stops.map((s) => s()));
       await new Promise<void>((resolve) => io.close(() => resolve()));
     },

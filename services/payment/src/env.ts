@@ -30,6 +30,9 @@ export const paymentEnvSchema = z.object({
   PAYOUT_API_TOKEN: z.string().min(16).optional(),
   /** RG must be re-checked when the provider credits a deposit, not only at initiation. */
   RESPONSIBLE_GAMING_URL: z.string().url().optional(),
+  /** Deployment/provider names from 09_DEPLOYMENT.md; reserved for provider adapters. */
+  CRYPTO_PROVIDER_API_KEY: z.string().optional(),
+  FIAT_PROVIDER_API_KEY: z.string().optional(),
   CORS_ORIGIN: z.string().default("http://localhost:5173"),
   LOG_LEVEL: z.enum(["fatal", "error", "warn", "info", "debug", "trace", "silent"]).default("info"),
 }).superRefine((env, ctx) => {

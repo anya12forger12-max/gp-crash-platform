@@ -345,6 +345,14 @@ describe("socket behaviour", () => {
   });
 
   const cleanup = async () => { await handle.shutdown(); await new Promise((r) => http.server.close(r)); };
+
+  it("announces a gateway drain before closing connected sockets", async () => {
+    const { socket: s } = await connect(port, makeToken(env.JWT_ACCESS_SECRET, "user-1"));
+    const drained = once<Record<string, never>>(s, SERVER_EVENTS.serverReconnect, 1000);
+    await cleanup();
+    await expect(drained).resolves.toEqual({});
+  });
+
   it("connects an authenticated client and greets it", async () => {
     const { socket: s, hello: greeting } = await connect(port, makeToken(env.JWT_ACCESS_SECRET, "user-1"));
     const hello = await greeting;

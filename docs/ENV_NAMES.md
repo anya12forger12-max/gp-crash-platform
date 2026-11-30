@@ -43,10 +43,14 @@ verbatim. This file lists names only; no values belong in the repository.
   `RESPONSIBLE_GAMING_URL`, `CORS_ORIGIN`, `LOG_LEVEL`, `NODE_ENV`, `PORT`,
   `RATELIMIT_MAX_REQUESTS`, `RATELIMIT_WINDOW_MS`.
 - `RESPONSIBLE_GAMING_URL` is required by the schema outside development/test.
-- `CRYPTO_PROVIDER_API_KEY` and `FIAT_PROVIDER_API_KEY` are required by
-  `scripts/validate-env.mjs` but are **not** read by the payment service schema;
-  `DEPOSIT_CONFIRMATIONS` from the deployment spec is likewise not a code name.
-  Canonical confirmation setting is `CRYPTO_CONFIRMATIONS`.
+- `CRYPTO_PROVIDER_API_KEY` and `FIAT_PROVIDER_API_KEY` are accepted by the
+  payment schema because `09_DEPLOYMENT.md` and `scripts/validate-env.mjs`
+  require them at deploy time. The current service
+  does not use them for webhook verification; `CRYPTO_WEBHOOK_SECRET` and
+  `FIAT_WEBHOOK_SECRET` are the names used in code. No provider call is added by
+  this alignment.
+- `DEPOSIT_CONFIRMATIONS` from the deployment spec is not a code name; the
+  canonical confirmation setting is `CRYPTO_CONFIRMATIONS`.
 
 ## Deploy-only names (not service env)
 

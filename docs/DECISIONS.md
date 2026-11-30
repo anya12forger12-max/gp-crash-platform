@@ -1306,3 +1306,38 @@ is the current public-artifact policy.
 - **Realtime public feeds de-duplicate settlement replays.** At-least-once
   event delivery can replay a durable `bet.settled`; the public live-wins feed
   now remembers a bounded set of bet ids so one win is announced once.
+- **Android hardening records real enforcement and explicit exceptions.**
+  `FLAG_SECURE`, HTTPS-only links, restricted deep links, manual verified OTA,
+  native network/lifecycle handling and the absence of release WebView DevTools
+  are enforced. Emulator/debug flags are advisory only: no RASP/root/hook/Play
+  Integrity or repackaging detection is added, and admin step-up stays TOTP
+  rather than biometrics. See `apps/mobile/HARDENING.md`.
+- **Realtime owns `server:reconnect`.** The shared contract already declared a
+  drain frame and the web client handled it, but no server emitted it. Graceful
+  shutdown now emits `{}` to connected sockets before closing them, so clients
+  clear stale round/bet state and reconnect to a live node. It is a connectivity
+  hint only and never carries or changes game state.
+- **Admin "Continue session" is a validity probe, not a token refresh.** The
+  dialog performs a benign authenticated read to reset the idle timer. Minting
+  or extending a JWT would be a new admin-risk endpoint and is not authorized.
+- **Deploy hardening chooses explicit opt-in and pinned SSH.** The admin UI is
+  started only with `GP_ADMIN_UI_ENABLED=1` (`--profile admin-ui`) and is never
+  published on a host port; only the allowlisted admin vhost reaches it.
+  `scripts/deploy.sh` and `.github/workflows/deploy.yml` now require
+  `GP_SSH_KNOWN_HOSTS`, install it on the VPS and refuse an accept-new fallback.
+  Offsite backups are dry-run unless `BACKUP_OFFSITE_EXECUTE=1`, use the
+  existing `S3_*`/`BACKUP_*` names, keep 30 daily snapshots and are documented
+  in `docs/BACKUPS.md`.
+- **Provider API names are aligned without adding provider calls.**
+  `CRYPTO_PROVIDER_API_KEY` and `FIAT_PROVIDER_API_KEY` are accepted by
+  `services/payment/src/env.ts` because deployment requires them; the deploy
+  validator still enforces non-empty values. Webhook verification continues to
+  use the webhook-secret names.
+- **Erased wallets fail closed as `403 FORBIDDEN`.** `eraseWallet()` is durable,
+  preserves the ledger and disables new journal movement. There is no dedicated
+  error code because the platform error enum is unchanged by this tranche.
+- **The detection gate starts at 0.60, not 0.25.** The CI workflow uses
+  `GODET_MAX_RECALL_COST=0.60` against `python3 -m godet.cli evasion`; it catches
+  regressions worse than the measured identity-rotation/splitting gaps without
+  pretending those known gaps already pass. Tighten toward `0.25` only after
+  detector changes are measured.
