@@ -102,7 +102,11 @@ describe("operator settlement callbacks", () => {
     };
     expect(operatorCallbackBodySchema.safeParse(valid).success).toBe(true);
     expect(operatorCallbackBodySchema.safeParse({ ...valid, amount: 12.34 }).success).toBe(false);
-    expect(operatorCallbackBodySchema.safeParse({ ...valid, amount: "12.34" }).success).toBe(false);
+    expect(operatorCallbackBodySchema.safeParse({ ...valid, amount: "12.34" })).toMatchObject({
+      success: true,
+      data: { amount: "12.34000000" },
+    });
+    expect(operatorCallbackBodySchema.safeParse({ ...valid, amount: "not-money" }).success).toBe(false);
     expect(operatorCallbackBodySchema.safeParse({ ...valid, betId: 42 }).success).toBe(false);
     expect(operatorCallbackBodySchema.safeParse({ ...valid, type: "topup" }).success).toBe(false);
     expect(operatorCallbackBodySchema.safeParse({ ...valid, occurredAt: "yesterday" }).success).toBe(false);
@@ -119,13 +123,13 @@ describe("operator settlement callbacks", () => {
     expect(callback.type).toBe("rollback");
     expect(callback.eventId).toMatch(/^[0-9a-f-]{36}$/);
     expect(callback.amount).toBe("10.00000000");
-    expect(() => createOperatorCallback({
+    expect(createOperatorCallback({
       type: "debit",
       betId: BET,
       roundId: ROUND,
       userId: USER,
       amount: "10.5",
-    })).toThrow();
+    }).amount).toBe("10.50000000");
   });
 
   it("derives a stable UUIDv4-shaped id for event redelivery", () => {
