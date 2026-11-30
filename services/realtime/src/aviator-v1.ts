@@ -102,6 +102,8 @@ interface SocketState {
   pending: Map<string, Promise<void>>;
   /** Server clock at connect, the basis for reality-check session timers. */
   connectedAt: number;
+  /** Last accepted chat frame, for the reference 1-2s per-player cadence. */
+  lastChatAt?: number;
 }
 
 export interface AviatorV1Options {
@@ -227,6 +229,14 @@ export function createAviatorV1(opts: AviatorV1Options): AviatorV1Adapter {
   const fetchImpl = opts.fetchImpl ?? fetch;
   const checkRg = opts.checkResponsibleGaming ?? checkResponsibleGaming;
   const currency = env.AVIATOR_CURRENCY ?? "INR";
+  // Moderation is a product policy, so the terms and mute list come from env.
+  // A refusal here only drops a chat frame; it never reaches a bet or a wallet.
+  const blockedChatWords = env.AVIATOR_CHAT_BLOCKED_WORDS.split(",")
+    .map((word) => word.trim().toLowerCase())
+    .filter(Boolean);
+  const mutedChatUsers = new Set(env.AVIATOR_CHAT_MUTED_USERS.split(",")
+    .map((user) => user.trim())
+    .filter(Boolean));
 
   const states = new Map<string, SocketState>();
   const balances = new Map<string, string>();
@@ -866,8 +876,22 @@ export function createAviatorV1(opts: AviatorV1Options): AviatorV1Adapter {
       }
       const msg = parsed.data;
       if (replay(state, msg.reqId)) return;
+      if (mutedChatUsers.has(state.identity.userId)) {
+        errorFrame(state, msg.reqId, "error", AVIATOR_ERROR_CODES.FORBIDDEN, "chat is muted for this player");
+        return;
+      }
+      const at = now();
+      if (state.lastChatAt !== undefined && at - state.lastChatAt < env.AVIATOR_CHAT_MIN_INTERVAL_MS) {
+        errorFrame(state, msg.reqId, "error", AVIATOR_ERROR_CODES.RATE_LIMITED, "chat message too soon");
+        return;
+      }
+      if (blockedChatWords.some((word) => msg.text.toLowerCase().includes(word))) {
+        errorFrame(state, msg.reqId, "error", AVIATOR_ERROR_CODES.VALIDATION_FAILED, "message contains blocked content");
+        return;
+      }
+      state.lastChatAt = at;
       const entry = {
-        id: `chat:${now()}:${socket.id}`,
+        id: `chat:${at}:${socket.id}`,
         user: displayName(identity.userId),
         text: msg.text,
         time: now(),

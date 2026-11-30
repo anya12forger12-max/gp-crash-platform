@@ -373,7 +373,12 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
     socket.onAny(onAny);
 
     const heartbeat = setInterval(() => {
-      if (now() - lastSeen.at > env.STALE_SOCKET_MS) {
+      // The opt-in Aviator dialect has its own 45s silence budget (prompt 1);
+      // canonical sockets keep the documented 60s budget.
+      const staleAfter = socket.data.aviatorV1 === true
+        ? env.AVIATOR_V1_STALE_SOCKET_MS
+        : env.STALE_SOCKET_MS;
+      if (now() - lastSeen.at > staleAfter) {
         log.warn({ userId: avatar, socketId: socket.id }, "disconnecting stale socket");
         socket.disconnect(true);
         return;

@@ -43,8 +43,9 @@ Server: `snapshot`, `round_start`, `betting_closed`, `tick`, `crash`, `bet_ok`,
 - `cashout_ok.mult` is the multiplier the server actually paid, which may be
   lower than the last tick the client displayed.
 - A repeated `reqId` returns the cached original frame, per socket/user.
-- `ping` every 15 s; a connection silent for 45 s is closed. `pong` echoes `ts`
-  and adds `serverTime` for clock offset estimation.
+- `ping` every 15 s; a connection silent for 45 s is closed (`STALE_SOCKET_MS`
+  stays 60s for canonical sockets only). `pong` echoes `ts` and adds
+  `serverTime` for clock offset estimation.
 - A `crash` frame carries `seed` only when the engine published one; the settled
   round REST view is the authoritative source for verification. V1 sockets use
   their own per-connection intent budget, and `cancel_bet` calls the same Game

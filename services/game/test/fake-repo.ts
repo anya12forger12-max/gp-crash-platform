@@ -394,14 +394,33 @@ export class FakeGameRepository implements GameRepository {
     };
   }
 
-  async listTopSettledBets(limit: number): Promise<BetRow[]> {
-    return this.bets
-      .filter((b) => b.status === "cashed_out" && b.cashoutMultiplier !== null)
+  async listTopSettledBets(
+    limit: number,
+    cursor: { multiplier: Money; payout: Money; createdAt: string; id: string } | null,
+  ): Promise<BetRow[]> {
+    const filtered = this.bets.filter((b) => {
+      if (!(b.status === "cashed_out" && b.cashoutMultiplier !== null)) return false;
+      if (!cursor) return true;
+      const mul = toDecimal(b.cashoutMultiplier ?? "0");
+      const curMul = toDecimal(cursor.multiplier);
+      if (mul.lt(curMul)) return true;
+      if (mul.gt(curMul)) return false;
+      const payout = toDecimal(b.payout);
+      const curPay = toDecimal(cursor.payout);
+      if (payout.lt(curPay)) return true;
+      if (payout.gt(curPay)) return false;
+      if (b.createdAt < cursor.createdAt) return true;
+      if (b.createdAt > cursor.createdAt) return false;
+      return b.id < cursor.id;
+    });
+    return filtered
       .sort((a, b) => {
         const mul = toDecimal(b.cashoutMultiplier ?? "0").comparedTo(toDecimal(a.cashoutMultiplier ?? "0"));
         if (mul !== 0) return mul;
         const payout = toDecimal(b.payout).comparedTo(toDecimal(a.payout));
-        return payout !== 0 ? payout : b.createdAt.localeCompare(a.createdAt);
+        if (payout !== 0) return payout;
+        if (a.createdAt !== b.createdAt) return b.createdAt.localeCompare(a.createdAt);
+        return b.id.localeCompare(a.id);
       })
       .slice(0, limit);
   }

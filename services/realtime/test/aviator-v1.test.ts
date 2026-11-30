@@ -512,6 +512,53 @@ describe("Aviator ?v=1 socket dialect", () => {
     expect(game.calls.find((c) => c.kind === "cancel")?.input).toMatchObject({ betId: BET_ID });
   });
 
+  it("throttles chat to the reference cadence without touching gameplay", async () => {
+    const { game, port } = await setup();
+    const client = await connectV1(port);
+    sockets.push(client.socket);
+
+    const first = waitForFrame(client.socket, (f) => f.t === "ok" && f.reqId === "chat-1");
+    const refused = waitForFrame(client.socket, (f) => f.t === "error" && f.requestId === "chat-2");
+    client.socket.emit("chat", { t: "chat", reqId: "chat-1", text: "first flight" });
+    await first;
+    client.socket.emit("chat", { t: "chat", reqId: "chat-2", text: "second flight" });
+
+    expect((await refused)[0]).toMatchObject({ t: "error", requestId: "chat-2", code: "RATE_LIMITED" });
+    expect(game.calls.filter((c) => c.kind === "place")).toHaveLength(0);
+  });
+
+  it("refuses muted players and configured blocked terms in v1 chat", async () => {
+    const mutedEnv = realtimeEnvSchema.parse({ ...env, AVIATOR_CHAT_MUTED_USERS: "user-v1" });
+    const muted = await setup(new V1Game(), new FakeEventBus(), allowAll, mutedEnv);
+    const mutedClient = await connectV1(muted.port);
+    sockets.push(mutedClient.socket);
+    const mutedError = waitForFrame(mutedClient.socket, (f) => f.t === "error");
+    mutedClient.socket.emit("chat", { t: "chat", reqId: "mute-1", text: "hello" });
+    expect((await mutedError)[0]).toMatchObject({ code: "FORBIDDEN" });
+
+    const filteredEnv = realtimeEnvSchema.parse({ ...env, AVIATOR_CHAT_BLOCKED_WORDS: "badword" });
+    const filtered = await setup(new V1Game(), new FakeEventBus(), allowAll, filteredEnv);
+    const filteredClient = await connectV1(filtered.port);
+    sockets.push(filteredClient.socket);
+    const filteredError = waitForFrame(filteredClient.socket, (f) => f.t === "error");
+    filteredClient.socket.emit("chat", { t: "chat", reqId: "filter-1", text: "BadWord here" });
+    expect((await filteredError)[0]).toMatchObject({ code: "VALIDATION_FAILED" });
+  });
+
+  it("closes a silent v1 socket on the reference 45s budget", async () => {
+    const shortEnv = realtimeEnvSchema.parse({
+      ...env, HEARTBEAT_MS: 50, AVIATOR_V1_STALE_SOCKET_MS: 200, STALE_SOCKET_MS: 5000,
+    });
+    const { port } = await setup(new V1Game(), new FakeEventBus(), allowAll, shortEnv);
+    const client = await connectV1(port);
+    sockets.push(client.socket);
+    const disconnected = new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error("silent v1 socket was not closed")), 2000);
+      client.socket.on("disconnect", () => { clearTimeout(timer); resolve(); });
+    });
+    await disconnected;
+  });
+
   it("enforces a per-v1-socket intent budget", async () => {
     const tinyEnv = realtimeEnvSchema.parse({
       ...env,
@@ -523,15 +570,19 @@ describe("Aviator ?v=1 socket dialect", () => {
     sockets.push(client.socket);
 
     const errors = waitForFrame(client.socket, (f) => f.t === "error" && f.code === "RATE_LIMITED", 2);
+    const acked = waitForFrame(client.socket, (f) => f.t === "ok" && f.action === "auto_stop", 2);
+    // `auto_stop` has its own chat-independent cadence here, so this suite tests
+    // the generic socket budget without colliding with the chat throttle.
     for (const reqId of ["b1", "b2", "b3", "b4"]) {
-      client.socket.emit("chat", { t: "chat", reqId, text: `spam ${reqId}` });
+      client.socket.emit("auto_stop", { t: "auto_stop", reqId, panel: 1 });
     }
     await errors;
+    await acked;
     await pause();
 
     // Only the first two intents reached the application; the rest were refused
     // on the socket before they could fan out.
-    expect(client.frames.filter((f) => f.t === "chat_msg")).toHaveLength(2);
+    expect(client.frames.filter((f) => f.t === "ok" && f.action === "auto_stop")).toHaveLength(2);
     expect(game.calls).toHaveLength(0);
   });
 
