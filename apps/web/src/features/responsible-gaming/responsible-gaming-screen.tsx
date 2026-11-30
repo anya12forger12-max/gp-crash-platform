@@ -272,7 +272,7 @@ export function ResponsibleGamingScreen() {
       <Card className="mt-4 p-4">
         <SectionTitle>Your limits</SectionTitle>
         {loaded ? (
-        <dl className="mt-2 grid grid-cols-3 gap-2 text-sm" data-testid="current-limits">
+        <dl className="mt-2 grid grid-cols-1 gap-2 text-sm sm:grid-cols-3" data-testid="current-limits">
           <div>
             <dt className="text-xs text-[var(--text-muted)]">Deposit</dt>
             <dd className="font-semibold">{limits?.depositLimit ?? "platform default"}</dd>

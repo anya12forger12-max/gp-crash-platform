@@ -73,7 +73,7 @@ export function PersonalizationCenter() {
         </div>
 
         {/* Tabs */}
-        <div className="flex gap-2 overflow-x-auto pb-2">
+        <div className="flex flex-wrap gap-2">
           {[
             { id: "appearance", label: "Appearance", icon: Palette },
             { id: "content", label: "Content", icon: Layout },

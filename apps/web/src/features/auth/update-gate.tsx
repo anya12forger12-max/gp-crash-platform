@@ -103,7 +103,7 @@ export function UpdateBlocked({
   const native = blocked.nativeUpdateRequired;
   const canDownload = native && isApkDownloadUrl(blocked.apkUrl);
   return (
-    <div className="app-atmosphere relative min-h-full">
+    <div className="app-atmosphere relative min-h-full" data-testid="update-gate">
       <div
         className="relative z-10 flex min-h-full flex-col items-center justify-center gap-5 p-6"
         role="alertdialog"
