@@ -141,6 +141,8 @@ do_run() {
     need go; go run .
   elif [ -f Cargo.toml ]; then
     need cargo; cargo run
+  elif [ -f artisan ]; then
+    need php; php artisan serve
   elif compgen -G '*.ino' >/dev/null; then
     log "Upload the sketch from Arduino IDE or arduino-cli; see README.md."
   elif [ -f Makefile ]; then
@@ -166,6 +168,8 @@ do_test() {
     need go; go test ./...
   elif [ -f Cargo.toml ]; then
     need cargo; cargo test
+  elif [ -f artisan ]; then
+    need php; php artisan test
   elif [ -f Makefile ]; then
     log "Run make test or see README.md"
   else
