@@ -38,6 +38,10 @@ export function settlementEvent(item: SettlementOutboxItem): Record<string, unkn
     multiplier: item.multiplier,
     payout: item.payout,
     status: item.status,
+    // Rewards advances win streaks and milestones from this flag, not from
+    // `status`. Without it a replayed cashout would count as a loss even
+    // though the wallet already paid it.
+    won: item.status === "cashed_out",
   };
 }
 
