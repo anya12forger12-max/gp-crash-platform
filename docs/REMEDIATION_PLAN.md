@@ -13,14 +13,14 @@ still blocked on inputs outside this repository. The governing constraints were:
   `gp.motion.v1` storage, never in the backend or money path.
 - Money values remain 8-decimal strings handled by `decimal.js`. The platform
   stays fictional/play-money: no real-money integration was added.
-- Local full gates and predeploy are authoritative because GitHub Actions is
-  billing-blocked (“recent account payments have failed or your spending limit
-  needs to be increased”).
+- Local full gates and predeploy remain authoritative for code verification.
+  GitHub Actions code checks now run and pass; the separate Vercel preview
+  deployment is still account-rate-limited (“upgradeToPro=build-rate-limit”).
 
 ## Verified state
 
-`main` is verified at `634c27e8` (PR #59). The following all pass on that exact
-tree:
+`main` is verified at `fdbca39b` (the current code tree; this docs-only refresh
+is layered on top). The following all pass on that code tree:
 
 - `pnpm -r lint && pnpm -r typecheck && pnpm -r test && pnpm -r build`
 - Root release/OTA tests: `vitest run test/ota-publish.test.ts
@@ -30,10 +30,15 @@ tree:
 - `scripts/stack-check.sh`, `scripts/stack-check-gate.test.sh`,
   `scripts/compose-drift-check.sh`, `scripts/k8s-check.sh`,
   `scripts/deploy-readiness-check.mjs` — PASS
+- GitHub Actions code checks on merged PR #48 (`e037cf98`): audit, build,
+  dependencies, detection, dockerfiles, migrations, secrets/gitleaks, static
+  and test all PASS
 
-Representative suite totals: web 48 files / 396 tests, API gateway 8 files /
-187 tests, referral 47 tests, tournaments 69 tests. The merged motion and
-demo-tunnel Host regressions remain present.
+Full revalidation totals: 137 test files / 1,692 passing tests (plus expected
+skips); representative suites are web 48 files / 396 tests, API gateway 8 files
+/ 187 tests, referral 4 files / 47 tests and tournaments 2 files / 69 tests.
+No chunk-size warning is emitted. The merged motion and demo-tunnel Host
+regressions remain present.
 
 ## Landed work
 
@@ -84,6 +89,7 @@ demo-tunnel Host regressions remain present.
 | PR #54 — HTTPS before OTA service token | Merged (`f28fa5f3`) | Remote registration targets must be HTTPS; loopback dev remains allowed. |
 | PR #56 — generated Compose drift gate | Merged (`07a68ebe`) | Regenerates both Compose files in a temporary worktree and diffs; a hand-edited stack is rejected. |
 | PR #60 — robots.txt and CI reconciliation | Merged (`9566bd98`) | Static SEO file plus post-merge CI evidence; no application behaviour change. |
+| PR #61 — remediation plan refresh | Merged (`a8ad7c08`) | Records PR #48 and the verified state after the later referral/tournament fixes. |
 
 ### Opt-in operator bridge (PR #48)
 
@@ -125,9 +131,10 @@ demo-tunnel Host regressions remain present.
 - **Device-level FPS/CPU/memory profiling is unavailable** in this hermetic
   workspace. Bundle sizes and gate results are measured; runtime smoothness on
   physical devices remains unmeasured and is reported honestly as such.
-- **GitHub Actions cannot run** until the account billing/spending limit is
-  fixed. Local gates and predeploy are the authoritative evidence in the
-  meantime.
+- **Vercel preview deployment is blocked** by an account-level build-rate limit
+  (`upgradeToPro=build-rate-limit`). It affects PR #48 and the latest `main`
+  commit; it is not a code failure. All GitHub Actions code checks pass, and
+  local gates plus predeploy remain the authoritative verification evidence.
 - The earlier ~986–988 kB monolithic web chunk warning is resolved by the
   landed code splitting: the final build’s largest web chunk is 402.31 kB raw /
   133.30 kB gzip, and no chunk-size warning is emitted.
@@ -138,7 +145,8 @@ demo-tunnel Host regressions remain present.
 ## Follow-up checklist
 
 1. Supply real admin office/VPN CIDRs, then enable and verify the allowlist.
-2. Restore GitHub Actions billing and re-run the same gate chain in CI.
+2. Resolve the Vercel build-rate limit (or upgrade the account), then re-run the
+   preview deployment. GitHub Actions code checks already pass.
 3. Profile motion on real low-end devices if that hardware becomes available.
 4. Supply `docs/TODO_HUMAN.md` §G inputs before enabling the operator bridge;
    keep it disabled until then.
