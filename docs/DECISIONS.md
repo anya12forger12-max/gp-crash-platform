@@ -1306,3 +1306,16 @@ is the current public-artifact policy.
   returns the tuple only after that reveal. Legal state transitions are
   append-only and audited; a failed wallet settlement leaves the round
   unfinished rather than allowing an illegal transition.
+
+## VIP rakeback base (2026-11-30)
+- **`05_SERVICE_LOGIC.md` wins over the realized-hold interpretation.** Rakeback
+  accrues on every non-cancelled settlement as
+  `amount (stake) × house_edge × tier.rakeback_percent`, with `house_edge` the
+  configured platform rate (seeded `0.01`), not `amount - payout`. Using realized
+  hold paid nothing on winning bets and 100x the specified amount on losses.
+  `payout` stays on the event contract for history and display, but does not
+  change the accrual base.
+- **VIP receives the rate at startup.** Because VIP owns a separate database
+  schema, the deployed platform value is injected as `HOUSE_EDGE` (default
+  `0.01`). An admin change to `platform_config.house_edge` still needs to be
+  propagated to the VIP service deployment; that wiring is not invented here.

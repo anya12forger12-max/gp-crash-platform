@@ -76,23 +76,23 @@ export function progressTo(tiers: TierRow[], totalWagered: string): TierProgress
 }
 
 /**
- * House edge retained by the platform for one settled bet.
+ * Rakeback accrued for one settled non-cancelled bet.
  *
- * 05_SERVICE_LOGIC.md accrues rakeback on `amount × house_edge`, not on the
- * gross stake or the payout. A lost bet has the full stake as its edge; a bet
- * paid above stake has no edge and therefore earns no rakeback.
+ * 05_SERVICE_LOGIC.md defines the base as `amount × house_edge`, where house
+ * edge is the configured platform rate (seeded 0.01), not the realized hold
+ * `(amount - payout)`. Applying the realized hold would pay nothing on wins and
+ * 100x the specified amount on losses.
  */
-export function houseEdgeFor(amount: string, payout: string): string {
-  const edge = dec(amount).minus(dec(payout));
-  if (edge.lte(0)) return "0";
-  return edge.toDecimalPlaces(8, Decimal.ROUND_DOWN).toFixed(8);
-}
-
-/** Rakeback earned from a settled bet's house edge, at the account's current tier rate. */
-export function rakebackFor(houseEdge: string, rakebackPercent: string): string {
-  const edge = dec(houseEdge);
-  if (edge.lte(0)) return "0";
-  return edge.mul(dec(rakebackPercent)).div(100).toDecimalPlaces(8, Decimal.ROUND_DOWN).toFixed(8);
+export function rakebackFor(amount: string, houseEdge: string | number, rakebackPercent: string): string {
+  const wager = dec(amount);
+  const edge = dec(String(houseEdge));
+  if (wager.lte(0) || edge.lte(0)) return "0";
+  return wager
+    .mul(edge)
+    .mul(dec(rakebackPercent))
+    .div(100)
+    .toDecimalPlaces(8, Decimal.ROUND_DOWN)
+    .toFixed(8);
 }
 
 /** Loyalty coins awarded on a rakeback claim, at the tier's coin rate. */

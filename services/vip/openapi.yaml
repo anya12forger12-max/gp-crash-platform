@@ -2,11 +2,12 @@ openapi: 3.0.3
 info:
   title: VIP Club & Loyalty Service
   description: >-
-    Tier progression driven by lifetime wagering, with rakeback accruing on
-    cash-outs and loyalty coins awarded when the player claims. Rakeback is only
-    *accrued* by this service; the balance moves when the player claims, so a
-    wallet outage never silently pays out. Progress percentages are measured
-    within the current tier band rather than from zero.
+    Tier progression driven by lifetime wagering. Rakeback accrues on every
+    non-cancelled settlement as `stake × platform house edge × tier rate`, and
+    loyalty coins are awarded when the player claims. Rakeback is only *accrued*
+    by this service; the balance moves when the player claims, so a wallet
+    outage never silently pays out. Progress percentages are measured within the
+    current tier band rather than from zero.
   version: 0.1.0
 servers:
   - url: http://localhost:3007

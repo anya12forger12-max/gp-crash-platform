@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach } from "vitest";
 import { vipEnvSchema, type VipEnv } from "../src/env.js";
 import { buildVipService } from "../src/app.js";
 import { FakeVipRepository } from "./fake-repo.js";
-import { currentTier, houseEdgeFor, loyaltyFor, progressTo, rakebackFor } from "../src/vip.js";
+import { currentTier, loyaltyFor, progressTo, rakebackFor } from "../src/vip.js";
 import { defaultTiers } from "../src/tiers.js";
 import { applySettledBet } from "../src/activity.js";
 import { DEFAULT_TIERS } from "./fake-repo.js";
@@ -47,19 +47,15 @@ describe("tier maths", () => {
     expect(mid.wageredToNext).toBe("4500.00000000");
   });
 
-  it("computes rakeback and loyalty coins as percentages", () => {
-    expect(rakebackFor("100", "2.00")).toBe("2.00000000");
-    expect(rakebackFor("0", "2.00")).toBe("0");
-    expect(rakebackFor("-5", "2.00")).toBe("0");
+  it("computes rakeback from stake × configured house edge × tier rate", () => {
+    // 100 stake × 0.01 house edge × 2% tier rate
+    expect(rakebackFor("100", "0.01", "2.00")).toBe("0.02000000");
+    expect(rakebackFor("100", 0.01, "2.00")).toBe("0.02000000");
+    expect(rakebackFor("0", "0.01", "2.00")).toBe("0");
+    expect(rakebackFor("-5", "0.01", "2.00")).toBe("0");
+    expect(rakebackFor("100", "0", "2.00")).toBe("0");
     expect(loyaltyFor("2.00000000", "0.20")).toBe("0.40000000");
     expect(loyaltyFor("0", "0.20")).toBe("0");
-  });
-
-  it("derives the rakeback base from stake minus payout", () => {
-    expect(houseEdgeFor("100", "0")).toBe("100.00000000");
-    expect(houseEdgeFor("100", "60")).toBe("40.00000000");
-    expect(houseEdgeFor("100", "100")).toBe("0");
-    expect(houseEdgeFor("100", "150")).toBe("0");
   });
 });
 
@@ -487,8 +483,8 @@ describe("VIP event ownership and claim settlement", () => {
     await applySettledBet(repo, { ...event, betId: "bet-43" });
     const progress = (await repo.getProgress("user-1"))!;
     expect(progress.totalWagered).toBe("200.00000000");
-    // 1% Bronze rakeback on each 100 wager, exactly twice
-    expect(progress.rakebackAccrued).toBe("2.00000000");
+    // 100 stake × 0.01 house edge × 1% Bronze rate = 0.01 per settlement
+    expect(progress.rakebackAccrued).toBe("0.02000000");
     expect(repo.betEvents.size).toBe(2);
   });
 
@@ -502,12 +498,12 @@ describe("VIP event ownership and claim settlement", () => {
     });
     const progress = (await repo.getProgress("user-1"))!;
     expect(progress.totalWagered).toBe("100.00000000");
-    // Bronze: 1% of the full house edge on a lost stake
-    expect(progress.rakebackAccrued).toBe("1.00000000");
+    // Lost bets accrue the same configured edge as wins, not the full stake.
+    expect(progress.rakebackAccrued).toBe("0.01000000");
     expect(repo.betEvents.size).toBe(1);
   });
 
-  it("accrues rakeback only on the retained edge of a paid bet", async () => {
+  it("accrues the same configured edge on every paid bet regardless of payout", async () => {
     const repo = new FakeVipRepository();
     await applySettledBet(repo, {
       betId: "bet-partial", userId: "user-1", amount: "100", payout: "60", status: "cashed_out",
@@ -517,7 +513,7 @@ describe("VIP event ownership and claim settlement", () => {
     });
     const progress = (await repo.getProgress("user-1"))!;
     expect(progress.totalWagered).toBe("200.00000000");
-    expect(progress.rakebackAccrued).toBe("0.40000000");
+    expect(progress.rakebackAccrued).toBe("0.02000000");
   });
 
   it("keeps the accrual claimable if the DB settlement after wallet credit fails", async () => {
