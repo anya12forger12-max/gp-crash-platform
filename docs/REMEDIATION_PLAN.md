@@ -14,8 +14,8 @@ still blocked on inputs outside this repository. The governing constraints were:
 - Money values remain 8-decimal strings handled by `decimal.js`. The platform
   stays fictional/play-money: no real-money integration was added.
 - Local full gates and predeploy remain authoritative for code verification.
-  GitHub Actions code checks now run and pass; the separate Vercel preview
-  deployment is still account-rate-limited (“upgradeToPro=build-rate-limit”).
+  GitHub Actions code checks now run and pass, and the Vercel preview deployment
+  recovered after its temporary account build-rate limit.
 
 ## Verified state
 
@@ -33,6 +33,8 @@ is layered on top). The following all pass on that code tree:
 - GitHub Actions code checks on merged PR #48 (`e037cf98`): audit, build,
   dependencies, detection, dockerfiles, migrations, secrets/gitleaks, static
   and test all PASS
+- Vercel preview deployment: PASS on the refreshed `main` commit `7895cdea`
+  after the 2026-11-28 account build-rate limit cleared
 
 Full revalidation totals: 137 test files / 1,692 passing tests (plus expected
 skips); representative suites are web 48 files / 396 tests, API gateway 8 files
@@ -131,10 +133,6 @@ regressions remain present.
 - **Device-level FPS/CPU/memory profiling is unavailable** in this hermetic
   workspace. Bundle sizes and gate results are measured; runtime smoothness on
   physical devices remains unmeasured and is reported honestly as such.
-- **Vercel preview deployment is blocked** by an account-level build-rate limit
-  (`upgradeToPro=build-rate-limit`). It affects PR #48 and the latest `main`
-  commit; it is not a code failure. All GitHub Actions code checks pass, and
-  local gates plus predeploy remain the authoritative verification evidence.
 - The earlier ~986–988 kB monolithic web chunk warning is resolved by the
   landed code splitting: the final build’s largest web chunk is 402.31 kB raw /
   133.30 kB gzip, and no chunk-size warning is emitted.
@@ -145,8 +143,9 @@ regressions remain present.
 ## Follow-up checklist
 
 1. Supply real admin office/VPN CIDRs, then enable and verify the allowlist.
-2. Resolve the Vercel build-rate limit (or upgrade the account), then re-run the
-   preview deployment. GitHub Actions code checks already pass.
+2. Keep the Vercel preview deployment green on future verified `main` commits;
+   the 2026-11-28 account build-rate limit is resolved and GitHub Actions code
+   checks already pass.
 3. Profile motion on real low-end devices if that hardware becomes available.
 4. Supply `docs/TODO_HUMAN.md` §G inputs before enabling the operator bridge;
    keep it disabled until then.
