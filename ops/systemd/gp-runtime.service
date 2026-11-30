@@ -6,7 +6,10 @@ Wants=network-online.target
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-KillMode=none
+# The wrapper exits after spawning long-lived children. On failure or stop,
+# systemd must retire the whole cgroup or a restart leaves stale listeners and
+# service processes competing for the same ports.
+KillMode=control-group
 Restart=on-failure
 RestartSec=30
 ExecStart=/home/anya/gp-start-runtime.sh

@@ -4,7 +4,7 @@
 # Brings up Postgres, Redis, the hardened public listener, app services and the
 # gateway watchdog. Safe to run repeatedly: each component is only started if
 # it is not already healthy. Used by gp-runtime.service at boot.
-set -u
+set -euo pipefail
 
 export PATH=/home/anya/rudra/node/bin:$PATH
 LOG_DIR=/home/anya/.gp-logs
@@ -68,4 +68,23 @@ if [ -z "$pid" ] || ! kill -0 "$pid" 2>/dev/null; then
   echo "error: gateway watchdog did not start" >&2
   exit 1
 fi
-echo "runtime healthy; watchdog active (pid $pid)"
+
+SERVICES_WATCHDOG=/home/anya/gp-services-watchdog.sh
+SERVICES_WATCHDOG_PID=/home/anya/.gp-logs/services-watchdog.pid
+services_pid=$(cat "$SERVICES_WATCHDOG_PID" 2>/dev/null || true)
+if [ -z "$services_pid" ] || ! kill -0 "$services_pid" 2>/dev/null ||
+  ! tr '\0' ' ' < "/proc/$services_pid/cmdline" 2>/dev/null | \
+    grep -q 'gp-services-watchdog.sh'; then
+  nohup "$SERVICES_WATCHDOG" >> "$LOG_DIR/services-watchdog.out" 2>&1 &
+fi
+for _ in $(seq 1 10); do
+  services_pid=$(cat "$SERVICES_WATCHDOG_PID" 2>/dev/null || true)
+  [ -n "$services_pid" ] && kill -0 "$services_pid" 2>/dev/null && break
+  sleep 1
+done
+services_pid=$(cat "$SERVICES_WATCHDOG_PID" 2>/dev/null || true)
+if [ -z "$services_pid" ] || ! kill -0 "$services_pid" 2>/dev/null; then
+  echo "error: services watchdog did not start" >&2
+  exit 1
+fi
+echo "runtime healthy; gateway watchdog pid $pid; services watchdog pid $services_pid"

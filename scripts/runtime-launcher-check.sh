@@ -11,6 +11,10 @@ EXAMPLE="$ROOT/ops/gp-launch-audit-runtime.sh.example"
 LIVE=/home/anya/gp-launch-audit-runtime.sh
 ENV_EXAMPLE="$ROOT/ops/gp-runtime-secrets.env.example"
 CONFIGURE="$ROOT/ops/gp-configure-payment.sh"
+START_RUNTIME="$ROOT/ops/gp-start-runtime.sh"
+GATEWAY_WATCHDOG="$ROOT/ops/gp-gateway-watchdog.sh"
+SERVICES_WATCHDOG="$ROOT/ops/gp-services-watchdog.sh"
+UNIT="$ROOT/ops/systemd/gp-runtime.service"
 SECRET_KEYS=(
   ADMIN_JWT_SECRET JWT_ACCESS_SECRET JWT_REFRESH_SECRET OTP_HASH_KEY
   SERVICE_TOKEN SEED_ADMIN_EMAIL SEED_ADMIN_PASSWORD
@@ -58,6 +62,36 @@ check_launcher "$EXAMPLE"
 if [ -f "$LIVE" ]; then
   check_launcher "$LIVE"
 fi
+
+check_recovery() {
+  local start="$1" gateway_wd="$2" services_wd="$3"
+  grep -q 'set -euo pipefail' "$start" || {
+    printf '  %s does not use strict shell mode\n' "$start"; fail=1;
+  }
+  grep -q 'set -euo pipefail' "$gateway_wd" || {
+    printf '  %s does not use strict shell mode\n' "$gateway_wd"; fail=1;
+  }
+  grep -q 'set -euo pipefail' "$services_wd" || {
+    printf '  %s does not use strict shell mode\n' "$services_wd"; fail=1;
+  }
+  grep -q 'gp-services-watchdog.sh' "$start" || {
+    printf '  %s does not start the services watchdog\n' "$start"; fail=1;
+  }
+  grep -q 'GP_START_SERVICES="$name" "$LAUNCHER"' "$services_wd" || {
+    printf '  %s cannot restart one failed service\n' "$services_wd"; fail=1;
+  }
+  grep -q '"listener:8444"' "$services_wd" || {
+    printf '  %s does not watch the local listener\n' "$services_wd"; fail=1;
+  }
+  grep -q 'GP_WATCH_PAYMENT' "$services_wd" || {
+    printf '  %s would auto-restart fail-closed payment\n' "$services_wd"; fail=1;
+  }
+}
+
+check_recovery "$START_RUNTIME" "$GATEWAY_WATCHDOG" "$SERVICES_WATCHDOG"
+grep -q 'KillMode=control-group' "$UNIT" || {
+  printf '  systemd unit does not retire orphaned children on restart\n'; fail=1;
+}
 
 for key in "${SECRET_KEYS[@]}"; do
   grep -q "^${key}=" "$ENV_EXAMPLE" || {
