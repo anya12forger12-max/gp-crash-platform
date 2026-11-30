@@ -574,6 +574,53 @@ describe("payment service HTTP", () => {
     await app.close();
   });
 
+  it("does not let a stale reject overwrite an interleaved approval", async () => {
+    /**
+     * Regression: the reject route used to read the row, then call two separate
+     * unconditional UPDATEs. An approval that landed between the read and the
+     * writes left the row `rejected` while still carrying a first-approver
+     * claim. The state guard must be part of the update itself.
+     */
+    const app = await build();
+    const created = await app.inject({
+      method: "POST", url: "/v1/payments/withdraw", headers: user,
+      payload: { method: "crypto", amount: "5000.00000000", destination: { address: "0xabc" } },
+    });
+    const id = created.json().data.paymentId;
+    const headers = { "x-service-token": env.SERVICE_TOKEN };
+    const originalFindById = repo.findById.bind(repo);
+    const stale = (await originalFindById(id))!;
+    let interleaveNextRead = false;
+    repo.findById = async (requestedId: string) => {
+      if (interleaveNextRead) {
+        interleaveNextRead = false;
+        const approve = await app.inject({
+          method: "POST", url: `/internal/payments/${id}/approve`, headers,
+          payload: { adminId: "admin-1" },
+        });
+        expect(approve.statusCode).toBe(200);
+        // Hand the stale first-approval snapshot to the in-flight reject.
+        return stale;
+      }
+      return originalFindById(requestedId);
+    };
+
+    interleaveNextRead = true;
+    const reject = await app.inject({
+      method: "POST", url: `/internal/payments/${id}/reject`, headers,
+      payload: { adminId: "admin-2" },
+    });
+    expect(reject.statusCode).toBe(409);
+    expect(reject.json().error.code).toBe("IDEMPOTENCY_CONFLICT");
+
+    const row = await originalFindById(id);
+    expect(row?.status).toBe("awaiting_second_approval");
+    expect(row?.firstApproverId).toBe("admin-1");
+    expect(row?.reviewedBy).toBe("admin-1");
+    expect(debits).toHaveLength(0);
+    await app.close();
+  });
+
   it("leaves a held withdrawal undecided when the balance cannot cover it", async () => {
     const app = await build();
     const req = await app.inject({

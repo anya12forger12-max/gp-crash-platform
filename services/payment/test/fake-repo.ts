@@ -159,6 +159,16 @@ export class FakePaymentRepository implements PaymentRepository {
     row.updatedAt = new Date().toISOString();
   }
 
+  async rejectWithdrawal(id: string, expected: PaymentStatus, adminId: string): Promise<PaymentRow | null> {
+    const row = this.payments.find((p) => p.id === id);
+    if (!row || row.direction !== "withdrawal" || row.status !== expected) return null;
+    row.status = "rejected";
+    row.reviewedBy = adminId;
+    row.providerRef = "rejected";
+    row.updatedAt = new Date().toISOString();
+    return { ...row };
+  }
+
   async setReviewedBy(id: string, adminId: string): Promise<void> {
     const row = this.payments.find((p) => p.id === id);
     if (row) row.reviewedBy = adminId;

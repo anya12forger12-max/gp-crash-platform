@@ -124,6 +124,13 @@ export interface PaymentRepository {
   ): Promise<PaymentRow | null>;
   /** Undo a review claim when the money movement never started. */
   releaseWithdrawalClaim(id: string, status: PaymentStatus, approver: "first" | "second"): Promise<void>;
+  /**
+   * Reject a withdrawal only while it is still in the exact review state the
+   * caller observed. Without the state guard, an interleaved approval could
+   * claim the row and a stale reject would then flip an in-flight payout to
+   * `rejected` (or leave a rejected row carrying an approver claim).
+   */
+  rejectWithdrawal(id: string, expected: PaymentStatus, adminId: string): Promise<PaymentRow | null>;
   setReviewedBy(id: string, adminId: string): Promise<void>;
   setFirstApprover(id: string, adminId: string): Promise<void>;
   setSecondApprover(id: string, adminId: string): Promise<void>;
@@ -352,6 +359,20 @@ export class PgPaymentRepository implements PaymentRepository {
       `UPDATE payments SET status = $2, ${approverColumn} = NULL, updated_at = now() WHERE id = $1`,
       [id, status],
     );
+  }
+
+  async rejectWithdrawal(id: string, expected: PaymentStatus, adminId: string): Promise<PaymentRow | null> {
+    const res = await this.pool.query<PaymentRow>(
+      `UPDATE payments
+          SET status = 'rejected',
+              reviewed_by = $3,
+              provider_ref = 'rejected',
+              updated_at = now()
+        WHERE id = $1 AND direction = 'withdrawal' AND status = $2
+        RETURNING ${COLUMNS}`,
+      [id, expected, adminId],
+    );
+    return res.rows[0] ?? null;
   }
 
   async setReviewedBy(id: string, adminId: string): Promise<void> {

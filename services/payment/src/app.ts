@@ -1070,11 +1070,14 @@ export async function buildPaymentService(deps: PaymentAppDeps): Promise<Fastify
       return deny(reply, 409, ERROR_CODES.IDEMPOTENCY_CONFLICT, `withdrawal is already ${row.status}`);
     }
 
-    // Rejection only needs one approver, but it must still be attributed.
+    // Rejection only needs one admin, but the state guard must be atomic: the
+    // row read above may already have moved on to a second approval or payout.
     if (decision === "rejected") {
-      await repo.setReviewedBy(row.id, operator);
-      const updated = await repo.setStatus(row.id, "rejected", { providerRef: "rejected" });
-      return reply.code(200).send(success({ status: updated?.status }, reqId(req)));
+      const updated = await repo.rejectWithdrawal(row.id, row.status, operator);
+      if (!updated) {
+        return deny(reply, 409, ERROR_CODES.IDEMPOTENCY_CONFLICT, "withdrawal is no longer awaiting this review stage");
+      }
+      return reply.code(200).send(success({ status: updated.status }, reqId(req)));
     }
 
     // First approval: claim the row atomically so two concurrent requests
