@@ -67,6 +67,7 @@ class V1Game implements GameClient {
       roundId: ROUND_ID,
       status: "waiting" as const,
       startsAt: new Date(Date.now() + 5000).toISOString(),
+      serverSeedHash: "a".repeat(64),
     };
   }
   async placeBet(input: { userId: string; roundId: string; amount: string; autoCashout?: string; idempotencyKey: string }): Promise<BetPlaceResult> {
@@ -228,7 +229,7 @@ describe("Aviator ?v=1 socket dialect", () => {
     expect(await client.firstEvent).toBe(AVIATOR_V1_FRAME_EVENT);
     expect(first.t).toBe("snapshot");
     expect(first.serverTime).toEqual(expect.any(Number));
-    expect(first.round).toMatchObject({ id: ROUND_ID, state: "BETTING" });
+    expect(first.round).toMatchObject({ id: ROUND_ID, state: "BETTING", seedHash: "a".repeat(64) });
     expect(first.round).not.toHaveProperty("crashPoint");
     expect(first.balance).toEqual({ amount: "1500.00000000", currency: "INR" });
     expect(first.myBets).toEqual([]);
@@ -240,6 +241,23 @@ describe("Aviator ?v=1 socket dialect", () => {
     client.socket.on("connection:ready", () => { canonicalGreeting = true; });
     await pause();
     expect(canonicalGreeting).toBe(false);
+  });
+
+  it("never presents a previous round's commitment as the current one", async () => {
+    const otherRound = "11111111-1111-4111-8111-111111111111";
+    const game = new V1Game();
+    game.getCurrentRound = async () => ({ roundId: otherRound, status: "waiting" as const });
+    const { bus, port } = await setup(game);
+    await emitEvent(bus, "round.waiting", {
+      roundId: ROUND_ID, serverSeedHash: "previous-round-hash",
+      startsAt: new Date(Date.now() + 1000).toISOString(),
+    });
+    const client = await connectV1(port);
+    sockets.push(client.socket);
+
+    const first = await client.first;
+    expect(first.round).toMatchObject({ id: otherRound, state: "BETTING", seedHash: "pending" });
+    expect(first.round).not.toMatchObject({ seedHash: "previous-round-hash" });
   });
 
   it("echoes reqId in bet_ok and emits the resulting balance", async () => {
@@ -392,6 +410,27 @@ describe("Aviator ?v=1 socket dialect", () => {
     expect(game.calls.filter((c) => c.kind === "cashout")).toHaveLength(1);
   });
 
+  it("does not call a losing settlement a successful cash-out", async () => {
+    const { bus, port } = await setup();
+    const client = await connectV1(port);
+    sockets.push(client.socket);
+
+    const cashouts: Frame[] = [];
+    const feeds: Frame[] = [];
+    client.socket.on(AVIATOR_V1_FRAME_EVENT, (frame: Frame) => {
+      if (frame.t === "cashout_ok") cashouts.push(frame);
+      if (frame.t === "feed") feeds.push(frame);
+    });
+    await emitEvent(bus, "bet.settled", {
+      betId: BET_ID, userId: "user-v1", username: "player", roundId: ROUND_ID,
+      game: "crash", amount: "20.00000000", multiplier: "2.05", payout: "0",
+      status: "lost",
+    });
+    await pause(80);
+    expect(cashouts).toEqual([]);
+    expect(feeds.some((frame) => Array.isArray(frame.list))).toBe(true);
+  });
+
   it("emits a server-owned reality-check reminder on the opt-in socket", async () => {
     const quickEnv = realtimeEnvSchema.parse({ ...env, AVIATOR_REALITY_CHECK_MS: 60 });
     const { port } = await setup(new V1Game(), new FakeEventBus(), allowAll, quickEnv);
@@ -422,6 +461,10 @@ describe("Aviator ?v=1 socket dialect", () => {
     const client = await connectV1(port);
     sockets.push(client.socket);
 
+    const startsSeen: Frame[] = [];
+    client.socket.on(AVIATOR_V1_FRAME_EVENT, (frame: Frame) => {
+      if (frame.t === "round_start") startsSeen.push(frame);
+    });
     const starts = waitForFrame(client.socket, (f) => f.t === "round_start");
     await emitEvent(bus, "round.waiting", {
       roundId: ROUND_ID, serverSeedHash: "abc123", startsAt: new Date(Date.now() + 1000).toISOString(), crashPoint: "9.99",
@@ -433,6 +476,9 @@ describe("Aviator ?v=1 socket dialect", () => {
     const closed = waitForFrame(client.socket, (f) => f.t === "betting_closed");
     await emitEvent(bus, "round.started", { roundId: ROUND_ID, startedAt: new Date(Date.now()).toISOString() });
     expect((await closed)[0]!.flightStart).toEqual(expect.any(Number));
+    // Flight must not re-announce BETTING: exactly one round_start per round.
+    expect(startsSeen).toHaveLength(1);
+    expect(startsSeen[0]!.state).toBe("BETTING");
 
     const crash = waitForFrame(client.socket, (f) => f.t === "crash");
     await emitEvent(bus, "round.crashed", { roundId: ROUND_ID, crashPoint: "2.05" });

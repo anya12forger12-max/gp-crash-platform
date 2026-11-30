@@ -238,6 +238,12 @@ export function createAviatorV1(opts: AviatorV1Options): AviatorV1Adapter {
   /** Server-owned auto-bet sessions, keyed by player and panel. Never client-driven after start. */
   const autoSessions = new Map<string, AutoSession>();
   let round: RoundState | null = null;
+  let roundVersion = 0;
+  /** A slow connect read must never overwrite a fresher round delivered on the bus. */
+  function updateRound(next: RoundState | null): void {
+    round = next;
+    roundVersion += 1;
+  }
 
   const userRoom = (userId: string) => `aviator:v1:user:${userId}`;
   const autoKey = (userId: string, panel: 1 | 2): string => `${userId}:${panel}`;
@@ -550,10 +556,16 @@ export function createAviatorV1(opts: AviatorV1Options): AviatorV1Adapter {
       if (!game.getCurrentRound) return null;
       const value = await withTimeout(game.getCurrentRound(), 1200, null);
       if (!value?.roundId) return null;
+      // Game publishes the commitment for the live round. Reuse an event-derived
+      // hash only when it belongs to that exact round: a previous round's hash
+      // must never be presented as the current commitment on reconnect.
+      const eventHash = round?.roundId === value.roundId && round.seedHash !== "pending"
+        ? round.seedHash
+        : undefined;
       return {
         roundId: value.roundId,
         status: value.status,
-        seedHash: round?.seedHash || "pending",
+        seedHash: value.serverSeedHash || eventHash || "pending",
         bettingEndsAt: epochMs(value.startsAt),
         flightStart: epochMs(value.startedAt),
       };
@@ -564,11 +576,15 @@ export function createAviatorV1(opts: AviatorV1Options): AviatorV1Adapter {
 
   /** Snapshot first, with authoritative reads bounded; queued frames follow in order. */
   async function initialize(state: SocketState): Promise<void> {
+    const versionAtStart = roundVersion;
     const [amount, current] = await Promise.all([
       readBalance(state.identity.userId),
       readRound(),
     ]);
-    if (current) round = current;
+    if (current) updateRound(current);
+    // With no current round and no bus event during the reads, this is a real
+    // gap: the reference contract exposes WAITING, not the last seen round.
+    else if (roundVersion === versionAtStart) updateRound(null);
     if (amount) balances.set(state.identity.userId, amount);
     else log.debug({ userId: state.identity.userId }, "aviator v1: wallet balance unavailable, using zero");
 
@@ -904,12 +920,12 @@ export function createAviatorV1(opts: AviatorV1Options): AviatorV1Adapter {
       if (!roundId) return;
       const startsAt = epochMs(payload.startsAt);
       const bettingEndsAt = startsAt ?? now();
-      round = {
+      updateRound({
         roundId,
         status: "waiting",
         seedHash: String(payload.serverSeedHash ?? payload.seedHash ?? "pending"),
         bettingEndsAt,
-      };
+      });
       // No crashPoint here: the outcome is unknown during the betting window.
       broadcast({
         t: "round_start",
@@ -927,14 +943,16 @@ export function createAviatorV1(opts: AviatorV1Options): AviatorV1Adapter {
       const roundId = String(payload.roundId ?? round?.roundId ?? "");
       if (!roundId) return;
       const startedAt = epochMs(payload.startedAt);
-      round = {
+      updateRound({
         roundId,
         status: "running",
         seedHash: round?.seedHash ?? "pending",
         ...(round?.bettingEndsAt !== undefined ? { bettingEndsAt: round.bettingEndsAt } : {}),
         ...(startedAt !== undefined ? { flightStart: startedAt } : {}),
-      };
-      broadcast({ t: "round_start", roundId, seedHash: round.seedHash, bettingEndsAt: startedAt ?? now(), state: "BETTING" });
+      });
+      // `round.waiting` already announced BETTING. Repeating it here would
+      // reopen the betting window after the engine has started flight; the
+      // flight-start signal for v1 is `betting_closed` alone.
       // `betting_closed` is only meaningful when the engine supplied a flight start.
       if (startedAt !== undefined) broadcast({ t: "betting_closed", roundId, flightStart: startedAt });
     },
@@ -956,7 +974,7 @@ export function createAviatorV1(opts: AviatorV1Options): AviatorV1Adapter {
       history.push(mult);
       const cap = env.AVIATOR_HISTORY_MAX;
       while (history.length > cap) history.shift();
-      round = { roundId, status: "crashed", seedHash: round?.seedHash ?? "pending" };
+      updateRound({ roundId, status: "crashed", seedHash: round?.seedHash ?? "pending" });
       const seed = payload.serverSeed ?? payload.seed;
       // A crash frame is still sent when the engine event did not publish a
       // seed. The wire contract makes `seed` optional here; the settled round
@@ -1011,14 +1029,21 @@ export function createAviatorV1(opts: AviatorV1Options): AviatorV1Adapter {
         noteAutoSettlement(payload);
         const own = myBets.get(userId);
         const bet = own?.get(betId);
-        if (bet) own!.set(betId, { ...bet, status: "cashed_out" });
-        // The direct cash-out response already told this player; do not pay twice.
-        if (rememberKey(settledBets, betId)) {
+        const settledStatus = String(payload.status ?? "");
+        const payout = money8(payload.payout, ZERO_MONEY);
+        // Older bus events omitted `status`; a non-zero payout still proves a
+        // credited cash-out. A crash loss has a zero payout and is not a win.
+        const credited = settledStatus === "cashed_out" || (!settledStatus && payout !== ZERO_MONEY);
+        if (bet) own!.set(betId, { ...bet, status: settledStatus || (credited ? "cashed_out" : "lost") });
+        // A losing bet is a settlement, not a successful cash-out: emitting
+        // `cashout_ok` for it would tell the player they were paid. The direct
+        // cash-out response already told this player; do not pay twice.
+        if (credited && rememberKey(settledBets, betId)) {
           toUser(userId, {
             t: "cashout_ok",
             betId,
             mult: mult2(payload.multiplier),
-            payout: money8(payload.payout, ZERO_MONEY),
+            payout,
             ...(typeof payload.reqId === "string" ? { reqId: payload.reqId } : {}),
             ...(typeof payload.balance === "string" ? { balance: payload.balance } : {}),
           });
