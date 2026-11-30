@@ -8,9 +8,26 @@
 # unreproducible. GP_IMAGE_REGISTRY selects the registry namespace.
 #
 # Server-side secrets live in GP_APP_DIR/.env.production (chmod 600), sourced
-# below and never printed. If anything fails after the stack has been touched,
-# the previous recorded tag is redeployed automatically. Migrations are
-# additive; this script never rolls the database back.
+# below and never printed. Required production names are checked before any
+# remote state is changed: scripts/validate-env.mjs is used when the operator
+# has installed it on the VPS, and an explicit list of the names the production
+# compose and backup need is always checked as the fallback (deploy.yml does
+# not ship the validator). No new secret names are introduced here.
+#
+# SSH host-key pinning is fail-closed: before any deploy command, a pinned key
+# must be present in GP_SSH_KNOWN_HOSTS, in the file named by
+# GP_SSH_KNOWN_HOSTS_FILE, or in GP_APP_DIR/.ssh/known_hosts, and it must match
+# a local /etc/ssh/ssh_host_*_key.pub. A missing or mismatched pin aborts the
+# deploy. Deploy callers that connect by SSH must supply the same pin (see
+# GP_SSH_KNOWN_HOSTS in .github/workflows/deploy.yml).
+#
+# Admin UI is opt-in: GP_ADMIN_UI_ENABLED=1 selects the compose `admin-ui`
+# profile explicitly. The dashboard has no host port and is only served by the
+# allowlisted admin vhost; the public /v1/admin 403 deny is never weakened.
+#
+# If anything fails after the stack has been touched, the previous recorded
+# tag is redeployed automatically. Migrations are additive; this script never
+# rolls the database back.
 set -Eeuo pipefail
 
 app_dir="${GP_APP_DIR:-}"
@@ -61,6 +78,105 @@ for required in "$base_compose" "$app_dir/scripts/backup-db.sh" "$app_dir/script
 done
 command -v docker >/dev/null 2>&1 || { echo 'deploy: docker is not installed' >&2; exit 2; }
 command -v curl >/dev/null 2>&1 || { echo 'deploy: curl is not installed' >&2; exit 2; }
+command -v grep >/dev/null 2>&1 || { echo 'deploy: grep is not installed' >&2; exit 2; }
+command -v awk >/dev/null 2>&1 || { echo 'deploy: awk is not installed' >&2; exit 2; }
+
+# Fail fast on the production names the compose file interpolates and the
+# pre-deploy backup needs. This deliberately prints names only, never values.
+# The full validator is an extra gate when it is available on the host; its
+# absence is not an excuse to skip the explicit required-name check below.
+if [ -r "$app_dir/scripts/validate-env.mjs" ] && command -v node >/dev/null 2>&1; then
+  echo 'deploy: validating production environment with scripts/validate-env.mjs'
+  if ! node "$app_dir/scripts/validate-env.mjs" production "$env_file"; then
+    echo 'deploy: production environment validation failed; refusing to deploy' >&2
+    exit 2
+  fi
+fi
+
+required_env=(
+  DOMAIN DATABASE_URL POSTGRES_PASSWORD SERVICE_TOKEN WALLET_SERVICE_TOKEN
+  JWT_ACCESS_SECRET JWT_REFRESH_SECRET ADMIN_JWT_SECRET CORS_ORIGIN
+  CDN_BASE_URL CRYPTO_PROVIDER_BASE_URL FIAT_PROVIDER_BASE_URL
+  CRYPTO_WEBHOOK_SECRET FIAT_WEBHOOK_SECRET PAYOUT_API_URL PAYOUT_API_TOKEN
+  APK_DOWNLOAD_URL SEED_ADMIN_EMAIL SEED_ADMIN_PASSWORD
+)
+missing_env=()
+for name in "${required_env[@]}"; do
+  if [ -z "${!name:-}" ]; then
+    missing_env+=("$name")
+  fi
+done
+if [ "${#missing_env[@]}" -gt 0 ]; then
+  printf 'deploy: missing required production variables: %s\n' "${missing_env[*]}" >&2
+  exit 2
+fi
+
+verify_ssh_host_key() {
+  local pin_source pin_data pin_blobs local_blobs pub blob found_pub=0 matched=0
+  if [ -n "${GP_SSH_KNOWN_HOSTS:-}" ]; then
+    pin_source='GP_SSH_KNOWN_HOSTS'
+    pin_data="$GP_SSH_KNOWN_HOSTS"
+  elif [ -n "${GP_SSH_KNOWN_HOSTS_FILE:-}" ]; then
+    if [ ! -r "$GP_SSH_KNOWN_HOSTS_FILE" ]; then
+      echo 'deploy: GP_SSH_KNOWN_HOSTS_FILE is not readable' >&2
+      return 1
+    fi
+    pin_source='GP_SSH_KNOWN_HOSTS_FILE'
+    pin_data="$(cat -- "$GP_SSH_KNOWN_HOSTS_FILE")"
+  elif [ -r "$app_dir/.ssh/known_hosts" ]; then
+    pin_source="$app_dir/.ssh/known_hosts"
+    pin_data="$(cat -- "$app_dir/.ssh/known_hosts")"
+  else
+    echo 'deploy: no pinned SSH host key (GP_SSH_KNOWN_HOSTS, GP_SSH_KNOWN_HOSTS_FILE or .ssh/known_hosts)' >&2
+    return 1
+  fi
+
+  # Only public key material is handled here; no pin value is ever printed.
+  pin_blobs="$(printf '%s\n' "$pin_data" | awk 'NF >= 3 && $1 !~ /^@/ { print $3 }')"
+  if [ -z "$pin_blobs" ]; then
+    echo "deploy: pinned host key is empty or malformed in $pin_source" >&2
+    return 1
+  fi
+
+  local_blobs=''
+  for pub in /etc/ssh/ssh_host_*_key.pub; do
+    if [ -r "$pub" ]; then
+      found_pub=1
+      read -r _ blob _ < "$pub" || true
+      if [ -n "${blob:-}" ]; then
+        local_blobs+="$blob"$'\n'
+      fi
+    fi
+  done
+  if [ "$found_pub" -eq 0 ]; then
+    echo 'deploy: cannot read local SSH host public keys; refusing to deploy' >&2
+    return 1
+  fi
+  while IFS= read -r blob; do
+    [ -n "$blob" ] || continue
+    if printf '%s\n' "$pin_blobs" | grep -Fqx -- "$blob"; then
+      matched=1
+      break
+    fi
+  done <<< "$local_blobs"
+  if [ "$matched" -ne 1 ]; then
+    echo 'deploy: pinned SSH host key does not match this host; refusing to deploy' >&2
+    return 1
+  fi
+  echo 'deploy: SSH host-key pin verified'
+}
+
+verify_ssh_host_key || exit 2
+
+# Admin UI is opt-in; select the profile explicitly on every compose call.
+case "${GP_ADMIN_UI_ENABLED:-0}" in
+  0 | false | no | '') profile_args=() ;;
+  1 | true | yes) profile_args=(--profile admin-ui) ;;
+  *)
+    echo 'deploy: GP_ADMIN_UI_ENABLED must be 0 or 1' >&2
+    exit 2
+    ;;
+esac
 
 mkdir -p "$state_dir" "$release_dir" "$backup_dir"
 
@@ -75,7 +191,7 @@ fi
 
 compose() {
   docker compose --project-directory "$app_dir" --env-file "$env_file" \
-    "${compose_files[@]}" "$@"
+    "${profile_args[@]}" "${compose_files[@]}" "$@"
 }
 
 record_history() {
@@ -163,7 +279,10 @@ if [ -n "${GP_REGISTRY_USER:-}" ] && [ -n "${GP_REGISTRY_TOKEN:-}" ]; then
 fi
 
 echo 'deploy: pulling images'
-compose pull
+if ! compose pull; then
+  echo 'deploy: image pull failed; stopping before any containers were changed' >&2
+  exit 1
+fi
 
 # Databases must be available for migrations; bring up only the dependencies
 # first so a bad migration cannot leave a half-updated application stack.

@@ -96,6 +96,14 @@ export class IdempotencyConflictError extends Error {
   }
 }
 
+/** Movement refused because the wallet has been durably closed for erasure. */
+export class WalletErasedError extends Error {
+  constructor(public readonly userId: string) {
+    super("wallet is erased");
+    this.name = "WalletErasedError";
+  }
+}
+
 /**
  * The balance snapshot lives in the journal entry's description so replay stays
  * a plain read: no new table, and no second write that could fail after the
@@ -216,6 +224,18 @@ export class DoubleEntryLedger {
     const client = await this.pool.connect();
     try {
       await client.query("BEGIN");
+
+      const userIds = [...new Set(input.lines.flatMap((line) => (line.userId ? [line.userId] : [])))];
+      if (userIds.length > 0) {
+        const wallets = await client.query<{ user_id: string; erased_at: Date | null }>(
+          `SELECT user_id, erased_at FROM wallets WHERE user_id = ANY($1::uuid[]) FOR UPDATE`,
+          [userIds],
+        );
+        const erased = wallets.rows.find((row) => row.erased_at);
+        if (erased) {
+          throw new WalletErasedError(erased.user_id);
+        }
+      }
 
       // lock the touched accounts in a deterministic order, so two concurrent
       // movements touching the same pair cannot deadlock
@@ -429,14 +449,18 @@ export class DoubleEntryLedger {
 
       // The wallet row, locked: the same FOR UPDATE the old path took, so
       // concurrent debits still serialise on the player's own row.
-      const wres = await client.query<{ id: string; balance: string; currency: string }>(
-        `SELECT id, balance::text, currency FROM wallets WHERE user_id = $1 FOR UPDATE`,
+      const wres = await client.query<{ id: string; balance: string; currency: string; erased_at: Date | null }>(
+        `SELECT id, balance::text, currency, erased_at FROM wallets WHERE user_id = $1 FOR UPDATE`,
         [input.userId],
       );
       const wrow = wres.rows[0];
       if (!wrow) {
         await client.query("ROLLBACK");
         return { ok: false, created: false, code: "NO_WALLET", message: "wallet not found" };
+      }
+      if (wrow.erased_at) {
+        await client.query("ROLLBACK");
+        return { ok: false, created: false, code: "WALLET_ERASED", message: "wallet is erased" };
       }
 
       /**

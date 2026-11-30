@@ -20,6 +20,7 @@ export class FakeWalletRepository implements WalletRepository {
       balance: toMoney(0),
       currency: "INR",
       version: 0,
+      erasedAt: null,
       createdAt: now(),
       updatedAt: now(),
     };
@@ -92,5 +93,14 @@ export class FakeWalletRepository implements WalletRepository {
 
   async findEntryByKey(idempotencyKey: string): Promise<WalletTxRow | null> {
     return this.txs.find((t) => t.idempotencyKey === idempotencyKey) ?? null;
+  }
+
+  async eraseWallet(userId: string): Promise<{ erased: boolean; alreadyErased: boolean }> {
+    const wallet = this.wallets.find((w) => w.userId === userId);
+    if (!wallet) return { erased: false, alreadyErased: false };
+    if (wallet.erasedAt) return { erased: true, alreadyErased: true };
+    wallet.erasedAt = now();
+    wallet.updatedAt = wallet.erasedAt;
+    return { erased: true, alreadyErased: false };
   }
 }

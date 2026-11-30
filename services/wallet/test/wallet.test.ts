@@ -48,6 +48,9 @@ class FakeLedger {
       // service must be the one to make it canonical on replay.
       return { ok: true as const, created: false, balance: this.balances.get(`${input.userId}:USER_MAIN`)?.toFixed(8) };
     }
+    const wallet = await this.repo.findWalletByUser(input.userId);
+    if (!wallet) return { ok: false as const, created: false, code: "NO_WALLET", message: "wallet not found" };
+    if (wallet.erasedAt) return { ok: false as const, created: false, code: "WALLET_ERASED", message: "wallet is erased" };
     const key = `${input.userId}:USER_MAIN`;
     const next = (this.balances.get(key) ?? new Decimal(0)).plus(signed);
     if (next.lt(0)) {
@@ -325,12 +328,12 @@ describe("wallet-service", () => {
     expect(published.filter((e) => e.type === "wallet.updated")).toEqual([
       expect.objectContaining({
         payload: expect.objectContaining({
-          userId: auth["x-user-id"], balance: "10", direction: "credit", amount: "10.00", reason: "deposit",
+          userId: auth["x-user-id"], balance: "10", direction: "credit", amount: "10.00000000", reason: "deposit",
         }),
       }),
       expect.objectContaining({
         payload: expect.objectContaining({
-          userId: auth["x-user-id"], balance: "7.5", direction: "debit", amount: "2.50", reason: "bet",
+          userId: auth["x-user-id"], balance: "7.5", direction: "debit", amount: "2.50000000", reason: "bet",
         }),
       }),
     ]);
@@ -366,7 +369,7 @@ describe("wallet-service", () => {
         type: "wallet.updated",
         payload: expect.objectContaining({
           userId: auth["x-user-id"], balance: "10.00000000", bonus: "5.00000000",
-          direction: "credit", amount: "5.00", reason: "welcome bonus",
+          direction: "credit", amount: "5.00000000", reason: "welcome bonus",
         }),
       }),
     ]);
@@ -394,7 +397,7 @@ describe("wallet-service", () => {
     const payload = { userId: auth["x-user-id"], amount: "5.00", rewardId: "replay-reward-1", reason: "welcome bonus" };
     const first = await app.inject({ method: "POST", url: "/internal/wallet/credit-bonus", headers: svc, payload });
     const replay = await app.inject({ method: "POST", url: "/internal/wallet/credit-bonus", headers: svc, payload });
-    expect(first.json().data).toMatchObject({ created: true, credited: "5.00", balance: "10.00000000", bonus: "5.00000000" });
+    expect(first.json().data).toMatchObject({ created: true, credited: "5.00000000", balance: "10.00000000", bonus: "5.00000000" });
     expect(replay.statusCode).toBe(200);
     expect(replay.json().data).toMatchObject({ created: false, credited: "0", balance: "10.00000000", bonus: "5.00000000" });
     expect(bonusPublished).toHaveLength(1);
@@ -654,6 +657,123 @@ describe("wallet-service", () => {
     const res = await app.inject({ method: "GET", url: "/health" });
     expect(res.statusCode).toBe(200);
     expect(res.json().status).toBe("ok");
+    await app.close();
+  });
+
+  it("erasure closes the wallet durably, preserves ledger rows, and blocks new movements", async () => {
+    const app = await buildApp();
+    await repo.createWallet(auth["x-user-id"]!);
+    await app.inject({
+      method: "POST",
+      url: "/internal/wallet/credit",
+      headers: svc,
+      payload: {
+        userId: auth["x-user-id"],
+        amount: "12.00",
+        type: "deposit",
+        referenceType: "payment",
+        referenceId: "55555555-5555-4555-8555-000000000099",
+        idempotencyKey: "erase-credit-0001",
+      },
+    });
+
+    const erase = await app.inject({ method: "DELETE", url: `/internal/users/${auth["x-user-id"]}`, headers: svc });
+    expect(erase.statusCode).toBe(200);
+    expect(erase.json().data).toMatchObject({ ok: true, retained: "ledger", erased: true, alreadyErased: false });
+
+    const wallet = await repo.findWalletByUser(auth["x-user-id"]!);
+    expect(wallet?.erasedAt).toBeTruthy();
+    expect(repo.txs).toHaveLength(1);
+
+    const debit = await app.inject({
+      method: "POST",
+      url: "/internal/wallet/debit",
+      headers: svc,
+      payload: {
+        userId: auth["x-user-id"],
+        amount: "1.00",
+        type: "bet",
+        referenceType: "bet",
+        referenceId: "55555555-5555-4555-8555-000000000098",
+        idempotencyKey: "erase-debit-0001",
+      },
+    });
+    expect(debit.statusCode).toBe(403);
+    expect(debit.json().error.code).toBe("FORBIDDEN");
+    expect(repo.txs).toHaveLength(1);
+
+    const credit = await app.inject({
+      method: "POST",
+      url: "/internal/wallet/credit",
+      headers: svc,
+      payload: {
+        userId: auth["x-user-id"],
+        amount: "1.00",
+        type: "deposit",
+        referenceType: "payment",
+        referenceId: "55555555-5555-4555-8555-000000000097",
+        idempotencyKey: "erase-credit-0002",
+      },
+    });
+    expect(credit.statusCode).toBe(403);
+    expect(credit.json().error.code).toBe("FORBIDDEN");
+
+    const bonus = await app.inject({
+      method: "POST",
+      url: "/internal/wallet/credit-bonus",
+      headers: svc,
+      payload: { userId: auth["x-user-id"], amount: "1.00", rewardId: "reward-erased", reason: "bonus" },
+    });
+    expect(bonus.statusCode).toBe(403);
+    expect(bonus.json().error.code).toBe("FORBIDDEN");
+    await app.close();
+  });
+
+  it("rejects numeric, float, and exponent money ingress and normalises valid amounts to 8dp", async () => {
+    const app = await buildApp();
+    await repo.createWallet(auth["x-user-id"]!);
+    const bad = [
+      { amount: 1 as unknown as string, label: "number" },
+      { amount: 1.2 as unknown as string, label: "numeric-float" },
+      { amount: "1e3", label: "exponent" },
+      { amount: "1E-2", label: "exponent-neg" },
+      { amount: "-1", label: "negative" },
+      { amount: "NaN", label: "nan" },
+    ];
+    for (const [i, c] of bad.entries()) {
+      const res = await app.inject({
+        method: "POST",
+        url: "/internal/wallet/credit",
+        headers: svc,
+        payload: {
+          userId: auth["x-user-id"],
+          amount: c.amount,
+          type: "deposit",
+          referenceType: "payment",
+          referenceId: "55555555-5555-4555-8555-000000000090",
+          idempotencyKey: `bad-money-${i}`,
+        },
+      });
+      expect(res.statusCode, c.label).toBe(400);
+      expect(res.json().error.code).toBe("VALIDATION_ERROR");
+    }
+
+    const ok = await app.inject({
+      method: "POST",
+      url: "/internal/wallet/credit",
+      headers: svc,
+      payload: {
+        userId: auth["x-user-id"],
+        amount: "1.23000000",
+        type: "deposit",
+        referenceType: "payment",
+        referenceId: "55555555-5555-4555-8555-000000000091",
+        idempotencyKey: "good-money-8dp",
+      },
+    });
+    expect(ok.statusCode).toBe(200);
+    expect(ok.json().data.entry.amount).toBe("1.23");
+    expect(ok.json().data.entry.balanceAfter).toBe("1.23");
     await app.close();
   });
 });

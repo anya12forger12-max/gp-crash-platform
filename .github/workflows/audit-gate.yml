@@ -1,0 +1,56 @@
+name: Audit gate
+
+# Dependency and static-configuration gate for audit remediations. It duplicates
+# neither CI's lint/typecheck/test jobs nor the deployment workflow: the aim is
+# to fail fast on high/critical advisories and on deploy/topology drift.
+#
+# Deliberately excluded: scripts/migrate-check.sh and scripts/integration-test.sh
+# (both need throwaway Postgres/Redis), scripts/stack-check.sh and its regression
+# test (they invoke `docker compose config`), and scripts/image-smoke-check.sh
+# (builds and runs an image). Those gates stay in ci.yml where Docker is
+# available. Every command below is static and runs without a Docker daemon.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: audit-gate-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  audit-gate:
+    name: audit and static gates
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 20
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+
+      - name: dependency audit (high and critical)
+        run: pnpm audit --audit-level=high
+
+      - name: static gates (no Docker)
+        run: |
+          set -euo pipefail
+          bash scripts/dependency-guard.sh
+          bash scripts/dockerfile-check.sh
+          bash scripts/migration-naming-check.sh
+          bash scripts/service-scripts-check.sh
+          bash scripts/service-url-check.sh
+          bash scripts/integration-coverage-check.sh
+          bash scripts/money-route-check.sh
+          bash scripts/latency-budget-check.sh
+          bash scripts/predeploy/secret-scan.sh
+          bash scripts/predeploy/nginx-admin-isolation-check.sh
+          bash scripts/ci-readiness.sh

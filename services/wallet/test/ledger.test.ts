@@ -121,9 +121,13 @@ function fakePool() {
           .map((a) => ({ accountType: a.accountType, balance: a.balance })),
       };
     }
-    if (/SELECT id, balance::text, currency FROM wallets/i.test(sql)) {
-      const wallet = wallets.find((w) => w.userId === params[0]);
-      return { rows: wallet ? [{ id: wallet.id, balance: wallet.balance, currency: wallet.currency }] : [] };
+    if (/SELECT user_id, erased_at FROM wallets WHERE user_id = ANY/i.test(sql)) {
+      const ids = params[0] as string[];
+      return { rows: wallets.filter((w) => ids.includes(w.userId)).map((w) => ({ user_id: w.userId, erased_at: (w as any).erasedAt ?? null })) };
+    }
+    if (/SELECT id, balance::text, currency(?:, erased_at)? FROM wallets/i.test(sql)) {
+      const wallet = wallets.find((w) => w.userId === params[0]) as any;
+      return { rows: wallet ? [{ id: wallet.id, balance: wallet.balance, currency: wallet.currency, erased_at: wallet.erasedAt ?? null }] : [] };
     }
     if (/SELECT t\.id, t\.balance_after::text/i.test(sql)) {
       const tx = txs.find((t) => t.key === params[0]);

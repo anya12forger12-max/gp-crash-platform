@@ -155,7 +155,8 @@ async function buildWalletService(opts: WalletBuildOptions): Promise<WalletServi
       // with no journal, which is precisely the gap this path exists to close.
       throw new Error("ledger not configured; refusing to move money without a journal");
     }
-    const result = await opts.ledger.postMovement(input, toDecimal(signed));
+    const normalisedInput = { ...input, amount: pad8(input.amount) };
+    const result = await opts.ledger.postMovement(normalisedInput, toDecimal(pad8(signed)));
     if (!result.ok) {
       return { ok: false as const, code: result.code, message: result.message };
     }
@@ -187,28 +188,36 @@ async function buildWalletService(opts: WalletBuildOptions): Promise<WalletServi
     const parsed = walletDebitSchema.safeParse(req.body);
     if (!parsed.success) return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "invalid debit payload");
     const body = parsed.data;
+    const amount = pad8(body.amount);
     const result = await move(
       {
         userId: body.userId,
-        amount: body.amount,
+        amount,
         type: body.type as MovementType,
         referenceType: body.referenceType,
         referenceId: body.referenceId ?? null,
         idempotencyKey: body.idempotencyKey,
       },
-      toMoney(toDecimal(body.amount).times(-1)),
+      toMoney(toDecimal(amount).times(-1)),
     );
     if (!result.ok) {
       const status =
-        result.code === "INSUFFICIENT_FUNDS" ? 422 : result.code === "IDEMPOTENCY_CONFLICT" ? 409 : 404;
-      return deny(reply, status, result.code ?? ERROR_CODES.INTERNAL_ERROR, result.message ?? "movement failed");
+        result.code === "INSUFFICIENT_FUNDS"
+          ? 422
+          : result.code === "IDEMPOTENCY_CONFLICT"
+            ? 409
+            : result.code === "WALLET_ERASED"
+              ? 403
+              : 404;
+      const code = result.code === "WALLET_ERASED" ? ERROR_CODES.FORBIDDEN : (result.code ?? ERROR_CODES.INTERNAL_ERROR);
+      return deny(reply, status, code, result.message ?? "movement failed");
     }
     // A replay is a cached answer, not a new movement: publishing again would
     // tell every listener that money moved a second time.
     if (!result.replayed) {
       const current = await repo.findWalletByUser(body.userId);
       if (current) {
-        await publishWalletUpdate(current, { direction: "debit", amount: body.amount, reason: result.entry.type });
+        await publishWalletUpdate(current, { direction: "debit", amount, reason: result.entry.type });
       }
     }
     return reply.code(200).send(publicSend(req, { ok: true, balance: result.balance, entry: toLedgerEntry(result.entry) }));
@@ -219,26 +228,34 @@ async function buildWalletService(opts: WalletBuildOptions): Promise<WalletServi
     const parsed = walletCreditSchema.safeParse(req.body);
     if (!parsed.success) return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "invalid credit payload");
     const body = parsed.data;
+    const amount = pad8(body.amount);
     const result = await move(
       {
         userId: body.userId,
-        amount: body.amount,
+        amount,
         type: body.type as MovementType,
         referenceType: body.referenceType,
         referenceId: body.referenceId ?? null,
         idempotencyKey: body.idempotencyKey,
       },
-      toMoney(body.amount),
+      toMoney(amount),
     );
     if (!result.ok) {
       const status =
-        result.code === "INSUFFICIENT_FUNDS" ? 422 : result.code === "IDEMPOTENCY_CONFLICT" ? 409 : 404;
-      return deny(reply, status, result.code ?? ERROR_CODES.INTERNAL_ERROR, result.message ?? "movement failed");
+        result.code === "INSUFFICIENT_FUNDS"
+          ? 422
+          : result.code === "IDEMPOTENCY_CONFLICT"
+            ? 409
+            : result.code === "WALLET_ERASED"
+              ? 403
+              : 404;
+      const code = result.code === "WALLET_ERASED" ? ERROR_CODES.FORBIDDEN : (result.code ?? ERROR_CODES.INTERNAL_ERROR);
+      return deny(reply, status, code, result.message ?? "movement failed");
     }
     if (!result.replayed) {
       const current = await repo.findWalletByUser(body.userId);
       if (current) {
-        await publishWalletUpdate(current, { direction: "credit", amount: body.amount, reason: result.entry.type });
+        await publishWalletUpdate(current, { direction: "credit", amount, reason: result.entry.type });
       }
     }
     return reply.code(200).send(publicSend(req, { ok: true, balance: result.balance, entry: toLedgerEntry(result.entry) }));
@@ -265,6 +282,9 @@ async function buildWalletService(opts: WalletBuildOptions): Promise<WalletServi
     if (!amount.ok) {
       return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, describeMoneyProblem(amount.problem));
     }
+    const normalisedAmount = pad8(amount.value!);
+    const wallet = await repo.findWalletByUser(body.userId);
+    if (wallet?.erasedAt) return deny(reply, 403, ERROR_CODES.FORBIDDEN, "wallet is erased");
     try {
       // the reward id is the journal reference, so a retried claim replays rather
       // than paying twice
@@ -274,7 +294,7 @@ async function buildWalletService(opts: WalletBuildOptions): Promise<WalletServi
         description: body.reason ?? "promotional reward",
         captureBalances: true,
         lines: [
-          { accountType: "USER_BONUS", userId: body.userId, amount: pad8(amount.value!) },
+          { accountType: "USER_BONUS", userId: body.userId, amount: normalisedAmount },
           // the contra: the house is the issuer, so the platform's equity
           // account is debited by the same amount
           { accountType: "PLATFORM_REVENUE", amount: pad8(amount.value!.negated()) },
@@ -293,20 +313,23 @@ async function buildWalletService(opts: WalletBuildOptions): Promise<WalletServi
           balance: balances.USER_MAIN,
           bonus: balances.USER_BONUS,
           direction: "credit",
-          amount: body.amount,
+          amount: normalisedAmount,
           reason: body.reason ?? "promotional reward",
         });
       }
       return publicSend(req, {
         created: result.created,
         // The retry moved nothing, so it must not credit anything again.
-        credited: result.created ? body.amount : "0",
+        credited: result.created ? normalisedAmount : "0",
         balance: balances.USER_MAIN,
         bonus: balances.USER_BONUS,
       });
     } catch (err) {
       if (err instanceof IdempotencyConflictError) {
         return deny(reply, 409, ERROR_CODES.IDEMPOTENCY_CONFLICT, err.message);
+      }
+      if (err instanceof Error && err.name === "WalletErasedError") {
+        return deny(reply, 403, ERROR_CODES.FORBIDDEN, "wallet is erased");
       }
       req.log.error({ err }, "bonus credit failed");
       return deny(reply, 502, ERROR_CODES.SERVICE_UNAVAILABLE, "bonus credit failed");
@@ -373,19 +396,20 @@ async function buildWalletService(opts: WalletBuildOptions): Promise<WalletServi
     return reply.code(200).send(publicSend(req, { items: items.map(toLedgerEntry) }));
   });
 
-  // GDPR right-to-erasure: financial ledger rows are retained for audit/compliance,
-  // and access is blocked at the auth layer (deleted users cannot authenticate).
-  //
-  // NOTE: this is currently an acknowledgement stub -- it does NOT mark the wallet
-  // closed or block further movements. Doing that needs a schema column and checks
-  // on every credit/debit path; see the outstanding-gaps report. Keeping the route
-  // here preserves the cascade contract, but callers must not treat 200 as proof
-  // that movements are blocked.
+  // GDPR right-to-erasure: close the wallet durably while retaining the
+  // financial ledger for audit/compliance. The wallet row is marked erased;
+  // ledger/journal/transaction history is never deleted, and further
+  // debit/credit attempts are refused by the movement path.
   app.delete("/internal/users/:userId", async (req, reply) => {
     if (!serviceAuthed(req)) return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "invalid service token");
-    const { userId: _userId } = req.params as { userId: string };
-    void _userId; // path param retained for the cascade contract; no wallet state yet
-    return reply.code(200).send(publicSend(req, { ok: true, retained: "ledger" }));
+    const { userId } = req.params as { userId: string };
+    const result = await repo.eraseWallet(userId);
+    return reply.code(200).send(publicSend(req, {
+      ok: true,
+      retained: "ledger",
+      erased: result.erased,
+      alreadyErased: result.alreadyErased,
+    }));
   });
 
   async function publishWalletUpdate(

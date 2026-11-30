@@ -9,8 +9,9 @@ name: Deploy
 #   GP_USER      - SSH user (key-only, no root login)
 #   GP_APP_DIR   - absolute directory on the VPS holding .env.production
 #                  (chmod 600), the compose files and the release scripts
-#   Recommended: GP_SSH_KNOWN_HOSTS (pinned host key; without it the first
-#   connection uses accept-new).
+#   Required: GP_SSH_KNOWN_HOSTS - pinned host key. The workflow refuses to
+#   connect without it and installs it on the VPS for deploy.sh's fail-closed
+#   pin check. There is no accept-new fallback.
 #   GHCR/private registry: GP_REGISTRY, GP_REGISTRY_USER, GP_REGISTRY_TOKEN.
 #   GP_REGISTRY is the registry namespace (for example ghcr.io/gp); the same
 #   namespace must be set as GP_IMAGE_REGISTRY in the VPS .env.production.
@@ -247,13 +248,12 @@ jobs:
           printf '%s\n' "$GP_SSH_KEY" > "$key"
           chmod 600 "$key"
           known="$ssh_dir/known_hosts"
-          if [ -n "$GP_SSH_KNOWN_HOSTS" ]; then
-            printf '%s\n' "$GP_SSH_KNOWN_HOSTS" > "$known"
-            strict=yes
-          else
-            : > "$known"
-            strict=accept-new
+          if [ -z "$GP_SSH_KNOWN_HOSTS" ]; then
+            echo '::error::GP_SSH_KNOWN_HOSTS is required; host-key pinning is mandatory'
+            exit 1
           fi
+          printf '%s\n' "$GP_SSH_KNOWN_HOSTS" > "$known"
+          strict=yes
           {
             printf 'Host gpssh\n'
             printf '  HostName %s\n' "$GP_HOST"
@@ -273,9 +273,16 @@ jobs:
           # Application source is never copied: the VPS runs published images.
           tar -cf - -C "$GITHUB_WORKSPACE" \
             scripts/deploy.sh scripts/rollback.sh scripts/backup-db.sh \
-            scripts/restore-db.sh scripts/restore-drill.sh infra \
+            scripts/restore-db.sh scripts/restore-drill.sh \
+            scripts/validate-env.mjs scripts/backup-offsite.sh infra \
             | ssh -F "$RUNNER_TEMP/gp-ssh/config" gpssh \
               "mkdir -p '$GP_APP_DIR/scripts' '$GP_APP_DIR/infra' && tar -xf - -C '$GP_APP_DIR'"
+
+          # The runner pin and the VPS pin are the same value. Install it as a
+          # 0600 file so deploy.sh can fail closed without the secret appearing
+          # in a remote command line.
+          printf '%s\n' "$GP_SSH_KNOWN_HOSTS" | ssh -F "$RUNNER_TEMP/gp-ssh/config" gpssh \
+            "umask 077; mkdir -p '$GP_APP_DIR/.ssh' && cat > '$GP_APP_DIR/.ssh/known_hosts'"
 
       - name: Deploy release
         id: deploy

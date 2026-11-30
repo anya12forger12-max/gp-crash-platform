@@ -150,7 +150,9 @@ def _rule_scorer(labels: dict[str, int] | None = None):
 
 def cmd_evasion(args: argparse.Namespace) -> int:
     """Measure detectability under each evasion transform."""
-    from .obfuscation import TRANSFORMS, measure_detectability
+    import os
+
+    from .obfuscation import measure_detectability
 
     data = generate(GeneratorConfig(n_players=args.players, days=args.days, seed=args.seed))
     labels = dict(zip(data["labels"]["user_id"], data["labels"]["behaviour"]))
@@ -158,16 +160,42 @@ def cmd_evasion(args: argparse.Namespace) -> int:
     frame = _synthetic_frame(data)
 
     results = measure_detectability(frame, _rule_scorer(labelled), labelled)
+    worst = max((r.recall_cost for r in results), default=0.0)
+    metrics = {
+        "evasion_recall_cost_max": round(worst, 6),
+        "evasion_transforms_tested": len(results),
+        "evasion_transforms_evaded": sum(1 for r in results if not r.survives),
+    }
+    for r in results:
+        metrics[f"evasion_recall_cost.{r.transform}"] = round(r.recall_cost, 6)
+        metrics[f"evasion_recall_after.{r.transform}"] = round(r.evaded_recall, 6)
+
+    gate_raw = os.environ.get("GODET_MAX_RECALL_COST", os.environ.get("DETECTION_MAX_RECALL_COST", ""))
+    gate = args.max_recall_cost
+    if gate_raw.strip():
+        try:
+            gate = float(gate_raw)
+        except ValueError:
+            print(f"FAIL: invalid recall-cost threshold {gate_raw!r}", file=sys.stderr)
+            return 2
+
     if args.json:
-        print(json.dumps([r.__dict__ | {"recall_cost": r.recall_cost, "survives": r.survives} for r in results], indent=2))
+        payload = {
+            "results": [r.__dict__ | {"recall_cost": r.recall_cost, "survives": r.survives} for r in results],
+            "metrics": metrics,
+            "threshold": {"max_recall_cost": gate},
+        }
+        print(json.dumps(payload, indent=2))
     else:
         print(f"{'transform':<20}{'recall before':>15}{'recall after':>14}{'cost':>9}  verdict")
         for r in sorted(results, key=lambda r: r.recall_cost, reverse=True):
             print(f"{r.transform:<20}{r.baseline_recall:>15.3f}{r.evaded_recall:>14.3f}{r.recall_cost:>+9.3f}  {'survives' if r.survives else 'EVADED'}")
+        print("\nmetrics:")
+        for k in sorted(metrics):
+            print(f"  {k}={metrics[k]}")
 
-    worst = max((r.recall_cost for r in results), default=0.0)
-    if args.max_recall_cost and worst > args.max_recall_cost:
-        print(f"\nFAIL: worst recall cost {worst:.3f} exceeds gate {args.max_recall_cost:.3f}", file=sys.stderr)
+    if gate and gate > 0 and worst > gate:
+        print(f"\nFAIL: worst recall cost {worst:.3f} exceeds gate {gate:.3f}", file=sys.stderr)
         return 1
     return 0
 

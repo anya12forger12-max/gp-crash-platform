@@ -8,6 +8,7 @@ export interface WalletRow {
   balance: Money;
   currency: string;
   version: number;
+  erasedAt: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -106,6 +107,8 @@ export interface WalletRepository {
     opts: { cursor?: string; limit: number; type?: string },
   ): Promise<{ items: WalletTxRow[]; nextCursor: string | null }>;
   findEntryByKey(idempotencyKey: string): Promise<WalletTxRow | null>;
+  /** Mark a wallet closed for GDPR erasure. Ledger rows remain retained. */
+  eraseWallet(userId: string): Promise<{ erased: boolean; alreadyErased: boolean }>;
 }
 
 const sel = "id, wallet_id, type, amount, balance_after, reference_type, reference_id, idempotency_key, created_at";
@@ -117,6 +120,7 @@ function rowToWallet(r: Record<string, unknown>): WalletRow {
     balance: toMoney(String(r.balance ?? "0")),
     currency: String(r.currency ?? "COIN"),
     version: Number(r.version ?? 0),
+    erasedAt: r.erased_at ? new Date(String(r.erased_at)).toISOString() : null,
     createdAt: new Date(String(r.created_at)).toISOString(),
     updatedAt: new Date(String(r.updated_at)).toISOString(),
   };
@@ -149,12 +153,12 @@ export class PgWalletRepository implements WalletRepository {
        -- reader that asks for the platform's credits currency. One place decides now.
        VALUES (gen_random_uuid(), $1, 0, 0, now(), now())
        ON CONFLICT (user_id) DO NOTHING
-       RETURNING id, user_id, balance, currency, version, created_at, updated_at`,
+       RETURNING id, user_id, balance, currency, version, erased_at, created_at, updated_at`,
       [userId],
     );
     if (res.rowCount === 0) {
       const existing = await this.pool.query(
-        `SELECT id, user_id, balance, currency, version, created_at, updated_at FROM wallets WHERE user_id = $1`,
+        `SELECT id, user_id, balance, currency, version, erased_at, created_at, updated_at FROM wallets WHERE user_id = $1`,
         [userId],
       );
       return rowToWallet(existing.rows[0] as Record<string, unknown>);
@@ -164,7 +168,7 @@ export class PgWalletRepository implements WalletRepository {
 
   async findWalletByUser(userId: string): Promise<WalletRow | null> {
     const res = await this.pool.query(
-      `SELECT id, user_id, balance, currency, version, created_at, updated_at FROM wallets WHERE user_id = $1`,
+      `SELECT id, user_id, balance, currency, version, erased_at, created_at, updated_at FROM wallets WHERE user_id = $1`,
       [userId],
     );
     return res.rows[0] ? rowToWallet(res.rows[0] as Record<string, unknown>) : null;
@@ -226,5 +230,16 @@ export class PgWalletRepository implements WalletRepository {
   async findEntryByKey(idempotencyKey: string): Promise<WalletTxRow | null> {
     const res = await this.pool.query(`SELECT ${sel} FROM wallet_transactions WHERE idempotency_key = $1`, [idempotencyKey]);
     return res.rows[0] ? rowToTx(res.rows[0] as Record<string, unknown>) : null;
+  }
+
+  async eraseWallet(userId: string): Promise<{ erased: boolean; alreadyErased: boolean }> {
+    const res = await this.pool.query<{ erased_at: Date | null }>(
+      `UPDATE wallets SET erased_at = now(), updated_at = now() WHERE user_id = $1 AND erased_at IS NULL RETURNING erased_at`,
+      [userId],
+    );
+    if (res.rowCount && res.rowCount > 0) return { erased: true, alreadyErased: false };
+    const existing = await this.pool.query<{ erased_at: Date | null }>(`SELECT erased_at FROM wallets WHERE user_id = $1`, [userId]);
+    if (existing.rowCount === 0) return { erased: false, alreadyErased: false };
+    return { erased: true, alreadyErased: true };
   }
 }
