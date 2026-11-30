@@ -8,6 +8,7 @@ import { ERROR_CODES, serviceTokenOk } from "@gp/shared-types";
 import { realtimeEnvSchema, type RealtimeEnv } from "./env.js";
 import { allowedOrigin, parseOrigins } from "./cors.js";
 import { HttpGameClient } from "./game-client.js";
+import { createRealtimeMetrics, type RealtimeMetrics } from "./metrics.js";
 import { buildRealtime, attachRedisAdapter, type RealtimeHandle } from "./realtime.js";
 import type { SessionStore } from "./auth.js";
 
@@ -35,6 +36,8 @@ export interface BuildRealtimeServiceOptions {
   checkResponsibleGaming?: typeof checkResponsibleGaming;
   /** Session-liveness store; production uses a dedicated Redis connection. */
   sessionStore?: SessionStore;
+  /** Shared with the socket layer so /metrics reports the same registry. */
+  metrics?: RealtimeMetrics;
 }
 
 export async function buildRealtimeService(opts: BuildRealtimeServiceOptions): Promise<{
@@ -43,6 +46,7 @@ export async function buildRealtimeService(opts: BuildRealtimeServiceOptions): P
   close: () => Promise<void>;
 }> {
   const env = opts.env;
+  const metrics = opts.metrics ?? createRealtimeMetrics();
   const app = Fastify({ logger: env.LOG_LEVEL !== "silent" });
   registerErrorHandler(app as any);
   const corsOrigins = parseOrigins(env.CORS_ORIGIN, env.NODE_ENV === "production");
@@ -79,6 +83,7 @@ export async function buildRealtimeService(opts: BuildRealtimeServiceOptions): P
     // believes it configured enforcement it never reached
     checkResponsibleGaming: opts.checkResponsibleGaming,
     sessionStore,
+    metrics,
   });
 
   let adapter: { pub: ReturnType<typeof attachRedisAdapter>["pub"]; sub: ReturnType<typeof attachRedisAdapter>["sub"] } | null =
@@ -89,6 +94,10 @@ export async function buildRealtimeService(opts: BuildRealtimeServiceOptions): P
   }
 
   app.get("/health", async () => ({ status: "ok", service: "realtime" }));
+
+  app.get("/metrics", async (_req, reply) => {
+    return reply.type("text/plain; version=0.0.4; charset=utf-8").send(metrics.registry.render());
+  });
 
   app.get("/ready", async (_req, reply) => {
     // ready means: we can accept a socket *and* the event bus is wired. A service

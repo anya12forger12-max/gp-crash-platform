@@ -1,6 +1,6 @@
 # Prometheus for the GP production stack.
 # All targets are internal gp-network names; nothing here is publicly exposed.
-# Health probes go through blackbox-exporter until services expose /metrics.
+# Health probes cover every service; game and realtime also expose /metrics.
 
 global:
   scrape_interval: 15s
@@ -58,6 +58,14 @@ scrape_configs:
         target_label: instance
       - target_label: __address__
         replacement: blackbox-exporter:9115
+
+  - job_name: gp-game
+    static_configs:
+      - targets: ["game:3003"]
+
+  - job_name: gp-realtime
+    static_configs:
+      - targets: ["realtime:3010"]
 
   - job_name: blackbox-exporter
     static_configs:

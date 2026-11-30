@@ -28,6 +28,7 @@ import {
 import { allowedOrigin, parseOrigins } from "./cors.js";
 import type { RealtimeEnv } from "./env.js";
 import { HttpGameClient, isValidAmount, isValidBetId, type GameClient } from "./game-client.js";
+import { createRealtimeMetrics, type RealtimeMetrics } from "./metrics.js";
 import {
   PROTOCOL_EVENT,
   ReqIdCache,
@@ -190,6 +191,8 @@ export interface RealtimeOptions {
   now?: () => number;
   /** Injectable for the Aviator adapter's read-only Auth/Wallet hydration. */
   fetchImpl?: typeof fetch;
+  /** Shared metrics registry; tests can inject one and assert per-node deltas. */
+  metrics?: RealtimeMetrics;
   /** Injectable cross-instance state replication (tests can use an in-memory bus). */
   stateFanout?: LegacyStateFanout;
   logger?: { info: (o: unknown, m?: string) => void; warn: (o: unknown, m?: string) => void; error: (o: unknown, m?: string) => void; debug: (o: unknown, m?: string) => void };
@@ -272,6 +275,7 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
   const { env, game, eventBus } = opts;
   const now = opts.now ?? (() => Date.now());
   const log = opts.logger ?? console;
+  const metrics = opts.metrics ?? createRealtimeMetrics();
   const fetchImpl = opts.fetchImpl ?? fetch;
   const feed = new BoundedFeed(env.FEED_MAX);
   const chatHistory: Array<{ username: string; text: string; at: number }> = [];
@@ -307,6 +311,11 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
     : opts.httpServer
       ? new Server(opts.httpServer, { cors: socketCors })
       : new Server({ cors: socketCors });
+
+  /** Gauge is derived from Socket.io's room membership, never incremented by hand. */
+  const syncRoomGauge = (): void => {
+    metrics.activeSockets(GAME_ROOM, io.sockets.adapter.rooms.get(GAME_ROOM)?.size ?? 0);
+  };
 
   /**
    * The legacy Aviator client translates game frames, not platform rules: it
@@ -421,6 +430,8 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
   });
 
   io.on("connection", (socket) => {
+    metrics.socketOpened();
+    syncRoomGauge();
     // A legacy socket has no identity until `enterRoom` supplies a valid cert.
     const identity = socket.data.identity as SocketIdentity | undefined;
     const avatar = identity?.userId ?? `pending:${socket.id}`;
@@ -459,6 +470,7 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
     socket.on("disconnect", () => {
       clearInterval(heartbeat);
       socket.offAny(onAny);
+      syncRoomGauge();
     });
 
     /**
@@ -610,6 +622,7 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
     // ---- canonical socket: authenticated on handshake ----
     const player = identity as SocketIdentity;
     void socket.join(GAME_ROOM);
+    syncRoomGauge();
     void socket.join(`user:${player.userId}`);
 
     socket.emit(SERVER_EVENTS.hello, {

@@ -21,6 +21,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import { EventBus } from "@gp/event-bus";
 import type { GameEnv } from "./env.js";
+import { createGameMetrics, type GameMetrics } from "./metrics.js";
 import type { GameRepository, BetRow, RoundRow, ServerSeedRow, BlackjackHandRow, PokerTableRow, InstantPayoutRow, BetPanel, AutoBetSessionRow } from "./repo.js";
 import { CANCELLED_MULTIPLIER } from "./engine.js";
 import type { CrashRoundEngine, PublishEvent } from "./engine.js";
@@ -31,6 +32,11 @@ import {
   settlementEvent,
   type SettlementOutboxItem,
 } from "./settlement-outbox.js";
+import {
+  REVEAL_OUTBOX_KEY,
+  parseRevealOutboxItem,
+  revealEvent,
+} from "./reveal-outbox.js";
 import { pad8, stakePayout, type GameRegistry } from "./engines/index.js";
 import type { WalletClient, WalletMoveResult } from "./wallet.js";
 import {
@@ -89,6 +95,8 @@ export interface GameBuildOptions {
   engine: CrashRoundEngine;
   wallet: WalletClient;
   publish?: PublishEvent;
+  /** Shared with the round engine so /metrics reports the same registry. */
+  metrics?: GameMetrics;
 }
 
 function denom(reply: FastifyReply, status: number, code: string, message: string, details?: unknown): FastifyReply {
@@ -367,6 +375,7 @@ function isUniqueViolation(err: unknown): boolean {
 
 export async function buildGameService(opts: GameBuildOptions): Promise<FastifyInstance> {
   const { env, repo, redis, engine, wallet } = opts;
+  const metrics = opts.metrics ?? createGameMetrics();
   const registry = opts.registry;
   // One shared EventBus for the fallback path. Building a new bus per publish
   // created 4 Redis connections per event (producer/consumer/pub/sub), which
@@ -926,9 +935,13 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
     return row;
   };
 
-  // ---------- health ----------
+  // ---------- health / metrics ----------
   app.get("/health", async (_req, reply) => {
     return reply.code(200).send({ status: "ok", service: "game" });
+  });
+
+  app.get("/metrics", async (_req, reply) => {
+    return reply.type("text/plain; version=0.0.4; charset=utf-8").send(metrics.registry.render());
   });
 
   // ---------- public: games ----------
@@ -2471,6 +2484,7 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
       }
       throw err;
     }
+    metrics.stake(amount, game.code);
     await engine.addLiveBet(round.roundId, { betId, userId: body.userId, amount, autoCashout, status: "placed" });
     await publish("bet.placed", {
       betId,
@@ -2576,9 +2590,26 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
     }
 
     // Two panels are allowed, but the combined active stake may never exceed
-    // maxBet, and one panel may own at most one active session.
+    // maxBet, and one panel may own at most one active session. A retry of the
+    // same create must return the original session instead of a 409: callers
+    // that timed out after the write otherwise lose the session id and cannot
+    // stop what they just started.
     const active = (await repo.listAutoSessions(userId)).filter((s) => s.status === "active");
-    if (active.some((s) => s.panel === body.panel)) {
+    const duplicate = active.find((s) => s.panel === body.panel);
+    if (duplicate) {
+      const sameMoney = (a: Money | null, b: Money | null): boolean =>
+        a === null ? b === null : b !== null && toDecimal(a).eq(toDecimal(b));
+      const sameRequest =
+        sameMoney(duplicate.amount, amount) &&
+        sameMoney(duplicate.autoCashout, body.autoCashout ?? null) &&
+        sameMoney(duplicate.targetMultiplier, body.targetMultiplier ?? null) &&
+        duplicate.roundsTotal === body.rounds &&
+        duplicate.stopOnLoss === (body.stopOnLoss ?? false) &&
+        sameMoney(duplicate.stopProfit, body.stopProfit ?? null) &&
+        sameMoney(duplicate.balanceBelow, body.stopRules?.balanceBelow ?? null) &&
+        sameMoney(duplicate.singleWinAbove, body.stopRules?.singleWinAbove ?? null) &&
+        sameMoney(duplicate.totalLossLimit, body.stopRules?.totalLossLimit ?? null);
+      if (sameRequest) return pub(reply, { session: autoSessionView(duplicate) });
       return denom(reply, 409, ERROR_CODES.DUPLICATE, "an active session already exists for this panel");
     }
     const combined = active.reduce((sum, s) => sum.plus(toDecimal(s.amount)), toDecimal(amount));
@@ -2617,8 +2648,15 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
     if (session.userId !== userId) {
       return denom(reply, 403, ERROR_CODES.FORBIDDEN, "session belongs to another user");
     }
+    // Stop is an idempotent transition to a terminal state: a replay after a
+    // lost response returns the same session, not a conflict.
+    if (session.status !== "active") return pub(reply, { session: autoSessionView(session) });
     const stopped = await repo.stopAutoSession(id, "stopped", "user_stop");
-    if (!stopped) return denom(reply, 409, ERROR_CODES.DUPLICATE, "session is no longer active");
+    if (!stopped) {
+      const current = await repo.getAutoSession(id);
+      if (current && current.userId === userId) return pub(reply, { session: autoSessionView(current) });
+      return denom(reply, 409, ERROR_CODES.DUPLICATE, "session is no longer active");
+    }
     return pub(reply, { session: autoSessionView(stopped) });
   });
 
@@ -2749,6 +2787,32 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
       }
     }
     return pub(reply, { replayed, failed, pending: await redis.llen(SETTLEMENT_OUTBOX_KEY) });
+  });
+
+  app.post("/internal/reveals/replay", async (req, reply) => {
+    if (!serviceAuthed(req)) return denom(reply, 401, ERROR_CODES.UNAUTHORIZED, "invalid service token");
+    const items = await redis.lrange(REVEAL_OUTBOX_KEY, 0, -1);
+    let replayed = 0;
+    let failed = 0;
+    for (const raw of items) {
+      const item = parseRevealOutboxItem(raw);
+      if (!item) {
+        failed++;
+        app.log.error({ raw }, "skipping malformed reveal outbox item");
+        continue;
+      }
+      try {
+        // The seed is already disclosed in the DB. Consumers dedupe reveal
+        // frames by roundId; replay must never create a second seed or round.
+        await publish("round.revealed", revealEvent(item));
+        await redis.lrem(REVEAL_OUTBOX_KEY, 1, raw);
+        replayed++;
+      } catch (err) {
+        failed++;
+        app.log.error({ err, roundId: item.roundId }, "reveal outbox replay failed; item retained");
+      }
+    }
+    return pub(reply, { replayed, failed, pending: await redis.llen(REVEAL_OUTBOX_KEY) });
   });
 
   app.post("/internal/payouts/replay", async (req, reply) => {

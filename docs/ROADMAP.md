@@ -352,8 +352,13 @@ before engineering begins; see `RG-06` and the provisioning blockers.
 
 ### P1.4 Fairness seed lifecycle and round audit (`PF-01/04/08`, `GM-08/13/16`)
 
-**State: in progress / pending integration.** Concurrent agents own
-`services/game` and `apps/web`.
+**State: core implementation landed; integration and hardening still pending.**
+Fresh per-round seed, hash-before-betting, post-settlement reveal, the legal
+transition guard with append-only round audit, verification masking and active-
+round rotation refusal are implemented and unit-tested. Outstanding: durable
+reconciliation of `round.revealed` publication, seed-lifecycle audit rows and
+secret storage outside the application DB (human/KMS decision). Do not touch
+the canonical state names without a recorded decision.
 
 - **Files/components:** `packages/shared-types/src/fairness.ts` (single formula
   source); `services/game/src/engine.ts` (fresh per-round seed tuple, hash before
@@ -395,16 +400,17 @@ plan do not substitute for certification. See
   drill runbooks with evidence and sign-off templates. **No drill was executed
   by the assurance agent.**
 - `infra/prometheus/alerts.yml` — clearly marked **candidate** RTP drift,
-  rounds/min collapse, tick latency and connection-surge expressions. The
-  required metrics **do not exist yet**; these rules are not live monitoring,
-  carry `candidate="true"`, and must not be routed to a pager.
+  rounds/min collapse, tick latency and connection-surge expressions. Game
+  (`/metrics` on :3003) and realtime (`/metrics` on :3010) now emit the named
+  series and Prometheus scrapes both; thresholds are still uncalibrated, so
+  these rules remain non-live, carry `candidate="true"`, and must not be routed
+  to a pager.
 
 ### Still pending
 
-- `AD-05`/`AD-14`/`GM-18`: instrument `services/game` and `services/realtime`
-  with the counters/histograms named beside the candidate rules, validate
-  thresholds against a real demo baseline, then remove the candidate label. No
-  alert is claimed live until then.
+- `AD-05`/`AD-14`/`GM-18`: instrumentation is delivered; validate thresholds
+  against a real demo baseline, then remove the candidate label. No alert is
+  claimed live until then.
 - `GM-17`/`GM-21`/`RT-15`/`AD-15`: execute a thousands-of-bettors load run and
   the signed drills only in an approved environment; capture output from
   [tests/performance](../tests/performance/README.md) and the runbooks.

@@ -126,6 +126,31 @@ describe("Aviator conformance", () => {
     await app.close();
   });
 
+  it("replays identical create and stop requests with the original session", async () => {
+    const { app } = await build();
+    const payload = {
+      panel: "f", amount: "20", rounds: 3, autoCashout: "2.00",
+      stopRules: { totalLossLimit: "50" },
+    };
+    const first = await app.inject({ method: "POST", url: "/v1/games/crash/auto-sessions", headers: auth, payload });
+    expect(first.statusCode).toBe(200);
+    const id = first.json().data.session.id as string;
+    const replay = await app.inject({ method: "POST", url: "/v1/games/crash/auto-sessions", headers: auth, payload });
+    expect(replay.statusCode).toBe(200);
+    expect(replay.json().data.session.id).toBe(id);
+
+    const stopUrl = `/v1/games/crash/auto-sessions/${id}/stop`;
+    const stopped = await app.inject({ method: "POST", url: stopUrl, headers: auth });
+    expect(stopped.statusCode).toBe(200);
+    const stopReplay = await app.inject({ method: "POST", url: stopUrl, headers: auth });
+    expect(stopReplay.statusCode).toBe(200);
+    expect(stopReplay.json().data.session.id).toBe(id);
+    expect(stopReplay.json().data.session.status).toBe("stopped");
+    const list = await app.inject({ method: "GET", url: "/v1/games/crash/auto-sessions", headers: auth });
+    expect(list.json().data.items).toHaveLength(1);
+    await app.close();
+  });
+
   it("enforces the combined cap across two different users' panels on the same user", async () => {
     const { app } = await build();
     await repo.createAutoSession({
