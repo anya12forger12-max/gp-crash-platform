@@ -20,6 +20,7 @@ paths before reusing them on another machine. No live credentials, keystore,
 | `gp-launch-audit-runtime.sh.example` | Sanitized service launcher template. All secrets are `REPLACE_WITH_*` placeholders; the executable launcher stays outside version control. |
 | `gp-nginx-8444.conf` | Public listener with case-insensitive admin-route block and WebSocket proxying. |
 | `gp-configure-payment.sh` | Opt-in payment activation helper. Refuses missing, `http://`, localhost, or placeholder payout URLs so payment stays fail-closed. |
+| `gp-disable-stale-admins.mjs` | Disables and re-hashes superadmins other than the seeded one. Run with `--apply` only after reviewing the dry run; refuses a secrets file that is not mode 600/400. |
 | `env/gp-payment.env.example` | Payout provider env template; never commit a filled copy. |
 | `gp-verify-physical-device.sh` | Verifies the signed APK on a physical device; ignores emulators unless a serial is explicitly supplied. |
 | `device-verify/` | CDP helpers for the pointer and REST/realtime checks used by the device verifier. |

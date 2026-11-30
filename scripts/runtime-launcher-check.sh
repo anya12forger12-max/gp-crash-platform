@@ -15,6 +15,7 @@ START_RUNTIME="$ROOT/ops/gp-start-runtime.sh"
 GATEWAY_WATCHDOG="$ROOT/ops/gp-gateway-watchdog.sh"
 SERVICES_WATCHDOG="$ROOT/ops/gp-services-watchdog.sh"
 UNIT="$ROOT/ops/systemd/gp-runtime.service"
+STALE_ADMINS="$ROOT/ops/gp-disable-stale-admins.mjs"
 SECRET_KEYS=(
   ADMIN_JWT_SECRET JWT_ACCESS_SECRET JWT_REFRESH_SECRET OTP_HASH_KEY
   SERVICE_TOKEN SEED_ADMIN_EMAIL SEED_ADMIN_PASSWORD
@@ -101,6 +102,19 @@ done
 grep -q 'flock -n 9' "$CONFIGURE" || {
   printf '  payment configuration wrapper is not locked\n'; fail=1;
 }
+if [ ! -f "$STALE_ADMINS" ]; then
+  printf '  stale-admin rotation script MISSING\n'; fail=1
+else
+  grep -q 'includes("--apply")' "$STALE_ADMINS" || {
+    printf '  stale-admin rotation has no explicit --apply step\n'; fail=1;
+  }
+  grep -q 'mode & 0o077' "$STALE_ADMINS" || {
+    printf '  stale-admin rotation accepts a world-readable secrets file\n'; fail=1;
+  }
+  grep -q 'randomBytes(32)' "$STALE_ADMINS" || {
+    printf '  stale-admin rotation keeps a guessable password on re-enable\n'; fail=1;
+  }
+fi
 
 all_services=$(GP_LAUNCH_DRY_RUN=1 bash "$EXAMPLE")
 if ! printf '%s\n' "$all_services" | grep -qx payment; then

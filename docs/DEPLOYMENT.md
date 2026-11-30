@@ -7,6 +7,12 @@ the legal/compliance items in the root [README.md](../README.md) and by the
 manual steps at the end of this document. See
 [DEPLOYMENT_REPORT.md](../DEPLOYMENT_REPORT.md) for current status.
 
+A separate **demo runtime** is live and must not be confused with the production
+deployment described here: public APK downloads, a backend-free static demo and
+a local backend behind an ephemeral Quick Tunnel with the stable
+`gateway-url.txt` pointer. It has no domain, TLS certificate, payment provider
+or real money, and recovery is documented in [../ops/README.md](../ops/README.md).
+
 This document details the concrete plan that implements the options sketched in
 [specs/09_DEPLOYMENT.md](specs/09_DEPLOYMENT.md). The infrastructure and
 workflow files are owned by the infrastructure agent; treat paths here as the
