@@ -3,9 +3,10 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <!--
-        Release-only: cleartext is disabled and the private gateway CA is
-        trusted, so the APK talks HTTPS to the local gateway. The debug source
-        set keeps cleartext on for the http://10.0.2.2:8080 emulator workflow.
+        Release-only: cleartext is disabled. The private gateway CA is trusted
+        only for the local gateway hosts (localhost/192.168.1.42), never for
+        OTA, download or other HTTPS hosts. The debug source set keeps cleartext
+        on for the http://10.0.2.2:8080 emulator workflow.
     -->
     <application
         android:allowBackup="false"

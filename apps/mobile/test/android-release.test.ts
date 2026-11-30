@@ -70,6 +70,18 @@ describe("Android release architecture", () => {
     expect(networkConfig).toContain("@raw/gateway_ca");
   });
 
+  it("scopes the private gateway CA to the local gateway hosts", () => {
+    const networkConfig = read("apps/mobile/android/app/src/release/res/xml/network_security_config.xml");
+    const base = networkConfig.match(/<base-config[\s\S]*?<\/base-config>/)?.[0] ?? "";
+    const scoped = networkConfig.match(/<domain-config[\s\S]*?<\/domain-config>/)?.[0] ?? "";
+    expect(base).toContain('<certificates src="system" />');
+    expect(base).not.toContain("@raw/gateway_ca");
+    expect(scoped).toContain("@raw/gateway_ca");
+    for (const host of ["localhost", "192.168.1.42"]) {
+      expect(scoped).toContain(`<domain includeSubdomains="false">${host}</domain>`);
+    }
+  });
+
   it("downloads Gradle from the canonical, checksummed distribution", () => {
     const wrapper = read("apps/mobile/android/gradle/wrapper/gradle-wrapper.properties");
     expect(wrapper).toContain(
