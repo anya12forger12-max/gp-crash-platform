@@ -82,7 +82,10 @@ describe("prompt 1 player REST adapter", () => {
       nonce: roundNumber,
       crashPoint: "2.50",
     });
-    await repo.setRoundStatus(row.id, status);
+    // Test-only setup: seed the durable row in the requested state. The public
+    // setter enforces the game's real lifecycle; these fixtures start directly
+    // at the state under test.
+    await repo.forceRoundStatus(row.id, status);
     if (createdAt) row.createdAt = createdAt;
     return { row, serverSeed };
   }
