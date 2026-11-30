@@ -3,7 +3,7 @@ import type { EventEnvelope } from "@gp/event-bus";
 import { FakeAdminRiskRepository } from "./fake-repo.js";
 import { abnormalWinFlagId, onBetSettled } from "../src/risk-events.js";
 
-const event = (payload: Record<string, unknown>): EventEnvelope => ({
+const event = (payload: Record<string, unknown>): EventEnvelope<Record<string, unknown>> => ({
   id: "event-1",
   type: "bet.settled",
   payload,
