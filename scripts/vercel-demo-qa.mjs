@@ -21,6 +21,10 @@ check("nav", ["Home", "Games", "Live Casino", "Promotions", "VIP Club"].every((l
 await page.getByRole("button", { name: /explore games/i }).click();
 await page.waitForTimeout(800);
 check("six demo cards", await page.getByRole("button", { name: "Play Demo" }).count() >= 6);
+const gamesText = await page.locator("body").innerText();
+check("slot game name", gamesText.includes("Slot Machines"));
+check("welcome promotion", gamesText.includes("Welcome Bonus"));
+check("events promotion", gamesText.includes("Special Events"));
 await page.getByRole("button", { name: "Play Demo" }).first().click();
 check("demo toast", /simulated credits only/i.test(await page.locator("body").innerText()));
 const money = requests.filter((u) => /deposit|withdraw|bet|cashout|payment/i.test(u) && !u.includes("favicon"));
