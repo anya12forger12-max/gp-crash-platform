@@ -2,42 +2,19 @@
 
 **These scripts are evidence generators, not proof of production readiness.**
 Nothing here deploys, moves money, opens a wallet, or contacts a remote service.
-A passing run is one input to a release decision; the legal, provisioning and
-operational gates in [DEPLOYMENT_REPORT.md](../../DEPLOYMENT_REPORT.md) and
-[PROVISIONING.md](../../docs/PROVISIONING.md) still apply. The platform remains
-**not deployed / NO-GO**.
+A passing run is one input to a release decision; the current verification and
+operational gates in [REMEDIATION_PLAN.md](../../docs/REMEDIATION_PLAN.md) and the
+human-gated inputs in [TODO_HUMAN.md](../../docs/TODO_HUMAN.md) still apply. The
+platform remains **not deployed / NO-GO**.
 
 ## Scripts
 
 | Script | Purpose | Network? |
 |---|---|---|
-| [`load-check.mjs`](load-check.mjs) | Conservative HTTP probe for a local/approved staging target | Yes, only to the explicit target |
 | [`rtp-simulation.mjs`](rtp-simulation.mjs) | Deterministic 10k/100k/1M crash RTP convergence check | No |
 | [`replay-verifier.mjs`](replay-verifier.mjs) | Seed commitment → reveal → crash-point replay check | No |
 | [`fairness-local.mjs`](fairness-local.mjs) | Shared adapter: imports the real fairness source when possible, otherwise the documented local reimplementation | No |
 | [`fixtures/replay.example.json`](fixtures/replay.example.json) | Synthetic fixture with a known hash and crash point (timestamps are illustrative, not real events) | No |
-
-## Conservative HTTP probe
-
-[`load-check.mjs`](load-check.mjs) uses Node's built-in `fetch` and has no
-dependencies:
-
-```bash
-node tests/performance/load-check.mjs
-BASE_URL=http://127.0.0.1:8080 RPS=2 DURATION_SECONDS=10 node tests/performance/load-check.mjs
-node tests/performance/load-check.mjs --help
-```
-
-Defaults: `BASE_URL=http://127.0.0.1:8080`, `TARGET_PATH=/health`, `RPS=2`,
-`DURATION_SECONDS=10`, `REQUEST_TIMEOUT_MS=3000`, `MAX_ERROR_RATE=0.05`.
-It reports `p50Ms`, `p95Ms`, `p99Ms`, `errorRate` and status counts as JSON,
-and exits non-zero if the error rate exceeds the threshold.
-
-The guard refuses non-local hosts (anything other than loopback, `localhost`,
-`.localhost`, `.test` or `.local`) unless `ALLOW_PROD_LOAD=1` is set. Setting
-that flag is not approval by itself: uncontrolled or unannounced production
-load is forbidden. Use a staging environment and coordinate with the on-call
-owner before raising `RPS` or duration.
 
 ## Deterministic RTP simulation
 

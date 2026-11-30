@@ -18,5 +18,5 @@ or production services are involved.
 | [Rate-limit / connection surge](rate-limit-connection-surge.md) | Handshake flood and 429 behaviour |
 
 Evidence generators: [tests/performance](../../tests/performance/README.md)
-(`load-check.mjs`, `rtp-simulation.mjs`, `replay-verifier.mjs`). These are
+(`rtp-simulation.mjs`, `replay-verifier.mjs`). These are
 evidence generators, not proof of production readiness.

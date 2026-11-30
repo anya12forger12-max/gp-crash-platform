@@ -271,13 +271,13 @@ month, and it will have taken player losses in between.
 
 **Status: plan only. Nothing here authorises a deploy, and the Phase 50 / root
 README verdict remains NOT DEPLOYED / NO-GO.** This section sequences the
-Priority 1 and Priority 2 gaps in [AVIATOR_GAP_ANALYSIS.md](AVIATOR_GAP_ANALYSIS.md)
-without erasing the earlier roadmap, whose compliance dependencies still govern
-everything below. Sources of constraint:
+Priority 1 and Priority 2 gaps recorded in
+[DECISIONS.md](DECISIONS.md) without erasing the earlier roadmap, whose
+compliance dependencies still govern everything below. Sources of constraint:
 [shared contracts](specs/00_shared_contracts.md),
 [deployment spec](specs/09_DEPLOYMENT.md),
-[deployment report](../DEPLOYMENT_REPORT.md),
-[provisioning inputs](PROVISIONING.md), the version-control and admin-financial
+[current verification status](REMEDIATION_PLAN.md),
+[human-gated inputs](TODO_HUMAN.md), the version-control and admin-financial
 governing prompts, and the 2026-11-28 scope override in
 [DECISIONS.md](DECISIONS.md).
 
@@ -378,7 +378,7 @@ before engineering begins; see `RG-06` and the provisioning blockers.
 responsible-gambling controls, RNG certification, segregation of player funds,
 tax/audit treatment and store policy are external. Evidence generators in this
 plan do not substitute for certification. See
-[PROVISIONING.md](PROVISIONING.md) §5.
+[TODO_HUMAN.md](TODO_HUMAN.md) §G.
 
 ## Priority 2 — assurance and operations
 
@@ -408,7 +408,7 @@ plan do not substitute for certification. See
 - `GM-17`/`GM-21`/`RT-15`/`AD-15`: execute a thousands-of-bettors load run and
   the signed drills only in an approved environment; capture output from
   [tests/performance](../tests/performance/README.md) and the runbooks.
-  The conservative `load-check.mjs` run is not a 10k-socket proof.
+  Offline RTP/replay evidence is not a 10k-socket proof.
 - `BT-16`/`WL-14`: race/property tests at the crash boundary (manual cash-out
   versus tick/crash) and wallet chaos/duplicate-response tests. No real money.
 - `GM-03/09`/`BT-15`/`RT-17`: legal state model (`PREPARE/BETTING/FLYING/
@@ -427,13 +427,13 @@ plan do not substitute for certification. See
 | Typecheck | `pnpm -r typecheck` | No errors |
 | Unit tests | `pnpm -r test` | All passing |
 | Combined checks | `pnpm check:all` | Static gates and integration suite passing |
-| Audit | `pnpm audit --audit-level=high` | No high/critical findings. **PASS on the current tree** (0 advisories); the historical post-revert failure with 112 findings is recorded in [DEPLOYMENT_REPORT.md](../DEPLOYMENT_REPORT.md) |
+| Audit | `pnpm audit --audit-level=high` | No high/critical findings. The current verification status is recorded in [REMEDIATION_PLAN.md](REMEDIATION_PLAN.md) |
 | Migration check | `pnpm migrate:check` plus `bash scripts/migration-naming-check.sh` | Backward-compatible, timestamp-named, down steps present |
 | Protocol compatibility | `pnpm --filter @gp/shared-types test` and the socket compatibility test in `scripts/integration-test.sh` | Both dialects pass; `reqId`/snapshot/Origin assertions included |
 | Seed non-leak | Fairness tests plus `node tests/performance/replay-verifier.mjs --fixture tests/performance/fixtures/replay.example.json` | Hash visible before reveal; plaintext only after crash/settle; replay matches |
 | Dual-panel settlement | Integration tests for `f`/`s` panels and combined cap in `scripts/integration-test.sh` | Independent settlement, no cap bypass, idempotent replay |
 | RTP simulation | `node tests/performance/rtp-simulation.mjs` | `pass: true` at 1M rounds, stage tolerances met, formula cross-check matched |
-| Load/drill evidence | Local `node tests/performance/load-check.mjs` plus signed runbooks in [docs/assurance/](assurance/README.md) | Approved run recorded; no production target without written approval |
+| Load/drill evidence | Approved external harness plus signed runbooks in [docs/assurance/](assurance/README.md) | Approved run recorded; no production target without written approval |
 
 Every gate is a record, not a deployment instruction. The dependency audit now
 passes on the current tree, but the manual provisioning inputs, missing load/drill

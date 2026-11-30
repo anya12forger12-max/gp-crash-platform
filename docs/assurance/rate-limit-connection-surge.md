@@ -10,17 +10,16 @@ This drill does **not** satisfy the 10,000-socket load requirement.
 
 ## Preconditions
 
-- Local or explicitly approved staging target only. The load probe refuses
-  non-local hosts unless `ALLOW_PROD_LOAD=1`, which is not approval by itself.
-- Written coordination with the on-call owner for any non-local run; none is
-  granted by this document.
-- Baseline latency/error rate from a short `load-check.mjs` run.
+- Local or explicitly approved staging target only. Any non-local target needs
+  written coordination with the on-call owner, which this document does not
+  grant.
+- A conservative latency/error-rate baseline captured by an approved harness.
+  No HTTP load-probe script is bundled with these evidence generators.
 
 ## Safe demo steps / manual walkthrough
 
-1. Establish the conservative baseline:
-   `node tests/performance/load-check.mjs --help`, then
-   `BASE_URL=http://127.0.0.1:8080 RPS=2 DURATION_SECONDS=10 node tests/performance/load-check.mjs`.
+1. Establish the conservative baseline with an approved external harness against
+   a throwaway local stack; record the target, rate, duration and status counts.
 2. Walk through the rate-limit matrix on paper: login 10/min per IP, gameplay
    60/min per user, admin 120/min per IP (see the admin-financial security
    prompt).
@@ -42,7 +41,7 @@ This drill does **not** satisfy the 10,000-socket load requirement.
 
 ## Evidence to capture
 
-- `load-check.mjs` JSON output with target, RPS, duration and status counts.
+- Approved harness output with target, RPS, duration and status counts.
 - 429 response samples with retry headers (redacted of tokens).
 - Socket handshake success/rejection counts and reconnect snapshot evidence.
 - On-call approval record for any non-local run (none here).
