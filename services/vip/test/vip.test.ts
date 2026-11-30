@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach } from "vitest";
 import { vipEnvSchema, type VipEnv } from "../src/env.js";
 import { buildVipService } from "../src/app.js";
 import { FakeVipRepository } from "./fake-repo.js";
-import { currentTier, loyaltyFor, progressTo, rakebackFor } from "../src/vip.js";
+import { currentTier, houseEdgeFor, loyaltyFor, progressTo, rakebackFor } from "../src/vip.js";
 import { defaultTiers } from "../src/tiers.js";
 import { DEFAULT_TIERS } from "./fake-repo.js";
 
@@ -52,6 +52,13 @@ describe("tier maths", () => {
     expect(rakebackFor("-5", "2.00")).toBe("0");
     expect(loyaltyFor("2.00000000", "0.20")).toBe("0.40000000");
     expect(loyaltyFor("0", "0.20")).toBe("0");
+  });
+
+  it("derives the retained house edge from stake minus payout", () => {
+    expect(houseEdgeFor("100", "0")).toBe("100.00000000");
+    expect(houseEdgeFor("100", "60")).toBe("40.00000000");
+    expect(houseEdgeFor("100", "100")).toBe("0");
+    expect(houseEdgeFor("100", "150")).toBe("0");
   });
 });
 
