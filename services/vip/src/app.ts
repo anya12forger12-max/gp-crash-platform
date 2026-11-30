@@ -182,9 +182,9 @@ export async function buildVipService(deps: VipAppDeps): Promise<FastifyInstance
         // re-uses the same key (wallet replays if the first credit committed).
         return deny(reply, 502, ERROR_CODES.SERVICE_UNAVAILABLE, "wallet rejected the credit");
       }
-      await repo.markClaimCredited(pending.id);
-      await repo.subtractRakebackAccrued(userId, pending.amount);
-      await repo.addLoyaltyCoins(userId, pending.loyaltyCoins);
+      // Commit status, accrual and coins together. If this fails, the claim
+      // stays pending and the retry replays the same wallet key.
+      await repo.settleClaim({ id: pending.id, userId });
       return reply.code(200).send(
         success({ claimed: pending.amount, loyaltyCoins: pending.loyaltyCoins }, reqId(req)),
       );
@@ -230,9 +230,7 @@ export async function buildVipService(deps: VipAppDeps): Promise<FastifyInstance
       return deny(reply, 502, ERROR_CODES.SERVICE_UNAVAILABLE, "wallet rejected the credit");
     }
 
-    await repo.markClaimCredited(claim.id);
-    await repo.subtractRakebackAccrued(userId, amount);
-    await repo.addLoyaltyCoins(userId, coins);
+    await repo.settleClaim({ id: claim.id, userId });
     return reply.code(200).send(success({ claimed: amount, loyaltyCoins: coins }, reqId(req)));
   });
 

@@ -68,14 +68,67 @@ export interface BatchCreditResult {
   failed: number;
 }
 
+export interface ReferrerCreditOutcome {
+  status: "empty" | "unavailable" | "ok";
+  total: string;
+  count: number;
+}
+
+/**
+ * Credit a referrer from a durable attempt, shared by the HTTP claim and the
+ * timer batch. Once the attempt exists, its stored key/amount/rows are reused
+ * until the commission rows are marked credited, whatever new commissions
+ * arrive in the meantime.
+ */
+export async function creditReferrerAttempt(
+  repo: ReferralRepository,
+  wallet: BatchWallet,
+  referrerId: string,
+  limit = 500,
+): Promise<ReferrerCreditOutcome> {
+  const existing = await repo.getPendingAttempt(referrerId);
+  let attempt = existing;
+  if (!attempt) {
+    const rows = await repo.listUncreditedForReferrer(referrerId, limit);
+    if (rows.length === 0) return { status: "empty", total: "0.00000000", count: 0 };
+    const created = await repo.createAttempt({
+      referrerId,
+      idempotencyKey: batchCreditKey(referrerId, rows.map((r) => r.id)),
+      commissionIds: rows.map((r) => r.id),
+      amount: sumCommissions(rows).toFixed(8),
+    });
+    if (!created) {
+      // Another caller owns this payout (unique key / one pending attempt).
+      return { status: "unavailable", total: "0.00000000", count: 0 };
+    }
+    attempt = created;
+  }
+
+  const credited = await wallet.credit({
+    userId: referrerId,
+    amount: attempt.amount,
+    type: "referral_commission",
+    referenceType: "referral",
+    referenceId: referrerId,
+    idempotencyKey: attempt.idempotencyKey,
+  });
+  if (!credited) {
+    // Leave the attempt pending. A retry replays this exact key.
+    return { status: "unavailable", total: attempt.amount, count: attempt.commissionIds.length };
+  }
+  await repo.markCredited(attempt.commissionIds);
+  await repo.markAttemptSettled(attempt.id);
+  return { status: "ok", total: attempt.amount, count: attempt.commissionIds.length };
+}
+
 /**
  * Credit every uncredited commission, grouped by referrer, and mark the
  * credited ones.
  *
- * Extracted verbatim from the `setInterval` closure in `index.ts` so the
- * production path itself is what the tests drive. Credit-before-mark order is
- * deliberate: a crash between the two leaves the rows uncredited, and the
- * caller's idempotency key replays the wallet credit instead of paying twice.
+ * Extracted from the `setInterval` closure in `index.ts` so the production
+ * path itself is what the tests drive. The durable attempt pins the wallet key
+ * before the call: a crash between credit and mark replays that exact key
+ * instead of deriving a fresh one from a changed pending set.
  *
  * Throws if the repository fails, leaving the outer `index.ts` catch to log it
  * -- the same behaviour the inline loop had.
@@ -92,24 +145,11 @@ export async function runBatchCredit(
   const referrerIds = [...new Set(pending.map((row) => row.referrerId))];
   for (const referrerId of referrerIds) {
     try {
-      const ok = await creditLock.withReferrerLock(referrerId, async () => {
-        // Re-read inside the lock: a claim on another pod, or a newly settled
-        // bet, can change this referrer's pending set after the global scan.
-        const rows = await repo.listUncreditedForReferrer(referrerId, 500);
-        if (rows.length === 0) return true; // another caller already claimed them
-        const total = sumCommissions(rows);
-        const credited = await wallet.credit({
-          userId: referrerId,
-          amount: total.toFixed(8),
-          type: "referral_commission",
-          referenceType: "referral",
-          referenceId: referrerId,
-          idempotencyKey: batchCreditKey(referrerId, rows.map((r) => r.id)),
-        });
-        if (credited) await repo.markCredited(rows.map((r) => r.id));
-        return credited;
-      });
-      if (ok) result.credited += 1;
+      const outcome = await creditLock.withReferrerLock(referrerId, () =>
+        creditReferrerAttempt(repo, wallet, referrerId, 500),
+      );
+      // "empty" is not a failure: another caller already claimed the rows.
+      if (outcome.status === "ok" || outcome.status === "empty") result.credited += 1;
       else result.failed += 1;
     } catch {
       // A busy lock leaves the rows pending; the next tick retries them.
