@@ -17,7 +17,7 @@ legal/compliance blockers in the root [README.md](README.md) are unchanged.
 | Daily operations and incidents | [docs/RUNBOOK.md](docs/RUNBOOK.md) | Delivered |
 | Backup, restore and drills | [docs/BACKUP_RESTORE.md](docs/BACKUP_RESTORE.md) | Delivered |
 | Production compose / nginx / secrets | `infra/docker-compose.prod.yml`, `infra/nginx/prod.conf`, `.env.production.example` | Delivered; local dev compose and generated stack preserved |
-| Monitoring assets | `infra/docker-compose.monitoring.yml`, `infra/prometheus/`, `infra/grafana/` | Delivered; 9 alert rules validated with `promtool` |
+| Monitoring assets | `infra/docker-compose.monitoring.yml`, `infra/prometheus/`, `infra/grafana/` | Delivered; current rules parse as YAML (14 rules, 6 candidate-only); `promtool` unavailable locally |
 | CI gates | `.github/workflows/ci.yml` | Extended with scoped format, security audit and readiness jobs |
 | Production deploy workflow | `.github/workflows/deploy.yml` | Delivered; staging auto-promotion, production dispatch with environment approval |
 
@@ -74,7 +74,7 @@ involved in any validation described here.
 | `bash scripts/deploy-readiness.sh` | PASS |
 | `docker compose config` (prod, prod+monitoring, all profiles) | PASS (agent validation, dummy values only) |
 | `nginx -t` on rendered `infra/nginx/prod.conf` | PASS (agent validation with test certs) |
-| `promtool check config/rules` | PASS (9 alert rules) |
+| `promtool check config/rules` | Historically PASS (9 alert rules); current `infra/prometheus/alerts.yml` parses as YAML with 14 rules (6 candidate-only), but `promtool` is unavailable locally so no current PromQL validation is claimed |
 | `pnpm install --frozen-lockfile` on the post-revert tree | PASS (after regenerating `pnpm-lock.yaml` with `pnpm install --no-frozen-lockfile`) |
 | `pnpm -r lint` | PASS |
 | `pnpm -r typecheck` | PASS |
@@ -82,18 +82,22 @@ involved in any validation described here.
 | `pnpm check:all` (static gates + integration) | PASS: 218/218 integration tests (after flushing the local Redis test DB) |
 | `node scripts/validate-env.mjs staging <synthetic env>` | PASS: 64 checks, no values printed |
 | `node scripts/validate-env.mjs production <synthetic env>` | PASS: 64 checks, no values printed |
-| `pnpm audit --audit-level=high` | **FAIL**: 112 vulnerabilities (10 critical, 37 high, 55 moderate, 10 low) after the dependency revert; this CI gate blocks promotion |
+| `pnpm audit --audit-level=high` | **PASS on the current tree**: 0 advisories (0 critical, 0 high, 0 moderate, 0 low; 1,982 dependencies). An earlier post-revert tree failed with 112 vulnerabilities; see the history below |
 | Load probe execution | Not run: no approved local/staging target was started |
 | Docker image builds / HTTPS health smoke | Not run: no Docker daemon and nothing is deployed |
 
 Code gates, readiness scripts and the dependency audit were re-run on the
-post-revert tree. The env, compose, nginx and Prometheus checks above were run
-earlier; those files are unchanged by the reverts. Reverting `294e0bb`
+current tree. The env, compose and nginx checks above were run earlier; those
+files are unchanged by the current work. Reverting `294e0bb` historically
 restored an older lockfile that no longer matched the later manifests, so
 `pnpm install --no-frozen-lockfile` was used once to regenerate it; frozen
-install then passed. The audit failure is a direct consequence of removing the
-`pnpm` overrides and `dependency-guard.sh`. It must be remediated before any
-promotion.
+install then passed. That post-revert state failed the audit because the
+overrides and `dependency-guard.sh` had been removed. Later commits on the
+branch re-applied the dependency remediation (`f821a5b`, `0778e69`, `5716d2d`);
+the current lockfile and manifests are consistent, `dependency-guard.sh` passes
+(28 overrides, 31 manifests), and `pnpm audit --audit-level=high` reports no
+advisories. The earlier failure is retained here as history, not as the current
+verdict.
 
 ## Manual configuration still required
 
@@ -131,15 +135,22 @@ checklist. At minimum:
   (dependency overrides and audit guard). Consequences are deliberate but must
   be understood: there is no automated E2E suite, the UI a11y/retry fixes are
   gone, and the `pnpm` overrides plus `scripts/dependency-guard.sh` are removed,
-  so previously patched dependency advisories may return. `pnpm audit` and
-  remediation are mandatory before any deploy.
+  so previously patched dependency advisories could return. `pnpm audit` and
+  remediation remained mandatory before any deploy. Subsequent commits
+  re-applied the dependency remediation, so the current tree no longer has that
+  audit failure; the missing automated E2E suite and reverted UI fixes remain.
 - The pushed tree before the reverts was validated: lint, typecheck and unit
   tests passed, `check:all` passed 218/218 integration tests, Playwright had 20
   passed and 1 optional skip, and `ci-readiness` passed. The post-revert tree
   was validated again: lint, typecheck, unit tests, `check:all` (218/218) and
-  both readiness scripts pass, but `pnpm audit --audit-level=high` now fails
-  with 112 vulnerabilities. See the table above. A provisioning input checklist
-  is in [docs/PROVISIONING.md](docs/PROVISIONING.md).
+  both readiness scripts passed, but `pnpm audit --audit-level=high` failed with
+  112 vulnerabilities. On the current tree those code gates, `check:all`
+  (218/218), `ci-readiness` and `pnpm audit --audit-level=high` all pass. A
+  provisioning input checklist is in [docs/PROVISIONING.md](docs/PROVISIONING.md).
+- The additive Aviator conformance work authorized on 2026-11-28 is currently
+  **uncommitted** on this branch: no commit or push has been made for it. Its
+  local validation is recorded above; that is not deployment authorization and
+  Phase 50 remains NOT DEPLOYED / NO-GO.
 - Nothing in this report should be read as a production-readiness claim: the
   legal/compliance blockers and the manual infrastructure configuration listed
   above are still open. No production deploy was attempted.
