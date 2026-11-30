@@ -83,6 +83,8 @@ describe("reference Aviator protocol", () => {
     expect(platformErrorCode("NOT_IN_BETTING_PHASE")).toBe("BET_WINDOW_CLOSED");
     expect(platformErrorCode("ROUND_CRASHED")).toBe("ROUND_CRASHED");
     expect(platformErrorCode("WALLET_UNAVAILABLE")).toBe("SERVICE_UNAVAILABLE");
+    // The shared 02_API matrix is authoritative: a low balance is 422 everywhere.
+    expect(AVIATOR_ERROR_STATUS.INSUFFICIENT_FUNDS).toBe(422);
   });
 
   it("validates fairness, wallet and operator launch payloads", () => {
@@ -95,7 +97,12 @@ describe("reference Aviator protocol", () => {
     expect(real.mode).toBe("play");
     expect(aviatorWalletBalanceRequestSchema.safeParse({ txId: "tx_1", playerId: UUID, currency: "INR" }).success).toBe(true);
     expect(aviatorWalletResponseSchema.safeParse({ status: "OK", txId: "tx_1", balance: "1500.00000000" }).success).toBe(true);
-    expect(aviatorOperatorLaunchResponseSchema.safeParse({ launchUrl: "https://game.example/play?token=x", expiresAt: "2026-11-25T10:15:00Z" }).success).toBe(true);
+    expect(aviatorOperatorLaunchResponseSchema.safeParse({
+      launch: "0123456789abcdef0123456789abcdef",
+      launchUrl: "https://game.example/play?launch=0123456789abcdef0123456789abcdef",
+      expiresAt: "2026-11-25T10:15:00Z",
+    }).success).toBe(true);
+    expect(aviatorOperatorLaunchResponseSchema.safeParse({ launchUrl: "https://game.example/play", expiresAt: "2026-11-25T10:15:00Z" }).success).toBe(false);
     expect(aviatorOperatorLimitsSchema.safeParse({ playerId: UUID, maxBet: "500.00000000" }).success).toBe(true);
     expect(aviatorOperatorBlockSchema.safeParse({ playerId: UUID, reason: "SELF_EXCLUSION" }).success).toBe(true);
     expect(aviatorOperatorConfigSchema.safeParse({ operatorId: "op_123", currencies: ["INR"], limits: { minBet: "10.00000000", maxBet: "500.00000000", maxWin: "50000.00000000" }, rtp: "0.99", features: ["chat"] }).success).toBe(true);
@@ -153,6 +160,14 @@ describe("reference Aviator protocol", () => {
     expect(decodeAviatorCursor(encoded, "bets")).toEqual(payload);
     expect(decodeAviatorCursor(encoded, "rounds")).toBeNull();
     expect(decodeAviatorCursor("not-json", "bets")).toBeNull();
+
+    const top = {
+      v: 1 as const, kind: "top" as const, id: UUID,
+      createdAt: "2026-11-25T10:02:11.000Z", multiplier: "3.12", payout: "31.20000000",
+    };
+    const topEncoded = encodeAviatorCursor(top);
+    expect(decodeAviatorCursor(topEncoded, "top")).toEqual(top);
+    expect(decodeAviatorCursor(topEncoded, "bets")).toBeNull();
   });
 
   it("verifies signed operator calls over exact bytes and rejects stale replays", () => {

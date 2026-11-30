@@ -383,7 +383,10 @@ export interface GameRepository {
   /** Cursor-paginated player history (newest first), stable while new bets arrive. */
   listUserBets(userId: string, cursor: BetCursor | null, limit: number): Promise<{ items: BetRow[]; nextCursor: BetCursor | null }>;
   /** Settled winning bets for the reference top-wins view; voided rows are excluded. */
-  listTopSettledBets(limit: number): Promise<BetRow[]>;
+  listTopSettledBets(
+    limit: number,
+    cursor: { multiplier: Money; payout: Money; createdAt: string; id: string } | null,
+  ): Promise<BetRow[]>;
   setBetCashout(betId: string, multiplier: Money, payout: Money): Promise<void>;
   /**
    * Transition a bet out of `placed` and return the values actually recorded, or `null`
@@ -995,12 +998,21 @@ export class PgGameRepository implements GameRepository {
     return { items, nextCursor: hasMore && last ? { createdAt: asIso(last.createdAt), id: last.id } : null };
   }
 
-  async listTopSettledBets(limit: number): Promise<BetRow[]> {
+  async listTopSettledBets(
+    limit: number,
+    cursor: { multiplier: Money; payout: Money; createdAt: string; id: string } | null,
+  ): Promise<BetRow[]> {
     const res = await this.pool.query<BetRow>(
       `SELECT ${BET_COLUMNS}
        FROM bets WHERE status = 'cashed_out' AND cashout_multiplier IS NOT NULL
-       ORDER BY cashout_multiplier DESC, payout DESC, created_at DESC LIMIT $1`,
-      [limit],
+         AND ($1::numeric IS NULL OR (
+           cashout_multiplier < $1
+           OR (cashout_multiplier = $1 AND payout < $2)
+           OR (cashout_multiplier = $1 AND payout = $2 AND created_at < $3::timestamptz)
+           OR (cashout_multiplier = $1 AND payout = $2 AND created_at = $3::timestamptz AND id < $4::uuid)
+         ))
+       ORDER BY cashout_multiplier DESC, payout DESC, created_at DESC, id DESC LIMIT $5`,
+      [cursor?.multiplier ?? null, cursor?.payout ?? null, cursor?.createdAt ?? null, cursor?.id ?? null, limit + 1],
     );
     return res.rows;
   }

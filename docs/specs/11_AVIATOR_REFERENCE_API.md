@@ -43,8 +43,9 @@ Server: `snapshot`, `round_start`, `betting_closed`, `tick`, `crash`, `bet_ok`,
 - `cashout_ok.mult` is the multiplier the server actually paid, which may be
   lower than the last tick the client displayed.
 - A repeated `reqId` returns the cached original frame, per socket/user.
-- `ping` every 15 s; a connection silent for 45 s is closed. `pong` echoes `ts`
-  and adds `serverTime` for clock offset estimation.
+- `ping` every 15 s; a connection silent for 45 s is closed (`STALE_SOCKET_MS`
+  stays 60s for canonical sockets only). `pong` echoes `ts` and adds
+  `serverTime` for clock offset estimation.
 - A `crash` frame carries `seed` only when the engine published one; the settled
   round REST view is the authoritative source for verification. V1 sockets use
   their own per-connection intent budget, and `cancel_bet` calls the same Game
@@ -97,8 +98,9 @@ is `WAITING`. This mapping is centralised in `aviatorStateFromPlatform`.
   never logged, and are compared in constant time. `OPERATOR_IP_ALLOWLIST` is
   empty by default; it adds source restriction without changing the separately
   fail-closed admin edge allowlist.
-- `POST /v1/operator/launch` returns an opaque, Redis-backed 5-minute ticket.
-  The prompt's illustrative short-lived JWT would create a second credential
+- `POST /v1/operator/launch` returns an opaque, Redis-backed 5-minute ticket as
+  `launch` (the same 32-hex value is carried in `launchUrl` and returned in
+  `expiresAt`). The prompt's illustrative short-lived JWT would create a second credential
   type with no redemption path here; the SPA redeems the ticket through its
   normal auth flow instead. `mode: "real"` is translated to `play` and never
   enables a real-money path.
@@ -109,7 +111,9 @@ Aviator REST/socket responses use the prompt's codes (`NOT_IN_BETTING_PHASE`,
 `BET_LIMIT_EXCEEDED`, `WALLET_UNAVAILABLE`, …). The platform envelope keeps
 `request_id`/`success`; `error.details.platformCode` carries the canonical
 `ERROR_CODES` value from `02_API.md` so downstream metrics keep one vocabulary.
-Socket errors use the same codes inside `bet_err`, `cashout_err` or `error`.
+Status codes follow the shared matrix in `02_API.md` — a low balance is `422`,
+not the prompt's illustrative `402`. Socket errors use the same codes inside
+`bet_err`, `cashout_err` or `error`.
 
 ## Rate limits
 

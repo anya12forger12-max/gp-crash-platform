@@ -67,6 +67,7 @@ class V1Game implements GameClient {
       roundId: ROUND_ID,
       status: "waiting" as const,
       startsAt: new Date(Date.now() + 5000).toISOString(),
+      serverSeedHash: "a".repeat(64),
     };
   }
   async placeBet(input: { userId: string; roundId: string; amount: string; autoCashout?: string; idempotencyKey: string }): Promise<BetPlaceResult> {
@@ -228,7 +229,7 @@ describe("Aviator ?v=1 socket dialect", () => {
     expect(await client.firstEvent).toBe(AVIATOR_V1_FRAME_EVENT);
     expect(first.t).toBe("snapshot");
     expect(first.serverTime).toEqual(expect.any(Number));
-    expect(first.round).toMatchObject({ id: ROUND_ID, state: "BETTING" });
+    expect(first.round).toMatchObject({ id: ROUND_ID, state: "BETTING", seedHash: "a".repeat(64) });
     expect(first.round).not.toHaveProperty("crashPoint");
     expect(first.balance).toEqual({ amount: "1500.00000000", currency: "INR" });
     expect(first.myBets).toEqual([]);
@@ -240,6 +241,27 @@ describe("Aviator ?v=1 socket dialect", () => {
     client.socket.on("connection:ready", () => { canonicalGreeting = true; });
     await pause();
     expect(canonicalGreeting).toBe(false);
+  });
+
+  it("never presents a previous round's commitment as the current one", async () => {
+    const otherRound = "11111111-1111-4111-8111-111111111111";
+    const game = new V1Game();
+    game.getCurrentRound = async () => ({
+      roundId: otherRound,
+      status: "waiting",
+      startsAt: new Date(Date.now() + 5000).toISOString(),
+    }) as any;
+    const { bus, port } = await setup(game);
+    await emitEvent(bus, "round.waiting", {
+      roundId: ROUND_ID, serverSeedHash: "previous-round-hash",
+      startsAt: new Date(Date.now() + 1000).toISOString(),
+    });
+    const client = await connectV1(port);
+    sockets.push(client.socket);
+
+    const first = await client.first;
+    expect(first.round).toMatchObject({ id: otherRound, state: "BETTING", seedHash: "pending" });
+    expect(first.round).not.toMatchObject({ seedHash: "previous-round-hash" });
   });
 
   it("echoes reqId in bet_ok and emits the resulting balance", async () => {
@@ -392,6 +414,27 @@ describe("Aviator ?v=1 socket dialect", () => {
     expect(game.calls.filter((c) => c.kind === "cashout")).toHaveLength(1);
   });
 
+  it("does not call a losing settlement a successful cash-out", async () => {
+    const { bus, port } = await setup();
+    const client = await connectV1(port);
+    sockets.push(client.socket);
+
+    const cashouts: Frame[] = [];
+    const feeds: Frame[] = [];
+    client.socket.on(AVIATOR_V1_FRAME_EVENT, (frame: Frame) => {
+      if (frame.t === "cashout_ok") cashouts.push(frame);
+      if (frame.t === "feed") feeds.push(frame);
+    });
+    await emitEvent(bus, "bet.settled", {
+      betId: BET_ID, userId: "user-v1", username: "player", roundId: ROUND_ID,
+      game: "crash", amount: "20.00000000", multiplier: "2.05", payout: "0",
+      status: "lost",
+    });
+    await pause(80);
+    expect(cashouts).toEqual([]);
+    expect(feeds.some((frame) => Array.isArray(frame.list))).toBe(true);
+  });
+
   it("emits a server-owned reality-check reminder on the opt-in socket", async () => {
     const quickEnv = realtimeEnvSchema.parse({ ...env, AVIATOR_REALITY_CHECK_MS: 60 });
     const { port } = await setup(new V1Game(), new FakeEventBus(), allowAll, quickEnv);
@@ -422,6 +465,10 @@ describe("Aviator ?v=1 socket dialect", () => {
     const client = await connectV1(port);
     sockets.push(client.socket);
 
+    const startsSeen: Frame[] = [];
+    client.socket.on(AVIATOR_V1_FRAME_EVENT, (frame: Frame) => {
+      if (frame.t === "round_start") startsSeen.push(frame);
+    });
     const starts = waitForFrame(client.socket, (f) => f.t === "round_start");
     await emitEvent(bus, "round.waiting", {
       roundId: ROUND_ID, serverSeedHash: "abc123", startsAt: new Date(Date.now() + 1000).toISOString(), crashPoint: "9.99",
@@ -433,6 +480,9 @@ describe("Aviator ?v=1 socket dialect", () => {
     const closed = waitForFrame(client.socket, (f) => f.t === "betting_closed");
     await emitEvent(bus, "round.started", { roundId: ROUND_ID, startedAt: new Date(Date.now()).toISOString() });
     expect((await closed)[0]!.flightStart).toEqual(expect.any(Number));
+    // Flight must not re-announce BETTING: exactly one round_start per round.
+    expect(startsSeen).toHaveLength(1);
+    expect(startsSeen[0]!.state).toBe("BETTING");
 
     const crash = waitForFrame(client.socket, (f) => f.t === "crash");
     await emitEvent(bus, "round.crashed", { roundId: ROUND_ID, crashPoint: "2.05" });
@@ -466,6 +516,53 @@ describe("Aviator ?v=1 socket dialect", () => {
     expect(game.calls.find((c) => c.kind === "cancel")?.input).toMatchObject({ betId: BET_ID });
   });
 
+  it("throttles chat to the reference cadence without touching gameplay", async () => {
+    const { game, port } = await setup();
+    const client = await connectV1(port);
+    sockets.push(client.socket);
+
+    const first = waitForFrame(client.socket, (f) => f.t === "ok" && f.reqId === "chat-1");
+    const refused = waitForFrame(client.socket, (f) => f.t === "error" && f.requestId === "chat-2");
+    client.socket.emit("chat", { t: "chat", reqId: "chat-1", text: "first flight" });
+    await first;
+    client.socket.emit("chat", { t: "chat", reqId: "chat-2", text: "second flight" });
+
+    expect((await refused)[0]).toMatchObject({ t: "error", requestId: "chat-2", code: "RATE_LIMITED" });
+    expect(game.calls.filter((c) => c.kind === "place")).toHaveLength(0);
+  });
+
+  it("refuses muted players and configured blocked terms in v1 chat", async () => {
+    const mutedEnv = realtimeEnvSchema.parse({ ...env, AVIATOR_CHAT_MUTED_USERS: "user-v1" });
+    const muted = await setup(new V1Game(), new FakeEventBus(), allowAll, mutedEnv);
+    const mutedClient = await connectV1(muted.port);
+    sockets.push(mutedClient.socket);
+    const mutedError = waitForFrame(mutedClient.socket, (f) => f.t === "error");
+    mutedClient.socket.emit("chat", { t: "chat", reqId: "mute-1", text: "hello" });
+    expect((await mutedError)[0]).toMatchObject({ code: "FORBIDDEN" });
+
+    const filteredEnv = realtimeEnvSchema.parse({ ...env, AVIATOR_CHAT_BLOCKED_WORDS: "badword" });
+    const filtered = await setup(new V1Game(), new FakeEventBus(), allowAll, filteredEnv);
+    const filteredClient = await connectV1(filtered.port);
+    sockets.push(filteredClient.socket);
+    const filteredError = waitForFrame(filteredClient.socket, (f) => f.t === "error");
+    filteredClient.socket.emit("chat", { t: "chat", reqId: "filter-1", text: "BadWord here" });
+    expect((await filteredError)[0]).toMatchObject({ code: "VALIDATION_FAILED" });
+  });
+
+  it("closes a silent v1 socket on the reference 45s budget", async () => {
+    const shortEnv = realtimeEnvSchema.parse({
+      ...env, HEARTBEAT_MS: 50, AVIATOR_V1_STALE_SOCKET_MS: 200, STALE_SOCKET_MS: 5000,
+    });
+    const { port } = await setup(new V1Game(), new FakeEventBus(), allowAll, shortEnv);
+    const client = await connectV1(port);
+    sockets.push(client.socket);
+    const disconnected = new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error("silent v1 socket was not closed")), 2000);
+      client.socket.on("disconnect", () => { clearTimeout(timer); resolve(); });
+    });
+    await disconnected;
+  });
+
   it("enforces a per-v1-socket intent budget", async () => {
     const tinyEnv = realtimeEnvSchema.parse({
       ...env,
@@ -477,15 +574,19 @@ describe("Aviator ?v=1 socket dialect", () => {
     sockets.push(client.socket);
 
     const errors = waitForFrame(client.socket, (f) => f.t === "error" && f.code === "RATE_LIMITED", 2);
+    const acked = waitForFrame(client.socket, (f) => f.t === "ok" && f.action === "auto_stop", 2);
+    // `auto_stop` has its own chat-independent cadence here, so this suite tests
+    // the generic socket budget without colliding with the chat throttle.
     for (const reqId of ["b1", "b2", "b3", "b4"]) {
-      client.socket.emit("chat", { t: "chat", reqId, text: `spam ${reqId}` });
+      client.socket.emit("auto_stop", { t: "auto_stop", reqId, panel: 1 });
     }
     await errors;
+    await acked;
     await pause();
 
     // Only the first two intents reached the application; the rest were refused
     // on the socket before they could fan out.
-    expect(client.frames.filter((f) => f.t === "chat_msg")).toHaveLength(2);
+    expect(client.frames.filter((f) => f.t === "ok" && f.action === "auto_stop")).toHaveLength(2);
     expect(game.calls).toHaveLength(0);
   });
 

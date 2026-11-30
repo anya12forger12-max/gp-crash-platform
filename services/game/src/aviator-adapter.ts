@@ -223,19 +223,37 @@ export function registerAviatorAdapterRoutes(deps: AviatorAdapterDeps): void {
     if (!["day", "month", "year"].includes(period)) {
       return denom(req, reply, 422, AVIATOR_ERROR_CODES.VALIDATION_FAILED, "period must be day, month or year");
     }
+    const parsed = aviatorPaginationSchema.safeParse(req.query);
+    if (!parsed.success) return denom(req, reply, 422, AVIATOR_ERROR_CODES.VALIDATION_FAILED, "invalid pagination");
+    const decoded = decodeAviatorCursor(parsed.data.cursor, "top");
+    if (parsed.data.cursor && !decoded) return denom(req, reply, 422, AVIATOR_ERROR_CODES.VALIDATION_FAILED, "invalid top cursor");
     const since = Date.now() - (period === "day" ? 86_400_000 : period === "month" ? 2_592_000_000 : 31_536_000_000);
-    const rows = await repo.listTopSettledBets(100);
-    const items = rows
-      .filter((row) => new Date(iso(row.createdAt)).getTime() >= since)
-      .slice(0, 50)
-      .map((row) => ({
-        betId: row.id,
-        username: `player_${row.userId.slice(0, 6)}`,
-        payout: money8(row.payout),
-        multiplier: displayMultiplier(row.cashoutMultiplier) ?? "1.00",
-        createdAt: iso(row.createdAt),
-      }));
-    return pub(req, reply, { period, items });
+    // Over-fetch a window of ranked wins, then page through the in-window results.
+    const limit = parsed.data.limit;
+    const rows = await repo.listTopSettledBets(limit + 1, decoded
+      ? { multiplier: decoded.multiplier ?? "0", payout: decoded.payout ?? "0", createdAt: decoded.createdAt ?? new Date(0).toISOString(), id: decoded.id }
+      : null);
+    const inWindow = rows
+      .filter((row) => new Date(iso(row.createdAt)).getTime() >= since);
+    const hasMore = inWindow.length > limit;
+    const items = (hasMore ? inWindow.slice(0, limit) : inWindow).map((row) => ({
+      betId: row.id,
+      username: `player_${row.userId.slice(0, 6)}`,
+      payout: money8(row.payout),
+      multiplier: displayMultiplier(row.cashoutMultiplier) ?? "1.00",
+      createdAt: iso(row.createdAt),
+    }));
+    const last = items[items.length - 1];
+    return pub(req, reply, {
+      period,
+      items,
+      nextCursor: hasMore && last ? encodeAviatorCursor({
+        v: 1, kind: "top", id: inWindow[limit - 1]!.id,
+        createdAt: inWindow[limit - 1]!.createdAt,
+        multiplier: displayMultiplier(inWindow[limit - 1]!.cashoutMultiplier) ?? "1.00",
+        payout: money8(inWindow[limit - 1]!.payout),
+      }) : null,
+    });
   });
 
   app.post("/v1/aviator/fairness/verify", async (req, reply) => {

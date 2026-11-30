@@ -26,7 +26,7 @@ combined two-panel stake limit.
 | 7 | Provably fair | `services/game` | `computeCrashPoint(serverSeed, clientSeed, nonce, houseEdge)`, SHA-256 commitment published before betting closes, seed revealed after the crash, `/v1/games/fairness/verify/:roundId`. |
 | 8 | Operator wallet | `services/wallet` + `services/api-gateway` | `aviator-wallet.ts` signs and HMAC-verifies every call, carries a unique transaction id, retries with the same id, and reconciles the internal ledger. No external provider is contacted. |
 | 9 | Live feed | `services/realtime` | `bet.placed`/`bet.settled` events fan out as `feed` frames; usernames are pseudonymised; the feed is non-critical and never gates settlement. |
-| 10 | Chat and moderation | `services/realtime` | Authenticated, per-socket budget, profanity filtering, mute/ban-isolated from the engine. A chat failure cannot touch a round or a balance. |
+| 10 | Chat and moderation | `services/realtime` | Authenticated, per-socket budget, a 1–2s cadence (`AVIATOR_CHAT_MIN_INTERVAL_MS`), configured profanity/mute lists (`AVIATOR_CHAT_BLOCKED_WORDS`, `AVIATOR_CHAT_MUTED_USERS`), isolated from the engine. A chat failure cannot touch a round or a balance. |
 | 11 | Leaderboards / top wins | `services/history` + `services/game` adapter | `bet.settled` events aggregate asynchronously; `GET /v1/stats/top` reads only settled, non-voided, non-reversed bets. |
 | 12 | Bet / round history | `services/history` + `services/game` | Stable cursor pagination; round detail exposes seed, hash and crash point only after settlement. |
 | 13 | Demo mode | `services/api-gateway` + `services/game` | All platform money is play money; there is no real wallet to call. `demo=1` is a launch marker only. See `DECISIONS.md`. |
