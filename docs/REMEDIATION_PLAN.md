@@ -13,14 +13,14 @@ still blocked on inputs outside this repository. The governing constraints were:
   `gp.motion.v1` storage, never in the backend or money path.
 - Money values remain 8-decimal strings handled by `decimal.js`. The platform
   stays fictional/play-money: no real-money integration was added.
-- Local full gates and predeploy are authoritative because GitHub Actions is
-  billing-blocked (“recent account payments have failed or your spending limit
-  needs to be increased”).
+- Local full gates and predeploy are the authoritative release evidence;
+  GitHub Actions corroborates them and is green again at the verified head.
 
 ## Verified state
 
-`main` is verified at `634c27e8` (PR #59). The following all pass on that exact
-tree:
+The verified application tree is the PR #59 code head `634c27e8`. The
+remediation snapshot at `a8ad7c08` (PR #61) and later documentation-only commits
+do not change application code. The following all pass on that exact tree:
 
 - `pnpm -r lint && pnpm -r typecheck && pnpm -r test && pnpm -r build`
 - Root release/OTA tests: `vitest run test/ota-publish.test.ts
@@ -30,6 +30,9 @@ tree:
 - `scripts/stack-check.sh`, `scripts/stack-check-gate.test.sh`,
   `scripts/compose-drift-check.sh`, `scripts/k8s-check.sh`,
   `scripts/deploy-readiness-check.mjs` — PASS
+- GitHub Actions — CI (`46141482903`), Deploy (`46141482912`),
+  Deploy (Kubernetes) (`46141482911`), Audit services (`46141482914`) and
+  Sync gaming branches (`46258549762`) all completed successfully at `a8ad7c08`
 
 Representative suite totals: web 48 files / 396 tests, API gateway 8 files /
 187 tests, referral 47 tests, tournaments 69 tests. The merged motion and
@@ -84,6 +87,7 @@ demo-tunnel Host regressions remain present.
 | PR #54 — HTTPS before OTA service token | Merged (`f28fa5f3`) | Remote registration targets must be HTTPS; loopback dev remains allowed. |
 | PR #56 — generated Compose drift gate | Merged (`07a68ebe`) | Regenerates both Compose files in a temporary worktree and diffs; a hand-edited stack is rejected. |
 | PR #60 — robots.txt and CI reconciliation | Merged (`9566bd98`) | Static SEO file plus post-merge CI evidence; no application behaviour change. |
+| PR #61 — remediation plan finalisation | Merged (`a8ad7c08`) | Documentation-only snapshot of verified main, PR dispositions and remaining external inputs. |
 
 ### Opt-in operator bridge (PR #48)
 
@@ -125,9 +129,10 @@ demo-tunnel Host regressions remain present.
 - **Device-level FPS/CPU/memory profiling is unavailable** in this hermetic
   workspace. Bundle sizes and gate results are measured; runtime smoothness on
   physical devices remains unmeasured and is reported honestly as such.
-- **GitHub Actions cannot run** until the account billing/spending limit is
-  fixed. Local gates and predeploy are the authoritative evidence in the
-  meantime.
+- **GitHub Actions is green again.** The earlier billing/spending-limit failure
+  is no longer an active blocker: CI, both deploy workflows, Audit services and
+  Sync gaming branches all succeeded at `a8ad7c08`. Local gates and predeploy
+  remain authoritative for release evidence.
 - The earlier ~986–988 kB monolithic web chunk warning is resolved by the
   landed code splitting: the final build’s largest web chunk is 402.31 kB raw /
   133.30 kB gzip, and no chunk-size warning is emitted.
@@ -138,7 +143,8 @@ demo-tunnel Host regressions remain present.
 ## Follow-up checklist
 
 1. Supply real admin office/VPN CIDRs, then enable and verify the allowlist.
-2. Restore GitHub Actions billing and re-run the same gate chain in CI.
+2. Keep GitHub Actions green at each verified head; local gates remain the
+   authoritative release evidence.
 3. Profile motion on real low-end devices if that hardware becomes available.
 4. Supply `docs/TODO_HUMAN.md` §G inputs before enabling the operator bridge;
    keep it disabled until then.
