@@ -199,17 +199,21 @@ export class EventBus {
     handler: (message: Record<string, unknown>) => void
   ): Promise<() => Promise<void>> {
     await this.sub.subscribe(channel);
-    this.sub.on("message", (ch, raw) => {
+    // Keep a reference to this subscription's own listener. `removeAllListeners`
+    // would also detach handlers for every other channel sharing this client,
+    // silently turning off unrelated subscribers when one of them stops.
+    const listener = (ch: string, raw: string): void => {
       if (ch !== channel) return;
       try {
         handler(JSON.parse(raw) as Record<string, unknown>);
       } catch {
         handler({ raw });
       }
-    });
+    };
+    this.sub.on("message", listener);
     return async () => {
       await this.sub.unsubscribe(channel);
-      this.sub.removeAllListeners("message");
+      this.sub.off("message", listener);
     };
   }
 
