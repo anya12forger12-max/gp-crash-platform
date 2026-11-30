@@ -87,3 +87,114 @@ groups:
         annotations:
           summary: "Host disk capacity below 20%"
           description: "The root filesystem on {{ $labels.instance }} is nearly full."
+
+  # ---------------------------------------------------------------------------
+  # CANDIDATE GAME ALERTS — NOT LIVE MONITORING.
+  # None of the metrics below is emitted by the current services. These rules
+  # are syntax-valid placeholders for a future instrumentation change; they
+  # will evaluate to empty until instrumentation exists. Do not page on them,
+  # do not remove candidate="true", and do not claim RTP/latency monitoring is
+  # live. Thresholds are provisional and need a real demo baseline.
+  #
+  # Required instrumentation (not implemented here):
+  #   * gp_game_rounds_total{game,status}            counter, increment at settlement
+  #   * gp_game_stake_scaled_total{game}             counter, 8dp integer stake units
+  #   * gp_game_payout_scaled_total{game}            counter, 8dp integer payout units
+  #   * gp_game_tick_emit_latency_ms_bucket{game,le} histogram of server tick emission
+  #   * gp_realtime_active_sockets{room,node}        gauge, updated on connect/disconnect
+  #   * gp_realtime_socket_opens_total{node}         counter of successful handshakes
+  # All labels and metric names are proposals. Confirm them with the service
+  # owners before implementing exporters or routing these rules.
+  # ---------------------------------------------------------------------------
+  - name: gp-game-candidate
+    rules:
+      - alert: GpCandidateGameRtpDriftLow
+        expr: |
+          (
+            sum(increase(gp_game_payout_scaled_total{game="crash"}[1h]))
+            /
+            clamp_min(sum(increase(gp_game_stake_scaled_total{game="crash"}[1h])), 1)
+          ) < 0.96
+        for: 10m
+        labels:
+          severity: info
+          candidate: "true"
+        annotations:
+          summary: "CANDIDATE: crash observed RTP below 0.96 over 1h"
+          description: >-
+            Theoretical RTP is 1 - house_edge (0.99 by default). This is a
+            candidate expression only; the payout/stake counters do not exist
+            yet and the threshold has not been calibrated against live traffic.
+
+      - alert: GpCandidateGameRtpDriftHigh
+        expr: |
+          (
+            sum(increase(gp_game_payout_scaled_total{game="crash"}[1h]))
+            /
+            clamp_min(sum(increase(gp_game_stake_scaled_total{game="crash"}[1h])), 1)
+          ) > 1.02
+        for: 10m
+        labels:
+          severity: info
+          candidate: "true"
+        annotations:
+          summary: "CANDIDATE: crash observed RTP above 1.02 over 1h"
+          description: >-
+            Payout above stake would imply a negative house edge or a
+            settlement/counter bug. Candidate only; counters do not exist yet.
+
+      - alert: GpCandidateRoundsPerMinuteCollapse
+        expr: sum(rate(gp_game_rounds_total{game="crash",status="settled"}[5m])) * 60 < 2
+        for: 2m
+        labels:
+          severity: info
+          candidate: "true"
+        annotations:
+          summary: "CANDIDATE: crash settlement rate below 2 rounds/min"
+          description: >-
+            Suggests a stalled round leader or settlement path. Requires the
+            gp_game_rounds_total counter; 2 rounds/min is a provisional floor,
+            not a validated capacity contract.
+
+      - alert: GpCandidateTickLatencyHigh
+        expr: |
+          histogram_quantile(
+            0.95,
+            sum by (le) (rate(gp_game_tick_emit_latency_ms_bucket{game="crash"}[5m]))
+          ) > 300
+        for: 5m
+        labels:
+          severity: info
+          candidate: "true"
+        annotations:
+          summary: "CANDIDATE: crash tick emission p95 above 300 ms"
+          description: >-
+            Mirrors docs/specs/09_DEPLOYMENT.md §12, but measures server tick
+            emission rather than blackbox probe duration. Requires a histogram
+            that the game service does not currently expose.
+
+      - alert: GpCandidateConnectionSurge
+        expr: sum(gp_realtime_active_sockets{room="game:crash"}) > 10000
+        for: 1m
+        labels:
+          severity: info
+          candidate: "true"
+        annotations:
+          summary: "CANDIDATE: more than 10000 sockets in the crash room"
+          description: >-
+            10000 is the provisional target from docs/specs/08_TESTING.md, not
+            a measured capacity. Requires gp_realtime_active_sockets; do not
+            treat this as evidence that a 10k-socket load run has passed.
+
+      - alert: GpCandidateConnectionOpenRateSurge
+        expr: sum(rate(gp_realtime_socket_opens_total[1m])) > 500
+        for: 1m
+        labels:
+          severity: info
+          candidate: "true"
+        annotations:
+          summary: "CANDIDATE: socket handshake rate above 500/s"
+          description: >-
+            Provisional connection-surge signal requiring the
+            gp_realtime_socket_opens_total counter. Correlate with rate-limit
+            and Origin-rejection metrics before acting; not live monitoring.
