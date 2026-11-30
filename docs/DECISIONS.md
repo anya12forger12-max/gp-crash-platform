@@ -1113,10 +1113,10 @@ Three go/no-go decisions resolved:
   outside git. This keeps the recovery procedure reviewable without making the
   public source branch a secret store.
 - **The ops snapshot documents the pointer-based deployment.** The published v7
-  APKs were built from `fix/audit-findings` and read `gateway-url.txt`; this
-  feature branch uses the newer `VITE_GATEWAY_MANIFEST_URL` gist manifest. The
-  two discovery mechanisms are deliberately not mixed in one build, and
-  `ops/README.md` states which deployment each applies to.
+  APKs were built from `fix/audit-findings` and read `gateway-url.txt`. The
+  endpoint-manifest experiment on this feature branch was later removed (see
+  "Single gateway discovery path" below), so all current builds share the one
+  pointer mechanism and `ops/README.md` describes it uniformly.
 - **Gateway rotation is automated end to end.** Quick Tunnel publishes the
   replacement origin before retiring the old one, keeps the old tunnel alive
   for the raw CDN's five-minute cache window, verifies the new value through
@@ -1319,3 +1319,17 @@ is the current public-artifact policy.
   schema, the deployed platform value is injected as `HOUSE_EDGE` (default
   `0.01`). An admin change to `platform_config.house_edge` still needs to be
   propagated to the VIP service deployment; that wiring is not invented here.
+
+## Single gateway discovery path (2026-11-30)
+- **The endpoint manifest was removed; `VITE_GATEWAY_INDEX_URL` is the only
+  runtime discovery source.** The feature branch briefly carried both a gist
+  manifest (`VITE_GATEWAY_MANIFEST_URL`) and the stable `gateway-url.txt`
+  pointer. Because `bootstrapApiBase()` ran after `loadApiBase()`, a stale
+  manifest could overwrite a freshly discovered pointer origin in the same
+  boot. One path removes that ordering hazard and the duplicate validation
+  code. The pointer is still fetched only in memory; a Gateway URL saved in
+  Settings remains authoritative and is never overwritten.
+- **Removed helpers are not kept as compatibility exports.** `parseGatewayManifest`,
+  `fetchGatewayManifest` and `gatewayIsHealthy` no longer exist in
+  `apps/web/src/api/config.ts`, and a gateway-config regression test asserts
+  they are absent so a manifest cannot be silently reintroduced into a build.
