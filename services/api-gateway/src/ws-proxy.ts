@@ -3,6 +3,10 @@ import type { IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
 import { clientIpFromRequest } from "@gp/config";
 import { trustedProxySetFor } from "./trusted-proxies.js";
+// Same parser and env keys as the realtime service's CORS check. Kept as a
+// local import because each service is built and copied independently, so
+// importing across service boundaries would break the container build.
+import { allowedOrigin, parseOrigins, type CorsConfig } from "./cors.js";
 
 /**
  * WebSocket upgrade proxy for the gateway.
@@ -93,6 +97,18 @@ export function extractSocketToken(req: UpgradeRequestLike): string | null {
   return null;
 }
 
+/** Case-insensitive header read: IncomingMessage lowercases keys, test fakes may not. */
+function headerValue(
+  headers: Record<string, string | string[] | undefined>,
+  name: string,
+): string | undefined {
+  for (const [key, value] of Object.entries(headers)) {
+    if (key.toLowerCase() !== name.toLowerCase()) continue;
+    return Array.isArray(value) ? value[0] : value;
+  }
+  return undefined;
+}
+
 /**
  * Decide whether an upgrade may proceed.
  *
@@ -102,7 +118,17 @@ export function extractSocketToken(req: UpgradeRequestLike): string | null {
 export function decideUpgrade(
   req: IncomingMessage | UpgradeRequestLike,
   verify: (token: string) => { ok: boolean; userId?: string; deviceId?: string | null; role?: string } | { ok: false },
+  cors?: CorsConfig,
 ): UpgradeDecision {
+  // A browser WebSocket handshake carries an Origin but no CORS preflight: the
+  // only place to enforce the SPA allowlist is here. Missing Origin is allowed
+  // (native clients and socket.io test clients do not send one); a *present* but
+  // unlisted Origin is refused before any upstream connection is made.
+  const origin = headerValue(req.headers, "origin");
+  if (cors && origin && allowedOrigin(origin, cors) === null) {
+    return { action: "refuse", status: 403, reason: "origin not allowed" };
+  }
+
   const path = (req.url ?? "").split("?")[0] ?? "";
   // The canonical app uses /ws with a handshake token. The original Aviator
   // client uses Socket.IO's default /socket.io path and sends its cert later in
@@ -223,6 +249,9 @@ export interface UpgradeProxyOptions {
     REALTIME_SOCKET_PATH?: string;
     /** comma-separated peers allowed to set forwarding headers */
     TRUSTED_PROXY_IPS?: string;
+    /** Same CORS env the REST routes and the realtime service use. */
+    CORS_ORIGIN?: string;
+    NODE_ENV?: string;
   };
   verify: (token: string) => { ok: true; userId: string } | { ok: false };
   log: { info: (o: unknown, m?: string) => void; warn: (o: unknown, m?: string) => void; error: (o: unknown, m?: string) => void };
@@ -242,6 +271,12 @@ export function installUpgradeProxy(
   options: UpgradeProxyOptions,
 ): { wss: WebSocketServer } {
   const { env, verify, log, rateLimit } = options;
+  // Same defaults as baseEnvSchema; production wildcards are rejected by the
+  // shared parser, exactly as they are for the REST CORS hook.
+  const cors = parseOrigins(
+    env.CORS_ORIGIN ?? "https://localhost,http://localhost,http://localhost:5173",
+    env.NODE_ENV === "production",
+  );
   // `noServer` because we drive the handshake from the gateway's own upgrade
   // handler. The local server is never used to *accept* anything; it exists only
   // to compute the correct Sec-WebSocket-Accept and complete the client's 101.
@@ -271,12 +306,13 @@ export function installUpgradeProxy(
         return;
       }
 
-      const decision = decideUpgrade(req, verify);
+      const decision = decideUpgrade(req, verify, cors);
     if (decision.action === "refuse") {
       // refuse BEFORE dialling upstream, so an unauthenticated client never
       // causes a connection to the realtime service at all
       log.warn({ url: redactSocketUrl(req.url), reason: decision.reason }, "refusing websocket upgrade");
-      const status = decision.status === 401 ? "Unauthorized" : "Not Found";
+      const status =
+        decision.status === 401 ? "Unauthorized" : decision.status === 403 ? "Forbidden" : "Not Found";
       socket.write(`HTTP/1.1 ${decision.status} ${status}\r\nconnection: close\r\ncontent-length: 0\r\n\r\n`);
       socket.destroy();
       return;
