@@ -19,6 +19,19 @@ import { createAviatorV1, isAviatorV1Handshake } from "./aviator-v1.js";
 import { tokenFromGatewayHeader, verifyHandshakeToken, type SocketIdentity } from "./auth.js";
 import { realtimeCorsOrigins, type RealtimeEnv } from "./env.js";
 import { HttpGameClient, isValidAmount, isValidBetId, type GameClient } from "./game-client.js";
+import {
+  PROTOCOL_EVENT,
+  ReqIdCache,
+  buildCrashFrame,
+  buildSnapshotFrame,
+  deriveIdempotencyKey,
+  parseClientFrame,
+  serverFrame,
+  type ParsedClientFrame,
+  type ProtocolReply,
+  type ProtocolServerFrame,
+  type SnapshotView,
+} from "./protocol.js";
 
 /**
  * Realtime gateway: the WebSocket surface for the crash game.
@@ -198,10 +211,18 @@ export function anonFor(userId: string): string {
   return `player_${createHash("sha256").update(userId).digest("hex").slice(0, 16)}`;
 }
 
+/** Best-effort correlation id for malformed frames that still deserve an answer. */
+function protocolReqId(raw: unknown): string | undefined {
+  if (typeof raw !== "object" || raw === null) return undefined;
+  const value = (raw as { reqId?: unknown }).reqId;
+  return typeof value === "string" && value.length > 0 && value.length <= 128 ? value : undefined;
+}
+
 export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
   const { env, game, eventBus } = opts;
   const now = opts.now ?? (() => Date.now());
   const log = opts.logger ?? console;
+  const fetchImpl = opts.fetchImpl ?? fetch;
   const feed = new BoundedFeed(env.FEED_MAX);
   const chatHistory: Array<{ username: string; text: string; at: number }> = [];
   const CHAT_MAX = 100;
@@ -471,6 +492,276 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
     });
     socket.emit(SERVER_EVENTS.chatSnapshot, { messages: [...chatHistory] });
 
+    /**
+     * Additive JSON-envelope dialect. It is registered only on this canonical,
+     * handshake-authenticated socket: a legacy `aviator=1` socket returns above
+     * before any of this code runs, and a `?v=1` socket lives in its own rooms,
+     * so neither existing client contract changes.
+     */
+    const protocolCache = new ReqIdCache<ProtocolReply>();
+    let cachedProtocolSnapshot: ProtocolServerFrame | null = null;
+
+    const sendProtocolFrames = (frames: ProtocolServerFrame[], ack?: (r: unknown) => void): unknown => {
+      for (const frame of frames) socket.emit(PROTOCOL_EVENT, frame);
+      const last = frames[frames.length - 1];
+      const payload: unknown = last
+        ? { ...last, ...((last.data as Record<string, unknown> | undefined) ?? {}) }
+        : { ok: true };
+      if (typeof ack === "function") ack(payload);
+      return payload;
+    };
+
+    const loadSnapshot = async (): Promise<{ snapshot: SnapshotView | null; balance?: string }> => {
+      const snapshot = (await game.getSnapshot?.(player.userId)) ?? null;
+      let balance = snapshot?.balance;
+      if (snapshot && balance === undefined) {
+        // Only this socket's authenticated user id is used for the private
+        // read; the result is never emitted to the shared game room.
+        const res = await fetchImpl(
+          `${env.WALLET_URL}/internal/wallet/balances/${encodeURIComponent(player.userId)}`,
+          {
+            headers: { "x-service-token": env.SERVICE_TOKEN },
+            signal: AbortSignal.timeout(3000),
+          },
+        );
+        if (res.ok) {
+          const body = (await res.json()) as { data?: { balance?: string } };
+          if (typeof body.data?.balance === "string") balance = body.data.balance;
+        }
+      }
+      return { snapshot, balance };
+    };
+
+    const publishProtocolSnapshot = (snapshot: SnapshotView | null, balance?: string): ProtocolServerFrame => {
+      const frame = buildSnapshotFrame(snapshot, balance, now());
+      cachedProtocolSnapshot = frame;
+      return frame;
+    };
+
+    // Hydrate the envelope cache on every connect/reconnect. A dependency outage
+    // must not break the socket: the canonical feed, chat and bet paths still
+    // work, and a later `snapshot` envelope can retry.
+    void (async () => {
+      try {
+        const { snapshot, balance } = await loadSnapshot();
+        if (snapshot) publishProtocolSnapshot(snapshot, balance);
+      } catch (err) {
+        log.warn({ err }, "protocol snapshot hydration failed");
+      }
+    })();
+
+    /**
+     * ---- additive JSON envelope transport ----
+     *
+     * The `protocol` event carries a versioned envelope on the *same*
+     * authenticated socket. Every money action still goes through `placeBet` /
+     * `betTransition` below, so the game service remains the only authority for
+     * balances and outcomes. Repeating a `reqId` replays the stored answer to
+     * that socket instead of placing a second bet; the cache is bounded and
+     * keyed by user + socket + reqId.
+     */
+    socket.on(PROTOCOL_EVENT, (raw: unknown, ack?: (r: unknown) => void) => {
+      lastSeen.at = now();
+      const reqId = protocolReqId(raw);
+      if (!withinBudget()) {
+        // The budget hook has already told canonical listeners; the envelope
+        // ack is delivered exactly once, through the protocol frame below.
+        sendProtocolFrames(
+          [serverFrame("error", { reason: "too many requests on this connection", code: ERROR_CODES.RATE_LIMITED }, reqId, false)],
+          ack,
+        );
+        return;
+      }
+      const parsed = parseClientFrame(raw);
+      if (!parsed.ok) {
+        sendProtocolFrames([serverFrame("error", { reason: parsed.message, code: parsed.code }, reqId, false)], ack);
+        return;
+      }
+      void handleProtocolFrame(parsed, ack);
+    });
+
+    async function handleProtocolFrame(frame: ParsedClientFrame, ack?: (r: unknown) => void): Promise<void> {
+      if (!frame.ok) return;
+      const reqId = frame.reqId;
+      if (reqId) {
+        const cached = protocolCache.get(player.userId, socket.id, reqId);
+        if (cached) {
+          // Wait for an in-flight twin, then replay *only* to this socket. No
+          // second call to the game service is made for a repeated reqId.
+          void cached.done.then(() => {
+            for (const stored of cached.frames) socket.emit(PROTOCOL_EVENT, stored);
+            if (typeof ack === "function") ack(cached.ack);
+          });
+          return;
+        }
+      }
+
+      let finish!: () => void;
+      const done = new Promise<void>((resolve) => { finish = resolve; });
+      const entry: ProtocolReply = { frames: [], ack: { ok: true }, done };
+      if (reqId) protocolCache.set(player.userId, socket.id, reqId, entry);
+      const respond = (frames: ProtocolServerFrame[]): void => {
+        entry.frames = frames;
+        entry.ack = sendProtocolFrames(frames, ack);
+        finish();
+      };
+
+      try {
+        const p = frame.data;
+        switch (frame.t) {
+          case "ping":
+            respond([serverFrame("pong", { at: now() }, reqId, true)]);
+            return;
+          case "snapshot": {
+            if (cachedProtocolSnapshot) {
+              const data = cachedProtocolSnapshot.data as Record<string, unknown>;
+              respond([{ ...cachedProtocolSnapshot, ...(reqId ? { reqId } : {}), data: { ...data, serverTime: now() } }]);
+            } else {
+              const { snapshot, balance } = await loadSnapshot();
+              respond([{ ...publishProtocolSnapshot(snapshot, balance), ...(reqId ? { reqId } : {}) }]);
+            }
+            return;
+          }
+          case "bet": {
+            const roundId = typeof p.roundId === "string" ? p.roundId : "";
+            const amount = typeof p.amount === "string" ? p.amount : "";
+            const autoCashout = typeof p.autoCashout === "string" ? p.autoCashout : undefined;
+            // A non-UUID reqId is a correlation id, never a money idempotency key.
+            const idempotencyKey = deriveIdempotencyKey({
+              userId: player.userId,
+              reqId,
+              clientKey: p.idempotencyKey ?? p.key,
+              roundId,
+              amount,
+              autoCashout,
+            });
+            await placeBet(
+              player,
+              {
+                roundId,
+                amount,
+                ...(autoCashout ? { autoCashout } : {}),
+                idempotencyKey,
+              },
+              (result) => {
+                const r = result as { ok?: boolean; betId?: string; reason?: string; code?: string };
+                respond(
+                  r.ok === true
+                    ? [serverFrame("bet_ok", { betId: r.betId }, reqId, true)]
+                    : [serverFrame("bet_err", { reason: r.reason ?? "bet rejected", code: r.code ?? ERROR_CODES.VALIDATION_ERROR }, reqId, false)],
+                );
+              },
+            );
+            return;
+          }
+          case "cashout":
+          case "cancel_bet": {
+            const betId = typeof p.betId === "string" ? p.betId : "";
+            await betTransition(player, { betId }, (result) => {
+              const r = result as {
+                ok?: boolean;
+                reason?: string;
+                code?: string;
+                balance?: string;
+                multiplier?: string;
+              };
+              respond(
+                r.ok === true
+                  ? [
+                      serverFrame(
+                        frame.t === "cashout" ? "cashout_ok" : "cancel_ok",
+                        {
+                          betId,
+                          ...(r.balance ? { balance: r.balance } : {}),
+                          ...(r.multiplier ? { multiplier: r.multiplier } : {}),
+                        },
+                        reqId,
+                        true,
+                      ),
+                    ]
+                  : [
+                      serverFrame(
+                        frame.t === "cashout" ? "cashout_err" : "cancel_err",
+                        { betId, reason: r.reason ?? "request refused", code: r.code ?? ERROR_CODES.VALIDATION_ERROR },
+                        reqId,
+                        false,
+                      ),
+                    ],
+              );
+            }, frame.t === "cashout" ? "cashout" : "cancel");
+            return;
+          }
+          case "auto_start":
+          case "auto_stop": {
+            /**
+             * Auto-session routes are owned by the Game service and may not be
+             * deployed yet. When the GameClient does not expose them, stay
+             * silent so the web bridge times out and falls back to REST rather
+             * than reporting a session failure the player did not cause.
+             */
+            if (frame.t === "auto_start" && !game.startAutoSession) {
+              finish();
+              return;
+            }
+            if (frame.t === "auto_stop" && !game.stopAutoSession) {
+              finish();
+              return;
+            }
+            if (frame.t === "auto_start") {
+              // Pass the PDF rule names through unchanged. Game accepts both
+              // this spelling and its canonical snake_case form; translating
+              // here would pick a side for a concurrent deploy.
+              const stopRules: Record<string, string> = {};
+              if (typeof p.stopRules === "object" && p.stopRules !== null && !Array.isArray(p.stopRules)) {
+                for (const [key, value] of Object.entries(p.stopRules)) {
+                  if (typeof value === "string") stopRules[key] = value;
+                }
+              }
+              const result = await game.startAutoSession!({
+                userId: player.userId,
+                panel: typeof p.panel === "string" ? p.panel : "f",
+                amount: typeof p.amount === "string" ? p.amount : "",
+                ...(typeof p.autoCashout === "string" ? { autoCashout: p.autoCashout } : {}),
+                rounds: Number.isFinite(Number(p.rounds)) ? Number(p.rounds) : 0,
+                stopRules,
+              });
+              if (result === null) {
+                finish();
+                return;
+              }
+              respond(
+                result.ok
+                  ? [serverFrame("auto_start", { session: result.session }, reqId, true)]
+                  : [serverFrame("auto_err", { reason: result.reason, code: result.code }, reqId, false)],
+              );
+            } else {
+              const session = typeof p.id === "string" ? p.id : typeof p.sessionId === "string" ? p.sessionId : "";
+              const result = await game.stopAutoSession!({
+                userId: player.userId,
+                panel: typeof p.panel === "string" ? p.panel : "f",
+                sessionId: session,
+              });
+              if (result === null) {
+                finish();
+                return;
+              }
+              respond(
+                result.ok
+                  ? [serverFrame("auto_stop", {}, reqId, true)]
+                  : [serverFrame("auto_err", { reason: result.reason, code: result.code }, reqId, false)],
+              );
+            }
+            return;
+          }
+          default:
+            respond([serverFrame("error", { reason: "unsupported protocol frame", code: ERROR_CODES.VALIDATION_ERROR }, reqId, false)]);
+        }
+      } catch (err) {
+        log.error({ err, userId: player.userId, type: frame.t }, "protocol frame failed");
+        respond([serverFrame("error", { reason: "request failed", code: ERROR_CODES.SERVICE_UNAVAILABLE }, reqId, false)]);
+      }
+    }
+
     socket.on(CLIENT_EVENTS.pingCheck, (_payload: unknown, ack?: (r: unknown) => void) => {
       lastSeen.at = now();
       if (typeof ack === "function") ack({ ok: true, at: now() });
@@ -700,8 +991,17 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
 
   void eventBus.subscribeChannel("round.tick", (message) => {
     io.to(GAME_ROOM).emit(SERVER_EVENTS.roundTick, message);
-    aviator.onTick(message as Record<string, unknown>);
-    aviatorV1.onTick(message as Record<string, unknown>);
+    const tick = message as Record<string, unknown>;
+    io.to(GAME_ROOM).emit(
+      PROTOCOL_EVENT,
+      serverFrame("tick", {
+        roundId: tick.roundId,
+        multiplier: tick.multiplier,
+        elapsedMs: tick.elapsedMs,
+      }),
+    );
+    aviator.onTick(tick);
+    aviatorV1.onTick(tick);
   }).then((stop) => stops.push(stop)).catch((err) => log.error({ err }, "round.tick channel subscribe failed"));
 
   void eventBus
@@ -720,14 +1020,25 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
             break;
           case "round.started":
             io.to(GAME_ROOM).emit(SERVER_EVENTS.roundStart, { roundId: p.roundId, startedAt: p.startedAt });
+            io.to(GAME_ROOM).emit(PROTOCOL_EVENT, serverFrame("round_start", { roundId: p.roundId, startedAt: p.startedAt }));
+            // The betting window closes at the instant the round starts. The
+            // canonical dialect communicates that with `round:start`; the
+            // envelope dialect names it explicitly.
+            io.to(GAME_ROOM).emit(PROTOCOL_EVENT, serverFrame("betting_closed", { roundId: p.roundId, at: now() }));
             aviator.onRoundStarted(p);
             aviatorV1.onRoundStarted(p);
             break;
           case "round.crashed":
+            // Outcome only, in both dialects. The deciding seed tuple is
+            // withheld until round.revealed, after every bet has settled.
             io.to(GAME_ROOM).emit(SERVER_EVENTS.roundCrash, {
               roundId: p.roundId,
               crashPoint: p.crashPoint,
             });
+            io.to(GAME_ROOM).emit(
+              PROTOCOL_EVENT,
+              buildCrashFrame({ roundId: p.roundId, crashPoint: p.crashPoint }),
+            );
             aviator.onCrash(p);
             aviatorV1.onCrash(p);
             io.to(GAME_ROOM).emit(SERVER_EVENTS.notificationRoundCrashed, {
@@ -736,6 +1047,12 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
               crashPoint: p.crashPoint,
               at: now(),
             });
+            break;
+          case "round.revealed":
+            // The complete crash frame is sent only now: crash and settlement
+            // are final, so disclosing the tuple cannot leak the next round's
+            // seeded outcome. Clients may treat this as the authoritative frame.
+            io.to(GAME_ROOM).emit(PROTOCOL_EVENT, buildCrashFrame(p));
             break;
           case "bet.placed": {
             const entry: FeedEntry = {
@@ -746,6 +1063,11 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
             };
             feed.push(entry);
             io.to(GAME_ROOM).emit(SERVER_EVENTS.feedAllBets, entry);
+            io.to(GAME_ROOM).emit(PROTOCOL_EVENT, serverFrame("feed", { kind: "bet", ...entry }));
+            io.to(`user:${String(p.userId ?? "")}`).emit(
+              PROTOCOL_EVENT,
+              serverFrame("bet_ok", { betId: p.betId, amount: p.amount }, undefined, true),
+            );
             aviator.onBetPlaced(p);
             aviatorV1.onBetPlaced(p);
             break;
@@ -762,6 +1084,16 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
             };
             feed.push(entry);
             io.to(GAME_ROOM).emit(SERVER_EVENTS.feedAllBets, entry);
+            io.to(GAME_ROOM).emit(PROTOCOL_EVENT, serverFrame("feed", { kind: "settled", ...entry }));
+            io.to(`user:${String(p.userId ?? "")}`).emit(
+              PROTOCOL_EVENT,
+              serverFrame(
+                "cashout_ok",
+                { betId: p.betId, payout: p.payout, multiplier: p.multiplier },
+                undefined,
+                true,
+              ),
+            );
             // spec: live wins is only settled bets with payout > 0
             if (Number(payout) > 0) {
               io.to(GAME_ROOM).emit(SERVER_EVENTS.feedLiveWins, {
@@ -778,6 +1110,9 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
           case "wallet.updated":
             aviator.onWalletUpdated(p);
             aviatorV1.onWalletUpdated(p);
+            // Balance is private: the envelope copy goes only to the owning
+            // user's room, never to the shared game room with the feed and ticks.
+            io.to(`user:${String(p.userId)}`).emit(PROTOCOL_EVENT, serverFrame("balance", { balance: p.balance }));
             io.to(`user:${String(p.userId)}`).emit(SERVER_EVENTS.walletUpdate, { balance: p.balance });
             io.to(`user:${String(p.userId)}`).emit(SERVER_EVENTS.notificationWalletUpdate, {
               id: String(p.userId),
@@ -821,7 +1156,7 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
             break;
         }
       },
-      ["round.waiting", "round.started", "round.crashed", "bet.placed", "bet.settled", "wallet.updated", "poker.table", "poker.hand", "session.revoked"],
+      ["round.waiting", "round.started", "round.crashed", "round.revealed", "bet.placed", "bet.settled", "wallet.updated", "poker.table", "poker.hand", "session.revoked"],
       {
         group: "realtime",
         consumer: `realtime-${now()}`,
@@ -833,7 +1168,7 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
          * measured at 25.2s end-to-end against a real Redis by
          * tests/integration/poker-socket.test.ts, which is a poker frame
          * arriving after the turn it decides. 250ms bounds one full cycle of
-         * all nine streams at ~2.25s, for 36 idle XREADGROUPs/s against Redis.
+         * all ten streams at ~2.5s, for 40 idle XREADGROUPs/s against Redis.
          * Chat and round.tick ride Pub/Sub channels and never see this path;
          * services with one or two streams keep the default, where a full
          * cycle costs one or two blocks.

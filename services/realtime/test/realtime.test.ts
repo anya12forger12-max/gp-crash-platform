@@ -8,6 +8,7 @@ import { realtimeEnvSchema, type RealtimeEnv } from "../src/env.js";
 import { verifyHandshakeToken, secondsUntilExpiry } from "../src/auth.js";
 import { isValidAmount, isValidBetId, HttpGameClient, type GameClient, type BetPlaceResult } from "../src/game-client.js";
 import { buildRealtime, BoundedFeed, anonFor, SERVER_EVENTS, CLIENT_EVENTS, makeToken } from "../src/realtime.js";
+import { PROTOCOL_EVENT } from "../src/protocol.js";
 
 const env: RealtimeEnv = realtimeEnvSchema.parse({
   NODE_ENV: "test",
@@ -422,6 +423,54 @@ describe("socket behaviour", () => {
     await bus.streamHandler!({ id: "e1", type: "round.crashed", publishedAt: "", payload: { roundId: "r1", crashPoint: "2.05" } } as never);
     expect((await crashed).crashPoint).toBe("2.05");
     expect((await crashedNotification).crashPoint).toBe("2.05");
+    s.disconnect(); await cleanup();
+  });
+
+  it("withholds fairness fields on crash and reveals them only after settlement", async () => {
+    const { socket: s } = await connect(port, makeToken(env.JWT_ACCESS_SECRET, "user-1"));
+    // A handler alone is not enough: the stream subscription must actually
+    // include the reveal event or production would never deliver this frame.
+    expect(bus.subscribed).toContain("round.revealed");
+    const protocolFrames: Array<{ t?: string; data?: Record<string, unknown> }> = [];
+    s.on(PROTOCOL_EVENT, (frame: { t?: string; data?: Record<string, unknown> }) => { protocolFrames.push(frame); });
+
+    const crashed = once<{ crashPoint: string; serverSeed?: string; clientSeed?: string; nonce?: number }>(s, SERVER_EVENTS.roundCrash);
+    await bus.streamHandler!({
+      id: "e1",
+      type: "round.crashed",
+      publishedAt: "",
+      // Even a malformed upstream frame carrying seed material must not leak it
+      // before settlement; only the public outcome is forwarded here.
+      payload: { roundId: "r1", crashPoint: "2.05", serverSeed: "server-1", clientSeed: "client-1", nonce: 7 },
+    } as never);
+    expect(await crashed).toMatchObject({ roundId: "r1", crashPoint: "2.05" });
+    expect(JSON.stringify(await crashed)).not.toContain("server-1");
+    await new Promise<void>((r) => setTimeout(r, 20));
+    const crashFrames = protocolFrames.filter((f) => f.t === "crash");
+    expect(crashFrames).toHaveLength(1);
+    expect(crashFrames[0]!.data).toMatchObject({ roundId: "r1", crashPoint: "2.05" });
+    expect(JSON.stringify(crashFrames)).not.toContain("server-1");
+    expect(JSON.stringify(crashFrames)).not.toContain("client-1");
+
+    await bus.streamHandler!({
+      id: "e2",
+      type: "round.revealed",
+      publishedAt: "",
+      payload: {
+        roundId: "r1",
+        crashPoint: "2.05",
+        serverSeedHash: "commitment-hash",
+        serverSeed: "server-1",
+        clientSeed: "client-1",
+        nonce: 7,
+      },
+    } as never);
+    await new Promise<void>((r) => setTimeout(r, 20));
+    const reveal = protocolFrames.filter((f) => f.t === "crash").at(-1);
+    expect(reveal?.data).toMatchObject({
+      roundId: "r1", crashPoint: "2.05", serverSeedHash: "commitment-hash",
+      serverSeed: "server-1", clientSeed: "client-1", nonce: 7,
+    });
     s.disconnect(); await cleanup();
   });
 
