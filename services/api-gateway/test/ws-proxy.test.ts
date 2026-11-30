@@ -16,6 +16,7 @@ import {
   redactSocketUrl,
   type UpgradeRequestLike,
 } from "../src/ws-proxy.js";
+import { parseOrigins } from "../src/cors.js";
 
 const SECRET = "gateway-access-secret-0123456789";
 const token = (sub: string, ttl = 3600) =>
@@ -146,6 +147,18 @@ describe("upgrade decision", () => {
     expect(decideUpgrade(req("/socket.io?EIO=4&transport=polling"), verify)).toMatchObject({ action: "proxy", legacy: true });
     // The canonical path must keep refusing anonymous upgrades.
     expect(decideUpgrade(req("/ws"), verify)).toMatchObject({ action: "refuse", status: 401 });
+  });
+
+  it("accepts only allowlisted browser Origins", () => {
+    const cors = parseOrigins("https://play.example.com, http://localhost:5173", false);
+    const url = `/ws?token=${token("u1")}`;
+    expect(decideUpgrade(req(url, { origin: "https://evil.example" }), verify, cors))
+      .toMatchObject({ action: "refuse", status: 403, reason: "origin not allowed" });
+    // Header casing varies between Node and test fakes.
+    expect(decideUpgrade(req(url, { Origin: "https://play.example.com" }), verify, cors))
+      .toEqual({ action: "proxy", userId: "u1" });
+    // Non-browser clients send no Origin at all and keep working.
+    expect(decideUpgrade(req(url), verify, cors)).toEqual({ action: "proxy", userId: "u1" });
   });
 });
 
@@ -560,6 +573,65 @@ describe("upgrade rate limiting", () => {
     await new Promise<void>((r) => srv.close(() => r()));
     await new Promise<void>((r) => rt.close(() => r()));
     await new Promise<void>((r) => gw.close(() => r()));
+  }, 20_000);
+});
+
+describe("upgrade origin allowlist", () => {
+  it("rejects an unlisted Origin with 403 before dialling the realtime service", async () => {
+    const rt = createServer();
+    const upstream = new IOServer(rt, { transports: ["websocket"] });
+    let upstreamConnections = 0;
+    // Count raw TCP upgrades, not Socket.IO namespace connections: a raw ws
+    // client proves the proxy dialled upstream without speaking EIO's handshake.
+    rt.on("connection", () => { upstreamConnections += 1; });
+    await new Promise<void>((r) => rt.listen(0, r));
+
+    const gw = createServer();
+    installUpgradeProxy(gw, {
+      env: {
+        REALTIME_URL: `http://127.0.0.1:${(rt.address() as { port: number }).port}`,
+        CORS_ORIGIN: "https://play.example.com",
+        NODE_ENV: "test",
+      },
+      verify,
+      log: quiet,
+      rateLimit: async () => ({ allowed: true, retryAfterMs: 0 }),
+    });
+    await new Promise<void>((r) => gw.listen(0, r));
+    const p = (gw.address() as { port: number }).port;
+    const clients: WebSocket[] = [];
+
+    const attempt = (origin: string) =>
+      new Promise<{ status?: number; open: boolean }>((resolve) => {
+        const c = new WebSocket(`ws://127.0.0.1:${p}/ws?EIO=4&transport=websocket&token=${token("u1")}`, {
+          headers: { Origin: origin },
+        });
+        clients.push(c);
+        c.once("open", () => resolve({ open: true }));
+        c.once("unexpected-response", (_rq, res) => {
+          c.terminate();
+          resolve({ open: false, status: res.statusCode });
+        });
+        c.once("error", () => resolve({ open: false }));
+        setTimeout(() => { c.terminate(); resolve({ open: false }); }, 5000);
+      });
+
+    try {
+      const denied = await attempt("https://evil.example");
+      expect(denied).toEqual({ open: false, status: 403 });
+      // No upstream socket may be opened for a refused Origin.
+      expect(upstreamConnections).toBe(0);
+
+      const allowed = await attempt("https://play.example.com");
+      expect(allowed.open).toBe(true);
+      await new Promise<void>((r) => setTimeout(r, 100));
+      expect(upstreamConnections).toBe(1);
+    } finally {
+      for (const c of clients) c.terminate();
+      await new Promise<void>((r) => gw.close(() => r()));
+      await new Promise<void>((r) => upstream.close(() => r()));
+      await new Promise<void>((r) => rt.close(() => r()));
+    }
   }, 20_000);
 });
 

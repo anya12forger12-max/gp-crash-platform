@@ -118,11 +118,69 @@ describe("OTA publisher", () => {
     const { mkdirSync } = await import("node:fs");
     mkdirSync(distDir);
     writeFileSync(join(distDir, "index.html"), "<html>ota</html>");
-    const fetchImpl = (async () => ({ ok: false, status: 409, text: async () => "duplicate" }) as Response) as typeof fetch;
+    const fetchImpl = (async (url: string | URL | Request, init?: RequestInit) => {
+      if ((init?.method ?? "GET") === "POST") {
+        return { ok: false, status: 409, text: async () => "duplicate" } as Response;
+      }
+      expect(String(url)).toBe("http://ota.test/internal/bundles");
+      // The actual digest is filled from the uploaded zip by the test below;
+      // returning a sentinel here is enough to prove the registry is consulted.
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ data: { items: [] } }),
+      } as Response;
+    }) as typeof fetch;
+
+    // A registry that cannot confirm the duplicate is a failure, not a replay.
+    await expect(publish(opts({ distDir, outDir }), fetchImpl)).rejects.toThrow(/cannot verify duplicate bundle/);
+  });
+
+  it("accepts a replay only when the registered checksum matches the zip", async () => {
+    const root = tempDir();
+    const distDir = join(root, "dist");
+    const outDir = join(root, "out");
+    const { mkdirSync } = await import("node:fs");
+    mkdirSync(distDir);
+    writeFileSync(join(distDir, "index.html"), "<html>ota</html>");
+    let expected = "";
+    const fetchImpl = (async (url: string | URL | Request, init?: RequestInit) => {
+      if ((init?.method ?? "GET") === "POST") {
+        expected = String(JSON.parse(String(init?.body)).checksum);
+        return { ok: false, status: 409, text: async () => "duplicate" } as Response;
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ data: { items: [{ version: "1.2.3", checksum: expected }] } }),
+      } as Response;
+    }) as typeof fetch;
 
     const result = await publish(opts({ distDir, outDir }), fetchImpl);
     expect(result.registered).toBe(false);
     expect(result.alreadyRegistered).toBe(true);
+    expect(result.checksum).toBe(expected);
+  });
+
+  it("rejects a version conflict whose zip digest changed", async () => {
+    const root = tempDir();
+    const distDir = join(root, "dist");
+    const outDir = join(root, "out");
+    const { mkdirSync } = await import("node:fs");
+    mkdirSync(distDir);
+    writeFileSync(join(distDir, "index.html"), "<html>ota</html>");
+    const fetchImpl = (async (_url: string | URL | Request, init?: RequestInit) => {
+      if ((init?.method ?? "GET") === "POST") {
+        return { ok: false, status: 409, text: async () => "duplicate" } as Response;
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ data: { items: [{ version: "1.2.3", checksum: "b".repeat(64) }] } }),
+      } as Response;
+    }) as typeof fetch;
+
+    await expect(publish(opts({ distDir, outDir }), fetchImpl)).rejects.toThrow(/different checksum/);
   });
 
   it("refuses to publish a build without an index.html", async () => {

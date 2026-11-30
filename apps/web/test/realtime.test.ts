@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from "vitest";
+import { describe, it, expect, beforeEach, vi } from "vitest";
 import { configureStore } from "@reduxjs/toolkit";
 import type { RoundSnapshotPayload } from "@gp/shared-types";
 
@@ -9,8 +9,10 @@ import {
   forgetOwnBets,
   newIdempotencyKey,
   ownBetIds,
+  realtimeConfig,
   type ServerToClient,
 } from "../src/realtime/socket.js";
+import { getApiBase, setApiBase } from "../src/api/config.js";
 
 /**
  * Minimal socket.io stand-in. It records the order of operations so the tests
@@ -368,5 +370,22 @@ describe("idempotency keys", () => {
 
   it("carry a recognizable prefix", () => {
     expect(newIdempotencyKey()).toMatch(/^bet-/);
+  });
+});
+
+describe("realtime gateway origin", () => {
+  it("follows the shared runtime gateway, not a stale build-time socket URL", () => {
+    const original = getApiBase();
+    vi.stubEnv("VITE_REALTIME_URL", "https://stale.example.test");
+    try {
+      expect(setApiBase("https://runtime.example.test")).toBe(true);
+      expect(realtimeConfig.url).toBe("https://runtime.example.test");
+      setApiBase("https://moved.example.test");
+      // The getter must read the current value, not the one captured at connect.
+      expect(realtimeConfig.url).toBe("https://moved.example.test");
+    } finally {
+      setApiBase(original);
+      vi.unstubAllEnvs();
+    }
   });
 });

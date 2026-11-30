@@ -5,7 +5,7 @@
 # tunnel dies, the next pass starts a new one and publishes the new origin. If
 # the tunnel process is alive but the edge is unhealthy for several passes,
 # force a restart. Installed APKs pick the published origin up at boot.
-set -u
+set -euo pipefail
 
 PID_FILE=/home/anya/.gp-logs/gateway-watchdog.pid
 LOG=/home/anya/.gp-logs/gateway-watchdog.log

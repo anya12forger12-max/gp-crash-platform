@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { toMoney, toDecimal, monoidUlid, type InternalEventType } from "@gp/shared-types";
 import { computeCrashPoint, crashToMoney, multiplierAtElapsedMs } from "@gp/shared-types";
 import type { Redis } from "ioredis";
-import type { GameRepository, RoundRow, BetRow, BetRollbackRow } from "./repo.js";
+import type { GameRepository, RoundRow, BetRow, BetRollbackRow, BetPanel } from "./repo.js";
 import type { Money } from "@gp/shared-types";
 import type { WalletClient } from "./wallet.js";
 import type { SettlementOutboxItem } from "./settlement-outbox.js";
@@ -12,6 +12,18 @@ export type PublishEvent = (type: InternalEventType, payload: Record<string, unk
 
 /** High-frequency, non-durable pub/sub publish (round.tick). */
 export type PublishChannel = (channel: string, payload: Record<string, unknown>) => Promise<void>;
+
+/** One auto-bet attempt, routed through the same placement path as a manual bet. */
+export interface AutoBetPlacement {
+  userId: string;
+  roundId: string;
+  panel: BetPanel;
+  amount: Money;
+  autoCashout: Money | null;
+  idempotencyKey: string;
+}
+
+export type AutoBetPlacer = (input: AutoBetPlacement) => Promise<{ ok: boolean; insufficientFunds?: boolean }>;
 
 export interface RoundEngineConfig {
   gameCode: string;
@@ -139,6 +151,8 @@ export class CrashRoundEngine {
   private leaderLockValue: string | null = null;
   /** Short-TTL snapshot for the public current-round poll; see readCurrentRoundCached. */
   private currentCache: { at: number; value: LiveRound | null } | null = null;
+  /** Installed by the HTTP layer so placement always reuses its money path. */
+  private autoBetPlacer: AutoBetPlacer | null = null;
 
   constructor(deps: EngineDeps) {
     this.repo = deps.repo;
@@ -151,6 +165,11 @@ export class CrashRoundEngine {
     this.now = deps.now ?? (() => Date.now());
     this.sleep = deps.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
     this.log = deps.log ?? ((msg) => console.log(`[game] ${msg}`));
+  }
+
+  /** Wire the internal bet-placement path used for auto bets. */
+  setAutoBetPlacer(placer: AutoBetPlacer): void {
+    this.autoBetPlacer = placer;
   }
 
   get currentRound(): LiveRound | null {
@@ -343,12 +362,12 @@ export class CrashRoundEngine {
     }
 
     // --- seed ---
-    let serverSeed = await this.repo.getActiveServerSeed();
-    if (!serverSeed) {
-      const seed = randomBytesHex();
-      serverSeed = await this.repo.createServerSeed(seed);
-      this.log(`created initial server seed ${serverSeed.id}`);
-    }
+    // A brand-new server seed per round: its hash is committed in
+    // round.waiting, and the plaintext is disclosed only after this round's
+    // crash and settlement. Reusing a seed across rounds would let one reveal
+    // predict an opponent's still-open bet.
+    const serverSeed = await this.repo.createServerSeed(randomBytesHex());
+    this.log(`created server seed ${serverSeed.id} for the next round`);
     const nonce = (Number(await this.repo.getLatestRoundNumber(game.id)) + 1).toString();
     const clientSeed = randomBytesHex(); // per-round salt
     const crashPoint = crashToMoney(computeCrashPoint(serverSeed.seed, clientSeed, Number(nonce), this.config.houseEdge));
@@ -389,6 +408,11 @@ export class CrashRoundEngine {
       startsAt: waiting.startsAt,
     });
 
+    // The only moment auto bets may enter: the round is durably WAITING and
+    // its seed hash is already published. Every stake still goes through the
+    // normal placement path (wallet debit, limits, idempotency, bet insert).
+    await this.placeAutoBets(roundId);
+
     await this.sleep(this.config.bettingWindowMs);
     if (this.stopped) return waiting;
 
@@ -396,7 +420,7 @@ export class CrashRoundEngine {
     await this.assertFencing();
     const startedAtMs = this.now();
     const startedAt = iso(startedAtMs);
-    await this.repo.setRoundStatus(roundId, "running", { startedAt });
+    await this.repo.setRoundStatus(roundId, "running", { startedAt, reason: "betting_window_closed" });
     const running: LiveRound = { ...waiting, status: "running", startedAt, multiplier: "1" };
     this.current = running;
     await this.writeCurrentRound(running);
@@ -434,24 +458,32 @@ export class CrashRoundEngine {
 
     // --- crashed, then settled ---
     await this.assertFencing();
-    await this.repo.setRoundStatus(roundId, "crashed");
+    await this.repo.setRoundStatus(roundId, "crashed", { reason: "crash_point_reached" });
     const settled: LiveRound = { ...round, status: "crashed", multiplier: crashPoint };
     this.current = settled;
     await this.writeCurrentRound(settled);
 
     await this.assertFencing();
-    // The same server seed is reused until it is revealed, so a finished round
-    // must reveal AND rotate before its result goes out. Publishing the reveal
-    // without rotating would let a player derive the next round's crash point
-    // from the seed they just learned.
-    const reveal = await this.revealRoundSeed({ serverSeedId: serverSeed.id, clientSeed, nonce });
-    await this.publish("round.crashed", { roundId, crashPoint, ...(reveal ?? {}) });
+    // The crash point becomes public here; the seed that decided it stays
+    // committed until every bet has reached a final state. No seed, client
+    // seed or nonce crosses this boundary -- only the outcome.
+    await this.publish("round.crashed", { roundId, crashPoint });
     await this.settleBets(roundId, crashPoint);
+    await this.accountAutoSessions(roundId);
     // The round is not SETTLED until every bet has been transitioned. Marking it
     // first made a crash between the two writes permanent: on restart nothing
     // looked unfinished, and the placed bets were stranded with the stake held.
     await this.assertFencing();
-    await this.repo.setRoundStatus(roundId, "settled");
+    await this.repo.setRoundStatus(roundId, "settled", { reason: "crash_settled" });
+    // Plaintext is disclosed only now: crash happened AND all bets settled.
+    await this.revealRoundSeed({
+      roundId,
+      serverSeedId: serverSeed.id,
+      seedHash: serverSeed.seedHash,
+      clientSeed,
+      nonce,
+      crashPoint,
+    });
     this.log(`round ${roundId} crashed at ${crashPoint} (nonce ${nonce})`);
     await this.sleep(this.config.gapMs);
     return settled;
@@ -663,10 +695,14 @@ export class CrashRoundEngine {
         // foretell the next one. A waiting round was cancelled, never played, and
         // must stay masked.
         if (status !== "waiting") {
+          await this.accountAutoSessions(claimed.id);
           await this.revealRoundSeed({
+            roundId: claimed.id,
             serverSeedId: claimed.serverSeedId,
+            seedHash: claimed.seedHash,
             clientSeed: claimed.clientSeed,
             nonce: claimed.nonce,
+            crashPoint: claimed.crashPoint,
           });
         }
         await this.assertFencing();
@@ -792,17 +828,82 @@ export class CrashRoundEngine {
     );
   }
 
+  /**
+   * Place auto bets at a WAITING boundary. A session can claim a round only
+   * once, and every placement reuses the HTTP placement path, so wallet debit,
+   * min/max checks, idempotency and settlement are never bypassed.
+   */
+  private async placeAutoBets(roundId: string): Promise<void> {
+    if (!this.autoBetPlacer) return;
+    for (const session of await this.repo.listActiveAutoSessions()) {
+      const claimed = await this.repo.claimAutoSessionRound(session.id, roundId);
+      if (!claimed) continue;
+      const others = (await this.repo.listAutoSessions(session.userId)).filter(
+        (s) => s.id !== session.id && s.status === "active",
+      );
+      const combined = others.reduce(
+        (sum, s) => sum.plus(toDecimal(s.amount)),
+        toDecimal(session.amount),
+      );
+      if (combined.gt(toDecimal(this.config.maxBet))) {
+        // The user configured two panels whose combined stake exceeds the cap.
+        // Stop this session rather than place an over-limit bet.
+        await this.repo.stopAutoSession(session.id, "failed", "combined_stake_cap");
+        continue;
+      }
+      const idempotencyKey = `auto:${session.id}:${roundId}`;
+      const result = await this.autoBetPlacer({
+        userId: session.userId,
+        roundId,
+        panel: session.panel,
+        amount: session.amount,
+        autoCashout: session.autoCashout ?? session.targetMultiplier,
+        idempotencyKey,
+      });
+      if (!result.ok) {
+        await this.repo.releaseAutoSessionRound(session.id, roundId);
+        if (result.insufficientFunds) {
+          // Never invent a wallet credit or a free bet: a failed debit ends the
+          // session instead of retrying with money the user does not have.
+          await this.repo.stopAutoSession(session.id, "failed", "insufficient_funds");
+        }
+      }
+    }
+  }
+
+  /**
+   * Fold each auto-bet's *actual* result into its session after settlement.
+   * The idempotency key identifies the owning session without a new bet column.
+   */
+  private async accountAutoSessions(roundId: string): Promise<void> {
+    const profits = new Map<string, ReturnType<typeof toDecimal>>();
+    for (const bet of await this.repo.listRoundBets(roundId)) {
+      // A cancelled bet was refunded in full: it has no profit/loss to fold in.
+      if (bet.status === "cancelled") continue;
+      const match = /^auto:([0-9a-f-]+):/i.exec(bet.idempotencyKey);
+      if (!match) continue;
+      const previous = profits.get(match[1]!) ?? toDecimal(0);
+      profits.set(match[1]!, previous.plus(toDecimal(bet.payout)).minus(toDecimal(bet.amount)));
+    }
+    for (const [sessionId, profit] of profits) {
+      await this.repo.completeAutoSessionRound(sessionId, roundId, toMoney(profit));
+    }
+  }
+
   // ---------- helpers shared with the HTTP layer ----------
 
   /**
-   * Reveal the seed that decided a terminal round and immediately create its
-   * replacement. Both writes happen before the reveal is published, so a client
-   * learning this seed cannot use it to predict the next round.
+   * Disclose a finished round's seed. Called only after the crash and after
+   * every bet has settled. Each round already owns a fresh seed, so revealing
+   * this one cannot predict any other round; no rotation is needed here.
    */
   private async revealRoundSeed(input: {
+    roundId: string;
     serverSeedId: string;
+    seedHash: string;
     clientSeed: string;
     nonce: string;
+    crashPoint: Money;
   }): Promise<{ serverSeed: string; clientSeed: string; nonce: number } | null> {
     const seed = await this.repo.getServerSeed(input.serverSeedId);
     if (!seed) {
@@ -811,10 +912,19 @@ export class CrashRoundEngine {
     }
     if (!seed.revealed) {
       await this.repo.revealServerSeed(seed.id);
-      await this.repo.createServerSeed(randomBytesHex());
-      this.log(`revealed server seed ${seed.id} after nonce ${input.nonce} and rotated`);
+      this.log(`revealed server seed ${seed.id} after nonce ${input.nonce}`);
     }
-    return { serverSeed: seed.seed, clientSeed: input.clientSeed, nonce: Number(input.nonce) };
+    const reveal = { serverSeed: seed.seed, clientSeed: input.clientSeed, nonce: Number(input.nonce) };
+    // The crash frame intentionally carries only the outcome. This second,
+    // post-settlement event is the only place the deciding tuple is published,
+    // so a client cannot use it to predict a round that has not crashed.
+    await this.publish("round.revealed", {
+      roundId: input.roundId,
+      crashPoint: input.crashPoint,
+      serverSeedHash: input.seedHash,
+      ...reveal,
+    });
+    return reveal;
   }
 
   liveRoundToHash(r: LiveRound): Record<string, string> {

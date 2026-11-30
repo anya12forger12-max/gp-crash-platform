@@ -74,6 +74,11 @@ const RATE_LIMITED_PUBLIC_PATHS = new Set<string>([
   "/v1/auth/register",
   "/v1/auth/login",
   "/v1/auth/refresh",
+  // Password recovery accepts a login and triggers an OTP delivery. The auth
+  // service's per-login cooldown still applies, but without a per-IP budget an
+  // attacker can flood unrelated mailboxes/phones from one source (02_API.md).
+  "/v1/auth/password/forgot",
+  "/v1/auth/password/reset",
   "/v1/admin/auth/login",
   // Public, but cheap to bound per IP: this is a static disclosure with no
   // credentials, and a browser may open it on every crash screen.

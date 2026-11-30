@@ -5,10 +5,10 @@ scripts are **host-specific copies** of the live `/home/anya` automation; adjust
 paths before reusing them on another machine. No live credentials, keystore,
 `.env`, or token are included.
 
-> This snapshot documents the `fix/audit-findings` deployment (published v7
-> APKs). That branch boots from the stable `gateway-url.txt` pointer. The
-> `feat/aviator-protocol-adapter` branch uses `VITE_GATEWAY_MANIFEST_URL`
-> instead; do not mix the two discovery mechanisms in one APK build.
+> Every current build, including `feat/aviator-protocol-adapter`, boots from the
+> single stable `gateway-url.txt` pointer. The old endpoint-manifest mechanism
+> was removed so a stale manifest cannot overwrite a pointer-discovered origin;
+> do not mix the two discovery mechanisms in one APK build.
 
 ## Files
 

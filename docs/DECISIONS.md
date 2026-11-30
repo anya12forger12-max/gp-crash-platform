@@ -60,7 +60,7 @@ Unresolved ambiguities and intentional deviations from the specs, recorded per A
 - **Public credential endpoints are rate limited per IP (10/min), webhooks and version checks are not**: the gateway previously skipped rate limiting for *every* public path, so `/v1/auth/login` had no limit at all (unlimited password guessing) and neither does `/v1/admin/auth/login`. The admin prompt §B.1 specifies 10 req/min per IP for public endpoints, and 02_API.md's key format is `ratelimit:{userId|ip}` — the anonymous branch of `checkRateLimit` is used unchanged. Two public paths are deliberately exempt:
   - `/v1/payments/webhook/*` — provider callbacks are bursty by design and authenticated by provider signature rather than a user credential. Applying a login-rate limiter would silently drop real payment callbacks during a provider burst, i.e. lose deposits. (The payment service must verify the provider signature itself; that check is still to be implemented when the payment service is built.)
   - `/v1/app/version` — unauthenticated, returns no secret, called once per app launch. Behind carrier-grade NAT many players share one public IP, so a 10/min cap would throttle ordinary users.
-  The public budget is keyed `ratelimit:{ip}` and is separate from both the per-user and the per-IP admin budgets, so exhausting one never throttles the others.
+  The public budget is keyed `ratelimit:{ip}` and is separate from both the per-user and the per-IP admin budgets, so exhausting one never throttles the others. Password recovery (`/v1/auth/password/forgot` and `/v1/auth/password/reset`) is also rate limited: it was added to `PUBLIC_PATHS` later but omitted from this set, leaving cross-account OTP/email flooding unbounded. The auth service's per-login cooldown is retained as a second, independent control.
 - **`ADMIN_PORT_VPN_ONLY` was removed rather than shipped as a no-op**: network isolation of the admin surface is a reverse-proxy control per the governing prompt §2.2 (`allow 10.0.0.0/8; deny all`), so an app-level flag that does nothing would misrepresent the security posture. Documented in the service env file instead.
 - **Audit `target_id` is `varchar(128)`, not `uuid`**: it is a polymorphic reference and some targets are not uuids — a config change is identified by its key (`house_edge`), OTA bundle ids are provider-assigned, while users/admins/flags/withdrawals are uuids. The resource type is carried separately in `target_resource`. This was found by a container smoke test, not by unit tests: as a `uuid` column, every `CONFIG_CHANGE` audit insert failed with Postgres `22P02 invalid input syntax for type uuid: "house_edge"`, so **config changes were applied with no audit record at all**, silently violating the prompt's audit-integrity DoD. The unit suite could not catch it because the in-memory fake cannot enforce column types.
 - **State-changing audit writes are required; reads and login are best-effort**: `audit(..., { required: true })` re-throws so the route fails, because an action that cannot be recorded must not be reported as a success — the trail is the only evidence it happened. Applied to `WITHDRAWAL_APPROVAL`, `WITHDRAWAL_REJECT`, `RISK_FLAG_UPDATE`, `USER_BAN`/`USER_UNBAN`, `USER_LOGOUT_ALL`, `CONFIG_CHANGE`, `BUNDLE_PUBLISH`, `BUNDLE_ACTIVATE`/`BUNDLE_DEACTIVATE`. `*_VIEW`/`*_LIST` and `ADMIN_LOGIN` only log: losing a read record must not take the console down, and an audit-table outage must not lock every operator out (an unrecorded login cannot cause an unrecorded money movement, because every mutating route fails closed). Note the side effect has already been applied when a required write throws, so the resulting 500 tells the operator the action took effect but could not be recorded rather than inviting a blind retry.
@@ -1113,10 +1113,10 @@ Three go/no-go decisions were recorded here:
   outside git. This keeps the recovery procedure reviewable without making the
   public source branch a secret store.
 - **The ops snapshot documents the pointer-based deployment.** The published v7
-  APKs were built from `fix/audit-findings` and read `gateway-url.txt`; this
-  feature branch uses the newer `VITE_GATEWAY_MANIFEST_URL` gist manifest. The
-  two discovery mechanisms are deliberately not mixed in one build, and
-  `ops/README.md` states which deployment each applies to.
+  APKs were built from `fix/audit-findings` and read `gateway-url.txt`. The
+  endpoint-manifest experiment on this feature branch was later removed (see
+  "Single gateway discovery path" below), so all current builds share the one
+  pointer mechanism and `ops/README.md` describes it uniformly.
 - **Gateway rotation is automated end to end.** Quick Tunnel publishes the
   replacement origin before retiring the old one, keeps the old tunnel alive
   for the raw CDN's five-minute cache window, verifies the new value through
@@ -1269,6 +1269,70 @@ is the current public-artifact policy.
   would mask cross-lineage incompatibilities rather than preserve working code.
   No changes were made to `main`; the validated integration is against
   `feat/aviator-protocol-adapter`.
+
+## Aviator conformance override (2026-11-28)
+- **Explicit user override of `AGENTS.md` scope for three PDF-only items.** The
+  user selected the gameplay implementation work and then answered the
+  spec-conflict question with `12`, authorizing both alternatives: record the
+  override and implement the PDF-specific behaviour additively. This narrow
+  authorization covers (a) server-side auto-bet sessions with two independent
+  player panels, (b) the Aviator JSON envelope protocol (`t`, echoed `reqId`,
+  named frames and a full connect snapshot), and (c) per-round seed reveal with
+  a transition audit. It does **not** authorize operator/B2B custody, payment
+  rails, real-money wagering, or a production deployment.
+- **Workspace specs remain authoritative for the canonical dialect.** The
+  existing Socket.io colon events (`bet:place`, `round:tick`, …), the canonical
+  wallet-only balance mutation, decimal money and the authoritative engine are
+  preserved. The PDF dialect and dual panels are adapters layered on those
+  contracts, never replacements that weaken them.
+- **The new REST contract for auto-bet sessions is additive.** Game exposes
+  `GET /v1/games/crash/auto-sessions`, `POST /v1/games/crash/auto-sessions`
+  and `POST /v1/games/crash/auto-sessions/:id/stop`. Panel IDs are `f` and `s`
+  to align with the existing legacy adapter. Both the web `stopRules` shape and
+  the flat `stopOnLoss`/`stopProfit`/`targetMultiplier` shape are accepted. A
+  session stores its stake, auto-cashout/target, rounds remaining and stop
+  rules; the engine places the bet only at a waiting-round boundary and the
+  normal settlement paths apply.
+- **The new socket envelope is additive.** Clients may emit a `protocol` event
+  carrying `{ t, reqId?, data? }` or the flattened `{ t, reqId?, ...data }`
+  form; the server answers on the same event with `{ t, reqId?, data?, ok? }`.
+  Canonical colon events keep working unchanged. `reqId` is replay-deduplicated
+  per connection, and a full `snapshot` is sent on connect/reconnect.
+- **Per-round fairness disclosure is staged, never premature.** Unlike the
+  earlier rotate-and-reveal policy recorded above, each round now owns a fresh
+  server seed: only `SHA256(serverSeed)` is public during betting. The public
+  crash frame is outcome-only; a separate post-settlement `round.revealed`
+  event emits the seed-bearing crash frame, and the fairness verify endpoint
+  returns the tuple only after that reveal. Legal state transitions are
+  append-only and audited; a failed wallet settlement leaves the round
+  unfinished rather than allowing an illegal transition.
+
+## VIP rakeback base (2026-11-30)
+- **`05_SERVICE_LOGIC.md` wins over the realized-hold interpretation.** Rakeback
+  accrues on every non-cancelled settlement as
+  `amount (stake) × house_edge × tier.rakeback_percent`, with `house_edge` the
+  configured platform rate (seeded `0.01`), not `amount - payout`. Using realized
+  hold paid nothing on winning bets and 100x the specified amount on losses.
+  `payout` stays on the event contract for history and display, but does not
+  change the accrual base.
+- **VIP receives the rate at startup.** Because VIP owns a separate database
+  schema, the deployed platform value is injected as `HOUSE_EDGE` (default
+  `0.01`). An admin change to `platform_config.house_edge` still needs to be
+  propagated to the VIP service deployment; that wiring is not invented here.
+
+## Single gateway discovery path (2026-11-30)
+- **The endpoint manifest was removed; `VITE_GATEWAY_INDEX_URL` is the only
+  runtime discovery source.** The feature branch briefly carried both a gist
+  manifest (`VITE_GATEWAY_MANIFEST_URL`) and the stable `gateway-url.txt`
+  pointer. Because `bootstrapApiBase()` ran after `loadApiBase()`, a stale
+  manifest could overwrite a freshly discovered pointer origin in the same
+  boot. One path removes that ordering hazard and the duplicate validation
+  code. The pointer is still fetched only in memory; a Gateway URL saved in
+  Settings remains authoritative and is never overwritten.
+- **Removed helpers are not kept as compatibility exports.** `parseGatewayManifest`,
+  `fetchGatewayManifest` and `gatewayIsHealthy` no longer exist in
+  `apps/web/src/api/config.ts`, and a gateway-config regression test asserts
+  they are absent so a manifest cannot be silently reintroduced into a build.
 
 ## Second-audit remediation (2026-11-30)
 

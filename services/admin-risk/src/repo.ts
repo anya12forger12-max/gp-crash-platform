@@ -225,14 +225,23 @@ export class PgAdminRiskRepository implements AdminRiskRepository {
     type: RiskFlagType;
     details: Record<string, unknown>;
   }): Promise<RiskFlagRow> {
-    const row = await this.one<RiskFlagRow>(
+    const columns = `id, user_id AS "userId", type, details, status, reviewed_by AS "reviewedBy", created_at AS "createdAt"`;
+    // A stable caller-supplied id means an at-least-once event redelivery hits
+    // the primary key. Return the existing row instead of throwing, so the
+    // consumer can ACK a duplicate without creating a second risk flag.
+    const inserted = await this.one<RiskFlagRow>(
       `INSERT INTO risk_flags (id, user_id, type, details, status)
        VALUES ($1, $2, $3, $4, 'open')
-       RETURNING id, user_id AS "userId", type, details, status, reviewed_by AS "reviewedBy", created_at AS "createdAt"`,
+       ON CONFLICT (id) DO NOTHING
+       RETURNING ${columns}`,
       [input.id, input.userId, input.type, JSON.stringify(input.details)],
     );
-    if (!row) throw new Error("createFlag returned no row");
-    return row;
+    if (inserted) return inserted;
+    const existing = await this.one<RiskFlagRow>(
+      `SELECT ${columns} FROM risk_flags WHERE id = $1`, [input.id],
+    );
+    if (!existing) throw new Error("createFlag returned no row");
+    return existing;
   }
 
   async listFlags(filter: { status?: RiskFlagStatus; type?: RiskFlagType; limit: number }): Promise<RiskFlagRow[]> {

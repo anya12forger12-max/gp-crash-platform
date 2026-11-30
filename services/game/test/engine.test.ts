@@ -153,21 +153,22 @@ describe("crash engine round lifecycle", () => {
         const serverSeed = (await h.repo.getServerSeed(round.serverSeedId))!;
         const expected = crashToMoney(computeCrashPoint(serverSeed.seed, round.clientSeed, Number(round.nonce), config.houseEdge));
         expect(round.crashPoint).toBe(expected);
+        expect(serverSeed.id).not.toBe(h.repo.serverSeeds[0]?.id);
         expect(round.seedHash).toBe(serverSeedHash(serverSeed.seed));
         expect(round.status).toBe("settled");
 
-        // The reveal is published only after the crash, and the active seed has
-        // already been replaced: learning this seed must not predict the next round.
+        // The crash frame carries only the outcome: the seed that decided it
+        // is disclosed after settlement, never inside the event or tick frames.
         const crashed = h.published.find((e) => e.type === "round.crashed")!;
-        expect(crashed.payload).toMatchObject({
-          roundId: round.id,
-          crashPoint: expected,
-          serverSeed: serverSeed.seed,
-          clientSeed: round.clientSeed,
-          nonce: Number(round.nonce),
-        });
+        expect(crashed.payload).toEqual({ roundId: round.id, crashPoint: expected });
+        expect(crashed.payload).not.toHaveProperty("serverSeed");
+        expect(crashed.payload).not.toHaveProperty("clientSeed");
+        expect(crashed.payload).not.toHaveProperty("nonce");
         expect(serverSeed.revealed).toBe(true);
-        expect((await h.repo.getActiveServerSeed())?.seed).not.toBe(serverSeed.seed);
+        const transitions = await h.repo.listRoundTransitions(round.id);
+        expect(transitions.map((t) => `${t.fromStatus}->${t.toStatus}`)).toEqual([
+          "waiting->running", "running->crashed", "crashed->settled",
+        ]);
       }
     }
     expect(ran).toBe(true);
@@ -420,7 +421,7 @@ describe("crash settlement durability", () => {
     // A RUNNING/CRASHED round always has a start time in Postgres. The fake
     // must set it too, or reconciliation correctly reads a missing start as
     // WAITING and refunds instead of settling the bet as a loss.
-    await h.repo.setRoundStatus(roundId, status, status === "waiting" ? {} : { startedAt: new Date().toISOString() });
+    await h.repo.forceRoundStatus(roundId, status, status === "waiting" ? {} : { startedAt: new Date().toISOString() });
     const betId = randomUUID();
     await h.repo.insertBet({
       id: betId,
@@ -529,7 +530,7 @@ describe("crash settlement durability", () => {
     expect(wallet.balances.get(USER_ID)).toBe("120");
     expect(wallet.ledger.filter((e) => e.type === "payout")).toHaveLength(1);
     // a second pass (e.g. leadership regained) replays the same idempotency key
-    await h.repo.setRoundStatus(roundId, "crashed");
+    await h.repo.forceRoundStatus(roundId, "crashed", { startedAt: new Date().toISOString(), endedAt: new Date().toISOString() });
     expect(await engine.reconcileInterruptedRounds()).toBe(true);
     expect(wallet.balances.get(USER_ID)).toBe("120");
     expect(wallet.ledger.filter((e) => e.type === "payout")).toHaveLength(1);

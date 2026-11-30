@@ -1,13 +1,24 @@
 <?xml version="1.0" encoding="utf-8"?>
 <network-security-config>
+    <!-- Every HTTPS host outside the local gateway gets exactly the platform
+         trust store. The private CA below was previously in base-config, which
+         let anyone holding its key forge certificates for the OTA CDN, the APK
+         download host and the public gateway itself. -->
     <base-config cleartextTrafficPermitted="false">
         <trust-anchors>
-            <!-- Public certificates still work for any external HTTPS host. -->
             <certificates src="system" />
-            <!-- Private CA that signs the local gateway certificate. -->
-            <!-- Public gateway CA certificate (not a private key); .crt keeps
-                 the repository's secret gate unambiguous. -->
-            <certificates src="@raw/gateway_ca" />
         </trust-anchors>
     </base-config>
+
+    <!-- The CA is only meaningful for the self-signed LAN gateway certificate
+         (SAN: localhost, 192.168.1.42). A public Quick Tunnel is covered by the
+         base config's system anchors instead. -->
+    <domain-config cleartextTrafficPermitted="false">
+        <domain includeSubdomains="false">localhost</domain>
+        <domain includeSubdomains="false">192.168.1.42</domain>
+        <trust-anchors>
+            <certificates src="system" />
+            <certificates src="@raw/gateway_ca" />
+        </trust-anchors>
+    </domain-config>
 </network-security-config>

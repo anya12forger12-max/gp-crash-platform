@@ -115,9 +115,11 @@ type RealtimeSocket = Socket<ServerToClient, ClientToServer>;
  * Where the realtime gateway lives.
  *
  * The getter matters: the gateway origin can be changed at runtime from
- * Settings and is shared with the REST client, so the socket must not capture
- * a build-time string at module load. VITE_REALTIME_URL still allows pointing
- * the socket straight at the realtime service for local debugging.
+ * Settings/discovery and is shared with the REST client, so the socket must not
+ * capture a build-time string at module load. `getApiBase()` is authoritative:
+ * a stale `VITE_REALTIME_URL` baked into an APK must never leave sockets on an
+ * old origin after REST has moved. The build-time value is only a fallback for
+ * a client with no runtime origin at all (local debugging).
  */
 export const realtimeConfig = {
   // defaults to the gateway, which is the single entry point in a real
@@ -125,8 +127,8 @@ export const realtimeConfig = {
   // the same code that guards every REST route.
   get url(): string {
     return (
-      (import.meta.env?.VITE_REALTIME_URL as string | undefined) ||
       getApiBase() ||
+      (import.meta.env?.VITE_REALTIME_URL as string | undefined) ||
       "http://localhost:8080"
     );
   },

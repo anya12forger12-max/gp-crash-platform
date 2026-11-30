@@ -7,6 +7,16 @@ set -euo pipefail
 ENV_FILE=${GP_PAYMENT_ENV_FILE:-/home/anya/.gp-payment.env}
 LAUNCHER=/home/anya/gp-launch-audit-runtime.sh
 PORT=3006
+LOCK_FILE=${GP_PAYMENT_LOCK_FILE:-/home/anya/.gp-configure-payment.lock}
+
+# Two simultaneous runs could kill the healthy service started by the other and
+# leave payment disabled. Serialize the whole configure-and-health-check pass.
+umask 077
+exec 9>"$LOCK_FILE"
+if ! flock -n 9; then
+  echo "error: another gp-configure-payment.sh run holds $LOCK_FILE" >&2
+  exit 1
+fi
 
 if [ ! -f "$ENV_FILE" ]; then
   echo "error: $ENV_FILE does not exist; copy gp-payment.env.example and set a real provider" >&2

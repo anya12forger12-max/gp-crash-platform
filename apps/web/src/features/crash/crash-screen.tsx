@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { useBetting } from "../../realtime/RealtimeProvider.js";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useBetting, type BetResult } from "../../realtime/RealtimeProvider.js";
 import { realtimeSocket } from "../../realtime/socket.js";
 import { newIdempotencyKey } from "../../realtime/socket.js";
 import { useDispatch, useSelector } from "react-redux";
@@ -11,14 +11,40 @@ import { RoundDetailSheet } from "./round-detail-sheet.js";
 import type { RootState, AppDispatch, RecentRound } from "../../app/store.js";
 import { balanceUpdated, roundSnapshot } from "../../app/store.js";
 import { endpoints } from "../../api/client.js";
+import {
+  PANEL_IDS,
+  addStakes,
+  compareStake,
+  isValidStake,
+  multiplyStake,
+  parseRoundCount,
+  parseStake,
+  type PanelId,
+} from "./stake.js";
+import {
+  autoSessionsApi,
+  normalizeSession,
+  unwrapSession,
+  unwrapSessions,
+  type AutoSession,
+  type AutoSessionInput,
+} from "./auto-sessions.js";
+import {
+  asProtocolSocket,
+  createProtocolBridge,
+  type ProtocolBridge,
+  type ProtocolResult,
+} from "./protocol.js";
 
 /** One rendered feed row. `username` is already a server-side pseudonym. */
 interface FeedRow {
   key: string;
+  betId?: string;
   username: string;
   amount: string;
   multiplier?: string;
   payout?: string;
+  panel?: PanelId;
 }
 
 /**
@@ -55,75 +81,163 @@ function refusalMessage(reason: string | undefined, code: string | undefined): s
   }
 }
 
+function failureMessage(error: unknown): string {
+  return error instanceof Error && error.message ? error.message : "the request failed";
+}
+
+/** All per-panel UI state lives in one keyed record so a failed request on one
+ * panel can never overwrite the other panel's pending state, error or open bet. */
+interface OpenBet {
+  betId: string;
+  amount: string;
+  roundId: string;
+}
+
+interface PanelState {
+  amount: string;
+  autoCashout: boolean;
+  autoAt: string;
+  autoBet: boolean;
+  rounds: string;
+  target: string;
+  balanceBelow: string;
+  lossLimit: string;
+  openBet: OpenBet | null;
+  placing: boolean;
+  cancelling: boolean;
+  cashingOut: boolean;
+  queued: boolean;
+  error: string | null;
+  settled: { payout: string; betId: string; amount: string } | null;
+  session: AutoSession | null;
+  autoPending: boolean;
+  autoError: string | null;
+}
+
+function freshPanel(): PanelState {
+  return {
+    amount: "10",
+    autoCashout: false,
+    autoAt: "2.00",
+    autoBet: false,
+    rounds: "5",
+    target: "",
+    balanceBelow: "",
+    lossLimit: "",
+    openBet: null,
+    placing: false,
+    cancelling: false,
+    cashingOut: false,
+    queued: false,
+    error: null,
+    settled: null,
+    session: null,
+    autoPending: false,
+    autoError: null,
+  };
+}
+
+const panelLabel = (id: PanelId): string => (id === "f" ? "1 (F)" : "2 (S)");
+const testId = (id: PanelId, name: string): string => (id === "f" ? name : `${name}-${id}`);
+
+/** Canonical outcome from an optional envelope reply. No bet is assumed. */
+function fromProtocolBet(result: ProtocolResult | null): BetResult | null {
+  if (!result) return null;
+  if (result.ok && result.betId) return { ok: true, betId: result.betId };
+  return {
+    ok: false,
+    reason: result.reason ?? "the protocol did not confirm the bet; nothing was placed",
+    code: result.code,
+  };
+}
+
 export function CrashScreen() {
   const dispatch = useDispatch<AppDispatch>();
   const crash = useSelector((s: RootState) => s.session.crash);
   const recentRounds = useSelector((s: RootState) => s.session.recentRounds);
+  const balance = useSelector((s: RootState) => s.session.balance);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const rendererRef = useRef<CrashRenderer | null>(null);
   const [tab, setTab] = useState<"all" | "wins" | "mine" | "chat">("all");
   const feed = useSelector((s: RootState) => s.feed);
   const feedStatus = feed.status;
+  const betting = useBetting();
+  const { subscribeOutcomes, connectionId } = betting;
 
-  // the three tabs are three views of the same live stream, normalised to one
-  // row shape so the renderer does not need per-tab field handling
-  const rows = useMemo<FeedRow[]>(() => {
-    if (tab === "wins") {
-      return feed.wins.map((w, idx) => ({ key: `w${idx}-${w.at}`, username: w.username, amount: w.amount, multiplier: w.multiplier, payout: w.payout }));
-    }
-    if (tab === "mine") {
-      return feed.mine.map((b) => ({ key: b.betId, username: "you", amount: b.amount }));
-    }
-    return feed.all.map((a, idx) => ({
-      key: `a${idx}-${a.at}-${a.username}`,
-      username: a.username,
-      amount: a.amount,
-      multiplier: a.multiplier,
-      payout: a.payout,
-    }));
-  }, [tab, feed.all, feed.wins, feed.mine]);
-  const [amount, setAmount] = useState("10");
-  const [autoCashout, setAutoCashout] = useState(false);
-  const [autoAt, setAutoAt] = useState("2.00");
-  const [autoAtError, setAutoAtError] = useState<string | null>(null);
+  const [panels, setPanels] = useState<Record<PanelId, PanelState>>(() => ({
+    f: freshPanel(),
+    s: freshPanel(),
+  }));
+  const panelsRef = useRef(panels);
+  panelsRef.current = panels;
+  const cashingOutRef = useRef<Record<PanelId, boolean>>({ f: false, s: false });
+  const bridgeRef = useRef<ProtocolBridge | null>(null);
+  if (!bridgeRef.current) bridgeRef.current = createProtocolBridge(null);
+
+  /** Server-published limits. The client check is advisory; the server decides. */
+  const [limits, setLimits] = useState({ minBet: "1", maxBet: "100000", autoCashoutMax: "1000" });
   const [rulesOpen, setRulesOpen] = useState(false);
   const [detailRound, setDetailRound] = useState<RecentRound | null>(null);
 
-  /**
-   * The player's own open bet.
-   *
-   * This used to be a `string | null` holding a fake multiplier, set by a button that
-   * called no API, and cashing out computed a payout as `amount * (elapsed + 1)` and
-   * painted it on the canvas. So the screen displayed money the server had never
-   * computed and the wallet had never paid -- and it did that arithmetic in floating
-   * point, which the project's own rules forbid for money ("decimal.js, never JS
-   * floats").
-   *
-   * Now every figure shown to the player comes from the server: the accepted amount,
-   * the payout, and the balance that follows each. Nothing here computes money.
-   */
-  const [openBet, setOpenBet] = useState<{ betId: string; amount: string; roundId: string } | null>(null);
-  const [placing, setPlacing] = useState(false);
-  const [cancelling, setCancelling] = useState(false);
-  const [cashingOut, setCashingOut] = useState(false);
-  // Ref guard rather than state alone: two taps in the same event loop would
-  // both see a stale `cashingOut` value and send duplicate cash-out requests.
-  const cashingOutRef = useRef(false);
-  const [betError, setBetError] = useState<string | null>(null);
-  const [settled, setSettled] = useState<{ payout: string; betId: string } | null>(null);
-  /**
-   * Screen-reader announcements, deliberately not bound to the ticker. The PDF
-   * asks for round state, cash-out results and errors -- not a spoken multiplier
-   * sixty times a second. `lastRoundAnnouncement` also stops the 2s REST poll
-   * from re-reading the same state transition.
-   */
-  const [announcement, setAnnouncement] = useState("");
-  const lastRoundAnnouncement = useRef("");
-  /** WebGL can fail to initialise on locked-down/headless devices; keep the game usable. */
-  const [canvasFailed, setCanvasFailed] = useState(false);
-  /** "Bet next round" while running queues an intent fired on the next WAITING. */
-  const [queued, setQueued] = useState(false);
-  const betting = useBetting();
+  const patchPanel = useCallback(
+    (id: PanelId, patch: Partial<PanelState> | ((current: PanelState) => Partial<PanelState>)) => {
+      setPanels((previous) => {
+        const current = previous[id] ?? freshPanel();
+        const next = typeof patch === "function" ? patch(current) : patch;
+        return { ...previous, [id]: { ...current, ...next } };
+      });
+    },
+    [],
+  );
+
+  // the optional Aviator envelope is additive: a gateway without it keeps the
+  // canonical colon events, and a gateway with it is preferred for new controls.
+  // Rebuild on socket replacement (token refresh / reconnect), and probe at mount
+  // so the first bet is not held up by support detection.
+  useEffect(() => {
+    const bridge = createProtocolBridge(asProtocolSocket(realtimeSocket()));
+    bridgeRef.current = bridge;
+    void bridge.ensureSupport();
+    return () => {
+      bridge.close();
+      if (bridgeRef.current === bridge) bridgeRef.current = createProtocolBridge(null);
+    };
+  }, [connectionId]);
+
+  useEffect(() => {
+    let stop = false;
+    void endpoints.gameRules()
+      .then((rules) => {
+        if (!stop) {
+          setLimits({
+            minBet: rules.limits.minBet,
+            maxBet: rules.limits.maxBet,
+            autoCashoutMax: rules.limits.autoCashoutMax,
+          });
+        }
+      })
+      .catch(() => {
+        // keep the conservative built-in limits; the server still enforces its own
+      });
+    return () => { stop = true; };
+  }, []);
+
+  // restore any server-owned auto sessions (the server, not this client, is their home)
+  useEffect(() => {
+    let stop = false;
+    void autoSessionsApi.list()
+      .then((payload) => {
+        if (stop) return;
+        for (const id of PANEL_IDS) {
+          const session = unwrapSessions(payload).find((row) => row.panel === id);
+          if (session) patchPanel(id, { session, autoBet: true });
+        }
+      })
+      .catch(() => {
+        // an offline launch must not block manual betting
+      });
+    return () => { stop = true; };
+  }, [patchPanel]);
 
   // mount the Pixi stage once
   useEffect(() => {
@@ -171,6 +285,17 @@ export function CrashScreen() {
   crashRef.current = crash;
   const elapsedRef = useRef(0);
 
+  /**
+   * Screen-reader announcements, deliberately not bound to the ticker. The PDF
+   * asks for round state, cash-out results and errors -- not a spoken multiplier
+   * sixty times a second. `lastRoundAnnouncement` also stops the 2s REST poll
+   * from re-reading the same state transition.
+   */
+  const [announcement, setAnnouncement] = useState("");
+  const lastRoundAnnouncement = useRef("");
+  /** WebGL can fail to initialise on locked-down/headless devices; keep the game usable. */
+  const [canvasFailed, setCanvasFailed] = useState(false);
+
   // Announce transitions, never ticks: `multiplier` is intentionally absent from
   // the dependency list. The 2s poll repeats the same state, so the ref key stops
   // a screen reader from hearing "round started" again on every poll.
@@ -188,19 +313,21 @@ export function CrashScreen() {
     }
   }, [crash.status, crash.roundId, crash.crashPoint]);
 
-  // The payout is a server acknowledgement, never a local calculation, and it is
-  // the result the player most needs to hear without watching the canvas.
+  // A payout is a server acknowledgement, never a local calculation.
   useEffect(() => {
+    const settled = panels.f.settled ?? panels.s.settled;
     if (settled) setAnnouncement(`Cash out confirmed. The server paid ${settled.payout}.`);
-  }, [settled]);
+  }, [panels.f.settled, panels.s.settled]);
 
   useEffect(() => {
-    if (betError) setAnnouncement(`Bet error: ${betError}`);
-  }, [betError]);
+    const error = panels.f.error ?? panels.s.error;
+    if (error) setAnnouncement(`Bet error: ${error}`);
+  }, [panels.f.error, panels.s.error]);
 
   useEffect(() => {
-    if (autoAtError) setAnnouncement(`Input error: ${autoAtError}`);
-  }, [autoAtError]);
+    const error = panels.f.autoError ?? panels.s.autoError;
+    if (error) setAnnouncement(`Auto bet error: ${error}`);
+  }, [panels.f.autoError, panels.s.autoError]);
 
   // poll the current round so the screen is correct even before the socket lands
   useEffect(() => {
@@ -255,22 +382,28 @@ export function CrashScreen() {
    *
    * `bet:cashed_out` carries the payout the wallet actually paid, so that string is
    * displayed verbatim. Nothing in this file multiplies an amount by a multiplier to
-   * show a result.
+   * show a result. The bet id selects the owning panel, so one panel's settlement
+   * never clears the other's open stake.
    */
-  // The provider owns the socket; subscribe through it so a socket replacement
-  // reattaches these listeners for us. The fallback keeps older providers and
-  // tests working, keyed on the exposed connection identity.
-  const subscribeOutcomes = betting.subscribeOutcomes;
-  const connectionId = betting.connectionId;
   useEffect(() => {
     const onCashed = (payload: { betId: string; payout: string; balance: string }) => {
-      setSettled({ betId: payload.betId, payout: payload.payout });
-      setOpenBet(null);
+      const id = PANEL_IDS.find((panelId) => panelsRef.current[panelId]?.openBet?.betId === payload.betId) ?? "f";
+      const amount = panelsRef.current[id]?.openBet?.amount ?? "0";
+      patchPanel(id, {
+        settled: { betId: payload.betId, payout: payload.payout, amount },
+        openBet: null,
+        error: null,
+      });
       dispatch(balanceUpdated(payload.balance));
     };
     const onRejected = () => {
-      setOpenBet(null);
+      // the frame has no bet id, so only the panel with a request in flight owns it
+      const id = PANEL_IDS.find((panelId) => panelsRef.current[panelId]?.placing);
+      if (id) patchPanel(id, { placing: false, openBet: null });
     };
+
+    // The provider owns the socket and reattaches listeners when it is replaced;
+    // the direct subscription keeps older providers and the test harness working.
     if (subscribeOutcomes) {
       return subscribeOutcomes({ onCashedOut: onCashed, onRejected });
     }
@@ -282,110 +415,349 @@ export function CrashScreen() {
       socket.off("bet:cashed_out", onCashed);
       socket.off("bet:rejected", onRejected);
     };
-  }, [dispatch, subscribeOutcomes, connectionId]);
+  }, [dispatch, patchPanel, subscribeOutcomes, connectionId]);
 
   /**
-   * A bet still open when its round crashes has lost.
-   *
-   * The event contract has no per-bet loss frame -- only `round:crash` -- so this
-   * is the sole signal. Without it the stale `openBet` survived the round: the
-   * UI stayed on "Cancel bet" (or "Cash out this bet"), the queued-bet effect's
-   * `!openBet` guard never passed, and a single loss ended betting for the
-   * session until a reload. Reproduced on the Android emulator.
+   * A bet still open when its round crashes has lost. There is no per-bet loss
+   * frame -- only `round:crash` -- so this is the sole signal. Each panel is
+   * cleared independently.
    */
   useEffect(() => {
-    if (crash.status === "crashed" && openBet?.roundId === crash.roundId) {
-      setOpenBet(null);
+    if (crash.status !== "crashed") return;
+    for (const id of PANEL_IDS) {
+      if (panelsRef.current[id]?.openBet?.roundId === crash.roundId) {
+        patchPanel(id, { openBet: null, queued: false });
+      }
     }
-  }, [crash.status, crash.roundId, openBet]);
+  }, [crash.status, crash.roundId, panels.f.openBet, panels.s.openBet, patchPanel]);
 
   const running = crash.status === "running";
   const waiting = crash.status === "waiting";
-  const canBetNow = (running || waiting) && !openBet && !placing && betting.connected;
+  const combinedStake = useMemo(
+    () => addStakes(...PANEL_IDS.map((id) => panels[id]?.openBet?.amount)),
+    [panels],
+  );
 
-  async function cancelBet(): Promise<void> {
-    if (!openBet) return;
-    setCancelling(true);
-    const result = await betting.cancel(openBet.betId);
-    setCancelling(false);
-    if (result.ok) {
-      setOpenBet(null);
-      setSettled(null);
-    } else {
-      setBetError(refusalMessage(result.reason ?? "cancel was refused", undefined));
+  function validateStake(id: PanelId, amount: string): string | null {
+    if (!isValidStake(amount)) {
+      return "Enter a stake with at most 8 decimal places (for example 25.50).";
     }
+    if (compareStake(amount, limits.minBet) < 0) {
+      return `The minimum stake is ${limits.minBet}.`;
+    }
+    if (compareStake(amount, limits.maxBet) > 0) {
+      return `The maximum single stake is ${limits.maxBet}.`;
+    }
+    const otherOpen = PANEL_IDS.filter((panelId) => panelId !== id)
+      .map((panelId) => panelsRef.current[panelId]?.openBet?.amount);
+    const combined = addStakes(amount, ...otherOpen);
+    if (compareStake(combined, limits.maxBet) > 0) {
+      return `Combined active stake would be ${combined}, above the per-player cap ${limits.maxBet}. The server is the authority and will refuse it.`;
+    }
+    // A zero balance means "not loaded yet" in this store; the gateway and the
+    // wallet still enforce the real balance on every wager.
+    if (parseStake(balance) !== null && parseStake(balance)! > 0n && compareStake(amount, balance) > 0) {
+      return "Not enough balance for that stake. The wallet is the authority.";
+    }
+    return null;
   }
 
-  // Fire a queued "bet next round" when the next WAITING window opens.
-  useEffect(() => {
-    if (queued && waiting && crash.roundId && !openBet && !placing) {
-      setQueued(false);
-      void (async () => {
-        setPlacing(true);
-        const roundId = crash.roundId;
-        const result = await betting.placeBet({
-          roundId, amount: amount.trim(),
-          ...(autoCashout && autoAt.trim() ? { autoCashout: autoAt.trim() } : {}),
-          idempotencyKey: newIdempotencyKey(),
-        });
-        setPlacing(false);
-        if (result.ok) setOpenBet({ betId: result.betId, amount: amount.trim(), roundId });
-        else setBetError(refusalMessage(result.reason, result.code));
-      })();
+  function validateAutoAt(value: string): string | null {
+    if (!isValidStake(value)) return "Use a decimal multiplier with at most 8 decimal places.";
+    if (compareStake(value, "1.01") < 0 || compareStake(value, limits.autoCashoutMax) > 0) {
+      return `Use a multiplier between 1.01× and ${limits.autoCashoutMax}×.`;
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [queued, waiting]);
+    return null;
+  }
+
+  function validateDecimalField(label: string, value: string): string | null {
+    if (!value.trim()) return null;
+    if (!isValidStake(value)) return `${label} must be a decimal amount with at most 8 decimals.`;
+    return null;
+  }
 
   /**
-   * Place a real bet.
+   * Place a real bet from one panel.
    *
    * The amount is sent as the exact string the player typed rather than through
-   * `Number(...)`, and an idempotency key is minted per attempt so a double-tap or a
-   * reconnect-retry cannot become two bets. The button's outcome is decided entirely
-   * by the server's acknowledgement: on a rejection the reason and code are shown
-   * rather than a local guess, and a timeout says the bet was *not confirmed* rather
-   * than pretending it went through.
+   * `Number(...)`, and one idempotency key is minted per attempt. If the optional
+   * protocol envelope is supported, the same key is its reqId and the canonical
+   * fallback replays rather than double-placing when a reply is lost.
    */
-  async function place(): Promise<void> {
-    setPlacing(true);
-    setBetError(null);
-    setSettled(null);
-    const roundId = crash.roundId;
+  async function place(id: PanelId): Promise<void> {
+    const state = panelsRef.current[id] ?? freshPanel();
+    const amount = state.amount.trim();
+    const stakeError = validateStake(id, amount);
+    if (stakeError) {
+      patchPanel(id, { error: stakeError });
+      return;
+    }
+    if (state.autoCashout) {
+      const targetError = validateAutoAt(state.autoAt);
+      if (targetError) {
+        patchPanel(id, { error: targetError });
+        return;
+      }
+    }
+    const roundId = crashRef.current.roundId;
     if (!roundId) {
-      setBetError("no round is open");
-      setPlacing(false);
+      patchPanel(id, { error: "no round is open" });
       return;
     }
-    const result = await betting.placeBet({
-      roundId,
-      amount: amount.trim(),
-      ...(autoCashout && autoAt.trim() ? { autoCashout: autoAt.trim() } : {}),
-      idempotencyKey: newIdempotencyKey(),
-    });
-    setPlacing(false);
+
+    const key = newIdempotencyKey();
+    const autoCashout = state.autoCashout ? state.autoAt.trim() : undefined;
+    patchPanel(id, { placing: true, error: null, settled: null });
+
+    const canonical = (): Promise<BetResult> =>
+      betting.placeBet({
+        roundId,
+        amount,
+        ...(autoCashout ? { autoCashout } : {}),
+        idempotencyKey: key,
+      });
+
+    let result: BetResult;
+    const bridge = bridgeRef.current ?? createProtocolBridge(null);
+    if (await bridge.ensureSupport()) {
+      const reply = await bridge.request(
+        "bet",
+        { roundId, panel: id, amount, ...(autoCashout ? { autoCashout } : {}), idempotencyKey: key },
+        { reqId: key, expect: ["bet_ok", "bet_err"] },
+      );
+      result = fromProtocolBet(reply) ?? (await canonical());
+    } else {
+      result = await canonical();
+    }
+
     if (result.ok) {
-      setOpenBet({ betId: result.betId, amount: amount.trim(), roundId });
-      return;
+      patchPanel(id, {
+        placing: false,
+        openBet: { betId: result.betId, amount, roundId },
+        error: null,
+      });
+    } else {
+      patchPanel(id, { placing: false, openBet: null, error: refusalMessage(result.reason, result.code) });
     }
-    setOpenBet(null);
-    setBetError(refusalMessage(result.reason, result.code));
   }
 
-  async function cashOut(): Promise<void> {
-    if (!openBet || cashingOutRef.current) return;
-    cashingOutRef.current = true;
-    setCashingOut(true);
+  async function cancelBet(id: PanelId): Promise<void> {
+    const bet = panelsRef.current[id]?.openBet;
+    if (!bet) return;
+    patchPanel(id, { cancelling: true, error: null });
+    const result = await betting.cancel(bet.betId);
+    if (result.ok) {
+      patchPanel(id, { cancelling: false, openBet: null, settled: null });
+    } else {
+      patchPanel(id, {
+        cancelling: false,
+        error: refusalMessage(result.reason ?? "cancel was refused", undefined),
+      });
+    }
+  }
+
+  async function cashOut(id: PanelId): Promise<void> {
+    const bet = panelsRef.current[id]?.openBet;
+    if (!bet || cashingOutRef.current[id]) return;
+    cashingOutRef.current[id] = true;
+    patchPanel(id, { cashingOut: true });
     try {
-      const result = await betting.cashout(openBet.betId);
+      const result = await betting.cashout(bet.betId);
       if (!result.ok) {
-        setBetError(refusalMessage(result.reason ?? "the cash out was refused", undefined));
+        patchPanel(id, {
+          error: refusalMessage(result.reason ?? "the cash out was refused", undefined),
+        });
       }
     } finally {
       // A rejected request must not leave cash-out permanently disabled.
-      cashingOutRef.current = false;
-      setCashingOut(false);
+      cashingOutRef.current[id] = false;
+      patchPanel(id, { cashingOut: false });
     }
   }
+
+  // Fire a queued "bet next round" for each panel when its own WAITING window opens.
+  useEffect(() => {
+    for (const id of PANEL_IDS) {
+      const state = panels[id];
+      if (state?.queued && waiting && crash.roundId && !state.openBet && !state.placing) {
+        patchPanel(id, { queued: false });
+        void place(id);
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [waiting, crash.roundId, panels.f.queued, panels.s.queued]);
+
+  /** Auto-bet sessions are additive: envelope when available, REST otherwise. */
+  async function startAuto(id: PanelId): Promise<void> {
+    const state = panelsRef.current[id] ?? freshPanel();
+    const amount = state.amount.trim();
+    const stakeError = validateStake(id, amount);
+    if (stakeError) {
+      patchPanel(id, { autoError: stakeError });
+      return;
+    }
+    const rounds = parseRoundCount(state.rounds);
+    if (rounds === null) {
+      patchPanel(id, { autoError: "Rounds must be a whole number above 0." });
+      return;
+    }
+    if (state.autoCashout) {
+      const targetError = validateAutoAt(state.autoAt);
+      if (targetError) {
+        patchPanel(id, { autoError: targetError });
+        return;
+      }
+    }
+    for (const [label, value] of [
+      ["Target win", state.target],
+      ["Balance floor", state.balanceBelow],
+      ["Loss limit", state.lossLimit],
+    ] as const) {
+      const error = validateDecimalField(label, value);
+      if (error) {
+        patchPanel(id, { autoError: error });
+        return;
+      }
+    }
+
+    const input: AutoSessionInput = {
+      panel: id,
+      amount,
+      rounds,
+      stopRules: {
+        ...(state.target.trim() ? { singleWinAbove: state.target.trim() } : {}),
+        ...(state.balanceBelow.trim() ? { balanceBelow: state.balanceBelow.trim() } : {}),
+        ...(state.lossLimit.trim() ? { totalLossLimit: state.lossLimit.trim() } : {}),
+      },
+      ...(state.autoCashout ? { autoCashout: state.autoAt.trim() } : {}),
+    };
+    const key = newIdempotencyKey();
+    patchPanel(id, { autoPending: true, autoError: null });
+
+    let session: AutoSession | null = null;
+    let failure: string | null = null;
+    const bridge = bridgeRef.current ?? createProtocolBridge(null);
+    if (await bridge.ensureSupport()) {
+      const reply = await bridge.request(
+        "auto_start",
+        { ...input, reqId: key },
+        { reqId: key, expect: ["auto_start", "auto_started", "auto_start_ok", "auto_err", "error"] },
+      );
+      if (reply) {
+        if (reply.ok) {
+          const source = reply.session ?? reply.data;
+          session = normalizeSession(
+            source && typeof source === "object" ? { ...source, panel: id } : source,
+          );
+          if (!session) failure = "Auto bet started but the server returned no session id.";
+        } else {
+          failure = refusalMessage(reply.reason, reply.code);
+        }
+      }
+    }
+    if (!session && !failure) {
+      try {
+        session = unwrapSession(await autoSessionsApi.create(input));
+        if (!session) failure = "Auto bet was not confirmed by the server.";
+      } catch (error) {
+        failure = failureMessage(error);
+      }
+    }
+    patchPanel(id, {
+      autoPending: false,
+      session,
+      autoBet: session !== null,
+      autoError: failure,
+    });
+  }
+
+  async function stopAuto(id: PanelId): Promise<void> {
+    const session = panelsRef.current[id]?.session;
+    if (!session) return;
+    patchPanel(id, { autoPending: true, autoError: null });
+    const key = newIdempotencyKey();
+    let stopped = false;
+    let failure: string | null = null;
+    const bridge = bridgeRef.current ?? createProtocolBridge(null);
+    if (await bridge.ensureSupport()) {
+      const reply = await bridge.request(
+        "auto_stop",
+        { panel: id, id: session.id, reqId: key },
+        { reqId: key, expect: ["auto_stop", "auto_stopped", "auto_stop_ok", "auto_err", "error"] },
+      );
+      if (reply) {
+        if (reply.ok) stopped = true;
+        else failure = refusalMessage(reply.reason, reply.code);
+      }
+    }
+    if (!stopped && !failure) {
+      try {
+        await autoSessionsApi.stop(session.id);
+        stopped = true;
+      } catch (error) {
+        failure = failureMessage(error);
+      }
+    }
+    patchPanel(id, {
+      autoPending: false,
+      session: stopped ? null : session,
+      autoBet: !stopped,
+      autoError: failure,
+    });
+  }
+
+  /**
+   * Both panels' own bets share "My Bets" with the live feed rows. A panel's
+   * stake and its settled payout are kept verbatim from the server; the panel
+   * label is the only thing added here.
+   */
+  const ownPanelRows = useMemo<FeedRow[]>(() => {
+    return PANEL_IDS.flatMap((id) => {
+      const state = panels[id];
+      if (!state) return [];
+      const rows: FeedRow[] = [];
+      if (state.openBet) {
+        rows.push({
+          key: `open-${id}-${state.openBet.betId}`,
+          betId: state.openBet.betId,
+          panel: id,
+          username: `Panel ${panelLabel(id)}`,
+          amount: state.openBet.amount,
+        });
+      }
+      if (state.settled) {
+        rows.push({
+          key: `settled-${id}-${state.settled.betId}`,
+          betId: state.settled.betId,
+          panel: id,
+          username: `Panel ${panelLabel(id)}`,
+          amount: state.settled.amount,
+          payout: state.settled.payout,
+        });
+      }
+      return rows;
+    });
+  }, [panels]);
+
+  // the three tabs are views of the same live stream, normalised to one row shape
+  const rows = useMemo<FeedRow[]>(() => {
+    if (tab === "wins") {
+      return feed.wins.map((w, idx) => ({ key: `w${idx}-${w.at}`, username: w.username, amount: w.amount, multiplier: w.multiplier, payout: w.payout }));
+    }
+    if (tab === "mine") {
+      const mine = feed.mine.map((b) => ({ key: b.betId, betId: b.betId, username: "Your bet", amount: b.amount }));
+      // The feed and the panel both learn about the same bet; show it once.
+      const localIds = new Set(ownPanelRows.map((row) => row.betId));
+      return [...ownPanelRows, ...mine.filter((row) => !localIds.has(row.betId))];
+    }
+    return feed.all.map((a, idx) => ({
+      key: `a${idx}-${a.at}-${a.username}`,
+      username: a.username,
+      amount: a.amount,
+      multiplier: a.multiplier,
+      payout: a.payout,
+    }));
+  }, [tab, feed.all, feed.wins, feed.mine, ownPanelRows]);
 
   return (
     <div className="gp-enter flex min-h-full flex-col gap-3 p-3">
@@ -443,125 +815,241 @@ export function CrashScreen() {
             {running ? "LIVE" : crash.status === "crashed" ? "CRASHED" : "WAITING"}
           </Badge>
         </div>
-        {openBet ? (
-          <div className="pointer-events-none absolute right-3 top-3">
-            <Badge tone="success">🎉 Stake placed: {openBet.amount}</Badge>
+        {PANEL_IDS.map((id) => panels[id]?.openBet).filter((bet) => bet !== null).map((bet) => (
+          <div key={bet?.betId} className="pointer-events-none absolute right-3 top-3">
+            <Badge tone="success">🎉 Stake placed: {bet?.amount}</Badge>
           </div>
-        ) : null}
+        ))}
       </div>
 
-      {betError ? (
-        <InlineMessage tone="error" data-testid="bet-error" className="rounded-lg bg-[var(--danger)]/10 p-2">
-          {betError}
-        </InlineMessage>
-      ) : null}
-      {settled ? (
-        <InlineMessage tone="success" data-testid="settled" className="rounded-lg bg-[var(--success)]/10 p-2">
-          Cashed out. The server returned {settled.payout}.
-        </InlineMessage>
-      ) : null}
       {!betting.connected ? (
         <p className="rounded-lg bg-[var(--surface-2)] p-2 text-sm text-[var(--text-muted)]" data-testid="offline">
           Not connected — betting is unavailable until the live connection is restored.
         </p>
       ) : null}
 
-      {/* bet panel */}
-      <Card className="gp-panel flex flex-col gap-3 p-3">
-        <div className="flex gap-2">
-          {[2, 5, 10].map((mult) => (
-            <Chip
-              key={mult}
-              className="flex-1"
-              onClick={() => {
-                const cur = Number(amount || "0");
-                if (Number.isFinite(cur) && cur > 0) {
-                  setAmount(String(Number((cur * mult).toFixed(8))));
-                }
-              }}
-            >
-              {mult}×
-            </Chip>
-          ))}
-        </div>
-
-        <AmountInput value={amount} onChange={setAmount} min="1" max="100000" />
-
-        <div className="flex items-center justify-between">
-          <span className="text-[var(--text-sm)] font-semibold text-[var(--text)]">Auto cash-out</span>
-          <Switch value={autoCashout} onChange={setAutoCashout} label="Auto cash-out" />
-        </div>
-        {autoCashout ? (
-          <div className="flex items-center gap-2">
-            <input
-              inputMode="decimal"
-              value={autoAt}
-              onChange={(e) => {
-                const v = e.target.value.replace(/[^\d.]/g, "");
-                // clamp: auto cash-out must be > 1.00 and <= 1000.00
-                const n = Number(v);
-                if (Number.isFinite(n) && (n < 1.01 || n > 1000)) {
-                  setAutoAtError("Use a multiplier between 1.01× and 1000×.");
-                  return;
-                }
-                setAutoAtError(null);
-                setAutoAt(v);
-              }}
-              aria-label="Auto cash-out multiplier"
-              aria-invalid={autoAtError ? true : undefined}
-              className="gp-input tabular-nums h-11 flex-1 rounded-[var(--radius-input)] border border-[var(--border)] bg-[var(--surface-2)] px-3 text-[var(--text-base)] font-bold"
-            />
-            <span className="text-[var(--text-sm)] text-[var(--text-muted)]">×</span>
-          </div>
-        ) : null}
-        {autoAtError ? (
-          <InlineMessage tone="error" className="text-[var(--text-xs)]">{autoAtError}</InlineMessage>
-        ) : null}
-
-        {openBet ? (
-          waiting ? (
-            <Button variant="warning" size="lg" fullWidth loading={cancelling} onClick={() => void cancelBet()} data-testid="cancel-bet">
-              Cancel bet
-            </Button>
-          ) : (
-            <Button variant="success" size="lg" fullWidth loading={cashingOut} disabled={cashingOut} onClick={() => void cashOut()} data-testid="cash-out" className="gp-glow-success cp-btn">
-              💰 Cash out {running ? `@ ${crash.multiplier.toFixed(2)}×` : "this bet"}
-            </Button>
-          )
-        ) : running && !queued ? (
-          <Button
-            variant="primary"
-            size="lg"
-            fullWidth
-            disabled={!betting.connected || placing}
-            loading={placing}
-            onClick={() => setQueued(true)}
-            data-testid="place-bet"
-          >
-            Bet next round
-          </Button>
-        ) : running && queued ? (
-          <Button variant="warning" size="lg" fullWidth onClick={() => setQueued(false)} data-testid="cancel-queued">
-            Queued — cancel
-          </Button>
-        ) : waiting && !openBet ? (
-          <Button
-            variant="primary"
-            size="lg"
-            fullWidth
-            disabled={!canBetNow}
-            loading={placing}
-            onClick={() => void place()}
-            data-testid="place-bet"
-          >
-            {queued ? "Placing…" : `🚀 Bet ${amount}`}
-          </Button>
-        ) : (
-          <Button fullWidth disabled size="lg" data-testid="place-bet">
-            ⏳ Wait for round
-          </Button>
-        )}
+      {/* Combined exposure is advisory; the game service remains authoritative. */}
+      <Card className="gp-panel flex flex-wrap items-center justify-between gap-2 p-3" data-testid="combined-stake">
+        <span className="text-[var(--text-sm)] text-[var(--text-secondary)]">
+          Combined active stake <strong className="tabular-nums text-[var(--text)]">{combinedStake}</strong>
+        </span>
+        <span className="text-[var(--text-xs)] text-[var(--text-muted)]">
+          Per-player cap {limits.maxBet} · the server enforces the final limit
+        </span>
       </Card>
+
+      {/* two independent bet panels */}
+      <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+        {PANEL_IDS.map((id) => {
+          const panel = panels[id] ?? freshPanel();
+          const canBetNow = (running || waiting) && !panel.openBet && !panel.placing && betting.connected && !panel.session;
+          return (
+            <Card key={id} className="gp-panel flex flex-col gap-3 p-3" data-testid={`panel-${id}`}>
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-[var(--text-base)] font-bold text-[var(--text)]">Bet panel {panelLabel(id)}</h2>
+                {panel.session ? (
+                  <Badge tone="warning">Auto active</Badge>
+                ) : null}
+              </div>
+
+              <div className="flex gap-2">
+                {[2, 5, 10].map((mult) => (
+                  <Chip
+                    key={mult}
+                    className="flex-1"
+                    onClick={() => {
+                      const current = panelsRef.current[id]?.amount ?? "";
+                      if (isValidStake(current)) patchPanel(id, { amount: multiplyStake(current, mult) });
+                    }}
+                  >
+                    {mult}×
+                  </Chip>
+                ))}
+              </div>
+
+              <div data-testid={`stake-${id}`}>
+                <AmountInput
+                  id={`stake-input-${id}`}
+                  value={panel.amount}
+                  onChange={(amount) => patchPanel(id, { amount, error: null })}
+                  min={limits.minBet}
+                  max={limits.maxBet}
+                />
+              </div>
+
+              <div className="flex items-center justify-between">
+                <span className="text-[var(--text-sm)] font-semibold text-[var(--text)]">Auto cash-out</span>
+                <Switch
+                  value={panel.autoCashout}
+                  onChange={(autoCashout) => patchPanel(id, { autoCashout })}
+                  label={`Panel ${panelLabel(id)} auto cash-out`}
+                />
+              </div>
+              {panel.autoCashout ? (
+                <div className="flex items-center gap-2">
+                  <input
+                    inputMode="decimal"
+                    value={panel.autoAt}
+                    onChange={(e) => {
+                      const v = e.target.value.replace(/[^\d.]/g, "");
+                      const error = validateAutoAt(v);
+                      patchPanel(id, { autoAt: v, error });
+                    }}
+                    aria-label={`Panel ${panelLabel(id)} auto cash-out multiplier`}
+                    aria-invalid={panel.error ? true : undefined}
+                    className="gp-input tabular-nums h-11 flex-1 rounded-[var(--radius-input)] border border-[var(--border)] bg-[var(--surface-2)] px-3 text-[var(--text-base)] font-bold"
+                  />
+                  <span className="text-[var(--text-sm)] text-[var(--text-muted)]">×</span>
+                </div>
+              ) : null}
+
+              <div className="flex items-center justify-between">
+                <span className="text-[var(--text-sm)] font-semibold text-[var(--text)]">Auto bet</span>
+                <Switch
+                  value={panel.autoBet}
+                  onChange={(autoBet) => {
+                    patchPanel(id, { autoBet });
+                    // Turning the switch off while a server session is live must
+                    // stop that session; otherwise it would keep betting with no
+                    // visible stop control.
+                    if (!autoBet && panel.session) void stopAuto(id);
+                  }}
+                  label={`Panel ${panelLabel(id)} auto bet`}
+                />
+              </div>
+              {panel.autoBet ? (
+                <div className="flex flex-col gap-2" data-testid={`auto-settings-${id}`}>
+                  <label className="flex items-center justify-between gap-2 text-[var(--text-sm)]">
+                    <span className="text-[var(--text-secondary)]">Rounds</span>
+                    <input
+                      inputMode="numeric"
+                      value={panel.rounds}
+                      onChange={(e) => patchPanel(id, { rounds: e.target.value.replace(/[^\d]/g, "") })}
+                      aria-label={`Panel ${panelLabel(id)} auto rounds`}
+                      className="gp-input tabular-nums h-11 w-24 rounded-[var(--radius-input)] border border-[var(--border)] bg-[var(--surface-2)] px-3 text-center font-bold"
+                    />
+                  </label>
+                  <label className="flex items-center justify-between gap-2 text-[var(--text-sm)]">
+                    <span className="text-[var(--text-secondary)]">Target win</span>
+                    <input
+                      inputMode="decimal"
+                      value={panel.target}
+                      onChange={(e) => patchPanel(id, { target: e.target.value.replace(/[^\d.]/g, "") })}
+                      aria-label={`Panel ${panelLabel(id)} auto target win`}
+                      className="gp-input tabular-nums h-11 w-28 rounded-[var(--radius-input)] border border-[var(--border)] bg-[var(--surface-2)] px-3 text-center font-bold"
+                    />
+                  </label>
+                  <label className="flex items-center justify-between gap-2 text-[var(--text-sm)]">
+                    <span className="text-[var(--text-secondary)]">Stop if balance below</span>
+                    <input
+                      inputMode="decimal"
+                      value={panel.balanceBelow}
+                      onChange={(e) => patchPanel(id, { balanceBelow: e.target.value.replace(/[^\d.]/g, "") })}
+                      aria-label={`Panel ${panelLabel(id)} auto balance floor`}
+                      className="gp-input tabular-nums h-11 w-28 rounded-[var(--radius-input)] border border-[var(--border)] bg-[var(--surface-2)] px-3 text-center font-bold"
+                    />
+                  </label>
+                  <label className="flex items-center justify-between gap-2 text-[var(--text-sm)]">
+                    <span className="text-[var(--text-secondary)]">Loss limit</span>
+                    <input
+                      inputMode="decimal"
+                      value={panel.lossLimit}
+                      onChange={(e) => patchPanel(id, { lossLimit: e.target.value.replace(/[^\d.]/g, "") })}
+                      aria-label={`Panel ${panelLabel(id)} auto loss limit`}
+                      className="gp-input tabular-nums h-11 w-28 rounded-[var(--radius-input)] border border-[var(--border)] bg-[var(--surface-2)] px-3 text-center font-bold"
+                    />
+                  </label>
+                  {panel.session ? (
+                    <Button
+                      variant="warning"
+                      size="lg"
+                      fullWidth
+                      loading={panel.autoPending}
+                      disabled={panel.autoPending}
+                      onClick={() => void stopAuto(id)}
+                      data-testid={testId(id, "stop-auto")}
+                    >
+                      Stop auto bet
+                    </Button>
+                  ) : (
+                    <Button
+                      variant="primary"
+                      size="lg"
+                      fullWidth
+                      loading={panel.autoPending}
+                      disabled={panel.autoPending || !betting.connected}
+                      onClick={() => void startAuto(id)}
+                      data-testid={testId(id, "start-auto")}
+                    >
+                      Start auto bet
+                    </Button>
+                  )}
+                </div>
+              ) : null}
+
+              {panel.autoError ? (
+                <InlineMessage tone="error" data-testid={testId(id, "auto-error")} className="text-[var(--text-xs)]">
+                  {panel.autoError}
+                </InlineMessage>
+              ) : null}
+              {panel.error ? (
+                <InlineMessage tone="error" data-testid={testId(id, "bet-error")} className="rounded-lg bg-[var(--danger)]/10 p-2">
+                  {panel.error}
+                </InlineMessage>
+              ) : null}
+              {panel.settled ? (
+                <InlineMessage tone="success" data-testid={testId(id, "settled")} className="rounded-lg bg-[var(--success)]/10 p-2">
+                  Cashed out. The server returned {panel.settled.payout}.
+                </InlineMessage>
+              ) : null}
+
+              {panel.openBet ? (
+                waiting ? (
+                  <Button variant="warning" size="lg" fullWidth loading={panel.cancelling} onClick={() => void cancelBet(id)} data-testid={testId(id, "cancel-bet")}>
+                    Cancel bet
+                  </Button>
+                ) : (
+                  <Button variant="success" size="lg" fullWidth loading={panel.cashingOut} disabled={panel.cashingOut} onClick={() => void cashOut(id)} data-testid={testId(id, "cash-out")} className="gp-glow-success cp-btn">
+                    💰 Cash out {running ? `@ ${crash.multiplier.toFixed(2)}×` : "this bet"}
+                  </Button>
+                )
+              ) : running && !panel.queued ? (
+                <Button
+                  variant="primary"
+                  size="lg"
+                  fullWidth
+                  disabled={!betting.connected || panel.placing || !!panel.session}
+                  loading={panel.placing}
+                  onClick={() => patchPanel(id, { queued: true })}
+                  data-testid={testId(id, "place-bet")}
+                >
+                  Bet next round
+                </Button>
+              ) : running && panel.queued ? (
+                <Button variant="warning" size="lg" fullWidth onClick={() => patchPanel(id, { queued: false })} data-testid={testId(id, "cancel-queued")}>
+                  Queued — cancel
+                </Button>
+              ) : waiting && !panel.openBet ? (
+                <Button
+                  variant="primary"
+                  size="lg"
+                  fullWidth
+                  disabled={!canBetNow}
+                  loading={panel.placing}
+                  onClick={() => void place(id)}
+                  data-testid={testId(id, "place-bet")}
+                >
+                  {panel.placing ? "Placing…" : `🚀 Bet ${panel.amount}`}
+                </Button>
+              ) : (
+                <Button fullWidth disabled size="lg" data-testid={testId(id, "place-bet")}>
+                  ⏳ Wait for round
+                </Button>
+              )}
+            </Card>
+          );
+        })}
+      </div>
 
       {/* tabs */}
       <Card className="gp-panel flex flex-col">
@@ -598,10 +1086,9 @@ export function CrashScreen() {
               <li
                 key={row.key}
                 className="gp-fade flex items-center justify-between gap-3 px-3 py-2 text-sm"
+                data-testid={row.panel ? `my-bet-${row.panel}` : undefined}
               >
-                <span className="truncate text-[var(--text-secondary)]">
-                  {tab === "mine" ? "Your bet" : row.username}
-                </span>
+                <span className="truncate text-[var(--text-secondary)]">{row.username}</span>
                 <span className="tabular-nums font-bold text-[var(--text-base)]">
                   {row.amount}
                 </span>

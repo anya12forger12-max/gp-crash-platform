@@ -37,13 +37,14 @@ const wallet = env.WALLET_URL
 const app = await buildVipService({ env, repo, wallet });
 
 /**
- * Tier + rakeback follow settled bets: total wagered drives the tier, and rakeback
- * accrues on cash-outs at the account's current rate. It is only *accrued* here;
- * the balance moves when the player claims, so an outage never silently pays out.
+ * Tier + rakeback follow settled non-cancelled bets: total wagered drives the
+ * tier, and rakeback accrues as `stake × platform house edge × tier rate`. It is
+ * only *accrued* here; the balance moves when the player claims, so an outage
+ * never silently pays out.
  */
 const stopConsuming = await bus.subscribe(
   async (envelope) => {
-    await applySettledBet(repo, envelope.payload as SettledBetPayload);
+    await applySettledBet(repo, envelope.payload as SettledBetPayload, env.HOUSE_EDGE);
   },
   ["bet.settled"],
   { group: "vip-consumers", consumer: `vip-${process.pid}`, maxRetries: 5, blockMs: 5000 },

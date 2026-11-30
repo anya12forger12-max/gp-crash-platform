@@ -59,8 +59,12 @@ export function onNetworkChange(cb: (status: { connected: boolean }) => void): (
   // cleanup that runs before the dynamic import resolves removes nothing, and
   // the listener is then attached to a component that no longer exists.
   let disposed = false;
-  const handler = () => {
-    if (!disposed) cb({ connected: navigator.onLine });
+  // The event is the authoritative signal on the web: navigator.onLine is not
+  // changed by a synthetic `offline`/`online` event, and browsers can fire the
+  // event before their internal state settles. Native listeners below carry the
+  // device's own status instead.
+  const handler = (event: Event) => {
+    if (!disposed) cb({ connected: event.type === "online" });
   };
   if (!isNative()) {
     window.addEventListener("online", handler);

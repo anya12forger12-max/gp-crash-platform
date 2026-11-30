@@ -55,6 +55,31 @@ export interface GameClient {
   }): Promise<BetPlaceResult>;
   cashoutBet(input: { betId: string; userId: string }): Promise<BetPlaceResult>;
   cancelBet(input: { betId: string; userId: string }): Promise<BetPlaceResult>;
+  /**
+   * Optional auto-bet session endpoints. The Game service may expose them on a
+   * different release cadence; when absent, the protocol bridge stays silent for
+   * `auto_start` / `auto_stop` so the web client falls back to its REST path
+   * instead of being told a session could not be created. A `null` result means
+   * the route is not deployed on this Game build (404/405); that is the same
+   * "stay silent" signal as a missing method.
+   */
+  startAutoSession?(input: {
+    userId: string;
+    panel: string;
+    amount: string;
+    autoCashout?: string;
+    rounds: number;
+    stopRules: Record<string, string>;
+  }): Promise<
+    | { ok: true; session: Record<string, unknown> }
+    | { ok: false; reason: string; code?: string }
+    | null
+  >;
+  stopAutoSession?(input: {
+    userId: string;
+    panel: string;
+    sessionId: string;
+  }): Promise<{ ok: true } | { ok: false; reason: string; code?: string } | null>;
 }
 
 interface ApiEnvelope<T> {
@@ -71,7 +96,11 @@ export class HttpGameClient implements GameClient {
     private readonly timeoutMs = 8000,
   ) {}
 
-  private async post<T>(path: string, body: unknown): Promise<{ status: number; body: ApiEnvelope<T> }> {
+  private async post<T>(
+    path: string,
+    body: unknown,
+    userId?: string,
+  ): Promise<{ status: number; body: ApiEnvelope<T> }> {
     // AbortSignal.timeout rather than a manual timer: no dangling handle, and the
     // socket cannot leak a pending request that outlives the round.
     const res = await this.fetchImpl(`${this.env.GAME_URL}${path}`, {
@@ -79,6 +108,10 @@ export class HttpGameClient implements GameClient {
       headers: {
         "content-type": "application/json",
         "x-service-token": this.env.SERVICE_TOKEN,
+        // The auto-session routes identify the caller by x-user-id (the same
+        // header the gateway sets from the bearer token). Realtime already knows
+        // the authenticated socket user, so it passes that id explicitly.
+        ...(userId ? { "x-user-id": userId } : {}),
       },
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(this.timeoutMs),
@@ -207,6 +240,55 @@ export class HttpGameClient implements GameClient {
       return { ok: true, betId: input.betId, amount: "0", balance: body.data?.balance ?? "0" };
     }
     return { ok: false, status, reason: body.error?.message ?? "cancel rejected", code: body.error?.code };
+  }
+
+  async startAutoSession(input: {
+    userId: string;
+    panel: string;
+    amount: string;
+    autoCashout?: string;
+    rounds: number;
+    stopRules: Record<string, string>;
+  }): Promise<
+    | { ok: true; session: Record<string, unknown> }
+    | { ok: false; reason: string; code?: string }
+    | null
+  > {
+    // Body field names match the web bridge exactly; the Game service accepts
+    // both this PDF spelling and its canonical snake_case aliases.
+    const { status, body } = await this.post<{ session?: Record<string, unknown> }>(
+      "/v1/games/crash/auto-sessions",
+      {
+        panel: input.panel,
+        amount: input.amount,
+        ...(input.autoCashout ? { autoCashout: input.autoCashout } : {}),
+        rounds: input.rounds,
+        stopRules: input.stopRules,
+      },
+      input.userId,
+    );
+    // A Game build without the additive route must not turn into a player-facing
+    // failure: null tells the protocol adapter to stay silent so the web client
+    // uses its REST fallback.
+    if (status === 404 || status === 405) return null;
+    const session = body.data?.session;
+    if (status >= 200 && status < 300 && session) return { ok: true, session };
+    return { ok: false, reason: body.error?.message ?? "auto session refused", code: body.error?.code };
+  }
+
+  async stopAutoSession(input: {
+    userId: string;
+    panel: string;
+    sessionId: string;
+  }): Promise<{ ok: true } | { ok: false; reason: string; code?: string } | null> {
+    const { status, body } = await this.post(
+      `/v1/games/crash/auto-sessions/${encodeURIComponent(input.sessionId)}/stop`,
+      {},
+      input.userId,
+    );
+    if (status === 404 || status === 405) return null;
+    if (status >= 200 && status < 300) return { ok: true };
+    return { ok: false, reason: body.error?.message ?? "auto session stop refused", code: body.error?.code };
   }
 }
 

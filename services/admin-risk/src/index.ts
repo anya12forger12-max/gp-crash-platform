@@ -9,6 +9,7 @@ import { PgAdminRiskRepository } from "./repo.js";
 import { generateTotpSecret } from "./totp.js";
 import { buildAdminService, AuthInternalClient } from "./app.js";
 import { detectMultiAccountCluster } from "./cluster.js";
+import { onBetSettled } from "./risk-events.js";
 
 const env = loadEnv(adminRiskEnvSchema);
 
@@ -70,27 +71,11 @@ async function startRiskConsumers(): Promise<Array<() => Promise<void>>> {
 
   // abnormal_win: flag bets that cash out at or above the configured
   // multiplier threshold (risk config key `abnormal_win_multiplier_min`,
-  // absent => 20x). (See 05_SERVICE_LOGIC.md.)
-  const abnormalWinThreshold = async (): Promise<number> => {
-    const v = await repo.getConfig("abnormal_win_multiplier_min");
-    return typeof v === "number" && v > 0 ? v : 20;
-  };
+  // absent => 20x). (See 05_SERVICE_LOGIC.md.) The flag id is derived from
+  // the bet id so an at-least-once redelivery cannot create a second flag.
   stops.push(
     await bus.subscribe(
-      async (envelope) => {
-        const p = envelope.payload as { userId: string; roundId: string; betId: string; multiplier: string; status: string };
-        if (p.status !== "cashed_out") return;
-        const threshold = await abnormalWinThreshold();
-        const m = Number(p.multiplier);
-        if (Number.isFinite(m) && m >= threshold) {
-          await repo.createFlag({
-            id: randomUUID(),
-            userId: p.userId,
-            type: "abnormal_win",
-            details: { betId: p.betId, roundId: p.roundId, multiplier: String(p.multiplier), threshold },
-          });
-        }
-      },
+      async (envelope) => onBetSettled({ repo }, envelope),
       ["bet.settled"],
       { group: "admin-risk-consumers", consumer: `admin-risk-${process.pid}`, maxRetries: 5, blockMs: 5000 },
     ),

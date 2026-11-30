@@ -47,10 +47,13 @@ describe("tier maths", () => {
     expect(mid.wageredToNext).toBe("4500.00000000");
   });
 
-  it("computes rakeback and loyalty coins as percentages", () => {
-    expect(rakebackFor("100", "2.00")).toBe("2.00000000");
-    expect(rakebackFor("0", "2.00")).toBe("0");
-    expect(rakebackFor("-5", "2.00")).toBe("0");
+  it("computes rakeback from stake × configured house edge × tier rate", () => {
+    // 100 stake × 0.01 house edge × 2% tier rate
+    expect(rakebackFor("100", "0.01", "2.00")).toBe("0.02000000");
+    expect(rakebackFor("100", 0.01, "2.00")).toBe("0.02000000");
+    expect(rakebackFor("0", "0.01", "2.00")).toBe("0");
+    expect(rakebackFor("-5", "0.01", "2.00")).toBe("0");
+    expect(rakebackFor("100", "0", "2.00")).toBe("0");
     expect(loyaltyFor("2.00000000", "0.20")).toBe("0.40000000");
     expect(loyaltyFor("0", "0.20")).toBe("0");
   });
@@ -480,9 +483,37 @@ describe("VIP event ownership and claim settlement", () => {
     await applySettledBet(repo, { ...event, betId: "bet-43" });
     const progress = (await repo.getProgress("user-1"))!;
     expect(progress.totalWagered).toBe("200.00000000");
-    // 1% Bronze rakeback on each 100 wager, exactly twice
-    expect(progress.rakebackAccrued).toBe("2.00000000");
+    // 100 stake × 0.01 house edge × 1% Bronze rate = 0.01 per settlement
+    expect(progress.rakebackAccrued).toBe("0.02000000");
     expect(repo.betEvents.size).toBe(2);
+  });
+
+  it("accrues wagering and rakeback for lost bets, not just cash-outs", async () => {
+    const repo = new FakeVipRepository();
+    await applySettledBet(repo, {
+      betId: "bet-lost", userId: "user-1", amount: "100", payout: "0", status: "lost",
+    });
+    await applySettledBet(repo, {
+      betId: "bet-cancelled", userId: "user-1", amount: "100", payout: "0", status: "cancelled",
+    });
+    const progress = (await repo.getProgress("user-1"))!;
+    expect(progress.totalWagered).toBe("100.00000000");
+    // Lost bets accrue the same configured edge as wins, not the full stake.
+    expect(progress.rakebackAccrued).toBe("0.01000000");
+    expect(repo.betEvents.size).toBe(1);
+  });
+
+  it("accrues the same configured edge on every paid bet regardless of payout", async () => {
+    const repo = new FakeVipRepository();
+    await applySettledBet(repo, {
+      betId: "bet-partial", userId: "user-1", amount: "100", payout: "60", status: "cashed_out",
+    });
+    await applySettledBet(repo, {
+      betId: "bet-overpaid", userId: "user-1", amount: "100", payout: "150", status: "cashed_out",
+    });
+    const progress = (await repo.getProgress("user-1"))!;
+    expect(progress.totalWagered).toBe("200.00000000");
+    expect(progress.rakebackAccrued).toBe("0.02000000");
   });
 
   it("keeps the accrual claimable if the DB settlement after wallet credit fails", async () => {

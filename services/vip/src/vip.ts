@@ -75,11 +75,24 @@ export function progressTo(tiers: TierRow[], totalWagered: string): TierProgress
   };
 }
 
-/** Rakeback earned on a win, at the account's current tier rate. */
-export function rakebackFor(winAmount: string, rakebackPercent: string): string {
-  const win = dec(winAmount);
-  if (win.lte(0)) return "0";
-  return win.mul(dec(rakebackPercent)).div(100).toDecimalPlaces(8, Decimal.ROUND_DOWN).toFixed(8);
+/**
+ * Rakeback accrued for one settled non-cancelled bet.
+ *
+ * 05_SERVICE_LOGIC.md defines the base as `amount × house_edge`, where house
+ * edge is the configured platform rate (seeded 0.01), not the realized hold
+ * `(amount - payout)`. Applying the realized hold would pay nothing on wins and
+ * 100x the specified amount on losses.
+ */
+export function rakebackFor(amount: string, houseEdge: string | number, rakebackPercent: string): string {
+  const wager = dec(amount);
+  const edge = dec(String(houseEdge));
+  if (wager.lte(0) || edge.lte(0)) return "0";
+  return wager
+    .mul(edge)
+    .mul(dec(rakebackPercent))
+    .div(100)
+    .toDecimalPlaces(8, Decimal.ROUND_DOWN)
+    .toFixed(8);
 }
 
 /** Loyalty coins awarded on a rakeback claim, at the tier's coin rate. */

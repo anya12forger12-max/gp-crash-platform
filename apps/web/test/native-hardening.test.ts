@@ -16,7 +16,7 @@ vi.mock("@capacitor/device", () => ({
 }));
 
 import { decideNativeBack } from "../src/lib/native-back.js";
-import { nativeIntegritySignal, openBrowser, safeExternalUrl } from "../src/lib/native-bridge.js";
+import { nativeIntegritySignal, onNetworkChange, openBrowser, safeExternalUrl } from "../src/lib/native-bridge.js";
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -47,6 +47,18 @@ describe("external links never open an in-app browser", () => {
     const open = vi.spyOn(window, "open").mockImplementation(() => null);
     await expect(openBrowser("javascript:alert(1)")).rejects.toThrow(/HTTPS/);
     expect(open).not.toHaveBeenCalled();
+  });
+});
+
+describe("web connectivity fallback", () => {
+  it("derives connectivity from the event, not navigator.onLine", () => {
+    vi.spyOn(Capacitor, "isNativePlatform").mockReturnValue(false);
+    const seen: boolean[] = [];
+    const stop = onNetworkChange((status) => seen.push(status.connected));
+    window.dispatchEvent(new Event("offline"));
+    window.dispatchEvent(new Event("online"));
+    stop();
+    expect(seen).toEqual([false, true]);
   });
 });
 

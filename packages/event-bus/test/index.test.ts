@@ -97,6 +97,26 @@ describe.skipIf(!redisAvailable)("event-bus (integration: requires redis on loca
     await unsub();
   });
 
+  it("unsubscribing one channel leaves other channel listeners intact", async () => {
+    const suffix = `${process.pid}-${Date.now()}`;
+    const firstChannel = `round.first.${suffix}`;
+    const secondChannel = `round.second.${suffix}`;
+    const firstHandler = vi.fn();
+    const secondHandler = vi.fn();
+    const unsubFirst = await bus.subscribeChannel(firstChannel, firstHandler);
+    const unsubSecond = await bus.subscribeChannel(secondChannel, secondHandler);
+    try {
+      await new Promise((r) => setTimeout(r, 50));
+      await unsubFirst();
+      await bus.publishChannel(secondChannel, { roundId: "r2" });
+      await new Promise((r) => setTimeout(r, 200));
+      expect(firstHandler).not.toHaveBeenCalled();
+      expect(secondHandler).toHaveBeenCalledWith({ roundId: "r2" });
+    } finally {
+      await unsubSecond();
+    }
+  });
+
   it("subscribe consumes a published event via consumer group (uses fresh stream)", async () => {
     const type = `user.registered.${Date.now()}` as any;
     const handler = vi.fn();

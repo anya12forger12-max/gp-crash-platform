@@ -362,6 +362,24 @@ describe("api-gateway", () => {
       await app.close();
     });
 
+    it("rate limits password recovery per IP (OTP cooldown alone allows cross-account flooding)", async () => {
+      const proxy = fakeUpstream({ body: JSON.stringify({ success: true }) });
+      const app = await buildGateway({ responsibleGaming: async () => ({ allowed: true }), env: { ...env, PUBLIC_RATE_LIMIT_MAX_REQUESTS: 2 },
+        redis: liveRedis(),
+        proxy,
+      });
+      for (const path of ["/v1/auth/password/forgot", "/v1/auth/password/reset"]) {
+        const ip = path.endsWith("forgot") ? "198.51.100.31" : "198.51.100.32";
+        expect((await app.inject(attempt(path, ip))).statusCode).toBe(200);
+        expect((await app.inject(attempt(path, ip))).statusCode).toBe(200);
+        const blocked = await app.inject(attempt(path, ip));
+        expect(blocked.statusCode).toBe(429);
+        expect(blocked.json().error.code).toBe("RATE_LIMITED");
+      }
+      expect(proxy).toHaveBeenCalledTimes(4);
+      await app.close();
+    });
+
     it("does not rate limit payment webhooks (bursty, signature-authenticated machine traffic)", async () => {
       const proxy = fakeUpstream({ body: JSON.stringify({ success: true }) });
       const app = await buildGateway({ responsibleGaming: async () => ({ allowed: true }), env: { ...env, PUBLIC_RATE_LIMIT_MAX_REQUESTS: 2 },

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, fireEvent, waitFor, cleanup, act } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, cleanup, act, within } from "@testing-library/react";
 import { Provider } from "react-redux";
 import { MemoryRouter } from "react-router-dom";
 import { configureStore } from "@reduxjs/toolkit";
@@ -167,7 +167,7 @@ afterEach(() => cleanup());
 describe("placing a real bet", () => {
   it("sends the stake to the server as the exact string typed", async () => {
     renderScreen();
-    const input = screen.getByLabelText(/stake|amount/i, { selector: "input" }) as HTMLInputElement;
+    const input = within(screen.getByTestId("stake-f")).getByRole("textbox", { name: /bet amount/i }) as HTMLInputElement;
     fireEvent.change(input, { target: { value: "25.50000000" } });
     fireEvent.click(screen.getByTestId("place-bet"));
 
