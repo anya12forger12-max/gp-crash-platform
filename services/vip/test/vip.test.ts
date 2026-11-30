@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach } from "vitest";
 import { vipEnvSchema, type VipEnv } from "../src/env.js";
 import { buildVipService } from "../src/app.js";
 import { FakeVipRepository } from "./fake-repo.js";
-import { currentTier, loyaltyFor, progressTo, rakebackFor } from "../src/vip.js";
+import { currentTier, houseEdgeFor, loyaltyFor, progressTo, rakebackFor } from "../src/vip.js";
 import { defaultTiers } from "../src/tiers.js";
 import { DEFAULT_TIERS } from "./fake-repo.js";
 
@@ -52,6 +52,13 @@ describe("tier maths", () => {
     expect(rakebackFor("-5", "2.00")).toBe("0");
     expect(loyaltyFor("2.00000000", "0.20")).toBe("0.40000000");
     expect(loyaltyFor("0", "0.20")).toBe("0");
+  });
+
+  it("derives the retained house edge from stake minus payout", () => {
+    expect(houseEdgeFor("100", "0")).toBe("100.00000000");
+    expect(houseEdgeFor("100", "60")).toBe("40.00000000");
+    expect(houseEdgeFor("100", "100")).toBe("0");
+    expect(houseEdgeFor("100", "150")).toBe("0");
   });
 });
 
@@ -228,6 +235,57 @@ describe("vip service HTTP", () => {
     expect(repo.claims[0]!.status).toBe("credited");
 
     // accrual cleared exactly once, coins awarded once
+    const progress = await repo.getProgress("user-1");
+    expect(progress!.rakebackAccrued).toBe("0.00000000");
+    expect(progress!.loyaltyCoins).toBe("0.50000000");
+    await app.close();
+  });
+
+  /**
+   * V3: the wallet commits, but the three-step DB settle dies in the middle.
+   * Before the atomic settle, `markClaimCredited` could commit while the
+   * accrual subtraction failed. The retry then saw no pending claim, read the
+   * unchanged accrual and minted a fresh wallet key -- paying twice.
+   */
+  it("does not double-pay when the settle fails after the wallet credit", async () => {
+    const ledger = new Map<string, string>();
+    const settle = repo.settleClaim.bind(repo);
+    let failSettle = true;
+    repo.settleClaim = async (input) => {
+      if (failSettle) {
+        failSettle = false;
+        throw new Error("db failure after wallet credit");
+      }
+      return settle(input);
+    };
+    const app = await buildVipService({
+      env,
+      repo,
+      wallet: {
+        credit: async (input) => {
+          credits.push({ userId: input.userId, amount: input.amount, idempotencyKey: input.idempotencyKey });
+          if (!ledger.has(input.idempotencyKey)) ledger.set(input.idempotencyKey, input.amount);
+          return true;
+        },
+      },
+    });
+    await repo.ensureProgress("user-1", 1);
+    await repo.addRakeback("user-1", "5");
+
+    const first = await app.inject({ method: "POST", url: "/v1/vip/rakeback/claim", headers: user });
+    expect(first.statusCode).toBeGreaterThanOrEqual(500);
+    expect(repo.claims).toHaveLength(1);
+    expect(repo.claims[0]!.status).toBe("pending");
+    expect((await repo.getProgress("user-1"))!.rakebackAccrued).toBe("5.00000000");
+    expect(ledger.size).toBe(1);
+
+    const retry = await app.inject({ method: "POST", url: "/v1/vip/rakeback/claim", headers: user });
+    expect(retry.statusCode).toBe(200);
+    expect(credits).toHaveLength(2);
+    expect(credits[0]!.idempotencyKey).toBe(credits[1]!.idempotencyKey);
+    expect(ledger.size).toBe(1);
+    expect(repo.claims).toHaveLength(1);
+    expect(repo.claims[0]!.status).toBe("credited");
     const progress = await repo.getProgress("user-1");
     expect(progress!.rakebackAccrued).toBe("0.00000000");
     expect(progress!.loyaltyCoins).toBe("0.50000000");

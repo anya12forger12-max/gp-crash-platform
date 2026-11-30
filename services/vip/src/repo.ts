@@ -63,6 +63,14 @@ export interface VipRepository {
   findPendingClaim(userId: string): Promise<RakebackClaim | null>;
   /** Flip a pending claim to credited. Idempotent on an already-credited row. */
   markClaimCredited(id: string): Promise<void>;
+  /**
+   * Settle a confirmed claim in one transaction: flip status, subtract the
+   * *stored* accrual amount and award the *stored* coins together.
+   *
+   * Returns false when the row is no longer pending (a concurrent settle won),
+   * in which case no balance is touched a second time.
+   */
+  settleClaim(input: { id: string; userId: string }): Promise<boolean>;
 }
 
 export interface TierChange {
@@ -270,6 +278,50 @@ export class PgVipRepository implements VipRepository {
       `UPDATE rakeback_claims SET status = 'credited' WHERE id = $1 AND status = 'pending'`,
       [id],
     );
+  }
+
+  async settleClaim(input: { id: string; userId: string }): Promise<boolean> {
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      // Lock the stored claim so two retries cannot both settle it, and read
+      // the amount/coins from the row rather than from a new request's math.
+      const found = await client.query<RakebackClaim>(
+        `SELECT id, user_id AS "userId", amount::text AS amount,
+                loyalty_coins::text AS "loyaltyCoins",
+                wallet_idempotency_key AS "walletIdempotencyKey", status,
+                created_at AS "createdAt"
+           FROM rakeback_claims
+          WHERE id = $1 AND user_id = $2 AND status = 'pending'
+          FOR UPDATE`,
+        [input.id, input.userId],
+      );
+      const claim = found.rows[0];
+      if (!claim) {
+        await client.query("COMMIT");
+        return false;
+      }
+      await client.query(
+        `UPDATE rakeback_claims SET status = 'credited' WHERE id = $1`,
+        [input.id],
+      );
+      await client.query(
+        `UPDATE vip_progress
+            SET rakeback_accrued = GREATEST(rakeback_accrued - $2::numeric, 0),
+                loyalty_coins = loyalty_coins + $3::numeric, updated_at = now()
+          WHERE user_id = $1`,
+        [input.userId, claim.amount, claim.loyaltyCoins],
+      );
+      await client.query("COMMIT");
+      return true;
+    } catch (err) {
+      // A failed settle must leave the claim pending. The wallet replay on the
+      // retry is keyed by the stored idempotency key, so no extra money moves.
+      await client.query("ROLLBACK").catch(() => undefined);
+      throw err;
+    } finally {
+      client.release();
+    }
   }
 
   async applyTierChange(input: {

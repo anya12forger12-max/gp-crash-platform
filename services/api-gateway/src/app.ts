@@ -1426,6 +1426,10 @@ export async function buildGateway(opts: GatewayBuildOptions): Promise<FastifyIn
   if (env.REALTIME_URL) {
     installUpgradeProxy(app.server, {
       env,
+      // The same parsed allowlist the REST CORS hook uses: browser WebSocket
+      // handshakes have no preflight, so the upgrade path is the only place
+      // that can refuse an unlisted Origin.
+      cors: corsOrigins,
       verify: (token: string) => verifyJwt(token, env.JWT_ACCESS_SECRET, strictAuth),
       // A signed JWT is not a live socket session. REST already checks the sid
       // against `session:{sid}`; the upgrade path must do the same or a revoked

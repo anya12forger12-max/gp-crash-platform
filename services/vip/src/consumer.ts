@@ -2,11 +2,12 @@ import type { EventEnvelope } from "@gp/event-bus";
 import Decimal from "decimal.js";
 
 import type { VipRepository } from "./repo.js";
-import { currentTier, rakebackFor } from "./vip.js";
+import { currentTier, houseEdgeFor, rakebackFor } from "./vip.js";
 
 type SettledBet = {
   userId?: string;
   amount?: string;
+  payout?: string;
   status?: string;
   multiplier?: string;
 };
@@ -31,7 +32,11 @@ export function createBetSettledConsumer(repo: VipRepository) {
     const progress = await repo.getProgress(p.userId);
     const tier = currentTier(tiers, progress?.totalWagered ?? "0");
     const amount = p.amount ?? "0";
-    const rakeback = rakebackFor(amount, tier.rakebackPercent);
+    // Legacy settlements omit `payout`; treating it as zero keeps their accrual
+    // unchanged while a real lost bet is always payout 0. An overpaid cash-out
+    // has no retained edge and earns no rakeback.
+    const payout = p.payout ?? "0";
+    const rakeback = rakebackFor(houseEdgeFor(amount, payout), tier.rakebackPercent);
     await repo.accrueSettledBet({
       eventId: envelope.id,
       userId: p.userId,

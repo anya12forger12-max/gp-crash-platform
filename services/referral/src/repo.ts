@@ -45,6 +45,25 @@ export interface TierStats {
   earned: string;
 }
 
+/**
+ * A durable record of the exact commission set handed to the wallet.
+ *
+ * The idempotency key used to be recomputed from whatever rows were still
+ * uncredited. If the wallet credit committed but `markCredited` failed, a new
+ * commission could change that set before the retry and mint a new key, paying
+ * the old commissions twice. Persisting the attempted rows/key/amount makes a
+ * retry replay the same movement regardless of later inserts.
+ */
+export interface CreditAttempt {
+  id: string;
+  referrerId: string;
+  idempotencyKey: string;
+  commissionIds: string[];
+  amount: string;
+  status: "pending" | "settled";
+  createdAt: string;
+}
+
 export interface ReferralRepository {
   getOrCreateCode(userId: string): Promise<ReferralCodeRow>;
   findUserByCode(code: string): Promise<string | null>;
@@ -57,6 +76,17 @@ export interface ReferralRepository {
   listUncredited(limit: number): Promise<CommissionRow[]>;
   /** Re-read a referrer's pending rows *inside* the shared credit lock. */
   listUncreditedForReferrer(referrerId: string, limit: number): Promise<CommissionRow[]>;
+  /** The unfinished payout attempt to replay, if one exists. */
+  getPendingAttempt(referrerId: string): Promise<CreditAttempt | null>;
+  /** Persist the exact rows/key/amount before calling the wallet. Null on conflict. */
+  createAttempt(input: {
+    referrerId: string;
+    idempotencyKey: string;
+    commissionIds: string[];
+    amount: string;
+  }): Promise<CreditAttempt | null>;
+  /** Close an attempt after its commission rows are marked credited. */
+  markAttemptSettled(id: string): Promise<void>;
   markCredited(ids: string[]): Promise<void>;
   sumUncredited(referrerId: string): Promise<string>;
   listCommissions(referrerId: string, limit: number, offset: number): Promise<CommissionRow[]>;
@@ -206,6 +236,51 @@ export class PgReferralRepository implements ReferralRepository {
       [referrerId, limit],
     );
     return res.rows;
+  }
+
+  async getPendingAttempt(referrerId: string): Promise<CreditAttempt | null> {
+    const res = await this.pool.query<CreditAttempt>(
+      `SELECT id, referrer_id AS "referrerId", idempotency_key AS "idempotencyKey",
+              commission_ids AS "commissionIds", amount::text AS amount, status,
+              created_at AS "createdAt"
+         FROM referral_credit_attempts
+        WHERE referrer_id = $1 AND status = 'pending'
+        ORDER BY created_at ASC
+        LIMIT 1`,
+      [referrerId],
+    );
+    return res.rows[0] ?? null;
+  }
+
+  async createAttempt(input: {
+    referrerId: string;
+    idempotencyKey: string;
+    commissionIds: string[];
+    amount: string;
+  }): Promise<CreditAttempt | null> {
+    // Bare ON CONFLICT DO NOTHING covers both the unique idempotency key and
+    // the one-pending-attempt-per-referrer partial index. No row means another
+    // caller already owns this payout; the caller must not credit the wallet.
+    const res = await this.pool.query<CreditAttempt>(
+      `INSERT INTO referral_credit_attempts
+         (referrer_id, idempotency_key, commission_ids, amount)
+       VALUES ($1, $2, $3::jsonb, $4::numeric)
+       ON CONFLICT DO NOTHING
+       RETURNING id, referrer_id AS "referrerId", idempotency_key AS "idempotencyKey",
+                 commission_ids AS "commissionIds", amount::text AS amount, status,
+                 created_at AS "createdAt"`,
+      [input.referrerId, input.idempotencyKey, JSON.stringify(input.commissionIds), input.amount],
+    );
+    return res.rows[0] ?? null;
+  }
+
+  async markAttemptSettled(id: string): Promise<void> {
+    await this.pool.query(
+      `UPDATE referral_credit_attempts
+          SET status = 'settled', settled_at = now()
+        WHERE id = $1 AND status = 'pending'`,
+      [id],
+    );
   }
 
   async markCredited(ids: string[]): Promise<void> {

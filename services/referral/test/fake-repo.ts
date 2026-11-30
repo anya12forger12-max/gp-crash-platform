@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import Decimal from "decimal.js";
 import type {
   CommissionRow,
+  CreditAttempt,
   InsertCommissionInput,
   ReferralCodeRow,
   ReferralRepository,
@@ -15,6 +16,7 @@ export class FakeReferralRepository implements ReferralRepository {
   codes: ReferralCodeRow[] = [];
   relations: RelationRow[] = [];
   commissions: CommissionRow[] = [];
+  attempts: CreditAttempt[] = [];
   /** Test hook: simulates another pod inserting a commission as the lock is taken. */
   onBeforeCreditLock?: (referrerId: string) => Promise<void> | void;
 
@@ -109,6 +111,38 @@ export class FakeReferralRepository implements ReferralRepository {
       .filter((c) => c.referrerId === referrerId && !c.credited)
       .slice(0, limit)
       .map((c) => ({ ...c }));
+  }
+
+  async getPendingAttempt(referrerId: string): Promise<CreditAttempt | null> {
+    const attempt = this.attempts.find((a) => a.referrerId === referrerId && a.status === "pending");
+    return attempt ? { ...attempt, commissionIds: [...attempt.commissionIds] } : null;
+  }
+
+  async createAttempt(input: {
+    referrerId: string;
+    idempotencyKey: string;
+    commissionIds: string[];
+    amount: string;
+  }): Promise<CreditAttempt | null> {
+    // Mirrors UNIQUE(idempotency_key) and the one-pending-per-referrer index.
+    if (this.attempts.some((a) => a.idempotencyKey === input.idempotencyKey)) return null;
+    if (this.attempts.some((a) => a.referrerId === input.referrerId && a.status === "pending")) return null;
+    const attempt: CreditAttempt = {
+      id: randomUUID(),
+      referrerId: input.referrerId,
+      idempotencyKey: input.idempotencyKey,
+      commissionIds: [...input.commissionIds],
+      amount: input.amount,
+      status: "pending",
+      createdAt: new Date().toISOString(),
+    };
+    this.attempts.push(attempt);
+    return { ...attempt, commissionIds: [...attempt.commissionIds] };
+  }
+
+  async markAttemptSettled(id: string): Promise<void> {
+    const attempt = this.attempts.find((a) => a.id === id);
+    if (attempt && attempt.status === "pending") attempt.status = "settled";
   }
 
   async markCredited(ids: string[]): Promise<void> {

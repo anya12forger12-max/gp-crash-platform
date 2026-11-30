@@ -6,6 +6,7 @@ import type { EventBus, EventEnvelope } from "@gp/event-bus";
 import { aviatorServerFrameSchema } from "@gp/shared-types";
 
 import { AVIATOR_V1_FRAME_EVENT } from "../src/aviator-v1.js";
+import { PROTOCOL_EVENT } from "../src/protocol.js";
 import { realtimeEnvSchema, type RealtimeEnv } from "../src/env.js";
 import { buildRealtime, makeToken, type RealtimeOptions } from "../src/realtime.js";
 import type { GameClient, BetPlaceResult } from "../src/game-client.js";
@@ -525,8 +526,20 @@ describe("Aviator ?v=1 socket dialect", () => {
 
     const canonicalFrames: unknown[] = [];
     const legacyFrames: unknown[] = [];
-    canonical.onAny((_name: string, payload: unknown) => { canonicalFrames.push(payload); });
-    legacy.onAny((_name: string, payload: unknown) => { legacyFrames.push(payload); });
+    const canonicalProtocolFrames: unknown[] = [];
+    const legacyProtocolFrames: unknown[] = [];
+    // The additive envelope dialect deliberately carries `t` on the canonical
+    // socket only. Exclude that one event here so this test keeps asserting what
+    // it was written for: no v1-typed frame on any *other* canonical/legacy
+    // event, and never on the v1 `frame` event itself.
+    canonical.onAny((name: string, payload: unknown) => {
+      if (name === PROTOCOL_EVENT) canonicalProtocolFrames.push(payload);
+      else canonicalFrames.push(payload);
+    });
+    legacy.onAny((name: string, payload: unknown) => {
+      if (name === PROTOCOL_EVENT) legacyProtocolFrames.push(payload);
+      else legacyFrames.push(payload);
+    });
     let typed = false;
     canonical.on(AVIATOR_V1_FRAME_EVENT, () => { typed = true; });
     legacy.on(AVIATOR_V1_FRAME_EVENT, () => { typed = true; });
@@ -541,5 +554,9 @@ describe("Aviator ?v=1 socket dialect", () => {
     for (const payload of [...canonicalFrames, ...legacyFrames]) {
       expect(payload).not.toHaveProperty("t");
     }
+    // The new dialect reaches canonical sockets, but a legacy socket keeps its
+    // original three-event contract byte for byte.
+    expect(canonicalProtocolFrames.length).toBeGreaterThan(0);
+    expect(legacyProtocolFrames).toHaveLength(0);
   });
 });

@@ -1,4 +1,5 @@
 import type { RealtimeEnv } from "./env.js";
+import type { SnapshotView } from "./protocol.js";
 
 /**
  * Thin client for the Game service's internal bet endpoints.
@@ -43,6 +44,8 @@ export interface GameClient {
     startedAt?: string;
     crashPoint?: string;
   } | null>;
+  /** Full read model for a reconnecting player. Optional for older fakes/Game builds. */
+  getSnapshot?(userId: string): Promise<SnapshotView | null>;
   placeBet(input: {
     userId: string;
     roundId: string;
@@ -52,6 +55,30 @@ export interface GameClient {
   }): Promise<BetPlaceResult>;
   cashoutBet(input: { betId: string; userId: string }): Promise<BetPlaceResult>;
   cancelBet(input: { betId: string; userId: string }): Promise<BetPlaceResult>;
+  /**
+   * Optional auto-bet session routes. Game may expose them on a different
+   * release cadence; when absent, the protocol bridge stays silent for
+   * `auto_start` / `auto_stop` so the web client falls back to its REST path
+   * instead of being told a session could not be created. `null` means the
+   * route is not deployed on this Game build (404/405).
+   */
+  startAutoSession?(input: {
+    userId: string;
+    panel: string;
+    amount: string;
+    autoCashout?: string;
+    rounds: number;
+    stopRules: Record<string, string>;
+  }): Promise<
+    | { ok: true; session: Record<string, unknown> }
+    | { ok: false; reason: string; code?: string }
+    | null
+  >;
+  stopAutoSession?(input: {
+    userId: string;
+    panel: string;
+    sessionId: string;
+  }): Promise<{ ok: true } | { ok: false; reason: string; code?: string } | null>;
 }
 
 interface ApiEnvelope<T> {
@@ -68,7 +95,11 @@ export class HttpGameClient implements GameClient {
     private readonly timeoutMs = 8000,
   ) {}
 
-  private async post<T>(path: string, body: unknown): Promise<{ status: number; body: ApiEnvelope<T> }> {
+  private async post<T>(
+    path: string,
+    body: unknown,
+    userId?: string,
+  ): Promise<{ status: number; body: ApiEnvelope<T> }> {
     // AbortSignal.timeout rather than a manual timer: no dangling handle, and the
     // socket cannot leak a pending request that outlives the round.
     const res = await this.fetchImpl(`${this.env.GAME_URL}${path}`, {
@@ -76,6 +107,10 @@ export class HttpGameClient implements GameClient {
       headers: {
         "content-type": "application/json",
         "x-service-token": this.env.SERVICE_TOKEN,
+        // Only the direct realtime->game auto-session calls identify the caller
+        // here. The gateway sets the same header from the bearer token; other
+        // service-token calls continue to authenticate as the service.
+        ...(userId ? { "x-user-id": userId } : {}),
       },
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(this.timeoutMs),
@@ -113,6 +148,22 @@ export class HttpGameClient implements GameClient {
         startedAt: state.startedAt,
         crashPoint: state.crashPoint,
       };
+    } catch {
+      return null;
+    }
+  }
+
+  async getSnapshot(userId: string): Promise<SnapshotView | null> {
+    const res = await this.fetchImpl(`${this.env.GAME_URL}/internal/snapshot/${encodeURIComponent(userId)}`, {
+      headers: { "x-service-token": this.env.SERVICE_TOKEN },
+      signal: AbortSignal.timeout(this.timeoutMs),
+    });
+    // A Game build without the additive read route must not turn a reconnect
+    // into an error: null is the same "stay silent" signal as a missing method.
+    if (res.status === 404 || res.status === 405 || !res.ok) return null;
+    try {
+      const body = (await res.json()) as { data?: SnapshotView };
+      return body.data ?? null;
     } catch {
       return null;
     }
@@ -190,6 +241,52 @@ export class HttpGameClient implements GameClient {
       return { ok: true, betId: input.betId, amount: "0", balance: body.data?.balance ?? "0" };
     }
     return { ok: false, status, reason: body.error?.message ?? "cancel rejected", code: body.error?.code };
+  }
+
+  async startAutoSession(input: {
+    userId: string;
+    panel: string;
+    amount: string;
+    autoCashout?: string;
+    rounds: number;
+    stopRules: Record<string, string>;
+  }): Promise<
+    | { ok: true; session: Record<string, unknown> }
+    | { ok: false; reason: string; code?: string }
+    | null
+  > {
+    // Body field names match the Aviator envelope exactly; the Game service
+    // accepts both this spelling and its canonical snake_case aliases.
+    const { status, body } = await this.post<{ session?: Record<string, unknown> }>(
+      "/v1/games/crash/auto-sessions",
+      {
+        panel: input.panel,
+        amount: input.amount,
+        ...(input.autoCashout ? { autoCashout: input.autoCashout } : {}),
+        rounds: input.rounds,
+        stopRules: input.stopRules,
+      },
+      input.userId,
+    );
+    if (status === 404 || status === 405) return null;
+    const session = body.data?.session;
+    if (status >= 200 && status < 300 && session) return { ok: true, session };
+    return { ok: false, reason: body.error?.message ?? "auto session refused", code: body.error?.code };
+  }
+
+  async stopAutoSession(input: {
+    userId: string;
+    panel: string;
+    sessionId: string;
+  }): Promise<{ ok: true } | { ok: false; reason: string; code?: string } | null> {
+    const { status, body } = await this.post(
+      `/v1/games/crash/auto-sessions/${encodeURIComponent(input.sessionId)}/stop`,
+      {},
+      input.userId,
+    );
+    if (status === 404 || status === 405) return null;
+    if (status >= 200 && status < 300) return { ok: true };
+    return { ok: false, reason: body.error?.message ?? "auto session stop refused", code: body.error?.code };
   }
 }
 

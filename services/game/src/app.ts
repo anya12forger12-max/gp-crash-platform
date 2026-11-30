@@ -13,15 +13,25 @@ import {
   pokerActBodySchema,
   pokerSeatBodySchema,
   serviceTokenOk,
+  moneySchema,
   toMoney,
   toDecimal,
 } from "@gp/shared-types";
 import { createHash, randomUUID } from "node:crypto";
+import { z } from "zod";
 import { EventBus } from "@gp/event-bus";
 import type { GameEnv } from "./env.js";
 import { registerAviatorAdapterRoutes } from "./aviator-adapter.js";
-import type { GameRepository, BetRow, RoundRow, ServerSeedRow, BlackjackHandRow, PokerTableRow } from "./repo.js";
+import type { GameRepository, BetRow, RoundRow, ServerSeedRow, BlackjackHandRow, PokerTableRow, InstantPayoutRow, BetPanel, AutoBetSessionRow } from "./repo.js";
+import { CANCELLED_MULTIPLIER } from "./engine.js";
 import type { CrashRoundEngine, PublishEvent } from "./engine.js";
+import {
+  SETTLEMENT_OUTBOX_KEY,
+  durableSettlementFanOut,
+  parseSettlementOutboxItem,
+  settlementEvent,
+  type SettlementOutboxItem,
+} from "./settlement-outbox.js";
 import { pad8, stakePayout, type GameRegistry } from "./engines/index.js";
 import type { WalletClient, WalletMoveResult } from "./wallet.js";
 import {
@@ -54,6 +64,17 @@ export interface GameConfig {
   houseEdge: number;
   bettingWindowMs: number;
   tickIntervalMs: number;
+}
+
+/**
+ * `settling` is a reconciliation lease, not a game state clients understand.
+ * Map it back to the durable timeline so the public rounds list never exposes
+ * an internal claim (or hides a crash point that was already decided).
+ */
+function publicRoundStatus(round: RoundRow): Exclude<RoundRow["status"], "settling"> {
+  if (round.status !== "settling") return round.status;
+  if (round.endedAt !== null) return "crashed";
+  return round.startedAt !== null ? "running" : "waiting";
 }
 
 export interface GameBuildOptions {
@@ -94,9 +115,75 @@ function deterministicUuid(input: string): string {
 }
 
 /**
- * UUID v4 as mandated for the `Idempotency-Key` header. The version/variant
- * nibbles matter: a plain 36-character check would also admit v1/v3/v5 values
- * the contract disallows.
+ * Auto-session ingress. Two shapes are accepted: the platform's original flat
+ * fields and the web client's `stopRules` object. Both map onto the same
+ * server-side session; money fields use the shared strict money grammar so a
+ * zero, negative or over-precision stake can never be stored.
+ */
+const autoSessionBodySchema = z.object({
+  panel: z.enum(["f", "s"]),
+  amount: moneySchema,
+  rounds: z.number().int().min(1).max(1000),
+  autoCashout: moneySchema.optional(),
+  targetMultiplier: moneySchema.optional(),
+  stopOnLoss: z.boolean().optional(),
+  stopProfit: moneySchema.optional(),
+  stopRules: z.object({
+    balanceBelow: moneySchema.optional(),
+    singleWinAbove: moneySchema.optional(),
+    totalLossLimit: moneySchema.optional(),
+  }).strict().optional(),
+}).strict();
+
+type RouteLogger = Pick<FastifyRequest["log"], "warn" | "error">;
+
+/**
+ * Record a terminal "this bet was debited but never inserted" outcome BEFORE
+ * crediting it back. A one-shot refund used to leave no row: if the credit
+ * failed, the stake was stranded, and if it succeeded a same-key retry could
+ * replay the spent wallet debit into a new round and get a free bet. The row is
+ * keyed by the client's idempotency key, so every retry receives the same
+ * answer and the leader can retry a pending refund from the durable record.
+ */
+async function recordBetRollbackAndRefund(
+  repo: Pick<GameRepository, "insertBetRollback" | "markBetRollbackRefunded">,
+  wallet: Pick<WalletClient, "credit">,
+  input: { key: string; refundKey: string; userId: string; roundId: string; amount: Money },
+  log: RouteLogger,
+): Promise<"refunded" | "pending" | "conflict"> {
+  const row = await repo.insertBetRollback({
+    idempotencyKey: input.key,
+    refundKey: input.refundKey,
+    userId: input.userId,
+    roundId: input.roundId,
+    amount: input.amount,
+  });
+  if (row.userId !== input.userId || !toDecimal(row.amount).eq(toDecimal(input.amount))) {
+    log.error({ key: input.key, userId: input.userId }, "bet rollback idempotency key belongs to another attempt");
+    return "conflict";
+  }
+  if (row.status === "refunded") return "refunded";
+  const credit = await wallet.credit({
+    userId: row.userId,
+    amount: row.amount,
+    type: "bet_refund",
+    idempotencyKey: row.refundKey,
+  });
+  if (!credit.ok) {
+    log.warn(
+      { key: input.key, code: credit.code ?? "WALLET_ERROR" },
+      "stake refund pending; durable rollback record retained for retry",
+    );
+    return "pending";
+  }
+  await repo.markBetRollbackRefunded(row.idempotencyKey);
+  return "refunded";
+}
+
+/**
+ * UUID v4 as mandated by OPENCODE_REST_API_MASTER_PROMPT.md §1 for the
+ * `Idempotency-Key` header. The version/variant nibbles matter: a plain
+ * 36-character check would also admit v1/v3/v5 values the contract disallows.
  */
 const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -190,6 +277,55 @@ export async function findReplayBet(
    * produce a 409 conflict and assert a twin exists when we have no evidence of one.
    */
   if (lastError !== undefined) throw lastError;
+  return null;
+}
+
+/**
+ * Repair the live fan-out for a replayed bet that is still `placed`.
+ *
+ * A duplicate placement used to return the DB row without putting it into the
+ * round's Redis hash, so the bet would never auto-cash-out and its stake was
+ * invisible to exposure checks. The add is idempotent (HSETNX in one script),
+ * so a replay cannot double-count exposure. A bet whose round has already been
+ * settled is returned as recorded: re-adding it to a dead round would make a
+ * client believe it is still live.
+ */
+export async function restoreReplayBet(
+  engine: Pick<CrashRoundEngine, "readCurrentRound" | "addLiveBet">,
+  bet: BetRow,
+): Promise<BetRow> {
+  if (bet.status !== "placed") return bet;
+  const current = await engine.readCurrentRound();
+  if (!current || current.roundId !== bet.roundId) return bet;
+  if (current.status !== "waiting" && current.status !== "running") return bet;
+  await engine.addLiveBet(bet.roundId, {
+    betId: bet.id,
+    userId: bet.userId,
+    amount: bet.amount,
+    autoCashout: bet.autoCashout,
+    status: "placed",
+  });
+  return bet;
+}
+
+/** The blackjack equivalent of findReplayBet, scoped to the hand's owner. */
+export async function findReplayBlackjackHand(
+  repo: Pick<GameRepository, "findBlackjackHandByIdempotencyKey">,
+  key: string,
+  userId: string,
+  opts: { attempts?: number; delayMs?: number; sleep?: (ms: number) => Promise<void> } = {},
+): Promise<BlackjackHandRow | null> {
+  // Idempotency keys are client-supplied. Without an owner, a replay lookup
+  // could return another player's hand (cards, stake, payout and seeds).
+  if (!userId) return null;
+  const attempts = opts.attempts ?? 60;
+  const delayMs = opts.delayMs ?? 50;
+  const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  for (let i = 0; i < attempts; i++) {
+    const hand = await repo.findBlackjackHandByIdempotencyKey(key, userId);
+    if (hand) return hand;
+    if (i < attempts - 1) await sleep(delayMs);
+  }
   return null;
 }
 
@@ -355,24 +491,6 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
     }
   };
 
-  /**
-   * Wait briefly for a duplicate deal's hand to become visible.
-   *
-   * A duplicate deal loses the wallet race at the debit, which commits before the
-   * winner has written its hand. Polling a bounded moment lets the loser replay
-   * the real hand instead of answering a conflict with no hand id -- the same
-   * reasoning as `findReplayBet`, but for the hand row rather than the bet.
-   */
-  const findReplayBlackjackHand = async (key: string, userId: string): Promise<BlackjackHandRow | null> => {
-    if (!userId) return null;
-    for (let i = 0; i < 60; i++) {
-      const hand = await repo.findBlackjackHandByIdempotencyKey(key, userId);
-      if (hand) return hand;
-      await new Promise<void>((resolve) => setTimeout(resolve, 50));
-    }
-    return null;
-  };
-
   const blackjackView = (hand: BlackjackHandRow) => {
     const settled = hand.status === "settled";
     const playerValue = handValue(hand.playerCards);
@@ -451,9 +569,16 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
     }
 
     let balance: string | null = null;
-    let payoutDelivered = true;
+    let payoutDelivered = false;
+    let finalStatus: "lost" | "cancelled" | "cashed_out" | null = null;
     if (result === "lost") {
-      await repo.setBlackjackPayoutDelivered(claimed.id, true);
+      // A loss owes no credit, so it is final immediately. The claim still
+      // guards the event: a concurrent retry must not publish a second one.
+      if (await repo.claimBlackjackPayoutDelivered(claimed.id)) {
+        await repo.setBetLost(claimed.betId);
+        finalStatus = "lost";
+      }
+      payoutDelivered = true;
     } else {
       const credit = await creditWithRetry(wallet, {
         userId: claimed.userId,
@@ -462,44 +587,46 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
         idempotencyKey: `${result === "push" ? "blackjack-refund" : "blackjack-payout"}:${claimed.id}`,
       });
       if (!credit.ok) {
-        // the hand is settled and the outcome is decided, but no money moved. It
-        // stays `payout_delivered = false` so a later stand retries the same
-        // idempotency key rather than pretending the win was paid.
-        payoutDelivered = false;
+        // The hand is settled and the outcome is decided, but no money moved.
+        // Publish nothing: History keys on bet_id with ON CONFLICT DO NOTHING,
+        // so a `placed` placeholder would permanently block the real win from
+        // being recorded once the retry pays it. Leave the hand unpaid so the
+        // next stand retries the same idempotency key.
         app.log.error(
           { handId: claimed.id, userId: claimed.userId, code: credit.code },
           "blackjack payout failed after retries",
         );
-      } else {
+      } else if (await repo.claimBlackjackPayoutDelivered(claimed.id)) {
         balance = credit.balance ?? null;
-        await repo.setBlackjackPayoutDelivered(claimed.id, true);
+        payoutDelivered = true;
+        if (result === "push") {
+          await repo.setBetCancelled(claimed.betId);
+          finalStatus = "cancelled";
+        } else {
+          await repo.setBetCashout(claimed.betId, multiplierText, payout);
+          finalStatus = "cashed_out";
+        }
       }
     }
 
     // The bet row is the record history, leaderboards and the live feed read, so it
-    // must agree with the money: an unpaid win stays `placed` with a zero payout.
-    if (result === "lost") {
-      await repo.setBetLost(claimed.betId);
-    } else if (payoutDelivered) {
-      if (result === "push") await repo.setBetCancelled(claimed.betId);
-      else await repo.setBetCashout(claimed.betId, multiplierText, payout);
-    }
-
-    // A win whose wallet credit has not landed is not settled yet. Publishing a
-    // `bet.settled` placeholder here would make history store a zero payout and
-    // give envelope-id-deduped consumers (VIP, rewards, tournaments) a first
-    // event that the later correction would count a second time. The retry
-    // publishes the one authoritative event once the money has moved.
-    if (payoutDelivered) {
-      await publishBlackjackSettlementOnce({
+    // must agree with the money: an unpaid win stays `placed` with a zero payout
+    // and is not published at all. Exactly one caller wins the payout claim and
+    // publishes the one final settlement, with the amount actually credited.
+    if (finalStatus) {
+      await publish("bet.settled", {
         betId: claimed.betId,
         userId: claimed.userId,
         roundId: claimed.roundId,
+        game: "blackjack",
         amount: claimed.amount,
         multiplier: multiplierText,
-        payout,
+        payout: finalStatus === "lost" ? "0.00000000" : payout,
         won: result === "won",
-        status: result === "lost" ? "lost" : result === "push" ? "cancelled" : "cashed_out",
+        status: finalStatus,
+        // Stable business id: envelope-id dedupe is not enough for consumers
+        // that key on the payload and may see this event via more than one path.
+        eventId: deterministicUuid(`bet.settled:blackjack:${claimed.betId}`),
       });
     }
 
@@ -509,64 +636,6 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
       payoutDelivered,
       settledNow: true,
     };
-  };
-
-  /**
-   * Publish the one authoritative settlement for a blackjack hand.
-   *
-   * Both the normal path and a retry after a failed credit go through this
-   * claim. Two concurrent stands can otherwise both observe `payoutDelivered`
-   * as false, repeat the idempotent wallet credit and publish the same
-   * settlement twice. The deterministic payload id is claimed in Redis before
-   * publishing, with a process-local guard for the window in which Redis is
-   * unavailable; a failed publish releases both so the next retry can deliver.
-   */
-  const settledHandIds = new Set<string>();
-  const publishBlackjackSettlementOnce = async (input: {
-    betId: string;
-    userId: string;
-    roundId: string;
-    amount: string;
-    multiplier: string;
-    payout: string;
-    won: boolean;
-    status: string;
-  }): Promise<void> => {
-    const eventId = deterministicUuid(`bet.settled:blackjack:${input.betId}`);
-    if (settledHandIds.has(eventId)) return;
-    let claimed = true;
-    try {
-      claimed = (await redis.set(`event:seen:${eventId}`, "1", "EX", 86400, "NX")) === "OK";
-    } catch {
-      // Redis is a dedupe aid, not the source of truth: a failed marker must not
-      // lose the event after the wallet has already paid the player.
-    }
-    if (!claimed) return;
-    settledHandIds.add(eventId);
-    if (settledHandIds.size > 10_000) {
-      const oldest = settledHandIds.values().next().value;
-      if (oldest) settledHandIds.delete(oldest);
-    }
-    try {
-      await publish("bet.settled", {
-        betId: input.betId,
-        userId: input.userId,
-        roundId: input.roundId,
-        game: "blackjack",
-        amount: input.amount,
-        multiplier: input.multiplier,
-        payout: input.payout,
-        won: input.won,
-        status: input.status,
-        // Stable business id for consumers that dedupe on the payload rather
-        // than on the bus-generated envelope id.
-        eventId,
-      });
-    } catch (err) {
-      settledHandIds.delete(eventId);
-      await redis.del(`event:seen:${eventId}`).catch(() => undefined);
-      throw err;
-    }
   };
 
   /**
@@ -594,18 +663,26 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
       idempotencyKey: `${hand.result === "push" ? "blackjack-refund" : "blackjack-payout"}:${hand.id}`,
     });
     if (!credit.ok) return { hand, balance: null, payoutDelivered: false };
-    await repo.setBlackjackPayoutDelivered(hand.id, true);
+    // The retry is the only surface that can publish the missing settlement.
+    // Claim payout_delivered atomically so two concurrent stands cannot both
+    // announce a final result to History (which keeps the first row it sees).
+    if (!(await repo.claimBlackjackPayoutDelivered(hand.id))) {
+      return { hand: { ...hand, payoutDelivered: true }, balance: credit.balance ?? null, payoutDelivered: true };
+    }
+    const status = hand.result === "push" ? "cancelled" : "cashed_out";
     if (hand.result === "push") await repo.setBetCancelled(hand.betId);
     else await repo.setBetCashout(hand.betId, hand.multiplier ?? pad8(0), hand.payout);
-    await publishBlackjackSettlementOnce({
+    await publish("bet.settled", {
       betId: hand.betId,
       userId: hand.userId,
       roundId: hand.roundId,
-      amount: pad8(hand.amount),
-      multiplier: pad8(hand.multiplier ?? 0),
-      payout: pad8(hand.payout),
+      game: "blackjack",
+      amount: hand.amount,
+      multiplier: hand.multiplier ?? pad8(0),
+      payout: hand.payout,
       won: hand.result === "won",
-      status: hand.result === "push" ? "cancelled" : "cashed_out",
+      status,
+      eventId: deterministicUuid(`bet.settled:blackjack:${hand.betId}`),
     });
     return { hand: { ...hand, payoutDelivered: true }, balance: credit.balance ?? null, payoutDelivered: true };
   };
@@ -887,11 +964,14 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
       serverSeedHash: current.serverSeedHash,
       startsAt: current.startsAt ?? undefined,
       startedAt: current.startedAt ?? undefined,
-      // The crash point is predetermined at round creation. Exposing it before
-      // the round ends lets a player bet only on sure wins and empty the house.
-      ...((current.status === "crashed" || current.status === "settled") && {
-        crashPoint: current.crashPoint,
-      }),
+      // The crash point is the outcome every bet in this round is decided on.
+      // The websocket protocol only reveals it in `round.crashed`; returning it
+      // here for a WAITING/RUNNING round lets a player bet with foreknowledge
+      // (and set auto-cashout just below a known result). The engine still keeps
+      // the value in Redis for settlement -- only this public response masks it.
+      ...(current.status === "crashed" || current.status === "settled"
+        ? { crashPoint: current.crashPoint }
+        : {}),
     };
     return pub(reply, { state });
   });
@@ -899,19 +979,20 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
   app.get("/v1/games/crash/rounds", async (req, reply) => {
     const limit = Math.min(Math.max(Number((req.query as { limit?: string }).limit ?? 20) || 20, 1), 100);
     const rows = await repo.listRecentRounds(game.id, limit);
-    const items = rows.map((r) => ({
-      roundId: r.id,
-      roundNumber: Number(r.roundNumber),
-      // The crash point is fixed when the round is created. Publishing it while
-      // the round is still accepting bets turns this history endpoint into a
-      // sure-win oracle, so only finished rounds carry it. The repo filters to
-      // terminal rounds as well; this check keeps the response safe even if a
-      // fake or a future query returns an active row.
-      ...((r.status === "crashed" || r.status === "settled") && { crashPoint: r.crashPoint }),
-      status: r.status,
-      startedAt: r.startedAt,
-      endedAt: r.endedAt,
-    }));
+    const items = rows.map((r) => {
+      const status = publicRoundStatus(r);
+      return {
+        roundId: r.id,
+        roundNumber: Number(r.roundNumber),
+        // Recent rounds include the one being played right now. Omit its outcome
+        // entirely -- a null field still advertises that a secret exists, and
+        // this endpoint is just as public as /crash/current.
+        ...((status === "crashed" || status === "settled") ? { crashPoint: r.crashPoint } : {}),
+        status,
+        startedAt: r.startedAt,
+        endedAt: r.endedAt,
+      };
+    });
     return pub(reply, { items });
   });
 
@@ -920,6 +1001,55 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
   //
   // A timed game has a round that opens, accepts bets, and then ticks. An
   // instant game has none of that: the outcome is a function of the bet, so
+  /**
+   * Pay a decided instant-game win from the durable outbox.
+   *
+   * The wallet key is the one decided when the bet was placed, so a retry can
+   * never pay twice. The bet claim (conditional on `placed`) is what publishes
+   * the event, so a crash after the credit cannot produce two settlements.
+   */
+  const settleInstantPayout = async (payout: InstantPayoutRow, log: FastifyInstance["log"]): Promise<boolean> => {
+    const bet = await repo.getBet(payout.betId);
+    if (!bet) {
+      log.error({ betId: payout.betId }, "instant payout has no bet row");
+      return false;
+    }
+    const paid = await creditWithRetry(wallet, {
+      userId: payout.userId,
+      amount: payout.amount,
+      type: "payout",
+      idempotencyKey: payout.idempotencyKey,
+    });
+    if (!paid.ok) {
+      log.error({ betId: payout.betId, code: paid.code }, "instant payout retry failed; debt stays in the outbox");
+      return false;
+    }
+    const claimed = await repo.claimBetCashout(payout.betId, payout.multiplier, payout.amount);
+    if (!claimed) {
+      const current = await repo.getBet(payout.betId);
+      if (current?.status !== "cashed_out") {
+        // money moved but the row cannot be finalised: keep the outbox entry so
+        // an operator is not told the debt is gone
+        log.error({ betId: payout.betId, status: current?.status }, "paid instant win cannot be recorded as cash-out");
+        return false;
+      }
+    } else {
+      await publish("bet.settled", {
+        betId: bet.id,
+        userId: bet.userId,
+        roundId: bet.roundId,
+        game: payout.game,
+        amount: bet.amount,
+        multiplier: payout.multiplier,
+        payout: payout.amount,
+        won: true,
+        status: "cashed_out",
+      });
+    }
+    await repo.deleteInstantPayout(payout.betId);
+    return true;
+  };
+
   // there is no round window to check, no cash-out, and no ticker. The route is
   // shaped around that difference rather than pretending a slot is a crash round
   // with a very short timer -- which is the mistake a shared "place a bet"
@@ -966,6 +1096,18 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
     // replays the stored outcome rather than betting the stake twice
     const existing = await repo.findBetByIdempotencyKey(idem.key, body.userId);
     if (existing) {
+      // A replay is also the repair surface for a win whose credit failed on
+      // the first attempt. The outbox row is durable, so a client retry (or an
+      // operator drain) can finish the payment without betting a second stake.
+      const pending = await repo.getInstantPayout(existing.id);
+      if (pending && (await settleInstantPayout(pending, req.log))) {
+        return pub(reply, {
+          bet: (await repo.getBet(existing.id)) ?? existing,
+          replay: true,
+          balance: null,
+          payoutDelivered: true,
+        });
+      }
       return pub(reply, { bet: existing, replay: true, balance: null });
     }
 
@@ -974,11 +1116,10 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
       return denom(reply, 503, ERROR_CODES.SERVICE_UNAVAILABLE, `game ${code} is not enabled`);
     }
 
-    // A migrated database registers slot and roulette in `games` but starts no
-    // round producer for them. Waiting for a round made every advertised instant
-    // bet return 503; create the ledger round lazily instead, as the other
-    // non-crash games already do. Resolve it before the wallet is touched so a
-    // bet can never be debited without a round to record it against.
+    // Migrations register instant games but start no round producer for them.
+    // Create the ledger round lazily, as the other non-crash games do, before
+    // the wallet is touched: a bet must never be debited without a round to
+    // record it against.
     const roundId = await ensureLedgerRound(gameRow.id, `${code}-ledger`);
 
     // The wager is validated before it reaches the wallet. An unusable bet must
@@ -998,30 +1139,10 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
     const clientSeed = clientSeedFor(userSeed);
     const nonce = await repo.nextUserSeedNonce(body.userId, seed.id);
 
-    const betId = randomUUID();
-    // Both money movements derive from the client's key, not the random bet id,
-    // so two concurrent requests with the same key cannot debit or credit twice.
-    const walletKey = `bet:${deterministicUuid(idem.key)}`;
-    const payoutKey = `instant-payout:${deterministicUuid(idem.key)}`;
-    const wm = await wallet.debit({
-      userId: body.userId,
-      amount,
-      type: "bet",
-      idempotencyKey: walletKey,
-    });
-    if (!wm.ok) {
-      if (wm.code === "IDEMPOTENCY_CONFLICT") {
-        // The twin of this request won the wallet race. Wait for its bet row so
-        // the player gets the real outcome, not a failure for a bet that exists.
-        const settled = await findReplayBet(repo, idem.key, body.userId);
-        if (settled) return pub(reply, { bet: settled, replay: true, balance: null });
-        return denom(reply, 409, ERROR_CODES.IDEMPOTENCY_CONFLICT, "concurrent bet is still being recorded");
-      }
-      const status =
-        wm.code === "INSUFFICIENT_FUNDS" ? 422 : wm.code === "IDEMPOTENCY_CONFLICT" ? 409 : 500;
-      return denom(reply, status, (wm.code ?? ERROR_CODES.SERVICE_UNAVAILABLE) as string, wm.message ?? "wallet debit failed");
-    }
-
+    // Resolve the outcome BEFORE the wallet is touched. Each of these can fail
+    // (a mis-declared engine, a corrupt nonce, a throwing resolver), and after
+    // a debit every one of them left the stake in escrow with no bet row and no
+    // decided result -- a 500 only support could unwind.
     // The outcome is derived from the same commitment the fairness endpoints
     // already expose, so a second game inherits provable fairness rather than
     // needing its own proof surface.
@@ -1050,6 +1171,22 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
     }, wager);
     const payout = outcome.status === "lost" ? "0.00000000" : stakePayout(amount, outcome.multiplier);
 
+    const betId = randomUUID();
+    // Derive the wallet key from the client's key, not the random bet id, so
+    // two concurrent requests with the same idempotency key cannot debit twice.
+    const walletKey = `bet:${deterministicUuid(idem.key)}`;
+    const wm = await wallet.debit({
+      userId: body.userId,
+      amount,
+      type: "bet",
+      idempotencyKey: walletKey,
+    });
+    if (!wm.ok) {
+      const status =
+        wm.code === "INSUFFICIENT_FUNDS" ? 422 : wm.code === "IDEMPOTENCY_CONFLICT" ? 409 : 500;
+      return denom(reply, status, (wm.code ?? ERROR_CODES.SERVICE_UNAVAILABLE) as string, wm.message ?? "wallet debit failed");
+    }
+
     let bet: BetRow;
     try {
       bet = await repo.insertBet({
@@ -1062,7 +1199,7 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
         // game_rounds(id)) and it must be the slot game's round, not crash's: passing
         // game.id here recorded every slot bet against a crash round, so any consumer
         // joining bets -> game_rounds -> games read the spin as a crash bet.
-        roundId: roundId,
+        roundId,
         gameId: gameRow.id,
         amount,
         autoCashout: null,
@@ -1078,26 +1215,60 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
       if (isUniqueViolation(err)) {
         const twin = await findReplayBet(repo, idem.key, body.userId);
         if (twin) return pub(reply, { bet: twin, replay: true, balance: null });
-        // The debit was deduped under the same key but the row is not visible
-        // yet; never refund or report a bet we cannot name.
-        return denom(reply, 409, ERROR_CODES.IDEMPOTENCY_CONFLICT, "concurrent bet is still being recorded");
       }
-      // A real insert failure means no bet exists, but the stake is already
-      // held. Refund under a deterministic key so the compensation is itself
-      // replayable and a retry cannot credit twice.
-      await wallet.credit({
+      // A real insert failure means there is no bet to replay: the stake would
+      // sit in escrow forever. Return it with a key derived from the same
+      // client idempotency key, so a retry cannot refund a second time.
+      const refund = await wallet.credit({
         userId: body.userId,
         amount,
         type: "bet_refund",
         idempotencyKey: `bet-rollback:${deterministicUuid(idem.key)}`,
       });
+      req.log.error(
+        { err, userId: body.userId, game: code, refunded: refund.ok },
+        "instant bet insert failed; stake returned",
+      );
       throw err;
     }
 
-
     let paidBalance: string | null = null;
     let payoutDelivered = false;
+    let publishSettlement = false;
     if (outcome.status === "won") {
+      const payoutKey = `instant-payout:${betId}`;
+      /**
+       * The decided win is written to the durable outbox BEFORE the wallet is
+       * touched. A crash between the credit and the old "write on failure" step
+       * left money paid with no record of what it was for; a replay could then
+       * neither prove the debt nor close it. The wager is not stored on an
+       * instant bet, so this row is the only durable description of the win.
+       */
+      try {
+        await repo.addInstantPayout({
+          betId,
+          userId: body.userId,
+          game: code,
+          amount: payout,
+          multiplier: outcome.multiplier,
+          idempotencyKey: payoutKey,
+        });
+      } catch (err) {
+        // A unique conflict means a concurrent replay of this same bet already
+        // queued the identical, keyed payout; that is safe to credit. Any other
+        // failure means the debt cannot be recorded, so return the stake rather
+        // than paying money nobody can reconcile.
+        if (!isUniqueViolation(err)) {
+          const refund = await wallet.credit({
+            userId: body.userId,
+            amount,
+            type: "bet_refund",
+            idempotencyKey: `bet-rollback:${betId}`,
+          });
+          req.log.error({ err, betId, refunded: refund.ok }, "instant payout could not be queued; stake returned");
+          throw err;
+        }
+      }
       const paid = await creditWithRetry(wallet, {
         userId: body.userId,
         amount: payout,
@@ -1105,46 +1276,60 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
         idempotencyKey: payoutKey,
       });
       if (!paid.ok) {
-        /**
-         * Still unpaid after the retry window. The stake was taken and the outcome
-         * is decided, but no money reached the player. The bet is deliberately left
-         * as `placed` -- not promoted to `cashed_out` -- because leaderboard sums
-         * and the API response both read that status, and neither should count a
-         * payout that never moved. The failure is logged for reconciliation;
-         * closing it properly needs a durable retry queue, not another loop here.
-         */
-        req.log.error({ betId, userId: body.userId, code: paid.code }, "instant payout failed after retries");
+        // Still unpaid after the retry window. The bet stays `placed` and the
+        // outbox row stays until a replay or operator drain finishes it; no
+        // settlement event is published for money that did not move.
+        req.log.error({ betId, userId: body.userId, code: paid.code }, "instant payout failed after retries; debt stays in the outbox");
       } else {
-        paidBalance = paid.balance ?? null;
-        payoutDelivered = true;
-        await repo.setBetCashout(betId, outcome.multiplier, payout);
+        // Claim the transition before doing anything visible. A concurrent
+        // replay may already have claimed and published this bet; in that case
+        // the wallet key deduped the credit and the outbox is already closed.
+        const claimed = await repo.claimBetCashout(betId, outcome.multiplier, payout);
+        if (claimed) {
+          paidBalance = paid.balance ?? null;
+          payoutDelivered = true;
+          publishSettlement = true;
+          await repo.deleteInstantPayout(betId);
+        } else {
+          const current = await repo.getBet(betId);
+          if (current?.status === "cashed_out") {
+            paidBalance = paid.balance ?? null;
+            payoutDelivered = true;
+            await repo.deleteInstantPayout(betId);
+          } else {
+            req.log.error({ betId, status: current?.status }, "paid instant win cannot be finalised; debt stays in the outbox");
+          }
+        }
       }
     } else {
       await repo.setBetLost(betId);
+      publishSettlement = true;
     }
 
-    await publish("bet.settled", {
-      betId,
-      userId: body.userId,
-      // the round this bet was recorded against. History drops a settlement
-      // whose roundId is absent (`if (!p.roundId ...) return`), so without
-      // this the spin never reached the ledger even though it was paid.
-      roundId: roundId,
-      game: code,
-      amount,
-      // History also requires a valid `status` and records the payout verbatim.
-      // Publishing the engine's optimistic payout would book a win in history
-      // that the wallet never paid, so an undelivered win is reported `placed`
-      // with zero and a loss is `lost`.
-      payout: payoutDelivered ? payout : "0.00000000",
-      won: outcome.status === "won",
-      multiplier: outcome.multiplier,
-      status: outcome.status === "won" ? (payoutDelivered ? "cashed_out" : "placed") : "lost",
-    });
+    if (publishSettlement) {
+      await publish("bet.settled", {
+        betId,
+        userId: body.userId,
+        // the round this bet was recorded against. History drops a settlement
+        // whose roundId is absent (`if (!p.roundId ...) return`), so without
+        // this the spin never reached the ledger even though it was paid.
+        roundId,
+        game: code,
+        amount,
+        // A win that has not been paid publishes nothing. History keys on betId
+        // with ON CONFLICT DO NOTHING: a `placed` placeholder would permanently
+        // block the real win from being recorded once the outbox pays it.
+        payout,
+        won: outcome.status === "won",
+        multiplier: outcome.multiplier,
+        status: outcome.status === "won" ? "cashed_out" : "lost",
+      });
+    }
     // The single bet.settled publish above is what rewards and tournaments both
     // advance off, so a slot spin counts towards milestones and tournament
     // standings exactly as a crash bet does. Publishing it once is the point:
-    // a second event would double a player's bet counters.
+    // a second event would double a player's bet counters. An unpaid win is
+    // deliberately silent until the durable outbox finishes the credit.
 
     // The API response is constructed from what actually happened, not from what
     // the engine hoped would happen. A win whose payout never reached the wallet
@@ -1217,7 +1402,7 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
 
     // idempotency before the wallet, so a retried deal replays the hand rather
     // than staking the player twice
-    const existing = await repo.findBlackjackHandByIdempotencyKey(idem.key, body.userId);
+    const existing = await repo.findBlackjackHandByIdempotencyKey(body.idempotencyKey, body.userId);
     if (existing) {
       return pub(reply, {
         hand: blackjackView(existing),
@@ -1260,11 +1445,11 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
     // Deterministic from the client key: a double-tap produces the same bet id,
     // so the wallet's own idempotency dedupes the debit instead of taking two
     // stakes, and the losing request can replay the winner's hand.
-    const betId = deterministicUuid(`blackjack-bet:${body.userId}:${idem.key}`);
+    const betId = deterministicUuid(`blackjack-bet:${body.userId}:${body.idempotencyKey}`);
     const wm = await wallet.debit({ userId: body.userId, amount, type: "bet", idempotencyKey: `bet:${betId}` });
     if (!wm.ok) {
       if (wm.code === "IDEMPOTENCY_CONFLICT") {
-        const twin = await findReplayBlackjackHand(idem.key, body.userId);
+        const twin = await findReplayBlackjackHand(repo, body.idempotencyKey, body.userId);
         if (twin) {
           return pub(reply, {
             hand: blackjackView(twin),
@@ -1290,11 +1475,11 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
         autoCashout: null,
         clientSeed,
         nonce,
-        idempotencyKey: idem.key,
+        idempotencyKey: body.idempotencyKey,
       });
     } catch (err) {
       if (isUniqueViolation(err)) {
-        const twin = await findReplayBlackjackHand(idem.key, body.userId);
+        const twin = await findReplayBlackjackHand(repo, body.idempotencyKey, body.userId);
         if (twin) {
           return pub(reply, {
             hand: blackjackView(twin),
@@ -1305,19 +1490,16 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
               : {}),
           });
         }
-        // The key belongs to another player's hand. This player's debit already
-        // committed under a user-scoped wallet key, so return that stake rather
-        // than answering 409 while leaving money escrowed against no hand.
+        // The key belongs to another player's hand. This player's debit is
+        // user-scoped and already committed, so return that stake instead of
+        // answering 409 while holding money against no hand.
         const refund = await wallet.credit({
           userId: body.userId,
           amount,
           type: "bet_refund",
           idempotencyKey: `blackjack-rollback:${betId}`,
         });
-        req.log.error(
-          { err, userId: body.userId, refunded: refund.ok },
-          "blackjack bet insert collided; stake returned",
-        );
+        req.log.error({ err, userId: body.userId, refunded: refund.ok }, "blackjack bet insert collided; stake returned");
         return denom(reply, 409, "IDEMPOTENCY_CONFLICT", "idempotency key belongs to another player");
       }
       // no hand exists and the stake is already held: return it rather than leave
@@ -1351,11 +1533,11 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
         serverSeedId: seed.id,
         clientSeed,
         nonce,
-        idempotencyKey: idem.key,
+        idempotencyKey: body.idempotencyKey,
       });
     } catch (err) {
       if (isUniqueViolation(err)) {
-        const twin = await findReplayBlackjackHand(idem.key, body.userId);
+        const twin = await findReplayBlackjackHand(repo, body.idempotencyKey, body.userId);
         if (twin) {
           return pub(reply, {
             hand: blackjackView(twin),
@@ -1962,47 +2144,101 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
     const round = await repo.getRound((req.params as { roundId: string }).roundId);
     if (!round) return denom(reply, 404, ERROR_CODES.NOT_FOUND, "round not found");
     const serverSeed = await repo.getServerSeed(round.serverSeedId);
-    const result: FairnessVerifyResult = {
+    const revealed = serverSeed?.revealed === true;
+    // The shared contract predates staged disclosure, so this local extension
+    // adds the committed hash and nullable pre-reveal fields without editing a
+    // package owned by another agent. Everything the verifier needs arrives
+    // together, and nothing identifying the round is disclosed before reveal.
+    interface RevealedVerifyResult extends Omit<FairnessVerifyResult, "clientSeed" | "nonce"> {
+      serverSeedHash: string | null;
+      clientSeed: string | null;
+      nonce: number | null;
+    }
+    const result: RevealedVerifyResult = {
       roundId: round.id,
       game: game.code,
-      serverSeed: serverSeed?.revealed ? serverSeed.seed : null,
-      clientSeed: round.clientSeed,
-      nonce: Number(round.nonce),
-      // The outcome must stay hidden until the commitment is opened. Once the
-      // seed is revealed the crash point is reproducible by anyone, so this
-      // endpoint is safe to use as a verifier and useless as an oracle.
-      crashPoint: serverSeed?.revealed ? round.crashPoint : null,
+      serverSeed: revealed ? serverSeed!.seed : null,
+      serverSeedHash: revealed ? serverSeed!.seedHash : null,
+      clientSeed: revealed ? round.clientSeed : null,
+      nonce: revealed ? Number(round.nonce) : null,
+      // The crash point is the secret the hash commits to. Withhold it -- and
+      // the client seed/nonce that reproduce it -- until the seed is revealed.
+      crashPoint: revealed ? round.crashPoint : null,
       verifiedAt: new Date().toISOString(),
     };
     return pub(reply, result);
   });
 
   // ---------- internal: bets (called by realtime gateway) ----------
-  app.post("/internal/bets/place", async (req, reply) => {
-    if (!serviceAuthed(req)) return denom(reply, 401, ERROR_CODES.UNAUTHORIZED, "invalid service token");
-    const parsedBet = crashBetBodySchema.safeParse(req.body);
-    if (!parsedBet.success) {
-      // internal caller, but the money grammar and identifiers still have to be
-      // sound before a debit; a malformed placement is a 400, never a transfer
-      return denom(reply, 400, ERROR_CODES.VALIDATION_ERROR, "invalid bet");
+  /**
+   * The single internal placement path. Both the service-token REST route and
+   * server-side auto-bet sessions call this, so wallet debit, min/max checks,
+   * conditional WAITING insert, idempotency and event fan-out cannot be
+   * bypassed by either caller.
+   */
+  type PlacementOutcome =
+    | { ok: true; data: Record<string, unknown> }
+    | { ok: false; status: number; code: string; message: string; insufficientFunds?: boolean };
+  const fail = (status: number, code: string, message: string, insufficientFunds = false): PlacementOutcome =>
+    ({ ok: false, status, code, message, insufficientFunds });
+  const succeed = (data: Record<string, unknown>): PlacementOutcome => ({ ok: true, data });
+  const placeBetInternal = async (
+    body: { userId: string; roundId: string; amount: Money; idempotencyKey: string; autoCashout?: Money; panel?: BetPanel },
+    log: RouteLogger,
+  ): Promise<PlacementOutcome> => {
+    // Replays are answered before the round-window check. A duplicate request
+    // arrives with the same key even after the round has crashed and settled;
+    // its bet is already decided, so the DB row is the answer. Refusing it here
+    // used to tell a player whose bet won or lost that no bet existed.
+    const existing = await repo.findBetByIdempotencyKey(body.idempotencyKey, body.userId);
+    if (existing) return succeed({ bet: await restoreReplayBet(engine, existing), replay: true });
+
+    // A terminal closed-window outcome is just as replayable as a placed bet.
+    // Answering it here prevents a retry from spending the already-spent wallet
+    // debit a second time and inserting a free bet in a later round.
+    const rollback = await repo.getBetRollback(body.idempotencyKey);
+    if (rollback) {
+      const requested = toMoney(body.amount);
+      if (rollback.userId !== body.userId || !toDecimal(rollback.amount).eq(toDecimal(requested))) {
+        return fail(409, ERROR_CODES.IDEMPOTENCY_CONFLICT, "idempotency key belongs to another bet");
+      }
+      const outcome = await recordBetRollbackAndRefund(
+        repo,
+        wallet,
+        {
+          key: body.idempotencyKey,
+          refundKey: `bet-rollback:${deterministicUuid(body.idempotencyKey)}`,
+          userId: body.userId,
+          roundId: rollback.roundId,
+          amount: rollback.amount,
+        },
+        log,
+      );
+      return fail(422, ERROR_CODES.BET_WINDOW_CLOSED, outcome === "refunded" ? "previous bet was rejected; stake refunded" : "previous bet was rejected; refund pending",);
     }
-    const body = parsedBet.data;
+
     const round = await engine.readCurrentRound();
     if (!round || round.roundId !== body.roundId) {
-      return denom(reply, 404, ERROR_CODES.NOT_FOUND, "round not found");
+      return fail(404, ERROR_CODES.NOT_FOUND, "round not found");
     }
     if (round.status !== "waiting") {
-      return denom(reply, 422, ERROR_CODES.BET_WINDOW_CLOSED, "bets only accepted in WAITING");
+      return fail(422, ERROR_CODES.BET_WINDOW_CLOSED, "bets only accepted in WAITING");
     }
     const config = await loadConfig();
     const amount = toMoney(body.amount);
     if (toDecimal(amount).lt(toDecimal(config.minBet)) || toDecimal(amount).gt(toDecimal(config.maxBet))) {
-      return denom(reply, 422, ERROR_CODES.BET_LIMIT, "amount outside min/max bet");
+      return fail(422, ERROR_CODES.BET_LIMIT, "amount outside min/max bet");
     }
     let autoCashout: Money | null = null;
     if (body.autoCashout) {
       autoCashout = toMoney(body.autoCashout);
-      if (toDecimal(autoCashout).lte(1)) return denom(reply, 422, ERROR_CODES.VALIDATION_ERROR, "autoCashout must be above 1");
+      if (toDecimal(autoCashout).lte(1)) return fail(422, ERROR_CODES.VALIDATION_ERROR, "autoCashout must be above 1");
+      // max_payout applies to automatic cash-outs as well as manual ones:
+      // without this check a maxBet stake with a ~10000x target could commit
+      // the house to a payout far beyond the configured exposure limit.
+      if (toDecimal(moneyMul(amount, autoCashout)).gt(toDecimal(config.maxPayout))) {
+        return fail(422, ERROR_CODES.BET_LIMIT, "auto-cashout payout exceeds max payout");
+      }
     }
 
     /**
@@ -2024,9 +2260,6 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
      *     returns the first one's bet rather than an error the player would read as
      *     "the bet failed" -- when in fact the bet succeeded.
      */
-    const existing = await repo.findBetByIdempotencyKey(body.idempotencyKey, body.userId);
-    if (existing) return pub(reply, { bet: existing, replay: true });
-
     const betId = randomUUID();
     /**
      * `bet:<uuid>` derived deterministically from the client's idempotency key.
@@ -2048,20 +2281,28 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
       if (wm.code === "IDEMPOTENCY_CONFLICT") {
         // the winner has paid but may not have written its bet row yet, so wait for it
         const settled = await findReplayBet(repo, body.idempotencyKey, body.userId);
-        if (settled) return pub(reply, { bet: settled, replay: true });
+        if (settled) return succeed({ bet: await restoreReplayBet(engine, settled), replay: true });
+        const rejected = await repo.getBetRollback(body.idempotencyKey);
+        if (rejected) {
+          return fail(422, ERROR_CODES.BET_WINDOW_CLOSED, "previous bet was rejected; stake refunded");
+        }
       }
       const code = wm.code === "INSUFFICIENT_FUNDS" ? wm.code : wm.code ?? ERROR_CODES.UNAUTHORIZED;
       const status = wm.code === "INSUFFICIENT_FUNDS" ? 422 : wm.code === "IDEMPOTENCY_CONFLICT" ? 409 : 500;
-      return denom(reply, status, code as string, wm.message ?? "wallet debit failed");
+      return fail(status, code as string, wm.message ?? "wallet debit failed", wm.code === "INSUFFICIENT_FUNDS");
     }
 
     const userSeed = await repo.getUserSeed(body.userId, (await activeSeed()).id);
     const clientSeed = clientSeedFor(userSeed);
     const nonce = await repo.nextUserSeedNonce(body.userId, (await activeSeed()).id);
 
-    let bet;
+    let bet: BetRow;
     try {
-      bet = await repo.insertBet({
+      // The WAITING check is part of the INSERT, not the earlier read. The
+      // wallet debit may take long enough for the leader to start the round;
+      // writing the bet anyway would leave a stake held against a round that
+      // can no longer settle it. A null result is that race, so refund here.
+      const inserted = await repo.insertBetIfWaiting({
         id: betId,
         userId: body.userId,
         roundId: round.roundId,
@@ -2071,7 +2312,28 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
         clientSeed,
         nonce,
         idempotencyKey: body.idempotencyKey,
+        panel: body.panel,
       });
+      if (!inserted) {
+        const outcome = await recordBetRollbackAndRefund(
+          repo,
+          wallet,
+          {
+            key: body.idempotencyKey,
+            refundKey: `bet-rollback:${deterministicUuid(body.idempotencyKey)}`,
+            userId: body.userId,
+            roundId: round.roundId,
+            amount,
+          },
+          log,
+        );
+        log.warn(
+          { userId: body.userId, roundId: round.roundId, outcome },
+          "round closed while bet was being placed; terminal refund recorded",
+        );
+        return fail(422, ERROR_CODES.BET_WINDOW_CLOSED, outcome === "refunded" ? "bets only accepted in WAITING; stake refunded" : "bets only accepted in WAITING; refund pending",);
+      }
+      bet = inserted;
     } catch (err) {
       /**
        * The unique constraint on `idempotency_key` is the last line of defence, and it
@@ -2085,7 +2347,7 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
         // normally hits first time; it shares the helper so both replay paths behave
         // identically rather than one of them being quietly racy
         const settled = await findReplayBet(repo, body.idempotencyKey, body.userId);
-        if (settled) return pub(reply, { bet: settled, replay: true });
+        if (settled) return succeed({ bet: await restoreReplayBet(engine, settled), replay: true });
       }
       /**
        * The insert failed for a real reason, so no bet exists -- and the stake is
@@ -2097,20 +2359,26 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
        * somehow reached twice. The stake comes back whole because the bet never
        * happened; there is nothing to net it against.
        *
-       * A client retry with the *same* key will now be refused at the wallet with a
-       * conflict (the debit key is spent) and no bet row to replay, which is the honest
-       * answer: that attempt is finished. A retry with a fresh key is a new attempt.
+       * A client retry with the *same* key now sees the durable rollback record
+       * before it reaches the wallet, so it cannot turn the spent debit into a
+       * free bet. A retry with a fresh key is a new attempt.
        */
       if (body.idempotencyKey) {
-        const refund = await wallet.credit({
-          userId: body.userId,
-          amount,
-          type: "bet_refund",
-          idempotencyKey: `bet-rollback:${deterministicUuid(body.idempotencyKey)}`,
-        });
-        req.log.error(
-          { err, userId: body.userId, roundId: round.roundId, refunded: refund.ok },
-          "bet insert failed; stake returned",
+        const outcome = await recordBetRollbackAndRefund(
+          repo,
+          wallet,
+          {
+            key: body.idempotencyKey,
+            refundKey: `bet-rollback:${deterministicUuid(body.idempotencyKey)}`,
+            userId: body.userId,
+            roundId: round.roundId,
+            amount,
+          },
+          log,
+        );
+        log.error(
+          { err, userId: body.userId, roundId: round.roundId, outcome },
+          "bet insert failed; terminal refund recorded",
         );
       }
       throw err;
@@ -2122,8 +2390,148 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
       roundId: round.roundId,
       game: game.code,
       amount,
+      panel: body.panel ?? "f",
     });
-    return pub(reply, { bet, balance: wm.balance, roundNumber: Number(round.roundNumber) });
+    return succeed({ bet, balance: wm.balance, roundNumber: Number(round.roundNumber) });
+  };
+
+  app.post("/internal/bets/place", async (req, reply) => {
+    if (!serviceAuthed(req)) return denom(reply, 401, ERROR_CODES.UNAUTHORIZED, "invalid service token");
+    const parsedBet = crashBetBodySchema.safeParse(req.body);
+    if (!parsedBet.success) {
+      // internal caller, but the money grammar and identifiers still have to be
+      // sound before a debit; a malformed placement is a 400, never a transfer
+      return denom(reply, 400, ERROR_CODES.VALIDATION_ERROR, "invalid bet");
+    }
+    const result = await placeBetInternal(parsedBet.data, req.log);
+    if (!result.ok) return denom(reply, result.status, result.code, result.message);
+    return pub(reply, result.data);
+  });
+
+  // ---------- server-side auto-bet sessions ----------
+
+  /** Both naming styles are exposed so the web normalizer needs no translation. */
+  const autoSessionView = (s: AutoBetSessionRow): Record<string, unknown> => ({
+    id: s.id,
+    userId: s.userId,
+    panel: s.panel,
+    amount: s.amount,
+    autoCashout: s.autoCashout,
+    targetMultiplier: s.targetMultiplier,
+    rounds: s.roundsTotal,
+    roundsTotal: s.roundsTotal,
+    roundsPlayed: s.roundsPlayed,
+    roundsLeft: s.roundsRemaining,
+    roundsRemaining: s.roundsRemaining,
+    stopOnLoss: s.stopOnLoss,
+    stopProfit: s.stopProfit,
+    stopRules: {
+      balanceBelow: s.balanceBelow,
+      singleWinAbove: s.singleWinAbove,
+      totalLossLimit: s.totalLossLimit,
+    },
+    profit: s.profit,
+    status: s.status,
+    lastRoundId: s.lastRoundId,
+    createdAt: s.createdAt,
+    updatedAt: s.updatedAt,
+    stoppedAt: s.stoppedAt,
+  });
+
+  // The engine calls this at a WAITING boundary. It is the same code path as
+  // POST /internal/bets/place, so a session can never skip wallet debit,
+  // min/max limits, the conditional insert or idempotent settlement.
+  engine.setAutoBetPlacer(async (input) => {
+    const result = await placeBetInternal(
+      {
+        userId: input.userId,
+        roundId: input.roundId,
+        amount: input.amount,
+        autoCashout: input.autoCashout ?? undefined,
+        idempotencyKey: input.idempotencyKey,
+        panel: input.panel,
+      },
+      app.log,
+    );
+    if (!result.ok) {
+      app.log.warn({ code: result.code, panel: input.panel }, "auto bet placement rejected");
+      return { ok: false, insufficientFunds: result.insufficientFunds };
+    }
+    return { ok: true };
+  });
+
+  app.get("/v1/games/crash/auto-sessions", async (req, reply) => {
+    const userId = authedUserId(req);
+    if (!userId) return denom(reply, 401, ERROR_CODES.UNAUTHORIZED, "missing or invalid x-user-id");
+    const sessions = await repo.listAutoSessions(userId);
+    return pub(reply, { items: sessions.map(autoSessionView) });
+  });
+
+  app.post("/v1/games/crash/auto-sessions", async (req, reply) => {
+    const userId = authedUserId(req);
+    if (!userId) return denom(reply, 401, ERROR_CODES.UNAUTHORIZED, "missing or invalid x-user-id");
+    const parsed = autoSessionBodySchema.safeParse(req.body);
+    if (!parsed.success) return denom(reply, 400, ERROR_CODES.VALIDATION_ERROR, "invalid auto-bet session");
+    const body = parsed.data;
+    const config = await loadConfig();
+    const amount = toMoney(body.amount);
+    if (toDecimal(amount).lt(toDecimal(config.minBet)) || toDecimal(amount).gt(toDecimal(config.maxBet))) {
+      return denom(reply, 422, ERROR_CODES.BET_LIMIT, "amount outside min/max bet");
+    }
+    const effectiveTarget = body.autoCashout ?? body.targetMultiplier ?? null;
+    if (effectiveTarget !== null) {
+      const target = toMoney(effectiveTarget);
+      if (toDecimal(target).lte(1)) return denom(reply, 422, ERROR_CODES.VALIDATION_ERROR, "cashout target must be above 1");
+      if (toDecimal(moneyMul(amount, target)).gt(toDecimal(config.maxPayout))) {
+        return denom(reply, 422, ERROR_CODES.BET_LIMIT, "cashout target exceeds max payout");
+      }
+    }
+
+    // Two panels are allowed, but the combined active stake may never exceed
+    // maxBet, and one panel may own at most one active session.
+    const active = (await repo.listAutoSessions(userId)).filter((s) => s.status === "active");
+    if (active.some((s) => s.panel === body.panel)) {
+      return denom(reply, 409, ERROR_CODES.DUPLICATE, "an active session already exists for this panel");
+    }
+    const combined = active.reduce((sum, s) => sum.plus(toDecimal(s.amount)), toDecimal(amount));
+    if (combined.gt(toDecimal(config.maxBet))) {
+      return denom(reply, 422, ERROR_CODES.BET_LIMIT, "combined active stake exceeds max bet");
+    }
+
+    const id = randomUUID();
+    try {
+      const session = await repo.createAutoSession({
+        id, userId, panel: body.panel, amount,
+        autoCashout: body.autoCashout ?? null,
+        targetMultiplier: body.targetMultiplier ?? null,
+        rounds: body.rounds,
+        stopOnLoss: body.stopOnLoss ?? false,
+        stopProfit: body.stopProfit ?? null,
+        balanceBelow: body.stopRules?.balanceBelow ?? null,
+        singleWinAbove: body.stopRules?.singleWinAbove ?? null,
+        totalLossLimit: body.stopRules?.totalLossLimit ?? null,
+      });
+      return pub(reply, { session: autoSessionView(session) });
+    } catch (err) {
+      if (isUniqueViolation(err)) {
+        return denom(reply, 409, ERROR_CODES.DUPLICATE, "an active session already exists for this panel");
+      }
+      throw err;
+    }
+  });
+
+  app.post("/v1/games/crash/auto-sessions/:id/stop", async (req, reply) => {
+    const userId = authedUserId(req);
+    if (!userId) return denom(reply, 401, ERROR_CODES.UNAUTHORIZED, "missing or invalid x-user-id");
+    const id = (req.params as { id: string }).id;
+    const session = await repo.getAutoSession(id);
+    if (!session) return denom(reply, 404, ERROR_CODES.NOT_FOUND, "auto-bet session not found");
+    if (session.userId !== userId) {
+      return denom(reply, 403, ERROR_CODES.FORBIDDEN, "session belongs to another user");
+    }
+    const stopped = await repo.stopAutoSession(id, "stopped", "user_stop");
+    if (!stopped) return denom(reply, 409, ERROR_CODES.DUPLICATE, "session is no longer active");
+    return pub(reply, { session: autoSessionView(stopped) });
   });
 
   app.post("/internal/bets/:id/cashout", async (req, reply) => {
@@ -2138,9 +2546,9 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
     if (!current || current.status !== "running") {
       return denom(reply, 422, ERROR_CODES.BET_WINDOW_CLOSED, "round not RUNNING");
     }
-    // A stake from an earlier round must never be paid at this round's
-    // multiplier. The claim below repeats the binding in its UPDATE predicate,
-    // so a concurrent round flip cannot slip a stale bet through this check.
+    // A stake left `placed` from an earlier round must never be paid at this
+    // round's multiplier. The claim below repeats the binding in its UPDATE
+    // predicate so a round flip between this check and the write cannot slip it.
     if (bet.roundId !== current.roundId) {
       return denom(reply, 422, ERROR_CODES.BET_WINDOW_CLOSED, "bet belongs to a different round");
     }
@@ -2170,7 +2578,12 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
      * Claiming before paying keeps the two numbers identical, because only the winner
      * both credits and publishes. A loser replays what was actually recorded instead of
      * inventing a second answer.
+     *
+     * The lease fence belongs before that irreversible claim: a former leader that
+     * lost the round must not pay a win it can no longer legitimately settle. A
+     * process that never led stays unfenced.
      */
+    await engine.assertRoundMutationAllowed();
     const claim = await repo.claimBetCashout(bet.id, multiplier, payout, current.roundId);
     if (!claim) {
       // someone else settled this bet first: report what was really paid, and stay quiet
@@ -2207,11 +2620,65 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
        * hash or publishing the event must not turn this into a 500: realtime read
        * that as a rejected cash-out and told the player their money was lost,
        * while a retry then hit `status !== placed` and could never succeed.
-       * The DB row is authoritative; log the fan-out gap for reconciliation.
+       * The DB row is authoritative; the durable outbox below keeps the fan-out
+       * reconcilable instead of leaving only a log line behind.
        */
       app.log.error({ err, betId: bet.id, userId: bet.userId }, "cash-out settled but live-state fan-out failed");
+      const item: SettlementOutboxItem = {
+        betId: bet.id,
+        userId: bet.userId,
+        roundId: bet.roundId,
+        amount: bet.amount,
+        multiplier: claim.cashoutMultiplier,
+        payout: claim.payout,
+        status: "cashed_out",
+        game: game.code,
+        timestamp: new Date().toISOString(),
+      };
+      // Persist before the best-effort retry: a second bus failure still leaves
+      // a replayable record. The player is already paid, so neither failure may
+      // turn this into a rejection they would retry.
+      await durableSettlementFanOut(redis, item, publish, (message) => app.log.error(message));
     }
     return pub(reply, { betId: bet.id, multiplier: claim.cashoutMultiplier, payout: claim.payout, balance: wm.balance });
+  });
+
+  app.post("/internal/outbox/replay", async (req, reply) => {
+    if (!serviceAuthed(req)) return denom(reply, 401, ERROR_CODES.UNAUTHORIZED, "invalid service token");
+    const items = await redis.lrange(SETTLEMENT_OUTBOX_KEY, 0, -1);
+    let replayed = 0;
+    let failed = 0;
+    for (const raw of items) {
+      const item = parseSettlementOutboxItem(raw);
+      if (!item) {
+        failed++;
+        app.log.error({ raw }, "skipping malformed settlement outbox item");
+        continue;
+      }
+      try {
+        // Republish the settled event; consumers are idempotent by betId. The
+        // DB/wallet settlement is already final, so replay must never re-credit.
+        await publish("bet.settled", settlementEvent(item));
+        await redis.lrem(SETTLEMENT_OUTBOX_KEY, 1, raw);
+        replayed++;
+      } catch (err) {
+        failed++;
+        app.log.error({ err, betId: item.betId }, "settlement outbox replay failed; item retained");
+      }
+    }
+    return pub(reply, { replayed, failed, pending: await redis.llen(SETTLEMENT_OUTBOX_KEY) });
+  });
+
+  app.post("/internal/payouts/replay", async (req, reply) => {
+    if (!serviceAuthed(req)) return denom(reply, 401, ERROR_CODES.UNAUTHORIZED, "invalid service token");
+    const items = await repo.listInstantPayouts(200);
+    let replayed = 0;
+    let failed = 0;
+    for (const item of items) {
+      if (await settleInstantPayout(item, req.log)) replayed++;
+      else failed++;
+    }
+    return pub(reply, { replayed, failed, pending: (await repo.listInstantPayouts(200)).length });
   });
 
   app.post("/internal/bets/:id/cancel", async (req, reply) => {
@@ -2253,7 +2720,9 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
       roundId: bet.roundId,
       game: game.code,
       amount: bet.amount,
-      multiplier: bet.amount,
+      // A cancelled bet is a refund, not a win at `stake` odds. "1" is the
+      // neutral multiplier so History and feeds do not report a fabricated win.
+      multiplier: CANCELLED_MULTIPLIER,
       payout: "0",
       status: "cancelled",
     });
@@ -2265,7 +2734,7 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
     app,
     repo,
     engine,
-    wallet: opts.wallet,
+    wallet,
     redis,
     config: {
       minBet: aviatorConfig.minBet,

@@ -197,4 +197,57 @@ describe("runBatchCredit", () => {
     expect(await runBatchCredit(repo, wallet)).toEqual({ credited: 0, failed: 0 });
     expect(wallet.calls).toHaveLength(0);
   });
+
+  it("replays the stored key when a new commission lands after a failed mark (V3)", async () => {
+    // The old key was recomputed from the still-uncredited rows. The wallet
+    // had already committed C1, markCredited failed, C2 arrived, and the retry
+    // paid C1 + C2 under a brand-new key.
+    const referrerId = randomUUID();
+    const first = row({ referrerId, amount: "10.00000000" });
+    repo.commissions.push(first);
+    const ledger = new Map<string, string>();
+    const calls: Array<{ userId: string; amount: string; idempotencyKey: string }> = [];
+    const replayingWallet: BatchWallet = {
+      credit: async (input) => {
+        calls.push(input);
+        if (!ledger.has(input.idempotencyKey)) ledger.set(input.idempotencyKey, input.amount);
+        return true;
+      },
+    };
+    const markCredited = repo.markCredited.bind(repo);
+    let failMark = true;
+    repo.markCredited = async (ids) => {
+      if (failMark) {
+        failMark = false;
+        throw new Error("db failure after wallet credit");
+      }
+      return markCredited(ids);
+    };
+
+    const failed = await runBatchCredit(repo, replayingWallet);
+    expect(failed).toEqual({ credited: 0, failed: 1 });
+    expect(ledger.size).toBe(1);
+    expect(repo.attempts).toHaveLength(1);
+    expect(repo.attempts[0]!.status).toBe("pending");
+
+    // A referred bet settles while the first attempt is still unresolved.
+    const second = row({ referrerId, amount: "5.00000000" });
+    repo.commissions.push(second);
+
+    const retry = await runBatchCredit(repo, replayingWallet);
+    expect(retry).toEqual({ credited: 1, failed: 0 });
+    expect(calls).toHaveLength(2);
+    expect(calls[1]!.idempotencyKey).toBe(calls[0]!.idempotencyKey);
+    expect(calls[1]!.amount).toBe("10.00000000");
+    expect(ledger.size).toBe(1);
+    expect(first.credited).toBe(true);
+    expect(second.credited).toBe(false);
+    expect(repo.attempts[0]!.status).toBe("settled");
+
+    // The new commission is paid on a later tick, never as part of the replay.
+    const next = await runBatchCredit(repo, replayingWallet);
+    expect(next).toEqual({ credited: 1, failed: 0 });
+    expect(ledger.size).toBe(2);
+    expect(second.credited).toBe(true);
+  });
 });
