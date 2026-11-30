@@ -73,6 +73,18 @@ export const realtimeEnvSchema = z.object({
   SOCKET_EVENTS_WINDOW_MS: z.coerce.number().int().positive().default(10_000),
   /** how long a socket may miss a heartbeat before it is force-disconnected */
   STALE_SOCKET_MS: z.coerce.number().int().positive().default(60_000),
+  /** Prompt 1: the opt-in v1 dialect is closed after 45s of silence, not 60s. */
+  AVIATOR_V1_STALE_SOCKET_MS: z.coerce.number().int().positive().default(45_000),
+  /** Prompt 1: at most one chat message every 1-2s per player. */
+  AVIATOR_CHAT_MIN_INTERVAL_MS: z.coerce.number().int().positive().default(1500),
+  /**
+   * Prompt 2 requires profanity filtering. The word list is a product policy,
+   * so it is configured rather than invented in code; an empty list still
+   * leaves the cadence and mute controls active.
+   */
+  AVIATOR_CHAT_BLOCKED_WORDS: z.string().default(""),
+  /** Comma-separated player ids muted in v1 chat, isolated from the game engine. */
+  AVIATOR_CHAT_MUTED_USERS: z.string().default(""),
   /** cap the public bet feed so a heavy round cannot grow unbounded memory */
   FEED_MAX: z.coerce.number().int().positive().max(500).default(200),
   /** spec: reject a bet payload above this without touching the game service */

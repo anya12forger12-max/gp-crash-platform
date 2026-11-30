@@ -43,6 +43,8 @@ export interface GameClient {
     startsAt?: string;
     startedAt?: string;
     crashPoint?: string;
+    /** SHA-256 commitment for the live round; needed for v1 snapshot verification. */
+    serverSeedHash?: string;
   } | null>;
   /** Full read model for a reconnecting player. Optional for older fakes/Game builds. */
   getSnapshot?(userId: string): Promise<SnapshotView | null>;
@@ -131,6 +133,7 @@ export class HttpGameClient implements GameClient {
     startsAt?: string;
     startedAt?: string;
     crashPoint?: string;
+    serverSeedHash?: string;
   } | null> {
     const res = await this.fetchImpl(`${this.env.GAME_URL}/v1/games/crash/current`, {
       headers: { "x-service-token": this.env.SERVICE_TOKEN },
@@ -138,7 +141,7 @@ export class HttpGameClient implements GameClient {
     });
     if (!res.ok) return null;
     try {
-      const body = (await res.json()) as { data?: { state?: { roundId?: string; status?: string; startsAt?: string; startedAt?: string; crashPoint?: string } } };
+      const body = (await res.json()) as { data?: { state?: { roundId?: string; status?: string; startsAt?: string; startedAt?: string; crashPoint?: string; serverSeedHash?: string } } };
       const state = body.data?.state;
       if (!state?.roundId || !state.status) return null;
       return {
@@ -147,6 +150,7 @@ export class HttpGameClient implements GameClient {
         startsAt: state.startsAt,
         startedAt: state.startedAt,
         crashPoint: state.crashPoint,
+        serverSeedHash: state.serverSeedHash,
       };
     } catch {
       return null;

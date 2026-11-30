@@ -47,7 +47,7 @@ export const AVIATOR_ERROR_STATUS: Record<AviatorErrorCode, number> = {
   FORBIDDEN: 403,
   VALIDATION_FAILED: 422,
   NOT_IN_BETTING_PHASE: 409,
-  INSUFFICIENT_FUNDS: 402,
+  INSUFFICIENT_FUNDS: 422,
   BET_LIMIT_EXCEEDED: 422,
   DUPLICATE_REQUEST: 200,
   ROUND_CRASHED: 409,
@@ -352,6 +352,12 @@ export const aviatorCursorPayloadSchema = z.object({
   kind: z.enum(["rounds", "bets", "top"]),
   id: z.string().min(1).max(128),
   createdAt: z.string().min(1).max(64).optional(),
+  /**
+   * Top-wins cursors resume a ranking by multiplier and payout, not just time.
+   * Optional so round/bet cursors and older tickets stay decodable.
+   */
+  multiplier: aviatorMultiplierSchema.optional(),
+  payout: moneySchema.optional(),
 });
 export type AviatorCursorPayload = z.infer<typeof aviatorCursorPayloadSchema>;
 
@@ -371,6 +377,8 @@ export function decodeAviatorCursor(raw: string | undefined, kind: AviatorCursor
 
 // ---------- Operator integration and signed wallet surface ----------
 export const aviatorOperatorLaunchResponseSchema = z.object({
+  /** Opaque 32-hex Redis ticket. The URL carries the same value for simple redirects. */
+  launch: z.string().regex(/^[0-9a-f]{32}$/),
   launchUrl: z.string().url(),
   expiresAt: z.string().min(1),
 });

@@ -226,11 +226,12 @@ describe("prompt 1 signed operator surface", () => {
         payload: body,
       });
       expect(res.statusCode).toBe(201);
-      const data = res.json().data as { launchUrl: string; expiresAt: string };
+      const data = res.json().data as { launch: string; launchUrl: string; expiresAt: string };
       const url = new URL(data.launchUrl);
       expect(url.origin).toBe("https://play.example.invalid");
       expect(url.searchParams.get("demo")).toBe("1");
       expect(url.searchParams.get("launch")).toMatch(/^[0-9a-f]{32}$/);
+      expect(data.launch).toBe(url.searchParams.get("launch"));
       expect(url.searchParams.get("launch")).not.toContain(".");
       expect(await redis.get(`aviator:launch:${url.searchParams.get("launch")}`)).toContain(PLAYER_ID);
       expect(proxy).not.toHaveBeenCalled();

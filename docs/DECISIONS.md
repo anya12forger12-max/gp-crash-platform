@@ -892,6 +892,16 @@ Three go/no-go decisions resolved:
   and the generic heartbeat no longer stop at an ack: cancellation calls the
   Game `cancelBet` path, and V1 sockets never receive a colon-separated
   `server:ping`.
+- **The v1 silence budget is 45s, not the canonical 60s.** Prompt 1 asks for
+  15s pings and a 45s close. V1 clients own their ping/pong cadence, so the
+  heartbeat loop keeps the canonical `server:ping` away from them but applies
+  `AVIATOR_V1_STALE_SOCKET_MS` (default 45s) to silence detection only.
+- **Chat moderation is configured, not hardcoded.** Prompt 2 asks for
+  profanity filtering and mute/ban isolation. The term list and mute list are
+  product policy, so they come from `AVIATOR_CHAT_BLOCKED_WORDS` and
+  `AVIATOR_CHAT_MUTED_USERS` (both empty by default); the 1–2s cadence
+  (`AVIATOR_CHAT_MIN_INTERVAL_MS`, default 1500) always applies. A rejected
+  chat frame never reaches a bet, the engine or a balance.
 
 ## Prompt 2 feature backend (2026-11-26)
 

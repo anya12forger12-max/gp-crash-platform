@@ -2683,6 +2683,21 @@ spec:
             configMapKeyRef:
               name: gp-config
               key: REALTIME_AUTH_URL
+        - name: AVIATOR_CHAT_BLOCKED_WORDS
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: REALTIME_AVIATOR_CHAT_BLOCKED_WORDS
+        - name: AVIATOR_CHAT_MIN_INTERVAL_MS
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: REALTIME_AVIATOR_CHAT_MIN_INTERVAL_MS
+        - name: AVIATOR_CHAT_MUTED_USERS
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: REALTIME_AVIATOR_CHAT_MUTED_USERS
         - name: AVIATOR_CURRENCY
           valueFrom:
             configMapKeyRef:
@@ -2708,6 +2723,11 @@ spec:
             configMapKeyRef:
               name: gp-config
               key: REALTIME_AVIATOR_REALITY_CHECK_MS
+        - name: AVIATOR_V1_STALE_SOCKET_MS
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: REALTIME_AVIATOR_V1_STALE_SOCKET_MS
         - name: CDN_BASE_URL
           valueFrom:
             secretKeyRef:

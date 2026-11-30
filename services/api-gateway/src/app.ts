@@ -915,7 +915,7 @@ export async function buildGateway(opts: GatewayBuildOptions): Promise<FastifyIn
     try {
       const blocked = await redis.get(`aviator:operator:block:${verified.userId}`);
       if (blocked) {
-        return deny(reply, 403, AVIATOR_ERROR_CODES.PLAYER_BLOCKED, blocked);
+        return denyAviator(reply, 403, AVIATOR_ERROR_CODES.PLAYER_BLOCKED, blocked, ERROR_CODES.ACCOUNT_SUSPENDED);
       }
     } catch {
       return deny(reply, 503, ERROR_CODES.SERVICE_UNAVAILABLE, "player block store unavailable");
@@ -1131,6 +1131,9 @@ export async function buildGateway(opts: GatewayBuildOptions): Promise<FastifyIn
         url.searchParams.set("launch", ticket.token);
         if (parsed.data.mode === "demo") url.searchParams.set("demo", "1");
         return reply.code(201).send(success({
+          // The ticket is readable from the body as well as the redirect URL:
+          // a client must not have to parse a URL to recover the opaque key.
+          launch: ticket.token,
           launchUrl: url.toString(),
           expiresAt: ticket.expiresAt,
         }, String(req.headers["x-request-id"])));
