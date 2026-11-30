@@ -1,10 +1,21 @@
 # Deployment report
 
-**Deployment status: NOT DEPLOYED.** No cloud account, VPS, DNS zone, TLS
+**Deployment status: NOT DEPLOYED (production).** No cloud account, VPS, DNS zone, TLS
 certificate, registry credential, GitHub environment, provider key or signing
-keystore is configured. Nothing has been launched. This repository remains a
-partial implementation and is **not** a licensed real-money platform; the
-legal/compliance blockers in the root [README.md](README.md) are unchanged.
+keystore is configured. Nothing production-facing has been launched. This
+repository remains a partial implementation and is **not** a licensed real-money
+platform; the legal/compliance blockers in the root [README.md](README.md) are
+unchanged.
+
+**Demo runtime (live, not production):** public debug and signed release APKs
+are downloadable from the permanent raw URLs in
+`/home/anya/rudra/PUBLIC-APK-LINK.md`, a backend-free static demo is served at
+`https://anya12forger12-max.github.io/gp-city-of-lights-demo/`, and a local
+backend plus Quick Tunnel gateway is running behind the stable
+`gateway-url.txt` pointer. This is an ephemeral QA/demo setup with no domain,
+no payment provider and no real money. It does **not** change the production
+verdict above, and it is not a substitute for the manual provider/compliance
+steps at the end of this report.
 
 ## Delivered ecosystem
 
