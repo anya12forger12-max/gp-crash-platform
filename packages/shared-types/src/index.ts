@@ -1,6 +1,7 @@
 import Decimal from "decimal.js";
 
 export * from "./money";
+export * from "./metrics";
 export * from "./errors";
 export * from "./api";
 export * from "./ws";
