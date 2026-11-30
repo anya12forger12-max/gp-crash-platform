@@ -1,13 +1,16 @@
 import Decimal from "decimal.js";
 import type { VipRepository } from "./repo.js";
-import { currentTier, rakebackFor } from "./vip.js";
+import { currentTier, houseEdgeFor, rakebackFor } from "./vip.js";
 
 export interface SettledBetPayload {
   betId?: string;
   userId?: string;
   amount?: string;
+  payout?: string;
   status?: string;
 }
+
+const ACCRUAL_STATUSES = new Set(["cashed_out", "lost"]);
 
 /**
  * Apply one `bet.settled` envelope to VIP progress.
@@ -19,15 +22,18 @@ export interface SettledBetPayload {
  * back so the next delivery can finish it.
  */
 export async function applySettledBet(repo: VipRepository, payload: SettledBetPayload): Promise<void> {
-  if (!payload.betId || !payload.userId || payload.status !== "cashed_out") return;
+  if (!payload.betId || !payload.userId || !ACCRUAL_STATUSES.has(payload.status ?? "")) return;
   const amount = payload.amount ?? "0";
+  // Legacy settlements omitted `payout`; treating it as zero keeps their
+  // accrual unchanged, while a real lost bet is always payout 0.
+  const payout = payload.payout ?? "0";
   const tiers = await repo.listTiers();
   if (tiers.length === 0) return;
   const existing = await repo.getProgress(payload.userId);
   if (!existing) await repo.ensureProgress(payload.userId, tiers[0]!.id);
   const progress = (await repo.getProgress(payload.userId))!;
   const tier = currentTier(tiers, progress.totalWagered);
-  const rakeback = rakebackFor(amount, tier.rakebackPercent);
+  const rakeback = rakebackFor(houseEdgeFor(amount, payout), tier.rakebackPercent);
   await repo.applyBetEvent({
     betId: payload.betId,
     userId: payload.userId,

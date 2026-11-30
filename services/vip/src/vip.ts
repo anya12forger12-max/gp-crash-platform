@@ -75,11 +75,24 @@ export function progressTo(tiers: TierRow[], totalWagered: string): TierProgress
   };
 }
 
-/** Rakeback earned on a win, at the account's current tier rate. */
-export function rakebackFor(winAmount: string, rakebackPercent: string): string {
-  const win = dec(winAmount);
-  if (win.lte(0)) return "0";
-  return win.mul(dec(rakebackPercent)).div(100).toDecimalPlaces(8, Decimal.ROUND_DOWN).toFixed(8);
+/**
+ * House edge retained by the platform for one settled bet.
+ *
+ * 05_SERVICE_LOGIC.md accrues rakeback on `amount × house_edge`, not on the
+ * gross stake or the payout. A lost bet has the full stake as its edge; a bet
+ * paid above stake has no edge and therefore earns no rakeback.
+ */
+export function houseEdgeFor(amount: string, payout: string): string {
+  const edge = dec(amount).minus(dec(payout));
+  if (edge.lte(0)) return "0";
+  return edge.toDecimalPlaces(8, Decimal.ROUND_DOWN).toFixed(8);
+}
+
+/** Rakeback earned from a settled bet's house edge, at the account's current tier rate. */
+export function rakebackFor(houseEdge: string, rakebackPercent: string): string {
+  const edge = dec(houseEdge);
+  if (edge.lte(0)) return "0";
+  return edge.mul(dec(rakebackPercent)).div(100).toDecimalPlaces(8, Decimal.ROUND_DOWN).toFixed(8);
 }
 
 /** Loyalty coins awarded on a rakeback claim, at the tier's coin rate. */
