@@ -312,14 +312,19 @@ describe("game-service routes", () => {
     // un-revealed seed → verify shows null server seed
     const before = await app.inject({ method: "GET", url: `/v1/games/fairness/verify/${round.id}` });
     expect(before.json().data.serverSeed).toBeNull();
-    expect(before.json().data.clientSeed).toBe("roundsalt78");
-    expect(before.json().data.nonce).toBe(7);
-    // the outcome is the secret being committed to -- withhold it until reveal
+    expect(before.json().data.serverSeedHash).toBeNull();
+    // Staged disclosure: client seed, nonce and outcome are withheld with the
+    // seed, because together they reproduce the secret the hash commits to.
+    expect(before.json().data.clientSeed).toBeNull();
+    expect(before.json().data.nonce).toBeNull();
     expect(before.json().data.crashPoint).toBeNull();
-    // revealed → seed and outcome surface together, so the round is verifiable
+    // revealed → the full verification triple surfaces together
     await repo.revealServerSeed(serverSeed.id);
     const after = await app.inject({ method: "GET", url: `/v1/games/fairness/verify/${round.id}` });
     expect(after.json().data.serverSeed).toBe(seed);
+    expect(after.json().data.serverSeedHash).toBe(serverSeed.seedHash);
+    expect(after.json().data.clientSeed).toBe("roundsalt78");
+    expect(after.json().data.nonce).toBe(7);
     expect(after.json().data.crashPoint).toBe("2.25");
     await app.close();
   });
@@ -584,7 +589,7 @@ describe("game-service routes", () => {
     // wallet would replay its spent debit with a 200; the terminal record must
     // answer first, or this would insert a bet nobody paid for.
     await redis.hset(ROUND_CURRENT_KEY, { status: "waiting" });
-    await repo.setRoundStatus(roundId, "waiting");
+    await repo.forceRoundStatus(roundId, "waiting");
     const replay = await app.inject({
       method: "POST",
       url: "/internal/bets/place",

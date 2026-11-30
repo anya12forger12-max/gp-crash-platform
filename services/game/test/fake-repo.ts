@@ -16,7 +16,14 @@ import type {
   ClaimPokerTableInput,
   InstantPayoutRow,
   BetRollbackRow,
+  BetPanel,
+  AutoBetStatus,
+  AutoBetSessionRow,
+  CreateAutoBetSessionInput,
+  RoundTransitionAuditRow,
+  AutoSessionTransitionAuditRow,
 } from "../src/repo.js";
+import { isLegalRoundTransition } from "../src/repo.js";
 import type { Money } from "@gp/shared-types";
 import { serverSeedHash, toDecimal, toMoney } from "@gp/shared-types";
 
@@ -43,6 +50,9 @@ export class FakeGameRepository implements GameRepository {
   userSeeds: UserSeedRow[] = [];
   rounds: RoundRow[] = [];
   bets: BetRow[] = [];
+  roundTransitions: RoundTransitionAuditRow[] = [];
+  autoSessions: AutoBetSessionRow[] = [];
+  autoSessionTransitions: AutoSessionTransitionAuditRow[] = [];
   config: Map<string, unknown> = new Map([
     ["min_bet", "1"],
     ["max_bet", "1000000"],
@@ -181,13 +191,47 @@ export class FakeGameRepository implements GameRepository {
     return numbers.length ? String(Math.max(...numbers)) : "0";
   }
 
-  async setRoundStatus(id: string, status: RoundRow["status"], extra?: { startedAt?: string; endedAt?: string }): Promise<void> {
+  async setRoundStatus(
+    id: string,
+    status: RoundRow["status"],
+    extra?: { startedAt?: string; endedAt?: string; reason?: string },
+  ): Promise<void> {
     const round = this.rounds.find((r) => r.id === id);
     if (!round) return;
+    const from = round.status;
+    if (from !== status && !isLegalRoundTransition(from, status)) {
+      throw new Error(`illegal round transition ${from} -> ${status}`);
+    }
     round.status = status;
     if (extra?.startedAt) round.startedAt = extra.startedAt;
     if (extra?.endedAt) round.endedAt = extra.endedAt;
     if ((status === "crashed" || status === "settled") && !round.endedAt) round.endedAt = now();
+    this.roundTransitions.push({
+      id: nextId(), entityId: id, fromStatus: from, toStatus: status,
+      reason: extra?.reason ?? null, createdAt: now(),
+    });
+  }
+
+  /** Test-only setup: place a durable row in an arbitrary state without a guard. */
+  async forceRoundStatus(
+    id: string,
+    status: RoundRow["status"],
+    extra?: { startedAt?: string; endedAt?: string },
+  ): Promise<void> {
+    const round = this.rounds.find((r) => r.id === id);
+    if (!round) return;
+    const from = round.status;
+    round.status = status;
+    if (extra?.startedAt) round.startedAt = extra.startedAt;
+    if (extra?.endedAt) round.endedAt = extra.endedAt;
+    this.roundTransitions.push({
+      id: nextId(), entityId: id, fromStatus: from, toStatus: status,
+      reason: "test_setup", createdAt: now(),
+    });
+  }
+
+  async listRoundTransitions(roundId: string): Promise<RoundTransitionAuditRow[]> {
+    return this.roundTransitions.filter((t) => t.entityId === roundId);
   }
 
   async listRecentRounds(gameId: number, limit: number): Promise<RoundRow[]> {
@@ -211,8 +255,10 @@ export class FakeGameRepository implements GameRepository {
     if (!round) return null;
     const claimable = round.status === "waiting" || round.status === "running" || round.status === "crashed";
     if (!claimable) return null;
+    const from = round.status;
     round.status = "settling";
     round.reconcileClaimAt = now();
+    this.roundTransitions.push({ id: nextId(), entityId: id, fromStatus: from, toStatus: "settling", reason: "reconcile_claim", createdAt: now() });
     await this.onRoundClaim?.(id);
     return { ...round };
   }
@@ -222,6 +268,7 @@ export class FakeGameRepository implements GameRepository {
     if (round?.status === "settling") {
       round.status = "settled";
       round.reconcileClaimAt = null;
+      this.roundTransitions.push({ id: nextId(), entityId: id, fromStatus: "settling", toStatus: "settled", reason: "reconcile_finish", createdAt: now() });
     }
   }
 
@@ -230,6 +277,7 @@ export class FakeGameRepository implements GameRepository {
     if (round?.status === "settling") {
       round.status = status;
       round.reconcileClaimAt = null;
+      this.roundTransitions.push({ id: nextId(), entityId: id, fromStatus: "settling", toStatus: status, reason: "reconcile_release", createdAt: now() });
     }
   }
 
@@ -256,6 +304,7 @@ export class FakeGameRepository implements GameRepository {
       clientSeed: input.clientSeed,
       nonce: input.nonce,
       idempotencyKey: input.idempotencyKey,
+      panel: input.panel ?? "f",
       settledAt: null,
       createdAt: now(),
     };
@@ -266,6 +315,11 @@ export class FakeGameRepository implements GameRepository {
   async insertBet(input: InsertBetInput): Promise<BetRow> {
     if (this.failInserts) throw new Error("simulated insert failure");
     return this.insertBetRow(input);
+  }
+
+  async setBetPanel(betId: string, panel: BetPanel): Promise<void> {
+    const bet = this.bets.find((b) => b.id === betId);
+    if (bet) bet.panel = panel;
   }
 
   async insertBetIfWaiting(input: InsertBetInput): Promise<BetRow | null> {
@@ -382,6 +436,113 @@ export class FakeGameRepository implements GameRepository {
       bet.payout = toMoney(0);
       bet.settledAt = now();
     }
+  }
+
+  // ---------- server-side auto-bet sessions ----------
+
+  private autoSessionAudit(id: string, from: AutoBetStatus | null, to: AutoBetStatus, reason: string | null): void {
+    this.autoSessionTransitions.push({
+      id: nextId(), entityId: id, fromStatus: from, toStatus: to, reason, createdAt: now(),
+    });
+  }
+
+  async createAutoSession(input: CreateAutoBetSessionInput): Promise<AutoBetSessionRow> {
+    if (this.autoSessions.some((s) => s.userId === input.userId && s.panel === input.panel && s.status === "active")) {
+      throw uniqueViolation();
+    }
+    const row: AutoBetSessionRow = {
+      id: input.id, userId: input.userId, panel: input.panel,
+      amount: toMoney(input.amount), autoCashout: input.autoCashout, targetMultiplier: input.targetMultiplier,
+      roundsTotal: input.rounds, roundsPlayed: 0, roundsRemaining: input.rounds,
+      stopOnLoss: input.stopOnLoss, stopProfit: input.stopProfit,
+      balanceBelow: input.balanceBelow, singleWinAbove: input.singleWinAbove,
+      totalLossLimit: input.totalLossLimit, profit: "0.00000000",
+      status: "active", lastRoundId: null, accountedRoundId: null,
+      createdAt: now(), updatedAt: now(), stoppedAt: null,
+    };
+    this.autoSessions.push(row);
+    this.autoSessionAudit(row.id, null, "active", "created");
+    return row;
+  }
+
+  async getAutoSession(id: string): Promise<AutoBetSessionRow | null> {
+    return this.autoSessions.find((s) => s.id === id) ?? null;
+  }
+
+  async listAutoSessions(userId: string): Promise<AutoBetSessionRow[]> {
+    return this.autoSessions.filter((s) => s.userId === userId);
+  }
+
+  async listActiveAutoSessions(): Promise<AutoBetSessionRow[]> {
+    return this.autoSessions.filter((s) => s.status === "active");
+  }
+
+  async listAutoSessionsForRound(roundId: string): Promise<AutoBetSessionRow[]> {
+    return this.autoSessions.filter((s) => s.lastRoundId === roundId);
+  }
+
+  async claimAutoSessionRound(id: string, roundId: string): Promise<AutoBetSessionRow | null> {
+    const row = this.autoSessions.find((s) => s.id === id);
+    if (!row || row.status !== "active" || (row.lastRoundId !== null && row.lastRoundId === roundId)) return null;
+    row.lastRoundId = roundId;
+    row.updatedAt = now();
+    return row;
+  }
+
+  async releaseAutoSessionRound(id: string, roundId: string): Promise<void> {
+    const row = this.autoSessions.find((s) => s.id === id);
+    if (row && row.lastRoundId === roundId && row.status === "active") {
+      row.lastRoundId = null;
+      row.updatedAt = now();
+    }
+  }
+
+  async completeAutoSessionRound(id: string, roundId: string, roundProfit: Money): Promise<AutoBetSessionRow | null> {
+    const row = this.autoSessions.find((s) => s.id === id);
+    if (!row) return null;
+    // Idempotent replay wins over the status check: the round was already
+    // folded in, possibly stopping the session on the first pass.
+    if (row.accountedRoundId === roundId) return row;
+    if (row.status !== "active") return null;
+    const from = row.status;
+    row.profit = toMoney(toDecimal(row.profit).plus(toDecimal(roundProfit)).toFixed(8));
+    row.roundsPlayed += 1;
+    row.roundsRemaining = Math.max(0, row.roundsRemaining - 1);
+    const stopOnLoss = row.stopOnLoss && toDecimal(row.profit).lt(0);
+    const stopProfit = row.stopProfit !== null && toDecimal(row.profit).gte(toDecimal(row.stopProfit));
+    const balanceFloor = row.balanceBelow !== null && toDecimal(row.profit).lte(toDecimal(row.balanceBelow).neg());
+    const lossLimit = row.totalLossLimit !== null && toDecimal(row.profit).lte(toDecimal(row.totalLossLimit).neg());
+    const singleWin = row.singleWinAbove !== null && toDecimal(roundProfit).gte(toDecimal(row.singleWinAbove));
+    row.status = row.roundsRemaining === 0 ? "completed"
+      : stopOnLoss || stopProfit || balanceFloor || lossLimit || singleWin ? "stopped" : "active";
+    const reason = row.roundsRemaining === 0 ? "rounds_exhausted"
+      : lossLimit ? "total_loss_limit"
+      : balanceFloor ? "balance_below"
+      : singleWin ? "single_win_above"
+      : stopOnLoss ? "stop_on_loss"
+      : stopProfit ? "stop_profit" : null;
+    row.accountedRoundId = roundId;
+    row.updatedAt = now();
+    if (row.status !== "active") row.stoppedAt = now();
+    this.autoSessionAudit(id, from, row.status, reason);
+    return row;
+  }
+
+  async stopAutoSession(
+    id: string, status: Exclude<AutoBetStatus, "active">, reason: string,
+  ): Promise<AutoBetSessionRow | null> {
+    const row = this.autoSessions.find((s) => s.id === id);
+    if (!row || row.status !== "active") return null;
+    const from = row.status;
+    row.status = status;
+    row.stoppedAt = now();
+    row.updatedAt = now();
+    this.autoSessionAudit(id, from, status, reason);
+    return row;
+  }
+
+  async listAutoSessionTransitions(sessionId: string): Promise<AutoSessionTransitionAuditRow[]> {
+    return this.autoSessionTransitions.filter((t) => t.entityId === sessionId);
   }
 
   betRollbacks: BetRollbackRow[] = [];
