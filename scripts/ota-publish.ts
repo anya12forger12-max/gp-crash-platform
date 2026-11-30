@@ -105,6 +105,28 @@ export function optionsFromEnv(env: NodeJS.ProcessEnv): PublishOptions {
   };
 }
 
+async function registeredChecksum(
+  opts: PublishOptions,
+  fetchImpl: typeof fetch,
+): Promise<string> {
+  const url = `${opts.internalUrl.replace(/\/$/, "")}/internal/bundles`;
+  const res = await fetchImpl(url, {
+    headers: { "x-service-token": opts.serviceToken },
+    signal: AbortSignal.timeout(10_000),
+  });
+  if (!res.ok) {
+    throw new Error(`cannot verify duplicate bundle: GET ${url} returned HTTP ${res.status}`);
+  }
+  const body = (await res.json()) as {
+    data?: { items?: Array<{ version?: string; checksum?: string }> };
+  };
+  const row = body.data?.items?.find((item) => item.version === opts.version);
+  if (!row?.checksum) {
+    throw new Error(`cannot verify duplicate bundle: version ${opts.version} not in registry`);
+  }
+  return row.checksum;
+}
+
 export async function publish(opts: PublishOptions, fetchImpl: typeof fetch = fetch): Promise<PublishResult> {
   if (!opts.skipBuild) {
     execFileSync("pnpm", ["--filter", "@gp/web", "build"], { cwd: ROOT, stdio: "inherit" });
@@ -148,9 +170,17 @@ export async function publish(opts: PublishOptions, fetchImpl: typeof fetch = fe
     });
     if (res.status === 409) {
       // A retried tag run must not republish a different zip under the same
-      // version: the registry is the authority on which digest won.
+      // version: the registry is the authority on which digest won. Treating
+      // every 409 as a harmless replay let a changed bundle silently lose the
+      // race while CI reported success against the wrong bytes.
+      const existing = await registeredChecksum(opts, fetchImpl);
+      if (existing !== checksum) {
+        throw new Error(
+          `bundle ${opts.version} is already registered with a different checksum ${existing}, refusing to report success for ${checksum}`,
+        );
+      }
       alreadyRegistered = true;
-      console.warn(`bundle ${opts.version} is already registered; upload kept for inspection but not activated`);
+      console.warn(`bundle ${opts.version} is already registered with the same checksum; upload kept for inspection but not activated`);
     } else if (!res.ok) {
       throw new Error(`bundle registration failed: HTTP ${res.status} ${await res.text()}`);
     } else {
