@@ -246,7 +246,11 @@ describe("Aviator ?v=1 socket dialect", () => {
   it("never presents a previous round's commitment as the current one", async () => {
     const otherRound = "11111111-1111-4111-8111-111111111111";
     const game = new V1Game();
-    game.getCurrentRound = async () => ({ roundId: otherRound, status: "waiting" as const });
+    game.getCurrentRound = async () => ({
+      roundId: otherRound,
+      status: "waiting",
+      startsAt: new Date(Date.now() + 5000).toISOString(),
+    }) as any;
     const { bus, port } = await setup(game);
     await emitEvent(bus, "round.waiting", {
       roundId: ROUND_ID, serverSeedHash: "previous-round-hash",

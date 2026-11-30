@@ -954,7 +954,7 @@ export function createAviatorV1(opts: AviatorV1Options): AviatorV1Adapter {
       broadcast({
         t: "round_start",
         roundId,
-        seedHash: round.seedHash,
+        seedHash: String(payload.serverSeedHash ?? payload.seedHash ?? "pending"),
         bettingEndsAt,
         state: "BETTING",
       });
