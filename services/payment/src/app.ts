@@ -200,9 +200,16 @@ export async function buildPaymentService(deps: PaymentAppDeps): Promise<Fastify
    * control must run again with the verified amount at the point money moves.
    */
   const enforceRgAtCredit = async (userId: string, amount: string): Promise<{ allowed: boolean; code?: string; message?: string }> => {
-    // No checker configured in a local/dev deployment: keep the earlier
-    // behaviour rather than refusing every deposit. Production sets the URL.
-    if (!deps.responsibleGaming && !env.RESPONSIBLE_GAMING_URL) return { allowed: true };
+    // No checker configured in a local/dev deployment: keep the demo path
+    // rather than refusing every deposit. Any real deployment must name the RG
+    // service (the env schema enforces this) and an unconfigured checker always
+    // fails closed, so a missing URL can never silently mint balance.
+    if (!deps.responsibleGaming && !env.RESPONSIBLE_GAMING_URL) {
+      const production = env.NODE_ENV === "production" || env.NODE_ENV === "staging";
+      return production
+        ? { allowed: false, code: "RG_UNAVAILABLE", message: "responsible gaming enforcement is not configured" }
+        : { allowed: true };
+    }
     const check = deps.responsibleGaming ?? checkResponsibleGaming;
     return check({
       redis,
@@ -298,7 +305,7 @@ export async function buildPaymentService(deps: PaymentAppDeps): Promise<Fastify
     const decision = await checkRateLimit(redis, null, req.ip, env.RATELIMIT_MAX_REQUESTS, env.RATELIMIT_WINDOW_MS, "payment");
     if (!decision.allowed) {
       reply.header("retry-after", String(Math.ceil(decision.retryAfterMs / 1000)));
-      return reply.code(429).send({ error: { code: "RATE_LIMITED", message: "rate limit exceeded" } });
+      return deny(reply, 429, ERROR_CODES.RATE_LIMITED, "rate limit exceeded");
     }
   });
 

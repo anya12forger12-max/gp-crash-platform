@@ -1,3 +1,4 @@
+import { randomBytes as cryptoRandomBytes } from "node:crypto";
 import type { Pool } from "pg";
 import { referralCreditKey } from "./credit-key.js";
 import { generateCode } from "./referral.js";
@@ -80,11 +81,7 @@ export interface ReferralRepository {
   countCommissions(referrerId: string): Promise<number>;
 }
 
-const randomBytes = (n: number): Uint8Array => {
-  const b = new Uint8Array(n);
-  for (let i = 0; i < n; i++) b[i] = Math.floor(Math.random() * 256);
-  return b;
-};
+const randomBytes = (n: number): Uint8Array => new Uint8Array(cryptoRandomBytes(n));
 
 export class PgReferralRepository implements ReferralRepository {
   constructor(private readonly pool: Pool) {}

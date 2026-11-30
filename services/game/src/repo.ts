@@ -283,7 +283,7 @@ export interface GameRepository {
    * Claiming first makes the recorded amount and the paid amount the same amount,
    * because only the request that won the claim credits and publishes.
    */
-  claimBetCashout(betId: string, multiplier: Money, payout: Money): Promise<{ cashoutMultiplier: Money; payout: Money } | null>;
+  claimBetCashout(betId: string, multiplier: Money, payout: Money, roundId: string): Promise<{ cashoutMultiplier: Money; payout: Money } | null>;
   /**
    * Undo a claim whose payout then failed, so the bet stays cashable.
    *
@@ -313,7 +313,7 @@ export interface GameRepository {
    * on it. The asymmetry between the two lines is the whole hazard: the side effect
    * that looks harmless is the one that corrupts state.
    */
-  claimBetCancel(betId: string): Promise<boolean>;
+  claimBetCancel(betId: string, roundId: string): Promise<boolean>;
   /** Undo a claim whose refund then failed, so the bet stays cancellable. */
   releaseBetCancel(betId: string): Promise<void>;
 
@@ -718,12 +718,12 @@ export class PgGameRepository implements GameRepository {
     return res.rows;
   }
 
-  async claimBetCashout(betId: string, multiplier: Money, payout: Money): Promise<{ cashoutMultiplier: Money; payout: Money } | null> {
+  async claimBetCashout(betId: string, multiplier: Money, payout: Money, roundId: string): Promise<{ cashoutMultiplier: Money; payout: Money } | null> {
     const res = await this.pool.query<{ cashout_multiplier: Money; payout: Money }>(
       `UPDATE bets SET status = 'cashed_out', cashout_multiplier = $2, payout = $3, settled_at = now()
-       WHERE id = $1 AND status = 'placed'
+       WHERE id = $1 AND status = 'placed' AND round_id = $4
        RETURNING cashout_multiplier, payout`,
-      [betId, multiplier, payout],
+      [betId, multiplier, payout, roundId],
     );
     const row = res.rows[0];
     if (!row) return null;
@@ -757,11 +757,11 @@ export class PgGameRepository implements GameRepository {
     return res.rowCount === 1;
   }
 
-  async claimBetCancel(betId: string): Promise<boolean> {
+  async claimBetCancel(betId: string, roundId: string): Promise<boolean> {
     const res = await this.pool.query(
       `UPDATE bets SET status = 'cancelled', payout = 0, settled_at = now()
-       WHERE id = $1 AND status = 'placed'`,
-      [betId],
+       WHERE id = $1 AND status = 'placed' AND round_id = $2`,
+      [betId, roundId],
     );
     return res.rowCount === 1;
   }

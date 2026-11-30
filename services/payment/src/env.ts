@@ -32,6 +32,17 @@ export const paymentEnvSchema = z.object({
   RESPONSIBLE_GAMING_URL: z.string().url().optional(),
   CORS_ORIGIN: z.string().default("http://localhost:5173"),
   LOG_LEVEL: z.enum(["fatal", "error", "warn", "info", "debug", "trace", "silent"]).default("info"),
+}).superRefine((env, ctx) => {
+  // A deposit may only credit after the RG service has re-checked at the point
+  // money moves. Production/staging must therefore name that service at boot;
+  // local demos and tests can inject a checker instead.
+  if ((env.NODE_ENV === "production" || env.NODE_ENV === "staging") && !env.RESPONSIBLE_GAMING_URL) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["RESPONSIBLE_GAMING_URL"],
+      message: "RESPONSIBLE_GAMING_URL is required outside development/test",
+    });
+  }
 });
 
 export type PaymentEnv = z.output<typeof paymentEnvSchema>;

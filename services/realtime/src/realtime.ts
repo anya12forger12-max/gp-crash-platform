@@ -257,6 +257,21 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
   const feed = new BoundedFeed(env.FEED_MAX);
   const chatHistory: Array<{ username: string; text: string; at: number }> = [];
   const CHAT_MAX = 100;
+  // at-least-once delivery means a settlement event can arrive twice. The
+  // durable fan-out replay uses the same betId, so the public feeds must not
+  // show the same win twice even when the read model itself is idempotent.
+  const settledFeedSeen = new Set<string>();
+  const SETTLED_FEED_MAX = 5000;
+  const rememberSettledFeed = (betId: string): boolean => {
+    if (!betId) return true;
+    if (settledFeedSeen.has(betId)) return false;
+    settledFeedSeen.add(betId);
+    if (settledFeedSeen.size > SETTLED_FEED_MAX) {
+      const oldest = settledFeedSeen.values().next().value;
+      if (oldest) settledFeedSeen.delete(oldest);
+    }
+    return true;
+  };
 
   /**
    * Process-wide for this gateway instance: the number of legacy sockets that
@@ -917,6 +932,7 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
             break;
           }
           case "bet.settled": {
+            if (!rememberSettledFeed(String(p.betId ?? ""))) break;
             const payout = String(p.payout ?? "0");
             const entry: FeedEntry = {
               username: anonFor(String(p.userId ?? "")),

@@ -15,10 +15,14 @@ being blocked on missing values once the decisions are made.
 
 - [ ] **D1 — Crash-only vs new sports book.** Record in
   `docs/DECISIONS.md`. If crash-only: close this addendum as declined.
-- [ ] **D2 — Real-money vs free-play/social.** If free-play: no gaming
-  licence, no money rails, no payout — a different backend configuration,
-  not a flag (README Store distribution §). If real-money: items B1–B6
-  are the critical path.
+- [ ] **D2 — Real-money vs free-play/social.** Still a human decision; it is
+  **not** resolved by code. The current implementation is real-money-capable
+  (Payment, Wallet and Tournaments move withdrawable wallet value), so the
+  free-play configuration described in `docs/DECISIONS.md` is a plan that was
+  not carried into the shipped services. If free-play is chosen, the money
+  rails must be removed rather than feature-flagged (README Store distribution
+  §). If real-money is kept, items B1–B6 are the critical path before live
+  operation with customer funds.
 - [ ] **D3 — V1 scope**: named sports/leagues, bet types (single /
   accumulator / system / teaser / future), and the odds provider.
   Decides the data model in the addendum §2; no migrations are written

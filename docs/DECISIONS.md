@@ -558,15 +558,15 @@ everything else is recorded here as blocked or out-of-spec.
 
 **Closure verdict (2026-11-07, simplest options per AGENTS.md):**
 
-Three go/no-go decisions resolved:
+Three go/no-go decisions were recorded here:
 
 1. **Crash-only** — no new sports book engines, no multiplayer shared state, no betting pool. The crash engine remains the sole game surface.
-2. **Free-play/social** — no real-money licensing, no payment provider expansion, no detailed analytics requiring gambling compliance.
+2. **Free-play/social** — the *intended* deployment mode at that time: no real-money licensing, no payment provider expansion, no detailed analytics requiring gambling compliance.
 3. **No odds provider needed** — crash-only has no odds feed; tournament management (#10) and odds comparison (#9 part) remain out of scope.
 
 **All other requirements remain as documented:** #3/#7 notifications ✅ implemented, #2 theme + account management ✅ implemented, #11/#12/#16 ✅ already implemented, #1/#8/#17 partial, #4-6 blocked by crash-only decision, #10/#13/#14/#15 out of spec.
 
-**Final state:** feature-complete crash-only free-play MVP. All gates green, tree clean, tags pushed. Nothing further authorized without a new spec surface or a reversed decision.
+**Superseded by the 2026-11-30 audit correction below.** The historical “free-play MVP” label described a plan, not the code that now exists: Payment, Wallet and Tournaments move real wallet value, and the social hub links to real-money tournament play. The correction is authoritative.
 
 ### Intellectual property & consumer protection (2026-11-07, legal — not code)
 
@@ -1269,3 +1269,40 @@ is the current public-artifact policy.
   would mask cross-lineage incompatibilities rather than preserve working code.
   No changes were made to `main`; the validated integration is against
   `feat/aviator-protocol-adapter`.
+
+## Second-audit remediation (2026-11-30)
+
+- **The product is real-money-capable; the human decision is still open.** The
+  earlier “free-play/social” closure verdict was not carried into the code:
+  Payment credits/withdraws real wallet value, Wallet is the sole balance
+  writer, and the Tournaments service debits fees and credits prizes to
+  `USER_MAIN`. This repository therefore implements a real-money-capable
+  platform, not a demo-credit social app. `docs/TODO_HUMAN.md` D2 stays
+  unchecked because no engineer can supply the licence/KYC/AML/fund-segregation
+  decisions. Nothing in this repository authorizes live operation with real
+  customer funds; that remains a human/compliance gate. No new deposit,
+  withdrawal, payment or gambling transaction was introduced by this
+  correction — it only makes the documentation match the code already audited.
+- **Client obfuscation remains an explicit accepted exception.** The hardening
+  prompt asks for source obfuscation, but the previously enabled plugin broke
+  Rollup's lazy-chunk graph and silently removed legal/social routes from the
+  APK. The server is authoritative for outcomes, timing and money, so client
+  obfuscation is not a security boundary here. Route integrity takes priority;
+  the plugin stays installed but unregistered until a build can prove every
+  lazy chunk is emitted. This is a documented exception, not a claim that
+  obfuscation was applied.
+- **Production payment crediting fails closed on RG misconfiguration.** The
+  env schema now requires `RESPONSIBLE_GAMING_URL` in production/staging, and
+  the runtime deposit recheck returns `RG_UNAVAILABLE` instead of crediting a
+  wallet when neither a configured URL nor an injected checker exists. Local
+  development/test keeps the explicit demo path; no provider call is made.
+- **Cross-round and crash-boundary settlement are rejected at the authority.**
+  Cash-out and cancel claims now carry `round_id`, so a `placed` row left by an
+  earlier round cannot be settled at the current round's multiplier or release
+  another round's exposure. Auto-cashouts refuse targets at or above the true
+  crash point even when a coarse displayed tick overshoots it. A live-bet
+  activation failure after a successful stake debit records a terminal refund
+  and closes the bet row instead of leaving a silent loser.
+- **Realtime public feeds de-duplicate settlement replays.** At-least-once
+  event delivery can replay a durable `bet.settled`; the public live-wins feed
+  now remembers a bounded set of bet ids so one win is announced once.

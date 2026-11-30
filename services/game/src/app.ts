@@ -864,7 +864,7 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
       for (let i = 0; i < bets.length; i++) {
         const won = share + (i < remainder ? 1 : 0);
         const wonPayout = pad8(moneyMul(stake, String(won)));
-        const claimed = await repo.claimBetCashout(bets[i]!, pad8(won), wonPayout);
+        const claimed = await repo.claimBetCashout(bets[i]!, pad8(won), wonPayout, await roundForPublish());
         if (claimed) {
           await publish("bet.settled", {
             betId: bets[i]!,
@@ -1035,7 +1035,7 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
       log.error({ betId: payout.betId, code: paid.code }, "instant payout retry failed; debt stays in the outbox");
       return false;
     }
-    const claimed = await repo.claimBetCashout(payout.betId, payout.multiplier, payout.amount);
+    const claimed = await repo.claimBetCashout(payout.betId, payout.multiplier, payout.amount, bet.roundId);
     if (!claimed) {
       const current = await repo.getBet(payout.betId);
       if (current?.status !== "cashed_out") {
@@ -1297,7 +1297,7 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
         // Claim the transition before doing anything visible. A concurrent
         // replay may already have claimed and published this bet; in that case
         // the wallet key deduped the credit and the outbox is already closed.
-        const claimed = await repo.claimBetCashout(betId, outcome.multiplier, payout);
+        const claimed = await repo.claimBetCashout(betId, outcome.multiplier, payout, bet.roundId);
         if (claimed) {
           paidBalance = paid.balance ?? null;
           payoutDelivered = true;
@@ -2440,7 +2440,37 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
       }
       throw err;
     }
-    await engine.addLiveBet(round.roundId, { betId, userId: body.userId, amount, autoCashout, status: "placed" });
+    try {
+      await engine.addLiveBet(round.roundId, { betId, userId: body.userId, amount, autoCashout, status: "placed" });
+    } catch (err) {
+      // The stake is already debited and the bet row already committed. Without
+      // the live hash, auto-cashout would never see this bet while crash
+      // settlement still would, so refund it and close the row rather than
+      // leaving the player with a silent loser after a Redis blip.
+      const outcome = await recordBetRollbackAndRefund(
+        repo,
+        wallet,
+        {
+          key: body.idempotencyKey,
+          refundKey: `bet-rollback:${deterministicUuid(body.idempotencyKey)}`,
+          userId: body.userId,
+          roundId: round.roundId,
+          amount,
+        },
+        req.log,
+      );
+      if (outcome === "refunded") await repo.claimBetCancel(bet.id, bet.roundId);
+      req.log.error(
+        { err, betId, userId: body.userId, roundId: round.roundId, outcome },
+        "live bet activation failed; terminal refund recorded",
+      );
+      return denom(
+        reply,
+        500,
+        ERROR_CODES.SERVICE_UNAVAILABLE,
+        outcome === "refunded" ? "bet could not be activated; stake refunded" : "bet could not be activated; refund pending",
+      );
+    }
     await publish("bet.placed", {
       betId,
       userId: body.userId,
@@ -2462,6 +2492,12 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
     const current = await engine.readCurrentRound();
     if (!current || current.status !== "running") {
       return denom(reply, 422, ERROR_CODES.BET_WINDOW_CLOSED, "round not RUNNING");
+    }
+    // A `placed` row from an unfinished earlier round must not be paid at this
+    // round's multiplier. The claim below also carries round_id, so a racy read
+    // cannot turn a stale stake into a live win.
+    if (bet.roundId !== current.roundId) {
+      return denom(reply, 422, ERROR_CODES.BET_WINDOW_CLOSED, "bet belongs to another round");
     }
     const startedAtMs = current.startedAt ? Date.parse(current.startedAt) : Date.now();
     const multiplier = multiplierAtElapsedMs(Date.now() - startedAtMs);
@@ -2495,7 +2531,7 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
      * process that never led stays unfenced.
      */
     await engine.assertRoundMutationAllowed();
-    const claim = await repo.claimBetCashout(bet.id, multiplier, payout);
+    const claim = await repo.claimBetCashout(bet.id, multiplier, payout, bet.roundId);
     if (!claim) {
       // someone else settled this bet first: report what was really paid, and stay quiet
       // on the event bus so the ledger, leaderboards and tournaments see it once
@@ -2603,6 +2639,11 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
     if (!current || current.status !== "waiting") {
       return denom(reply, 422, ERROR_CODES.BET_WINDOW_CLOSED, "bets only cancellable in WAITING");
     }
+    // Cancellation releases exposure from the current round. A stale bet must
+    // never decrement the liability of a different round.
+    if (bet.roundId !== current.roundId) {
+      return denom(reply, 422, ERROR_CODES.BET_WINDOW_CLOSED, "bet belongs to another round");
+    }
     /**
      * Claim the cancellation before acting on it.
      *
@@ -2614,7 +2655,7 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
      *
      * So the claim decides who acts, and a failed refund hands the bet back.
      */
-    const claimed = await repo.claimBetCancel(bet.id);
+    const claimed = await repo.claimBetCancel(bet.id, bet.roundId);
     if (!claimed) {
       return pub(reply, { betId: bet.id, refunded: true, replay: true });
     }

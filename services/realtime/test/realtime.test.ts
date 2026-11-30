@@ -530,17 +530,23 @@ describe("socket behaviour", () => {
     await cleanup();
   });
 
-  it("emits live wins only for a settled bet that actually paid", async () => {
+  it("emits live wins only for a settled bet that actually paid, once per betId", async () => {
     const { socket: s } = await connect(port, makeToken(env.JWT_ACCESS_SECRET, "user-1"));
-    let win: unknown = null;
-    s.on(SERVER_EVENTS.feedLiveWins, (p) => { win = p; });
-    await bus.streamHandler!({ id: "e3", type: "bet.settled", publishedAt: "", payload: { betId: "b", userId: "u-x", amount: "10", multiplier: "3.00", payout: "0", game: "crash" } } as never);
+    const wins: unknown[] = [];
+    s.on(SERVER_EVENTS.feedLiveWins, (p) => { wins.push(p); });
+    await bus.streamHandler!({ id: "e3", type: "bet.settled", publishedAt: "", payload: { betId: "b-lost", userId: "u-x", amount: "10", multiplier: "3.00", payout: "0", game: "crash" } } as never);
     await new Promise((r) => setTimeout(r, 100));
-    expect(win).toBeNull();
+    expect(wins).toHaveLength(0);
 
-    await bus.streamHandler!({ id: "e4", type: "bet.settled", publishedAt: "", payload: { betId: "b", userId: "u-y", amount: "10", multiplier: "3.00", payout: "30", game: "crash" } } as never);
+    const won = { id: "e4", type: "bet.settled", publishedAt: "", payload: { betId: "b-won", userId: "u-y", amount: "10", multiplier: "3.00", payout: "30", game: "crash" } };
+    await bus.streamHandler!(won as never);
     await new Promise((r) => setTimeout(r, 100));
-    expect(win).not.toBeNull();
+    expect(wins).toHaveLength(1);
+
+    // A durable fan-out replay delivers the same settlement again.
+    await bus.streamHandler!(won as never);
+    await new Promise((r) => setTimeout(r, 100));
+    expect(wins).toHaveLength(1);
     s.disconnect(); await cleanup();
   });
 

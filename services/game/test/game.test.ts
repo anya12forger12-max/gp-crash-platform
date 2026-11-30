@@ -937,6 +937,47 @@ describe("game-service routes", () => {
     await app.close();
   });
 
+  it("refuses to cash out a stale bet against the current round", async () => {
+    const { app } = await buildApp(wallet);
+    const seedRow = await repo.createServerSeed(randomUUID().replace(/-/g, ""));
+    const currentRoundId = randomUUID();
+    await redis.hset(ROUND_CURRENT_KEY, {
+      roundId: currentRoundId,
+      game: "crash",
+      status: "running",
+      roundNumber: "1",
+      serverSeedHash: seedRow.seedHash,
+      startsAt: "",
+      startedAt: new Date().toISOString(),
+      crashPoint: "10000",
+      multiplier: "1",
+    });
+    const betId = randomUUID();
+    await repo.insertBet({
+      id: betId,
+      userId: USER_ID,
+      roundId: "10101010-0000-4000-8000-000000000099",
+      gameId: 1,
+      amount: "100",
+      autoCashout: null,
+      clientSeed: "stale",
+      nonce: "1",
+      idempotencyKey: "stale-bet",
+    });
+
+    const cashout = await app.inject({
+      method: "POST",
+      url: `/internal/bets/${betId}/cashout`,
+      headers: svc,
+      payload: { userId: USER_ID },
+    });
+    expect(cashout.statusCode).toBe(422);
+    expect(cashout.json().error.code).toBe("BET_WINDOW_CLOSED");
+    expect((await repo.getBet(betId))!.status).toBe("placed");
+    expect(published.some((e) => e.type === "bet.settled")).toBe(false);
+    await app.close();
+  });
+
   it("keeps a failed settlement fan-out in the durable outbox and replays it", async () => {
     /**
      * The DB claim and the wallet credit have already happened when the live

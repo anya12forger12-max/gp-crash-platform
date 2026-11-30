@@ -94,7 +94,7 @@ class Harness {
               if (!opts.skipLiveHash) {
                 await this.redis.hset(ROUND_BETS_KEY(roundId), betId, JSON.stringify({ betId, userId: b.userId, amount: b.amount, autoCashout: b.autoCashout, status: "placed" }));
               }
-              if (opts.settleInDb) await this.repo.claimBetCashout(betId, "2", "20");
+              if (opts.settleInDb) await this.repo.claimBetCashout(betId, "2", "20", roundId);
               exposure = String(Number(exposure) + Number(b.amount));
             }
             await this.redis.incrbyfloat(ROUND_EXPOSURE_KEY(roundId), exposure);
@@ -222,6 +222,37 @@ describe("crash engine round lifecycle", () => {
     const items = settled.map((e) => e.payload);
     expect(items.some((p) => p.status === "cashed_out" && p.payout === "200")).toBe(true);
     expect(items.some((p) => p.status === "lost" && p.payout === "0")).toBe(true);
+  });
+
+  it("does not pay an auto target when a coarse tick overshoots the crash point", async () => {
+    const wallet = new FakeWalletClient({ [USER_ID]: "100" });
+    const engine = h.makeEngine({ bets: [], wallet });
+    const roundId = randomUUID();
+    const betId = randomUUID();
+    await h.repo.insertBet({
+      id: betId,
+      userId: USER_ID,
+      roundId,
+      gameId: 1,
+      amount: "100",
+      autoCashout: "333.50",
+      clientSeed: "clip",
+      nonce: "1",
+      idempotencyKey: "overshoot",
+    });
+    await h.redis.hset(
+      ROUND_BETS_KEY(roundId),
+      betId,
+      JSON.stringify({ betId, userId: USER_ID, amount: "100", autoCashout: "333.50", status: "placed" }),
+    );
+
+    // The displayed tick can jump past a 2dp crash point. The target sits in
+    // that gap, so it must not be paid even though the tick is numerically larger.
+    await (engine as unknown as { processAutoCashouts(roundId: string, multiplier: string, crashPoint: string): Promise<void> })
+      .processAutoCashouts(roundId, "334.95", "333.00");
+
+    expect(h.repo.bets[0]!.status).toBe("placed");
+    expect(wallet.ledger.filter((e) => e.type === "payout")).toHaveLength(0);
   });
 
   it("does not record a cashout when the wallet credit fails (bet ends lost, no ledger entry)", async () => {
@@ -490,7 +521,7 @@ describe("crash settlement durability", () => {
 
   it("replays a claimed-but-unpaid cash-out without paying twice", async () => {
     const { roundId, betId } = await seedRound("running");
-    await h.repo.claimBetCashout(betId, "2", "20");
+    await h.repo.claimBetCashout(betId, "2", "20", roundId);
     const wallet = new FakeWalletClient({ [USER_ID]: "100" });
     const engine = h.makeEngine({ bets: [], wallet });
 

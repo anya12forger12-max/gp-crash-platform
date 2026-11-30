@@ -413,7 +413,7 @@ export class CrashRoundEngine {
       await this.assertFencing();
       const elapsedMs = this.now() - startedAtMs;
       const multiplier = multiplierAtElapsedMs(elapsedMs);
-      await this.processAutoCashouts(roundId, multiplier);
+      await this.processAutoCashouts(roundId, multiplier, crashPoint);
       const multDecimal = toDecimal(multiplier);
       if (multDecimal.gte(crashDecimal)) break;
 
@@ -615,7 +615,7 @@ export class CrashRoundEngine {
         // after this point can no longer turn a final settlement into a 500.
         await this.assertFencing();
         if (status === "waiting") {
-          if (!(await this.repo.claimBetCancel(bet.id))) return;
+          if (!(await this.repo.claimBetCancel(bet.id, bet.roundId))) return;
           const refund = await this.wallet.credit({
             userId: bet.userId,
             amount: bet.amount,
@@ -706,9 +706,14 @@ export class CrashRoundEngine {
     return allRefunded;
   }
 
-  private async processAutoCashouts(roundId: string, multiplier: Money): Promise<void> {
-    const bets = await this.redis.hgetall(ROUND_BETS_KEY(roundId));
+  private async processAutoCashouts(roundId: string, multiplier: Money, crashPoint: Money): Promise<void> {
     const mult2 = toDecimal(multiplier);
+    const crash = toDecimal(crashPoint);
+    // Ticks are deliberately coarse (2dp). A tick can therefore overshoot the
+    // crash point; no auto target may be paid from that tick even if its target
+    // sits between the real crash point and the displayed multiplier.
+    if (!mult2.lt(crash)) return;
+    const bets = await this.redis.hgetall(ROUND_BETS_KEY(roundId));
     for (const raw of Object.values(bets)) {
       const bet = JSON.parse(raw) as LiveBet;
       if (bet.status !== "placed" || bet.autoCashout === null) continue;
@@ -721,7 +726,7 @@ export class CrashRoundEngine {
       const cap = toDecimal(this.config.maxPayout).div(toDecimal(bet.amount));
       const capped = !requested.lt(cap);
       const target = capped ? cap : requested;
-      if (!target.gt(1)) continue;
+      if (!target.gt(1) || target.gte(crash)) continue;
       if (mult2.gte(target)) {
         // Keep the player's original multiplier string when it is within the
         // cap, so normal settlements record exactly what was requested.
@@ -742,7 +747,7 @@ export class CrashRoundEngine {
     // The claim and credit are irreversible, so the lease check has to happen
     // before them. A post-commit fence used to throw after the wallet was paid.
     await this.assertFencing();
-    const claim = await this.repo.claimBetCashout(bet.betId, multiplier, payout);
+    const claim = await this.repo.claimBetCashout(bet.betId, multiplier, payout, roundId);
     if (!claim) return;
     const wm = await this.wallet.credit({
       userId: bet.userId,

@@ -137,12 +137,12 @@ describe("payment service HTTP", () => {
     balanceLookupFails = false;
   });
 
-  const build = (wallet: boolean = true) => {
+  const build = (wallet: boolean = true, envOverride: PaymentEnv = env) => {
     // Model Wallet's own idempotency ledger: a key that committed once is a
     // no-op on replay even when the caller receives another 2xx response.
     const paidCreditKeys = new Set<string>();
     return buildPaymentService({
-      env,
+      env: envOverride,
       repo,
       // keep the suite off the network: the rate limiter must not need a real Redis
       redis: new RedisMock() as unknown as TypeRedis,
@@ -407,6 +407,12 @@ describe("payment service HTTP", () => {
     await app.close();
   });
 
+  it("requires an RG endpoint in production so deposits cannot bypass the recheck", () => {
+    expect(paymentEnvSchema.safeParse({ ...env, NODE_ENV: "production" }).success).toBe(false);
+    expect(paymentEnvSchema.safeParse({ ...env, NODE_ENV: "staging" }).success).toBe(false);
+    expect(paymentEnvSchema.safeParse({ ...env, NODE_ENV: "production", RESPONSIBLE_GAMING_URL: "http://rg:3012" }).success).toBe(true);
+  });
+
   it("credits the wallet exactly once at the required depth", async () => {
     const app = await build();
     const dep = await app.inject({ method: "POST", url: "/v1/payments/deposit/crypto", headers: user, payload: { coin: "USDT", network: "TRC20" } });
@@ -431,6 +437,42 @@ describe("payment service HTTP", () => {
     });
     expect(retry.json().data).toMatchObject({ processed: false, reason: "duplicate_event" });
     expect(credits).toHaveLength(1);
+    await app.close();
+  });
+
+  it("fail-closes a production deposit credit when no RG checker is configured", async () => {
+    // The schema normally prevents this env from booting; forcing it here proves
+    // the runtime control also refuses to mint balance if the check disappears.
+    const productionEnv: PaymentEnv = { ...env, NODE_ENV: "production", RESPONSIBLE_GAMING_URL: undefined };
+    const app = await build(true, productionEnv);
+    const dep = await app.inject({ method: "POST", url: "/v1/payments/deposit/crypto", headers: user, payload: { coin: "BTC", network: "BTC" } });
+    const paymentId = dep.json().data.paymentId;
+    const event = { eventId: "evt-rg-prod", paymentId, amount: "0.5", confirmations: 3, network: "BTC" };
+    const res = await app.inject({
+      method: "POST", url: "/v1/payments/webhook/crypto",
+      headers: { "x-signature": sign(event, CRYPTO_SECRET) }, payload: event,
+    });
+    expect(res.json().data).toMatchObject({ processed: true, credited: false, reason: "responsible_gaming" });
+    expect(credits).toHaveLength(0);
+    await app.close();
+  });
+
+  it("returns the standard error envelope on a rate-limit response", async () => {
+    const limitedEnv: PaymentEnv = { ...env, RATELIMIT_MAX_REQUESTS: 2 };
+    const app = await build(true, limitedEnv);
+    const payload = { coin: "BTC", network: "BTC", idempotencyKey: "rate-limit-probe" };
+    // ioredis-mock shares its store between instances, so isolate this counter
+    // behind a unique peer address rather than inheriting the suite's traffic.
+    const remoteAddress = "198.51.100.77";
+    const first = await app.inject({ method: "POST", url: "/v1/payments/deposit/crypto", headers: user, payload, remoteAddress });
+    const second = await app.inject({ method: "POST", url: "/v1/payments/deposit/crypto", headers: user, payload, remoteAddress });
+    const third = await app.inject({ method: "POST", url: "/v1/payments/deposit/crypto", headers: user, payload, remoteAddress });
+    expect(first.statusCode).toBe(201);
+    expect(second.statusCode).toBe(201);
+    expect(third.statusCode).toBe(429);
+    expect(third.json().error).toMatchObject({ code: "RATE_LIMITED" });
+    expect(third.json().request_id).toEqual(expect.any(String));
+    expect(third.headers["retry-after"]).toEqual(expect.any(String));
     await app.close();
   });
 

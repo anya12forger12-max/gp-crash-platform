@@ -313,11 +313,11 @@ export class FakeGameRepository implements GameRepository {
     }
   }
 
-  async claimBetCashout(betId: string, multiplier: Money, payout: Money): Promise<{ cashoutMultiplier: Money; payout: Money } | null> {
+  async claimBetCashout(betId: string, multiplier: Money, payout: Money, roundId: string): Promise<{ cashoutMultiplier: Money; payout: Money } | null> {
     const b = this.bets.find((x) => x.id === betId);
-    // mirrors the SQL predicate: only a bet still `placed` can be claimed, so a second
-    // cash-out cannot overwrite the first one's recorded payout
-    if (!b || b.status !== "placed") return null;
+    // mirrors the SQL predicate: only a bet still `placed` in the expected round
+    // can be claimed, so a stale stake cannot be paid at a newer round's price
+    if (!b || b.status !== "placed" || b.roundId !== roundId) return null;
     b.status = "cashed_out";
     b.cashoutMultiplier = multiplier;
     b.payout = payout;
@@ -356,11 +356,11 @@ export class FakeGameRepository implements GameRepository {
     return true;
   }
 
-  async claimBetCancel(betId: string): Promise<boolean> {
+  async claimBetCancel(betId: string, roundId: string): Promise<boolean> {
     const bet = this.bets.find((b) => b.id === betId);
-    // mirrors the SQL predicate: only a bet still `placed` can be claimed, which is what
-    // keeps a duplicate cancel from releasing the round's exposure twice
-    if (!bet || bet.status !== "placed") return false;
+    // mirrors the SQL predicate: only a bet still `placed` in the expected round
+    // can be claimed, which keeps a stale cancel from releasing another round's exposure
+    if (!bet || bet.status !== "placed" || bet.roundId !== roundId) return false;
     bet.status = "cancelled";
     bet.payout = toMoney(0);
     bet.settledAt = now();
