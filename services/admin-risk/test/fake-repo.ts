@@ -54,6 +54,8 @@ export class FakeAdminRiskRepository implements AdminRiskRepository {
   }
 
   async createFlag(input: { id: string; userId: string; type: RiskFlagType; details: Record<string, unknown> }): Promise<RiskFlagRow> {
+    const existing = this.flags.find((f) => f.id === input.id);
+    if (existing) return existing;
     const row: RiskFlagRow = {
       id: input.id,
       userId: input.userId,
