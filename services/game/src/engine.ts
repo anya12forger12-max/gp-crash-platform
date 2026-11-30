@@ -882,8 +882,16 @@ export class CrashRoundEngine {
       if (bet.status === "cancelled") continue;
       const match = /^auto:([0-9a-f-]+):/i.exec(bet.idempotencyKey);
       if (!match) continue;
-      const previous = profits.get(match[1]!) ?? toDecimal(0);
-      profits.set(match[1]!, previous.plus(toDecimal(bet.payout)).minus(toDecimal(bet.amount)));
+      // The key is a correlation hint, not authority. A player can choose an
+      // arbitrary idempotencyKey on a manual bet, so attributing it to a session
+      // without checking the owner let one user credit another's auto session.
+      const session = await this.repo.getAutoSession(match[1]!);
+      if (!session || session.userId !== bet.userId) {
+        this.log(`ignoring auto-session key ${bet.idempotencyKey}: session owner mismatch`);
+        continue;
+      }
+      const previous = profits.get(session.id) ?? toDecimal(0);
+      profits.set(session.id, previous.plus(toDecimal(bet.payout)).minus(toDecimal(bet.amount)));
     }
     for (const [sessionId, profit] of profits) {
       await this.repo.completeAutoSessionRound(sessionId, roundId, toMoney(profit));

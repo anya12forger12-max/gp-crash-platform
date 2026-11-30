@@ -126,14 +126,19 @@ export function parseClientFrame(raw: unknown): ParsedClientFrame {
   if (!CLIENT_FRAME_TYPES.includes(named as ClientFrameType)) {
     return { ok: false, code: "VALIDATION_ERROR", message: "unknown protocol frame type" };
   }
-  if (
-    raw.reqId !== undefined &&
-    (typeof raw.reqId !== "string" || raw.reqId.length === 0 || raw.reqId.length > REQ_ID_MAX)
-  ) {
-    return { ok: false, code: "VALIDATION_ERROR", message: "invalid reqId" };
-  }
   if (raw.data !== undefined && !isRecord(raw.data)) {
     return { ok: false, code: "VALIDATION_ERROR", message: "data must be an object" };
+  }
+  // Both envelope shapes are accepted. A nested `reqId` is just as authoritative
+  // as a top-level one; ignoring it silently collapsed distinct bets onto one
+  // fallback idempotency key.
+  const nested = isRecord(raw.data) ? raw.data : undefined;
+  const reqIdValue = raw.reqId !== undefined ? raw.reqId : nested?.reqId;
+  if (
+    reqIdValue !== undefined &&
+    (typeof reqIdValue !== "string" || reqIdValue.length === 0 || reqIdValue.length > REQ_ID_MAX)
+  ) {
+    return { ok: false, code: "VALIDATION_ERROR", message: "invalid reqId" };
   }
   const flat: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(raw)) {
@@ -142,8 +147,8 @@ export function parseClientFrame(raw: unknown): ParsedClientFrame {
   return {
     ok: true,
     t: named as ClientFrameType,
-    ...(typeof raw.reqId === "string" ? { reqId: raw.reqId } : {}),
-    data: isRecord(raw.data) ? { ...raw.data, ...flat } : flat,
+    ...(typeof reqIdValue === "string" ? { reqId: reqIdValue } : {}),
+    data: nested ? { ...nested, ...flat } : flat,
   };
 }
 
@@ -193,6 +198,11 @@ export class ReqIdCache<T = ProtocolReply> {
       if (oldest.done) break;
       this.entries.delete(oldest.value);
     }
+  }
+
+  /** Forget a reply that never actually happened, so a retry is not replayed as success. */
+  delete(userId: string, socketId: string, reqId: string): void {
+    this.entries.delete(ReqIdCache.key(userId, socketId, reqId));
   }
 
   get size(): number {

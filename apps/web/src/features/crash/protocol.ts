@@ -105,7 +105,6 @@ export function protocolOutcome(frame: ProtocolFrame): ProtocolResult {
 
 interface Pending {
   reqId: string;
-  expect?: readonly string[];
   resolve: (result: ProtocolResult | null) => void;
   timer: ReturnType<typeof setTimeout>;
 }
@@ -128,18 +127,12 @@ export function createProtocolBridge(socket: ProtocolSocket | null): ProtocolBri
     if (!frame || typeof frame !== "object") return;
     if (typeof frame.t === "string") supported = true;
     const reqId = typeof frame.reqId === "string" ? frame.reqId : undefined;
-    if (reqId && pending.has(reqId)) {
-      settle(reqId, frame);
-      return;
-    }
-    // Frames without an echoed reqId are matched by their name. Only one
-    // request per response type is ever pending from a given panel flow.
-    for (const [id, entry] of pending) {
-      if (!entry.expect || (typeof frame.t === "string" && entry.expect.includes(frame.t))) {
-        settle(id, frame);
-        return;
-      }
-    }
+    // Only a correlated reply may settle a request. The server also emits
+    // unsolicited `bet_ok`/`cashout_ok` frames from the event stream with no
+    // reqId; matching those by name used to hand one panel another panel's
+    // betId. A missing reply stays pending until its timeout, whose canonical
+    // fallback now replays the same UUID idempotency key.
+    if (reqId && pending.has(reqId)) settle(reqId, frame);
   };
 
   socket?.on("protocol", onFrame);
@@ -204,7 +197,7 @@ export function createProtocolBridge(socket: ProtocolSocket | null): ProtocolBri
           pending.delete(reqId);
           resolve(null);
         }, options.timeoutMs ?? 1500);
-        pending.set(reqId, { reqId, expect: options.expect, resolve, timer });
+        pending.set(reqId, { reqId, resolve, timer });
         try {
           emit(t, reqId, data, (reply) => {
             if (!pending.has(reqId)) return;

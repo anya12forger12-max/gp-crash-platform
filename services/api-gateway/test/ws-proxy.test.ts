@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
-import { createServer, type Server } from "node:http";
-import { WebSocket } from "ws";
+import { createServer, type IncomingHttpHeaders, type Server } from "node:http";
+import { WebSocket, WebSocketServer } from "ws";
 import { Server as IOServer } from "socket.io";
 import { randomUUID } from "node:crypto";
 import { io as ioClient, type Socket as ClientSocket } from "socket.io-client";
@@ -140,6 +140,13 @@ describe("upgrade decision", () => {
     expect(decideUpgrade(req(`/ws?token=${token("u1")}`), verify)).toEqual({ action: "proxy", userId: "u1" });
   });
 
+  it("refuses an aviator=1 downgrade marker on the canonical /ws path", () => {
+    expect(decideUpgrade(req(`/ws?token=${token("u1")}&aviator=1`), verify))
+      .toMatchObject({ action: "refuse", status: 403, reason: "aviator marker not allowed on /ws" });
+    // The legacy path is still the only place that marker belongs.
+    expect(decideUpgrade(req("/socket.io/?EIO=4&aviator=1"), verify)).toMatchObject({ action: "proxy", legacy: true });
+  });
+
   it("lets a tokenless legacy Aviator Socket.IO upgrade through, marked for late auth", () => {
     expect(decideUpgrade(req("/socket.io/?EIO=4&transport=websocket"), verify)).toEqual({
       action: "proxy", userId: "", legacy: true,
@@ -213,6 +220,20 @@ describe("upstream url construction", () => {
     expect(new URL(buildUpstreamUrl("https://rt.example", req("/ws"), token("u1"))).protocol).toBe("wss:");
   });
 
+  it("strips a smuggled aviator marker from a canonical upstream URL", () => {
+    const t = token("u1");
+    const url = new URL(buildUpstreamUrl(
+      "http://realtime:3010",
+      req(`/ws?EIO=4&transport=websocket&token=${t}&aviator=1`),
+      t,
+      "/socket.io/",
+      false,
+      false,
+    ));
+    expect(url.searchParams.has("aviator")).toBe(false);
+    expect(url.searchParams.get("EIO")).toBe("4");
+  });
+
   it("tags a legacy Aviator upgrade with aviator=1 and keeps its session params", () => {
     const url = new URL(buildUpstreamUrl(
       "http://realtime:3010",
@@ -227,6 +248,50 @@ describe("upstream url construction", () => {
     expect(url.searchParams.get("EIO")).toBe("4");
     expect(url.searchParams.get("transport")).toBe("polling");
     expect(url.searchParams.has("token")).toBe(false);
+  });
+});
+
+describe("upstream identity headers", () => {
+  async function headersSeenUpstream(url: string): Promise<IncomingHttpHeaders> {
+    const upstream = new WebSocketServer({ port: 0 });
+    await new Promise<void>((r) => upstream.once("listening", r));
+    const seen = new Promise<IncomingHttpHeaders>((resolve) => {
+      upstream.once("connection", (_sock, req) => resolve(req.headers));
+    });
+    const gateway = createServer();
+    installUpgradeProxy(gateway, {
+      env: { REALTIME_URL: `http://127.0.0.1:${(upstream.address() as { port: number }).port}` },
+      verify,
+      log: quiet,
+      rateLimit: async () => ({ allowed: true, retryAfterMs: 0 }),
+    });
+    await new Promise<void>((r) => gateway.listen(0, r));
+    const client = new WebSocket(`ws://127.0.0.1:${(gateway.address() as { port: number }).port}${url}`);
+    try {
+      await new Promise<void>((resolve, reject) => {
+        client.once("open", () => resolve());
+        client.once("unexpected-response", () => reject(new Error("upgrade refused")));
+        client.once("error", reject);
+      });
+      return await seen;
+    } finally {
+      client.terminate();
+      await new Promise<void>((r) => gateway.close(() => r()));
+      await new Promise<void>((r) => upstream.close(() => r()));
+    }
+  }
+
+  it("binds a canonical socket to the verified gateway identity", async () => {
+    const t = token("bound-user");
+    const headers = await headersSeenUpstream(`/ws?EIO=4&transport=websocket&token=${t}`);
+    expect(headers["x-gateway-token"]).toBe(t);
+    expect(headers["x-gateway-user-id"]).toBe("bound-user");
+  });
+
+  it("does not attach identity headers to a legacy late-auth socket", async () => {
+    const headers = await headersSeenUpstream("/socket.io/?EIO=4&transport=websocket");
+    expect(headers["x-gateway-token"]).toBeUndefined();
+    expect(headers["x-gateway-user-id"]).toBeUndefined();
   });
 });
 

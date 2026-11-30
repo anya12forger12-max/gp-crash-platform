@@ -167,6 +167,8 @@ export const instantBetBodySchema = betPlacementBodySchema.extend({
 export const crashBetBodySchema = betPlacementBodySchema.extend({
   roundId: idSchema,
   autoCashout: moneySchema.optional(),
+  /** Dual-panel clients mark the owning panel; legacy callers stay on `f`. */
+  panel: z.enum(["f", "s"]).optional(),
 });
 export const blackjackHandBodySchema = betPlacementBodySchema;
 export const pokerSeatBodySchema = z.object({ userId: idSchema });

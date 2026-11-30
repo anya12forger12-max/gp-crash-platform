@@ -345,8 +345,13 @@ export function CrashScreen() {
       .catch(() => {
         // offline or gateway down: the socket will supply the next balance
       });
+    const socketLive = betting.connected;
     const pull = async () => {
       try {
+        // Once the live socket is up its snapshots and round events are
+        // authoritative. A cached REST read may resolve later with an older
+        // round and roll back the seed commitment used for verification.
+        if (stop || socketLive) return;
         const snap = await endpoints.crashCurrent();
         if (stop) return;
         // the service answers `{ state }`, and the crash point is a decimal
@@ -375,7 +380,7 @@ export function CrashScreen() {
       stop = true;
       clearInterval(t);
     };
-  }, [dispatch]);
+  }, [dispatch, betting.connected]);
 
   /**
    * The server's outcomes, not local optimism.

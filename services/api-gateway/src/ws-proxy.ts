@@ -138,6 +138,14 @@ export function decideUpgrade(
   if (!legacy && (!req.url || !req.url.startsWith("/ws"))) {
     return { action: "refuse", status: 404, reason: "not a websocket path" };
   }
+  // `aviator=1` makes realtime defer authentication until `enterRoom`. It is
+  // meaningful only on the legacy Socket.IO path; allowing it on the canonical
+  // `/ws` upgrade would let a client with a valid token downgrade itself to a
+  // pending, unauthenticated socket upstream.
+  const incoming = new URL(req.url ?? "/ws", "http://x");
+  if (!legacy && incoming.searchParams.get("aviator") === "1") {
+    return { action: "refuse", status: 403, reason: "aviator marker not allowed on /ws" };
+  }
   if (legacy) return { action: "proxy", userId: "", legacy: true };
 
   const token = extractSocketToken(req);
@@ -169,6 +177,9 @@ export function buildUpstreamUrl(
   for (const key of incoming.searchParams.keys()) {
     if (key !== "token") target.searchParams.set(key, incoming.searchParams.get(key) ?? "");
   }
+  // Defense in depth: even if a caller reaches this helper with an unvetted
+  // `/ws?aviator=1` URL, never forward the legacy-auth downgrade marker.
+  if (!legacy) target.searchParams.delete("aviator");
   target.protocol = realtimeUrl.startsWith("https") ? "wss:" : "ws:";
   if (token && includeTokenInQuery) target.searchParams.set("token", token);
   if (legacy) target.searchParams.set("aviator", "1");
@@ -334,6 +345,16 @@ export function installUpgradeProxy(
       socket.destroy();
       return;
     }
+    // Bind the upstream socket to the identity verified here. Realtime still
+    // validates the token itself, but it also checks that the two identities
+    // agree, so a token substituted inside the Socket.IO handshake cannot
+    // switch rooms. Legacy sockets deliberately get neither header: they are
+    // unauthenticated until `enterRoom` supplies their cert.
+    const upstreamHeaders: Record<string, string> = {};
+    if (!decision.legacy && token) {
+      upstreamHeaders["x-gateway-token"] = token;
+      upstreamHeaders["x-gateway-user-id"] = decision.userId;
+    }
 
     let upstream: WebSocket | null = null;
     let closed = false;
@@ -364,8 +385,8 @@ export function installUpgradeProxy(
         upstreamSock = new WebSocket(upstreamUrl!, {
           handshakeTimeout: 10_000,
           // Never put a live bearer token in the upstream URL: proxy/access logs
-          // record query strings. Realtime reads this internal header instead.
-          ...(token ? { headers: { "x-gateway-token": token } } : {}),
+          // record query strings. Realtime reads these internal headers instead.
+          ...(Object.keys(upstreamHeaders).length > 0 ? { headers: upstreamHeaders } : {}),
         });
       } catch (err) {
         log.error({ err }, "websocket upgrade could not be initiated");

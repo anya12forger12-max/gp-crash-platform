@@ -28,6 +28,7 @@ const api = vi.hoisted(() => ({
   connected: true,
   protocolSupported: false,
   useSocket: false,
+  dropProtocolBet: false,
   emitted: [] as Array<{ event: string; payload: Record<string, unknown> }>,
   handlers: new Map<string, Array<(payload: unknown) => void>>(),
   placeBet: vi.fn(),
@@ -78,6 +79,7 @@ vi.mock("../src/realtime/socket.js", async () => {
               if (t === "snapshot") {
                 ack({ t: "snapshot", reqId: payload.reqId, ok: true, data: {} });
               } else if (t === "bet") {
+                if (api.dropProtocolBet) return;
                 ack({
                   t: "bet_ok",
                   reqId: payload.reqId,
@@ -96,7 +98,7 @@ vi.mock("../src/realtime/socket.js", async () => {
             },
           } as never)
         : null,
-    newIdempotencyKey: () => "bet-test-key-0001",
+    newIdempotencyKey: () => "11111111-1111-4111-8111-111111111111",
   };
 });
 
@@ -167,6 +169,7 @@ beforeEach(() => {
   api.connected = true;
   api.protocolSupported = false;
   api.useSocket = false;
+  api.dropProtocolBet = false;
   api.emitted.length = 0;
   api.handlers.clear();
   api.placeBet.mockResolvedValue({ ok: true, betId: "bet-1" } as BetResult);
@@ -375,5 +378,22 @@ describe("two independent bet panels", () => {
     expect(api.placeBet).not.toHaveBeenCalled();
     expect(await within(panel("f")).findByTestId("cancel-bet")).toBeTruthy();
     expect(within(panel("s")).queryByTestId("cancel-bet-s")).toBeNull();
+  });
+
+  it("replays the same UUID key through REST when a protocol reply is lost", async () => {
+    const key = "11111111-1111-4111-8111-111111111111";
+    api.protocolSupported = true;
+    api.useSocket = true;
+    api.dropProtocolBet = true;
+    renderPanels();
+
+    fireEvent.click(placeButton("f"));
+    await waitFor(() => expect(api.placeBet).toHaveBeenCalledTimes(1), { timeout: 3000 });
+
+    const envelope = api.emitted.find((row) => row.payload.t === "bet")!.payload;
+    expect(envelope.reqId).toBe(key);
+    expect(envelope.idempotencyKey).toBe(key);
+    expect(api.placeBet.mock.calls[0]![0]).toMatchObject({ idempotencyKey: key });
+    expect(await within(panel("f")).findByTestId("cancel-bet")).toBeTruthy();
   });
 });

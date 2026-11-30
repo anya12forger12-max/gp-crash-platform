@@ -9,7 +9,7 @@ import { realtimeEnvSchema, type RealtimeEnv } from "../src/env.js";
 import { verifyHandshakeToken, secondsUntilExpiry } from "../src/auth.js";
 import { isValidAmount, isValidBetId, HttpGameClient, type GameClient, type BetPlaceResult } from "../src/game-client.js";
 import { buildRealtime, BoundedFeed, anonFor, SERVER_EVENTS, CLIENT_EVENTS, makeToken } from "../src/realtime.js";
-import { PROTOCOL_EVENT } from "../src/protocol.js";
+import { PROTOCOL_EVENT, type ProtocolServerFrame } from "../src/protocol.js";
 
 const env: RealtimeEnv = realtimeEnvSchema.parse({
   NODE_ENV: "test",
@@ -131,6 +131,7 @@ function connect(port: number, token: string): Promise<{
   socket: ClientSocket;
   hello: Promise<{ userId: string; feed: unknown[] }>;
   snapshot: Promise<RoundSnapshotPayload>;
+  protocol: Promise<ProtocolServerFrame>;
 }> {
   return new Promise((resolve, reject) => {
     const socket = ioClient(`http://127.0.0.1:${port}`, {
@@ -147,8 +148,11 @@ function connect(port: number, token: string): Promise<{
     const snapshot = new Promise<RoundSnapshotPayload>((res) => {
       socket.once(SERVER_EVENTS.roundSnapshot, res);
     });
+    const protocol = new Promise<ProtocolServerFrame>((res) => {
+      socket.once(PROTOCOL_EVENT, res);
+    });
     const timer = setTimeout(() => reject(new Error("connect timeout")), 4000);
-    socket.on("connect", () => { clearTimeout(timer); resolve({ socket, hello, snapshot }); });
+    socket.on("connect", () => { clearTimeout(timer); resolve({ socket, hello, snapshot, protocol }); });
     socket.on("connect_error", (e) => { clearTimeout(timer); reject(e); });
   });
 }
@@ -172,6 +176,32 @@ function connectLegacy(port: number): Promise<ClientSocket> {
     const timer = setTimeout(() => reject(new Error("legacy connect timeout")), 2000);
     socket.on("connect", () => { clearTimeout(timer); resolve(socket); });
     socket.on("connect_error", (e) => { clearTimeout(timer); reject(e); });
+  });
+}
+
+/** A canonical socket carrying the headers the gateway would attach. */
+function connectWithGatewayHeaders(
+  port: number,
+  token: string,
+  headers: Record<string, string>,
+  query: Record<string, string> = {},
+): Promise<{ socket: ClientSocket; hello: Promise<{ userId: string }> }> {
+  return new Promise((resolve, reject) => {
+    const socket = ioClient(`http://127.0.0.1:${port}`, {
+      auth: { token },
+      extraHeaders: headers,
+      query,
+      transports: ["websocket"],
+      reconnection: false,
+      forceNew: true,
+    });
+    // The greeting is emitted synchronously on connect, before this promise's
+    // caller resumes, so the listener has to be attached here.
+    const hello = new Promise<{ userId: string }>((done) => {
+      socket.once(SERVER_EVENTS.hello, done);
+    });
+    socket.once("connect", () => resolve({ socket, hello }));
+    socket.once("connect_error", (err: Error) => { socket.disconnect(); reject(err); });
   });
 }
 
@@ -219,6 +249,51 @@ describe("handshake auth", () => {
     expect(secs).not.toBeNull();
     expect(secs!).toBeGreaterThan(100);
     expect(secs!).toBeLessThanOrEqual(120);
+  });
+});
+
+describe("gateway identity binding", () => {
+  let http: { server: HttpServer };
+  let handle: ReturnType<typeof buildRealtime>;
+  let port: number;
+
+  beforeEach(async () => {
+    const made = makeHandle();
+    http = made.http; handle = made.handle;
+    port = await listen(http);
+  });
+
+  const cleanup = async (): Promise<void> => {
+    await handle.shutdown();
+    await new Promise((r) => http.server.close(r));
+  };
+
+  it("trusts the gateway token over a substituted socket token", async () => {
+    const verified = makeToken(env.JWT_ACCESS_SECRET, "user-1");
+    const substituted = makeToken(env.JWT_ACCESS_SECRET, "attacker");
+    const { socket, hello } = await connectWithGatewayHeaders(port, substituted, {
+      "x-gateway-token": verified,
+      "x-gateway-user-id": "user-1",
+    });
+    expect((await hello).userId).toBe("user-1");
+    socket.disconnect();
+    await cleanup();
+  });
+
+  it("refuses a token whose identity disagrees with the gateway header", async () => {
+    const token = makeToken(env.JWT_ACCESS_SECRET, "user-1");
+    await expect(connectWithGatewayHeaders(port, token, { "x-gateway-user-id": "someone-else" }))
+      .rejects.toThrow(/identity mismatch/i);
+    await cleanup();
+  });
+
+  it("refuses a legacy marker on a socket carrying gateway auth headers", async () => {
+    const token = makeToken(env.JWT_ACCESS_SECRET, "user-1");
+    await expect(connectWithGatewayHeaders(port, token, {
+      "x-gateway-token": token,
+      "x-gateway-user-id": "user-1",
+    }, { aviator: "1" })).rejects.toThrow(/legacy marker/i);
+    await cleanup();
   });
 });
 
@@ -391,6 +466,38 @@ describe("socket behaviour", () => {
     const notification = await acceptedNotification;
     expect(notification.betId).toBe("bet_1");
     expect(notification.amount).toBe("10");
+    s.disconnect(); await cleanup();
+  });
+
+  it("forwards a dual-panel marker from a canonical bet to the game service", async () => {
+    const { socket: s } = await connect(port, makeToken(env.JWT_ACCESS_SECRET, "user-1"));
+    const accepted = once<{ betId: string }>(s, SERVER_EVENTS.betAccepted);
+    s.emit(CLIENT_EVENTS.betPlace, {
+      roundId: "r1", amount: "10", idempotencyKey: "key-12345678", panel: "s",
+    });
+    await accepted;
+    expect(game.calls[0]!.input).toMatchObject({ panel: "s" });
+    s.disconnect(); await cleanup();
+  });
+
+  it("forwards the protocol bet panel rather than forcing the legacy panel", async () => {
+    const key = "11111111-1111-4111-8111-111111111111";
+    const { socket: s } = await connect(port, makeToken(env.JWT_ACCESS_SECRET, "user-1"));
+    const replied = new Promise<ProtocolServerFrame>((resolve) => {
+      const handler = (frame: ProtocolServerFrame): void => {
+        if (frame.reqId !== key) return;
+        s.off(PROTOCOL_EVENT, handler);
+        resolve(frame);
+      };
+      s.on(PROTOCOL_EVENT, handler);
+    });
+    s.emit(PROTOCOL_EVENT, {
+      t: "bet",
+      reqId: key,
+      data: { roundId: "r1", amount: "10", panel: "s", idempotencyKey: key },
+    });
+    expect(await replied).toMatchObject({ t: "bet_ok", reqId: key });
+    expect(game.calls[0]!.input).toMatchObject({ panel: "s" });
     s.disconnect(); await cleanup();
   });
 
@@ -730,6 +837,44 @@ describe("poker table rooms", () => {
   });
 });
 
+describe("protocol connection budget", () => {
+  let http: { server: HttpServer };
+  let handle: ReturnType<typeof buildRealtime>;
+  let port: number;
+
+  beforeEach(async () => {
+    const tightEnv = realtimeEnvSchema.parse({ ...env, SOCKET_MAX_EVENTS_PER_WINDOW: 1 });
+    const made = makeHandle(new StubGame(), new FakeEventBus(), tightEnv);
+    http = made.http; handle = made.handle;
+    port = await listen(http);
+  });
+
+  const cleanup = async (): Promise<void> => {
+    await handle.shutdown();
+    await new Promise((r) => http.server.close(r));
+  };
+
+  it("refuses an over-budget protocol frame on the originating socket only", async () => {
+    const a = (await connect(port, makeToken(env.JWT_ACCESS_SECRET, "user-shared"))).socket;
+    const b = (await connect(port, makeToken(env.JWT_ACCESS_SECRET, "user-shared"))).socket;
+    let siblingNotified = false;
+    b.once(SERVER_EVENTS.betRejected, () => { siblingNotified = true; });
+
+    const first = await new Promise<{ t: string }>((resolve) => {
+      a.emit(PROTOCOL_EVENT, { t: "ping", reqId: "budget-1" }, resolve);
+    });
+    expect(first.t).toBe("pong");
+    const refused = await new Promise<{ t: string; code?: string }>((resolve) => {
+      a.emit(PROTOCOL_EVENT, { t: "ping", reqId: "budget-2" }, resolve);
+    });
+    expect(refused).toMatchObject({ t: "error", code: "RATE_LIMITED" });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(siblingNotified).toBe(false);
+    a.disconnect(); b.disconnect();
+    await cleanup();
+  });
+});
+
 describe("reconnect snapshot", () => {
   const snapshot = (): RoundSnapshotPayload => ({
     roundId: "r1",
@@ -793,11 +938,16 @@ describe("reconnect snapshot", () => {
     await cleanup();
   });
 
-  it("keeps the socket alive when no snapshot can be loaded", async () => {
+  it("keeps the socket alive and emits an idle protocol snapshot when no round or balance can be loaded", async () => {
     game.snapshot = null;
-    const { socket } = await connect(port, makeToken(env.JWT_ACCESS_SECRET, "user-1"));
+    walletFetch.mockRejectedValueOnce(new Error("wallet unavailable"));
+    const { socket, protocol } = await connect(port, makeToken(env.JWT_ACCESS_SECRET, "user-1"));
+    const frame = await protocol;
+    expect(frame.t).toBe("snapshot");
+    const data = frame.data as { round?: { roundId: string | null; status: string }; balance?: string };
+    expect(data.round).toMatchObject({ roundId: null, status: "idle" });
+    expect(data.balance).toBe("0");
     expect(socket.connected).toBe(true);
-    expect(walletFetch).not.toHaveBeenCalled();
     socket.disconnect();
     await cleanup();
   });
