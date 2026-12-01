@@ -137,8 +137,10 @@ regressions remain present.
   landed code splitting: the final build’s largest web chunk is 402.31 kB raw /
   133.30 kB gzip, and no chunk-size warning is emitted.
 - **Live operator launch/settlement is intentionally disabled** pending
-  `docs/TODO_HUMAN.md` §G. The contract, env gate, runtime and tests are in
-  place; no external operator endpoint or real money rail is contacted.
+  `docs/TODO_HUMAN.md` §G. The contract, env gate, runtime, focused rehearsal
+  (`pnpm operator:rehearse`) and human runbook
+  (`docs/OPERATOR_ENABLEMENT_RUNBOOK.md`) are in place; no external operator
+  endpoint or real money rail is contacted.
 
 ## Follow-up checklist
 
@@ -148,5 +150,5 @@ regressions remain present.
    checks already pass.
 3. Profile motion on real low-end devices if that hardware becomes available.
 4. Supply `docs/TODO_HUMAN.md` §G inputs before enabling the operator bridge;
-   keep it disabled until then.
+   keep it disabled until then, then follow `docs/OPERATOR_ENABLEMENT_RUNBOOK.md`.
 5. Keep documentation and deploy checks current when new verified fixes land.

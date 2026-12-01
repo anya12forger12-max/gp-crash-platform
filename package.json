@@ -13,6 +13,7 @@
     "lint": "pnpm -r lint",
     "typecheck": "pnpm -r typecheck",
     "test": "pnpm -r test && vitest run test/ota-publish.test.ts test/release-workflows.test.ts",
+    "operator:rehearse": "pnpm --filter @gp/config test -- operator-env.test.ts && pnpm --filter @gp/shared-types test -- operator.test.ts && pnpm --filter @gp/admin-risk-service test -- operator.test.ts",
     "migrate": "pnpm -r --workspace-concurrency=1 --filter \"./services/*\" migrate",
     "seed": "node scripts/seed.mjs",
     "ota:publish": "node scripts/ota-publish.mjs",

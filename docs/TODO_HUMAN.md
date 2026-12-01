@@ -172,3 +172,7 @@ OPERATOR_LAUNCH_RETURN_URL=
 OPERATOR_LAUNCH_URL=
 OPERATOR_AUDIT_ADMIN_ID=
 ```
+
+Do not flip the master switch until all inputs above are confirmed. The
+human-only sequence, local rehearsal and rollback steps are in
+`docs/OPERATOR_ENABLEMENT_RUNBOOK.md`.
