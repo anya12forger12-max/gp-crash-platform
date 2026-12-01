@@ -39,6 +39,8 @@ import {
 } from "./reveal-outbox.js";
 import { pad8, stakePayout, type GameRegistry } from "./engines/index.js";
 import type { WalletClient, WalletMoveResult } from "./wallet.js";
+import type { UsernameLookup } from "./user-lookup.js";
+import { withSettlementUsername } from "./user-lookup.js";
 import {
   cardFromIndex,
   dealInitialHands,
@@ -95,6 +97,8 @@ export interface GameBuildOptions {
   engine: CrashRoundEngine;
   wallet: WalletClient;
   publish?: PublishEvent;
+  /** Opt-in enrichment for standalone/test apps; production wraps publish at the entrypoint. */
+  usernameLookup?: UsernameLookup;
   /** Shared with the round engine so /metrics reports the same registry. */
   metrics?: GameMetrics;
 }
@@ -384,7 +388,10 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
   // their own publish never open connections they don't use.
   let fallbackBus: EventBus | null = null;
   const getFallbackBus = (): EventBus => (fallbackBus ??= new EventBus(env.REDIS_URL));
-  const publish: PublishEvent = opts.publish ?? (async (type, payload) => getFallbackBus().publish(type, payload));
+  const basePublish: PublishEvent = opts.publish ?? (async (type, payload) => getFallbackBus().publish(type, payload));
+  const publish: PublishEvent = opts.usernameLookup
+    ? withSettlementUsername(basePublish, opts.usernameLookup)
+    : basePublish;
   void redis;
 
   const app = Fastify({ logger: { level: env.LOG_LEVEL } });

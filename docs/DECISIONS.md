@@ -1405,3 +1405,13 @@ is the current public-artifact policy.
   regressions worse than the measured identity-rotation/splitting gaps without
   pretending those known gaps already pass. Tighten toward `0.25` only after
   detector changes are measured.
+
+## Settlement username resolution (2026-12-01)
+- **`bet.settled.username` comes from Auth, never from a bet request.** The
+  shared event contract requires a username and History stores it for masked
+  leaderboards, but Game only receives a user id. Every publish is decorated at
+  the Game entrypoint with a service-token lookup of
+  `GET /internal/users/:id` (60-second cache). An Auth outage degrades the
+  display name to `""` instead of blocking an irreversible settlement; the
+  authoritative `userId` is unchanged. Replays that already carry a username
+  are not overwritten.
