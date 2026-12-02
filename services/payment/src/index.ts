@@ -64,14 +64,20 @@ const wallet = env.WALLET_URL
         referenceType: string;
         referenceId: string;
         idempotencyKey: string;
-      }): Promise<{ ok: boolean; code?: string; message?: string }> => {
+      }): Promise<{ ok: boolean; code?: string; message?: string; replayed?: boolean }> => {
         try {
           const res = await fetchWithTimeout(`${env.WALLET_URL}/internal/wallet/debit`, {
             method: "POST",
             headers: { "content-type": "application/json", "x-service-token": env.SERVICE_TOKEN },
             body: JSON.stringify(input),
           });
-          if (res.ok) return { ok: true };
+          if (res.ok) {
+            // `replayed` distinguishes a movement this call posted from one
+            // the wallet already had under the same idempotency key. A caller
+            // must not release a debit it merely replayed.
+            const body = (await res.json().catch(() => ({}))) as { data?: { replayed?: unknown } };
+            return { ok: true, replayed: body.data?.replayed === true };
+          }
           const body = (await res.json().catch(() => ({}))) as { error?: { code?: string; message?: string } };
           return { ok: false, code: body.error?.code ?? "WALLET_ERROR", message: body.error?.message };
         } catch (err) {

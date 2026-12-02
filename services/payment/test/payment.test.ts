@@ -114,8 +114,8 @@ describe("payment rules", () => {
 
 describe("payment service HTTP", () => {
   let repo: FakePaymentRepository;
-  let credits: Array<{ userId: string; amount: string; type: string; idempotencyKey: string; referenceType: string; referenceId: string }>;
-  let debits: Array<{ userId: string; amount: string; idempotencyKey: string; referenceType: string; referenceId: string }> & { fail?: boolean };
+  let credits: Array<{ userId: string; amount: string; type: string; idempotencyKey: string; referenceType: string; referenceId: string; replayed?: boolean }>;
+  let debits: Array<{ userId: string; amount: string; idempotencyKey: string; referenceType: string; referenceId: string; replayed?: boolean }> & { fail?: boolean; replayed?: boolean };
   let published: Array<{ type: string; payload: Record<string, unknown> }>;
   let walletBalance: string | null;
   // The real wallet schema requires a uuid userId; use one so the fake can
@@ -128,6 +128,7 @@ describe("payment service HTTP", () => {
     credits = [];
     debits = [];
     debits.fail = false;
+    debits.replayed = false;
     published = [];
     walletBalance = "10000";
   });
@@ -165,8 +166,9 @@ describe("payment service HTTP", () => {
                   idempotencyKey: parsed.idempotencyKey,
                   referenceType: parsed.referenceType,
                   referenceId: String(parsed.referenceId),
+                  replayed: debits.replayed === true,
                 });
-                return debits.fail ? { ok: false, code: "INSUFFICIENT_FUNDS" } : { ok: true };
+                return debits.fail ? { ok: false, code: "INSUFFICIENT_FUNDS" } : { ok: true, replayed: debits.replayed === true };
               },
           }
         : null,
