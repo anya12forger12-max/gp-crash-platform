@@ -137,8 +137,13 @@ session state changes.
   operator, or both. The bridge assumes *provider*, with the internal wallet
   remaining the only balance writer; operator callbacks are settlement
   notifications, never balance mutations.
+  *Answered 2026-12-02: both provider and operator. Counterparty, direction
+  and inbound endpoints still unspecified, so the provider-only bridge is not
+  a fit yet.*
 - [ ] **G2 — Money model.** Confirm free-play/social (D2 above) vs real-money.
   Real-money settlement needs B1–B6 closed first.
+  *Answered 2026-12-02: real-money. Blocked — B1–B6 all remain open, so the
+  bridge stays disabled and no settlement runs.*
 - [ ] **G3 — Operator callback base URL and TLS** for debit, credit and
   rollback notifications.
 - [ ] **G4 — Signing secrets**: `OPERATOR_LAUNCH_SECRET` (HMAC for launch
@@ -150,8 +155,12 @@ session state changes.
   return URL.
 - [ ] **G6 — Reconciliation window and retry policy** (attempt count, backoff,
   dead-letter owner) approved by finance/ops.
+  *Changes requested 2026-12-02: provide attempts, backoff schedule,
+  reconciliation window and dead-letter owner before the defaults are replaced.*
 - [ ] **G7 — Operator settlement identifiers** and the mapping to the repo's
   UUID bet/round ids (no provider integer ids are invented).
+  *Custom mapping requested 2026-12-02: provide the operator identifier scheme
+  and field map; the UUID-only default will not be assumed.*
 - [ ] **G8 — `OPERATOR_AUDIT_ADMIN_ID`**: an existing UUID admin account that
   owns the bridge's hash-chained `OPERATOR_CALLBACK_FAILED` audit rows. This is
   an attribution choice, not a new privilege.
