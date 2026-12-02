@@ -30,7 +30,8 @@ agreed layout and verify the checked-out files before executing a deploy.
   main/tags. Production deploys require GitHub environment approval.
 - **Prometheus + Grafana** scrape `/metrics` from services and the host; logs
   are pino JSON collected from container stdout. Alerting rules are staged
-  alongside dashboards in `infra/`.
+  alongside dashboards in `infra/`, but no Alertmanager route or receiver is
+  configured, so readiness fails and candidate rules are not live monitoring.
 - Postgres and Redis run on the same VPS for staging/demo. For a larger
   deployment, move them to managed instances before increasing traffic.
 
@@ -180,9 +181,11 @@ least one observation window before declaring the deploy successful.
 - Prometheus scrapes services and node exporter; Grafana dashboards cover
   request rate, p95/p99, error rate, active sockets, bets/sec, wallet tx/sec,
   Postgres and Redis health.
-- Alerts: service down > 1 min, error rate > 2% for 5 min, WebSocket tick p95
-  > 300 ms, missing round leader > 10 s, Postgres disk > 80%, Redis memory
-  > 80%.
+- **Staged rules, no delivery yet:** service down > 1 min, error rate > 2% for
+  5 min, WebSocket tick p95 > 300 ms, missing round leader > 10 s, Postgres disk
+  > 80%, Redis memory > 80%. These do not page anyone until an Alertmanager
+  route and receiver are configured; `scripts/deploy-readiness.sh` fails while
+  they are absent.
 - Container stdout is JSON; on the host use
   `docker compose -f infra/docker-compose.stack.yml logs --since 15m <service>`.
   Long-term logs should go to a private Loki/ELK endpoint; none is configured

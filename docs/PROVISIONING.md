@@ -53,7 +53,10 @@ Groups:
 - Assets: `S3_*`, `CDN_BASE_URL`, `APK_DOWNLOAD_URL`, `OTA_MIN_NATIVE_VERSION`.
 - Operations: `BACKUP_ENCRYPTION_PASSPHRASE`, `BACKUP_S3_BUCKET`,
   `GRAFANA_ADMIN_PASSWORD`, `SMTP_*`, `ALERT_EMAIL`, `ALERT_WEBHOOK_URL`,
-  `PROMETHEUS_RETENTION`.
+  `PROMETHEUS_RETENTION`, plus an Alertmanager file (default
+  `infra/alertmanager/alertmanager.yml`, override with `GP_ALERTMANAGER_CONFIG`)
+  containing a route and a real receiver. Prometheus rules alone do not deliver
+  an alert, so readiness fails until that file is present.
 - Android release: signing keystore, alias and store passwords (out of band).
 
 ## 4. Backup and recovery
