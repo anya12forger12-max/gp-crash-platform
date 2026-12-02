@@ -1,8 +1,12 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
+import javascriptObfuscator from "vite-plugin-javascript-obfuscator";
 import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { dynamicImportSpecifiers } from "./scripts/dynamic-import-specifiers.js";
 
 const gateway = process.env.VITE_API_URL ?? "http://localhost:8080";
+const SRC_ROOT = fileURLToPath(new URL("./src", import.meta.url));
 
 // Backend-free demo for a static HTTPS host (GitHub Pages). It has its own
 // entry point and output directory so a normal app build is never affected.
@@ -23,13 +27,40 @@ const pkg = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), 
 
 export default defineConfig({
   base: staticDemo ? (process.env.GP_STATIC_BASE ?? "/gp-crash-platform/") : "/",
-  // Obfuscation used to run here with `enforce: post` on every source module.
-  // javascript-obfuscator rewrites dynamic import specifiers into runtime
-  // variables, so Rollup could no longer split those routes: several legal
-  // and social lazy chunks were silently missing from production builds.
-  // Route correctness wins over source obfuscation (which is not a spec
-  // requirement and is not a security boundary); see docs/DECISIONS.md.
-  plugins: [react()],
+  // Build-only source obfuscation. The previous configuration encoded dynamic
+  // import specifiers into runtime variables, so Rollup could not split those
+  // routes and legal/social lazy chunks vanished from production builds. The
+  // reserved list is derived from the actual source imports above and is
+  // checked by test/lazy-import-reserved.test.ts plus assert-lazy-chunks.mjs.
+  // This is defence in depth, not a security boundary: the server remains
+  // authoritative for outcomes, timing and money.
+  plugins: [
+    react(),
+    ...(process.env.VITEST !== "true"
+      ? [
+          javascriptObfuscator({
+            apply: "build",
+            options: {
+              compact: true,
+              controlFlowFlattening: false,
+              deadCodeInjection: false,
+              debugProtection: false,
+              disableConsoleOutput: true,
+              identifierNamesGenerator: "hexadecimal",
+              log: false,
+              renameGlobals: false,
+              reservedStrings: dynamicImportSpecifiers(SRC_ROOT),
+              rotateStringArray: true,
+              selfDefending: false,
+              splitStrings: false,
+              stringArray: true,
+              stringArrayEncoding: ["base64"],
+              stringArrayThreshold: 0.75,
+            },
+          }),
+        ]
+      : []),
+  ],
   server: {
     host: "0.0.0.0",
     port: 5173,

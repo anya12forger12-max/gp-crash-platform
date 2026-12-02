@@ -87,7 +87,7 @@ Unresolved ambiguities and intentional deviations from the specs, recorded per A
 - **Service images run with `node --import tsx`**: workspace packages (`@gp/config`, `@gp/event-bus`, `@gp/shared-types`) declare `main: src/index.ts` (source). `node services/<name>/dist/index.js` cannot load the `@gp/*` package sources (`ERR_UNKNOWN_FILE_EXTENSION: Unknown file extension ".ts"`) because pnpm symlinks the workspace source into `node_modules/@gp/*`. The Dockerfile CMD is therefore `node --import tsx services/<svc>/dist/index.js`, and `tsx` is a pinned **runtime** `dependencies` entry (not devDependencies) so it survives the `node:20-alpine` production stage's `--prod` prune. `pnpm -r build` still emits each service's compiled `dist/`; only cross-package resolution needs the loader. Applied to all three service images (auth/wallet/game share the pattern; game's image was verified green first, wallet's was verified broken before the fix).
 - **Verified by container smoke test** (postgres + redis live): `/health`, `/v1/games`, `/v1/games/crash/rounds`, `/v1/games/crash/current`, `GET /internal/stats/live` (service-token) all 200; auth-required route without token → 401 `UNAUTHORIZED`. Boot log: "Server listening at http://0.0.0.0:3003", "[game] acquired leader lock", "[game] created initial server seed …".
 ## Frontend (packages/ui + apps/web)
-- **Release builds no longer obfuscate source modules**: `vite-plugin-javascript-obfuscator` ran with `enforce: post` on every module and rewrote dynamic `import()` specifiers into runtime variables before Rollup could split them. Production builds silently omitted several lazy routes (`/legal/terms`, `/legal/disclaimer`, `/legal/intellectual-property`, plus social screens), so those pages were blank in the APK. Obfuscation is not in 06_FRONTEND.md and is not a security boundary (the API remains authoritative); route correctness takes priority. The plugin dependency remains installed for local experimentation but is not registered in `apps/web/vite.config.ts`.
+- **Release builds obfuscate app source without breaking lazy routes**: the earlier `enforce: post` registration rewrote every literal dynamic `import()` specifier into a runtime variable before Rollup could split it, so production builds silently omitted legal and social route chunks. The plugin is registered again with the same conservative profile (identifier renaming, rotated base64 string array, console output disabled) but every literal dynamic-import specifier is now derived from `apps/web/src` and passed as `reservedStrings`. Two independent gates protect the split: `apps/web/test/lazy-import-reserved.test.ts` fails if an unreserved literal import or a non-literal `import()` appears in source, and `apps/web/scripts/assert-lazy-chunks.mjs` fails the build if the legal/social chunks are absent from `dist/assets`. Control-flow flattening, dead-code injection, RC4 string encoding and object-key transformation remain off: measured production initial bundles were roughly 338 kB, 460 kB, and 326 kB gzipped respectively, exceeding the 250 kB gzip budget in `06_FRONTEND.md:248`, while the deployed profile stays around 247 kB. Obfuscation is defence in depth, not a security boundary; the API remains authoritative.
 - **Interactions use CSS variables + one set of hooks, not an animation library**: magnetic buttons and 3D cards share `useMagnetic` / `useTilt` in `@gp/ui`, which only write `--gp-*` variables on a pointerenter/pointermove/pointerleave cycle (one rAF per frame). `useFinePointer` and `useReducedMotion` gate them off on touch and for reduced-motion users; the same guards disable the optional custom cursor. No Framer Motion dependency was added — the WebView still runs transform/opacity animations at the spec's 150ms press / 250ms overlay durations.
 - **Custom cursor defaults on for desktop and is disableable in Settings**: stored under `gp.customCursor`. It never runs on coarse pointers or with reduced motion, always has `pointer-events: none`, and restores native text carets in inputs.
 - **Legal pages are public; fairness/responsible-gaming keep the spec's auth gate**: `/legal/*` renders without a session so pre-auth visitors can read the demo copy. `/fairness` and `/responsible-gaming` call protected player endpoints, so they stay behind `RequireAuth` as required by `06_FRONTEND.md`; the landing footer links intentionally send guests to `/login`. A single top-level `Suspense` now covers every lazy route, including the public legal ones.
@@ -1347,14 +1347,16 @@ is the current public-artifact policy.
   customer funds; that remains a human/compliance gate. No new deposit,
   withdrawal, payment or gambling transaction was introduced by this
   correction — it only makes the documentation match the code already audited.
-- **Client obfuscation remains an explicit accepted exception.** The hardening
-  prompt asks for source obfuscation, but the previously enabled plugin broke
-  Rollup's lazy-chunk graph and silently removed legal/social routes from the
-  APK. The server is authoritative for outcomes, timing and money, so client
-  obfuscation is not a security boundary here. Route integrity takes priority;
-  the plugin stays installed but unregistered until a build can prove every
-  lazy chunk is emitted. This is a documented exception, not a claim that
-  obfuscation was applied.
+- **Client obfuscation is back on, with lazy routes proven and the aggressive
+  profile explicitly budget-blocked.** The hardening prompt asks for
+  control-flow-flattened, string-array-encoded assets. String-array encoding and
+  identifier renaming now run in release builds, and every literal dynamic
+  import is reserved so Rollup still emits all 45 chunks; the build gate fails if
+  the legal or social routes disappear. Control-flow flattening, dead-code
+  injection and RC4 encoding stay off because they pushed the initial bundle to
+  roughly 338–460 kB gzip (the deployed profile stays around 247 kB), over the
+  250 kB budget in `06_FRONTEND.md:248`. The server remains authoritative for outcomes,
+  timing and money, so this is defence in depth rather than a security boundary.
 - **Production payment crediting fails closed on RG misconfiguration.** The
   env schema now requires `RESPONSIBLE_GAMING_URL` in production/staging, and
   the runtime deposit recheck returns `RG_UNAVAILABLE` instead of crediting a
