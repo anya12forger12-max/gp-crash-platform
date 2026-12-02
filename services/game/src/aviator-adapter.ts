@@ -17,6 +17,7 @@ import {
   type AviatorCursorPayload,
   type Money,
 } from "@gp/shared-types";
+import { timeCursor, topCursor } from "./aviator-cursor";
 import type { BetCursor, BetRow, GameRepository, RoundRow } from "./repo.js";
 import type { CrashRoundEngine } from "./engine.js";
 import type { WalletClient } from "./wallet.js";
@@ -124,15 +125,12 @@ function cursorFrom(row: { createdAt: string | Date; id: string }): BetCursor {
 }
 
 /**
- * `decodeAviatorCursor` keeps createdAt optional because `top` cursors may be
- * score-based. The two time-ordered collections here require it; reject a
- * well-formed but unusable cursor instead of silently starting from page one.
+ * Cursors are opaque base64 JSON, not signed tickets, so their fields are
+ * attacker-controlled. The ids are compared against Postgres `uuid` columns and
+ * the timestamps against `timestamptz`; passing a malformed value straight
+ * through turns a bad cursor into a 500 from the driver (`22P02`). Validate and
+ * normalise here so a malformed cursor stays a 422 and never reaches the query.
  */
-function timeCursor(payload: AviatorCursorPayload | null): BetCursor | null {
-  if (!payload?.createdAt) return null;
-  return cursorFrom({ createdAt: payload.createdAt, id: payload.id });
-}
-
 async function readSettings(redis: Redis, userId: string) {
   const raw = await redis.get(SETTINGS_KEY(userId));
   if (!raw) return DEFAULT_SETTINGS;
@@ -168,6 +166,8 @@ export function registerAviatorAdapterRoutes(deps: AviatorAdapterDeps): void {
     const parsed = aviatorPaginationSchema.safeParse(req.query);
     if (!parsed.success) return denom(req, reply, 422, AVIATOR_ERROR_CODES.VALIDATION_FAILED, "invalid pagination");
     const decoded = decodeAviatorCursor(parsed.data.cursor, "rounds");
+    // Shared `aviator-cursor` module validates UUID + date-parse before the DB
+    // query, so a malformed cursor stays a 422 and never reaches Postgres typed columns.
     const cursor = timeCursor(decoded);
     if (parsed.data.cursor && (!decoded || !cursor)) return denom(req, reply, 422, AVIATOR_ERROR_CODES.VALIDATION_FAILED, "invalid rounds cursor");
     const game = await repo.getGameByCode("crash");
@@ -199,6 +199,8 @@ export function registerAviatorAdapterRoutes(deps: AviatorAdapterDeps): void {
     const parsed = aviatorPaginationSchema.safeParse(req.query);
     if (!parsed.success) return denom(req, reply, 422, AVIATOR_ERROR_CODES.VALIDATION_FAILED, "invalid pagination");
     const decoded = decodeAviatorCursor(parsed.data.cursor, "bets");
+    // Shared `aviator-cursor` module validates UUID + date-parse before the DB
+    // query, so a malformed cursor stays a 422 and never reaches Postgres typed columns.
     const cursor = timeCursor(decoded);
     if (parsed.data.cursor && (!decoded || !cursor)) return denom(req, reply, 422, AVIATOR_ERROR_CODES.VALIDATION_FAILED, "invalid bets cursor");
     const page = await repo.listUserBets(userId, cursor, parsed.data.limit);
@@ -226,13 +228,14 @@ export function registerAviatorAdapterRoutes(deps: AviatorAdapterDeps): void {
     const parsed = aviatorPaginationSchema.safeParse(req.query);
     if (!parsed.success) return denom(req, reply, 422, AVIATOR_ERROR_CODES.VALIDATION_FAILED, "invalid pagination");
     const decoded = decodeAviatorCursor(parsed.data.cursor, "top");
-    if (parsed.data.cursor && !decoded) return denom(req, reply, 422, AVIATOR_ERROR_CODES.VALIDATION_FAILED, "invalid top cursor");
+    // Shared `aviator-cursor` module validates UUID + date-parse before the DB
+    // query, so a malformed cursor stays a 422 and never reaches Postgres typed columns.
+    const cursor = topCursor(decoded);
+    if (parsed.data.cursor && (!decoded || !cursor)) return denom(req, reply, 422, AVIATOR_ERROR_CODES.VALIDATION_FAILED, "invalid top cursor");
     const since = Date.now() - (period === "day" ? 86_400_000 : period === "month" ? 2_592_000_000 : 31_536_000_000);
     // Over-fetch a window of ranked wins, then page through the in-window results.
     const limit = parsed.data.limit;
-    const rows = await repo.listTopSettledBets(limit + 1, decoded
-      ? { multiplier: decoded.multiplier ?? "0", payout: decoded.payout ?? "0", createdAt: decoded.createdAt ?? new Date(0).toISOString(), id: decoded.id }
-      : null);
+    const rows = await repo.listTopSettledBets(limit + 1, cursor);
     const inWindow = rows
       .filter((row) => new Date(iso(row.createdAt)).getTime() >= since);
     const hasMore = inWindow.length > limit;
