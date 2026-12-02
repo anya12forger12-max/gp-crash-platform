@@ -92,7 +92,13 @@ function timeOrder(round) {
   }
   const crashTime = crashedAt ? Date.parse(crashedAt) : null;
   const crashValid = crashTime === null || Number.isFinite(crashTime);
-  const valid = committed <= revealed && crashValid && (crashTime === null || crashTime <= revealed);
+  // A commitment captured after the crash would let a client claim a hash was
+  // visible before betting closed even though the outcome was already known.
+  // Require the full ordering when crashedAt was supplied.
+  const valid =
+    committed <= revealed &&
+    crashValid &&
+    (crashTime === null || (committed <= crashTime && crashTime <= revealed));
   return {
     checked: true,
     valid,

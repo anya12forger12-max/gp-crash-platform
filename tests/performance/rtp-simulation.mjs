@@ -87,6 +87,10 @@ async function main() {
   if (targetCents < 100n) throw new Error('Target multiplier must be at least 1.00');
 
   const crossCheck = crossCheckLocalAgainstSource(fairness, houseEdge);
+  // A null cross-check means the local reimplementation was used without the
+  // production fairness module. That is useful evidence, but it must never be
+  // reported as a matched formula or as a passing acceptance gate.
+  const crossCheckPassed = crossCheck?.matched === true;
   const theoreticalRtp = 1 - Number(houseEdge);
   const stages = stagesFor(totalRounds);
   const stageIndex = new Map(stages.map((stage, index) => [stage, index]));
@@ -123,8 +127,7 @@ async function main() {
 
   const first = records[0];
   const last = records[records.length - 1];
-  const pass =
-    Boolean(crossCheck?.matched ?? true) && records.every((record) => record.withinTolerance);
+  const pass = crossCheckPassed && records.every((record) => record.withinTolerance);
   const report = {
     deterministic: true,
     network: false,
@@ -135,6 +138,7 @@ async function main() {
     houseEdge: String(houseEdge),
     formulaSource: fairness.formulaSource,
     formulaCrossCheck: crossCheck,
+    formulaCrossCheckPassed: crossCheckPassed,
     stages: records,
     convergence: {
       deviations: records.map((r) => ({ rounds: r.rounds, absDeviation: r.absDeviation })),
