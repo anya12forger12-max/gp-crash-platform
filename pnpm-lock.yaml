@@ -31,6 +31,7 @@ overrides:
   webpack-dev-middleware: '>=8.3.0'
   cross-spawn@>=7.0.0 <7.1.0: 7.1.2
   engine.io@<6.6.12: 6.6.13
+  terser@<5.51.3: 5.51.3
 
 patchedDependencies:
   '@capacitor/cli@6.2.3':
@@ -64,7 +65,7 @@ importers:
         version: 8.14.0(eslint@9.14.0(jiti@1.21.7))(typescript@5.6.3)
       vitest:
         specifier: 2.1.5
-        version: 2.1.5(@types/node@22.9.0)(jsdom@25.0.1)(sass@1.108.2)(terser@5.51.2)
+        version: 2.1.5(@types/node@22.9.0)(jsdom@25.0.1)(sass@1.108.2)(terser@5.51.3)
 
   apps/admin:
     dependencies:
@@ -107,7 +108,7 @@ importers:
         version: 18.3.1
       '@vitejs/plugin-react':
         specifier: 4.3.1
-        version: 4.3.1(vite@5.4.8(@types/node@22.9.0)(sass@1.108.2)(terser@5.51.2))
+        version: 4.3.1(vite@5.4.8(@types/node@22.9.0)(sass@1.108.2)(terser@5.51.3))
       autoprefixer:
         specifier: 10.4.20
         version: 10.4.20(postcss@8.5.33)
@@ -128,10 +129,10 @@ importers:
         version: 5.6.3
       vite:
         specifier: 5.4.8
-        version: 5.4.8(@types/node@22.9.0)(sass@1.108.2)(terser@5.51.2)
+        version: 5.4.8(@types/node@22.9.0)(sass@1.108.2)(terser@5.51.3)
       vitest:
         specifier: 2.1.5
-        version: 2.1.5(@types/node@22.9.0)(jsdom@25.0.1)(sass@1.108.2)(terser@5.51.2)
+        version: 2.1.5(@types/node@22.9.0)(jsdom@25.0.1)(sass@1.108.2)(terser@5.51.3)
 
   apps/aviator-crash:
     dependencies:
@@ -255,7 +256,7 @@ importers:
         version: 0.11.4
       vitest:
         specifier: 2.1.5
-        version: 2.1.5(@types/node@22.9.0)(jsdom@25.0.1)(sass@1.108.2)(terser@5.51.2)
+        version: 2.1.5(@types/node@22.9.0)(jsdom@25.0.1)(sass@1.108.2)(terser@5.51.3)
       webpack:
         specifier: ^5.79.0
         version: 5.112.2(postcss@8.5.33)
@@ -310,7 +311,7 @@ importers:
         version: 5.6.3
       vitest:
         specifier: 2.1.5
-        version: 2.1.5(@types/node@22.9.0)(jsdom@25.0.1)(sass@1.108.2)(terser@5.51.2)
+        version: 2.1.5(@types/node@22.9.0)(jsdom@25.0.1)(sass@1.108.2)(terser@5.51.3)
 
   apps/web:
     dependencies:
@@ -407,7 +408,7 @@ importers:
         version: 18.3.1
       '@vitejs/plugin-react':
         specifier: 4.3.1
-        version: 4.3.1(vite@5.4.8(@types/node@22.9.0)(sass@1.108.2)(terser@5.51.2))
+        version: 4.3.1(vite@5.4.8(@types/node@22.9.0)(sass@1.108.2)(terser@5.51.3))
       autoprefixer:
         specifier: 10.4.20
         version: 10.4.20(postcss@8.5.33)
@@ -428,13 +429,13 @@ importers:
         version: 5.6.3
       vite:
         specifier: 5.4.8
-        version: 5.4.8(@types/node@22.9.0)(sass@1.108.2)(terser@5.51.2)
+        version: 5.4.8(@types/node@22.9.0)(sass@1.108.2)(terser@5.51.3)
       vite-plugin-javascript-obfuscator:
         specifier: ^3.1.0
         version: 3.1.0
       vitest:
         specifier: 2.1.5
-        version: 2.1.5(@types/node@22.9.0)(jsdom@25.0.1)(sass@1.108.2)(terser@5.51.2)
+        version: 2.1.5(@types/node@22.9.0)(jsdom@25.0.1)(sass@1.108.2)(terser@5.51.3)
 
   packages/config:
     dependencies:
@@ -472,7 +473,7 @@ importers:
         version: 5.6.3
       vitest:
         specifier: 2.1.5
-        version: 2.1.5(@types/node@22.9.0)(jsdom@25.0.1)(sass@1.108.2)(terser@5.51.2)
+        version: 2.1.5(@types/node@22.9.0)(jsdom@25.0.1)(sass@1.108.2)(terser@5.51.3)
 
   packages/event-bus:
     dependencies:
@@ -517,7 +518,7 @@ importers:
         version: 5.6.3
       vitest:
         specifier: 2.1.5
-        version: 2.1.5(@types/node@22.9.0)(jsdom@25.0.1)(sass@1.108.2)(terser@5.51.2)
+        version: 2.1.5(@types/node@22.9.0)(jsdom@25.0.1)(sass@1.108.2)(terser@5.51.3)
 
   services/admin-risk:
     dependencies:
@@ -587,7 +588,7 @@ importers:
         version: 5.6.3
       vitest:
         specifier: 2.1.5
-        version: 2.1.5(@types/node@20.16.10)(jsdom@25.0.1)(sass@1.108.2)(terser@5.51.2)
+        version: 2.1.5(@types/node@20.16.10)(jsdom@25.0.1)(sass@1.108.2)(terser@5.51.3)
 
   services/api-gateway:
     dependencies:
@@ -645,7 +646,7 @@ importers:
         version: 5.6.3
       vitest:
         specifier: 2.1.5
-        version: 2.1.5(@types/node@20.16.10)(jsdom@25.0.1)(sass@1.108.2)(terser@5.51.2)
+        version: 2.1.5(@types/node@20.16.10)(jsdom@25.0.1)(sass@1.108.2)(terser@5.51.3)
 
   services/auth:
     dependencies:
@@ -706,7 +707,7 @@ importers:
         version: 5.6.3
       vitest:
         specifier: 2.1.5
-        version: 2.1.5(@types/node@20.16.10)(jsdom@25.0.1)(sass@1.108.2)(terser@5.51.2)
+        version: 2.1.5(@types/node@20.16.10)(jsdom@25.0.1)(sass@1.108.2)(terser@5.51.3)
 
   services/chat:
     dependencies:
@@ -758,7 +759,7 @@ importers:
         version: 5.6.3
       vitest:
         specifier: 2.1.5
-        version: 2.1.5(@types/node@20.16.10)(jsdom@25.0.1)(sass@1.108.2)(terser@5.51.2)
+        version: 2.1.5(@types/node@20.16.10)(jsdom@25.0.1)(sass@1.108.2)(terser@5.51.3)
 
   services/codenames:
     dependencies:
@@ -810,7 +811,7 @@ importers:
         version: 5.6.3
       vitest:
         specifier: 2.1.5
-        version: 2.1.5(@types/node@20.16.10)(jsdom@25.0.1)(sass@1.108.2)(terser@5.51.2)
+        version: 2.1.5(@types/node@20.16.10)(jsdom@25.0.1)(sass@1.108.2)(terser@5.51.3)
 
   services/game:
     dependencies:
@@ -862,7 +863,7 @@ importers:
         version: 5.6.3
       vitest:
         specifier: 2.1.9
-        version: 2.1.9(@types/node@20.16.10)(jsdom@25.0.1)(sass@1.108.2)(terser@5.51.2)
+        version: 2.1.9(@types/node@20.16.10)(jsdom@25.0.1)(sass@1.108.2)(terser@5.51.3)
 
   services/game-engine:
     dependencies:
@@ -914,7 +915,7 @@ importers:
         version: 5.6.3
       vitest:
         specifier: 2.1.5
-        version: 2.1.5(@types/node@20.16.10)(jsdom@25.0.1)(sass@1.108.2)(terser@5.51.2)
+        version: 2.1.5(@types/node@20.16.10)(jsdom@25.0.1)(sass@1.108.2)(terser@5.51.3)
 
   services/gin-rummy:
     dependencies:
@@ -966,7 +967,7 @@ importers:
         version: 5.6.3
       vitest:
         specifier: 2.1.5
-        version: 2.1.5(@types/node@20.16.10)(jsdom@25.0.1)(sass@1.108.2)(terser@5.51.2)
+        version: 2.1.5(@types/node@20.16.10)(jsdom@25.0.1)(sass@1.108.2)(terser@5.51.3)
 
   services/history:
     dependencies:
@@ -1018,7 +1019,7 @@ importers:
         version: 5.6.3
       vitest:
         specifier: 2.1.5
-        version: 2.1.5(@types/node@20.16.10)(jsdom@25.0.1)(sass@1.108.2)(terser@5.51.2)
+        version: 2.1.5(@types/node@20.16.10)(jsdom@25.0.1)(sass@1.108.2)(terser@5.51.3)
 
   services/leaderboard:
     dependencies:
@@ -1067,7 +1068,7 @@ importers:
         version: 5.6.3
       vitest:
         specifier: 2.1.5
-        version: 2.1.5(@types/node@20.16.10)(jsdom@25.0.1)(sass@1.108.2)(terser@5.51.2)
+        version: 2.1.5(@types/node@20.16.10)(jsdom@25.0.1)(sass@1.108.2)(terser@5.51.3)
 
   services/ota:
     dependencies:
@@ -1119,7 +1120,7 @@ importers:
         version: 5.6.3
       vitest:
         specifier: 2.1.5
-        version: 2.1.5(@types/node@20.16.10)(jsdom@25.0.1)(sass@1.108.2)(terser@5.51.2)
+        version: 2.1.5(@types/node@20.16.10)(jsdom@25.0.1)(sass@1.108.2)(terser@5.51.3)
 
   services/payment:
     dependencies:
@@ -1171,7 +1172,7 @@ importers:
         version: 5.6.3
       vitest:
         specifier: 2.1.5
-        version: 2.1.5(@types/node@20.16.10)(jsdom@25.0.1)(sass@1.108.2)(terser@5.51.2)
+        version: 2.1.5(@types/node@20.16.10)(jsdom@25.0.1)(sass@1.108.2)(terser@5.51.3)
 
   services/personalization:
     dependencies:
@@ -1214,7 +1215,7 @@ importers:
         version: 5.6.3
       vitest:
         specifier: 2.1.5
-        version: 2.1.5(@types/node@20.16.10)(jsdom@25.0.1)(sass@1.108.2)(terser@5.51.2)
+        version: 2.1.5(@types/node@20.16.10)(jsdom@25.0.1)(sass@1.108.2)(terser@5.51.3)
 
   services/pictionary:
     dependencies:
@@ -1266,7 +1267,7 @@ importers:
         version: 5.6.3
       vitest:
         specifier: 2.1.5
-        version: 2.1.5(@types/node@20.16.10)(jsdom@25.0.1)(sass@1.108.2)(terser@5.51.2)
+        version: 2.1.5(@types/node@20.16.10)(jsdom@25.0.1)(sass@1.108.2)(terser@5.51.3)
 
   services/promotions:
     dependencies:
@@ -1315,7 +1316,7 @@ importers:
         version: 5.6.3
       vitest:
         specifier: 2.1.9
-        version: 2.1.9(@types/node@20.16.10)(jsdom@25.0.1)(sass@1.108.2)(terser@5.51.2)
+        version: 2.1.9(@types/node@20.16.10)(jsdom@25.0.1)(sass@1.108.2)(terser@5.51.3)
 
   services/realtime:
     dependencies:
@@ -1370,7 +1371,7 @@ importers:
         version: 5.6.3
       vitest:
         specifier: 2.1.5
-        version: 2.1.5(@types/node@20.16.10)(jsdom@25.0.1)(sass@1.108.2)(terser@5.51.2)
+        version: 2.1.5(@types/node@20.16.10)(jsdom@25.0.1)(sass@1.108.2)(terser@5.51.3)
 
   services/referral:
     dependencies:
@@ -1422,7 +1423,7 @@ importers:
         version: 5.6.3
       vitest:
         specifier: 2.1.5
-        version: 2.1.5(@types/node@20.16.10)(jsdom@25.0.1)(sass@1.108.2)(terser@5.51.2)
+        version: 2.1.5(@types/node@20.16.10)(jsdom@25.0.1)(sass@1.108.2)(terser@5.51.3)
 
   services/responsible-gaming:
     dependencies:
@@ -1471,7 +1472,7 @@ importers:
         version: 5.6.3
       vitest:
         specifier: 2.1.5
-        version: 2.1.5(@types/node@20.16.10)(jsdom@25.0.1)(sass@1.108.2)(terser@5.51.2)
+        version: 2.1.5(@types/node@20.16.10)(jsdom@25.0.1)(sass@1.108.2)(terser@5.51.3)
 
   services/rewards:
     dependencies:
@@ -1520,7 +1521,7 @@ importers:
         version: 5.6.3
       vitest:
         specifier: 2.1.5
-        version: 2.1.5(@types/node@20.16.10)(jsdom@25.0.1)(sass@1.108.2)(terser@5.51.2)
+        version: 2.1.5(@types/node@20.16.10)(jsdom@25.0.1)(sass@1.108.2)(terser@5.51.3)
 
   services/tournaments:
     dependencies:
@@ -1569,7 +1570,7 @@ importers:
         version: 5.6.3
       vitest:
         specifier: 2.1.5
-        version: 2.1.5(@types/node@20.16.10)(jsdom@25.0.1)(sass@1.108.2)(terser@5.51.2)
+        version: 2.1.5(@types/node@20.16.10)(jsdom@25.0.1)(sass@1.108.2)(terser@5.51.3)
 
   services/vip:
     dependencies:
@@ -1621,7 +1622,7 @@ importers:
         version: 5.6.3
       vitest:
         specifier: 2.1.5
-        version: 2.1.5(@types/node@20.16.10)(jsdom@25.0.1)(sass@1.108.2)(terser@5.51.2)
+        version: 2.1.5(@types/node@20.16.10)(jsdom@25.0.1)(sass@1.108.2)(terser@5.51.3)
 
   services/wallet:
     dependencies:
@@ -1673,7 +1674,7 @@ importers:
         version: 5.6.3
       vitest:
         specifier: 2.1.5
-        version: 2.1.5(@types/node@20.16.10)(jsdom@25.0.1)(sass@1.108.2)(terser@5.51.2)
+        version: 2.1.5(@types/node@20.16.10)(jsdom@25.0.1)(sass@1.108.2)(terser@5.51.3)
 
 packages:
 
@@ -9291,8 +9292,8 @@ packages:
       uglify-js:
         optional: true
 
-  terser@5.51.2:
-    resolution: {integrity: sha512-bWnjSNscmuI+GJze6ZupnHP8G/cTcsJF+bXCeQknk2SHQsgbNJnLrqiH9jZ2W4STPVXH2mDKKRX3iwPhc9Cn/Q==}
+  terser@5.51.3:
+    resolution: {integrity: sha512-j5jPZZ6Sz0Eg2unusKhdRzUhUlHXJ3Bw2AkIXyJ6AqajWwihUlZOdJS+KSnZzmtVk6mFGdm3hHg0+M2sgyEz5Q==}
     engines: {node: '>=10'}
     hasBin: true
 
@@ -9709,7 +9710,7 @@ packages:
       sass-embedded: '*'
       stylus: '*'
       sugarss: '*'
-      terser: ^5.4.0
+      terser: 5.51.3
     peerDependenciesMeta:
       '@types/node':
         optional: true
@@ -13032,14 +13033,14 @@ snapshots:
 
   '@ungap/structured-clone@1.4.0': {}
 
-  '@vitejs/plugin-react@4.3.1(vite@5.4.8(@types/node@22.9.0)(sass@1.108.2)(terser@5.51.2))':
+  '@vitejs/plugin-react@4.3.1(vite@5.4.8(@types/node@22.9.0)(sass@1.108.2)(terser@5.51.3))':
     dependencies:
       '@babel/core': 7.29.7
       '@babel/plugin-transform-react-jsx-self': 7.29.7(@babel/core@7.29.7)
       '@babel/plugin-transform-react-jsx-source': 7.29.7(@babel/core@7.29.7)
       '@types/babel__core': 7.20.5
       react-refresh: 0.14.2
-      vite: 5.4.8(@types/node@22.9.0)(sass@1.108.2)(terser@5.51.2)
+      vite: 5.4.8(@types/node@22.9.0)(sass@1.108.2)(terser@5.51.3)
     transitivePeerDependencies:
       - supports-color
 
@@ -13057,21 +13058,21 @@ snapshots:
       chai: 5.3.3
       tinyrainbow: 1.2.0
 
-  '@vitest/mocker@2.1.5(vite@5.4.8(@types/node@22.9.0)(sass@1.108.2)(terser@5.51.2))':
+  '@vitest/mocker@2.1.5(vite@5.4.8(@types/node@22.9.0)(sass@1.108.2)(terser@5.51.3))':
     dependencies:
       '@vitest/spy': 2.1.5
       estree-walker: 3.0.3
       magic-string: 0.30.21
     optionalDependencies:
-      vite: 5.4.8(@types/node@22.9.0)(sass@1.108.2)(terser@5.51.2)
+      vite: 5.4.8(@types/node@22.9.0)(sass@1.108.2)(terser@5.51.3)
 
-  '@vitest/mocker@2.1.9(vite@5.4.8(@types/node@20.16.10)(sass@1.108.2)(terser@5.51.2))':
+  '@vitest/mocker@2.1.9(vite@5.4.8(@types/node@20.16.10)(sass@1.108.2)(terser@5.51.3))':
     dependencies:
       '@vitest/spy': 2.1.9
       estree-walker: 3.0.3
       magic-string: 0.30.21
     optionalDependencies:
-      vite: 5.4.8(@types/node@20.16.10)(sass@1.108.2)(terser@5.51.2)
+      vite: 5.4.8(@types/node@20.16.10)(sass@1.108.2)(terser@5.51.3)
 
   '@vitest/pretty-format@2.1.5':
     dependencies:
@@ -15750,7 +15751,7 @@ snapshots:
       he: 1.2.0
       param-case: 3.0.4
       relateurl: 0.2.7
-      terser: 5.51.2
+      terser: 5.51.3
 
   html-webpack-plugin@5.6.8(webpack@5.112.2(postcss@8.5.33)):
     dependencies:
@@ -17077,7 +17078,7 @@ snapshots:
     dependencies:
       jest-worker: 27.5.1
       schema-utils: 4.8.3(webpack@5.112.2(postcss@8.5.33))
-      terser: 5.51.2
+      terser: 5.51.3
       webpack: 5.112.2(postcss@8.5.33)
     optionalDependencies:
       postcss: 8.5.33
@@ -18587,7 +18588,7 @@ snapshots:
       jest-worker: 26.6.2
       rollup: 2.80.0
       serialize-javascript: 7.1.4
-      terser: 5.51.2
+      terser: 5.51.3
 
   rollup@2.80.0:
     optionalDependencies:
@@ -19319,12 +19320,12 @@ snapshots:
       '@jridgewell/trace-mapping': 0.3.31
       jest-worker: 27.5.1
       schema-utils: 4.8.3(webpack@5.112.2(postcss@8.5.33))
-      terser: 5.51.2
+      terser: 5.51.3
       webpack: 5.112.2(postcss@8.5.33)
     optionalDependencies:
       postcss: 8.5.33
 
-  terser@5.51.2:
+  terser@5.51.3:
     dependencies:
       '@jridgewell/source-map': 0.3.11
       acorn: 8.18.0
@@ -19707,13 +19708,13 @@ snapshots:
 
   vary@1.1.2: {}
 
-  vite-node@2.1.5(@types/node@20.16.10)(sass@1.108.2)(terser@5.51.2):
+  vite-node@2.1.5(@types/node@20.16.10)(sass@1.108.2)(terser@5.51.3):
     dependencies:
       cac: 6.7.14
       debug: 4.4.3
       es-module-lexer: 1.7.0
       pathe: 1.1.2
-      vite: 5.4.8(@types/node@20.16.10)(sass@1.108.2)(terser@5.51.2)
+      vite: 5.4.8(@types/node@20.16.10)(sass@1.108.2)(terser@5.51.3)
     transitivePeerDependencies:
       - '@types/node'
       - less
@@ -19725,13 +19726,13 @@ snapshots:
       - supports-color
       - terser
 
-  vite-node@2.1.5(@types/node@22.9.0)(sass@1.108.2)(terser@5.51.2):
+  vite-node@2.1.5(@types/node@22.9.0)(sass@1.108.2)(terser@5.51.3):
     dependencies:
       cac: 6.7.14
       debug: 4.4.3
       es-module-lexer: 1.7.0
       pathe: 1.1.2
-      vite: 5.4.8(@types/node@22.9.0)(sass@1.108.2)(terser@5.51.2)
+      vite: 5.4.8(@types/node@22.9.0)(sass@1.108.2)(terser@5.51.3)
     transitivePeerDependencies:
       - '@types/node'
       - less
@@ -19743,13 +19744,13 @@ snapshots:
       - supports-color
       - terser
 
-  vite-node@2.1.9(@types/node@20.16.10)(sass@1.108.2)(terser@5.51.2):
+  vite-node@2.1.9(@types/node@20.16.10)(sass@1.108.2)(terser@5.51.3):
     dependencies:
       cac: 6.7.14
       debug: 4.4.3
       es-module-lexer: 1.7.0
       pathe: 1.1.2
-      vite: 5.4.8(@types/node@20.16.10)(sass@1.108.2)(terser@5.51.2)
+      vite: 5.4.8(@types/node@20.16.10)(sass@1.108.2)(terser@5.51.3)
     transitivePeerDependencies:
       - '@types/node'
       - less
@@ -19766,7 +19767,7 @@ snapshots:
       anymatch: 3.1.3
       javascript-obfuscator: 4.2.2
 
-  vite@5.4.8(@types/node@20.16.10)(sass@1.108.2)(terser@5.51.2):
+  vite@5.4.8(@types/node@20.16.10)(sass@1.108.2)(terser@5.51.3):
     dependencies:
       esbuild: 0.28.2
       postcss: 8.5.33
@@ -19775,9 +19776,9 @@ snapshots:
       '@types/node': 20.16.10
       fsevents: 2.3.3
       sass: 1.108.2
-      terser: 5.51.2
+      terser: 5.51.3
 
-  vite@5.4.8(@types/node@22.9.0)(sass@1.108.2)(terser@5.51.2):
+  vite@5.4.8(@types/node@22.9.0)(sass@1.108.2)(terser@5.51.3):
     dependencies:
       esbuild: 0.28.2
       postcss: 8.5.33
@@ -19786,12 +19787,12 @@ snapshots:
       '@types/node': 22.9.0
       fsevents: 2.3.3
       sass: 1.108.2
-      terser: 5.51.2
+      terser: 5.51.3
 
-  vitest@2.1.5(@types/node@20.16.10)(jsdom@25.0.1)(sass@1.108.2)(terser@5.51.2):
+  vitest@2.1.5(@types/node@20.16.10)(jsdom@25.0.1)(sass@1.108.2)(terser@5.51.3):
     dependencies:
       '@vitest/expect': 2.1.5
-      '@vitest/mocker': 2.1.5(vite@5.4.8(@types/node@22.9.0)(sass@1.108.2)(terser@5.51.2))
+      '@vitest/mocker': 2.1.5(vite@5.4.8(@types/node@22.9.0)(sass@1.108.2)(terser@5.51.3))
       '@vitest/pretty-format': 2.1.9
       '@vitest/runner': 2.1.5
       '@vitest/snapshot': 2.1.5
@@ -19807,8 +19808,8 @@ snapshots:
       tinyexec: 0.3.2
       tinypool: 1.1.1
       tinyrainbow: 1.2.0
-      vite: 5.4.8(@types/node@20.16.10)(sass@1.108.2)(terser@5.51.2)
-      vite-node: 2.1.5(@types/node@20.16.10)(sass@1.108.2)(terser@5.51.2)
+      vite: 5.4.8(@types/node@20.16.10)(sass@1.108.2)(terser@5.51.3)
+      vite-node: 2.1.5(@types/node@20.16.10)(sass@1.108.2)(terser@5.51.3)
       why-is-node-running: 2.3.0
     optionalDependencies:
       '@types/node': 20.16.10
@@ -19824,10 +19825,10 @@ snapshots:
       - supports-color
       - terser
 
-  vitest@2.1.5(@types/node@22.9.0)(jsdom@25.0.1)(sass@1.108.2)(terser@5.51.2):
+  vitest@2.1.5(@types/node@22.9.0)(jsdom@25.0.1)(sass@1.108.2)(terser@5.51.3):
     dependencies:
       '@vitest/expect': 2.1.5
-      '@vitest/mocker': 2.1.5(vite@5.4.8(@types/node@22.9.0)(sass@1.108.2)(terser@5.51.2))
+      '@vitest/mocker': 2.1.5(vite@5.4.8(@types/node@22.9.0)(sass@1.108.2)(terser@5.51.3))
       '@vitest/pretty-format': 2.1.9
       '@vitest/runner': 2.1.5
       '@vitest/snapshot': 2.1.5
@@ -19843,8 +19844,8 @@ snapshots:
       tinyexec: 0.3.2
       tinypool: 1.1.1
       tinyrainbow: 1.2.0
-      vite: 5.4.8(@types/node@22.9.0)(sass@1.108.2)(terser@5.51.2)
-      vite-node: 2.1.5(@types/node@22.9.0)(sass@1.108.2)(terser@5.51.2)
+      vite: 5.4.8(@types/node@22.9.0)(sass@1.108.2)(terser@5.51.3)
+      vite-node: 2.1.5(@types/node@22.9.0)(sass@1.108.2)(terser@5.51.3)
       why-is-node-running: 2.3.0
     optionalDependencies:
       '@types/node': 22.9.0
@@ -19860,10 +19861,10 @@ snapshots:
       - supports-color
       - terser
 
-  vitest@2.1.9(@types/node@20.16.10)(jsdom@25.0.1)(sass@1.108.2)(terser@5.51.2):
+  vitest@2.1.9(@types/node@20.16.10)(jsdom@25.0.1)(sass@1.108.2)(terser@5.51.3):
     dependencies:
       '@vitest/expect': 2.1.9
-      '@vitest/mocker': 2.1.9(vite@5.4.8(@types/node@20.16.10)(sass@1.108.2)(terser@5.51.2))
+      '@vitest/mocker': 2.1.9(vite@5.4.8(@types/node@20.16.10)(sass@1.108.2)(terser@5.51.3))
       '@vitest/pretty-format': 2.1.9
       '@vitest/runner': 2.1.9
       '@vitest/snapshot': 2.1.9
@@ -19879,8 +19880,8 @@ snapshots:
       tinyexec: 0.3.2
       tinypool: 1.1.1
       tinyrainbow: 1.2.0
-      vite: 5.4.8(@types/node@20.16.10)(sass@1.108.2)(terser@5.51.2)
-      vite-node: 2.1.9(@types/node@20.16.10)(sass@1.108.2)(terser@5.51.2)
+      vite: 5.4.8(@types/node@20.16.10)(sass@1.108.2)(terser@5.51.3)
+      vite-node: 2.1.9(@types/node@20.16.10)(sass@1.108.2)(terser@5.51.3)
       why-is-node-running: 2.3.0
     optionalDependencies:
       '@types/node': 20.16.10
