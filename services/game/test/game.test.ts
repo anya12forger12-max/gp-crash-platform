@@ -453,6 +453,55 @@ describe("game-service routes", () => {
     await app.close();
   });
 
+  it("keeps a manual bet's second-panel marker through validation and persistence", async () => {
+    wallet = new FakeWalletClient({ [USER_ID]: "100" });
+    const { app } = await buildApp(wallet);
+    const serverSeed = await repo.createServerSeed(seed);
+    const roundId = "20202020-0000-4000-8000-000000000001";
+    await redis.hset(ROUND_CURRENT_KEY, {
+      roundId,
+      game: "crash",
+      status: "waiting",
+      roundNumber: "1",
+      serverSeedHash: serverSeed.seedHash,
+      startsAt: new Date(Date.now() + 5000).toISOString(),
+      startedAt: "",
+      crashPoint: "2",
+      multiplier: "",
+    });
+    const res = await app.inject({
+      method: "POST",
+      url: "/internal/bets/place",
+      headers: svc,
+      payload: {
+        userId: USER_ID,
+        roundId,
+        amount: "10",
+        idempotencyKey: "bet-panel-abc-1",
+        panel: "s",
+      },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(repo.bets[0]!.panel).toBe("s");
+    expect(published.some((e) => e.type === "bet.placed" && e.payload.panel === "s")).toBe(true);
+
+    const malformed = await app.inject({
+      method: "POST",
+      url: "/internal/bets/place",
+      headers: svc,
+      payload: {
+        userId: USER_ID,
+        roundId,
+        amount: "10",
+        idempotencyKey: "bet-panel-abc-2",
+        panel: "third",
+      },
+    });
+    expect(malformed.statusCode).toBe(400);
+    expect(repo.bets).toHaveLength(1);
+    await app.close();
+  });
+
   it("replays the same idempotency key without a second debit", async () => {
     wallet = new FakeWalletClient({ [USER_ID]: "100" });
     const { app } = await buildApp(wallet);

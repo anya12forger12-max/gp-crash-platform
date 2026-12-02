@@ -52,6 +52,8 @@ export interface GameClient {
     amount: string;
     autoCashout?: string;
     idempotencyKey: string;
+    /** Optional dual-panel marker; legacy callers stay on `f`. */
+    panel?: "f" | "s";
   }): Promise<BetPlaceResult>;
   cashoutBet(input: { betId: string; userId: string }): Promise<BetPlaceResult>;
   cancelBet(input: { betId: string; userId: string }): Promise<BetPlaceResult>;

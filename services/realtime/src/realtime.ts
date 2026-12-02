@@ -28,12 +28,14 @@ import {
 import { allowedOrigin, parseOrigins } from "./cors.js";
 import type { RealtimeEnv } from "./env.js";
 import { HttpGameClient, isValidAmount, isValidBetId, type GameClient } from "./game-client.js";
+import { createRealtimeMetrics, type RealtimeMetrics } from "./metrics.js";
 import {
   PROTOCOL_EVENT,
   ReqIdCache,
   buildCrashFrame,
   buildSnapshotFrame,
   deriveIdempotencyKey,
+  isUuidV4,
   parseClientFrame,
   serverFrame,
   type ParsedClientFrame,
@@ -192,6 +194,8 @@ export interface RealtimeOptions {
   now?: () => number;
   /** Injectable for the Aviator adapter's read-only Auth/Wallet hydration. */
   fetchImpl?: typeof fetch;
+  /** Shared metrics registry; tests can inject one and assert per-node deltas. */
+  metrics?: RealtimeMetrics;
   /** Injectable cross-instance state replication (tests can use an in-memory bus). */
   stateFanout?: LegacyStateFanout;
   logger?: { info: (o: unknown, m?: string) => void; warn: (o: unknown, m?: string) => void; error: (o: unknown, m?: string) => void; debug: (o: unknown, m?: string) => void };
@@ -230,8 +234,18 @@ export function anonFor(userId: string): string {
 /** Best-effort correlation id for malformed frames that still deserve an answer. */
 function protocolReqId(raw: unknown): string | undefined {
   if (typeof raw !== "object" || raw === null) return undefined;
-  const value = (raw as { reqId?: unknown }).reqId;
+  const record = raw as { reqId?: unknown; data?: unknown };
+  const data = typeof record.data === "object" && record.data !== null
+    ? (record.data as { reqId?: unknown })
+    : undefined;
+  const value = record.reqId ?? data?.reqId;
   return typeof value === "string" && value.length > 0 && value.length <= 128 ? value : undefined;
+}
+
+/** Identity verified by the gateway before it dialled this service. */
+function gatewayUserId(headers: Record<string, unknown>): string | undefined {
+  const value = headers["x-gateway-user-id"];
+  return typeof value === "string" && value.length > 0 ? value : undefined;
 }
 
 const LEGACY_STATE_CHANNEL = "aviator:state";
@@ -274,6 +288,7 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
   const { env, game, eventBus } = opts;
   const now = opts.now ?? (() => Date.now());
   const log = opts.logger ?? console;
+  const metrics = opts.metrics ?? createRealtimeMetrics();
   const fetchImpl = opts.fetchImpl ?? fetch;
   const feed = new BoundedFeed(env.FEED_MAX);
   const chatHistory: Array<{ username: string; text: string; at: number }> = [];
@@ -325,6 +340,11 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
       ? new Server(opts.httpServer, { cors: socketCors })
       : new Server({ cors: socketCors });
 
+  /** Gauge is derived from Socket.io's room membership, never incremented by hand. */
+  const syncRoomGauge = (): void => {
+    metrics.activeSockets(GAME_ROOM, io.sockets.adapter.rooms.get(GAME_ROOM)?.size ?? 0);
+  };
+
   /**
    * The legacy Aviator client translates game frames, not platform rules: it
    * dials a single socket without a handshake token and authenticates later
@@ -348,13 +368,25 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
 
   // ---- authentication and player-protection on handshake ----
   io.use(async (socket, next) => {
-    const token = socket.handshake.auth?.token
-      ?? socket.handshake.query?.token
-      ?? tokenFromGatewayHeader(socket.handshake.headers as Record<string, unknown>);
+    const headers = socket.handshake.headers as Record<string, unknown>;
+    const verifiedGatewayId = gatewayUserId(headers);
+    const gatewayToken = tokenFromGatewayHeader(headers);
+    // The gateway authenticated the upgrade before dialling us. Its header wins
+    // over any token in the Socket.IO packet, which the raw relay cannot vet.
+    const token = gatewayToken
+      ?? socket.handshake.auth?.token
+      ?? socket.handshake.query?.token;
     // The marker, not the presence of a token, decides which protocol this
     // socket speaks. A legacy client that echoes a token in its handshake still
-    // authenticates with `enterRoom`, like the original app does.
+    // authenticates with `enterRoom`, like the original app does. The gateway
+    // never attaches its auth headers to a legacy upgrade, so their presence
+    // with `aviator=1` means someone tried to downgrade a canonical socket.
     if (socket.handshake.query?.aviator === "1") {
+      if (gatewayToken || verifiedGatewayId) {
+        return next(Object.assign(new Error("legacy marker on authenticated socket"), {
+          data: { code: ERROR_CODES.UNAUTHORIZED },
+        }));
+      }
       if (pendingLegacyCount >= env.MAX_PENDING_LEGACY_SOCKETS) {
         log.warn(
           { socketId: socket.id, pendingLegacyCount, max: env.MAX_PENDING_LEGACY_SOCKETS },
@@ -381,6 +413,10 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
             ? "TOKEN_EXPIRED"
             : ERROR_CODES.UNAUTHORIZED;
       return next(Object.assign(new Error(verdict.reason), { data: { code } }));
+    }
+    if (verifiedGatewayId && verifiedGatewayId !== verdict.identity.userId) {
+      log.warn({ socketId: socket.id, verifiedGatewayId, tokenUserId: verdict.identity.userId }, "refusing socket: identity mismatch");
+      return next(Object.assign(new Error("identity mismatch"), { data: { code: ERROR_CODES.UNAUTHORIZED } }));
     }
     // A signed token is not a live session: logout, password reset and
     // suspension delete `session:<sid>`, and a stolen socket token must die
@@ -438,6 +474,8 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
   });
 
   io.on("connection", (socket) => {
+    metrics.socketOpened();
+    syncRoomGauge();
     // A legacy socket has no identity until `enterRoom` supplies a valid cert.
     const identity = socket.data.identity as SocketIdentity | undefined;
     const avatar = identity?.userId ?? `pending:${socket.id}`;
@@ -476,6 +514,7 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
     socket.on("disconnect", () => {
       clearInterval(heartbeat);
       socket.offAny(onAny);
+      syncRoomGauge();
     });
 
     /**
@@ -509,20 +548,21 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
       env.SOCKET_EVENTS_WINDOW_MS,
       now,
     );
-    const withinBudget = (ack?: Ack): boolean => {
+    const withinBudget = (ack?: Ack, socketOnly = false): boolean => {
       if (budget.take()) return true;
       /**
        * Refused on the channel the client already handles, not a new event name.
        *
        * Emitting an undeclared `server:error` would leave the web client with a frame it
        * does not subscribe to, so the player would see nothing at all when they tripped
-       * the ceiling -- silence is a bad way to say "slow down".
+       * the ceiling -- silence is a bad way to say "slow down". A protocol refusal is
+       * answered on the originating socket only: broadcasting `bet:rejected` to every
+       * sibling socket of this user would blame a panel that sent nothing.
        */
       const reason = "too many requests on this connection";
-      io.to(`user:${avatar}`).emit(SERVER_EVENTS.betRejected, {
-        reason,
-        code: ERROR_CODES.RATE_LIMITED,
-      });
+      const payload = { reason, code: ERROR_CODES.RATE_LIMITED };
+      if (socketOnly) socket.emit(SERVER_EVENTS.betRejected, payload);
+      else io.to(`user:${avatar}`).emit(SERVER_EVENTS.betRejected, payload);
       if (typeof ack === "function") ack({ ok: false, reason, code: ERROR_CODES.RATE_LIMITED });
       return false;
     };
@@ -627,6 +667,7 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
     // ---- canonical socket: authenticated on handshake ----
     const player = identity as SocketIdentity;
     void socket.join(GAME_ROOM);
+    syncRoomGauge();
     void socket.join(`user:${player.userId}`);
 
     socket.emit(SERVER_EVENTS.hello, {
@@ -642,7 +683,6 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
      * before any of this code runs, so the old client contract stays untouched.
      */
     const protocolCache = new ReqIdCache<ProtocolReply>();
-    let cachedProtocolSnapshot: ProtocolServerFrame | null = null;
 
     const sendProtocolFrames = (frames: ProtocolServerFrame[], ack?: (r: unknown) => void): unknown => {
       for (const frame of frames) socket.emit(PROTOCOL_EVENT, frame);
@@ -657,28 +697,28 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
     const loadSnapshot = async (): Promise<{ snapshot: RoundSnapshotPayload | null; balance?: string }> => {
       const snapshot = (await game.getSnapshot?.(player.userId)) ?? null;
       let balance = snapshot?.balance;
-      if (snapshot && balance === undefined) {
+      if (balance === undefined) {
         // Only the socket's own authenticated user id is used for this private
-        // read; never emit the result to the shared game room.
-        const res = await fetchImpl(
-          `${env.WALLET_URL}/internal/wallet/balances/${encodeURIComponent(player.userId)}`,
-          {
-            headers: { "x-service-token": walletServiceToken(env) },
-            signal: AbortSignal.timeout(3000),
-          },
-        );
-        if (res.ok) {
-          const body = (await res.json()) as { data?: { balance?: string } };
-          if (typeof body.data?.balance === "string") balance = body.data.balance;
+        // read; never emit the result to the shared game room. An idle round
+        // still needs the player's balance in a full snapshot. A Wallet outage
+        // degrades the frame to `balance: "0"` rather than losing the snapshot.
+        try {
+          const res = await fetchImpl(
+            `${env.WALLET_URL}/internal/wallet/balances/${encodeURIComponent(player.userId)}`,
+            {
+              headers: { "x-service-token": walletServiceToken(env) },
+              signal: AbortSignal.timeout(3000),
+            },
+          );
+          if (res.ok) {
+            const body = (await res.json()) as { data?: { balance?: string } };
+            if (typeof body.data?.balance === "string") balance = body.data.balance;
+          }
+        } catch (err) {
+          log.warn({ err, userId: player.userId }, "wallet balance hydration failed");
         }
       }
       return { snapshot, balance };
-    };
-
-    const publishProtocolSnapshot = (snapshot: RoundSnapshotPayload | null, balance?: string): ProtocolServerFrame => {
-      const frame = buildSnapshotFrame(snapshot, balance, now());
-      cachedProtocolSnapshot = frame;
-      return frame;
     };
 
     // An authoritative snapshot for this player, sent on every connect and every
@@ -687,9 +727,10 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
     void (async () => {
       try {
         const { snapshot, balance } = await loadSnapshot();
-        if (!snapshot) return;
-        socket.emit(SERVER_EVENTS.roundSnapshot, { ...snapshot, balance });
-        publishProtocolSnapshot(snapshot, balance);
+        if (snapshot) socket.emit(SERVER_EVENTS.roundSnapshot, { ...snapshot, balance });
+        // No live round is still a full snapshot. Without this frame a client
+        // that reconnects between rounds has no protocol-level state at all.
+        socket.emit(PROTOCOL_EVENT, buildSnapshotFrame(snapshot, balance, now()));
       } catch (err) {
         log.warn({ err }, "round snapshot hydration failed");
       }
@@ -733,7 +774,7 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
     socket.on(PROTOCOL_EVENT, (raw: unknown, ack?: (r: unknown) => void) => {
       lastSeen.at = now();
       const reqId = protocolReqId(raw);
-      if (!withinBudget()) {
+      if (!withinBudget(undefined, true)) {
         sendProtocolFrames(
           [serverFrame("error", { reason: "too many requests on this connection", code: ERROR_CODES.RATE_LIMITED }, reqId, false)],
           ack,
@@ -770,6 +811,13 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
       const done = new Promise<void>((resolve) => { finish = resolve; });
       const entry: ProtocolReply = { frames: [], ack: { ok: true }, done };
       if (reqId) protocolCache.set(player.userId, socket.id, reqId, entry);
+      // No answer reached the client. Remove the placeholder so a retry is not
+      // handed a cached `{ ok: true }` for a request that never completed.
+      const abandon = (): void => {
+        if (reqId) protocolCache.delete(player.userId, socket.id, reqId);
+        finish();
+      };
+
       const respond = (frames: ProtocolServerFrame[]): void => {
         entry.frames = frames;
         entry.ack = sendProtocolFrames(frames, ack);
@@ -783,19 +831,31 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
             respond([serverFrame("pong", { at: now() }, reqId, true)]);
             return;
           case "snapshot": {
-            if (cachedProtocolSnapshot) {
-              const data = cachedProtocolSnapshot.data as Record<string, unknown>;
-              respond([{ ...cachedProtocolSnapshot, ...(reqId ? { reqId } : {}), data: { ...data, serverTime: now() } }]);
-            } else {
-              const { snapshot, balance } = await loadSnapshot();
-              respond([{ ...publishProtocolSnapshot(snapshot, balance), ...(reqId ? { reqId } : {}) }]);
-            }
+            // Never replay a cached frame: balance, round status and the player's
+            // bets can all change during a long-lived socket.
+            const { snapshot, balance } = await loadSnapshot();
+            respond([{ ...buildSnapshotFrame(snapshot, balance, now()), ...(reqId ? { reqId } : {}) }]);
             return;
           }
           case "bet": {
             const roundId = typeof p.roundId === "string" ? p.roundId : "";
             const amount = typeof p.amount === "string" ? p.amount : "";
             const autoCashout = typeof p.autoCashout === "string" ? p.autoCashout : undefined;
+            const clientKey = p.idempotencyKey ?? p.key;
+            // Distinct bets must never share a deterministic fallback. Every
+            // money frame therefore needs either a reqId or an explicit key;
+            // the latter is the only value forwarded verbatim when it is UUIDv4.
+            if (!reqId && !isUuidV4(clientKey)) {
+              respond([
+                serverFrame(
+                  "bet_err",
+                  { reason: "reqId or a UUID idempotencyKey is required", code: ERROR_CODES.VALIDATION_ERROR },
+                  reqId,
+                  false,
+                ),
+              ]);
+              return;
+            }
             // A non-UUID reqId is a correlation id, never a money idempotency key.
             const idempotencyKey = deriveIdempotencyKey({
               userId: player.userId,
@@ -812,6 +872,7 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
                 amount,
                 ...(autoCashout ? { autoCashout } : {}),
                 idempotencyKey,
+                ...(p.panel === "s" || p.panel === "f" ? { panel: p.panel } : {}),
               },
               (result) => {
                 const r = result as { ok?: boolean; betId?: string; reason?: string; code?: string };
@@ -870,11 +931,11 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
              * than reporting a session failure the player did not cause.
              */
             if (frame.t === "auto_start" && !game.startAutoSession) {
-              finish();
+              abandon();
               return;
             }
             if (frame.t === "auto_stop" && !game.stopAutoSession) {
-              finish();
+              abandon();
               return;
             }
             if (frame.t === "auto_start") {
@@ -896,7 +957,7 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
                 stopRules,
               });
               if (result === null) {
-                finish();
+                abandon();
                 return;
               }
               respond(
@@ -912,7 +973,7 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
                 sessionId: session,
               });
               if (result === null) {
-                finish();
+                abandon();
                 return;
               }
               respond(
@@ -983,7 +1044,7 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
     });
 
     async function placeBet(id: SocketIdentity, raw: unknown, ack?: Ack): Promise<void> {
-      const p = (raw ?? {}) as { roundId?: string; amount?: string; autoCashout?: string; idempotencyKey?: string };
+      const p = (raw ?? {}) as { roundId?: string; amount?: string; autoCashout?: string; idempotencyKey?: string; panel?: string };
       // validate before spending an outbound call: a hostile payload must not be
       // able to occupy the handler or generate game traffic
       if (typeof p.roundId !== "string" || p.roundId.length === 0 || p.roundId.length > 64) {
@@ -1040,6 +1101,9 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
           amount: p.amount,
           autoCashout: p.autoCashout,
           idempotencyKey: p.idempotencyKey,
+          // Only a real panel id is forwarded; anything else stays on the
+          // legacy default instead of poisoning the game's enum.
+          ...(p.panel === "s" || p.panel === "f" ? { panel: p.panel } : {}),
         });
         if (result.ok) {
           io.to(`user:${id.userId}`).emit(SERVER_EVENTS.betAccepted, {

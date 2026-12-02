@@ -21,6 +21,7 @@ describe("bet.settled ingestion", () => {
         {
           betId: "bet-1",
           userId: "user-1",
+          username: "alice",
           roundId: "round-1",
           amount: "10",
           multiplier: "2.00",
@@ -34,6 +35,9 @@ describe("bet.settled ingestion", () => {
     expect(recorded).toBe(true);
     expect(repo.bets).toHaveLength(1);
     expect(repo.bets[0]?.settledAt).toBe(publishedAt);
+    // 04_REALTIME_EVENTS.md requires username on bet.settled; the masked
+    // leaderboard is meaningless if History silently stores null for it.
+    expect(repo.bets[0]?.username).toBe("alice");
   });
 
   it("ignores malformed settlements instead of writing an unusable row", async () => {

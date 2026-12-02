@@ -473,11 +473,30 @@ export function realtimeSocket(): RealtimeSocket | null {
   return activeSocket;
 }
 
-/** A fresh idempotency key per bet attempt, so a retry cannot double-place. */
+/**
+ * A fresh UUIDv4 per money attempt, so a retry cannot double-place.
+ *
+ * The value doubles as the Aviator protocol `reqId`. UUIDv4 is required here:
+ * the realtime bridge forwards a UUID key verbatim to Game, so a lost envelope
+ * reply followed by the canonical fallback replays the *same* wallet key
+ * instead of minting a second bet.
+ */
 export function newIdempotencyKey(): string {
-  const rand =
-    typeof crypto !== "undefined" && "randomUUID" in crypto
-      ? crypto.randomUUID()
-      : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
-  return `bet-${rand}`;
+  // `in` checks narrow `crypto` to `never` here: the DOM type always declares
+  // both methods, so TypeScript treats the negative branch as unreachable and
+  // the second check sees `never`. Bind the global once with an optional type
+  // so the fallback still compiles in environments without Web Crypto.
+  const webCrypto: Crypto | undefined =
+    typeof globalThis.crypto === "object" ? globalThis.crypto : undefined;
+  if (webCrypto && typeof webCrypto.randomUUID === "function") return webCrypto.randomUUID();
+  const bytes = new Uint8Array(16);
+  if (webCrypto && typeof webCrypto.getRandomValues === "function") {
+    webCrypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256);
+  }
+  bytes[6] = (bytes[6]! & 0x0f) | 0x40;
+  bytes[8] = (bytes[8]! & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }

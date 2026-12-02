@@ -479,6 +479,59 @@ describe("crash settlement durability", () => {
     });
   });
 
+  it("does not credit another user's manual bet to an auto session from its key", async () => {
+    const victim = USER_ID;
+    const attacker = "99999999-0000-4000-8000-0000000000aa";
+    const session = await h.repo.createAutoSession({
+      id: randomUUID(),
+      userId: victim,
+      panel: "f",
+      amount: "10",
+      autoCashout: null,
+      targetMultiplier: null,
+      rounds: 5,
+      stopOnLoss: false,
+      stopProfit: null,
+      balanceBelow: null,
+      singleWinAbove: null,
+      totalLossLimit: null,
+    });
+
+    const seed = await h.repo.createServerSeed("spoof-seed");
+    const roundId = randomUUID();
+    await h.repo.createRound({
+      id: roundId,
+      gameId: 1,
+      roundNumber: "1",
+      serverSeedId: seed.id,
+      seedHash: seed.seedHash,
+      clientSeed: "client",
+      nonce: "1",
+      crashPoint: "2.50",
+    });
+    await h.repo.forceRoundStatus(roundId, "running", { startedAt: new Date().toISOString() });
+    await h.repo.insertBet({
+      id: randomUUID(),
+      userId: attacker,
+      roundId,
+      gameId: 1,
+      amount: "10",
+      autoCashout: null,
+      clientSeed: "attacker",
+      nonce: "1",
+      // The attacker guesses a session id and uses it as a correlation key.
+      idempotencyKey: `auto:${session.id}:${roundId}`,
+    });
+
+    const engine = h.makeEngine({ bets: [] });
+    expect(await engine.reconcileInterruptedRounds()).toBe(true);
+    const after = (await h.repo.getAutoSession(session.id))!;
+    expect(after.profit).toBe("0.00000000");
+    expect(after.roundsPlayed).toBe(0);
+    expect(after.accountedRoundId).toBeNull();
+    expect(h.logs.some((line) => line.includes("session owner mismatch"))).toBe(true);
+  });
+
   it("reconciles an interrupted RUNNING round from Postgres with no live state", async () => {
     const { roundId, betId } = await seedRound("running");
     const wallet = new FakeWalletClient({ [USER_ID]: "100" });

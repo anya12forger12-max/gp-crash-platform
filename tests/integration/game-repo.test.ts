@@ -171,6 +171,43 @@ describe("the game repository, executed by Postgres", () => {
     expect(latest).toBe(round.roundNumber);
   });
 
+  it("releases a reconciliation claim back to RUNNING with a valid start time", async () => {
+    const game = (await pool.query<{ id: number }>("SELECT id FROM games WHERE code = $1", ["crash"])).rows[0]!;
+    const seed = await repo.createServerSeed("a7".repeat(32));
+    const round = await repo.createRound({
+      id: randomUUID(),
+      gameId: game.id,
+      serverSeedId: seed.id,
+      seedHash: seed.seedHash,
+      clientSeed: "release-lease",
+      nonce: "0",
+      crashPoint: "2.50000000",
+      roundNumber: String(Number(await repo.getLatestRoundNumber(game.id)) + 1),
+    });
+    const started = new Date(Date.now() - 30_000).toISOString();
+    await repo.setRoundStatus(round.id, "running", { startedAt: started });
+
+    // A failed reconciliation releases the lease so another worker can retry.
+    // The old code bound the literal string "now()" as startedAt, which is not
+    // a TIMESTAMPTZ: Postgres rejected the release and stuck the round in
+    // `settling` with a live lease, so no worker could ever retry it.
+    expect(await repo.claimRoundForReconciliation(round.id)).not.toBeNull();
+    await expect(repo.releaseRoundClaim(round.id, "running")).resolves.toBeUndefined();
+
+    const after = (await repo.getRound(round.id))!;
+    expect(after.status).toBe("running");
+    expect(after.startedAt).not.toBeNull();
+    expect(new Date(after.startedAt!).getTime()).toBeGreaterThan(0);
+
+    // The same literal-string defect applied to ended_at on a crashed release.
+    expect(await repo.claimRoundForReconciliation(round.id)).not.toBeNull();
+    await expect(repo.releaseRoundClaim(round.id, "crashed")).resolves.toBeUndefined();
+    const crashed = (await repo.getRound(round.id))!;
+    expect(crashed.status).toBe("crashed");
+    expect(crashed.endedAt).not.toBeNull();
+    expect(new Date(crashed.endedAt!).getTime()).toBeGreaterThan(0);
+  });
+
   it("records a bet and finds it by its idempotency key", async () => {
     const game = (await pool.query<{ id: number }>("SELECT id FROM games WHERE code = $1", ["crash"])).rows[0]!;
     const seed = await repo.createServerSeed("bc".repeat(32));

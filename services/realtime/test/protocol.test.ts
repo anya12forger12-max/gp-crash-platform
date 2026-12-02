@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import Fastify from "fastify";
 import { Server as HttpServer } from "node:http";
 import { io as ioClient, type Socket as ClientSocket } from "socket.io-client";
@@ -59,7 +59,7 @@ class FakeBus {
 class Game implements GameClient {
   calls: Array<{ kind: string; input: unknown }> = [];
   next: BetPlaceResult = { ok: true, betId: "bet-1", amount: "10", balance: "90" };
-  async getSnapshot(): Promise<RoundSnapshotPayload> { return snapshot; }
+  async getSnapshot(): Promise<RoundSnapshotPayload | null> { return snapshot; }
   async placeBet(input: unknown): Promise<BetPlaceResult> {
     this.calls.push({ kind: "place", input });
     return this.next;
@@ -372,5 +372,82 @@ describe("Aviator JSON envelope protocol", () => {
     expect(await unavailable.startAutoSession!({
       userId: "user-p", panel: "f", amount: "10", rounds: 1, stopRules: {},
     })).toBeNull();
+  });
+
+  it("honours a nested reqId and derives a distinct money key for each bet", async () => {
+    const socket = await connect();
+    const ids = ["aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"];
+    for (const reqId of ids) {
+      const reply = await request(socket, {
+        t: "bet",
+        data: { reqId, roundId: "round-1", amount: "10" },
+      });
+      expect(reply.reqId).toBe(reqId);
+      expect(reply.t).toBe("bet_ok");
+    }
+    const placed = game.calls.filter((c) => c.kind === "place");
+    expect(placed).toHaveLength(2);
+    const keys = placed.map((c) => (c.input as { idempotencyKey: string }).idempotencyKey);
+    expect(new Set(keys).size).toBe(2);
+  });
+
+  it("forwards an explicit UUID key when no reqId is present and refuses keyless bets", async () => {
+    const socket = await connect();
+    const key = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+    expect((await request(socket, { t: "bet", roundId: "round-1", amount: "10", idempotencyKey: key })).t).toBe("bet_ok");
+    expect((game.calls.find((c) => c.kind === "place")!.input as { idempotencyKey: string }).idempotencyKey).toBe(key);
+
+    const refused = await request(socket, { t: "bet", roundId: "round-1", amount: "10" });
+    expect(refused.t).toBe("bet_err");
+    expect(refused.ok).toBe(false);
+    // A refusal never reaches Game, and never mints a second wager.
+    expect(game.calls.filter((c) => c.kind === "place")).toHaveLength(1);
+  });
+
+  it("reads a fresh snapshot on every request instead of replaying a cached frame", async () => {
+    const socket = await connect();
+    let current = snapshot;
+    game.getSnapshot = async () => current;
+    const first = await request(socket, { t: "snapshot", reqId: "snap-a" });
+    expect((first.data as { round: { roundId: string } }).round.roundId).toBe("round-1");
+    current = { ...snapshot, roundId: "round-2", status: "running" };
+    const second = await request(socket, { t: "snapshot", reqId: "snap-b" });
+    expect((second.data as { round: { roundId: string; status: string } }).round).toMatchObject({
+      roundId: "round-2",
+      status: "running",
+    });
+  });
+
+  it("emits an idle snapshot on connect when no round is live", async () => {
+    game.getSnapshot = async () => null;
+    const port = (http.server.address() as { port: number }).port;
+    const socket = ioClient(`http://127.0.0.1:${port}`, {
+      auth: { token: makeToken(env.JWT_ACCESS_SECRET, "user-p") },
+      transports: ["websocket"],
+      reconnection: false,
+      forceNew: true,
+    });
+    sockets.push(socket);
+    const frame = await new Promise<ProtocolServerFrame>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error("idle snapshot timeout")), 3000);
+      socket.once(PROTOCOL_EVENT, (value: ProtocolServerFrame) => { clearTimeout(timer); resolve(value); });
+      socket.once("connect_error", (err: Error) => { clearTimeout(timer); reject(err); });
+    });
+    expect(frame.t).toBe("snapshot");
+    const data = frame.data as { round: { roundId: string | null; status: string }; balance: string };
+    expect(data.round).toMatchObject({ roundId: null, status: "idle" });
+    expect(data.balance).toBe("123.00000000");
+  });
+
+  it("does not replay a successful ack for an auto-session request that never answered", async () => {
+    const socket = await connect();
+    const attempts = vi.fn(async () => null);
+    game.startAutoSession = attempts;
+    const frame = { t: "auto_start", reqId: "auto-noop", panel: "f", amount: "10", rounds: 1 };
+    await expect(request(socket, frame, 80)).rejects.toThrow();
+    await expect(request(socket, frame, 80)).rejects.toThrow();
+    // The placeholder must be forgotten: a retry reaches Game again rather
+    // than being handed the initial `{ ok: true }` cache entry.
+    expect(attempts).toHaveBeenCalledTimes(2);
   });
 });

@@ -39,7 +39,7 @@ describe("abnormal_win risk flags", () => {
     repo.config.set("abnormal_win_multiplier_min", 50);
     await onBetSettled({ repo }, cashout);
     expect(repo.flags).toHaveLength(0);
-    await onBetSettled({ repo }, event({ ...cashout.payload, status: "lost" }));
+    await onBetSettled({ repo }, event({ ...(cashout.payload ?? {}), status: "lost" }));
     expect(repo.flags).toHaveLength(0);
   });
 });

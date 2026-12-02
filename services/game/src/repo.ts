@@ -776,14 +776,21 @@ export class PgGameRepository implements GameRepository {
         if (mode === "finish" || mode === "release") where += " AND status = 'settling'";
       }
       params.push(
-        to === "running" ? (extra?.startedAt ?? "now()") : null,
-        to === "crashed" || to === "settled" ? "now()" : null,
+        // Bind real timestamps, never the literal string "now()": Postgres
+        // cannot cast that text to TIMESTAMPTZ, so a running release (or a
+        // terminal transition) aborted and left the round stuck in `settling`.
+        to === "running" ? (extra?.startedAt ?? new Date().toISOString()) : null,
+        to === "crashed" || to === "settled" ? new Date().toISOString() : null,
       );
       const updated = await client.query<RoundRow>(
-        `UPDATE game_rounds SET status = $2,
+        // $2 is used both as a column value (varchar) and in a comparison with
+        // a string literal (which Postgres infers as text). Without the casts
+        // the driver's untyped parameter produces "inconsistent types deduced
+        // for parameter $2" and *every* real-Postgres transition fails.
+        `UPDATE game_rounds SET status = $2::varchar,
            started_at = COALESCE($3, started_at),
            ended_at = COALESCE($4, ended_at),
-           reconcile_claim_at = CASE WHEN $2 = 'settling' THEN now() ELSE NULL END
+           reconcile_claim_at = CASE WHEN $2::varchar = 'settling' THEN now() ELSE NULL END
          WHERE ${where}
          RETURNING id, game_id AS "gameId", round_number AS "roundNumber", server_seed_id AS "serverSeedId",
                    seed_hash AS "seedHash", client_seed AS "clientSeed", nonce, crash_point AS "crashPoint",

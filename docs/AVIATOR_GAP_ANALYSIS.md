@@ -6,14 +6,31 @@ not built. **47 of 242 requirements are implemented, 150 are partial, 42 are
 missing and 3 are demo-only stubs.** Nothing was deployed and no code was
 changed by this audit.
 
+> **Update (2026-11-30):** the counts and line evidence below are the original
+> read-only audit at `5c47b18`. Subsequent conformance work added the additive
+> JSON-envelope protocol with origin/reqId/session guards, two independently
+> keyed bet panels, a staged post-settlement seed reveal, server-side auto-bet
+> sessions with two panels, a legal transition guard with append-only audit,
+> and candidate gameplay/connection metrics. Those changes narrow several
+> findings but do **not** complete licensing, KYC/AML, operator custody,
+> payment rails, or full PDF field-level conformance. See `docs/ROADMAP.md`
+> P1.2–P1.4 and `docs/DECISIONS.md` for the current state.
+
 ## Scope and method
 
-- Requirements source: the five Aviator PDFs at `/home/anya/rudra/`:
+- Requirements source: all nine Aviator PDFs at `/home/anya/rudra/`:
   `Aviator-Style Crash Game Frontend Design Specification.pdf`,
   `Aviator-Style Crash Game Reference Architecture and Codebase Layout.pdf`,
   `Aviator-Style Crash Game Features and How the Backend Works.pdf`,
-  `Aviator-Style Crash Game Feature Backend Design.pdf`, and
-  `Aviator-Style Crash Game API Design.pdf`.
+  `Aviator-Style Crash Game Feature Backend Design.pdf`,
+  `Aviator-Style Crash Game API Design.pdf`,
+  `Aviator-Style Crash Game Database Design.pdf`,
+  `Aviator-Style Crash Game Database Design-1.pdf`,
+  `Aviator-Style Crash Game Legal and Compliance Phasing.pdf`, and
+  `Aviator-Style Crash Game Project Structure and Build Guide.pdf`.
+  The original 242-ID table was produced from the first five; the remaining
+  four were reviewed separately for database, legal-phasing and build-guide
+  gaps and are reflected in `docs/ROADMAP.md` and `docs/DECISIONS.md`.
 - Text was extracted with `pdftotext -layout` and decomposed into 242 IDs
   (`GM` game mechanics, `BT` betting, `PF` fairness, `WL` wallet, `RT` realtime,
   `UI` frontend, `AD` admin, `NOT` notifications, `HI` history, `RG`
@@ -21,7 +38,7 @@ changed by this audit.
 - Implementation evidence was gathered read-only from
   `gp-crash-platform` at `5c47b18`; the audit was confirmed against
   `0fbad86` (the intervening commits touch only ops/docs). Source line
-  evidence is unchanged.
+  evidence is unchanged for the original table.
 - `IMPLEMENTED` means the requirement is substantively satisfied;
   `PARTIAL` means some implementation exists but does not conform to the
   specified contract, state model or scope; `MISSING` means no matching
@@ -138,20 +155,23 @@ and are explicitly open in `docs/DECISIONS.md:207-214` and
 
 ## Priority 2 — assurance and operations
 
-- `AD-05`, `AD-14`, `AD-07`, `GM-18`: no observed-RTP convergence monitoring or
-  drift alert, no rounds/min, latency, connection or capacity metrics
-  (`infra/prometheus/alerts.yml:11-89` has host-level alerts only).
+- `AD-05`, `AD-14`, `AD-07`, `GM-18`: game and realtime now expose
+  `/metrics` with the counters/histograms named beside the candidate rules,
+  and Prometheus scrapes both services. Thresholds are still uncalibrated,
+  so the rules remain `candidate="true"` and must not be routed to a pager.
 - `GM-17`, `GM-21`, `RT-15`, `AD-15`: no million-round RTP simulation, no
   seed-to-round replay tool, no thousands-of-bettors load run (the load probe
   in `tests/performance/` is conservative and unexecuted), and no failover or
   compliance drills.
 - `BT-16`, `WL-14`: no race/property tests around the crash boundary and no
   wallet chaos suite.
-- `GM-03/09`, `BT-15`, `RT-17`: round states are `waiting/running/crashed/settled`
-  rather than the specified `PREPARE/BETTING/FLYING/CRASHED/SETTLING`, there
-  is no legal-transition guard, manual cash-out is an immediate HTTP claim
-  rather than an arrival-ordered per-tick queue, and the leader lock is global
-  rather than per room (`services/game/src/engine.ts:60-62`).
+- `GM-03/09`, `BT-15`, `RT-17`: canonical round states remain
+  `waiting/running/crashed/settled` rather than the specified
+  `PREPARE/BETTING/FLYING/CRASHED/SETTLING`. A legal-transition guard with an
+  append-only audit is now implemented, but manual cash-out is still an
+  immediate HTTP claim rather than an arrival-ordered per-tick queue, and the
+  leader lock is global rather than per room. Renaming the canonical states
+  requires a recorded decision; keep the additive adapter dialect.
 - `HI-08/09`, `ARC-05/08/10`: no retention policy in code, no read replicas,
   no room/operator sharding, and no rolling engine drain between rounds.
 
@@ -160,9 +180,11 @@ and are explicitly open in `docs/DECISIONS.md:207-214` and
 - `UI-20`, `NOT-06`: no sound cues (`new Audio` has no matches).
 - `UI-24`, `NOT-08`: no signed-iframe `postMessage` bridge or operator shell
   integration; CSP/origin checks for embedding are absent.
-- `UI-03/04/05`, `BT-29/31/32`: no exact two-panel desktop/mobile
-  grid, the specified `10/50/100/500` quick amounts are only in a legacy
-  component, and the crash screen has no unified win/error toast.
+- `UI-03/04/05`, `BT-29/31/32`: two independently keyed bet panels and the
+  additive envelope bridge are now present, but the desktop grid still switches
+  at 768px rather than the specified 1024px, the `10/50/100/500` quick amounts
+  are still absent from the crash screen, and there is no unified win/error
+  toast across both panels.
 - `UI-23`, `RT-22`: locale dictionaries exist (`apps/web/src/i18n/`), but
   components do not use `t()` and there is no RTL support.
 - `UI-14`, `HI-05/10/13`, `NOT-01`: chat lacks emoji/block/report/collapse,

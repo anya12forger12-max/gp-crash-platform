@@ -53,8 +53,7 @@ test.describe('admin dashboard role gate', () => {
           success: true,
           data: {
             token: 'e2e-admin-token-not-a-secret',
-            adminId: 'e2e-support',
-            role: 'support',
+            admin: { id: 'e2e-support', email: 'support@example.test', role: 'support' },
           },
         }),
       })

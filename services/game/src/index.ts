@@ -6,7 +6,9 @@ import { gameEnvSchema } from "./env.js";
 import { PgGameRepository } from "./repo.js";
 import { CrashRoundEngine, type PublishEvent } from "./engine.js";
 import { HttpWalletClient } from "./wallet.js";
+import { HttpUsernameLookup, cachedUsernameLookup, withSettlementUsername } from "./user-lookup.js";
 import { buildGameService } from "./app.js";
+import { createGameMetrics } from "./metrics.js";
 import { createCrashAdapter, createSlotEngine, createRouletteEngine, GameRegistry } from "./engines/index.js";
 import { loadEngineConfig, reconcileEngineConfigFromAdmin, syncEngineConfig } from "./config-sync.js";
 
@@ -16,7 +18,14 @@ const { PORT, DATABASE_URL } = env;
 const pool = new pg.Pool({ connectionString: DATABASE_URL, max: 20 });
 const redis = new Redis(env.REDIS_URL, { maxRetriesPerRequest: 3 });
 const bus = new EventBus(env.REDIS_URL);
-const publish: PublishEvent = (type, payload) => bus.publish(type, payload);
+// Route settlements through one enrichment boundary before the engine or the
+// route handlers see it, so engine-driven cashouts and outbox replays carry the
+// same username as the original bet.placed event.
+const usernameLookup = cachedUsernameLookup(new HttpUsernameLookup(env.AUTH_URL, env.SERVICE_TOKEN));
+const publish: PublishEvent = withSettlementUsername(
+  (type, payload) => bus.publish(type, payload),
+  usernameLookup,
+);
 
 // A game service with no Redis or no database has nothing correct to serve. The
 // alternative is the crash this entrypoint used to produce: an unhandled
@@ -36,6 +45,7 @@ const mirrored = await reconcileEngineConfigFromAdmin(repo);
 if (mirrored > 0) console.log(`[game] mirrored ${mirrored} config keys from admin.platform_config`);
 const config = await loadEngineConfig(repo);
 
+const metrics = createGameMetrics();
 const engine = new CrashRoundEngine({
   repo,
   redis,
@@ -43,6 +53,7 @@ const engine = new CrashRoundEngine({
   wallet,
   publish,
   publishChannel: (channel, payload) => bus.publishChannel(channel, payload),
+  metrics,
 });
 
 // The registry is what makes a second game reachable. Without it the slot exists
@@ -54,7 +65,7 @@ const registry = new GameRegistry()
   .register(createSlotEngine())
   .register(createRouletteEngine());
 
-const app = await buildGameService({ env, repo, redis, engine, wallet, publish, registry });
+const app = await buildGameService({ env, repo, redis, engine, wallet, publish, registry, metrics });
 
 // Follow `config.updated` (published by admin services) and reflect game-affecting
 // changes the next round by re-deriving engine config. Round lifecycle is owned by
