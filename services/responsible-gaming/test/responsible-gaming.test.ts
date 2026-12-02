@@ -263,13 +263,14 @@ describe("http surface", () => {
     // Caching stops future checks, but a socket already open survives it. Auth
     // owns session liveness and publishes session.revoked; the service token
     // authorizes the internal call.
-    const calls: Array<{ url: string; method: string; token: string | null }> = [];
+    const calls: Array<{ url: string; method: string; token: string | null; headers?: Record<string, string> }> = [];
     const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
       const headers = init?.headers as Record<string, string> | undefined;
       calls.push({
         url: String(input),
         method: init?.method ?? "GET",
         token: headers?.["x-service-token"] ?? null,
+        headers,
       });
       return new Response(JSON.stringify({ success: true, data: { ok: true } }), {
         status: 200,
@@ -291,9 +292,15 @@ describe("http surface", () => {
       url: `${env.AUTH_URL}/internal/users/${excludedId}/logout-all`,
       method: "POST",
       token: env.SERVICE_TOKEN,
+      headers: { "x-service-token": env.SERVICE_TOKEN },
     });
+    // A body-less POST must not claim JSON content type: Fastify answers 400 on
+    // `content-type: application/json` with a zero-byte body, which would leave
+    // the exclusion committed while sessions stayed open.
+    expect(calls[0]?.headers).not.toHaveProperty("content-type");
     expect(calls[1]!.url).toContain("/internal/users/");
     expect(calls[1]!.url).toContain("/logout-all");
+    expect(calls[1]?.headers).not.toHaveProperty("content-type");
 
     // the read action stays denied: an excluded account cannot even see its
     // own balance, which is what closes the socket in the first place

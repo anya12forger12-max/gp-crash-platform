@@ -841,11 +841,13 @@ describe("admin-risk-service", () => {
 
     const captureUrls = () => {
       const urls: string[] = [];
-      const fetchImpl = (async (url: string | URL | Request) => {
+      const requests: Array<{ url: string; init?: RequestInit }> = [];
+      const fetchImpl = (async (url: string | URL | Request, init?: RequestInit) => {
         urls.push(String(url));
+        requests.push({ url: String(url), init });
         return okResponse();
       }) as unknown as typeof fetch;
-      return { urls, fetchImpl };
+      return { urls, requests, fetchImpl };
     };
 
     it("cannot redirect logout-all to the auth dormancy endpoint", async () => {
@@ -866,10 +868,13 @@ describe("admin-risk-service", () => {
     });
 
     it("encodes dot segments and preserves ordinary UUID identifiers", async () => {
-      const { urls, fetchImpl } = captureUrls();
+      const { urls, requests, fetchImpl } = captureUrls();
       const api = new AuthInternalClient("http://auth:3001", "service-token", fetchImpl);
       expect(await api.logoutAll("..")).toBe(true);
       expect(urls[0]).toBe("http://auth:3001/internal/users/%2E%2E/logout-all");
+      // A body-less POST must not claim JSON content type: Fastify answers 400
+      // on `content-type: application/json` with a zero-byte body.
+      expect(requests[0]?.init?.headers).toEqual({ "x-service-token": "service-token" });
 
       urls.length = 0;
       const id = "22222222-0000-4000-8000-000000000001";
