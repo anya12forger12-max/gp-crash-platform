@@ -161,6 +161,39 @@ describe("prompt 1 player REST adapter", () => {
     expect(rejected.json().error.code).toBe("VALIDATION_FAILED");
   });
 
+  it("rejects malformed cursor fields before they reach a typed column", async () => {
+    await build();
+    await seedRound("5", "crashed", "2026-01-05T00:00:00.000Z");
+
+    // The cursor is unsigned base64 JSON: a client can put any string in `id`
+    // or `createdAt`. Postgres would reject those casts with a driver error
+    // (and a 500), so the adapter has to validate them first.
+    const badRoundCursors = [
+      encodeAviatorCursor({ v: 1, kind: "rounds", id: "not-a-uuid", createdAt: "2026-01-05T00:00:00.000Z" }),
+      encodeAviatorCursor({ v: 1, kind: "rounds", id: randomUUID(), createdAt: "not-a-date" }),
+    ];
+    for (const cursor of badRoundCursors) {
+      const res = await app.inject({ method: "GET", url: `/v1/aviator/rounds?cursor=${encodeURIComponent(cursor)}` });
+      expect(res.statusCode).toBe(422);
+      expect(res.json().error.code).toBe("VALIDATION_FAILED");
+    }
+
+    const badBetCursor = encodeAviatorCursor({ v: 1, kind: "bets", id: "not-a-uuid", createdAt: "2026-01-05T00:00:00.000Z" });
+    const bets = await app.inject({ method: "GET", url: `/v1/aviator/bets?cursor=${encodeURIComponent(badBetCursor)}`, headers: auth });
+    expect(bets.statusCode).toBe(422);
+    expect(bets.json().error.code).toBe("VALIDATION_FAILED");
+
+    const badTopCursors = [
+      encodeAviatorCursor({ v: 1, kind: "top", id: "not-a-uuid", createdAt: "2026-01-05T00:00:00.000Z", multiplier: "2.50", payout: "25.00000000" }),
+      encodeAviatorCursor({ v: 1, kind: "top", id: randomUUID(), createdAt: "not-a-date", multiplier: "2.50", payout: "25.00000000" }),
+    ];
+    for (const cursor of badTopCursors) {
+      const res = await app.inject({ method: "GET", url: `/v1/aviator/stats/top?cursor=${encodeURIComponent(cursor)}` });
+      expect(res.statusCode).toBe(422);
+      expect(res.json().error.code).toBe("VALIDATION_FAILED");
+    }
+  });
+
   it("binds a bet read to the JWT subject", async () => {
     await build();
     const { row: round } = await seedRound("4", "crashed");
