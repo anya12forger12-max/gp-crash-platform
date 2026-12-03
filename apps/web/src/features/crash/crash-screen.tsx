@@ -10,8 +10,8 @@ import { toDecimal } from "@gp/shared-types/money";
 import { ChatPanel } from "../chat/chat-panel.js";
 import { CrashRenderer } from "./canvas.js";
 import { AutoPlayControls, DEFAULT_AUTOPLAY, type AutoPlayConfig } from "./autoplay-controls.js";
-import { isCashoutShortcut } from "./prompt4.js";
-import { SoundToggle } from "./components/index.js";
+import { isCashoutShortcut, uiPhase } from "./prompt4.js";
+import { HistoryStrip, RoundStatus, SoundToggle } from "./components/index.js";
 import { playCue } from "./sound.js";
 import { GameGuide } from "./game-guide.js";
 import type { RootState, AppDispatch } from "../../app/store.js";
@@ -1451,23 +1451,11 @@ export function CrashScreen() {
   }, [dualEnabled, waiting, crash.roundId, panels.f.queued, panels.s.queued]);
 
   return (
-    <div className="flex min-h-full flex-col gap-3 p-3">
+    <div className="grid grid-cols-1 gap-3 p-3 lg:grid-cols-[320px_minmax(0,1fr)]">
+      <div className="flex flex-col gap-3 lg:col-start-2 lg:row-start-1">
       {/* recent rounds */}
-      <div className="no-scrollbar -mx-3 flex items-center gap-2 overflow-x-auto px-3">
-        {recent.length === 0 ? (
-          <span className="py-1 text-[var(--text-xs)] text-[var(--text-muted)]">
-            Round history appears here after the first crash
-          </span>
-        ) : (
-          <>
-            <RoundSparkline values={recent} />
-            {recent.map((cp, i) => (
-              <Chip key={`${cp}-${i}`} onClick={() => navigate("/fairness")}>
-                <Multiplier value={cp} size="sm" />
-              </Chip>
-            ))}
-          </>
-        )}
+      <div className="flex flex-col gap-2">
+        <HistoryStrip values={recent} seedHash={seedHash} onVerify={() => navigate("/fairness")} />
         {seedHash ? (
           <div
             className="flex shrink-0 items-center gap-2 border-l border-[var(--hairline)] pl-2"
@@ -1485,8 +1473,6 @@ export function CrashScreen() {
               aria-label="Copy server seed hash"
               className="glass rounded-[var(--radius-chip)] px-2 py-1 text-[10px] font-bold text-[var(--text)] transition-colors hover:border-[var(--primary)]"
               onClick={() => {
-                // The bridge owns the platform clipboard; a denied permission
-                // must not turn into an unhandled rejection.
                 void writeClipboard(seedHash).catch(() => {});
               }}
             >
@@ -1503,6 +1489,10 @@ export function CrashScreen() {
             </button>
           </div>
         ) : null}
+      </div>
+
+      <div className="flex items-center justify-between gap-2">
+        <RoundStatus phase={uiPhase({ status: crash.status, connected: betting.connected, roundId: crash.roundId })} roundId={crash.roundId} />
       </div>
 
       {/* canvas + flight HUD */}
@@ -2108,6 +2098,8 @@ export function CrashScreen() {
         </p>
       ) : null}
 
+      </div>
+      <div className="flex flex-col gap-3 lg:col-start-1 lg:row-start-1">
       {/* tabs */}
       <Card className="flex flex-col shadow-md">
         <div
@@ -2192,6 +2184,7 @@ export function CrashScreen() {
           ) : null}
         </div>
       </Card>
+      </div>
       <GameGuide open={guideOpen} onClose={() => setGuideOpen(false)} />
     </div>
   );
