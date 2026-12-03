@@ -1417,3 +1417,13 @@ is the current public-artifact policy.
   display name to `""` instead of blocking an irreversible settlement; the
   authoritative `userId` is unchanged. Replays that already carry a username
   are not overwritten.
+
+## Dependency gates (2026-12-03)
+- **`cross-spawn` is pinned to 7.1.2, not left open at `>=7.1.0`.** The open
+  range picked 8.0.0, whose ESM-only entry point has no CommonJS `.sync`
+  export; `react-dev-utils/crossSpawn.js` (used by `react-app-rewired`) requires
+  that legacy export, so `pnpm -r build` died with `spawn.sync is not a
+  function`. Pinning 7.1.2 keeps the CommonJS API used by CRA tooling while
+  staying in the patched range for the Windows batch-file command-injection
+  advisory. 8.0.0 also declares Node `>=22.13.0`, conflicting with the project's
+  Node 20 contract.
