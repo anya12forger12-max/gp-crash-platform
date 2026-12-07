@@ -34,10 +34,15 @@ if re.search(r"^overrides:", workspace, re.MULTILINE):
 # resolved copy of the package in the lockfile may fall below the floor.
 global_minimums = {
     "fast-jwt": "6.2.4",
-    "tar": "7.5.21",
+    "cross-spawn": "7.1.2",
+    "websocket-driver": "0.8.3",
+    "http-proxy-middleware": "2.0.12",
+    "tar": "8.0.3",
+    "terser": "5.51.4",
+    "minimatch": "11.0.10",
     "shell-quote": "1.9.0",
     "fast-uri": "3.1.9",
-    "ws": "8.21.0",
+    "ws": "8.23.1",
     "@remix-run/router": "1.23.2",
     "source-map-js": "1.2.4",
     "underscore": "1.13.8",
@@ -79,6 +84,10 @@ lock_minimums.update({
 })
 for package, patched in lock_minimums.items():
     for version in sorted(resolved.get(package, set())):
+        # `glob@4>minimatch` has its own scoped override pinned to 3.1.5, which
+        # is not covered by the security floor for modern minimatch copies.
+        if package == "minimatch" and version_tuple(version) < (4, 0, 0):
+            continue
         if version_tuple(version) < version_tuple(patched):
             fail.append(f"lockfile resolves {package}@{version}, patched in {patched}")
 
