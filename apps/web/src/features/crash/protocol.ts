@@ -20,6 +20,7 @@ export interface ProtocolFrame {
   betId?: string;
   reason?: string;
   code?: string;
+  message?: string;
   session?: unknown;
 }
 
@@ -96,7 +97,7 @@ export function protocolOutcome(frame: ProtocolFrame): ProtocolResult {
     ok,
     t,
     betId: text(data.betId) ?? text(frame.betId),
-    reason: text(data.message) ?? text(data.reason) ?? text(frame.reason),
+    reason: text(data.message) ?? text(data.reason) ?? text(frame.reason) ?? text(frame.message),
     code: text(data.code) ?? text(frame.code),
     data,
     session: data.session ?? frame.session,

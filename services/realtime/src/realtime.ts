@@ -248,6 +248,16 @@ function gatewayUserId(headers: Record<string, unknown>): string | undefined {
   return typeof value === "string" && value.length > 0 ? value : undefined;
 }
 
+/** PDF `bettingEndsAt` / `flightStart` are epoch milliseconds. */
+function epochMs(value: unknown): unknown {
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (typeof value === "string") {
+    const parsed = Date.parse(value);
+    if (!Number.isNaN(parsed)) return parsed;
+  }
+  return value;
+}
+
 const LEGACY_STATE_CHANNEL = "aviator:state";
 
 /**
@@ -687,9 +697,11 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
     const sendProtocolFrames = (frames: ProtocolServerFrame[], ack?: (r: unknown) => void): unknown => {
       for (const frame of frames) socket.emit(PROTOCOL_EVENT, frame);
       const last = frames[frames.length - 1];
-      const payload: unknown = last
-        ? { ...last, ...((last.data as Record<string, unknown> | undefined) ?? {}) }
-        : { ok: true };
+      // The frame already carries both the PDF top-level fields and the
+      // canonical nested `data`; spreading `data` again here would overwrite a
+      // PDF alias (for example snapshot `balance` is an object at the top level
+      // but a decimal string under `data`).
+      const payload: unknown = last ?? { ok: true };
       if (typeof ack === "function") ack(payload);
       return payload;
     };
@@ -828,7 +840,18 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
         const p = frame.data;
         switch (frame.t) {
           case "ping":
-            respond([serverFrame("pong", { at: now() }, reqId, true)]);
+            respond([
+              serverFrame(
+                "pong",
+                {
+                  at: now(),
+                  ts: typeof p.ts === "number" ? p.ts : now(),
+                  serverTime: now(),
+                },
+                reqId,
+                true,
+              ),
+            ]);
             return;
           case "snapshot": {
             // Never replay a cached frame: balance, round status and the player's
@@ -875,11 +898,29 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
                 ...(p.panel === "s" || p.panel === "f" ? { panel: p.panel } : {}),
               },
               (result) => {
-                const r = result as { ok?: boolean; betId?: string; reason?: string; code?: string };
+                const r = result as { ok?: boolean; betId?: string; reason?: string; code?: string; amount?: string };
                 respond(
                   r.ok === true
-                    ? [serverFrame("bet_ok", { betId: r.betId }, reqId, true)]
-                    : [serverFrame("bet_err", { reason: r.reason ?? "bet rejected", code: r.code ?? ERROR_CODES.VALIDATION_ERROR }, reqId, false)],
+                    ? [
+                        serverFrame(
+                          "bet_ok",
+                          { betId: r.betId, amount: r.amount ?? amount, panel: p.panel, roundId },
+                          reqId,
+                          true,
+                        ),
+                      ]
+                    : [
+                        serverFrame(
+                          "bet_err",
+                          {
+                            reason: r.reason ?? "bet rejected",
+                            message: r.reason ?? "bet rejected",
+                            code: r.code ?? ERROR_CODES.VALIDATION_ERROR,
+                          },
+                          reqId,
+                          false,
+                        ),
+                      ],
                 );
               },
             );
@@ -895,6 +936,7 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
                 code?: string;
                 balance?: string;
                 multiplier?: string;
+                amount?: string;
               };
               respond(
                 r.ok === true
@@ -904,7 +946,8 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
                         {
                           betId,
                           ...(r.balance ? { balance: r.balance } : {}),
-                          ...(r.multiplier ? { multiplier: r.multiplier } : {}),
+                          ...(r.multiplier ? { multiplier: r.multiplier, mult: r.multiplier } : {}),
+                          ...(frame.t === "cashout" && r.amount ? { payout: r.amount } : {}),
                         },
                         reqId,
                         true,
@@ -913,7 +956,12 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
                   : [
                       serverFrame(
                         frame.t === "cashout" ? "cashout_err" : "cancel_err",
-                        { betId, reason: r.reason ?? "request refused", code: r.code ?? ERROR_CODES.VALIDATION_ERROR },
+                        {
+                          betId,
+                          reason: r.reason ?? "request refused",
+                          message: r.reason ?? "request refused",
+                          code: r.code ?? ERROR_CODES.VALIDATION_ERROR,
+                        },
                         reqId,
                         false,
                       ),
@@ -1181,7 +1229,18 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
             at: now(),
           });
         }
-        if (typeof ack === "function") ack({ ok: true });
+        if (typeof ack === "function") {
+          // Carry the settled values in the acknowledgement as well. The
+          // canonical client only reads `ok`, while the additive envelope
+          // needs the payout and multiplier for a PDF-style `cashout_ok`.
+          ack({
+            ok: true,
+            betId: result.betId,
+            amount: result.amount,
+            balance: result.balance,
+            ...(result.multiplier !== undefined ? { multiplier: result.multiplier } : {}),
+          });
+        }
       } catch (err) {
         log.error({ err, userId: id.userId, kind }, "bet transition failed");
         io.to(`user:${id.userId}`).emit(SERVER_EVENTS.notificationBetRejected, {
@@ -1221,6 +1280,7 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
       serverFrame("tick", {
         roundId: tick.roundId,
         multiplier: tick.multiplier,
+        mult: tick.multiplier,
         elapsedMs: tick.elapsedMs,
       }),
     );
@@ -1238,15 +1298,34 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
               serverSeedHash: p.serverSeedHash,
               startsAt: p.startsAt,
             });
+            // PDF round_start means "betting opens": carry the seed commitment
+            // and the time the betting window closes. The canonical
+            // round:waiting event above is unchanged.
+            io.to(GAME_ROOM).emit(
+              PROTOCOL_EVENT,
+              serverFrame("round_start", {
+                roundId: p.roundId,
+                serverSeedHash: p.serverSeedHash,
+                seedHash: p.serverSeedHash,
+                startsAt: p.startsAt,
+                bettingEndsAt: epochMs(p.startsAt),
+              }),
+            );
             aviator.onRoundWaiting(p);
             break;
           case "round.started":
             io.to(GAME_ROOM).emit(SERVER_EVENTS.roundStart, { roundId: p.roundId, startedAt: p.startedAt });
-            io.to(GAME_ROOM).emit(PROTOCOL_EVENT, serverFrame("round_start", { roundId: p.roundId, startedAt: p.startedAt }));
             // The betting window closes at the instant the round starts. The
             // canonical dialect communicates that with `round:start`; the
             // envelope dialect names it explicitly.
-            io.to(GAME_ROOM).emit(PROTOCOL_EVENT, serverFrame("betting_closed", { roundId: p.roundId, at: now() }));
+            io.to(GAME_ROOM).emit(
+              PROTOCOL_EVENT,
+              serverFrame("betting_closed", {
+                roundId: p.roundId,
+                at: now(),
+                flightStart: epochMs(p.startedAt),
+              }),
+            );
             aviator.onRoundStarted(p);
             break;
           case "round.crashed":
@@ -1283,10 +1362,27 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
             };
             feed.push(entry);
             io.to(GAME_ROOM).emit(SERVER_EVENTS.feedAllBets, entry);
-            io.to(GAME_ROOM).emit(PROTOCOL_EVENT, serverFrame("feed", { kind: "bet", ...entry }));
+            io.to(GAME_ROOM).emit(
+              PROTOCOL_EVENT,
+              serverFrame("feed", {
+                kind: "bet",
+                ...entry,
+                events: [{ type: "bet", user: entry.username, amount: entry.amount, at: entry.at }],
+              }),
+            );
             io.to(`user:${String(p.userId ?? "")}`).emit(
               PROTOCOL_EVENT,
-              serverFrame("bet_ok", { betId: p.betId, amount: p.amount }, undefined, true),
+              serverFrame(
+                "bet_ok",
+                {
+                  betId: p.betId,
+                  amount: p.amount,
+                  panel: p.panel,
+                  roundId: p.roundId,
+                },
+                undefined,
+                true,
+              ),
             );
             aviator.onBetPlaced(p);
             break;
@@ -1304,12 +1400,33 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
             };
             feed.push(entry);
             io.to(GAME_ROOM).emit(SERVER_EVENTS.feedAllBets, entry);
-            io.to(GAME_ROOM).emit(PROTOCOL_EVENT, serverFrame("feed", { kind: "settled", ...entry }));
+            io.to(GAME_ROOM).emit(
+              PROTOCOL_EVENT,
+              serverFrame("feed", {
+                kind: "settled",
+                ...entry,
+                events: [
+                  {
+                    type: "cashout",
+                    user: entry.username,
+                    mult: entry.multiplier,
+                    payout: entry.payout,
+                    at: entry.at,
+                  },
+                ],
+              }),
+            );
             io.to(`user:${String(p.userId ?? "")}`).emit(
               PROTOCOL_EVENT,
               serverFrame(
                 "cashout_ok",
-                { betId: p.betId, payout: p.payout, multiplier: p.multiplier },
+                {
+                  betId: p.betId,
+                  payout: p.payout,
+                  amount: p.amount,
+                  multiplier: p.multiplier,
+                  mult: p.multiplier,
+                },
                 undefined,
                 true,
               ),
@@ -1330,7 +1447,14 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
             aviator.onWalletUpdated(p);
             // Balance is private: it goes to the owning user's room only, never
             // to the shared game room where the feed and ticks are broadcast.
-            io.to(`user:${String(p.userId)}`).emit(PROTOCOL_EVENT, serverFrame("balance", { balance: p.balance }));
+            io.to(`user:${String(p.userId)}`).emit(
+              PROTOCOL_EVENT,
+              serverFrame("balance", {
+                balance: p.balance,
+                amount: p.balance,
+                currency: "COIN",
+              }),
+            );
             io.to(`user:${String(p.userId)}`).emit(SERVER_EVENTS.walletUpdate, { balance: p.balance });
             io.to(`user:${String(p.userId)}`).emit(SERVER_EVENTS.notificationWalletUpdate, {
               id: String(p.userId),

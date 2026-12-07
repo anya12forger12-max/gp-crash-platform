@@ -89,6 +89,12 @@ export interface ProtocolServerFrame<T = Record<string, unknown>> {
   reqId?: string;
   data?: T;
   ok?: boolean;
+  /**
+   * PDF v1 frames carry their key fields at the top level, e.g.
+   * `{ t: "tick", roundId, mult }`. The canonical nested `data` object is kept
+   * as well so existing platform clients do not have to change.
+   */
+  [field: string]: unknown;
 }
 
 export type ParsedClientFrame =
@@ -152,14 +158,28 @@ export function parseClientFrame(raw: unknown): ParsedClientFrame {
   };
 }
 
-/** Build a v1 server frame without inventing fields the contract does not define. */
+/**
+ * Build a v1 server frame.
+ *
+ * Key fields are mirrored at the top level for the PDF envelope dialect and
+ * retained under `data` for the workspace's canonical dialect. `t`, `reqId` and
+ * `ok` always win over same-named payload fields so a payload can never rewrite
+ * the frame type or an acknowledgement. Rejections carry `message` as the PDF
+ * spelling of the canonical `reason`.
+ */
 export function serverFrame<T>(t: ServerFrameType, data?: T, reqId?: string, ok?: boolean): ProtocolServerFrame<T> {
-  return {
+  const flat = isRecord(data) ? data : undefined;
+  const frame: ProtocolServerFrame<T> = {
+    ...(flat ?? {}),
     t,
     ...(reqId !== undefined ? { reqId } : {}),
-    ...(data !== undefined ? { data } : {}),
     ...(ok !== undefined ? { ok } : {}),
+    ...(data !== undefined ? { data } : {}),
   };
+  if (flat && typeof flat.reason === "string" && typeof flat.message !== "string") {
+    frame.message = flat.reason;
+  }
+  return frame;
 }
 
 /**
@@ -256,10 +276,19 @@ export function buildSnapshotFrame(
   balance: string | undefined,
   serverTime: number,
 ): ProtocolServerFrame {
-  return serverFrame("snapshot", {
+  const bal = balance ?? "0";
+  const limits = snapshot?.limits ?? {
+    minBet: "1",
+    maxBet: "1000000",
+    maxPayout: "0",
+    autoCashoutMin: "1.01000000",
+    autoCashoutMax: "1000000",
+  };
+  const frame = serverFrame("snapshot", {
     serverTime,
     round: snapshot
       ? {
+          // Canonical read model.
           roundId: snapshot.roundId,
           status: snapshot.status,
           ...(snapshot.serverSeedHash ? { serverSeedHash: snapshot.serverSeedHash } : {}),
@@ -267,19 +296,44 @@ export function buildSnapshotFrame(
           ...(snapshot.startedAt ? { startedAt: snapshot.startedAt } : {}),
           ...(snapshot.multiplier ? { multiplier: snapshot.multiplier } : {}),
           ...(snapshot.crashPoint ? { crashPoint: snapshot.crashPoint } : {}),
+          // PDF v1 aliases.
+          id: snapshot.roundId,
+          state: pdfRoundState(snapshot.status),
+          ...(snapshot.serverSeedHash ? { seedHash: snapshot.serverSeedHash } : {}),
+          ...(snapshot.startsAt ? { bettingEndsAt: Date.parse(snapshot.startsAt) || undefined } : {}),
+          ...(snapshot.startedAt ? { flightStart: Date.parse(snapshot.startedAt) || undefined } : {}),
+          ...(snapshot.multiplier ? { mult: snapshot.multiplier } : {}),
         }
-      : { roundId: null, status: "idle" },
-    balance: balance ?? "0",
+      : { roundId: null, status: "idle", id: null, state: "IDLE" },
+    balance: bal,
     myBets: snapshot?.myBets ?? [],
     history: snapshot?.recentHistory ?? [],
-    limits: snapshot?.limits ?? {
-      minBet: "1",
-      maxBet: "1000000",
-      maxPayout: "0",
-      autoCashoutMin: "1.01000000",
-      autoCashoutMax: "1000000",
-    },
+    limits: { ...limits, maxWin: limits.maxPayout },
   });
+  // PDF shape: balance is an object, history is a list of multiplier strings,
+  // and limits use maxWin. The canonical values stay under `data`.
+  frame.balance = { amount: bal, currency: "COIN" };
+  frame.history = (snapshot?.recentHistory ?? []).flatMap((round) =>
+    round.crashPoint ? [round.crashPoint] : [],
+  );
+  frame.limits = { minBet: limits.minBet, maxBet: limits.maxBet, maxWin: limits.maxPayout };
+  return frame;
+}
+
+/** PDF API design examples use uppercase round states such as `FLYING`. */
+function pdfRoundState(status: RoundSnapshotPayload["status"]): string {
+  switch (status) {
+    case "running":
+      return "FLYING";
+    case "waiting":
+      return "BETTING";
+    case "crashed":
+      return "CRASHED";
+    case "settled":
+      return "SETTLED";
+    default:
+      return "IDLE";
+  }
 }
 
 /**
@@ -288,11 +342,14 @@ export function buildSnapshotFrame(
  * no seed can leak before the reveal.
  */
 export function buildCrashFrame(payload: Record<string, unknown>): ProtocolServerFrame {
+  const crashPoint = payload.crashPoint ?? "0";
   return serverFrame("crash", {
     roundId: payload.roundId ?? "",
-    crashPoint: payload.crashPoint ?? "0",
+    crashPoint,
+    // PDF v1 aliases for the final multiplier and the revealed seed.
+    mult: crashPoint,
     ...(typeof payload.serverSeedHash === "string" ? { serverSeedHash: payload.serverSeedHash } : {}),
-    ...(typeof payload.serverSeed === "string" ? { serverSeed: payload.serverSeed } : {}),
+    ...(typeof payload.serverSeed === "string" ? { serverSeed: payload.serverSeed, seed: payload.serverSeed } : {}),
     ...(typeof payload.clientSeed === "string" ? { clientSeed: payload.clientSeed } : {}),
     ...(payload.nonce !== undefined && payload.nonce !== null ? { nonce: Number(payload.nonce) } : {}),
   });

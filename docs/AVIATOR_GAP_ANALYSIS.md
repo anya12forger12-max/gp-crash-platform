@@ -15,6 +15,19 @@ changed by this audit.
 > findings but do **not** complete licensing, KYC/AML, operator custody,
 > payment rails, or full PDF field-level conformance. See `docs/ROADMAP.md`
 > P1.2–P1.4 and `docs/DECISIONS.md` for the current state.
+>
+> **Update (2026-12-03):** the additive JSON-envelope protocol now mirrors PDF
+> key fields at the top level of every frame *and* keeps the canonical nested
+> `data`, for `snapshot` (`serverTime`, `round.id/state/seedHash/bettingEndsAt/
+> flightStart`, PDF `balance {amount,currency}`, history strings, `limits
+> .maxWin`), `round_start` (`seedHash`, `bettingEndsAt`, emitted when betting
+> opens), `betting_closed` (`flightStart`), `tick` (`mult`), `crash` (`mult`,
+> `seed`, fairness tuple on reveal), `bet_ok`/`bet_err`, `cashout_ok`/
+> `cashout_err`, `cancel_ok`/`cancel_err`, `balance` (`amount`, `currency`),
+> `feed` (`events`), `pong` (`ts`, `serverTime`), and rejection `message`. The
+> web crash panel also has PDF quick-stake amounts. This narrows `RT-*`/`API-*`
+> field conformance; it does not add real-money, operator/B2B custody,
+> KYC/AML, licensing, payouts or production capability.
 
 ## Scope and method
 

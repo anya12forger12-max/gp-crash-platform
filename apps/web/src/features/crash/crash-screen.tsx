@@ -872,6 +872,24 @@ export function CrashScreen() {
                 ))}
               </div>
 
+              {/* PDF frontend spec: stake input with quick-amount buttons. */}
+              <div className="flex flex-wrap gap-2" data-testid={`quick-stakes-${id}`}>
+                {["10", "50", "100", "500"]
+                  .filter(
+                    (value) =>
+                      compareStake(value, limits.minBet) >= 0 && compareStake(value, limits.maxBet) <= 0,
+                  )
+                  .map((value) => (
+                    <Chip
+                      key={value}
+                      aria-label={`Set panel ${panelLabel(id)} stake to ${value}`}
+                      onClick={() => patchPanel(id, { amount: value, error: null })}
+                    >
+                      {value}
+                    </Chip>
+                  ))}
+              </div>
+
               <div data-testid={`stake-${id}`}>
                 <AmountInput
                   id={`stake-input-${id}`}
