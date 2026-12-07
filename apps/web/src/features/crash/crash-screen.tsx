@@ -16,7 +16,6 @@ import {
   addStakes,
   compareStake,
   isValidStake,
-  multiplyStake,
   parseRoundCount,
   parseStake,
   type PanelId,
@@ -139,6 +138,7 @@ function freshPanel(): PanelState {
 
 const panelLabel = (id: PanelId): string => (id === "f" ? "1 (F)" : "2 (S)");
 const testId = (id: PanelId, name: string): string => (id === "f" ? name : `${name}-${id}`);
+const QUICK_STAKES: readonly string[] = ["10", "50", "100", "500"];
 
 /** Canonical outcome from an optional envelope reply. No bet is assumed. */
 function fromProtocolBet(result: ProtocolResult | null): BetResult | null {
@@ -844,7 +844,7 @@ export function CrashScreen() {
       </Card>
 
       {/* two independent bet panels */}
-      <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+      <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
         {PANEL_IDS.map((id) => {
           const panel = panels[id] ?? freshPanel();
           const canBetNow = (running || waiting) && !panel.openBet && !panel.placing && betting.connected && !panel.session;
@@ -858,16 +858,14 @@ export function CrashScreen() {
               </div>
 
               <div className="flex gap-2">
-                {[2, 5, 10].map((mult) => (
+                {QUICK_STAKES.map((amount) => (
                   <Chip
-                    key={mult}
+                    key={amount}
                     className="flex-1"
-                    onClick={() => {
-                      const current = panelsRef.current[id]?.amount ?? "";
-                      if (isValidStake(current)) patchPanel(id, { amount: multiplyStake(current, mult) });
-                    }}
+                    data-testid={`quick-${id}-${amount}`}
+                    onClick={() => patchPanel(id, { amount, error: null })}
                   >
-                    {mult}×
+                    {amount}
                   </Chip>
                 ))}
               </div>

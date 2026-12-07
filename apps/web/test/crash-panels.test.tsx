@@ -200,6 +200,27 @@ describe("two independent bet panels", () => {
     expect(within(panel("f")).queryByTestId("auto-settings-f")).toBeNull();
   });
 
+  it("applies Aviator quick amounts as fixed stakes", () => {
+    renderPanels();
+    const quick = (id: PanelId, amount: string) => within(panel(id)).getByTestId(`quick-${id}-${amount}`);
+
+    fireEvent.change(stake("f"), { target: { value: "25" } });
+    fireEvent.click(quick("f", "50"));
+    expect((stake("f") as HTMLInputElement).value).toBe("50");
+
+    fireEvent.click(quick("f", "10"));
+    expect((stake("f") as HTMLInputElement).value).toBe("10");
+
+    // Quick amounts must not leak across panels.
+    expect((stake("s") as HTMLInputElement).value).toBe("10");
+  });
+
+  it("uses the PDF desktop breakpoint for the two-panel layout", () => {
+    renderPanels();
+    const layout = screen.getByTestId("panel-f").parentElement;
+    expect(layout?.classList.contains("lg:grid-cols-2")).toBe(true);
+  });
+
   it("lets one panel place a bet while the other is still pending", async () => {
     let releaseFirst: (result: BetResult) => void = () => {};
     api.placeBet
