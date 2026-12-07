@@ -6,7 +6,7 @@ import type { EventBus, EventEnvelope } from "@gp/event-bus";
 
 import { realtimeEnvSchema, type RealtimeEnv } from "../src/env.js";
 import { buildRealtime, makeToken, type RealtimeHandle } from "../src/realtime.js";
-import { PROTOCOL_EVENT, type ProtocolServerFrame, type SnapshotView } from "../src/protocol.js";
+import { PROTOCOL_EVENT, serverFrame, type ProtocolServerFrame, type SnapshotView } from "../src/protocol.js";
 import { HttpGameClient, type BetPlaceResult, type GameClient } from "../src/game-client.js";
 
 const env: RealtimeEnv = realtimeEnvSchema.parse({
@@ -151,6 +151,24 @@ function stream(type: string, payload: Record<string, unknown>): void {
 }
 
 describe("Aviator JSON envelope protocol", () => {
+  it("mirrors PDF fields at the top level without letting payload rewrite the envelope", () => {
+    const frame = serverFrame(
+      "bet_err",
+      { reason: "stake refused", code: "LIMIT", t: "hijack", reqId: "hijack", ok: true },
+      "req-1",
+      false,
+    );
+    expect(frame).toMatchObject({
+      t: "bet_err",
+      reqId: "req-1",
+      ok: false,
+      reason: "stake refused",
+      message: "stake refused",
+      code: "LIMIT",
+    });
+    expect((frame.data as Record<string, unknown>).reason).toBe("stake refused");
+  });
+
   it("serves a full private snapshot and never includes a raw seed", async () => {
     const socket = await connect();
     const reply = await request(socket, { t: "snapshot", reqId: "snap-1" });
@@ -164,6 +182,19 @@ describe("Aviator JSON envelope protocol", () => {
     expect(data.myBets).toHaveLength(1);
     expect(data.history).toHaveLength(1);
     expect(data.limits).toMatchObject({ minBet: "1", maxBet: "1000" });
+
+    // PDF v1 fields are mirrored at the top level of the same frame.
+    expect(reply.serverTime).toEqual(expect.any(Number));
+    expect(reply.round).toMatchObject({
+      id: "round-1",
+      state: "BETTING",
+      seedHash: "hash-only",
+      bettingEndsAt: expect.any(Number),
+    });
+    expect(reply.balance).toEqual({ amount: "123.00000000", currency: "COIN" });
+    expect(reply.history).toEqual(["2.10"]);
+    expect(reply.limits).toMatchObject({ minBet: "1", maxBet: "1000", maxWin: "10000" });
+
     // Only the commitment belongs in the live round. A raw server seed never
     // appears here, even though the player's own settled bets carry their salt.
     const round = JSON.stringify(data.round);
@@ -177,14 +208,34 @@ describe("Aviator JSON envelope protocol", () => {
     const frames: ProtocolServerFrame[] = [];
     socket.on(PROTOCOL_EVENT, (frame: ProtocolServerFrame) => frames.push(frame));
 
-    stream("round.started", { roundId: "r1", startedAt: "now" });
+    stream("round.waiting", {
+      roundId: "r1",
+      serverSeedHash: "hash-r1",
+      startsAt: "2026-12-03T00:00:05.000Z",
+    });
+    stream("round.started", { roundId: "r1", startedAt: "2026-12-03T00:00:05.000Z" });
     bus.channels.get("round.tick")!({ roundId: "r1", multiplier: "1.25", elapsedMs: 120 });
     stream("round.crashed", { roundId: "r1", crashPoint: "1.25" });
     await new Promise<void>((r) => setTimeout(r, 40));
 
     expect(frames.map((f) => f.t)).toEqual(expect.arrayContaining(["round_start", "betting_closed", "tick", "crash"]));
+    const start = frames.find((f) => f.t === "round_start")!;
+    expect(start).toMatchObject({
+      roundId: "r1",
+      seedHash: "hash-r1",
+      bettingEndsAt: expect.any(Number),
+    });
+    const closed = frames.find((f) => f.t === "betting_closed")!;
+    expect(closed).toMatchObject({ roundId: "r1", flightStart: expect.any(Number) });
+    const tick = frames.find((f) => f.t === "tick")!;
+    expect(tick).toMatchObject({ roundId: "r1", mult: "1.25" });
     const crash = frames.find((f) => f.t === "crash")!;
     expect(crash.data).toMatchObject({ roundId: "r1", crashPoint: "1.25" });
+    expect(crash).toMatchObject({ roundId: "r1", crashPoint: "1.25", mult: "1.25" });
+    // The commitment hash is public from betting-open; the raw seed is not.
+    expect(JSON.stringify(frames)).not.toContain('"serverSeed":"');
+    expect(JSON.stringify(frames)).not.toContain('"seed":"');
+    expect(JSON.stringify(frames)).not.toContain("nonce");
 
     // Even a malformed crash event that wrongly carries seed material must not
     // leak it: the crash frame is deliberately outcome-only.
@@ -255,10 +306,13 @@ describe("Aviator JSON envelope protocol", () => {
 
   it("translates cash-out, cancel, ping and falls back silently for undeployed auto sessions", async () => {
     const socket = await connect();
-    expect((await request(socket, { t: "ping", reqId: "p1" })).t).toBe("pong");
+    const pong = await request(socket, { t: "ping", reqId: "p1", ts: 12345 });
+    expect(pong.t).toBe("pong");
+    expect(pong).toMatchObject({ ts: 12345, serverTime: expect.any(Number) });
 
     const cashout = await request(socket, { t: "cashout", reqId: "c1", betId: "bet-1" });
     expect(cashout.t).toBe("cashout_ok");
+    expect(cashout).toMatchObject({ betId: "bet-1", payout: "25", mult: "2.50" });
     const cancel = await request(socket, { t: "cancel_bet", reqId: "x1", betId: "bet-1" });
     expect(cancel.t).toBe("cancel_ok");
     expect(game.calls.map((c) => c.kind)).toEqual(["cashout", "cancel"]);
