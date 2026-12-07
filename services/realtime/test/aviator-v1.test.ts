@@ -527,7 +527,7 @@ describe("Aviator ?v=1 socket dialect", () => {
     await first;
     client.socket.emit("chat", { t: "chat", reqId: "chat-2", text: "second flight" });
 
-    expect((await refused)[0]).toMatchObject({ t: "error", requestId: "chat-2", code: "RATE_LIMITED" });
+    expect((await refused)[0]).toMatchObject({ t: "error", requestId: "chat-2", code: "RATE_LIMITED", retryAfter: expect.any(Number) });
     expect(game.calls.filter((c) => c.kind === "place")).toHaveLength(0);
   });
 

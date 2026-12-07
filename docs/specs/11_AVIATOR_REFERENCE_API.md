@@ -111,8 +111,8 @@ Aviator REST/socket responses use the prompt's codes (`NOT_IN_BETTING_PHASE`,
 `BET_LIMIT_EXCEEDED`, `WALLET_UNAVAILABLE`, …). The platform envelope keeps
 `request_id`/`success`; `error.details.platformCode` carries the canonical
 `ERROR_CODES` value from `02_API.md` so downstream metrics keep one vocabulary.
-Status codes follow the shared matrix in `02_API.md` — a low balance is `422`,
-not the prompt's illustrative `402`. Socket errors use the same codes inside
+Status codes follow the shared matrix in `02_API.md`, with the Aviator reference
+matrix taking precedence on this adapter surface — a low balance is `402`. Socket errors use the same codes inside
 `bet_err`, `cashout_err` or `error`.
 
 ## Rate limits

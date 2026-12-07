@@ -47,7 +47,7 @@ export const AVIATOR_ERROR_STATUS: Record<AviatorErrorCode, number> = {
   FORBIDDEN: 403,
   VALIDATION_FAILED: 422,
   NOT_IN_BETTING_PHASE: 409,
-  INSUFFICIENT_FUNDS: 422,
+  INSUFFICIENT_FUNDS: 402,
   BET_LIMIT_EXCEEDED: 422,
   DUPLICATE_REQUEST: 200,
   ROUND_CRASHED: 409,
@@ -268,7 +268,7 @@ export const aviatorServerFrameSchema = z.discriminatedUnion("t", [
   z.object({ t: z.literal("balance"), amount: moneySchema, currency: z.string().min(3).max(10), v: z.literal(AVIATOR_PROTOCOL_VERSION).optional() }),
   z.object({ t: z.literal("feed"), list: z.array(aviatorFeedItemSchema).max(100), v: z.literal(AVIATOR_PROTOCOL_VERSION).optional() }),
   z.object({ t: z.literal("chat_msg"), id: z.string().min(1).max(128), user: z.string().min(1).max(64), text: z.string().min(1).max(280), time: z.number().int().nonnegative(), v: z.literal(AVIATOR_PROTOCOL_VERSION).optional() }),
-  z.object({ t: z.literal("error"), code: z.string().min(1), message: z.string().min(1), requestId: z.string().optional(), v: z.literal(AVIATOR_PROTOCOL_VERSION).optional() }),
+  z.object({ t: z.literal("error"), code: z.string().min(1), message: z.string().min(1), requestId: z.string().optional(), retryAfter: z.number().int().nonnegative().optional(), v: z.literal(AVIATOR_PROTOCOL_VERSION).optional() }),
   z.object({ t: z.literal("pong"), ts: z.number().int().nonnegative(), serverTime: z.number().int().nonnegative(), v: z.literal(AVIATOR_PROTOCOL_VERSION).optional() }),
   aviatorOkFrameSchema,
   z.object({ t: z.literal("auto_stopped"), panel: aviatorPanelSchema, reason: z.string().min(1).max(128), v: z.literal(AVIATOR_PROTOCOL_VERSION).optional() }),
@@ -386,7 +386,13 @@ export const aviatorOperatorLaunchResponseSchema = z.object({
 export const aviatorOperatorRoundsQuerySchema = aviatorPaginationSchema.extend({
   from: z.string().min(1).max(64).optional(),
   to: z.string().min(1).max(64).optional(),
-});
+}).refine((value) => {
+  const from = value.from ? Date.parse(value.from) : NaN;
+  const to = value.to ? Date.parse(value.to) : NaN;
+  if (value.from && !Number.isFinite(from)) return false;
+  if (value.to && !Number.isFinite(to)) return false;
+  return !value.from || !value.to || from <= to;
+}, { message: "from/to must be valid timestamps with from <= to" });
 
 export const aviatorOperatorLimitsSchema = z.object({
   playerId: idSchema.optional(),

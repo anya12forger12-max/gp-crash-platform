@@ -194,6 +194,14 @@ function aviatorCode(raw: unknown): AviatorErrorCode {
       return AVIATOR_ERROR_CODES.RATE_LIMITED;
     case ERROR_CODES.ACCOUNT_SUSPENDED:
     case "SELF_EXCLUDED":
+    case "BLOCKED":
+    case "OPERATOR_BLOCKED":
+    case "COOLING_OFF":
+    case "AGE_UNVERIFIED":
+    case "DEPOSIT_LIMIT_REACHED":
+    case "DEPOSIT_LIMIT_EXCEEDED":
+    case "LOSS_LIMIT_REACHED":
+    case "SESSION_LIMIT_REACHED":
       return AVIATOR_ERROR_CODES.PLAYER_BLOCKED;
     case ERROR_CODES.UNAUTHORIZED:
       return AVIATOR_ERROR_CODES.UNAUTHORIZED;
@@ -333,15 +341,17 @@ export function createAviatorV1(opts: AviatorV1Options): AviatorV1Adapter {
     rawCode: unknown,
     message: string,
     betId?: string,
+    options: { retryAfter?: number } = {},
   ): void {
     const code = aviatorCode(rawCode);
     const details = detailsFor(code);
+    const retryAfter = options.retryAfter === undefined ? {} : { retryAfter: Math.max(0, Math.ceil(options.retryAfter)) };
     if (kind === "bet_err" && reqId) {
       respond(state, reqId, { t: "bet_err", reqId, code, message, details });
     } else if (kind === "cashout_err" && betId) {
       respond(state, reqId, { t: "cashout_err", betId, code, message, reqId, details });
     } else {
-      const frame: V1Frame = { t: "error", code, message, requestId: reqId, details };
+      const frame: V1Frame = { t: "error", code, message, requestId: reqId, details, ...retryAfter };
       if (reqId) respond(state, reqId, frame);
       else deliver(state, frame);
     }
@@ -358,7 +368,16 @@ export function createAviatorV1(opts: AviatorV1Options): AviatorV1Adapter {
     budget.count += 1;
     budgets.set(state.socket.id, budget);
     if (budget.count <= env.SOCKET_MAX_EVENTS_PER_WINDOW) return true;
-    errorFrame(state, undefined, "error", AVIATOR_ERROR_CODES.RATE_LIMITED, "too many requests on this connection");
+    const retryAfterMs = Math.max(0, env.SOCKET_EVENTS_WINDOW_MS - (at - budget.start));
+    errorFrame(
+      state,
+      undefined,
+      "error",
+      AVIATOR_ERROR_CODES.RATE_LIMITED,
+      "too many requests on this connection",
+      undefined,
+      { retryAfter: retryAfterMs / 1000 },
+    );
     return false;
   }
 
@@ -503,8 +522,33 @@ export function createAviatorV1(opts: AviatorV1Options): AviatorV1Adapter {
     }
   }
 
+  /** Batched live feed: a busy room cannot flood every socket with one event per bet. */
+  interface FeedItem {
+    type: "bet" | "cashout";
+    username: string;
+    amount: string;
+    multiplier?: string;
+    payout?: string;
+    time?: number;
+  }
+  const FEED_BATCH_MS = 50;
+  const FEED_BATCH_MAX = 50;
+  const feedQueue: FeedItem[] = [];
+  let feedTimer: ReturnType<typeof setTimeout> | null = null;
+
+  function flushFeed(): void {
+    if (feedTimer !== null) {
+      clearTimeout(feedTimer);
+      feedTimer = null;
+    }
+    if (feedQueue.length === 0) return;
+    const list = feedQueue.splice(0, FEED_BATCH_MAX);
+    broadcast({ t: "feed", list });
+    if (feedQueue.length > 0) flushFeed();
+  }
+
   function feedFrame(type: "bet" | "cashout", p: Record<string, unknown>): void {
-    const item = {
+    const item: FeedItem = {
       type,
       username: displayName(String(p.userId ?? "unknown")),
       amount: money8(p.amount, ZERO_MONEY),
@@ -512,7 +556,16 @@ export function createAviatorV1(opts: AviatorV1Options): AviatorV1Adapter {
       ...(p.payout != null ? { payout: money8(p.payout, ZERO_MONEY) } : {}),
       time: now(),
     };
-    broadcast({ t: "feed", list: [item] });
+    feedQueue.push(item);
+    if (feedQueue.length >= FEED_BATCH_MAX) {
+      flushFeed();
+      return;
+    }
+    if (feedTimer === null) {
+      const timer = setTimeout(flushFeed, FEED_BATCH_MS);
+      timer.unref?.();
+      feedTimer = timer;
+    }
   }
 
   function myBetRows(userId: string): MyBet[] {
@@ -882,7 +935,8 @@ export function createAviatorV1(opts: AviatorV1Options): AviatorV1Adapter {
       }
       const at = now();
       if (state.lastChatAt !== undefined && at - state.lastChatAt < env.AVIATOR_CHAT_MIN_INTERVAL_MS) {
-        errorFrame(state, msg.reqId, "error", AVIATOR_ERROR_CODES.RATE_LIMITED, "chat message too soon");
+        const retryAfterMs = Math.max(0, env.AVIATOR_CHAT_MIN_INTERVAL_MS - (at - state.lastChatAt));
+        errorFrame(state, msg.reqId, "error", AVIATOR_ERROR_CODES.RATE_LIMITED, "chat message too soon", undefined, { retryAfter: retryAfterMs / 1000 });
         return;
       }
       if (blockedChatWords.some((word) => msg.text.toLowerCase().includes(word))) {

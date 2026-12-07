@@ -125,11 +125,13 @@ function fail(
   message: string,
   options: { details?: unknown; platformCode?: string } = {},
 ): FastifyReply {
+  const requestId = String(headerValue(req.headers["x-request-id"]) ?? "");
   return reply.code(status).send({
-    request_id: String(headerValue(req.headers["x-request-id"]) ?? ""),
+    request_id: requestId,
     error: {
       code,
       message,
+      requestId,
       ...(options.details !== undefined ? { details: options.details } : {}),
       ...(options.platformCode ? { platformCode: options.platformCode } : {}),
     },

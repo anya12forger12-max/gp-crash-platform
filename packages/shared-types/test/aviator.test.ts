@@ -83,8 +83,9 @@ describe("reference Aviator protocol", () => {
     expect(platformErrorCode("NOT_IN_BETTING_PHASE")).toBe("BET_WINDOW_CLOSED");
     expect(platformErrorCode("ROUND_CRASHED")).toBe("ROUND_CRASHED");
     expect(platformErrorCode("WALLET_UNAVAILABLE")).toBe("SERVICE_UNAVAILABLE");
-    // The shared 02_API matrix is authoritative: a low balance is 422 everywhere.
-    expect(AVIATOR_ERROR_STATUS.INSUFFICIENT_FUNDS).toBe(422);
+    // The Aviator reference matrix overrides the shared 02_API matrix on this adapter:
+    // a low balance is 402, matching the reference flow.
+    expect(AVIATOR_ERROR_STATUS.INSUFFICIENT_FUNDS).toBe(402);
   });
 
   it("validates fairness, wallet and operator launch payloads", () => {

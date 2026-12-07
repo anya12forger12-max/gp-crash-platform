@@ -1148,6 +1148,8 @@ export async function buildGateway(opts: GatewayBuildOptions): Promise<FastifyIn
         const params = new URLSearchParams();
         params.set("limit", String(parsed.data.limit));
         if (parsed.data.cursor) params.set("cursor", parsed.data.cursor);
+        if (parsed.data.from) params.set("from", parsed.data.from);
+        if (parsed.data.to) params.set("to", parsed.data.to);
         const target = new URL(`${env.GAME_URL}/v1/aviator/rounds?${params.toString()}`);
         try {
           return sendUpstream(reply, await proxy(target.toString(), { method: "GET", headers }));

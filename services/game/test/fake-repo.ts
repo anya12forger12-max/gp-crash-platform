@@ -268,9 +268,12 @@ export class FakeGameRepository implements GameRepository {
     gameId: number,
     cursor: BetCursor | null,
     limit: number,
+    range: { from?: string; to?: string } = {},
   ): Promise<{ items: RoundRow[]; nextCursor: BetCursor | null }> {
     const rows = this.rounds
       .filter((r) => r.gameId === gameId && (r.status === "crashed" || r.status === "settled"))
+      .filter((r) => !range.from || r.createdAt >= range.from)
+      .filter((r) => !range.to || r.createdAt <= range.to)
       .filter((r) => !cursor || r.createdAt < cursor.createdAt || (r.createdAt === cursor.createdAt && r.id < cursor.id))
       .sort((a, b) => (a.createdAt === b.createdAt ? b.id.localeCompare(a.id) : b.createdAt.localeCompare(a.createdAt)));
     const items = rows.slice(0, limit);

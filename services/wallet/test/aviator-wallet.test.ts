@@ -200,11 +200,11 @@ describe("signed operator wallet adapter", () => {
     const payload = { txId: "low-0001", playerId: PLAYER, betId: BET, amount: "10.00", currency: "COIN" };
 
     const first = await post(app, "/v1/operator/wallet/debit", payload);
-    expect(first.statusCode).toBe(422);
+    expect(first.statusCode).toBe(402);
     expect(first.json().error).toMatchObject({ code: "INSUFFICIENT_FUNDS", platformCode: "INSUFFICIENT_FUNDS" });
 
     const replay = await post(app, "/v1/operator/wallet/debit", payload);
-    expect(replay.statusCode).toBe(422);
+    expect(replay.statusCode).toBe(402);
     expect(replay.json()).toEqual(first.json());
     expect(repo.txs).toHaveLength(0);
     expect((await repo.findWalletByUser(PLAYER))?.balance).toBe("0");

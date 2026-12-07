@@ -194,6 +194,14 @@ describe("prompt 1 player REST adapter", () => {
     }
   });
 
+  it("returns Aviator reference error requestId", async () => {
+    await build();
+    const res = await app.inject({ method: "GET", url: "/v1/aviator/bets", headers: { "x-request-id": "req-7c21" } });
+    expect(res.statusCode).toBe(401);
+    expect(res.json().error.requestId).toBe("req-7c21");
+    expect(res.json().request_id).toBe("req-7c21");
+  });
+
   it("binds a bet read to the JWT subject", async () => {
     await build();
     const { row: round } = await seedRound("4", "crashed");
@@ -216,9 +224,10 @@ describe("prompt 1 player REST adapter", () => {
     });
     expect(denied.statusCode).toBe(404);
 
+    await repo.setBetPanel(bet.id, "s");
     const allowed = await app.inject({ method: "GET", url: `/v1/aviator/bets/${bet.id}`, headers: auth });
     expect(allowed.statusCode).toBe(200);
-    expect(allowed.json().data).toMatchObject({ betId: bet.id, stake: "10.00000000", cashedAt: null, payout: "0.00000000" });
+    expect(allowed.json().data).toMatchObject({ betId: bet.id, panel: 2, stake: "10.00000000", cashedAt: null, payout: "0.00000000", status: "placed" });
     expect([1, 2]).toContain(allowed.json().data.panel);
   });
 
