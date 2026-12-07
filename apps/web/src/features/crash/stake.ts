@@ -14,6 +14,13 @@
 export type PanelId = "f" | "s";
 export const PANEL_IDS: readonly PanelId[] = ["f", "s"];
 
+/**
+ * Quick stake chips from the Aviator frontend design specification. They are
+ * absolute canonical decimal strings; the player can still type any valid
+ * amount, and the game service remains the authority on the final limit.
+ */
+export const QUICK_STAKE_AMOUNTS: readonly string[] = ["10", "50", "100", "500"];
+
 const SCALE = 8;
 const UNIT = 10n ** BigInt(SCALE);
 

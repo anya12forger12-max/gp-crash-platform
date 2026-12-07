@@ -13,6 +13,7 @@ import { balanceUpdated, roundSnapshot } from "../../app/store.js";
 import { endpoints } from "../../api/client.js";
 import {
   PANEL_IDS,
+  QUICK_STAKE_AMOUNTS,
   addStakes,
   compareStake,
   isValidStake,
@@ -844,7 +845,7 @@ export function CrashScreen() {
       </Card>
 
       {/* two independent bet panels */}
-      <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+      <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
         {PANEL_IDS.map((id) => {
           const panel = panels[id] ?? freshPanel();
           const canBetNow = (running || waiting) && !panel.openBet && !panel.placing && betting.connected && !panel.session;
@@ -855,6 +856,19 @@ export function CrashScreen() {
                 {panel.session ? (
                   <Badge tone="warning">Auto active</Badge>
                 ) : null}
+              </div>
+
+              <div className="flex flex-wrap gap-2" data-testid={`quick-amounts-${id}`}>
+                {QUICK_STAKE_AMOUNTS.map((amount) => (
+                  <Chip
+                    key={amount}
+                    className="flex-1"
+                    data-testid={`quick-stake-${id}-${amount}`}
+                    onClick={() => patchPanel(id, { amount, error: null })}
+                  >
+                    {amount}
+                  </Chip>
+                ))}
               </div>
 
               <div className="flex gap-2">

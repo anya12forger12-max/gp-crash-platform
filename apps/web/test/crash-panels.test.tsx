@@ -200,6 +200,24 @@ describe("two independent bet panels", () => {
     expect(within(panel("f")).queryByTestId("auto-settings-f")).toBeNull();
   });
 
+  it("offers the PDF quick amounts and writes them to the panel stake", () => {
+    renderPanels();
+
+    fireEvent.click(screen.getByTestId("quick-stake-f-10"));
+    expect((stake("f") as HTMLInputElement).value).toBe("10");
+
+    fireEvent.click(screen.getByTestId("quick-stake-s-500"));
+    expect((stake("s") as HTMLInputElement).value).toBe("500");
+  });
+
+  it("keeps the manual multiplier chips working alongside quick amounts", () => {
+    renderPanels();
+    fireEvent.change(stake("f"), { target: { value: "10" } });
+    fireEvent.click(within(panel("f")).getByRole("button", { name: "2×" }));
+
+    expect((stake("f") as HTMLInputElement).value).toBe("20");
+  });
+
   it("lets one panel place a bet while the other is still pending", async () => {
     let releaseFirst: (result: BetResult) => void = () => {};
     api.placeBet
