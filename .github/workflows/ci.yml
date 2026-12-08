@@ -87,10 +87,13 @@ jobs:
           # the example file is the one environment file that must be tracked,
           # and a naive `\.env(\..*)?$` flags it. That false positive failed the
           # first CI run, which is the cheapest possible way to find out.
-          if git ls-files | grep -vE '(^|/)\.env\.(example|sample|template|defaults)$' \
+          # The exclusion also covers per-environment templates such as
+          # .env.production.example — the same allowance scripts/predeploy/
+          # secret-scan.sh already applies (every value there is REPLACE_WITH_*).
+          if git ls-files | grep -vE '(^|/)\.env(\.[^/.]+)?\.(example|sample|template|defaults)$' \
                | grep -qE '\.(jks|keystore|p12|pem|key)$|(^|/)(key\.properties|local\.properties|\.env(\..*)?)$'; then
             echo "::error::a key, keystore, or environment file with real values is tracked"
-            git ls-files | grep -vE '(^|/)\.env\.(example|sample|template|defaults)$' \
+            git ls-files | grep -vE '(^|/)\.env(\.[^/.]+)?\.(example|sample|template|defaults)$' \
               | grep -E '\.(jks|keystore|p12|pem|key)$|(^|/)(key\.properties|local\.properties|\.env(\..*)?)$'
             fail=1
           fi
