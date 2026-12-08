@@ -11,7 +11,7 @@ import { ChatPanel } from "../chat/chat-panel.js";
 import { CrashRenderer } from "./canvas.js";
 import { AutoPlayControls, DEFAULT_AUTOPLAY, type AutoPlayConfig } from "./autoplay-controls.js";
 import { isCashoutShortcut, uiPhase } from "./prompt4.js";
-import { HistoryStrip, RoundStatus, SoundToggle } from "./components/index.js";
+import { HistoryStrip, RoundStatus, SoundToggle, type HistoryRound } from "./components/index.js";
 import { playCue } from "./sound.js";
 import { GameGuide } from "./game-guide.js";
 import type { RootState, AppDispatch } from "../../app/store.js";
@@ -241,6 +241,15 @@ export function CrashScreen() {
   const navigate = useNavigate();
   const crash = useSelector((s: RootState) => s.session.crash);
   const recent = useSelector((s: RootState) => s.session.recentCrashPoints);
+  /** Settled per-round fairness received on the additive `protocol` reveal. */
+  const [recentRounds, setRecentRounds] = useState<HistoryRound[]>([]);
+  const historyValues = useMemo(() => {
+    if (recentRounds.length === 0) return recent;
+    // Preserve any numeric-only chips (for example an incomplete reveal), while
+    // using per-round fairness for the entries that have it. `recent` is newest
+    // first and `recentRounds` contains the newest revealed entries.
+    return [...recentRounds, ...recent.slice(recentRounds.length)].slice(0, 50);
+  }, [recent, recentRounds]);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const rendererRef = useRef<CrashRenderer | null>(null);
   // Some WebViews and headless browsers have no usable WebGL context. Pixi
@@ -602,6 +611,48 @@ export function CrashScreen() {
       clearInterval(t);
     };
   }, [dispatch]);
+
+  /** Capture per-round seed revelation emitted after settlement on `protocol`. */
+  useEffect(() => {
+    const socket = realtimeSocket();
+    if (!socket) return;
+    const onProtocol = (raw: unknown) => {
+      if (!raw || typeof raw !== "object") return;
+      const frame = raw as { t?: unknown; data?: unknown };
+      if (frame.t !== "crash") return;
+      const payload = frame.data && typeof frame.data === "object"
+        ? frame.data as Record<string, unknown>
+        : frame as Record<string, unknown>;
+      const revealedSeed = typeof payload.serverSeed === "string" && payload.serverSeed
+        ? payload.serverSeed
+        : typeof payload.seed === "string" && payload.seed ? payload.seed : null;
+      if (!revealedSeed) return; // crash-only frame; reveal follows after settlement
+      const value = Number(payload.crashPoint ?? payload.mult ?? payload.multiplier ?? 0);
+      if (!Number.isFinite(value) || value < 1) return;
+      const roundId = typeof payload.roundId === "string" ? payload.roundId : undefined;
+      const seedHash = typeof payload.serverSeedHash === "string"
+        ? payload.serverSeedHash
+        : typeof payload.seedHash === "string" ? payload.seedHash : undefined;
+      const clientSeed = typeof payload.clientSeed === "string" ? payload.clientSeed : undefined;
+      const nonceNumber = Number(payload.nonce);
+      const nonce = payload.nonce !== undefined && Number.isSafeInteger(nonceNumber) && nonceNumber >= 0 ? nonceNumber : undefined;
+      const entry: HistoryRound = {
+        value,
+        ...(roundId ? { roundId } : {}),
+        ...(seedHash ? { seedHash } : {}),
+        revealedSeed,
+        ...(clientSeed ? { clientSeed } : {}),
+        ...(nonce !== undefined ? { nonce } : {}),
+      };
+      setRecentRounds((previous) => {
+        const key = roundId ?? revealedSeed;
+        const rest = previous.filter((item) => (item.roundId ?? item.revealedSeed) !== key);
+        return [entry, ...rest].slice(0, 50);
+      });
+    };
+    socket.on("protocol", onProtocol);
+    return () => { socket.off("protocol", onProtocol); };
+  }, []);
 
   /**
    * The server's outcomes, not local optimism.
@@ -1116,6 +1167,22 @@ export function CrashScreen() {
 
   const panelCashingOutRef = useRef<Record<PanelId, boolean>>({ f: false, s: false });
 
+  function bumpPanelStake(id: PanelId, factor: 0.5 | 2): void {
+    const current = panelsRef.current[id]?.amount ?? "";
+    if (!isValidStake(current)) return;
+    try {
+      const value = toDecimal(current)
+        .times(factor)
+        .toFixed(8)
+        .replace(/(\.\d*?)0+$/, "$1")
+        .replace(/\.$/, "");
+      patchPanel(id, { amount: value, error: null });
+    } catch {
+      // A malformed stake remains for validateStake to explain; -/+ never
+      // silently rewrites it into a different bet.
+    }
+  }
+
   function validateStake(id: PanelId, amount: string): string | null {
     if (!isValidStake(amount)) {
       return "Enter a stake with at most 8 decimal places (for example 25.50).";
@@ -1405,7 +1472,11 @@ export function CrashScreen() {
       <div className="flex flex-col gap-3 lg:col-start-2 lg:row-start-1">
       {/* recent rounds */}
       <div className="flex flex-col gap-2">
-        <HistoryStrip values={recent} seedHash={seedHash} onVerify={() => navigate("/fairness")} />
+        <HistoryStrip
+          values={historyValues}
+          seedHash={seedHash}
+          onVerify={() => navigate("/fairness")}
+        />
         {seedHash ? (
           <div
             className="flex shrink-0 items-center gap-2 border-l border-[var(--hairline)] pl-2"
@@ -1568,29 +1639,23 @@ export function CrashScreen() {
           </Badge>
         </div>
         <div className="flex gap-2">
-          {[2, 5, 10].map((mult) => (
-            <Chip
-              key={mult}
-              className="flex-1"
-              onClick={() => {
-                try {
-                  const cur = toDecimal(amount || "0");
-                  if (cur.gt(0)) {
-                    // Decimal.toString() would emit "2e-8" for tiny stakes,
-                    // which the money grammar rejects. Fixed 8dp first, then
-                    // trim padding so ordinary amounts stay readable.
-                    setAmount(
-                      cur.times(mult).toFixed(8).replace(/(\.\d*?)0+$/, "$1").replace(/\.$/, ""),
-                    );
-                  }
-                } catch {
-                  // An invalid amount stays invalid; the input owns that message.
-                }
-              }}
-            >
-              {mult}×
+          {["10", "50", "100", "500"].map((quick) => (
+            <Chip key={quick} className="flex-1" onClick={() => setAmount(quick)}>
+              {quick}
             </Chip>
           ))}
+          <Chip
+            className="flex-1"
+            onClick={() => {
+              const current = amount || "";
+              if (isValidStake(current)) {
+                const value = multiplyStake(current, 2);
+                setAmount(value);
+              }
+            }}
+          >
+            2×
+          </Chip>
         </div>
 
         <BettingControls
@@ -1811,30 +1876,45 @@ export function CrashScreen() {
                     {panel.session ? <Badge tone="warning">Auto active</Badge> : null}
                   </div>
 
-                  <div className="flex gap-2">
-                    {[2, 5, 10].map((mult) => (
-                      <Chip
-                        key={mult}
-                        className="flex-1"
-                        onClick={() => {
-                          const current = panelsRef.current[id]?.amount ?? "";
-                          if (isValidStake(current)) patchPanel(id, { amount: multiplyStake(current, mult) });
-                        }}
-                      >
-                        {mult}×
+                  <div className="grid grid-cols-4 gap-2" aria-label={`Panel ${panelLabel(id)} quick amounts`}>
+                    {["10", "50", "100", "500"].map((quick) => (
+                      <Chip key={quick} className="tabular-nums" onClick={() => patchPanel(id, { amount: quick, error: null })}>
+                        {quick}
                       </Chip>
                     ))}
                   </div>
 
-                  <div data-testid={`stake-${id}`}>
-                    <Input
-                      inputMode="decimal"
-                      value={panel.amount}
-                      onChange={(event) => patchPanel(id, { amount: event.target.value.replace(/[^\d.]/g, ""), error: null })}
-                      aria-label={`Panel ${panelLabel(id)} bet amount`}
-                      min={PANEL_LIMITS.minBet}
-                      max={PANEL_LIMITS.maxBet}
-                    />
+                  <div className="flex items-center gap-2">
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      aria-label={`Panel ${panelLabel(id)} decrease amount`}
+                      onClick={() => bumpPanelStake(id, 0.5)}
+                      data-testid={panelTestId(id, "decrease-amount")}
+                    >
+                      -
+                    </Button>
+                    <div data-testid={`stake-${id}`} className="flex-1">
+                      <Input
+                        inputMode="decimal"
+                        value={panel.amount}
+                        onChange={(event) => patchPanel(id, { amount: event.target.value.replace(/[^\d.]/g, ""), error: null })}
+                        aria-label={`Panel ${panelLabel(id)} bet amount`}
+                        min={PANEL_LIMITS.minBet}
+                        max={PANEL_LIMITS.maxBet}
+                      />
+                    </div>
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      aria-label={`Panel ${panelLabel(id)} increase amount`}
+                      onClick={() => bumpPanelStake(id, 2)}
+                      data-testid={panelTestId(id, "increase-amount")}
+                    >
+                      +
+                    </Button>
                   </div>
 
                   <div className="flex items-center justify-between">

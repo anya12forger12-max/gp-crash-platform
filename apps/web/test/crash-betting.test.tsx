@@ -716,3 +716,29 @@ describe("Aviator crash UX", () => {
     await waitFor(() => expect(api.cashout).toHaveBeenCalledWith("bet-1"));
   });
 });
+describe("history round fairness", () => {
+  it("keeps each revealed round's own seed hash and revealed seed in history", async () => {
+    renderScreen();
+    act(() => {
+      socketMock.emit("protocol", {
+        t: "crash",
+        data: {
+          roundId: "round-revealed",
+          crashPoint: "3.12",
+          serverSeedHash: "c".repeat(64),
+          serverSeed: "server-seed-revealed",
+          clientSeed: "client-seed",
+          nonce: 7,
+        },
+      });
+    });
+
+    const chip = screen.getByText(/3.12/, { selector: "*" }).closest("button");
+    expect(chip).toBeTruthy();
+    fireEvent.click(chip!);
+
+    expect((await screen.findByTestId("history-seed-hash")).textContent).toBe("c".repeat(64));
+    expect(screen.getByTestId("history-revealed-seed").textContent).toBe("server-seed-revealed");
+    expect(screen.getByText("Nonce 7")).toBeTruthy();
+  });
+});
