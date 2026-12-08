@@ -858,7 +858,7 @@ export class PgGameRepository implements GameRepository {
         `UPDATE game_rounds SET status = $2,
            started_at = COALESCE($3, started_at),
            ended_at = COALESCE($4, ended_at),
-           reconcile_claim_at = CASE WHEN $2 = 'settling' THEN now() ELSE NULL END
+           reconcile_claim_at = CASE WHEN $2::varchar = 'settling' THEN now() ELSE NULL END
          WHERE ${where}
          RETURNING id, game_id AS "gameId", round_number AS "roundNumber", server_seed_id AS "serverSeedId",
                    seed_hash AS "seedHash", client_seed AS "clientSeed", nonce, crash_point AS "crashPoint",
