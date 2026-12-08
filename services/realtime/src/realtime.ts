@@ -4,6 +4,7 @@ import { Server, type Socket } from "socket.io";
 import { createAdapter } from "@socket.io/redis-adapter";
 import Redis from "ioredis";
 import jwt from "jsonwebtoken";
+import { JWT_AUDIENCE, JWT_ISSUER } from "@gp/shared-types";
 
 import { ERROR_CODES, type InternalEventType } from "@gp/shared-types";
 import { checkResponsibleGaming } from "@gp/config";
@@ -1216,12 +1217,12 @@ export function attachRedisAdapter(io: Server, env: RealtimeEnv): { pub: Redis; 
 export { HttpGameClient };
 export function makeToken(secret: string, userId: string, ttlSeconds = 3600, sessionId?: string): string {
   // Match the claims auth actually mints; the handshake rejects a token with a
-  // different issuer or type even when the signature is valid. `sid` is what
-  // ties a token to a revocable server-side session.
-  return jwt.sign({ type: "access", role: "player", ...(sessionId ? { sid: sessionId } : {}) }, secret, {
+  // different issuer or audience or type even when the signature is valid. `sid`
+  // is what ties a token to a revocable server-side session.
+  return jwt.sign({ type: "access", aud: JWT_AUDIENCE, role: "player", ...(sessionId ? { sid: sessionId } : {}) }, secret, {
     algorithm: "HS256",
     subject: userId,
-    issuer: "gp-auth",
+    issuer: JWT_ISSUER,
     expiresIn: ttlSeconds,
   });
 }
