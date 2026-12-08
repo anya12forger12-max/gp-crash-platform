@@ -126,7 +126,8 @@ export const aviatorSnapshotSchema = z.object({
     panel: aviatorPanelSchema,
     amount: moneySchema,
     autoCashout: aviatorMultiplierSchema.nullable(),
-    status: z.string().min(1),
+    /** Reference vocabulary; never the internal `cashed_out`/`cancelled` names. */
+    status: z.enum(["placed", "won", "lost", "void"]),
   })),
   history: z.array(aviatorMultiplierSchema),
   limits: z.object({ minBet: moneySchema, maxBet: moneySchema, maxWin: moneySchema }),
@@ -383,16 +384,20 @@ export const aviatorOperatorLaunchResponseSchema = z.object({
   expiresAt: z.string().min(1),
 });
 
+/**
+ * A range bound must be an ISO-8601 instant with a timezone. `Date.parse` is
+ * too permissive: it accepts date-only strings, impossible calendar dates and
+ * out-of-range offsets that Postgres rejects as `timestamptz` input. Rejecting
+ * them here keeps a malformed filter a 422 rather than an unhandled 500.
+ */
+export const aviatorTimestampSchema = z.iso.datetime({ offset: true }).max(64);
+
 export const aviatorOperatorRoundsQuerySchema = aviatorPaginationSchema.extend({
-  from: z.string().min(1).max(64).optional(),
-  to: z.string().min(1).max(64).optional(),
+  from: aviatorTimestampSchema.optional(),
+  to: aviatorTimestampSchema.optional(),
 }).refine((value) => {
-  const from = value.from ? Date.parse(value.from) : NaN;
-  const to = value.to ? Date.parse(value.to) : NaN;
-  if (value.from && !Number.isFinite(from)) return false;
-  if (value.to && !Number.isFinite(to)) return false;
-  return !value.from || !value.to || from <= to;
-}, { message: "from/to must be valid timestamps with from <= to" });
+  return !value.from || !value.to || Date.parse(value.from) <= Date.parse(value.to);
+}, { message: "from/to must be ISO-8601 timestamps with from <= to" });
 
 export const aviatorOperatorLimitsSchema = z.object({
   playerId: idSchema.optional(),

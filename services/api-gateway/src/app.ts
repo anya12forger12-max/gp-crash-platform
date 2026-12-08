@@ -339,12 +339,15 @@ function deny(
   message: string,
   retryAfterMs?: number,
 ): FastifyReply {
-  const requestId = String(reply.getHeader("x-request-id") ?? "");
+  const requestId = String(reply.getHeader("x-request-id") ?? reply.request.id ?? "");
   const body: ApiErrorResponse = {
     request_id: requestId,
     error: {
       code,
       message,
+      // The reference Aviator envelope names it `error.requestId`; keep the
+      // platform's top-level `request_id` alias as well.
+      requestId,
       ...(retryAfterMs !== undefined
         ? { retryAfter: Math.ceil(retryAfterMs / 1000) }
         : {}),
@@ -365,9 +368,10 @@ function denyAviator(
   message: string,
   platformCode: string,
 ): FastifyReply {
+  const requestId = String(reply.getHeader("x-request-id") ?? reply.request.id ?? "");
   return reply.code(status).send({
-    request_id: String(reply.getHeader("x-request-id") ?? ""),
-    error: { code, message, details: { platformCode } },
+    request_id: requestId,
+    error: { code, message, requestId, details: { platformCode } },
   });
 }
 

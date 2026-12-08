@@ -43,6 +43,9 @@ Server: `snapshot`, `round_start`, `betting_closed`, `tick`, `crash`, `bet_ok`,
 - `cashout_ok.mult` is the multiplier the server actually paid, which may be
   lower than the last tick the client displayed.
 - A repeated `reqId` returns the cached original frame, per socket/user.
+- `snapshot.myBets[].status` and every settlement fold use the reference
+  vocabulary `placed | won | lost | void`, never the internal
+  `cashed_out`/`cancelled` names.
 - `ping` every 15 s; a connection silent for 45 s is closed (`STALE_SOCKET_MS`
   stays 60s for canonical sockets only). `pong` echoes `ts` and adds
   `serverTime` for clock offset estimation.
@@ -66,6 +69,9 @@ is `WAITING`. This mapping is centralised in `aviatorStateFromPlatform`.
   `{ v: 1, kind: "rounds"|"bets"|"top", id, createdAt? }`. A cursor from a
   different collection is rejected rather than silently misapplied. `limit`
   defaults to `50` and is capped at `100`, matching `00_shared_contracts.md`.
+- `GET /v1/rounds` accepts optional `from`/`to` bounds. Both are inclusive
+  ISO-8601 instants with a timezone (`2026-01-01T00:00:00.000Z`); date-only,
+  impossible calendar dates and `from > to` are `422`, never a database error.
 - `GET /v1/rounds/{roundId}` reveals `serverSeed` and `crashPoint` only for a
   settled round. Never for an active one.
 - `GET /v1/bets/{betId}` is bound to the JWT subject. Another player's bet is
@@ -111,9 +117,12 @@ Aviator REST/socket responses use the prompt's codes (`NOT_IN_BETTING_PHASE`,
 `BET_LIMIT_EXCEEDED`, `WALLET_UNAVAILABLE`, …). The platform envelope keeps
 `request_id`/`success`; `error.details.platformCode` carries the canonical
 `ERROR_CODES` value from `02_API.md` so downstream metrics keep one vocabulary.
-Status codes follow the shared matrix in `02_API.md`, with the Aviator reference
-matrix taking precedence on this adapter surface — a low balance is `402`. Socket errors use the same codes inside
-`bet_err`, `cashout_err` or `error`.
+Every error also carries `error.requestId`, the same value as `request_id`; a
+direct service call without the gateway header mints one rather than sending
+an empty string. Status codes follow the shared matrix in `02_API.md`, with the
+Aviator reference matrix taking precedence on this adapter surface — a low
+balance is `402`. Socket errors use the same codes inside `bet_err`,
+`cashout_err` or `error`.
 
 ## Rate limits
 

@@ -859,7 +859,7 @@ export function CrashScreen() {
           return;
         }
         const result = await betting.placeBet({
-          roundId, amount: amount.trim(),
+          roundId, panel: "f", amount: amount.trim(),
           ...(autoCashout && autoAt.trim() ? { autoCashout: autoAt.trim() } : {}),
           idempotencyKey: betKey(primaryKeyRef, roundId),
         });
@@ -899,6 +899,7 @@ export function CrashScreen() {
       setPlacing(true);
       const result = await betting.placeBet({
         roundId,
+        panel: "f",
         amount: plan.amount.trim(),
         ...(plan.autoCashout && plan.autoAt.trim() ? { autoCashout: plan.autoAt.trim() } : {}),
         idempotencyKey: betKey(primaryKeyRef, roundId),
@@ -942,6 +943,7 @@ export function CrashScreen() {
         }
         const result = await betting.placeBet({
           roundId,
+          panel: "s",
           amount: secondAmount.trim(),
           ...(secondAutoCashout && secondAutoAt.trim() ? { autoCashout: secondAutoAt.trim() } : {}),
           idempotencyKey: betKey(secondKeyRef, roundId),
@@ -990,6 +992,7 @@ export function CrashScreen() {
     }
     const result = await betting.placeBet({
       roundId,
+      panel: "f",
       amount: amount.trim(),
       ...(autoCashout && autoAt.trim() ? { autoCashout: autoAt.trim() } : {}),
       idempotencyKey: betKey(primaryKeyRef, roundId),
@@ -1124,6 +1127,7 @@ export function CrashScreen() {
     }
     const result = await betting.placeBet({
       roundId,
+      panel: "s",
       amount: secondAmount.trim(),
       ...(secondAutoCashout && secondAutoAt.trim() ? { autoCashout: secondAutoAt.trim() } : {}),
       idempotencyKey: betKey(secondKeyRef, roundId),
@@ -1256,6 +1260,7 @@ export function CrashScreen() {
     const canonical = (): Promise<BetResult> =>
       betting.placeBet({
         roundId,
+        panel: id,
         amount,
         ...(autoCashout ? { autoCashout } : {}),
         idempotencyKey: key,

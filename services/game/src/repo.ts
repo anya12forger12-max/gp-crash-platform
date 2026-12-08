@@ -378,8 +378,6 @@ export interface GameRepository {
 
   // bets
   insertBet(input: InsertBetInput): Promise<BetRow>;
-  /** A bet's panel is fixed at placement; it is never rewritten afterwards. */
-  setBetPanel(betId: string, panel: BetPanel): Promise<void>;
   /**
    * Insert a bet only if the round row is *still* WAITING. The status predicate
    * lives in the INSERT statement, not in a prior read: a leader that advances
@@ -976,10 +974,6 @@ export class PgGameRepository implements GameRepository {
        RETURNING ${BET_COLUMNS}`,
       [input.id, input.userId, input.roundId, input.gameId, input.amount, input.autoCashout, input.clientSeed, input.nonce, input.idempotencyKey, input.panel ?? null],
     ).then((r) => r as BetRow);
-  }
-
-  async setBetPanel(betId: string, panel: BetPanel): Promise<void> {
-    await this.pool.query("UPDATE bets SET panel = $2 WHERE id = $1", [betId, panel]);
   }
 
   async insertBetIfWaiting(input: InsertBetInput): Promise<BetRow | null> {

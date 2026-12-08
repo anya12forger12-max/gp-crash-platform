@@ -155,6 +155,7 @@ describe("placing a real bet", () => {
     // never through Number(): the project's rule is decimal strings, never floats
     expect(sent.amount).toBe("25.50000000");
     expect(sent.roundId).toBe("round-1");
+    expect(sent.panel).toBe("f");
   });
 
   it("sends an idempotency key so a retry cannot become a second bet", async () => {
@@ -430,6 +431,7 @@ describe("placing a real bet", () => {
     expect(api.placeBet).toHaveBeenCalledTimes(2);
     const keys = api.placeBet.mock.calls.map((call) => call[0].idempotencyKey);
     expect(new Set(keys).size).toBe(2);
+    expect(api.placeBet.mock.calls.map((call) => call[0].panel)).toEqual(["f", "s"]);
 
     act(() => {
       store.dispatch(roundSnapshot({ roundId: "round-1", status: "running", startedAt: Date.now() }));

@@ -85,6 +85,14 @@ paths:
       parameters:
         - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 50 } }
         - { name: cursor, in: query, schema: { type: string, maxLength: 256 } }
+        - name: from
+          in: query
+          description: Inclusive lower bound, ISO-8601 instant with timezone.
+          schema: { type: string, format: date-time }
+        - name: to
+          in: query
+          description: Inclusive upper bound, ISO-8601 instant with timezone.
+          schema: { type: string, format: date-time }
       responses:
         "200": { $ref: "#/components/responses/AviatorUpstream" }
   /v1/rounds/{roundId}:
@@ -172,6 +180,14 @@ paths:
       parameters:
         - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 50 } }
         - { name: cursor, in: query, schema: { type: string, maxLength: 256 } }
+        - name: from
+          in: query
+          description: Inclusive lower bound, ISO-8601 instant with timezone.
+          schema: { type: string, format: date-time }
+        - name: to
+          in: query
+          description: Inclusive upper bound, ISO-8601 instant with timezone.
+          schema: { type: string, format: date-time }
       responses:
         "200": { $ref: "#/components/responses/AviatorUpstream" }
   /v1/operator/players/{playerId}/bets:
@@ -479,6 +495,9 @@ components:
           properties:
             code: { type: string }
             message: { type: string }
+            requestId:
+              type: string
+              description: Reference Aviator alias for the top-level request_id.
             retryAfter:
               type: integer
               description: Seconds to wait; present only on 429.

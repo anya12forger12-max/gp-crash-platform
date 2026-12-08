@@ -744,6 +744,14 @@ paths:
       parameters:
         - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 50 } }
         - { name: cursor, in: query, schema: { type: string, maxLength: 256 } }
+        - name: from
+          in: query
+          description: Inclusive lower bound for the round's created-at instant.
+          schema: { type: string, format: date-time }
+        - name: to
+          in: query
+          description: Inclusive upper bound for the round's created-at instant.
+          schema: { type: string, format: date-time }
       responses:
         "200":
           description: Rounds
@@ -751,7 +759,10 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/ApiSuccess" }
         "422":
-          description: Cursor belongs to another collection or is malformed
+          description: Cursor is malformed or from/to is not a valid ISO-8601 instant, or from > to
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AviatorError" }
   /v1/aviator/rounds/{roundId}:
     get:
       tags: [aviator]
@@ -1080,3 +1091,23 @@ components:
           example: true
         data:
           type: object
+    AviatorError:
+      type: object
+      required: [request_id, error]
+      properties:
+        request_id:
+          type: string
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              type: string
+            message:
+              type: string
+            requestId:
+              type: string
+              description: Reference Aviator alias for the top-level request_id.
+            details:
+              type: object
+              additionalProperties: true

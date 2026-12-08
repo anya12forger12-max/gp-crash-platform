@@ -162,6 +162,23 @@ describe("signed operator wallet adapter", () => {
     await app.close();
   });
 
+  it("mints a non-empty requestId for a direct call without the gateway header", async () => {
+    await repo.createWallet(PLAYER);
+    const app = await buildApp();
+    const payload = JSON.stringify({ txId: "ws-0002", playerId: PLAYER, betId: BET, amount: "10.00", currency: "COIN" });
+    const headers = headersFor(payload) as Record<string, string>;
+    delete headers["x-request-id"];
+    headers["x-signature"] = "deadbeef";
+
+    const res = await app.inject({ method: "POST", url: "/v1/operator/wallet/debit", payload, headers });
+
+    expect(res.statusCode).toBe(401);
+    expect(res.json().error.requestId).toEqual(expect.any(String));
+    expect(res.json().error.requestId.length).toBeGreaterThan(0);
+    expect(res.json().error.requestId).toBe(res.json().request_id);
+    await app.close();
+  });
+
   it("rejects a stale timestamp outside the five-minute tolerance", async () => {
     await repo.createWallet(PLAYER);
     const app = await buildApp();

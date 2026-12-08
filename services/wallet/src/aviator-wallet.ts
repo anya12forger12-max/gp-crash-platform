@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { Readable } from "node:stream";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import {
@@ -107,6 +108,13 @@ function headerValue(value: string | string[] | undefined): string | undefined {
   return Array.isArray(value) ? value[0] : value;
 }
 
+function requestIdOf(req: FastifyRequest): string {
+  const value = headerValue(req.headers["x-request-id"]);
+  // Direct service calls may not have the gateway's correlation header; the
+  // reference envelope still requires a non-empty `error.requestId`.
+  return value && value.length > 0 ? value : randomUUID();
+}
+
 /** Stable across key order so a replay is recognised, but not across different values. */
 function fingerprint(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(fingerprint).join(",")}]`;
@@ -125,7 +133,7 @@ function fail(
   message: string,
   options: { details?: unknown; platformCode?: string } = {},
 ): FastifyReply {
-  const requestId = String(headerValue(req.headers["x-request-id"]) ?? "");
+  const requestId = requestIdOf(req);
   return reply.code(status).send({
     request_id: requestId,
     error: {

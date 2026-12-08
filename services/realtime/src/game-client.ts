@@ -53,6 +53,8 @@ export interface GameClient {
     roundId: string;
     amount: string;
     autoCashout?: string;
+    /** Canonical f/s panel; omitted means the legacy/front panel. */
+    panel?: "f" | "s";
     idempotencyKey: string;
   }): Promise<BetPlaceResult>;
   cashoutBet(input: { betId: string; userId: string }): Promise<BetPlaceResult>;
@@ -178,6 +180,7 @@ export class HttpGameClient implements GameClient {
     roundId: string;
     amount: string;
     autoCashout?: string;
+    panel?: "f" | "s";
     idempotencyKey: string;
   }): Promise<BetPlaceResult> {
     /**

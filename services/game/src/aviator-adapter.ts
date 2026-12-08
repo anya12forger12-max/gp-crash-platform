@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { Redis } from "ioredis";
 import {
@@ -51,7 +51,10 @@ function mappedPlatformCode(code: string): string {
 
 function requestId(req: FastifyRequest): string {
   const value = req.headers["x-request-id"];
-  return typeof value === "string" ? value : "";
+  // A direct service call may not have the gateway's correlation header. The
+  // reference error shape still expects a non-empty `error.requestId`, so mint
+  // one instead of echoing an empty string.
+  return typeof value === "string" && value.length > 0 ? value : randomUUID();
 }
 
 function denom(req: FastifyRequest, reply: FastifyReply, status: number, code: string, message: string): FastifyReply {
@@ -189,9 +192,12 @@ export function registerAviatorAdapterRoutes(deps: AviatorAdapterDeps): void {
     if (parsed.data.cursor && (!decoded || !cursor)) return denom(req, reply, 422, AVIATOR_ERROR_CODES.VALIDATION_FAILED, "invalid rounds cursor");
     const game = await repo.getGameByCode("crash");
     if (!game) return denom(req, reply, 404, "NOT_FOUND", "crash game not configured");
+    // The schema accepts only a real ISO instant. Normalise it so an offset
+    // form (`+05:30`) reaches Postgres as the equivalent UTC instant instead of
+    // relying on the driver's own parsing of the raw string.
     const page = await repo.listRoundsCursor(game.id, cursor, parsed.data.limit, {
-      ...(parsed.data.from ? { from: parsed.data.from } : {}),
-      ...(parsed.data.to ? { to: parsed.data.to } : {}),
+      ...(parsed.data.from ? { from: new Date(parsed.data.from).toISOString() } : {}),
+      ...(parsed.data.to ? { to: new Date(parsed.data.to).toISOString() } : {}),
     });
     return pub(req, reply, {
       items: page.items.map(roundView),
