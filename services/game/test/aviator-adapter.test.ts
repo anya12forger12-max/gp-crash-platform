@@ -239,6 +239,34 @@ describe("prompt 1 player REST adapter", () => {
     });
   });
 
+  it("returns in-window wins even when older global wins outrank them", async () => {
+    await build();
+    const { row: round } = await seedRound("6", "crashed");
+    for (let i = 0; i < 60; i++) {
+      const oldBet = await repo.insertBet({
+        id: randomUUID(), userId: USER_ID, roundId: round.id, gameId: 1, amount: "1",
+        autoCashout: null, clientSeed: "client-a", nonce: String(i), idempotencyKey: randomUUID(),
+      });
+      oldBet.status = "cashed_out";
+      oldBet.cashoutMultiplier = String(100 - i);
+      oldBet.payout = String(100 - i);
+      oldBet.createdAt = new Date(Date.now() - 2 * 86_400_000).toISOString();
+    }
+    const recentBet = await repo.insertBet({
+      id: randomUUID(), userId: USER_ID, roundId: round.id, gameId: 1, amount: "10",
+      autoCashout: null, clientSeed: "client-a", nonce: "recent", idempotencyKey: randomUUID(),
+    });
+    recentBet.status = "cashed_out";
+    recentBet.cashoutMultiplier = "2.50";
+    recentBet.payout = "25";
+    recentBet.createdAt = new Date().toISOString();
+
+    const res = await app.inject({ method: "GET", url: "/v1/aviator/stats/top?period=day" });
+    expect(res.json().data.items).toEqual(expect.arrayContaining([
+      expect.objectContaining({ betId: recentBet.id }),
+    ]));
+  });
+
   it("publishes masked top wins and play-money rules", async () => {
     await build();
     const { row: round } = await seedRound("5", "crashed");

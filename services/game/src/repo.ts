@@ -396,6 +396,7 @@ export interface GameRepository {
   listTopSettledBets(
     limit: number,
     cursor: { multiplier: Money; payout: Money; createdAt: string; id: string } | null,
+    since: string,
   ): Promise<BetRow[]>;
   setBetCashout(betId: string, multiplier: Money, payout: Money): Promise<void>;
   /**
@@ -1046,10 +1047,12 @@ export class PgGameRepository implements GameRepository {
   async listTopSettledBets(
     limit: number,
     cursor: { multiplier: Money; payout: Money; createdAt: string; id: string } | null,
+    since: string,
   ): Promise<BetRow[]> {
     const res = await this.pool.query<BetRow>(
       `SELECT ${BET_COLUMNS}
        FROM bets WHERE status = 'cashed_out' AND cashout_multiplier IS NOT NULL
+         AND created_at >= $6::timestamptz
          AND ($1::numeric IS NULL OR (
            cashout_multiplier < $1
            OR (cashout_multiplier = $1 AND payout < $2)
@@ -1057,7 +1060,7 @@ export class PgGameRepository implements GameRepository {
            OR (cashout_multiplier = $1 AND payout = $2 AND created_at = $3::timestamptz AND id < $4::uuid)
          ))
        ORDER BY cashout_multiplier DESC, payout DESC, created_at DESC, id DESC LIMIT $5`,
-      [cursor?.multiplier ?? null, cursor?.payout ?? null, cursor?.createdAt ?? null, cursor?.id ?? null, limit + 1],
+      [cursor?.multiplier ?? null, cursor?.payout ?? null, cursor?.createdAt ?? null, cursor?.id ?? null, limit + 1, since],
     );
     return res.rows;
   }

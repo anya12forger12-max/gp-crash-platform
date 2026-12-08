@@ -233,9 +233,9 @@ export function registerAviatorAdapterRoutes(deps: AviatorAdapterDeps): void {
     const cursor = topCursor(decoded);
     if (parsed.data.cursor && (!decoded || !cursor)) return denom(req, reply, 422, AVIATOR_ERROR_CODES.VALIDATION_FAILED, "invalid top cursor");
     const since = Date.now() - (period === "day" ? 86_400_000 : period === "month" ? 2_592_000_000 : 31_536_000_000);
-    // Over-fetch a window of ranked wins, then page through the in-window results.
+    // Over-fetch a window of in-window ranked wins, then page through it.
     const limit = parsed.data.limit;
-    const rows = await repo.listTopSettledBets(limit + 1, cursor);
+    const rows = await repo.listTopSettledBets(limit + 1, cursor, new Date(since).toISOString());
     const inWindow = rows
       .filter((row) => new Date(iso(row.createdAt)).getTime() >= since);
     const hasMore = inWindow.length > limit;
