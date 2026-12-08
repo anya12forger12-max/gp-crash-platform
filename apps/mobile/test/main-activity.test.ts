@@ -16,7 +16,13 @@ const activity = readFileSync(
  */
 describe("MainActivity screenshot policy", () => {
   it("sets FLAG_SECURE only for non-debuggable builds", () => {
-    expect(activity).toContain("if (!getApplicationInfo().debuggable)");
+    // ApplicationInfo has no public `debuggable` field in the SDK stubs, so the
+    // check must read FLAG_DEBUGGABLE out of `flags` — a source assertion here
+    // is also a compile gate, since normal CI never builds the Java sources.
+    expect(activity).toContain(
+      "(getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) == 0",
+    );
+    expect(activity).toContain("import android.content.pm.ApplicationInfo;");
     expect(activity).toContain("WindowManager.LayoutParams.FLAG_SECURE");
     expect(activity).toContain("getWindow().setFlags(");
   });
