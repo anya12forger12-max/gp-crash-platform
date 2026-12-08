@@ -36,8 +36,8 @@ jobs:
       run:
         working-directory: tools/aviator-bot
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           node-version: 22
       - run: npm ci --ignore-scripts --no-audit --no-fund
@@ -48,7 +48,7 @@ jobs:
     name: win2x
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: shivammathur/setup-php@v2
         with:
           php-version: "8.3"
@@ -71,8 +71,8 @@ jobs:
       run:
         working-directory: apps/aviator-crash
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           node-version: 22
       - run: npm ci --no-audit --no-fund
@@ -89,7 +89,7 @@ jobs:
     name: unified stack
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Generated stack is current
         run: |
           bash scripts/compose-generate.sh
