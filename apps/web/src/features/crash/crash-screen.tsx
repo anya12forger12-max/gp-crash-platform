@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { useNavigate } from "react-router-dom";
 import { useBetting, type BetResult } from "../../realtime/RealtimeProvider.js";
 import { realtimeSocket } from "../../realtime/socket.js";
@@ -71,56 +71,6 @@ const CRASH_FEED_PANEL_ID = "crash-feed-panel";
 
 function feedTabId(tab: FeedTab): string {
   return `crash-feed-tab-${tab}`;
-}
-
-/**
- * A tiny, decorative pulse of the last crashes. It uses confirmed server
- * outcomes only and never predicts the next one; the chips stay the accessible
- * record of the round history.
- */
-function RoundSparkline({ values }: { values: number[] }) {
-  const gradientId = useId().replace(/:/g, "");
-  const points = values.slice(0, 12).reverse();
-  if (points.length < 2) return null;
-  const width = 132;
-  const height = 34;
-  const pad = 3;
-  const min = Math.min(...points);
-  const max = Math.max(...points);
-  const span = max - min || 1;
-  const coords = points.map((value, index) => ({
-    x: pad + (index * (width - pad * 2)) / (points.length - 1),
-    y: height - pad - ((value - min) / span) * (height - pad * 2),
-  }));
-  const line = coords.map(({ x, y }) => `${x.toFixed(1)},${y.toFixed(1)}`).join(" ");
-  const area = `${pad},${height - pad} ${line} ${width - pad},${height - pad}`;
-  const last = coords[coords.length - 1]!;
-  return (
-    <svg
-      aria-hidden
-      viewBox={`0 0 ${width} ${height}`}
-      className="h-9 w-[132px] shrink-0 overflow-visible"
-      preserveAspectRatio="none"
-    >
-      <defs>
-        <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor="var(--primary)" stopOpacity="0.45" />
-          <stop offset="100%" stopColor="var(--primary)" stopOpacity="0" />
-        </linearGradient>
-      </defs>
-      <polygon points={area} fill={`url(#${gradientId})`} />
-      <polyline
-        points={line}
-        fill="none"
-        stroke="var(--primary)"
-        strokeWidth="1.8"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-      <circle cx={last.x} cy={last.y} r="2.8" fill="var(--primary)" />
-      <circle cx={last.x} cy={last.y} r="5.5" fill="var(--primary)" opacity="0.22" />
-    </svg>
-  );
 }
 
 /**
