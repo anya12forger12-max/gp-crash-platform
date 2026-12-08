@@ -30,7 +30,7 @@ it("rate limiter: a stolen token used from another IP cannot exhaust the victim'
 it("rate limiter: fails closed when Redis is down", async () => {
   const redis = new Redis();
   // Force every Redis command to reject, as an outage would.
-  redis.incr = () => {
+  redis.eval = () => {
     throw new Error("ECONNREFUSED");
   };
   const decision = await checkRateLimit(redis, "user-123", "1.1.1.1", 2, 60_000);
