@@ -665,10 +665,13 @@ async function internalRequest<T>(method: "GET" | "POST" | "PATCH", baseUrl: str
   if (/(^|\/)\.\.(\/|$|\\)/.test(pathname) || pathname.includes("\\")) return null;
   const url = `${baseUrl.replace(/\/$/, "")}${path}`;
   try {
+    // Only declare JSON when a body is actually sent. Fastify rejects a request
+    // that says application/json but carries zero bytes, which turned the
+    // body-less logout-all POST into a 400 and silently skipped revocation.
     const res = await fetchImpl(url, {
       method,
       headers: {
-        "content-type": "application/json",
+        ...(body === undefined ? {} : { "content-type": "application/json" }),
         "x-service-token": token,
       },
       body: body === undefined ? undefined : JSON.stringify(body),

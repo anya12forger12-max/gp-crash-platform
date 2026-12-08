@@ -210,12 +210,37 @@ describe("two independent bet panels", () => {
     expect((stake("s") as HTMLInputElement).value).toBe("500");
   });
 
+  it("applies Aviator quick amounts as fixed stakes without leaking across panels", () => {
+    renderPanels();
+    const quick = (id: PanelId, amount: string) => within(panel(id)).getByTestId(`quick-stake-${id}-${amount}`);
+
+    // Give the second panel a value that differs from every quick amount so a
+    // cross-panel leak is observable (the default stake is "10").
+    fireEvent.change(stake("s"), { target: { value: "30" } });
+
+    fireEvent.change(stake("f"), { target: { value: "25" } });
+    fireEvent.click(quick("f", "50"));
+    expect((stake("f") as HTMLInputElement).value).toBe("50");
+
+    fireEvent.click(quick("f", "10"));
+    expect((stake("f") as HTMLInputElement).value).toBe("10");
+
+    // Quick amounts must not leak across panels.
+    expect((stake("s") as HTMLInputElement).value).toBe("30");
+  });
+
   it("keeps the manual multiplier chips working alongside quick amounts", () => {
     renderPanels();
     fireEvent.change(stake("f"), { target: { value: "10" } });
     fireEvent.click(within(panel("f")).getByRole("button", { name: "2×" }));
 
     expect((stake("f") as HTMLInputElement).value).toBe("20");
+  });
+
+  it("uses the PDF desktop breakpoint for the two-panel layout", () => {
+    renderPanels();
+    const layout = screen.getByTestId("panel-f").parentElement;
+    expect(layout?.classList.contains("lg:grid-cols-2")).toBe(true);
   });
 
   it("lets one panel place a bet while the other is still pending", async () => {

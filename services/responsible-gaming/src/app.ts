@@ -140,9 +140,12 @@ export async function buildResponsibleGamingService(opts: BuildOptions) {
    */
   const revokeUserSessions = async (userId: string): Promise<void> => {
     const url = `${env.AUTH_URL.replace(/\/$/, "")}/internal/users/${encodeURIComponent(userId)}/logout-all`;
+    // No body means no JSON content-type: Fastify answers 400 when a request
+    // declares application/json and sends zero bytes, which left the exclusion
+    // committed but the player's sessions alive.
     const res = await (opts.fetchImpl ?? fetch)(url, {
       method: "POST",
-      headers: { "content-type": "application/json", "x-service-token": env.SERVICE_TOKEN },
+      headers: { "x-service-token": env.SERVICE_TOKEN },
       signal: AbortSignal.timeout(3000),
     });
     if (!res.ok) {

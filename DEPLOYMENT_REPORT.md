@@ -28,7 +28,7 @@ steps at the end of this report.
 | Daily operations and incidents | [docs/RUNBOOK.md](docs/RUNBOOK.md) | Delivered |
 | Backup, restore and drills | [docs/BACKUP_RESTORE.md](docs/BACKUP_RESTORE.md) | Delivered |
 | Production compose / nginx / secrets | `infra/docker-compose.prod.yml`, `infra/nginx/prod.conf`, `.env.production.example` | Delivered; local dev compose and generated stack preserved |
-| Monitoring assets | `infra/docker-compose.monitoring.yml`, `infra/prometheus/`, `infra/grafana/` | Delivered; current rules parse as YAML (14 rules, 6 candidate-only); `promtool` unavailable locally |
+| Monitoring assets | `infra/docker-compose.monitoring.yml`, `infra/prometheus/`, `infra/grafana/` | Delivered; current rules parse as YAML (14 rules, 6 candidate-only); no Alertmanager service, route or receiver is configured, so the readiness gate now fails; `promtool` unavailable locally |
 | CI gates | `.github/workflows/ci.yml` | Extended with scoped format, security audit and readiness jobs |
 | Production deploy workflow | `.github/workflows/deploy.yml` | Delivered; staging auto-promotion, production dispatch with environment approval |
 
@@ -81,8 +81,8 @@ involved in any validation described here.
 | `node --check` on `validate-env.mjs` and `load-check.mjs` | PASS |
 | `bash -n` on all new shell scripts | PASS |
 | YAML parse of all workflows/compose/prometheus files | PASS |
-| `bash scripts/ci-readiness.sh` | PASS |
-| `bash scripts/deploy-readiness.sh` | PASS |
+| `bash scripts/ci-readiness.sh` | **FAIL (expected):** deploy preflight rejects the missing Alertmanager route/receiver; this is a real readiness gap, not a code failure |
+| `bash scripts/deploy-readiness.sh` | **FAIL (expected):** Prometheus rules exist, but no Alertmanager route/receiver can deliver an alert |
 | `docker compose config` (prod, prod+monitoring, all profiles) | PASS (agent validation, dummy values only) |
 | `nginx -t` on rendered `infra/nginx/prod.conf` | PASS (agent validation with test certs) |
 | `promtool check config/rules` | Historically PASS (9 alert rules); current `infra/prometheus/alerts.yml` parses as YAML with 14 rules (6 candidate-only), but `promtool` is unavailable locally so no current PromQL validation is claimed |
@@ -97,9 +97,11 @@ involved in any validation described here.
 | Load probe execution | Not run: no approved local/staging target was started |
 | Docker image builds / HTTPS health smoke | Not run: no Docker daemon and nothing is deployed |
 
-Code gates, readiness scripts and the dependency audit were re-run on the
-current tree. The env, compose and nginx checks above were run earlier; those
-files are unchanged by the current work. Reverting `294e0bb` historically
+Code gates and the dependency audit were re-run on the current tree. Readiness
+was also re-run and now fails, by design, on the missing Alertmanager
+route/receiver: candidate rules are not live monitoring, so this report does
+not record a readiness PASS. The env, compose and nginx checks above were run
+earlier; those files are unchanged by the current work. Reverting `294e0bb` historically
 restored an older lockfile that no longer matched the later manifests, so
 `pnpm install --no-frozen-lockfile` was used once to regenerate it; frozen
 install then passed. That post-revert state failed the audit because the
@@ -122,8 +124,9 @@ checklist. At minimum:
   protection; GHCR registry credentials and deploy token.
 - Object storage bucket/CDN, retention/versioning and backup encryption key.
 - Provider sandbox keys for any approved staging integration; live keys only
-  after legal signoff. Error tracker DSN, SMTP/notification credentials and
-  monitoring endpoints.
+  after legal signoff. Error tracker DSN, SMTP/notification credentials, an
+  Alertmanager service/route and at least one real receiver integration.
+  Monitoring endpoints alone are not alert delivery.
 - Android signing keystore and release credentials.
 - Legal/KYC signoff: gaming licence, KYC/AML controls, responsible gambling,
   segregation of player funds, independent RNG certification, tax/audit
@@ -155,13 +158,14 @@ checklist. At minimum:
   passed and 1 optional skip, and `ci-readiness` passed. The post-revert tree
   was validated again: lint, typecheck, unit tests, `check:all` (218/218) and
   both readiness scripts passed, but `pnpm audit --audit-level=high` failed with
-  112 vulnerabilities. On the current tree those code gates, `check:all`
-  (218/218), `ci-readiness` and `pnpm audit --audit-level=high` all pass. A
-  provisioning input checklist is in [docs/PROVISIONING.md](docs/PROVISIONING.md).
-- The additive Aviator conformance work authorized on 2026-11-28 is currently
-  **uncommitted** on this branch: no commit or push has been made for it. Its
-  local validation is recorded above; that is not deployment authorization and
-  Phase 50 remains NOT DEPLOYED / NO-GO.
+  112 vulnerabilities. On the current tree the code gates and dependency audit
+  pass; `ci-readiness` now fails by design because no Alertmanager route or
+  receiver can deliver an alert. A provisioning input checklist is in
+  [docs/PROVISIONING.md](docs/PROVISIONING.md).
+- The additive Aviator conformance work authorized on 2026-11-28 is committed on
+  this branch (`7d4edd0` and follow-ups); its local validation is recorded
+  above. That is not deployment authorization and Phase 50 remains NOT DEPLOYED
+  / NO-GO.
 - Nothing in this report should be read as a production-readiness claim: the
   legal/compliance blockers and the manual infrastructure configuration listed
   above are still open. No production deploy was attempted.

@@ -266,9 +266,40 @@ if grep -qiE 'prometheus|grafana|alertmanager|uptime.?kuma' infra/docker-compose
   monitoring_found=1
 fi
 if [ "$monitoring_found" -eq 1 ]; then
-  pass 'monitoring configuration exists'
+  pass 'monitoring collection configuration exists'
 else
   bad 'no monitoring config found (expected infra/monitoring/, infra/prometheus/, infra/grafana/, an observability compose file, monitoring services in the stack, or GP_MONITORING_CONFIG)'
+fi
+
+# Collecting metrics and loading candidate rules is not the same as delivering
+# an alert. Prometheus must point at an Alertmanager, and Alertmanager must have
+# a route plus at least one named receiver integration. The CI readiness job
+# only reports the gap; the deploy preflight refuses to call the stack ready
+# until delivery is wired. Paths are overridable so operators can keep receiver
+# credentials outside the repository (names only are checked, never values).
+prom_config="${GP_PROMETHEUS_CONFIG:-infra/prometheus/prometheus.yml}"
+alertmanager_config="${GP_ALERTMANAGER_CONFIG:-infra/alertmanager/alertmanager.yml}"
+prom_alerting=0
+if [ -r "$prom_config" ] &&
+   grep -qE '^[[:space:]]*alerting:' "$prom_config" &&
+   grep -qE '^[[:space:]]*alertmanagers:' "$prom_config"; then
+  prom_alerting=1
+fi
+alertmanager_receiver=0
+if [ "$prom_alerting" -eq 1 ] && [ -r "$alertmanager_config" ] &&
+   grep -qE '^[[:space:]]*route:' "$alertmanager_config" &&
+   grep -qE '^[[:space:]]*receivers:' "$alertmanager_config" &&
+   grep -qE '^[[:space:]]*-[[:space:]]*name:' "$alertmanager_config" &&
+   grep -qE '^[[:space:]]+(webhook_configs|email_configs|slack_configs|pagerduty_configs|opsgenie_configs|wechat_configs|telegram_configs|discord_configs):' "$alertmanager_config"; then
+  alertmanager_receiver=1
+fi
+if [ "$alertmanager_receiver" -eq 1 ]; then
+  pass 'Prometheus alerting is wired to an Alertmanager route and receiver'
+else
+  # This is a release gate, not a metric-presence check. A candidate rule file
+  # with no route/receiver must fail in CI as well as on the deploy host:
+  # otherwise a readiness PASS would claim monitoring that cannot deliver.
+  bad 'Prometheus alerting is not wired to an Alertmanager route/receiver (candidate metrics/alerts are not live monitoring)'
 fi
 
 # Every image named by the production compose file must have a Dockerfile.

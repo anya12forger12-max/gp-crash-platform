@@ -50,6 +50,7 @@ round from a fixed SHA-256 stream, applies a flat 1-unit stake with a fixed
 ```bash
 node tests/performance/rtp-simulation.mjs
 node tests/performance/rtp-simulation.mjs --mode source > /tmp/rtp-source.json
+# Evidence only: exits 1 because there is no production-formula cross-check.
 FAIRNESS_MODE=local node tests/performance/rtp-simulation.mjs > /tmp/rtp-local.json
 node tests/performance/rtp-simulation.mjs --rounds 100000 --target 2.00 --house-edge 0.01
 node tests/performance/rtp-simulation.mjs --help
@@ -62,11 +63,11 @@ checks), `--target M` (default 2.00), `--house-edge E` (default from
 `HOUSE_EDGE`, `FAIRNESS_MODE`.
 
 Tolerances on absolute deviation are **0.03 at 10k, 0.015 at 100k and 0.006
-at 1M rounds**. Any stage above its tolerance, or a local-vs-source vector
-mismatch, sets exit code 1. Convergence is reported (`deviationShrunkFromFirstStage`)
-but is not separately gated. The report has no timestamps, so identical options
-produce identical output. `--rounds` below 1M uses the 0.03 tolerance and is
-not an acceptance run.
+at 1M rounds**. Any stage above its tolerance, a local-vs-source vector
+mismatch, or a run with no source cross-check sets exit code 1. Convergence is
+reported (`deviationShrunkFromFirstStage`) but is not separately gated. The
+report has no timestamps, so identical options produce identical output.
+`--rounds` below 1M uses the 0.03 tolerance and is not an acceptance run.
 
 **Formula provenance.** In `auto`/`source` mode the script imports
 `packages/shared-types/src/fairness.ts` directly (Node 22.18+ type stripping; a
@@ -74,8 +75,10 @@ resolver shim maps its `./money.js` import to `./money.ts`) or a compiled
 `dist/fairness.js` if present. It cross-checks four fixed vectors against the
 local implementation. On Node 20 or if the source cannot be imported, `auto`
 falls back to the local BigInt reimplementation and prints that caveat in
-`formulaSource`; `source` mode fails rather than silently falling back. The
-local reimplementation uses integer cents and BigInt bit math for the HMAC →
+`formulaSource`; `source` mode fails rather than silently falling back. A
+local-only run reports `formulaCrossCheckPassed: false` and `pass: false`: it is
+evidence, not an acceptance result. The local reimplementation uses integer
+cents and BigInt bit math for the HMAC →
 first-52-bits → floor-to-2dp formula; it is evidence-only, not the production
 module. Money is never represented as a binary float in the calculation; the
 `number` conversions in the report are for display only.
@@ -86,7 +89,9 @@ module. Money is never represented as a binary float in the calculation; the
 `SHA-256(serverSeed)` to check the pre-bet commitment, then recomputes the
 crash point from the revealed `serverSeed`, `clientSeed` and `nonce`. It exits
 non-zero on a hash mismatch, a crash-point mismatch or invalid captured time
-ordering.
+ordering. When all three timestamps are supplied, the captured ordering must be
+`committedAt <= crashedAt <= revealedAt`; a commitment captured after the crash
+is rejected.
 
 ```bash
 node tests/performance/replay-verifier.mjs --fixture tests/performance/fixtures/replay.example.json
