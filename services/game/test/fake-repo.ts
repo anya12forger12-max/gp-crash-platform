@@ -417,9 +417,12 @@ export class FakeGameRepository implements GameRepository {
   async listTopSettledBets(
     limit: number,
     cursor: { multiplier: Money; payout: Money; createdAt: string; id: string } | null,
+    since: string,
   ): Promise<BetRow[]> {
+    const sinceMs = Date.parse(since);
     const filtered = this.bets.filter((b) => {
       if (!(b.status === "cashed_out" && b.cashoutMultiplier !== null)) return false;
+      if (new Date(b.createdAt).getTime() < sinceMs) return false;
       if (!cursor) return true;
       const mul = toDecimal(b.cashoutMultiplier ?? "0");
       const curMul = toDecimal(cursor.multiplier);

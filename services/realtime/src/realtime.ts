@@ -594,6 +594,7 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
           // Wait for an in-flight twin, then replay *only* to this socket. No
           // second call to the game service is made for a repeated reqId.
           void cached.done.then(() => {
+            if (!cached.replied) return;
             for (const stored of cached.frames) socket.emit(PROTOCOL_EVENT, stored);
             if (typeof ack === "function") ack(cached.ack);
           });
@@ -603,11 +604,17 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
 
       let finish!: () => void;
       const done = new Promise<void>((resolve) => { finish = resolve; });
-      const entry: ProtocolReply = { frames: [], ack: { ok: true }, done };
+      const entry: ProtocolReply = { frames: [], ack: { ok: true }, done, replied: false };
       if (reqId) protocolCache.set(player.userId, socket.id, reqId, entry);
       const respond = (frames: ProtocolServerFrame[]): void => {
         entry.frames = frames;
         entry.ack = sendProtocolFrames(frames, ack);
+        entry.replied = true;
+        finish();
+      };
+      const omitReply = (): void => {
+        entry.replied = false;
+        if (reqId) protocolCache.delete(player.userId, socket.id, reqId);
         finish();
       };
 
@@ -705,11 +712,11 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
              * than reporting a session failure the player did not cause.
              */
             if (frame.t === "auto_start" && !game.startAutoSession) {
-              finish();
+              omitReply();
               return;
             }
             if (frame.t === "auto_stop" && !game.stopAutoSession) {
-              finish();
+              omitReply();
               return;
             }
             if (frame.t === "auto_start") {
@@ -731,7 +738,7 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
                 stopRules,
               });
               if (result === null) {
-                finish();
+                omitReply();
                 return;
               }
               respond(
@@ -747,7 +754,7 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
                 sessionId: session,
               });
               if (result === null) {
-                finish();
+                omitReply();
                 return;
               }
               respond(

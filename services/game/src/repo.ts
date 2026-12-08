@@ -396,6 +396,7 @@ export interface GameRepository {
   listTopSettledBets(
     limit: number,
     cursor: { multiplier: Money; payout: Money; createdAt: string; id: string } | null,
+    since: string,
   ): Promise<BetRow[]>;
   setBetCashout(betId: string, multiplier: Money, payout: Money): Promise<void>;
   /**
@@ -857,7 +858,7 @@ export class PgGameRepository implements GameRepository {
         `UPDATE game_rounds SET status = $2,
            started_at = COALESCE($3, started_at),
            ended_at = COALESCE($4, ended_at),
-           reconcile_claim_at = CASE WHEN $2 = 'settling' THEN now() ELSE NULL END
+           reconcile_claim_at = CASE WHEN $2::varchar = 'settling' THEN now() ELSE NULL END
          WHERE ${where}
          RETURNING id, game_id AS "gameId", round_number AS "roundNumber", server_seed_id AS "serverSeedId",
                    seed_hash AS "seedHash", client_seed AS "clientSeed", nonce, crash_point AS "crashPoint",
@@ -1046,10 +1047,12 @@ export class PgGameRepository implements GameRepository {
   async listTopSettledBets(
     limit: number,
     cursor: { multiplier: Money; payout: Money; createdAt: string; id: string } | null,
+    since: string,
   ): Promise<BetRow[]> {
     const res = await this.pool.query<BetRow>(
       `SELECT ${BET_COLUMNS}
        FROM bets WHERE status = 'cashed_out' AND cashout_multiplier IS NOT NULL
+         AND created_at >= $6::timestamptz
          AND ($1::numeric IS NULL OR (
            cashout_multiplier < $1
            OR (cashout_multiplier = $1 AND payout < $2)
@@ -1057,7 +1060,7 @@ export class PgGameRepository implements GameRepository {
            OR (cashout_multiplier = $1 AND payout = $2 AND created_at = $3::timestamptz AND id < $4::uuid)
          ))
        ORDER BY cashout_multiplier DESC, payout DESC, created_at DESC, id DESC LIMIT $5`,
-      [cursor?.multiplier ?? null, cursor?.payout ?? null, cursor?.createdAt ?? null, cursor?.id ?? null, limit + 1],
+      [cursor?.multiplier ?? null, cursor?.payout ?? null, cursor?.createdAt ?? null, cursor?.id ?? null, limit + 1, since],
     );
     return res.rows;
   }
