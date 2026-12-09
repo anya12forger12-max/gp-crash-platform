@@ -192,6 +192,92 @@ describe("the game repository, executed by Postgres", () => {
     expect(byKey?.id).toBe(betId);
   });
 
+  it("persists the panel chosen at placement instead of defaulting it later", async () => {
+    const game = (await pool.query<{ id: number }>("SELECT id FROM games WHERE code = $1", ["crash"])).rows[0]!;
+    const seed = await repo.createServerSeed("b1".repeat(32));
+    const round = await repo.createRound({
+      id: randomUUID(), gameId: game.id, serverSeedId: seed.id, seedHash: seed.seedHash,
+      clientSeed: "s", nonce: "0", crashPoint: "2.00000000",
+      roundNumber: String(Number(await repo.getLatestRoundNumber(game.id)) + 1),
+    });
+
+    // The secondary panel is the one that used to read back as the front panel:
+    // insertion ignored it and a placement-time UPDATE was optional.
+    const secondary = await repo.insertBetIfWaiting({
+      id: randomUUID(), userId: PLAYER, roundId: round.id, gameId: game.id,
+      amount: "10.00000000", autoCashout: null, clientSeed: "c", nonce: "1",
+      idempotencyKey: "game-bet-panel-s-0001", panel: "s",
+    });
+    const front = await repo.insertBetIfWaiting({
+      id: randomUUID(), userId: PLAYER, roundId: round.id, gameId: game.id,
+      amount: "10.00000000", autoCashout: null, clientSeed: "c", nonce: "2",
+      idempotencyKey: "game-bet-panel-f-0001",
+    });
+    expect(secondary).not.toBeNull();
+    expect(front).not.toBeNull();
+
+    // Both the INSERT ... RETURNING row and a fresh read report the stored
+    // selector; an omitted panel keeps the legacy/front default.
+    const readBack = await repo.getBet(secondary!.id);
+    expect(readBack?.panel).toBe("s");
+    expect(secondary!.panel).toBe("s");
+    expect(front!.panel).toBe("f");
+
+    const { rows } = await pool.query<{ panel: string }>(
+      "SELECT panel FROM bets WHERE id = $1", [secondary!.id],
+    );
+    expect(rows[0]?.panel).toBe("s");
+  });
+
+  it("filters rounds by an inclusive timestamptz range", async () => {
+    const game = (await pool.query<{ id: number }>("SELECT id FROM games WHERE code = $1", ["crash"])).rows[0]!;
+    const seed = await repo.createServerSeed("b2".repeat(32));
+    const makeRound = async (at: string, status: "crashed" | "settled") => {
+      const round = await repo.createRound({
+        id: randomUUID(), gameId: game.id, serverSeedId: seed.id, seedHash: seed.seedHash,
+        clientSeed: "s", nonce: "0", crashPoint: "2.00000000",
+        roundNumber: String(Number(await repo.getLatestRoundNumber(game.id)) + 1),
+      });
+      await pool.query(
+        "UPDATE game_rounds SET created_at = $2::timestamptz, status = $3 WHERE id = $1",
+        [round.id, at, status],
+      );
+      return round.id;
+    };
+    const jan1 = await makeRound("2026-01-01T00:00:00.000Z", "crashed");
+    const jan2 = await makeRound("2026-01-02T00:00:00.000Z", "crashed");
+    const jan3 = await makeRound("2026-01-03T00:00:00.000Z", "settled");
+
+    const all = await repo.listRoundsCursor(game.id, null, 10);
+    expect(all.items.map((round) => round.id)).toEqual([jan3, jan2, jan1]);
+
+    // +05:30 is the previous UTC day at 18:30; Postgres compares instants, so
+    // this starts at exactly the second round.
+    const offset = await repo.listRoundsCursor(game.id, null, 10, {
+      from: "2026-01-02T05:30:00+05:30",
+      to: "2026-01-02T23:59:59.999Z",
+    });
+    expect(offset.items.map((round) => round.id)).toEqual([jan2]);
+
+    // Both ends are inclusive, not half-open.
+    const exact = await repo.listRoundsCursor(game.id, null, 10, {
+      from: "2026-01-02T00:00:00.000Z",
+      to: "2026-01-02T00:00:00.000Z",
+    });
+    expect(exact.items.map((round) => round.id)).toEqual([jan2]);
+
+    // A cursor still applies within the range, so a filtered page cannot repeat
+    // or skip rows at equal timestamps.
+    const firstPage = await repo.listRoundsCursor(game.id, null, 1);
+    expect(firstPage.items.map((round) => round.id)).toEqual([jan3]);
+    const secondPage = await repo.listRoundsCursor(game.id, firstPage.nextCursor, 1);
+    expect(secondPage.items.map((round) => round.id)).toEqual([jan2]);
+    const rangedPage = await repo.listRoundsCursor(game.id, firstPage.nextCursor, 10, {
+      from: "2026-01-02T00:00:00.000Z",
+    });
+    expect(rangedPage.items.map((round) => round.id)).toEqual([jan2]);
+  });
+
   it("refuses a second bet with the same idempotency key rather than paying twice", async () => {
     const game = (await pool.query<{ id: number }>("SELECT id FROM games WHERE code = $1", ["crash"])).rows[0]!;
     const seed = await repo.createServerSeed("de".repeat(32));

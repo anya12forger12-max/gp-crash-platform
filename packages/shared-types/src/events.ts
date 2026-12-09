@@ -48,7 +48,7 @@ export type InternalEvent =
     }
   | {
       type: "bet.placed";
-      payload: { betId: string; userId: string; username: string; roundId: string; game: string; amount: Money };
+      payload: { betId: string; userId: string; username: string; roundId: string; game: string; amount: Money; panel?: "f" | "s" };
     }
   | {
       type: "bet.settled";

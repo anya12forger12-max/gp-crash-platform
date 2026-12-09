@@ -39,6 +39,8 @@ export interface RealtimeApi {
     roundId: string;
     amount: string;
     autoCashout?: string;
+    /** Canonical dual-panel selector; omitted keeps the original main panel. */
+    panel?: "f" | "s";
     idempotencyKey: string;
   }): Promise<BetResult>;
   cashout(betId: string): Promise<{ ok: boolean; reason?: string; payout?: string }>;

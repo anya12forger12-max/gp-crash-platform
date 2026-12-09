@@ -594,6 +594,7 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
           // Wait for an in-flight twin, then replay *only* to this socket. No
           // second call to the game service is made for a repeated reqId.
           void cached.done.then(() => {
+            if (!cached.replied) return;
             for (const stored of cached.frames) socket.emit(PROTOCOL_EVENT, stored);
             if (typeof ack === "function") ack(cached.ack);
           });
@@ -603,11 +604,17 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
 
       let finish!: () => void;
       const done = new Promise<void>((resolve) => { finish = resolve; });
-      const entry: ProtocolReply = { frames: [], ack: { ok: true }, done };
+      const entry: ProtocolReply = { frames: [], ack: { ok: true }, done, replied: false };
       if (reqId) protocolCache.set(player.userId, socket.id, reqId, entry);
       const respond = (frames: ProtocolServerFrame[]): void => {
         entry.frames = frames;
         entry.ack = sendProtocolFrames(frames, ack);
+        entry.replied = true;
+        finish();
+      };
+      const omitReply = (): void => {
+        entry.replied = false;
+        if (reqId) protocolCache.delete(player.userId, socket.id, reqId);
         finish();
       };
 
@@ -705,11 +712,11 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
              * than reporting a session failure the player did not cause.
              */
             if (frame.t === "auto_start" && !game.startAutoSession) {
-              finish();
+              omitReply();
               return;
             }
             if (frame.t === "auto_stop" && !game.stopAutoSession) {
-              finish();
+              omitReply();
               return;
             }
             if (frame.t === "auto_start") {
@@ -731,7 +738,7 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
                 stopRules,
               });
               if (result === null) {
-                finish();
+                omitReply();
                 return;
               }
               respond(
@@ -747,7 +754,7 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
                 sessionId: session,
               });
               if (result === null) {
-                finish();
+                omitReply();
                 return;
               }
               respond(
@@ -831,7 +838,7 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
     });
 
     async function placeBet(id: SocketIdentity, raw: unknown, ack?: Ack): Promise<void> {
-      const p = (raw ?? {}) as { roundId?: string; amount?: string; autoCashout?: string; idempotencyKey?: string };
+      const p = (raw ?? {}) as { roundId?: string; amount?: string; autoCashout?: string; panel?: string; idempotencyKey?: string };
       // validate before spending an outbound call: a hostile payload must not be
       // able to occupy the handler or generate game traffic
       if (typeof p.roundId !== "string" || p.roundId.length === 0 || p.roundId.length > 64) {
@@ -842,6 +849,9 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
       }
       if (p.autoCashout !== undefined && !isValidAmount(p.autoCashout, env.MAX_BET_AMOUNT)) {
         return reject(id, "invalid autoCashout", ERROR_CODES.VALIDATION_ERROR, ack);
+      }
+      if (p.panel !== undefined && p.panel !== "f" && p.panel !== "s") {
+        return reject(id, "invalid panel", ERROR_CODES.VALIDATION_ERROR, ack);
       }
       // the idempotency key must come from the client: it is what makes a
       // double-tap or a reconnect-retry safe rather than a second bet
@@ -891,6 +901,7 @@ export function buildRealtime(opts: RealtimeOptions): RealtimeHandle {
           roundId: p.roundId,
           amount: p.amount,
           autoCashout: p.autoCashout,
+          panel: p.panel,
           idempotencyKey: p.idempotencyKey,
         });
         if (result.ok) {
