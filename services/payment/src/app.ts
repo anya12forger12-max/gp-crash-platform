@@ -114,7 +114,7 @@ export interface PaymentAppDeps {
       referenceType: string;
       referenceId: string;
       idempotencyKey: string;
-    }): Promise<{ ok: boolean; code?: string; message?: string }>;
+    }): Promise<{ ok: boolean; code?: string; message?: string; replayed?: boolean }>;
     /**
      * Current withdrawable (main) balance, used by the withdrawal risk score.
      * `null` means the balance could not be read; the caller must then fail
@@ -270,6 +270,33 @@ export async function buildPaymentService(deps: PaymentAppDeps): Promise<Fastify
         }
       }
       throw err;
+    }
+  };
+
+  /** Release a provisional debit that was posted before the withdrawal row was created.
+   *  Refunds the player's balance via a wallet credit under the same payment id.
+   */
+  const releaseProvisionalDebit = async (
+    paymentId: string,
+    amount: string,
+    userId: string,
+    req: FastifyRequest,
+  ): Promise<boolean> => {
+    if (!deps.wallet) return false;
+    try {
+      const restored = await deps.wallet.credit({
+        userId,
+        amount: normaliseAmount(amount),
+        type: "withdrawal_reversal",
+        referenceType: "payment",
+        referenceId: paymentId,
+        idempotencyKey: withdrawalReversalKey(paymentId),
+      });
+      if (!restored) req.log.error({ paymentId }, "provisional withdrawal debit could not be restored");
+      return restored;
+    } catch (err) {
+      req.log.error({ err, paymentId }, "provisional withdrawal debit could not be restored");
+      return false;
     }
   };
 
@@ -514,6 +541,7 @@ export async function buildPaymentService(deps: PaymentAppDeps): Promise<Fastify
        * is derived from the caller's required idempotency key, so a lost-response retry
        * resolves to the same wallet move and cannot charge twice.
        */
+      let provisional: { paymentId: string; replayed: boolean } | null = null;
       if (isAutoApproved(status)) {
         if (!deps.wallet) {
           return deny(reply, 503, ERROR_CODES.SERVICE_UNAVAILABLE, "wallet not configured");
@@ -536,10 +564,36 @@ export async function buildPaymentService(deps: PaymentAppDeps): Promise<Fastify
           // become a "withdrawal approved" row an operator would pay out
           return deny(reply, 422, taken.code ?? ERROR_CODES.INSUFFICIENT_FUNDS, taken.message ?? "withdrawal could not be taken");
         }
+        // Only a debit this request actually posted is ours to release. If the
+        // wallet replayed an earlier movement (same caller idempotency key),
+        // reversing it would take money from the withdrawal that posted it.
+        provisional = { paymentId, replayed: taken.replayed === true };
         expectedInput.id = paymentId;
       }
-      const created = await createIdempotent({ ...expectedInput, status });
+      let created: Awaited<ReturnType<typeof createIdempotent>>;
+      try {
+        created = await createIdempotent({ ...expectedInput, status });
+      } catch (err) {
+        // A database failure after the provisional debit must not strand the
+        // player's money under a payment id that was never persisted.
+        if (provisional && !provisional.replayed) {
+          const persisted = await repo.findById(provisional.paymentId).catch(() => null);
+          if (!persisted) {
+            await releaseProvisionalDebit(provisional.paymentId, amount, req.payment!.userId, req);
+          }
+        }
+        throw err;
+      }
       if ("conflict" in created) {
+        // The key belongs to a different payment, so this withdrawal is
+        // refused. Return a debit we posted ourselves rather than leaving the
+        // player charged for a withdrawal that does not exist.
+        if (provisional && !provisional.replayed) {
+          const persisted = await repo.findById(provisional.paymentId).catch(() => null);
+          if (!persisted) {
+            await releaseProvisionalDebit(provisional.paymentId, amount, req.payment!.userId, req);
+          }
+        }
         return deny(reply, 409, ERROR_CODES.IDEMPOTENCY_CONFLICT, "idempotency key belongs to a different payment");
       }
       const payment = created.payment;

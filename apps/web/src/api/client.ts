@@ -1,3 +1,4 @@
+import { sessionRevoked } from "../app/store.js";
 import type { RootState, AppDispatch } from "../app/store.js";
 
 /**
@@ -40,7 +41,7 @@ export function bindApi(store: { getState: () => RootState; dispatch: AppDispatc
   };
   onUnauthorized = () => {
     if (store.getState().session.status === "authenticated") {
-      store.dispatch({ type: "session/sessionCleared" });
+      store.dispatch(sessionRevoked("Your session expired. Please sign in again."));
     }
   };
 }

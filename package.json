@@ -58,7 +58,10 @@
       "@tootallnate/once": ">=2.0.1",
       "svgo": ">=2.8.4",
       "webpack-dev-server": ">=5.2.6",
-      "webpack-dev-middleware": ">=8.3.0"
+      "webpack-dev-middleware": ">=8.3.0",
+      "cross-spawn@>=7.0.0 <7.1.0": "7.1.2",
+      "engine.io@<6.6.12": "6.6.13",
+      "terser@<5.51.3": "5.51.3"
     },
     "patchedDependencies": {
       "@capacitor/cli@6.2.3": "patches/@capacitor__cli@6.2.3.patch"

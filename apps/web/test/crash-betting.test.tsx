@@ -246,6 +246,46 @@ describe("placing a real bet", () => {
     expect(api.cashout).toHaveBeenCalledTimes(1);
   });
 
+  it("re-arms the C shortcut after a refused cash-out but not after a confirmed one", async () => {
+    api.cashout
+      .mockResolvedValueOnce({ ok: false, reason: "Connection lost" })
+      .mockResolvedValueOnce({ ok: true, payout: "18.50" });
+    const store = configureStore({ reducer: { session: sessionReducer, feed: feedReducer, chat: chatReducer } });
+    store.dispatch(roundSnapshot({ roundId: "round-1", status: "waiting", serverSeedHash: "a".repeat(64) }));
+    const value: RealtimeApi = {
+      connected: true,
+      placeBet: api.placeBet as unknown as RealtimeApi["placeBet"],
+      cashout: api.cashout as unknown as RealtimeApi["cashout"],
+      cancel: api.cancel as unknown as RealtimeApi["cancel"],
+    };
+    render(
+      <Provider store={store}>
+        <RealtimeContext.Provider value={value}>
+          <MemoryRouter>
+            <CrashScreen />
+          </MemoryRouter>
+        </RealtimeContext.Provider>
+      </Provider>,
+    );
+    fireEvent.click(screen.getByTestId("place-bet"));
+    expect(await screen.findByTestId("cancel-bet")).toBeTruthy();
+    store.dispatch(roundSnapshot({ roundId: "round-1", status: "running", startedAt: Date.now() }));
+    await screen.findByTestId("cash-out");
+
+    fireEvent.keyDown(window, { key: "c" });
+    await waitFor(() => expect(api.cashout).toHaveBeenCalledTimes(1));
+    expect(await screen.findByText(/Connection lost/)).toBeTruthy();
+
+    // A refusal must not consume the one-shot guard: the same bet can be retried.
+    fireEvent.keyDown(window, { key: "c" });
+    await waitFor(() => expect(api.cashout).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(api.cashout).toHaveBeenCalledWith("bet-1"));
+
+    // A successful acknowledgement stays single-shot.
+    fireEvent.keyDown(window, { key: "c" });
+    expect(api.cashout).toHaveBeenCalledTimes(2);
+  });
+
   it("clears a losing bet on the crash so the next round can be bet again", async () => {
     const store = configureStore({ reducer: { session: sessionReducer, feed: feedReducer, chat: chatReducer } });
     store.dispatch(roundSnapshot({ roundId: "round-1", status: "waiting", serverSeedHash: "a".repeat(64) }));

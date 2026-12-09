@@ -2130,13 +2130,11 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
     if (current && (current.status === "waiting" || current.status === "running")) {
       return denom(reply, 422, ERROR_CODES.BET_WINDOW_CLOSED, "cannot rotate server seed while a round is active");
     }
-    const oldSeed = await activeSeed();
-    await repo.revealServerSeed(oldSeed.id);
-    const newSeed = await repo.createServerSeed(randomUUID().replace(/-/g, "") + randomUUID().replace(/-/g, ""));
+    const rotated = await repo.rotateServerSeed(randomUUID().replace(/-/g, "") + randomUUID().replace(/-/g, ""));
     return pub(reply, {
-      revealedSeed: oldSeed.seed,
-      revealedSeedHash: oldSeed.seedHash,
-      serverSeedHash: newSeed.seedHash,
+      revealedSeed: rotated.previous?.seed ?? null,
+      revealedSeedHash: rotated.previous?.seedHash ?? null,
+      serverSeedHash: rotated.next.seedHash,
     });
   });
 

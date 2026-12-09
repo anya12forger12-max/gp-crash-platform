@@ -33,6 +33,15 @@ let	io              = require('socket.io')(server),
 	online 			= 0,
 	ipsConnected	= [];
 
+// Every /api/* control route sits behind the secretKey middleware. The bot
+// reads the same .env as Laravel, so send the configured service token on all
+// of them; the middleware still fails closed when it is missing.
+const apiPost = (path, body) => requestify.post(
+	options.protocol + '://' + config.domain + '/api/' + path,
+	body || {},
+	{ headers: { 'X-Service-Token': config.serviceToken || '' } }
+);
+
 server.listen(config.port);
 log.info('Локальный сервер запущен на '+ options.protocol + '://' + config.domain + ':' + config.port);
 
@@ -159,7 +168,7 @@ function startJackpotTimer(res) {
 }
 
 function showJackpotSlider(room, game) {
-	requestify.post(options.protocol + '://' + config.domain + '/api/jackpot/slider', {
+	apiPost('jackpot/slider', {
 		room: room,
 		game: game
 	})
@@ -174,7 +183,7 @@ function showJackpotSlider(room, game) {
 }
 
 function newJackpotGame(room) {
-	requestify.post(options.protocol + '://' + config.domain + '/api/jackpot/newGame', {
+	apiPost('jackpot/newGame', {
         room : room
     })
     .then(function(res) {
@@ -190,7 +199,7 @@ function newJackpotGame(room) {
 }
 
 function getStatusJackpot(room) {
-	requestify.post(options.protocol + '://' + config.domain + '/api/jackpot/getGame', {
+	apiPost('jackpot/getGame', {
         room : room
     })
 	.then(function(res) {
@@ -203,7 +212,7 @@ function getStatusJackpot(room) {
 	});
 }
 
-requestify.post(options.protocol + '://' + config.domain + '/api/jackpot/getRooms')
+apiPost('jackpot/getRooms')
 .then(function(res) {
 	rooms = JSON.parse(res.body);
 	rooms.forEach(function(room) {
@@ -238,7 +247,7 @@ function startWheelTimer(time) {
 
 function showWheelSlider() {
 	updateWheelStatus(2);
-	requestify.post(options.protocol + '://' + config.domain + '/api/wheel/slider')
+	apiPost('wheel/slider')
     .then(function(res) {
         res = JSON.parse(res.body);
 		updateWheelStatus(3);
@@ -251,7 +260,7 @@ function showWheelSlider() {
 }
 
 function newWheelGame() {
-	requestify.post(options.protocol + '://' + config.domain + '/api/wheel/newGame')
+	apiPost('wheel/newGame')
     .then(function(res) {
         res = JSON.parse(res.body);
     }, function(res) {
@@ -260,7 +269,7 @@ function newWheelGame() {
 }
 
 function updateWheelStatus(status) {
-	requestify.post(options.protocol + '://' + config.domain + '/api/wheel/updateStatus', {
+	apiPost('wheel/updateStatus', {
         status : status
     })
     .then(function(res) {
@@ -270,7 +279,7 @@ function updateWheelStatus(status) {
     });
 }
 
-requestify.post(options.protocol + '://' + config.domain + '/api/wheel/getGame')
+apiPost('wheel/getGame')
 .then(function(res) {
 	res = JSON.parse(res.body);
 	if(res.status == 1) startWheelTimer(res.timer[2]);
@@ -303,7 +312,7 @@ function startBattleTimer(time) {
 }
 
 function showBattleWinners() {
-    requestify.post(options.protocol + '://' + config.domain + '/api/battle/getSlider')
+    apiPost('battle/getSlider')
     .then(function(res) {
         res = JSON.parse(res.body);
         io.sockets.emit('battle.slider', res);
@@ -327,7 +336,7 @@ function ngTimerBattle() {
 }
 
 function newBattleGame() {
-    requestify.post(options.protocol + '://' + config.domain + '/api/battle/newGame')
+    apiPost('battle/newGame')
     .then(function(res) {
         res = JSON.parse(res.body);
         io.sockets.emit('battle.newGame', res);
@@ -338,7 +347,7 @@ function newBattleGame() {
 }
 
 function setBattleStatus(status) {
-    requestify.post(options.protocol + '://' + config.domain + '/api/battle/setStatus', {
+    apiPost('battle/setStatus', {
 		status : status
     })
     .then(function(res) {
@@ -349,7 +358,7 @@ function setBattleStatus(status) {
     });
 }
 
-requestify.post(options.protocol + '://' + config.domain + '/api/battle/getStatus')
+apiPost('battle/getStatus')
 .then(function(res) {
 	res = JSON.parse(res.body);
 	if(res.status == 1) startBattleTimer(res.time);
@@ -361,7 +370,7 @@ requestify.post(options.protocol + '://' + config.domain + '/api/battle/getStatu
 
 
 function unBan() {
-    requestify.post(options.protocol + '://' + config.domain + '/api/unBan')
+    apiPost('unBan')
     .then(function(res) {
         var data = JSON.parse(res.body);
         setTimeout(unBan, 60000);
@@ -372,7 +381,7 @@ function unBan() {
 }
 
 function getCurrency() {
-    requestify.post(options.protocol + '://' + config.domain + '/api/getCurrency')
+    apiPost('getCurrency')
     .then(function(res) {
 		if(!res.success) log.error('[getCurrency] Retry');
         setTimeout(getCurrency, 600000);

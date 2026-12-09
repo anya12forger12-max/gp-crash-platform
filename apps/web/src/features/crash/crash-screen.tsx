@@ -1007,12 +1007,14 @@ export function CrashScreen() {
     setBetError(refusalMessage(result.reason, result.code));
   }
 
-  async function cashOut(): Promise<void> {
-    if (!openBet) return;
+  async function cashOut(): Promise<boolean> {
+    if (!openBet) return false;
     const result = await betting.cashout(openBet.betId);
     if (!result.ok) {
       setBetError(refusalMessage(result.reason ?? "the cash out was refused", undefined));
+      return false;
     }
+    return true;
   }
 
   /**
@@ -1030,7 +1032,11 @@ export function CrashScreen() {
       if (cashoutShortcutBetRef.current === openBet.betId) return;
       cashoutShortcutBetRef.current = openBet.betId;
       event.preventDefault();
-      void cashOut();
+      void cashOut().then((ok) => {
+        // A refusal/timeout is not a completed cash-out. Leave the key armed so
+        // the same bet can be retried, while a success stays single-shot.
+        if (!ok) cashoutShortcutBetRef.current = null;
+      });
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);

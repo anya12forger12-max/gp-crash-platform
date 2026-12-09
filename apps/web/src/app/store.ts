@@ -58,6 +58,8 @@ interface AuthState {
   crash: CrashRound;
   recentCrashPoints: number[];
   lastError: string | null;
+  /** Safe, allowlisted reason shown once on Login after a forced sign-out. */
+  revocationReason: string | null;
 }
 
 /** Theme key shared with the pre-paint bootstrap in index.html. */
@@ -172,6 +174,7 @@ const initialState: AuthState = {
   crash: { roundId: "", status: "waiting", startedAt: null, multiplier: 1 },
   recentCrashPoints: [],
   lastError: null,
+  revocationReason: null,
 };
 
 const slice = createSlice({
@@ -190,6 +193,7 @@ const slice = createSlice({
       state.accessToken = action.payload.accessToken;
       state.refreshToken = action.payload.refreshToken ?? null;
       state.lastError = null;
+      state.revocationReason = null;
       persistTokens({
         accessToken: action.payload.accessToken,
         refreshToken: action.payload.refreshToken ?? null,
@@ -226,8 +230,18 @@ const slice = createSlice({
       state.user = null;
       state.accessToken = null;
       state.refreshToken = null;
+      state.revocationReason = null;
       // including the stored copy: a 401 through onUnauthorized lands here too,
       // and a revoked token left on disk would be replayed on the next boot
+      clearStoredTokens();
+    },
+    /** Forced sign-out that must explain itself on the next Login render. */
+    sessionRevoked(state, action: PayloadAction<string>) {
+      state.status = "anonymous";
+      state.user = null;
+      state.accessToken = null;
+      state.refreshToken = null;
+      state.revocationReason = action.payload;
       clearStoredTokens();
     },
     balanceUpdated(state, action: PayloadAction<string>) {
@@ -283,6 +297,7 @@ export const {
   tokensHydrated,
   tokensRefreshed,
   sessionCleared,
+  sessionRevoked,
   balanceUpdated,
   vipTierUpdated,
   connectivityChanged,

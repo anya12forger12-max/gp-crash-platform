@@ -196,6 +196,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     setDrawerOpen(false);
     setNotificationsOpen(false);
+    setCommandOpen(false);
   }, [location.pathname]);
 
   // Scroll restoration belongs to the shell, not the route: a persistent

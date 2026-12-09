@@ -69,6 +69,14 @@ jobs:
           fi
           tag="${INPUT_IMAGE_TAG:-}"
           [ -n "$tag" ] || tag="$GITHUB_SHA"
+          # build-push below always pushes the checked-out commit. Accepting an
+          # arbitrary manual tag (or `latest`) overwrites that tag with a
+          # different source revision, so rollbacks and audits then point at
+          # an image that never represented the tag they name.
+          if [ -n "${INPUT_IMAGE_TAG:-}" ] && [ "$tag" != "$GITHUB_SHA" ]; then
+            echo "::error::image_tag must equal the checked-out commit $GITHUB_SHA; this workflow builds and pushes that commit" >&2
+            exit 1
+          fi
           registry="ghcr.io/${GITHUB_REPOSITORY,,}"
 
           configured=true

@@ -133,9 +133,58 @@ for svc in "${SERVICES[@]}"; do
   fi
 done
 
+# The imported @gg services are deployed from services/<name>/Dockerfile (see
+# deploy.yml's matrix), not from great-gatsby/. They use a different image
+# shape: a standalone build with a copied tsconfig.build.json and a CMD that
+# runs services/<name>/dist/index.js. Leaving them out of this gate meant a
+# broken copy-paste in a deployed Dockerfile passed while its unused twin in
+# great-gatsby/ was checked. Keep the same "build the package, copy its source,
+# run its artifact" guarantees for them.
+LEGACY_SERVICES=(chat codenames game-engine gin-rummy leaderboard pictionary)
+for svc in "${LEGACY_SERVICES[@]}"; do
+  svc_dir="services/$svc"
+  df="$svc_dir/Dockerfile"
+  problems=()
+  if [[ ! -f "$df" ]]; then
+    red "  $svc: no deployed Dockerfile at $df"
+    fail=1
+    continue
+  fi
+
+  pkg="$(node -e "console.log(require('./services/$svc/package.json').name)")"
+  grep -qF "pnpm --filter $pkg build" "$df" || problems+=("builds the wrong workspace package (expected $pkg)")
+  grep -qF "COPY services/$svc/src" "$df" || problems+=("does not copy services/$svc/src")
+  grep -qF "services/$svc/tsconfig.build.json" "$df" || problems+=("does not copy the tsconfig.build.json used by its build script")
+  grep -qE "CMD \[\"node\"(, \"--import\", \"tsx\")?, \"services/$svc/dist/index\\.js\"\]" "$df" \
+    || problems+=("CMD does not start services/$svc/dist/index.js")
+  [[ -f "$svc_dir/src/index.ts" ]] || problems+=("no $svc_dir/src/index.ts, so the CMD target cannot be built")
+
+  expose="$(grep -oE '^EXPOSE [0-9]+' "$df" | awk '{print $2}')"
+  [[ -n "$expose" ]] || problems+=("no EXPOSE")
+  grep -qF "ENV PORT=$expose" "$df" || problems+=("ENV PORT does not match EXPOSE $expose")
+  if [[ -n "$expose" ]]; then
+    if [[ -n "${seen_port[$expose]:-}" ]]; then
+      problems+=("port $expose already claimed by ${seen_port[$expose]}")
+    fi
+    seen_port[$expose]="$svc"
+  fi
+  if grep -q 'pnpm install' "$df" && grep -qE '^COPY .*package\.json' "$df"; then
+    grep -qF 'COPY patches ./patches' "$df" || problems+=("filtered pnpm install but patches/ is not copied")
+    grep -qF 'COPY apps/aviator-crash/security-patches ./apps/aviator-crash/security-patches' "$df" \
+      || problems+=("filtered pnpm install but the elliptic override tarball is not copied")
+  fi
+
+  if [[ ${#problems[@]} -eq 0 ]]; then
+    green "  $svc ok ($pkg, port $expose, deployed services/ Dockerfile)"
+  else
+    red "  $svc: ${problems[*]}"
+    fail=1
+  fi
+done
+
 echo
 if [[ $fail -eq 0 ]]; then
-  green "every Dockerfile declares a runnable start, a reachable health probe, and a unique port"
+  green "every deployed Dockerfile declares a runnable start and a unique port"
   echo "  (this is a static check; scripts/image-smoke-check.sh is what actually builds and runs an image)"
   exit 0
 fi

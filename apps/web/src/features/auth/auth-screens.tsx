@@ -193,6 +193,7 @@ export function LoginScreen() {
   const dispatch = useDispatch<AppDispatch>();
   const navigate = useNavigate();
   const location = useLocation();
+  const revocationReason = useSelector((s: RootState) => s.session.revocationReason);
   const passwordReset = (location.state as { passwordReset?: boolean } | null)?.passwordReset === true;
   const from = authReturnPath(location.state);
   const [login, setLogin] = useState("");
@@ -308,6 +309,7 @@ export function LoginScreen() {
         />
       ) : null}
 
+      {revocationReason ? <ErrorNotice message={revocationReason} /> : null}
       {error ? <ErrorNotice message={error} /> : null}
 
       <Button

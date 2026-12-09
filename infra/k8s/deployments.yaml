@@ -73,11 +73,13 @@ spec:
             secretKeyRef:
               name: gp-runtime
               key: CRYPTO_PROVIDER_BASE_URL
-        - name: DATABASE_URL
+        - name: DATABASE_URL_BASE
           valueFrom:
             secretKeyRef:
               name: gp-runtime
-              key: ADMIN_RISK_DATABASE_URL
+              key: DATABASE_URL
+        - name: DATABASE_URL
+          value: $(DATABASE_URL_BASE)?options=-csearch_path%3Dadmin
         - name: FIAT_PROVIDER_BASE_URL
           valueFrom:
             secretKeyRef:
@@ -530,11 +532,13 @@ spec:
             secretKeyRef:
               name: gp-runtime
               key: CRYPTO_PROVIDER_BASE_URL
-        - name: DATABASE_URL
+        - name: DATABASE_URL_BASE
           valueFrom:
             secretKeyRef:
               name: gp-runtime
-              key: AUTH_DATABASE_URL
+              key: DATABASE_URL
+        - name: DATABASE_URL
+          value: $(DATABASE_URL_BASE)?options=-csearch_path%3Dauth
         - name: FIAT_PROVIDER_BASE_URL
           valueFrom:
             secretKeyRef:
@@ -716,11 +720,13 @@ spec:
             secretKeyRef:
               name: gp-runtime
               key: CRYPTO_PROVIDER_BASE_URL
-        - name: DATABASE_URL
+        - name: DATABASE_URL_BASE
           valueFrom:
             secretKeyRef:
               name: gp-runtime
-              key: CHAT_DATABASE_URL
+              key: DATABASE_URL
+        - name: DATABASE_URL
+          value: $(DATABASE_URL_BASE)?options=-csearch_path%3Dchat
         - name: FIAT_PROVIDER_BASE_URL
           valueFrom:
             secretKeyRef:
@@ -877,11 +883,13 @@ spec:
             secretKeyRef:
               name: gp-runtime
               key: CRYPTO_PROVIDER_BASE_URL
-        - name: DATABASE_URL
+        - name: DATABASE_URL_BASE
           valueFrom:
             secretKeyRef:
               name: gp-runtime
-              key: CODENAMES_DATABASE_URL
+              key: DATABASE_URL
+        - name: DATABASE_URL
+          value: $(DATABASE_URL_BASE)?options=-csearch_path%3Dcodenames
         - name: FIAT_PROVIDER_BASE_URL
           valueFrom:
             secretKeyRef:
@@ -1038,11 +1046,13 @@ spec:
             secretKeyRef:
               name: gp-runtime
               key: CRYPTO_PROVIDER_BASE_URL
-        - name: DATABASE_URL
+        - name: DATABASE_URL_BASE
           valueFrom:
             secretKeyRef:
               name: gp-runtime
-              key: GAME_DATABASE_URL
+              key: DATABASE_URL
+        - name: DATABASE_URL
+          value: $(DATABASE_URL_BASE)?options=-csearch_path%3Dgame
         - name: FIAT_PROVIDER_BASE_URL
           valueFrom:
             secretKeyRef:
@@ -1204,11 +1214,13 @@ spec:
             secretKeyRef:
               name: gp-runtime
               key: CRYPTO_PROVIDER_BASE_URL
-        - name: DATABASE_URL
+        - name: DATABASE_URL_BASE
           valueFrom:
             secretKeyRef:
               name: gp-runtime
-              key: GAME_ENGINE_DATABASE_URL
+              key: DATABASE_URL
+        - name: DATABASE_URL
+          value: $(DATABASE_URL_BASE)?options=-csearch_path%3Dgame_engine
         - name: FIAT_PROVIDER_BASE_URL
           valueFrom:
             secretKeyRef:
@@ -1365,11 +1377,13 @@ spec:
             secretKeyRef:
               name: gp-runtime
               key: CRYPTO_PROVIDER_BASE_URL
-        - name: DATABASE_URL
+        - name: DATABASE_URL_BASE
           valueFrom:
             secretKeyRef:
               name: gp-runtime
-              key: GIN_RUMMY_DATABASE_URL
+              key: DATABASE_URL
+        - name: DATABASE_URL
+          value: $(DATABASE_URL_BASE)?options=-csearch_path%3Dgin_rummy
         - name: FIAT_PROVIDER_BASE_URL
           valueFrom:
             secretKeyRef:
@@ -1526,11 +1540,13 @@ spec:
             secretKeyRef:
               name: gp-runtime
               key: CRYPTO_PROVIDER_BASE_URL
-        - name: DATABASE_URL
+        - name: DATABASE_URL_BASE
           valueFrom:
             secretKeyRef:
               name: gp-runtime
-              key: HISTORY_DATABASE_URL
+              key: DATABASE_URL
+        - name: DATABASE_URL
+          value: $(DATABASE_URL_BASE)?options=-csearch_path%3Dhistory
         - name: FIAT_PROVIDER_BASE_URL
           valueFrom:
             secretKeyRef:
@@ -1687,11 +1703,13 @@ spec:
             secretKeyRef:
               name: gp-runtime
               key: CRYPTO_PROVIDER_BASE_URL
-        - name: DATABASE_URL
+        - name: DATABASE_URL_BASE
           valueFrom:
             secretKeyRef:
               name: gp-runtime
-              key: LEADERBOARD_DATABASE_URL
+              key: DATABASE_URL
+        - name: DATABASE_URL
+          value: $(DATABASE_URL_BASE)?options=-csearch_path%3Dleaderboard
         - name: FIAT_PROVIDER_BASE_URL
           valueFrom:
             secretKeyRef:
@@ -1848,11 +1866,13 @@ spec:
             secretKeyRef:
               name: gp-runtime
               key: CRYPTO_PROVIDER_BASE_URL
-        - name: DATABASE_URL
+        - name: DATABASE_URL_BASE
           valueFrom:
             secretKeyRef:
               name: gp-runtime
-              key: OTA_DATABASE_URL
+              key: DATABASE_URL
+        - name: DATABASE_URL
+          value: $(DATABASE_URL_BASE)?options=-csearch_path%3Dota
         - name: FIAT_PROVIDER_BASE_URL
           valueFrom:
             secretKeyRef:
@@ -2029,11 +2049,13 @@ spec:
             secretKeyRef:
               name: gp-runtime
               key: CRYPTO_PROVIDER_WEBHOOK_SECRET
-        - name: DATABASE_URL
+        - name: DATABASE_URL_BASE
           valueFrom:
             secretKeyRef:
               name: gp-runtime
-              key: PAYMENT_DATABASE_URL
+              key: DATABASE_URL
+        - name: DATABASE_URL
+          value: $(DATABASE_URL_BASE)?options=-csearch_path%3Dpayment
         - name: FIAT_PROVIDER_BASE_URL
           valueFrom:
             secretKeyRef:
@@ -2205,11 +2227,13 @@ spec:
             secretKeyRef:
               name: gp-runtime
               key: CRYPTO_PROVIDER_BASE_URL
-        - name: DATABASE_URL
+        - name: DATABASE_URL_BASE
           valueFrom:
             secretKeyRef:
               name: gp-runtime
-              key: PERSONALIZATION_DATABASE_URL
+              key: DATABASE_URL
+        - name: DATABASE_URL
+          value: $(DATABASE_URL_BASE)?options=-csearch_path%3Dpersonalization
         - name: EVENT_MAX_RETENTION_DAYS
           valueFrom:
             configMapKeyRef:
@@ -2376,11 +2400,13 @@ spec:
             secretKeyRef:
               name: gp-runtime
               key: CRYPTO_PROVIDER_BASE_URL
-        - name: DATABASE_URL
+        - name: DATABASE_URL_BASE
           valueFrom:
             secretKeyRef:
               name: gp-runtime
-              key: PICTIONARY_DATABASE_URL
+              key: DATABASE_URL
+        - name: DATABASE_URL
+          value: $(DATABASE_URL_BASE)?options=-csearch_path%3Dpictionary
         - name: FIAT_PROVIDER_BASE_URL
           valueFrom:
             secretKeyRef:
@@ -2537,11 +2563,13 @@ spec:
             secretKeyRef:
               name: gp-runtime
               key: CRYPTO_PROVIDER_BASE_URL
-        - name: DATABASE_URL
+        - name: DATABASE_URL_BASE
           valueFrom:
             secretKeyRef:
               name: gp-runtime
-              key: PROMOTIONS_DATABASE_URL
+              key: DATABASE_URL
+        - name: DATABASE_URL
+          value: $(DATABASE_URL_BASE)?options=-csearch_path%3Dpromotions
         - name: FIAT_PROVIDER_BASE_URL
           valueFrom:
             secretKeyRef:
@@ -2904,11 +2932,13 @@ spec:
             secretKeyRef:
               name: gp-runtime
               key: CRYPTO_PROVIDER_BASE_URL
-        - name: DATABASE_URL
+        - name: DATABASE_URL_BASE
           valueFrom:
             secretKeyRef:
               name: gp-runtime
-              key: REFERRAL_DATABASE_URL
+              key: DATABASE_URL
+        - name: DATABASE_URL
+          value: $(DATABASE_URL_BASE)?options=-csearch_path%3Dreferral
         - name: FIAT_PROVIDER_BASE_URL
           valueFrom:
             secretKeyRef:
@@ -3075,11 +3105,13 @@ spec:
             secretKeyRef:
               name: gp-runtime
               key: CRYPTO_PROVIDER_BASE_URL
-        - name: DATABASE_URL
+        - name: DATABASE_URL_BASE
           valueFrom:
             secretKeyRef:
               name: gp-runtime
-              key: RESPONSIBLE_GAMING_DATABASE_URL
+              key: DATABASE_URL
+        - name: DATABASE_URL
+          value: $(DATABASE_URL_BASE)?options=-csearch_path%3Dresponsible_gaming
         - name: DECISION_TTL_SECONDS
           valueFrom:
             configMapKeyRef:
@@ -3261,11 +3293,13 @@ spec:
             secretKeyRef:
               name: gp-runtime
               key: CRYPTO_PROVIDER_BASE_URL
-        - name: DATABASE_URL
+        - name: DATABASE_URL_BASE
           valueFrom:
             secretKeyRef:
               name: gp-runtime
-              key: REWARDS_DATABASE_URL
+              key: DATABASE_URL
+        - name: DATABASE_URL
+          value: $(DATABASE_URL_BASE)?options=-csearch_path%3Drewards
         - name: FIAT_PROVIDER_BASE_URL
           valueFrom:
             secretKeyRef:
@@ -3437,11 +3471,13 @@ spec:
             secretKeyRef:
               name: gp-runtime
               key: CRYPTO_PROVIDER_BASE_URL
-        - name: DATABASE_URL
+        - name: DATABASE_URL_BASE
           valueFrom:
             secretKeyRef:
               name: gp-runtime
-              key: TOURNAMENTS_DATABASE_URL
+              key: DATABASE_URL
+        - name: DATABASE_URL
+          value: $(DATABASE_URL_BASE)?options=-csearch_path%3Dtournaments
         - name: ENTRY_FEE_CAP
           valueFrom:
             configMapKeyRef:
@@ -3628,11 +3664,13 @@ spec:
             secretKeyRef:
               name: gp-runtime
               key: CRYPTO_PROVIDER_BASE_URL
-        - name: DATABASE_URL
+        - name: DATABASE_URL_BASE
           valueFrom:
             secretKeyRef:
               name: gp-runtime
-              key: VIP_DATABASE_URL
+              key: DATABASE_URL
+        - name: DATABASE_URL
+          value: $(DATABASE_URL_BASE)?options=-csearch_path%3Dvip
         - name: FIAT_PROVIDER_BASE_URL
           valueFrom:
             secretKeyRef:
@@ -3794,11 +3832,13 @@ spec:
             secretKeyRef:
               name: gp-runtime
               key: CRYPTO_PROVIDER_BASE_URL
-        - name: DATABASE_URL
+        - name: DATABASE_URL_BASE
           valueFrom:
             secretKeyRef:
               name: gp-runtime
-              key: WALLET_DATABASE_URL
+              key: DATABASE_URL
+        - name: DATABASE_URL
+          value: $(DATABASE_URL_BASE)?options=-csearch_path%3Dwallet
         - name: FIAT_PROVIDER_BASE_URL
           valueFrom:
             secretKeyRef:

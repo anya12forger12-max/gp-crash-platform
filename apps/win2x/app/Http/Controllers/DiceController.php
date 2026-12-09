@@ -95,7 +95,12 @@ class DiceController extends Controller {
 				$profit -= round($sum*$vip, 2)-$sum;
 				
 				if($balType == 'balance') {
-					$this->user->requery += round($win_sum-$sum, 2);
+					// `requery` tracks wagered-and-won turnover, which is what
+					// gates withdrawals. `$win_sum` is already the net profit
+					// (gross payout minus stake), matching Crash/Jackpot and the
+					// balance credit below. Subtracting the stake again left a
+					// winning Dice bet with zero turnover and blocked cash-out.
+					$this->user->requery += round($win_sum, 2);
 					$this->user->save();
 					
 					if($this->user->ref_id) {

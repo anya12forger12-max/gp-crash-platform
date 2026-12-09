@@ -104,6 +104,26 @@ export class FakeGameRepository implements GameRepository {
     }
   }
 
+  async rotateServerSeed(seed: string): Promise<{ previous: ServerSeedRow | null; next: ServerSeedRow }> {
+    // Mirror the repository transaction's order: the successor exists before
+    // the predecessor is marked revealed.
+    const previous = await this.getActiveServerSeed();
+    const next: ServerSeedRow = {
+      id: randomUUID(),
+      seed,
+      seedHash: serverSeedHash(seed),
+      revealed: false,
+      revealedAt: null,
+      createdAt: now(),
+    };
+    this.serverSeeds.push(next);
+    if (previous) {
+      previous.revealed = true;
+      previous.revealedAt = now();
+    }
+    return { previous: previous ? { ...previous } : null, next };
+  }
+
   async getUserSeed(userId: string, serverSeedId: string): Promise<UserSeedRow | null> {
     return (
       this.userSeeds

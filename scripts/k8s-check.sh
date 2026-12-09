@@ -4,12 +4,36 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
-trap 'rm -f /tmp/gp-k8s-check.yaml' EXIT
+tmp="$(mktemp -d)"
+cp -a infra/k8s "$tmp/committed"
+# Generate in a temporary worktree of HEAD: a check must never overwrite the
+# files it is comparing. Otherwise a hand-edited manifest is silently replaced
+# before the diff runs and the gate reports success on the generator's output.
+scratch="$tmp/repo"
+git worktree add --detach -q "$scratch" HEAD
+trap 'git -C "$ROOT" worktree remove --force "$scratch" >/dev/null 2>&1 || true; rm -rf "$tmp" /tmp/gp-k8s-check.yaml' EXIT
+mkdir -p "$scratch/scripts"
+cp scripts/k8s-generate.sh "$scratch/scripts/"
+(
+  cd "$scratch"
+  bash scripts/k8s-generate.sh >/dev/null
+)
 
-bash scripts/k8s-generate.sh >/dev/null
-drift="$(git diff --exit-code -- infra/k8s 2>&1; git ls-files --others --exclude-standard -- infra/k8s)"
-if [ -n "$drift" ]; then
-  echo "$drift" >&2
+drift=0
+for generated in "$scratch"/infra/k8s/*; do
+  name="$(basename "$generated")"
+  if ! diff -u "$tmp/committed/$name" "$generated"; then
+    drift=1
+  fi
+done
+for committed in "$tmp"/committed/*; do
+  name="$(basename "$committed")"
+  if [ ! -e "$scratch/infra/k8s/$name" ]; then
+    echo "stale generated file is still committed: infra/k8s/$name" >&2
+    drift=1
+  fi
+done
+if [ "$drift" -ne 0 ]; then
   echo "k8s check FAILED: generated manifests are stale; commit scripts/k8s-generate.sh output" >&2
   exit 1
 fi
@@ -56,6 +80,13 @@ for name, dep in deployments.items():
             continue
         secret = ref.get("secretKeyRef")
         if not secret:
+            # DATABASE_URL is derived from the single base DSN in gp-runtime
+            # plus the service's own search_path. Kubernetes expands $(VAR)
+            # only from vars defined earlier in the same container, so this
+            # literal value is safe and deterministic; the base key is still a
+            # tracked Secret reference.
+            if item.get("name") == "DATABASE_URL" and item.get("value", "").startswith("$(DATABASE_URL_BASE)?options=-csearch_path%3D"):
+                continue
             problems.append(f"{name}: {item['name']} is neither a ConfigMap nor a Secret reference")
             continue
         if secret["name"] != "gp-runtime":

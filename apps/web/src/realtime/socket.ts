@@ -23,6 +23,7 @@ import {
   roundCrashed,
   roundSnapshot,
   roundTick,
+  sessionRevoked,
 } from "../app/store.js";
 import { notificationAdded } from "../app/store.js";
 import type { FeedEntry } from "./feed-slice.js";
@@ -360,8 +361,17 @@ export function connectRealtime(opts: RealtimeOptions): RealtimeConnection {
   // The spec requires a revoked session to log the client out. Disconnecting
   // alone is not enough: the lifecycle would immediately reconnect with the
   // same token. Clear the store so decideRealtime closes the socket for good.
-  socket.on("session:revoked", () => {
-    dispatch({ type: "session/sessionCleared" });
+  socket.on("session:revoked", (payload) => {
+    // The reason is a server code, never free text from the wire. An allowlist
+    // keeps a hostile/compromised event from injecting UI copy while still
+    // telling the player why they were signed out.
+    const messages: Record<string, string> = {
+      ACCOUNT_SUSPENDED: "This account has been suspended. Contact support if you believe this is a mistake.",
+      PASSWORD_RESET: "Your password was reset. Please sign in again.",
+      RG_EXCLUSION: "Your responsible-gaming exclusion is active. Please contact support.",
+    };
+    const reason = typeof payload?.reason === "string" ? payload.reason : "";
+    dispatch(sessionRevoked(messages[reason] ?? "Your session was revoked. Please sign in again."));
     socket.disconnect();
   });
 

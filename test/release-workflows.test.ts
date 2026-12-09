@@ -50,6 +50,22 @@ describe("tag-triggered release workflows", () => {
     expect(scriptText(ota)).toContain('if [ "$GITHUB_REF_TYPE" != "tag" ]');
   });
 
+  it("rejects non-semver OTA tags before building a bundle with a different version", () => {
+    const script = scriptText(ota);
+    expect(script).toContain('version="${GITHUB_REF_NAME#web-v}"');
+    expect(script).toMatch(/OTA tag must be strict semver/);
+    expect(script).toContain('node -p "require(\'./apps/web/package.json\').version"');
+    expect(script).toMatch(/does not match apps\/web\/package\.json/);
+  });
+
+  it("refuses a manual image tag that does not identify the checked-out commit", () => {
+    for (const name of ["deploy.yml", "deploy-k8s.yml"]) {
+      const script = scriptText(load(name));
+      expect(script, name).toContain('if [ -n "${INPUT_IMAGE_TAG:-}" ] && [ "$tag" != "$GITHUB_SHA" ]');
+      expect(script, name).toMatch(/this workflow builds and pushes that commit/);
+    }
+  });
+
   it("runs the root release tests in the main CI job", () => {
     const ci = load("ci.yml");
     const testStep = Object.values(ci.jobs)

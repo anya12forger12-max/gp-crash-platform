@@ -322,6 +322,16 @@ export interface GameRepository {
   getActiveServerSeed(): Promise<ServerSeedRow | null>;
   getServerSeed(id: string): Promise<ServerSeedRow | null>;
   revealServerSeed(id: string): Promise<void>;
+  /**
+   * Reveal the current seed and install its replacement as one unit.
+   *
+   * Doing this as two calls left a committed window in which no server seed
+   * was active: a concurrent fairness read could mint an unrelated seed, and a
+   * failure after the reveal left the commitment chain with a hole. The
+   * transaction here inserts the successor first, then reveals the predecessor,
+   * so a failed insert rolls back without ever opening the old seed.
+   */
+  rotateServerSeed(seed: string): Promise<{ previous: ServerSeedRow | null; next: ServerSeedRow }>;
 
   // user seeds
   getUserSeed(userId: string, serverSeedId: string): Promise<UserSeedRow | null>;
@@ -641,6 +651,41 @@ export class PgGameRepository implements GameRepository {
 
   async revealServerSeed(id: string): Promise<void> {
     await this.pool.query(`UPDATE server_seeds SET revealed = true, revealed_at = now() WHERE id = $1`, [id]);
+  }
+
+  async rotateServerSeed(seed: string): Promise<{ previous: ServerSeedRow | null; next: ServerSeedRow }> {
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      // Serialise rotations themselves. Without this lock two requests can both
+      // read the same predecessor and each install a successor, leaving two
+      // unrevealed seeds and a response that advertises a hash another request
+      // has already replaced.
+      await client.query("SELECT pg_advisory_xact_lock(914203, 1)");
+      const found = await client.query<ServerSeedRow>(
+        `SELECT id, seed, seed_hash AS "seedHash", revealed, revealed_at AS "revealedAt", created_at AS "createdAt"
+         FROM server_seeds WHERE revealed = false ORDER BY created_at DESC, id DESC LIMIT 1 FOR UPDATE`,
+      );
+      const previous = found.rows[0] ?? null;
+      // Insert before revealing. If this fails the transaction rolls back and
+      // the old seed remains committed and hidden, rather than being disclosed
+      // with no replacement.
+      const inserted = await client.query<ServerSeedRow>(
+        `INSERT INTO server_seeds (id, seed, seed_hash) VALUES ($1, $2, $3)
+         RETURNING id, seed, seed_hash AS "seedHash", revealed, revealed_at AS "revealedAt", created_at AS "createdAt"`,
+        [randomUUID(), seed, serverSeedHash(seed)],
+      );
+      if (previous) {
+        await client.query(`UPDATE server_seeds SET revealed = true, revealed_at = now() WHERE id = $1`, [previous.id]);
+      }
+      await client.query("COMMIT");
+      return { previous, next: inserted.rows[0] as ServerSeedRow };
+    } catch (err) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      throw err;
+    } finally {
+      client.release();
+    }
   }
 
   async getUserSeed(userId: string, serverSeedId: string): Promise<UserSeedRow | null> {
