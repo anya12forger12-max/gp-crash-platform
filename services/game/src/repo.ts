@@ -357,7 +357,7 @@ export interface GameRepository {
   listRoundTransitions(roundId: string): Promise<RoundTransitionAuditRow[]>;
   listRecentRounds(gameId: number, limit: number): Promise<RoundRow[]>;
   /** Cursor-paginated settled round history (newest first) for the reference API. */
-  listRoundsCursor(gameId: number, cursor: BetCursor | null, limit: number): Promise<{ items: RoundRow[]; nextCursor: BetCursor | null }>;
+  listRoundsCursor(gameId: number, cursor: BetCursor | null, limit: number, range?: { from?: string; to?: string }): Promise<{ items: RoundRow[]; nextCursor: BetCursor | null }>;
   /**
    * Rounds this game left unfinished by a previous process. The durable row is
    * the only source of truth for recovery: the live Redis hash may be gone after
@@ -378,8 +378,6 @@ export interface GameRepository {
 
   // bets
   insertBet(input: InsertBetInput): Promise<BetRow>;
-  /** A bet's panel is fixed at placement; it is never rewritten afterwards. */
-  setBetPanel(betId: string, panel: BetPanel): Promise<void>;
   /**
    * Insert a bet only if the round row is *still* WAITING. The status predicate
    * lives in the INSERT statement, not in a prior read: a leader that advances
@@ -920,6 +918,7 @@ export class PgGameRepository implements GameRepository {
     gameId: number,
     cursor: BetCursor | null,
     limit: number,
+    range: { from?: string; to?: string } = {},
   ): Promise<{ items: RoundRow[]; nextCursor: BetCursor | null }> {
     const res = await this.pool.query<RoundRow>(
       `SELECT id, game_id AS "gameId", round_number AS "roundNumber", server_seed_id AS "serverSeedId",
@@ -928,8 +927,10 @@ export class PgGameRepository implements GameRepository {
        FROM game_rounds
        WHERE game_id = $1 AND status IN ('crashed', 'settled')
          AND ($2::timestamptz IS NULL OR created_at < $2 OR (created_at = $2 AND id < $3))
+         AND ($5::timestamptz IS NULL OR created_at >= $5::timestamptz)
+         AND ($6::timestamptz IS NULL OR created_at <= $6::timestamptz)
        ORDER BY created_at DESC, id DESC LIMIT $4`,
-      [gameId, cursor?.createdAt ?? null, cursor?.id ?? null, limit + 1],
+      [gameId, cursor?.createdAt ?? null, cursor?.id ?? null, limit + 1, range.from ?? null, range.to ?? null],
     );
     const rows = res.rows;
     const items = rows.slice(0, limit);
@@ -974,10 +975,6 @@ export class PgGameRepository implements GameRepository {
        RETURNING ${BET_COLUMNS}`,
       [input.id, input.userId, input.roundId, input.gameId, input.amount, input.autoCashout, input.clientSeed, input.nonce, input.idempotencyKey, input.panel ?? null],
     ).then((r) => r as BetRow);
-  }
-
-  async setBetPanel(betId: string, panel: BetPanel): Promise<void> {
-    await this.pool.query("UPDATE bets SET panel = $2 WHERE id = $1", [betId, panel]);
   }
 
   async insertBetIfWaiting(input: InsertBetInput): Promise<BetRow | null> {

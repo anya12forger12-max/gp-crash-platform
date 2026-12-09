@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import Fastify from "fastify";
+import { randomUUID } from "node:crypto";
 import { Server as HttpServer } from "node:http";
 import { io as ioClient, type Socket as ClientSocket } from "socket.io-client";
 import type { EventBus, EventEnvelope } from "@gp/event-bus";
@@ -283,7 +284,7 @@ describe("Aviator ?v=1 socket dialect", () => {
     expect(aviatorServerFrameSchema.safeParse(betOk).success).toBe(true);
     expect(balanceFrame).toMatchObject({ t: "balance", amount: "90.00000000", currency: "INR" });
     expect(game.calls).toHaveLength(1);
-    expect(game.calls[0]).toMatchObject({ kind: "place", input: { roundId: ROUND_ID, amount: "10.00000000", autoCashout: "2.50000000" } });
+    expect(game.calls[0]).toMatchObject({ kind: "place", input: { roundId: ROUND_ID, amount: "10.00000000", autoCashout: "2.50000000", panel: "f" } });
   });
 
   it("replays the first response for a repeated reqId without calling GameClient twice", async () => {
@@ -299,6 +300,30 @@ describe("Aviator ?v=1 socket dialect", () => {
     const [first, second] = await replies;
     expect(second).toEqual(first);
     expect(game.calls.filter((c) => c.kind === "place")).toHaveLength(1);
+    expect(game.calls[0]).toMatchObject({ kind: "place", input: { panel: "s" } });
+  });
+
+  it("keeps a secondary-panel bet on the ack and the reconnect snapshot", async () => {
+    const { port } = await setup();
+    const client = await connectV1(port);
+    sockets.push(client.socket);
+
+    const ok = waitForFrame(client.socket, (f) => f.t === "bet_ok" && f.reqId === "panel-2");
+    client.socket.emit("bet", { t: "bet", reqId: "panel-2", panel: 2, amount: "10.00000000" });
+    const [betOk] = await ok;
+    expect(betOk).toMatchObject({ panel: 2, betId: BET_ID });
+    expect(aviatorServerFrameSchema.safeParse(betOk).success).toBe(true);
+
+    client.socket.disconnect();
+    const reopened = await connectV1(port);
+    sockets.push(reopened.socket);
+    const snapshot = await reopened.first;
+    expect((snapshot.myBets as Array<Record<string, unknown>>)[0]).toMatchObject({
+      betId: BET_ID,
+      panel: 2,
+      status: "placed",
+    });
+    expect(aviatorServerFrameSchema.safeParse(snapshot).success).toBe(true);
   });
 
   it("enforces a combined per-player per-round stake limit across both panels", async () => {
@@ -435,6 +460,78 @@ describe("Aviator ?v=1 socket dialect", () => {
     expect(feeds.some((frame) => Array.isArray(frame.list))).toBe(true);
   });
 
+  it("uses reference bet states and accepts both panel encodings in reconnect snapshots", async () => {
+    const { bus, port } = await setup();
+    const won = await connectV1(port, "user-won");
+    const lost = await connectV1(port, "user-lost");
+    const voided = await connectV1(port, "user-void");
+    sockets.push(won.socket, lost.socket, voided.socket);
+
+    for (const [client, reqId] of [[won, "place-won"], [lost, "place-lost"], [voided, "place-void"]] as const) {
+      const ok = waitForFrame(client.socket, (f) => f.t === "bet_ok" && f.reqId === reqId);
+      client.socket.emit("bet", { t: "bet", reqId, panel: 1, amount: "10.00000000" });
+      await ok;
+    }
+
+    const cancelled = waitForFrame(voided.socket, (f) => f.t === "ok" && f.reqId === "cancel-void");
+    voided.socket.emit("cancel_bet", { t: "cancel_bet", reqId: "cancel-void", betId: BET_ID });
+    await cancelled;
+
+    // The platform's internal settled vocabulary is not the reference one.
+    await emitEvent(bus, "bet.settled", {
+      betId: BET_ID, userId: "user-won", username: "player", roundId: ROUND_ID,
+      game: "crash", amount: "10.00000000", multiplier: "2.00", payout: "20.00000000",
+      status: "cashed_out",
+    });
+    await emitEvent(bus, "round.crashed", { roundId: ROUND_ID, crashPoint: "2.05" });
+    // A bet.placed event from a canonical/legacy path carries f/s, not 1/2.
+    await emitEvent(bus, "bet.placed", {
+      betId: randomUUID(), userId: "user-event", username: "player", roundId: ROUND_ID,
+      game: "crash", amount: "5.00000000", panel: "s",
+    });
+    await pause();
+
+    won.socket.disconnect();
+    lost.socket.disconnect();
+    voided.socket.disconnect();
+
+    const reopened = await Promise.all([
+      connectV1(port, "user-won"),
+      connectV1(port, "user-lost"),
+      connectV1(port, "user-void"),
+      connectV1(port, "user-event"),
+    ]);
+    for (const client of reopened) sockets.push(client.socket);
+    const [wonSnapshot, lostSnapshot, voidSnapshot, eventSnapshot] = await Promise.all(reopened.map((client) => client.first));
+    expect((wonSnapshot!.myBets as Array<Record<string, unknown>>)[0]).toMatchObject({ betId: BET_ID, status: "won" });
+    expect((lostSnapshot!.myBets as Array<Record<string, unknown>>)[0]).toMatchObject({ betId: BET_ID, status: "lost" });
+    expect((voidSnapshot!.myBets as Array<Record<string, unknown>>)[0]).toMatchObject({ betId: BET_ID, status: "void" });
+    expect((eventSnapshot!.myBets as Array<Record<string, unknown>>)[0]).toMatchObject({ panel: 2, status: "placed" });
+    expect(aviatorServerFrameSchema.safeParse(wonSnapshot).success).toBe(true);
+    expect(aviatorServerFrameSchema.safeParse(lostSnapshot).success).toBe(true);
+    expect(aviatorServerFrameSchema.safeParse(voidSnapshot).success).toBe(true);
+    expect(aviatorServerFrameSchema.safeParse(eventSnapshot).success).toBe(true);
+  });
+
+  it("coalesces feed events and caps one batch at 50", async () => {
+    const { bus, port } = await setup();
+    const client = await connectV1(port);
+    sockets.push(client.socket);
+
+    const feeds: Frame[] = [];
+    client.socket.on(AVIATOR_V1_FRAME_EVENT, (frame: Frame) => {
+      if (frame.t === "feed") feeds.push(frame);
+    });
+    for (let i = 0; i < 60; i += 1) {
+      void emitEvent(bus, "bet.placed", {
+        betId: randomUUID(), userId: "feed-user", username: "player", roundId: ROUND_ID,
+        game: "crash", amount: "1.00000000",
+      });
+    }
+    await pause(120);
+    expect(feeds.map((frame) => (frame.list as unknown[]).length)).toEqual([50, 10]);
+  });
+
   it("emits a server-owned reality-check reminder on the opt-in socket", async () => {
     const quickEnv = realtimeEnvSchema.parse({ ...env, AVIATOR_REALITY_CHECK_MS: 60 });
     const { port } = await setup(new V1Game(), new FakeEventBus(), allowAll, quickEnv);
@@ -527,7 +624,7 @@ describe("Aviator ?v=1 socket dialect", () => {
     await first;
     client.socket.emit("chat", { t: "chat", reqId: "chat-2", text: "second flight" });
 
-    expect((await refused)[0]).toMatchObject({ t: "error", requestId: "chat-2", code: "RATE_LIMITED" });
+    expect((await refused)[0]).toMatchObject({ t: "error", requestId: "chat-2", code: "RATE_LIMITED", retryAfter: expect.any(Number) });
     expect(game.calls.filter((c) => c.kind === "place")).toHaveLength(0);
   });
 

@@ -83,8 +83,9 @@ describe("reference Aviator protocol", () => {
     expect(platformErrorCode("NOT_IN_BETTING_PHASE")).toBe("BET_WINDOW_CLOSED");
     expect(platformErrorCode("ROUND_CRASHED")).toBe("ROUND_CRASHED");
     expect(platformErrorCode("WALLET_UNAVAILABLE")).toBe("SERVICE_UNAVAILABLE");
-    // The shared 02_API matrix is authoritative: a low balance is 422 everywhere.
-    expect(AVIATOR_ERROR_STATUS.INSUFFICIENT_FUNDS).toBe(422);
+    // The Aviator reference matrix overrides the shared 02_API matrix on this adapter:
+    // a low balance is 402, matching the reference flow.
+    expect(AVIATOR_ERROR_STATUS.INSUFFICIENT_FUNDS).toBe(402);
   });
 
   it("validates fairness, wallet and operator launch payloads", () => {
@@ -107,7 +108,31 @@ describe("reference Aviator protocol", () => {
     expect(aviatorOperatorBlockSchema.safeParse({ playerId: UUID, reason: "SELF_EXCLUSION" }).success).toBe(true);
     expect(aviatorOperatorConfigSchema.safeParse({ operatorId: "op_123", currencies: ["INR"], limits: { minBet: "10.00000000", maxBet: "500.00000000", maxWin: "50000.00000000" }, rtp: "0.99", features: ["chat"] }).success).toBe(true);
     expect(aviatorOperatorRoundsQuerySchema.safeParse({ limit: 20 }).success).toBe(true);
+    expect(aviatorOperatorRoundsQuerySchema.safeParse({
+      from: "2026-01-01T00:00:00.000Z",
+      to: "2026-01-02T05:30:00+05:30",
+    }).success).toBe(true);
     expect(aviatorFairnessVerifyResponseSchema.safeParse({ seedHash: "abc", crashPoint: "3.12", algorithm: "hmac-sha256-v1" }).success).toBe(true);
+  });
+
+  it("only accepts calendar-real ISO instants for round range filters", () => {
+    const rejected = [
+      "2026-02-30T00:00:00.000Z",
+      "2026-01-01",
+      "2026-01-01T00:00:00",
+      "2026-01-01T00:00:00+99:00",
+      "0",
+      "2026",
+      "2026-01-01T00:00:00Z".repeat(10),
+    ];
+    for (const value of rejected) {
+      expect(aviatorOperatorRoundsQuerySchema.safeParse({ from: value }).success, value).toBe(false);
+      expect(aviatorOperatorRoundsQuerySchema.safeParse({ to: value }).success, value).toBe(false);
+    }
+    expect(aviatorOperatorRoundsQuerySchema.safeParse({
+      from: "2026-01-02T00:00:00.000Z",
+      to: "2026-01-01T00:00:00.000Z",
+    }).success).toBe(false);
   });
 
   it("validates every documented server frame but never an unknown one", () => {

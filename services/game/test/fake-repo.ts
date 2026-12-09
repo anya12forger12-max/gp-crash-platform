@@ -17,7 +17,6 @@ import type {
   ClaimPokerTableInput,
   InstantPayoutRow,
   BetRollbackRow,
-  BetPanel,
   AutoBetStatus,
   AutoBetSessionRow,
   CreateAutoBetSessionInput,
@@ -268,9 +267,13 @@ export class FakeGameRepository implements GameRepository {
     gameId: number,
     cursor: BetCursor | null,
     limit: number,
+    range: { from?: string; to?: string } = {},
   ): Promise<{ items: RoundRow[]; nextCursor: BetCursor | null }> {
+    const instant = (value: string): number => new Date(value).getTime();
     const rows = this.rounds
       .filter((r) => r.gameId === gameId && (r.status === "crashed" || r.status === "settled"))
+      .filter((r) => !range.from || instant(r.createdAt) >= instant(range.from))
+      .filter((r) => !range.to || instant(r.createdAt) <= instant(range.to))
       .filter((r) => !cursor || r.createdAt < cursor.createdAt || (r.createdAt === cursor.createdAt && r.id < cursor.id))
       .sort((a, b) => (a.createdAt === b.createdAt ? b.id.localeCompare(a.id) : b.createdAt.localeCompare(a.createdAt)));
     const items = rows.slice(0, limit);
@@ -355,11 +358,6 @@ export class FakeGameRepository implements GameRepository {
   async insertBet(input: InsertBetInput): Promise<BetRow> {
     if (this.failInserts) throw new Error("simulated insert failure");
     return this.insertBetRow(input);
-  }
-
-  async setBetPanel(betId: string, panel: BetPanel): Promise<void> {
-    const bet = this.bets.find((b) => b.id === betId);
-    if (bet) bet.panel = panel;
   }
 
   async insertBetIfWaiting(input: InsertBetInput): Promise<BetRow | null> {

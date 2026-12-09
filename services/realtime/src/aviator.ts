@@ -500,6 +500,8 @@ export function createAviatorAdapter(opts: AviatorAdapterOptions): AviatorAdapte
         userId: identity.userId,
         roundId,
         amount,
+        // The legacy slot is the canonical f/s panel; persist it with the bet.
+        panel: slot,
         // The legacy target IS an auto-cashout multiplier. Game enforces it.
         autoCashout: target.toFixed(8),
         // One key per stake: the dual-bet model needs two distinct stakes in a
