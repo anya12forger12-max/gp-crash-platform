@@ -51,6 +51,23 @@ jobs:
         with:
           fetch-depth: 0
 
+      # On push and pull_request the action scans only that event's commit
+      # range. A workflow_dispatch event has no range, so the action falls
+      # back to `git log --full-history --all` and would scan every branch
+      # fetched into the clone -- histories whose own push/PR events scan
+      # them separately, including third-party imports this gate has never
+      # allowed for. Prune the other remote refs so the fallback scans this
+      # ref's complete history instead: stricter than the event-range scan
+      # on push/PR, and no other branch's commits can fail this job.
+      - name: scope the history scan to this ref (workflow_dispatch only)
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          current="refs/remotes/origin/${GITHUB_REF_NAME}"
+          git for-each-ref --format='%(refname)' refs/remotes/origin |
+            while read -r ref; do
+              [ "$ref" = "$current" ] || git update-ref -d "$ref"
+            done
+
       # GitHub's own secret scanning is not available on this repo's plan
       # (private + free), so push protection cannot be relied on. gitleaks scans
       # the full history instead, which is the backstop that makes the gap
@@ -392,7 +409,13 @@ jobs:
   build:
     name: build
     runs-on: ubuntu-latest
-    needs: [static, test, e2e, security, readiness]
+    # readiness is deliberately not a prerequisite: it fails by design until
+    # an operator wires an Alertmanager route and receiver (documented in
+    # DEPLOYMENT_REPORT.md as "FAIL (expected)"), and the build job must
+    # still prove the tree compiles while that gap is open. readiness still
+    # fails the run itself, so deploy -- which requires a successful CI run
+    # for the exact ref -- stays blocked until delivery is wired.
+    needs: [static, test, e2e, security]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       # version is intentionally omitted: package.json's `packageManager` field
