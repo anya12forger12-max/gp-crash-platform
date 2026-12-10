@@ -16,7 +16,7 @@ import {
 import type { InternalEventType } from "@gp/shared-types";
 import { toMoney, toDecimal } from "@gp/shared-types";
 import { EventBus } from "@gp/event-bus";
-import { pad8, type DoubleEntryLedger } from "./ledger.js";
+import { IdempotencyConflictError, pad8, type DoubleEntryLedger } from "./ledger.js";
 import type { MovementType } from "./movement.js";
 import type { WalletEnv } from "./env.js";
 import { decodeTransactionCursor, type WalletRepository, type WalletTxRow, type WalletRow } from "./repo.js";
@@ -251,7 +251,15 @@ async function buildWalletService(opts: WalletBuildOptions): Promise<WalletServi
     }
     const current = await repo.findWalletByUser(body.userId);
     if (current) await publishWalletUpdate(current);
-    return reply.code(200).send(publicSend(req, { ok: true, balance: result.balance, entry: toLedgerEntry(result.entry) }));
+    return reply.code(200).send(
+      publicSend(req, {
+        ok: true,
+        balance: result.balance,
+        entry: toLedgerEntry(result.entry),
+        replayed: result.replayed === true,
+        created: result.replayed !== true,
+      }),
+    );
   });
 
   app.post("/internal/wallet/credit", async (req, reply) => {
@@ -281,7 +289,15 @@ async function buildWalletService(opts: WalletBuildOptions): Promise<WalletServi
     }
     const current = await repo.findWalletByUser(body.userId);
     if (current) await publishWalletUpdate(current);
-    return reply.code(200).send(publicSend(req, { ok: true, balance: result.balance, entry: toLedgerEntry(result.entry) }));
+    return reply.code(200).send(
+      publicSend(req, {
+        ok: true,
+        balance: result.balance,
+        entry: toLedgerEntry(result.entry),
+        replayed: result.replayed === true,
+        created: result.replayed !== true,
+      }),
+    );
   });
 
   // ---- promotional bonus credit: the rewards programme's only way to pay ----
@@ -330,6 +346,9 @@ async function buildWalletService(opts: WalletBuildOptions): Promise<WalletServi
         bonus: balances.USER_BONUS,
       });
     } catch (err) {
+      if (err instanceof IdempotencyConflictError) {
+        return deny(reply, 409, err.code, err.message);
+      }
       req.log.error({ err }, "bonus credit failed");
       return deny(reply, 502, ERROR_CODES.SERVICE_UNAVAILABLE, "bonus credit failed");
     }

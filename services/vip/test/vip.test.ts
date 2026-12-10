@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach } from "vitest";
+import { checkMoney } from "@gp/shared-types";
 import { vipEnvSchema, type VipEnv } from "../src/env.js";
 import { buildVipService } from "../src/app.js";
 import { FakeVipRepository } from "./fake-repo.js";
@@ -456,6 +457,22 @@ describe("tier ladder is seeded from config", () => {
     expect(history[0]!.fromTierId).toBe(defaultTiers()[0]!.id);
     expect(history[0]!.toTierId).toBe(silver.id);
     await app.close();
+  });
+
+  it("a tier upgrade does not overwrite accrued totals", async () => {
+    const silver = defaultTiers()[1]!;
+    await repo.ensureProgress("user-1", defaultTiers()[0]!.id);
+    await repo.addWagered("user-1", silver.minWager);
+
+    const applied = await repo.applyTierChange({ userId: "user-1", toTierId: silver.id });
+
+    const appliedTotal = checkMoney(applied?.totalWagered ?? "");
+    expect(appliedTotal.ok).toBe(true);
+    expect(appliedTotal.value?.eq(silver.minWager)).toBe(true);
+    const currentTotal = checkMoney((await repo.getProgress("user-1"))?.totalWagered ?? "");
+    expect(currentTotal.value?.eq(silver.minWager)).toBe(true);
+    const historyTotal = checkMoney((await repo.listTierHistory("user-1"))[0]?.totalWagered ?? "");
+    expect(historyTotal.value?.eq(silver.minWager)).toBe(true);
   });
 
   it("records a tier change once, not on every read", async () => {

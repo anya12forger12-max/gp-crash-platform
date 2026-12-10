@@ -45,7 +45,7 @@ export interface VipRepository {
    * Returns null when the stored tier already matches, so an upgrade is recorded
    * once rather than on every wager.
    */
-  applyTierChange(input: { userId: string; toTierId: number; totalWagered: string }): Promise<TierChange | null>;
+  applyTierChange(input: { userId: string; toTierId: number }): Promise<TierChange | null>;
   /** Newest-first tier history for an account. */
   listTierHistory(userId: string, limit?: number): Promise<TierChange[]>;
   /** How many claims this user has made; see the implementation for why the key needs it. */
@@ -324,17 +324,15 @@ export class PgVipRepository implements VipRepository {
     }
   }
 
-  async applyTierChange(input: {
-    userId: string;
-    toTierId: number;
-    totalWagered: string;
-  }): Promise<TierChange | null> {
+  async applyTierChange(input: { userId: string; toTierId: number }): Promise<TierChange | null> {
     const client = await this.pool.connect();
     try {
       await client.query("BEGIN");
-      // lock the row so two concurrent wagers cannot both record the upgrade
-      const current = await client.query<{ tierId: number }>(
-        "SELECT tier_id AS \"tierId\" FROM vip_progress WHERE user_id = $1 FOR UPDATE",
+      // Lock the row. `total_wagered` must come from this locked current row,
+      // not from a stale snapshot read by the caller before another accrual.
+      const current = await client.query<{ tierId: number; totalWagered: string }>(
+        `SELECT tier_id AS "tierId", total_wagered::text AS "totalWagered"
+         FROM vip_progress WHERE user_id = $1 FOR UPDATE`,
         [input.userId],
       );
       const fromTierId = current.rows[0]?.tierId ?? null;
@@ -342,15 +340,16 @@ export class PgVipRepository implements VipRepository {
         await client.query("COMMIT");
         return null;
       }
-      await client.query(
-        "UPDATE vip_progress SET tier_id = $2, total_wagered = $3, updated_at = now() WHERE user_id = $1",
-        [input.userId, input.toTierId, input.totalWagered],
-      );
+      const totalWagered = current.rows[0]?.totalWagered ?? "0";
+      await client.query("UPDATE vip_progress SET tier_id = $2, updated_at = now() WHERE user_id = $1", [
+        input.userId,
+        input.toTierId,
+      ]);
       const history = await client.query<TierChange>(
         `INSERT INTO vip_tier_history (user_id, from_tier_id, to_tier_id, total_wagered)
          VALUES ($1, $2, $3, $4::numeric)
          RETURNING ${HISTORY_COLUMNS}`,
-        [input.userId, fromTierId, input.toTierId, input.totalWagered],
+        [input.userId, fromTierId, input.toTierId, totalWagered],
       );
       await client.query("COMMIT");
       return history.rows[0]!;

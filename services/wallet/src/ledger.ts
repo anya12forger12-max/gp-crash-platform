@@ -74,6 +74,14 @@ export class UnbalancedJournalError extends Error {
   }
 }
 
+export class IdempotencyConflictError extends Error {
+  readonly code = "IDEMPOTENCY_CONFLICT";
+  constructor(message = "journal reference already used for a different payload") {
+    super(message);
+    this.name = "IdempotencyConflictError";
+  }
+}
+
 export class InsufficientFundsError extends Error {
   constructor(public readonly accountType: string, public readonly required: string, public readonly available: string) {
     super(`insufficient ${accountType}: need ${required}, have ${available}`);
@@ -141,16 +149,38 @@ export class DoubleEntryLedger {
       const ordered = [...ids].sort();
       await client.query(`SELECT id FROM ledger_accounts WHERE id = ANY($1::uuid[]) ORDER BY id FOR UPDATE`, [ordered]);
 
+      let alreadyPosted = false;
       if (input.requireSufficientFunds) {
-        for (const line of input.lines) {
-          if (toDecimal(line.amount).gte(0)) continue; // a credit cannot overdraw
-          const res = await client.query<{ balance: string }>(
-            "SELECT balance::text AS balance FROM ledger_accounts WHERE id = $1",
-            [ids[input.lines.indexOf(line)]!],
-          );
-          const available = res.rows[0]?.balance ?? "0";
-          if (toDecimal(available).lt(toDecimal(line.amount).abs())) {
-            throw new InsufficientFundsError(line.accountType, toMoney(toDecimal(line.amount).abs()), available);
+        const replay = await client.query<{ id: string }>(
+          `SELECT id FROM journal_entries WHERE reference_type = $1 AND reference_id = $2`,
+          [input.referenceType, input.referenceId],
+        );
+        alreadyPosted = replay.rows.length > 0;
+
+        if (!alreadyPosted) {
+          // Check total debits per account, not each line against the original
+          // balance. Existing replays must return before this check: original
+          // committed debits are no longer available in current balances.
+          const debitsByAccount = new Map<string, ReturnType<typeof toDecimal>>();
+          const lineTypes = new Map<string, string>();
+          for (let i = 0; i < input.lines.length; i++) {
+            const line = input.lines[i]!;
+            const amount = toDecimal(line.amount);
+            if (amount.gte(0)) continue; // a credit cannot overdraw
+            const accountId = ids[i]!;
+            const required = debitsByAccount.get(accountId) ?? toDecimal(0);
+            debitsByAccount.set(accountId, required.plus(amount.abs()));
+            lineTypes.set(accountId, line.accountType);
+          }
+          for (const [accountId, required] of debitsByAccount) {
+            const res = await client.query<{ balance: string }>(
+              "SELECT balance::text AS balance FROM ledger_accounts WHERE id = $1",
+              [accountId],
+            );
+            const available = res.rows[0]?.balance ?? "0";
+            if (toDecimal(available).lt(required)) {
+              throw new InsufficientFundsError(lineTypes.get(accountId) ?? "UNKNOWN", toMoney(required), available);
+            }
           }
         }
       }
@@ -164,9 +194,38 @@ export class DoubleEntryLedger {
       );
 
       if (entry.rows.length === 0) {
-        // already posted: replay the balances and report created=false
+        // Conflict on an already-used reference is replay only when every
+        // committed field matches. Never turn key reuse into silent success.
+        const existing = await client.query<{ id: string; description: string | null }>(
+          `SELECT id, description FROM journal_entries
+           WHERE reference_type = $1 AND reference_id = $2`,
+          [input.referenceType, input.referenceId],
+        );
+        const original = existing.rows[0];
+        if (!original) throw new Error("journal conflict without a retrievable original");
+
+        const expectedDescription = input.description ?? null;
+        if (original.description !== expectedDescription) throw new IdempotencyConflictError("description differs for reused journal reference");
+
+        const committedLines = await client.query<{ account_id: string; amount: string; currency: string }>(
+          `SELECT jl.account_id::text AS account_id, jl.amount::text AS amount, la.currency
+           FROM journal_lines jl JOIN ledger_accounts la ON la.id = jl.account_id
+           WHERE jl.journal_entry_id = $1`,
+          [original.id],
+        );
+        const lineKeys = (rows: Array<{ accountId?: string; account_id?: string; amount: string }>): string[] =>
+          rows.map((line) => `${line.accountId ?? line.account_id ?? ""}\u0000${pad8(line.amount)}`).sort();
+        const expectedLines = ids.map((id, index) => ({ accountId: id, amount: pad8(input.lines[index]!.amount) }));
+        if (JSON.stringify(lineKeys(committedLines.rows)) !== JSON.stringify(lineKeys(expectedLines))) {
+          throw new IdempotencyConflictError("lines differ for reused journal reference");
+        }
+        const originalCurrencies = [...new Set(committedLines.rows.map((line) => line.currency))];
+        if (originalCurrencies.length !== 1 || originalCurrencies[0] !== currency) {
+          throw new IdempotencyConflictError("currency differs for reused journal reference");
+        }
+
         await client.query("COMMIT");
-        return { entryId: "", created: false, balances: await this.balancesFor(input.lines, currency) };
+        return { entryId: original.id, created: false, balances: await this.balancesFor(input.lines, currency) };
       }
 
       const entryId = entry.rows[0]!.id;
@@ -321,8 +380,17 @@ export class DoubleEntryLedger {
        */
       // The journal is written in the same transaction as the money, so it is the
       // authority on "has this already happened".
-      const prior = await client.query<{ id: string; balance_after: string; user_id: string }>(
-        `SELECT t.id, t.balance_after::text, w.user_id
+      const prior = await client.query<{
+        id: string;
+        balance_after: string;
+        user_id: string;
+        amount: string;
+        type: string;
+        reference_type: string | null;
+        reference_id: string | null;
+      }>(
+        `SELECT t.id, t.balance_after::text, w.user_id,
+                t.amount::text, t.type, t.reference_type, t.reference_id::text
            FROM wallet_transactions t JOIN wallets w ON w.id = t.wallet_id
           WHERE t.idempotency_key = $1`,
         [input.idempotencyKey],
@@ -333,7 +401,8 @@ export class DoubleEntryLedger {
         // unchecked would hand one player's balance to another caller that
         // guessed or reused a key -- the worst thing this method could do. The
         // old single-balance path guarded this, so the guard comes with the move.
-        if (prior.rows[0].user_id !== input.userId) {
+        const replayed = prior.rows[0];
+        if (replayed.user_id !== input.userId) {
           await client.query("ROLLBACK");
           return {
             ok: false,
@@ -342,13 +411,27 @@ export class DoubleEntryLedger {
             message: "idempotency key already used for a different user",
           };
         }
+
+        // A repeated key is replay only when it denotes the *same* operation.
+        // Accepting merely an already-used key would falsely tell callers that
+        // their new amount/type/reference was paid, without moving money for it.
+        const sameOperation =
+          toDecimal(replayed.amount).eq(delta) &&
+          replayed.type === input.type &&
+          replayed.reference_type === input.referenceType &&
+          replayed.reference_id === input.referenceId;
+        if (!sameOperation) {
+          await client.query("ROLLBACK");
+          return {
+            ok: false,
+            created: false,
+            code: "IDEMPOTENCY_CONFLICT",
+            message: "idempotency key already used for a different movement",
+          };
+        }
+
         await client.query("COMMIT");
-        return {
-          ok: true,
-          created: false,
-          balance: prior.rows[0].balance_after,
-          entryId: prior.rows[0].id,
-        };
+        return { ok: true, created: false, balance: replayed.balance_after, entryId: replayed.id };
       }
 
       const next = toDecimal(wrow.balance).plus(delta);

@@ -1,3 +1,5 @@
+import Decimal from "decimal.js";
+
 import { checkMoney, stableRef, toDecimal } from "@gp/shared-types";
 
 /**
@@ -225,11 +227,27 @@ export function settle(input: {
   let distributed = toDecimal(0);
   for (let place = 0; place < shares.length && place < ranked.length; place++) {
     const share = shares[place]!.div(totalShare);
-    // floor to 8dp, the column type's precision, so the running total cannot
-    // drift into a fraction the ledger cannot store
-    const amount = pool.times(share).toDecimalPlaces(8, 0).toFixed(8);
+    // Floor to 8dp, the column type's precision. Rounding a share up can make
+    // the sum exceed the pool; residual minor units are allocated explicitly
+    // below. The pool itself cannot create more money than it contains.
+    const amount = pool.times(share).toDecimalPlaces(8, Decimal.ROUND_DOWN).toFixed(8);
     distributed = distributed.plus(amount);
     payouts.push({ userId: ranked[place]!.userId, rank: place + 1, amount });
+  }
+
+  // Flooring N payouts can leave fewer than N minor units undistributed.
+  // Assign each residual unit in deterministic ranked order, never rounding any
+  // individual share up in a way that could make distributed > pool.
+  const unit = toDecimal("0.00000001");
+  let remaining = pool.minus(distributed);
+  let dustIndex = 0;
+  while (remaining.gte(unit) && payouts.length > 0) {
+    const index = dustIndex % payouts.length;
+    const payout = payouts[index]!;
+    payout.amount = toDecimal(payout.amount).plus(unit).toFixed(8);
+    distributed = distributed.plus(unit);
+    remaining = pool.minus(distributed);
+    dustIndex++;
   }
 
   const undistributed = pool.minus(distributed);
