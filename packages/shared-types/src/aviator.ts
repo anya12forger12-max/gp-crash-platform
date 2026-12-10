@@ -47,7 +47,7 @@ export const AVIATOR_ERROR_STATUS: Record<AviatorErrorCode, number> = {
   FORBIDDEN: 403,
   VALIDATION_FAILED: 422,
   NOT_IN_BETTING_PHASE: 409,
-  INSUFFICIENT_FUNDS: 422,
+  INSUFFICIENT_FUNDS: 402,
   BET_LIMIT_EXCEEDED: 422,
   DUPLICATE_REQUEST: 200,
   ROUND_CRASHED: 409,
@@ -126,7 +126,8 @@ export const aviatorSnapshotSchema = z.object({
     panel: aviatorPanelSchema,
     amount: moneySchema,
     autoCashout: aviatorMultiplierSchema.nullable(),
-    status: z.string().min(1),
+    /** Reference vocabulary; never the internal `cashed_out`/`cancelled` names. */
+    status: z.enum(["placed", "won", "lost", "void"]),
   })),
   history: z.array(aviatorMultiplierSchema),
   limits: z.object({ minBet: moneySchema, maxBet: moneySchema, maxWin: moneySchema }),
@@ -268,7 +269,7 @@ export const aviatorServerFrameSchema = z.discriminatedUnion("t", [
   z.object({ t: z.literal("balance"), amount: moneySchema, currency: z.string().min(3).max(10), v: z.literal(AVIATOR_PROTOCOL_VERSION).optional() }),
   z.object({ t: z.literal("feed"), list: z.array(aviatorFeedItemSchema).max(100), v: z.literal(AVIATOR_PROTOCOL_VERSION).optional() }),
   z.object({ t: z.literal("chat_msg"), id: z.string().min(1).max(128), user: z.string().min(1).max(64), text: z.string().min(1).max(280), time: z.number().int().nonnegative(), v: z.literal(AVIATOR_PROTOCOL_VERSION).optional() }),
-  z.object({ t: z.literal("error"), code: z.string().min(1), message: z.string().min(1), requestId: z.string().optional(), v: z.literal(AVIATOR_PROTOCOL_VERSION).optional() }),
+  z.object({ t: z.literal("error"), code: z.string().min(1), message: z.string().min(1), requestId: z.string().optional(), retryAfter: z.number().int().nonnegative().optional(), v: z.literal(AVIATOR_PROTOCOL_VERSION).optional() }),
   z.object({ t: z.literal("pong"), ts: z.number().int().nonnegative(), serverTime: z.number().int().nonnegative(), v: z.literal(AVIATOR_PROTOCOL_VERSION).optional() }),
   aviatorOkFrameSchema,
   z.object({ t: z.literal("auto_stopped"), panel: aviatorPanelSchema, reason: z.string().min(1).max(128), v: z.literal(AVIATOR_PROTOCOL_VERSION).optional() }),
@@ -383,10 +384,20 @@ export const aviatorOperatorLaunchResponseSchema = z.object({
   expiresAt: z.string().min(1),
 });
 
+/**
+ * A range bound must be an ISO-8601 instant with a timezone. `Date.parse` is
+ * too permissive: it accepts date-only strings, impossible calendar dates and
+ * out-of-range offsets that Postgres rejects as `timestamptz` input. Rejecting
+ * them here keeps a malformed filter a 422 rather than an unhandled 500.
+ */
+export const aviatorTimestampSchema = z.iso.datetime({ offset: true }).max(64);
+
 export const aviatorOperatorRoundsQuerySchema = aviatorPaginationSchema.extend({
-  from: z.string().min(1).max(64).optional(),
-  to: z.string().min(1).max(64).optional(),
-});
+  from: aviatorTimestampSchema.optional(),
+  to: aviatorTimestampSchema.optional(),
+}).refine((value) => {
+  return !value.from || !value.to || Date.parse(value.from) <= Date.parse(value.to);
+}, { message: "from/to must be ISO-8601 timestamps with from <= to" });
 
 export const aviatorOperatorLimitsSchema = z.object({
   playerId: idSchema.optional(),

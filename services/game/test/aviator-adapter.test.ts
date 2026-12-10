@@ -194,10 +194,63 @@ describe("prompt 1 player REST adapter", () => {
     }
   });
 
+  it("filters settled rounds by an inclusive ISO range and normalises offsets", async () => {
+    await build();
+    await seedRound("10", "crashed", "2026-01-01T00:00:00.000Z");
+    const jan2 = await seedRound("11", "crashed", "2026-01-02T00:00:00.000Z");
+    await seedRound("12", "settled", "2026-01-03T00:00:00.000Z");
+
+    // +05:30 is the previous UTC day at 18:30, so this starts exactly at the
+    // second round's instant. The adapter must normalise it before SQL.
+    const res = await app.inject({
+      method: "GET",
+      url: `/v1/aviator/rounds?from=${encodeURIComponent("2026-01-02T05:30:00+05:30")}&to=${encodeURIComponent("2026-01-02T23:59:59.999Z")}`,
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().data.items.map((item: { roundId: string }) => item.roundId)).toEqual([jan2.row.id]);
+    expect(res.json().data.items).toHaveLength(1);
+
+    // Both bounds are inclusive, not half-open.
+    const exact = await app.inject({
+      method: "GET",
+      url: `/v1/aviator/rounds?from=${encodeURIComponent("2026-01-02T00:00:00.000Z")}&to=${encodeURIComponent("2026-01-02T00:00:00.000Z")}`,
+    });
+    expect(exact.statusCode).toBe(200);
+    expect(exact.json().data.items.map((item: { roundId: string }) => item.roundId)).toEqual([jan2.row.id]);
+
+    // Values Date.parse accepts but Postgres rejects must stop at the schema,
+    // not become a driver error and a 500.
+    for (const value of ["2026-02-30T00:00:00.000Z", "2026-01-01", "0", "2026"]) {
+      const bad = await app.inject({ method: "GET", url: `/v1/aviator/rounds?from=${encodeURIComponent(value)}` });
+      expect(bad.statusCode, value).toBe(422);
+      expect(bad.json().error.code).toBe("VALIDATION_FAILED");
+    }
+    const inverted = await app.inject({
+      method: "GET",
+      url: `/v1/aviator/rounds?from=${encodeURIComponent("2026-01-03T00:00:00.000Z")}&to=${encodeURIComponent("2026-01-01T00:00:00.000Z")}`,
+    });
+    expect(inverted.statusCode).toBe(422);
+  });
+
+  it("returns Aviator reference error requestId", async () => {
+    await build();
+    const res = await app.inject({ method: "GET", url: "/v1/aviator/bets", headers: { "x-request-id": "req-7c21" } });
+    expect(res.statusCode).toBe(401);
+    expect(res.json().error.requestId).toBe("req-7c21");
+    expect(res.json().request_id).toBe("req-7c21");
+
+    // A direct service call without the gateway's header still gets a stable
+    // non-empty correlation id rather than `error.requestId: ""`.
+    const direct = await app.inject({ method: "GET", url: "/v1/aviator/bets" });
+    expect(direct.statusCode).toBe(401);
+    expect(direct.json().error.requestId).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+    expect(direct.json().request_id).toBe(direct.json().error.requestId);
+  });
+
   it("binds a bet read to the JWT subject", async () => {
     await build();
     const { row: round } = await seedRound("4", "crashed");
-    const bet = await repo.insertBet({
+    const inserted = await repo.insertBet({
       id: randomUUID(),
       userId: USER_ID,
       roundId: round.id,
@@ -207,18 +260,19 @@ describe("prompt 1 player REST adapter", () => {
       clientSeed: "client-a",
       nonce: "1",
       idempotencyKey: randomUUID(),
+      panel: "s",
     });
 
     const denied = await app.inject({
       method: "GET",
-      url: `/v1/aviator/bets/${bet.id}`,
+      url: `/v1/aviator/bets/${inserted.id}`,
       headers: { "x-user-id": OTHER_USER_ID },
     });
     expect(denied.statusCode).toBe(404);
 
-    const allowed = await app.inject({ method: "GET", url: `/v1/aviator/bets/${bet.id}`, headers: auth });
+    const allowed = await app.inject({ method: "GET", url: `/v1/aviator/bets/${inserted.id}`, headers: auth });
     expect(allowed.statusCode).toBe(200);
-    expect(allowed.json().data).toMatchObject({ betId: bet.id, stake: "10.00000000", cashedAt: null, payout: "0.00000000" });
+    expect(allowed.json().data).toMatchObject({ betId: inserted.id, panel: 2, stake: "10.00000000", cashedAt: null, payout: "0.00000000", status: "placed" });
     expect([1, 2]).toContain(allowed.json().data.panel);
   });
 
@@ -237,6 +291,34 @@ describe("prompt 1 player REST adapter", () => {
       crashPoint: expected,
       algorithm: "hmac-sha256-v1",
     });
+  });
+
+  it("returns in-window wins even when older global wins outrank them", async () => {
+    await build();
+    const { row: round } = await seedRound("6", "crashed");
+    for (let i = 0; i < 60; i++) {
+      const oldBet = await repo.insertBet({
+        id: randomUUID(), userId: USER_ID, roundId: round.id, gameId: 1, amount: "1",
+        autoCashout: null, clientSeed: "client-a", nonce: String(i), idempotencyKey: randomUUID(),
+      });
+      oldBet.status = "cashed_out";
+      oldBet.cashoutMultiplier = String(100 - i);
+      oldBet.payout = String(100 - i);
+      oldBet.createdAt = new Date(Date.now() - 2 * 86_400_000).toISOString();
+    }
+    const recentBet = await repo.insertBet({
+      id: randomUUID(), userId: USER_ID, roundId: round.id, gameId: 1, amount: "10",
+      autoCashout: null, clientSeed: "client-a", nonce: "recent", idempotencyKey: randomUUID(),
+    });
+    recentBet.status = "cashed_out";
+    recentBet.cashoutMultiplier = "2.50";
+    recentBet.payout = "25";
+    recentBet.createdAt = new Date().toISOString();
+
+    const res = await app.inject({ method: "GET", url: "/v1/aviator/stats/top?period=day" });
+    expect(res.json().data.items).toEqual(expect.arrayContaining([
+      expect.objectContaining({ betId: recentBet.id }),
+    ]));
   });
 
   it("publishes masked top wins and play-money rules", async () => {

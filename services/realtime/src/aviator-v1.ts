@@ -60,7 +60,7 @@ interface MyBet {
   panel: 1 | 2;
   amount: string;
   autoCashout: string | null;
-  status: string;
+  status: ReferenceBetStatus;
 }
 
 interface AutoSession {
@@ -143,6 +143,30 @@ function displayName(userId: string): string {
   return `player_${createHash("sha256").update(userId).digest("hex").slice(0, 16)}`;
 }
 
+/** Reference bet states, shared by the snapshot and every settlement fold. */
+type ReferenceBetStatus = "placed" | "won" | "lost" | "void";
+
+function referenceBetStatus(status: string): ReferenceBetStatus {
+  switch (status) {
+    case "cashed_out":
+    case "won":
+      return "won";
+    case "cancelled":
+    case "void":
+      return "void";
+    case "crashed":
+    case "lost":
+      return "lost";
+    default:
+      return "placed";
+  }
+}
+
+/** Game publishes canonical f/s; older event producers used the reference 1|2. */
+function wirePanel(value: unknown): 1 | 2 {
+  return value === 2 || value === "s" ? 2 : 1;
+}
+
 /** Decimal, never a JS float, and never more precision than the wire allows. */
 function money8(value: unknown, fallback = ZERO_MONEY): string {
   if (typeof value !== "string" && typeof value !== "number") return fallback;
@@ -194,6 +218,14 @@ function aviatorCode(raw: unknown): AviatorErrorCode {
       return AVIATOR_ERROR_CODES.RATE_LIMITED;
     case ERROR_CODES.ACCOUNT_SUSPENDED:
     case "SELF_EXCLUDED":
+    case "BLOCKED":
+    case "OPERATOR_BLOCKED":
+    case "COOLING_OFF":
+    case "AGE_UNVERIFIED":
+    case "DEPOSIT_LIMIT_REACHED":
+    case "DEPOSIT_LIMIT_EXCEEDED":
+    case "LOSS_LIMIT_REACHED":
+    case "SESSION_LIMIT_REACHED":
       return AVIATOR_ERROR_CODES.PLAYER_BLOCKED;
     case ERROR_CODES.UNAUTHORIZED:
       return AVIATOR_ERROR_CODES.UNAUTHORIZED;
@@ -333,15 +365,17 @@ export function createAviatorV1(opts: AviatorV1Options): AviatorV1Adapter {
     rawCode: unknown,
     message: string,
     betId?: string,
+    options: { retryAfter?: number } = {},
   ): void {
     const code = aviatorCode(rawCode);
     const details = detailsFor(code);
+    const retryAfter = options.retryAfter === undefined ? {} : { retryAfter: Math.max(0, Math.ceil(options.retryAfter)) };
     if (kind === "bet_err" && reqId) {
       respond(state, reqId, { t: "bet_err", reqId, code, message, details });
     } else if (kind === "cashout_err" && betId) {
       respond(state, reqId, { t: "cashout_err", betId, code, message, reqId, details });
     } else {
-      const frame: V1Frame = { t: "error", code, message, requestId: reqId, details };
+      const frame: V1Frame = { t: "error", code, message, requestId: reqId, details, ...retryAfter };
       if (reqId) respond(state, reqId, frame);
       else deliver(state, frame);
     }
@@ -358,7 +392,16 @@ export function createAviatorV1(opts: AviatorV1Options): AviatorV1Adapter {
     budget.count += 1;
     budgets.set(state.socket.id, budget);
     if (budget.count <= env.SOCKET_MAX_EVENTS_PER_WINDOW) return true;
-    errorFrame(state, undefined, "error", AVIATOR_ERROR_CODES.RATE_LIMITED, "too many requests on this connection");
+    const retryAfterMs = Math.max(0, env.SOCKET_EVENTS_WINDOW_MS - (at - budget.start));
+    errorFrame(
+      state,
+      undefined,
+      "error",
+      AVIATOR_ERROR_CODES.RATE_LIMITED,
+      "too many requests on this connection",
+      undefined,
+      { retryAfter: retryAfterMs / 1000 },
+    );
     return false;
   }
 
@@ -374,7 +417,7 @@ export function createAviatorV1(opts: AviatorV1Options): AviatorV1Adapter {
         if (result.balance) balanceFrame(state.identity.userId, result.balance);
         const own = myBets.get(state.identity.userId);
         const bet = own?.get(msg.betId);
-        if (bet) own!.set(msg.betId, { ...bet, status: "cancelled" });
+        if (bet) own!.set(msg.betId, { ...bet, status: "void" });
       } catch (err) {
         log.error({ err, userId: state.identity.userId }, "aviator v1 cancel failed");
         errorFrame(state, msg.reqId, "error", AVIATOR_ERROR_CODES.WALLET_UNAVAILABLE, "could not cancel bet", msg.betId);
@@ -503,8 +546,33 @@ export function createAviatorV1(opts: AviatorV1Options): AviatorV1Adapter {
     }
   }
 
+  /** Batched live feed: a busy room cannot flood every socket with one event per bet. */
+  interface FeedItem {
+    type: "bet" | "cashout";
+    username: string;
+    amount: string;
+    multiplier?: string;
+    payout?: string;
+    time?: number;
+  }
+  const FEED_BATCH_MS = 50;
+  const FEED_BATCH_MAX = 50;
+  const feedQueue: FeedItem[] = [];
+  let feedTimer: ReturnType<typeof setTimeout> | null = null;
+
+  function flushFeed(): void {
+    if (feedTimer !== null) {
+      clearTimeout(feedTimer);
+      feedTimer = null;
+    }
+    if (feedQueue.length === 0) return;
+    const list = feedQueue.splice(0, FEED_BATCH_MAX);
+    broadcast({ t: "feed", list });
+    if (feedQueue.length > 0) flushFeed();
+  }
+
   function feedFrame(type: "bet" | "cashout", p: Record<string, unknown>): void {
-    const item = {
+    const item: FeedItem = {
       type,
       username: displayName(String(p.userId ?? "unknown")),
       amount: money8(p.amount, ZERO_MONEY),
@@ -512,7 +580,16 @@ export function createAviatorV1(opts: AviatorV1Options): AviatorV1Adapter {
       ...(p.payout != null ? { payout: money8(p.payout, ZERO_MONEY) } : {}),
       time: now(),
     };
-    broadcast({ t: "feed", list: [item] });
+    feedQueue.push(item);
+    if (feedQueue.length >= FEED_BATCH_MAX) {
+      flushFeed();
+      return;
+    }
+    if (feedTimer === null) {
+      const timer = setTimeout(flushFeed, FEED_BATCH_MS);
+      timer.unref?.();
+      feedTimer = timer;
+    }
   }
 
   function myBetRows(userId: string): MyBet[] {
@@ -611,7 +688,7 @@ export function createAviatorV1(opts: AviatorV1Options): AviatorV1Adapter {
   function stakedThisRound(userId: string, roundId: string): Decimal {
     let total = new Decimal(0);
     for (const bet of myBets.get(userId)?.values() ?? []) {
-      if (bet.roundId === roundId && bet.status !== "cancelled") {
+      if (bet.roundId === roundId && bet.status !== "void") {
         total = total.plus(bet.amount);
       }
     }
@@ -688,6 +765,8 @@ export function createAviatorV1(opts: AviatorV1Options): AviatorV1Adapter {
           roundId,
           amount: input.amount,
           autoCashout: input.autoCashout ? money8(input.autoCashout) : undefined,
+          // Persist the reference 1|2 panel as the canonical f|s selector.
+          panel: input.panel === 2 ? "s" : "f",
           // The stable reqId is the idempotency key: a direct retry and an auto
           // retry for the same round cannot produce a second debit.
           idempotencyKey: `aviator-v1:${input.reqId}`,
@@ -777,7 +856,7 @@ export function createAviatorV1(opts: AviatorV1Options): AviatorV1Adapter {
       if (result.balance) balanceFrame(state.identity.userId, result.balance);
       const own = myBets.get(state.identity.userId);
       const bet = own?.get(msg.betId);
-      if (bet) own!.set(msg.betId, { ...bet, status: "cashed_out" });
+      if (bet) own!.set(msg.betId, { ...bet, status: "won" });
     } catch (err) {
       log.error({ err, userId: state.identity.userId }, "aviator v1 cashout failed");
       errorFrame(state, msg.reqId, "cashout_err", AVIATOR_ERROR_CODES.WALLET_UNAVAILABLE, "could not cash out", msg.betId);
@@ -882,7 +961,8 @@ export function createAviatorV1(opts: AviatorV1Options): AviatorV1Adapter {
       }
       const at = now();
       if (state.lastChatAt !== undefined && at - state.lastChatAt < env.AVIATOR_CHAT_MIN_INTERVAL_MS) {
-        errorFrame(state, msg.reqId, "error", AVIATOR_ERROR_CODES.RATE_LIMITED, "chat message too soon");
+        const retryAfterMs = Math.max(0, env.AVIATOR_CHAT_MIN_INTERVAL_MS - (at - state.lastChatAt));
+        errorFrame(state, msg.reqId, "error", AVIATOR_ERROR_CODES.RATE_LIMITED, "chat message too soon", undefined, { retryAfter: retryAfterMs / 1000 });
         return;
       }
       if (blockedChatWords.some((word) => msg.text.toLowerCase().includes(word))) {
@@ -1010,7 +1090,7 @@ export function createAviatorV1(opts: AviatorV1Options): AviatorV1Adapter {
         ...(typeof seed === "string" && seed.length > 0 ? { seed } : {}),
       } as V1Frame);
       for (const [, own] of myBets) {
-        for (const bet of own.values()) if (bet.status === "placed") own.set(bet.betId, { ...bet, status: "crashed" });
+        for (const bet of own.values()) if (bet.status === "placed") own.set(bet.betId, { ...bet, status: "lost" });
       }
     },
 
@@ -1024,7 +1104,7 @@ export function createAviatorV1(opts: AviatorV1Options): AviatorV1Adapter {
           own.set(betId, {
             betId,
             roundId: String(payload.roundId ?? round?.roundId ?? ""),
-            panel: payload.panel === 2 ? 2 : 1,
+            panel: wirePanel(payload.panel),
             amount: money8(payload.amount, ZERO_MONEY),
             autoCashout: typeof payload.autoCashout === "string" ? mult2(payload.autoCashout) : null,
             status: "placed",
@@ -1057,8 +1137,8 @@ export function createAviatorV1(opts: AviatorV1Options): AviatorV1Adapter {
         const payout = money8(payload.payout, ZERO_MONEY);
         // Older bus events omitted `status`; a non-zero payout still proves a
         // credited cash-out. A crash loss has a zero payout and is not a win.
-        const credited = settledStatus === "cashed_out" || (!settledStatus && payout !== ZERO_MONEY);
-        if (bet) own!.set(betId, { ...bet, status: settledStatus || (credited ? "cashed_out" : "lost") });
+        const credited = settledStatus === "cashed_out" || settledStatus === "won" || (!settledStatus && payout !== ZERO_MONEY);
+        if (bet) own!.set(betId, { ...bet, status: referenceBetStatus(settledStatus || (credited ? "cashed_out" : "lost")) });
         // A losing bet is a settlement, not a successful cash-out: emitting
         // `cashout_ok` for it would tell the player they were paid. The direct
         // cash-out response already told this player; do not pay twice.

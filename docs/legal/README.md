@@ -29,3 +29,9 @@ The Terms of Service, Privacy Policy and Legal Disclaimer are also served in-app
 - `user-consent-and-acceptance-policy.md` — user consent and acceptance policy template
 - `age-verification-child-protection-policy.md` — age verification and child protection policy template
 - `legal-disclaimer.md` — legal disclaimer template
+
+## Bundled PDFs
+- `legal-documents-pack.pdf` — compiled pack (Privacy Policy, Terms and Conditions, Refund and Cancellation Policy, in-app consent checklist). Served in-app at `/legal/legaldocuments.pdf`.
+- `aviator-legal-compliance-phasing.pdf` — phased legal/compliance roadmap for a real-money crash game, with market-by-market go/no-go gates. Served in-app at `/legal/aviator-legal-compliance.pdf`.
+
+Both PDFs are downloadable from Settings → Legal.

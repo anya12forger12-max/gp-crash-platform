@@ -9,17 +9,18 @@ import { realtimeSocket } from "../../realtime/socket.js";
 import { MotionFeedback } from "../../motion/index.js";
 import { Link } from "react-router-dom";
 
+const EMOJIS = ["😀", "🎉", "🔥", "🚀", "👏", "💰"] as const;
+
 /**
- * Lobby chat panel (spec 06 Part 3): auto-scroll unless the user scrolled up,
- * "New messages" pill, 200-char counter, disabled while rate limited is not
- * used to fake a countdown here — the server enforces the limit; the client
- * only trims and sends.
+ * Lobby/Aviator chat panel: auto-scroll unless scrolled up, a "new messages"
+ * pill, 200-character limit, emoji insertion, server rate-limit feedback.
+ * An empty room still renders the composer; otherwise nobody can send first.
  */
 export function ChatPanel() {
-  // messages live in the chat slice
   const chat = useSelector((s: RootState) => s.chat);
   const [text, setText] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [emojiOpen, setEmojiOpen] = useState(false);
   const listRef = useRef<HTMLDivElement | null>(null);
   const [stuckUp, setStuckUp] = useState(false);
   const [newCount, setNewCount] = useState(0);
@@ -35,6 +36,17 @@ export function ChatPanel() {
     }
   }, [chat.messages, stuckUp]);
 
+  useEffect(() => {
+    const socket = realtimeSocket();
+    if (!socket) return;
+    const onRejected = (payload: unknown) => {
+      const rejection = (payload ?? {}) as { code?: unknown };
+      if (rejection.code === "RATE_LIMITED") setError("Slow down a little.");
+    };
+    socket.on("bet:rejected", onRejected);
+    return () => { socket.off("bet:rejected", onRejected); };
+  }, []);
+
   const send = () => {
     const msg = text.trim().slice(0, 200);
     if (!msg) return;
@@ -46,13 +58,12 @@ export function ChatPanel() {
     socket.emit("chat:send", { message: msg });
     setText("");
     setError(null);
+    setEmojiOpen(false);
   };
 
-  if (chat.messages.length === 0) {
-    return (
-      <EmptyState icon={<MessageCircle size={28} aria-hidden />} title="No messages yet" message="Say hello to the lobby." />
-    );
-  }
+  const insertEmoji = (emoji: string) => {
+    setText((current) => `${current}${emoji}`.slice(0, 200));
+  };
 
   return (
     <div className="flex max-h-64 flex-col">
@@ -65,14 +76,18 @@ export function ChatPanel() {
           setStuckUp(!atBottom);
           if (atBottom) setNewCount(0);
         }}
-        className="flex flex-1 flex-col gap-1 overflow-y-auto p-3"
+        className="flex min-h-16 flex-1 flex-col gap-1 overflow-y-auto p-3"
       >
-        {chat.messages.map((m) => (
-          <p key={m.id} className="text-[var(--text-sm)]">
-            <span className="font-semibold text-[var(--info)]"><MaskedName name={m.username} /></span>{" "}
-            <span className="text-[var(--text)]">{m.text}</span>
-          </p>
-        ))}
+        {chat.messages.length === 0 ? (
+          <EmptyState icon={<MessageCircle size={28} aria-hidden />} title="No messages yet" message="Say hello to the lobby." />
+        ) : (
+          chat.messages.map((m) => (
+            <p key={m.id} className="text-[var(--text-sm)]">
+              <span className="font-semibold text-[var(--info)]"><MaskedName name={m.username} /></span>{" "}
+              <span className="text-[var(--text)]">{m.text}</span>
+            </p>
+          ))
+        )}
         {newCount > 0 ? (
           <MotionFeedback state={newCount} className="sticky bottom-0 mx-auto w-fit">
             <button
@@ -84,13 +99,37 @@ export function ChatPanel() {
             </button>
           </MotionFeedback>
         ) : null}
-        {error ? (
-          <p role="alert" className="sticky bottom-0 mx-auto w-full rounded-lg bg-[color-mix(in_srgb,var(--danger)_10%,transparent)] px-3 py-1 text-center text-[var(--text-xs)] text-[var(--danger)]">
-            {error}
-          </p>
-        ) : null}
       </div>
-      <div className="flex items-center gap-2 border-t border-[var(--border)] p-2">
+      {error ? (
+        <p role="alert" className="mx-2 mb-1 rounded-lg bg-[color-mix(in_srgb,var(--danger)_10%,transparent)] px-3 py-1 text-center text-[var(--text-xs)] text-[var(--danger)]">
+          {error}
+        </p>
+      ) : null}
+      {emojiOpen ? (
+        <div className="flex flex-wrap gap-1 border-t border-[var(--border)] p-2" role="group" aria-label="Emoji picker">
+          {EMOJIS.map((emoji) => (
+            <button
+              key={emoji}
+              type="button"
+              aria-label={`Insert ${emoji}`}
+              className="min-h-9 min-w-9 rounded-[var(--radius-input)] border border-[var(--border)] hover:bg-[var(--surface-2)]"
+              onClick={() => insertEmoji(emoji)}
+            >
+              {emoji}
+            </button>
+          ))}
+        </div>
+      ) : null}
+      <div className="flex items-center gap-1 border-t border-[var(--border)] p-2">
+        <button
+          type="button"
+          aria-label="Choose emoji"
+          aria-expanded={emojiOpen}
+          onClick={() => setEmojiOpen((open) => !open)}
+          className="flex min-h-11 min-w-9 items-center justify-center rounded-[var(--radius-input)] hover:bg-[var(--surface-2)]"
+        >
+          😊
+        </button>
         <Input
           value={text}
           onChange={(e) => setText(e.target.value.slice(0, 200))}
@@ -110,11 +149,7 @@ export function ChatPanel() {
           <Send size={18} />
         </button>
       </div>
-      {/*
-        There is no client-side moderation contract (no report/mute event or
-        endpoint). This is only a route to the existing support form: it does
-        not alter chat state, claim enforcement, or add a per-message control.
-      */}
+      {/* No invented moderation contract: support is the existing reporting route. */}
       <div className="flex items-center justify-between gap-2 border-t border-[var(--border)] px-3 py-1">
         <span className="text-[var(--text-xs)] text-[var(--text-muted)]">Concerned about a message?</span>
         <Link

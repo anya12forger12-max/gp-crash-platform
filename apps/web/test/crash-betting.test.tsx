@@ -155,6 +155,7 @@ describe("placing a real bet", () => {
     // never through Number(): the project's rule is decimal strings, never floats
     expect(sent.amount).toBe("25.50000000");
     expect(sent.roundId).toBe("round-1");
+    expect(sent.panel).toBe("f");
   });
 
   it("sends an idempotency key so a retry cannot become a second bet", async () => {
@@ -430,6 +431,7 @@ describe("placing a real bet", () => {
     expect(api.placeBet).toHaveBeenCalledTimes(2);
     const keys = api.placeBet.mock.calls.map((call) => call[0].idempotencyKey);
     expect(new Set(keys).size).toBe(2);
+    expect(api.placeBet.mock.calls.map((call) => call[0].panel)).toEqual(["f", "s"]);
 
     act(() => {
       store.dispatch(roundSnapshot({ roundId: "round-1", status: "running", startedAt: Date.now() }));
@@ -714,5 +716,31 @@ describe("Aviator crash UX", () => {
     expect(cashout.textContent).not.toMatch(/₹/);
     fireEvent.click(cashout);
     await waitFor(() => expect(api.cashout).toHaveBeenCalledWith("bet-1"));
+  });
+});
+describe("history round fairness", () => {
+  it("keeps each revealed round's own seed hash and revealed seed in history", async () => {
+    renderScreen();
+    act(() => {
+      socketMock.emit("protocol", {
+        t: "crash",
+        data: {
+          roundId: "round-revealed",
+          crashPoint: "3.12",
+          serverSeedHash: "c".repeat(64),
+          serverSeed: "server-seed-revealed",
+          clientSeed: "client-seed",
+          nonce: 7,
+        },
+      });
+    });
+
+    const chip = screen.getByText(/3.12/, { selector: "*" }).closest("button");
+    expect(chip).toBeTruthy();
+    fireEvent.click(chip!);
+
+    expect((await screen.findByTestId("history-seed-hash")).textContent).toBe("c".repeat(64));
+    expect(screen.getByTestId("history-revealed-seed").textContent).toBe("server-seed-revealed");
+    expect(screen.getByText("Nonce 7")).toBeTruthy();
   });
 });

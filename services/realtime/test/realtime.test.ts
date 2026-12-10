@@ -333,13 +333,23 @@ describe("socket behaviour", () => {
     const { socket: s } = await connect(port, makeToken(env.JWT_ACCESS_SECRET, "user-1"));
     const accepted = once<{ betId: string; balance: string }>(s, SERVER_EVENTS.betAccepted);
     const acceptedNotification = once<{ betId: string; amount: string; at: number }>(s, SERVER_EVENTS.notificationBetAccepted);
-    s.emit(CLIENT_EVENTS.betPlace, { roundId: "r1", amount: "10", idempotencyKey: "key-12345678" });
+    s.emit(CLIENT_EVENTS.betPlace, { roundId: "r1", amount: "10", panel: "s", idempotencyKey: "key-12345678" });
     const out = await accepted;
     expect(out.betId).toBe("bet_1");
     expect(game.calls[0]!.kind).toBe("place");
+    expect(game.calls[0]!.input).toMatchObject({ panel: "s" });
     const notification = await acceptedNotification;
     expect(notification.betId).toBe("bet_1");
     expect(notification.amount).toBe("10");
+    s.disconnect(); await cleanup();
+  });
+
+  it("rejects an unknown panel without calling the game service", async () => {
+    const { socket: s } = await connect(port, makeToken(env.JWT_ACCESS_SECRET, "user-1"));
+    const rejected = once<{ reason: string }>(s, SERVER_EVENTS.betRejected);
+    s.emit(CLIENT_EVENTS.betPlace, { roundId: "r1", amount: "10", panel: "x", idempotencyKey: "key-12345678" });
+    expect((await rejected).reason).toMatch(/invalid panel/i);
+    expect(game.calls).toHaveLength(0);
     s.disconnect(); await cleanup();
   });
 

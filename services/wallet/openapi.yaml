@@ -542,6 +542,9 @@ components:
               example: UNAUTHORIZED
             message:
               type: string
+            requestId:
+              type: string
+              description: Reference Aviator alias for the top-level request_id.
             details:
               description: Validation issues when applicable
             platformCode:

@@ -7,6 +7,7 @@ settings:
 overrides:
   tar: '>=7.5.0'
   fast-jwt: '>=6.0.0'
+  light-my-request>cookie: 1.1.1
   shell-quote: '>=1.12.0'
   fast-uri: '>=3.1.9'
   elliptic: file:./apps/aviator-crash/security-patches/elliptic-6.6.2.tgz
@@ -5030,10 +5031,6 @@ packages:
   cookie@1.1.1:
     resolution: {integrity: sha512-ei8Aos7ja0weRpFzJnEA9UHJ/7XQmqglbRwnf2ATjcB9Wq874VKH9kfjjirM6UhU2/E5fFYadylyhFldcqSidQ==}
     engines: {node: '>=18'}
-
-  cookie@2.0.2:
-    resolution: {integrity: sha512-SL0cVuEdETEp7pN0FuZb01toc3vnODEfVUCooxG1SJN0yIirh7JMb9X9bvfCFf0vzzbT68RdbKDHYTiWy7a7iw==}
-    engines: {node: '>=22'}
 
   core-js-compat@3.51.0:
     resolution: {integrity: sha512-52r6fkXgxv4GLMjmFcMWRx7X9bw071xTTdrDcdyPGRqU2oE+9pCG0bAOMifSBdLw0JRBZKEF0q3B55qPlLuE8g==}
@@ -13058,6 +13055,14 @@ snapshots:
       chai: 5.3.3
       tinyrainbow: 1.2.0
 
+  '@vitest/mocker@2.1.5(vite@5.4.8(@types/node@20.16.10)(sass@1.108.2)(terser@5.51.3))':
+    dependencies:
+      '@vitest/spy': 2.1.5
+      estree-walker: 3.0.3
+      magic-string: 0.30.21
+    optionalDependencies:
+      vite: 5.4.8(@types/node@20.16.10)(sass@1.108.2)(terser@5.51.3)
+
   '@vitest/mocker@2.1.5(vite@5.4.8(@types/node@22.9.0)(sass@1.108.2)(terser@5.51.3))':
     dependencies:
       '@vitest/spy': 2.1.5
@@ -14149,8 +14154,6 @@ snapshots:
   cookie@0.7.2: {}
 
   cookie@1.1.1: {}
-
-  cookie@2.0.2: {}
 
   core-js-compat@3.51.0:
     dependencies:
@@ -16879,7 +16882,7 @@ snapshots:
   light-my-request@6.8.0:
     dependencies:
       '@fastify/deepmerge': 3.2.4
-      cookie: 2.0.2
+      cookie: 1.1.1
       process-warning: 5.1.1
       set-cookie-parser: 3.2.2
 
@@ -19792,7 +19795,7 @@ snapshots:
   vitest@2.1.5(@types/node@20.16.10)(jsdom@25.0.1)(sass@1.108.2)(terser@5.51.3):
     dependencies:
       '@vitest/expect': 2.1.5
-      '@vitest/mocker': 2.1.5(vite@5.4.8(@types/node@22.9.0)(sass@1.108.2)(terser@5.51.3))
+      '@vitest/mocker': 2.1.5(vite@5.4.8(@types/node@20.16.10)(sass@1.108.2)(terser@5.51.3))
       '@vitest/pretty-format': 2.1.9
       '@vitest/runner': 2.1.5
       '@vitest/snapshot': 2.1.5

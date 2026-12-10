@@ -268,6 +268,39 @@ describe("Aviator JSON envelope protocol", () => {
     await expect(request(socket, { t: "auto_start", reqId: "a1", panel: "f", amount: "10" }, 80)).rejects.toThrow();
   });
 
+  it("does not replay silently skipped auto sessions as success acks", async () => {
+    const socket = await connect();
+    const start = { t: "auto_start", reqId: "a-noop", panel: "f", amount: "10" };
+    await expect(request(socket, start, 80)).rejects.toThrow();
+    await expect(request(socket, start, 80)).rejects.toThrow();
+
+    const stop = { t: "auto_stop", reqId: "x-noop", panel: "f", id: "session-1" };
+    await expect(request(socket, stop, 80)).rejects.toThrow();
+    await expect(request(socket, stop, 80)).rejects.toThrow();
+  });
+
+  it("does not ack an in-flight retry when an auto session is skipped", async () => {
+    const socket = await connect();
+    const frame = { t: "auto_start", reqId: "a-inflight-noop", panel: "f", amount: "10" };
+    await Promise.all([
+      expect(request(socket, frame, 80)).rejects.toThrow(),
+      expect(request(socket, frame, 80)).rejects.toThrow(),
+    ]);
+  });
+
+  it("does not cache a silently skipped auto session when the game reports no-op", async () => {
+    const socket = await connect();
+    game.startAutoSession = async () => null;
+    game.stopAutoSession = async () => null;
+    const start = { t: "auto_start", reqId: "a-null", panel: "f", amount: "10" };
+    await expect(request(socket, start, 80)).rejects.toThrow();
+    await expect(request(socket, start, 80)).rejects.toThrow();
+
+    const stop = { t: "auto_stop", reqId: "x-null", panel: "f", id: "session-1" };
+    await expect(request(socket, stop, 80)).rejects.toThrow();
+    await expect(request(socket, stop, 80)).rejects.toThrow();
+  });
+
   it("accepts both envelope shapes and forwards the web auto-session body", async () => {
     const socket = await connect();
     const nested = await request(socket, {
