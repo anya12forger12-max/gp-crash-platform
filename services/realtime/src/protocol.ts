@@ -105,6 +105,8 @@ export interface ProtocolReply {
   frames: ProtocolServerFrame[];
   ack: unknown;
   done: Promise<void>;
+  /** Whether `respond()` emitted a reply; false for intentional silence. */
+  replied: boolean;
 }
 
 /**
@@ -240,6 +242,10 @@ export class ReqIdCache<T = ProtocolReply> {
       if (oldest.done) break;
       this.entries.delete(oldest.value);
     }
+  }
+
+  delete(userId: string, socketId: string, reqId: string): boolean {
+    return this.entries.delete(ReqIdCache.key(userId, socketId, reqId));
   }
 
   get size(): number {

@@ -1,10 +1,11 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { Redis } from "ioredis";
 import {
   AVIATOR_ERROR_CODES,
   ERROR_CODES,
   aviatorFairnessVerifySchema,
+  aviatorOperatorRoundsQuerySchema,
   aviatorPaginationSchema,
   aviatorSettingsSchema,
   computeCrashPoint,
@@ -14,11 +15,10 @@ import {
   serverSeedHash,
   toDecimal,
   toMoney,
-  type AviatorCursorPayload,
   type Money,
 } from "@gp/shared-types";
-import { timeCursor, topCursor } from "./aviator-cursor";
-import type { BetCursor, BetRow, GameRepository, RoundRow } from "./repo.js";
+import { timeCursor, topCursor } from "./aviator-cursor.js";
+import type { BetRow, GameRepository, RoundRow } from "./repo.js";
 import type { CrashRoundEngine } from "./engine.js";
 import type { WalletClient } from "./wallet.js";
 import { serviceTokenOk } from "@gp/shared-types";
@@ -51,13 +51,24 @@ function mappedPlatformCode(code: string): string {
 
 function requestId(req: FastifyRequest): string {
   const value = req.headers["x-request-id"];
-  return typeof value === "string" ? value : "";
+  // A direct service call may not have the gateway's correlation header. The
+  // reference error shape still expects a non-empty `error.requestId`, so mint
+  // one instead of echoing an empty string.
+  return typeof value === "string" && value.length > 0 ? value : randomUUID();
 }
 
 function denom(req: FastifyRequest, reply: FastifyReply, status: number, code: string, message: string): FastifyReply {
+  const id = requestId(req);
   return reply.code(status).send({
-    request_id: requestId(req),
-    error: { code, message, details: { platformCode: mappedPlatformCode(code) } },
+    request_id: id,
+    error: {
+      code,
+      message,
+      // The reference Aviator envelope names it `error.requestId`; retain the
+      // platform's top-level `request_id` alias for existing consumers.
+      requestId: id,
+      details: { platformCode: mappedPlatformCode(code) },
+    },
   });
 }
 
@@ -82,12 +93,30 @@ function displayMultiplier(value: Money | number | string | null | undefined): s
 }
 
 /**
- * The platform does not persist a panel column: the legacy client keeps its two
- * slots in memory. The reference read model derives a stable panel from the bet
- * id so a bet always appears in the same panel on reconnect and in history.
+ * Aviator names panels `1|2`; the canonical web client names them `f|s`. The
+ * database persists that choice, so a reconnect/history read must not invent a
+ * panel from a hash. Legacy rows default to `f`, and `panelForBet` is only a
+ * fallback for foreign read models that did not select the column.
  */
+function aviatorPanel(row: BetRow): 1 | 2 {
+  if (row.panel === "s") return 2;
+  if (row.panel === "f") return 1;
+  return panelForBet(row.id);
+}
+
 function panelForBet(betId: string): 1 | 2 {
   return parseInt(createHash("sha256").update(betId).digest("hex").slice(0, 1), 16) % 2 === 0 ? 1 : 2;
+}
+
+/** Reference bet states; preserve platform states only on canonical routes. */
+function aviatorBetStatus(status: BetRow["status"]): string {
+  switch (status) {
+    case "cashed_out": return "won";
+    case "cancelled": return "void";
+    case "placed": return "placed";
+    case "lost": return "lost";
+    default: return status;
+  }
 }
 
 function iso(value: string | Date): string {
@@ -110,27 +139,18 @@ function betView(row: BetRow): Record<string, unknown> {
   return {
     betId: row.id,
     roundId: row.roundId,
-    panel: panelForBet(row.id),
+    panel: aviatorPanel(row),
     stake: money8(row.amount),
     autoCashout: displayMultiplier(row.autoCashout) ?? null,
     cashedAt: displayMultiplier(row.cashoutMultiplier) ?? null,
     payout: money8(row.payout),
-    status: row.status,
+    status: aviatorBetStatus(row.status),
     createdAt: iso(row.createdAt),
   };
 }
 
-function cursorFrom(row: { createdAt: string | Date; id: string }): BetCursor {
-  return { createdAt: iso(row.createdAt), id: row.id };
-}
+// Cursor normalisation lives in `aviator-cursor.ts`; see `timeCursor`/`topCursor`.
 
-/**
- * Cursors are opaque base64 JSON, not signed tickets, so their fields are
- * attacker-controlled. The ids are compared against Postgres `uuid` columns and
- * the timestamps against `timestamptz`; passing a malformed value straight
- * through turns a bad cursor into a 500 from the driver (`22P02`). Validate and
- * normalise here so a malformed cursor stays a 422 and never reaches the query.
- */
 async function readSettings(redis: Redis, userId: string) {
   const raw = await redis.get(SETTINGS_KEY(userId));
   if (!raw) return DEFAULT_SETTINGS;
@@ -163,7 +183,7 @@ export function registerAviatorAdapterRoutes(deps: AviatorAdapterDeps): void {
   });
 
   app.get("/v1/aviator/rounds", async (req, reply) => {
-    const parsed = aviatorPaginationSchema.safeParse(req.query);
+    const parsed = aviatorOperatorRoundsQuerySchema.safeParse(req.query);
     if (!parsed.success) return denom(req, reply, 422, AVIATOR_ERROR_CODES.VALIDATION_FAILED, "invalid pagination");
     const decoded = decodeAviatorCursor(parsed.data.cursor, "rounds");
     // Shared `aviator-cursor` module validates UUID + date-parse before the DB
@@ -172,7 +192,13 @@ export function registerAviatorAdapterRoutes(deps: AviatorAdapterDeps): void {
     if (parsed.data.cursor && (!decoded || !cursor)) return denom(req, reply, 422, AVIATOR_ERROR_CODES.VALIDATION_FAILED, "invalid rounds cursor");
     const game = await repo.getGameByCode("crash");
     if (!game) return denom(req, reply, 404, "NOT_FOUND", "crash game not configured");
-    const page = await repo.listRoundsCursor(game.id, cursor, parsed.data.limit);
+    // The schema accepts only a real ISO instant. Normalise it so an offset
+    // form (`+05:30`) reaches Postgres as the equivalent UTC instant instead of
+    // relying on the driver's own parsing of the raw string.
+    const page = await repo.listRoundsCursor(game.id, cursor, parsed.data.limit, {
+      ...(parsed.data.from ? { from: new Date(parsed.data.from).toISOString() } : {}),
+      ...(parsed.data.to ? { to: new Date(parsed.data.to).toISOString() } : {}),
+    });
     return pub(req, reply, {
       items: page.items.map(roundView),
       nextCursor: page.nextCursor ? encodeAviatorCursor({ v: 1, kind: "rounds", ...page.nextCursor }) : null,
@@ -228,14 +254,12 @@ export function registerAviatorAdapterRoutes(deps: AviatorAdapterDeps): void {
     const parsed = aviatorPaginationSchema.safeParse(req.query);
     if (!parsed.success) return denom(req, reply, 422, AVIATOR_ERROR_CODES.VALIDATION_FAILED, "invalid pagination");
     const decoded = decodeAviatorCursor(parsed.data.cursor, "top");
-    // Shared `aviator-cursor` module validates UUID + date-parse before the DB
-    // query, so a malformed cursor stays a 422 and never reaches Postgres typed columns.
     const cursor = topCursor(decoded);
     if (parsed.data.cursor && (!decoded || !cursor)) return denom(req, reply, 422, AVIATOR_ERROR_CODES.VALIDATION_FAILED, "invalid top cursor");
     const since = Date.now() - (period === "day" ? 86_400_000 : period === "month" ? 2_592_000_000 : 31_536_000_000);
-    // Over-fetch a window of ranked wins, then page through the in-window results.
+    // Over-fetch a window of in-window ranked wins, then page through it.
     const limit = parsed.data.limit;
-    const rows = await repo.listTopSettledBets(limit + 1, cursor);
+    const rows = await repo.listTopSettledBets(limit + 1, cursor, new Date(since).toISOString());
     const inWindow = rows
       .filter((row) => new Date(iso(row.createdAt)).getTime() >= since);
     const hasMore = inWindow.length > limit;

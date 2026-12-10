@@ -172,9 +172,16 @@ export const instantBetBodySchema = betPlacementBodySchema.extend({
   /** The wager itself; its shape is owned by the engine that resolves it. */
   bet: z.unknown().optional(),
 });
+/** The canonical client's dual-panel selector: front or secondary stake. */
+export const betPanelSchema = z.enum(["f", "s"]);
 export const crashBetBodySchema = betPlacementBodySchema.extend({
   roundId: idSchema,
   autoCashout: moneySchema.optional(),
+  /**
+   * Persisted with the bet so a reconnect/history read reports the panel the
+   * player actually used. Omitting it is a legacy/front-panel bet.
+   */
+  panel: betPanelSchema.optional(),
 });
 export const blackjackHandBodySchema = betPlacementBodySchema;
 export const pokerSeatBodySchema = z.object({ userId: idSchema });

@@ -315,6 +315,7 @@ describe("game-service routes", () => {
     expect(body.balance).toBe("90");
     expect(repo.bets.length).toBe(1);
     expect(repo.bets[0]!.idempotencyKey).toBe("bet-place-abc-1");
+    expect(repo.bets[0]!.panel).toBe("f");
     // the recorded bet and the published commitment share the seed, which is
     // the whole point of the field
     expect(repo.bets[0]!.clientSeed).toBe("changeme");
@@ -323,6 +324,42 @@ describe("game-service routes", () => {
     // exposure tracked
     const exposure = await redis.get("round:20202020-0000-4000-8000-000000000001:exposure");
     expect(exposure).toBe("10");
+    await app.close();
+  });
+
+  it("persists the requested dual panel with the bet and its event", async () => {
+    wallet = new FakeWalletClient({ [USER_ID]: "100" });
+    const { app } = await buildApp(wallet);
+    const serverSeed = await repo.createServerSeed(seed);
+    const roundId = "20202020-0000-4000-8000-000000000011";
+    await redis.hset(ROUND_CURRENT_KEY, {
+      roundId,
+      game: "crash",
+      status: "waiting",
+      roundNumber: "1",
+      serverSeedHash: serverSeed.seedHash,
+      startsAt: new Date(Date.now() + 5000).toISOString(),
+      startedAt: "",
+      crashPoint: "2",
+      multiplier: "",
+    });
+    const res = await app.inject({
+      method: "POST",
+      url: "/internal/bets/place",
+      headers: svc,
+      payload: {
+        userId: USER_ID,
+        roundId,
+        amount: "10",
+        autoCashout: "1.5",
+        panel: "s",
+        idempotencyKey: "bet-place-panel-s-1",
+      },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(repo.bets[0]!.panel).toBe("s");
+    const placed = published.find((e) => e.type === "bet.placed");
+    expect(placed?.payload.panel).toBe("s");
     await app.close();
   });
 

@@ -26,6 +26,8 @@ export interface ApiErrorBody {
   error: {
     code: ErrorCode | string;
     message: string;
+    /** Reference Aviator alias for the top-level request_id, on that surface only. */
+    requestId?: string;
     details?: unknown;
     retryAfter?: number;
   };

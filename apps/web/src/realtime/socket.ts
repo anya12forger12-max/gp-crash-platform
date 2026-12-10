@@ -29,6 +29,8 @@ import { notificationAdded } from "../app/store.js";
 import type { FeedEntry } from "./feed-slice.js";
 
 export interface ServerToClient {
+  /** Additive versioned Aviator protocol; canonical colon events remain active. */
+  protocol: (p: { t?: string; reqId?: string; data?: Record<string, unknown>; ok?: boolean }) => void;
   "connection:ready": (p: { userId: string; heartbeatMs: number; feed: FeedEntry[] }) => void;
   "round:waiting": (p: { roundId: string; serverSeedHash: string; startsAt: string }) => void;
   "round:start": (p: { roundId: string; startedAt: string }) => void;

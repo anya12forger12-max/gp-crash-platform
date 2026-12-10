@@ -1336,3 +1336,26 @@ Three go/no-go decisions resolved:
   returns the tuple only after that reveal. Legal state transitions are
   append-only and audited; a failed wallet settlement leaves the round
   unfinished rather than allowing an illegal transition.
+
+## Operator bridge role and money model (2026-12-02)
+- **Answers recorded from the operator-bridge questionnaire, not an enablement
+  approval.** G1 = both provider and operator; G2 = real-money; G6 = retry
+  policy changes requested; G7 = custom settlement-identifier mapping
+  requested.
+- **The bridge remains disabled (`OPERATOR_INTEGRATION_ENABLED=false`) and
+  fail-closed.** The existing implementation assumes provider-only, free-play
+  settlement notifications with default retry and UUID-only mapping. None of
+  the four answers is implemented by that code, so enabling it now would
+  misrepresent the contract.
+- **Real-money is blocked on B1–B6.** No gaming licence, segregation/KYC/AML,
+  age verification, RNG certification, or tax/audit treatment is recorded in
+  `docs/TODO_HUMAN.md`. Real-money also triggers E1 distribution and E2 domain
+  decisions. The bridge cannot be enabled for real-money settlement until
+  those are closed.
+- **"Both" needs a defined counterparty and direction.** Provider and operator
+  roles have different trust boundaries; the repo does not yet describe which
+  external system this deployment faces, nor the inbound endpoints it would
+  serve as operator.
+- **G6 and G7 are unmet, not merely documented.** Concrete attempts, backoff,
+  reconciliation window, dead-letter owner, and the operator identifier scheme
+  are still required before the spec or runtime can change.
