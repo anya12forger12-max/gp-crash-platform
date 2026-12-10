@@ -3,7 +3,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent, waitFor, cleanup } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 
-import { serverSeedHash } from "@gp/shared-types";
+import { computeCrashPoint, serverSeedHash } from "@gp/shared-types";
 import { FairnessScreen } from "../src/features/fairness/fairness-screen.js";
 import { endpoints } from "../src/api/client.js";
 
@@ -71,6 +71,38 @@ describe("the fairness page", () => {
     await verifyWith(SEED, serverSeedHash(SEED));
     expect(screen.getByTestId("verdict").textContent).toMatch(/verified/i);
     expect(screen.getByTestId("computed").textContent).toBe(serverSeedHash(SEED));
+  });
+
+
+  it("prefills and verifies a selected history round's full revealed tuple", async () => {
+    const nonce = 4;
+    const clientSeed = "client-a";
+    const value = computeCrashPoint(SEED, clientSeed, nonce, 0.01).toNumber();
+    const round = {
+      value,
+      roundId: "round-12",
+      seedHash: serverSeedHash(SEED),
+      revealedSeed: SEED,
+      clientSeed,
+      nonce,
+    };
+    render(
+      <MemoryRouter initialEntries={[{ pathname: "/fairness", state: { historyRound: round } }]}>
+        <FairnessScreen />
+      </MemoryRouter>,
+    );
+
+    expect((screen.getByTestId("revealed-seed") as HTMLInputElement).value).toBe(SEED);
+    expect((screen.getByTestId("expected-commitment") as HTMLInputElement).value).toBe(serverSeedHash(SEED));
+    expect((screen.getByTestId("client-seed") as HTMLInputElement).value).toBe(clientSeed);
+    expect((screen.getByTestId("nonce") as HTMLInputElement).value).toBe(String(nonce));
+    expect((screen.getByTestId("published-crash-point") as HTMLInputElement).value).toBe(value.toFixed(2));
+    expect(screen.getByLabelText("Round ID (optional)")).toHaveProperty("value", "round-12");
+
+    fireEvent.click(screen.getByRole("button", { name: /^verify$/i }));
+    await waitFor(() => expect(screen.getByTestId("crash-point-verdict")).toBeTruthy());
+    expect(screen.getByTestId("crash-point-verdict").textContent).toMatch(/crash point matches/i);
+    expect(screen.getByTestId("crash-point-computed").textContent).toContain(`${value.toFixed(2)}×`);
   });
 
   it("refuses a seed that does not match, and shows what it computed", async () => {
