@@ -36,10 +36,13 @@ jobs:
       run:
         working-directory: tools/aviator-bot
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           node-version: 22
+          # setup-node v5 auto-detects pnpm from the root packageManager field
+          # and fails when pnpm is not installed; these jobs build with npm.
+          package-manager-cache: false
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npm test
       - run: npm run lint
@@ -48,7 +51,7 @@ jobs:
     name: win2x
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: shivammathur/setup-php@v2
         with:
           php-version: "8.3"
@@ -71,10 +74,13 @@ jobs:
       run:
         working-directory: apps/aviator-crash
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           node-version: 22
+          # setup-node v5 auto-detects pnpm from the root packageManager field
+          # and fails when pnpm is not installed; these jobs build with npm.
+          package-manager-cache: false
       - run: npm ci --no-audit --no-fund
       - run: npm test
       # Build exactly as the production image does: an empty API origin means
@@ -89,7 +95,7 @@ jobs:
     name: unified stack
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Generated stack is current
         run: |
           bash scripts/compose-generate.sh

@@ -391,8 +391,17 @@ describe("Aviator legacy socket transport", () => {
   it("translates round lifecycle frames and publishes the last hand as previousHand", async () => {
     const token = makeToken(env.JWT_ACCESS_SECRET, "user-rounds", 3600);
     const { socket, bus } = await setup();
+    // Do not guess that a 30 ms sleep means the connection snapshot has drained:
+    // its initial BET can otherwise arrive just as this test starts listening.
+    let markSnapshotReady!: () => void;
+    const snapshotReady = new Promise<void>((resolve) => { markSnapshotReady = resolve; });
+    const onSnapshot = (value: { GameState: string }): void => {
+      if (value.GameState === "BET") markSnapshotReady();
+    };
+    socket.on(AVIATOR_SERVER_EVENTS.gameState, onSnapshot);
     socket.emit("enterRoom", { token });
-    await new Promise((r) => setTimeout(r, 30));
+    await snapshotReady;
+    socket.off(AVIATOR_SERVER_EVENTS.gameState, onSnapshot);
 
     const transitions: string[] = [];
     socket.on(AVIATOR_SERVER_EVENTS.gameState, (v: { GameState: string }) => transitions.push(v.GameState));
