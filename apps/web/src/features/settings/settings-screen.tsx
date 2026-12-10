@@ -101,6 +101,22 @@ export function SettingsScreen() {
           <Link className="text-[var(--text-sm)] font-semibold text-[var(--info)] underline" to="/legal/disclaimer">
             Legal Disclaimer
           </Link>
+          <a
+            className="text-[var(--text-sm)] font-semibold text-[var(--info)] underline"
+            href="/legal/legaldocuments.pdf"
+            target="_blank"
+            rel="noreferrer"
+          >
+            Legal Documents (PDF)
+          </a>
+          <a
+            className="text-[var(--text-sm)] font-semibold text-[var(--info)] underline"
+            href="/legal/aviator-legal-compliance.pdf"
+            target="_blank"
+            rel="noreferrer"
+          >
+            Legal &amp; Compliance Phasing (PDF)
+          </a>
         </div>
       </Card>
 
