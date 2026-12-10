@@ -129,6 +129,28 @@ describe("prompt 4 components", () => {
     expect(screen.getByRole("status").getAttribute("aria-live")).toBe("polite");
   });
 
+  it("opens per-round revealed-seed detail from a history chip", async () => {
+    render(
+      <HistoryStrip
+        values={[{
+          value: 12.25,
+          roundId: "round-12",
+          seedHash: "b".repeat(64),
+          revealedSeed: "revealed-server-seed",
+          clientSeed: "client-seed",
+          nonce: 42,
+        }]}
+        onVerify={() => undefined}
+      />,
+    );
+    fireEvent.click(screen.getAllByRole("button")[0]!);
+    expect((await screen.findByTestId("history-seed-hash")).textContent).toBe("b".repeat(64));
+    expect(screen.getByTestId("history-revealed-seed").textContent).toBe("revealed-server-seed");
+    expect(screen.getByText("client-seed")).toBeTruthy();
+    expect(screen.getByText("Nonce 42")).toBeTruthy();
+    expect(screen.getByText("round-12")).toBeTruthy();
+  });
+
   it("opens round detail from a history chip", async () => {
     render(
       <HistoryStrip

@@ -85,6 +85,59 @@ describe("prompt 1 player REST at the gateway", () => {
     }
   });
 
+  it("keeps player round range filters in the forwarded query", async () => {
+    const { app, calls } = await build();
+    try {
+      const res = await app.inject({
+        method: "GET",
+        url: "/v1/rounds?from=2026-01-01T00%3A00%3A00.000Z&to=2026-01-02T00%3A00%3A00.000Z&limit=5",
+        headers: { authorization: `Bearer ${playerToken}` },
+      });
+      expect(res.statusCode).toBe(200);
+      expect(calls[0]?.[0]).toBe(
+        "http://game:3003/v1/aviator/rounds?from=2026-01-01T00%3A00%3A00.000Z&to=2026-01-02T00%3A00%3A00.000Z&limit=5",
+      );
+    } finally {
+      await app.close();
+    }
+  });
+
+  it("forwards signed operator round range filters", async () => {
+    const { app, calls } = await build();
+    try {
+      const res = await app.inject({
+        method: "GET",
+        url: "/v1/operator/rounds?limit=5&from=2026-01-01T00%3A00%3A00.000Z&to=2026-01-02T00%3A00%3A00.000Z",
+        headers: signed(""),
+      });
+      expect(res.statusCode).toBe(200);
+      expect(calls[0]?.[0]).toBe(
+        "http://game:3003/v1/aviator/rounds?limit=5&from=2026-01-01T00%3A00%3A00.000Z&to=2026-01-02T00%3A00%3A00.000Z",
+      );
+    } finally {
+      await app.close();
+    }
+  });
+
+  it("rejects an impossible operator range with the reference error requestId", async () => {
+    const { app, proxy } = await build();
+    try {
+      const res = await app.inject({
+        method: "GET",
+        url: "/v1/operator/rounds?from=2026-02-30T00%3A00%3A00.000Z",
+        headers: signed(""),
+      });
+      expect(res.statusCode).toBe(422);
+      expect(proxy).not.toHaveBeenCalled();
+      expect(res.json().error.code).toBe("VALIDATION_FAILED");
+      expect(res.json().error.requestId).toBe(res.json().request_id);
+      expect(res.json().error.requestId).toEqual(expect.any(String));
+      expect(res.json().error.requestId.length).toBeGreaterThan(0);
+    } finally {
+      await app.close();
+    }
+  });
+
   it("forwards fairness request bodies to the same adapter", async () => {
     const { app, calls } = await build();
     try {
@@ -148,6 +201,8 @@ describe("prompt 1 signed operator surface", () => {
       });
       expect(wrongKey.statusCode).toBe(401);
       expect(wrongKey.json().error.details.platformCode).toBe("UNAUTHORIZED");
+      expect(wrongKey.json().error.requestId).toBe(wrongKey.json().request_id);
+      expect(wrongKey.json().error.requestId).toEqual(expect.any(String));
 
       const badSignature = await app.inject({
         method: "GET",
