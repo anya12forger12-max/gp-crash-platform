@@ -166,7 +166,7 @@ export function findDeployArtifactIssues(root = ROOT) {
     "scripts/k8s-render.sh": ["__ADMIN_CIDRS__", "K8S_REDIS_HOST"],
     "scripts/k8s-check.sh": ["k8s-generate.sh", "readinessProbe", "git worktree add --detach -q"],
     ".github/workflows/deploy-k8s.yml": ["k8s-render.sh", "KUBE_CONFIG", "Roll back on failed rollout", "kubectl apply -n gp", "steps.apply.outputs.started", "kubectl rollout status", "needs: [prepare, build]", "apps/admin/Dockerfile", "actions/workflows/ci.yml/runs?head_sha=", 'select(.event == "push" and .head_branch == "main")', "image_tag must be a 40-char commit SHA", '"$tag" != "$GITHUB_SHA"', "DATABASE_URL", "group: deploy-${{ github.repository }}"],
-    ".github/workflows/deploy.yml": ['INPUT_IMAGE_TAG:-', '"$tag" != "$GITHUB_SHA"', "docker/build-push-action@v6"],
+    ".github/workflows/deploy.yml": ['INPUT_IMAGE_TAG:-', '"$tag" != "$GITHUB_SHA"', "docker/build-push-action@v7"],
     ".github/workflows/ci.yml": ["git grep -lIE", "gitleaks"],
     "scripts/predeploy/secret-scan.sh": ["git rev-parse --verify -q HEAD", "git grep -q --no-color -E -e", "could not be scanned"],
     "docs/specs/09_DEPLOYMENT.md": ["kubectl apply -n gp", "kubectl create secret generic gp-runtime -n gp", "VITE_API_URL", "Load balancer → api-gateway (proxies /ws to realtime)", "APK_DOWNLOAD_URL", "scripts/integration-test.sh"],

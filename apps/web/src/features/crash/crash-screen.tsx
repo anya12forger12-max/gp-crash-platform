@@ -1881,12 +1881,23 @@ export function CrashScreen() {
                     {panel.session ? <Badge tone="warning">Auto active</Badge> : null}
                   </div>
 
-                  <div className="grid grid-cols-4 gap-2" aria-label={`Panel ${panelLabel(id)} quick amounts`}>
-                    {["10", "50", "100", "500"].map((quick) => (
-                      <Chip key={quick} className="tabular-nums" onClick={() => patchPanel(id, { amount: quick, error: null })}>
-                        {quick}
-                      </Chip>
-                    ))}
+                  {/* PDF frontend spec: stake input with quick-amount buttons. */}
+                  <div className="flex flex-wrap gap-2" data-testid={`quick-stakes-${id}`}>
+                    {["10", "50", "100", "500"]
+                      .filter(
+                        (value) =>
+                          compareStake(value, PANEL_LIMITS.minBet) >= 0 &&
+                          compareStake(value, PANEL_LIMITS.maxBet) <= 0,
+                      )
+                      .map((value) => (
+                        <Chip
+                          key={value}
+                          aria-label={`Set panel ${panelLabel(id)} stake to ${value}`}
+                          onClick={() => patchPanel(id, { amount: value, error: null })}
+                        >
+                          {value}
+                        </Chip>
+                      ))}
                   </div>
 
                   <div className="flex items-center gap-2">
