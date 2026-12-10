@@ -321,8 +321,17 @@ export class DoubleEntryLedger {
        */
       // The journal is written in the same transaction as the money, so it is the
       // authority on "has this already happened".
-      const prior = await client.query<{ id: string; balance_after: string; user_id: string }>(
-        `SELECT t.id, t.balance_after::text, w.user_id
+      const prior = await client.query<{
+        id: string;
+        balance_after: string;
+        user_id: string;
+        amount: string;
+        type: string;
+        reference_type: string | null;
+        reference_id: string | null;
+      }>(
+        `SELECT t.id, t.balance_after::text, w.user_id,
+                t.amount::text, t.type, t.reference_type, t.reference_id::text
            FROM wallet_transactions t JOIN wallets w ON w.id = t.wallet_id
           WHERE t.idempotency_key = $1`,
         [input.idempotencyKey],
@@ -333,7 +342,8 @@ export class DoubleEntryLedger {
         // unchecked would hand one player's balance to another caller that
         // guessed or reused a key -- the worst thing this method could do. The
         // old single-balance path guarded this, so the guard comes with the move.
-        if (prior.rows[0].user_id !== input.userId) {
+        const replayed = prior.rows[0];
+        if (replayed.user_id !== input.userId) {
           await client.query("ROLLBACK");
           return {
             ok: false,
@@ -342,13 +352,27 @@ export class DoubleEntryLedger {
             message: "idempotency key already used for a different user",
           };
         }
+
+        // A repeated key is replay only when it denotes the *same* operation.
+        // Accepting merely an already-used key would falsely tell callers that
+        // their new amount/type/reference was paid, without moving money for it.
+        const sameOperation =
+          toDecimal(replayed.amount).eq(delta) &&
+          replayed.type === input.type &&
+          replayed.reference_type === input.referenceType &&
+          replayed.reference_id === input.referenceId;
+        if (!sameOperation) {
+          await client.query("ROLLBACK");
+          return {
+            ok: false,
+            created: false,
+            code: "IDEMPOTENCY_CONFLICT",
+            message: "idempotency key already used for a different movement",
+          };
+        }
+
         await client.query("COMMIT");
-        return {
-          ok: true,
-          created: false,
-          balance: prior.rows[0].balance_after,
-          entryId: prior.rows[0].id,
-        };
+        return { ok: true, created: false, balance: replayed.balance_after, entryId: replayed.id };
       }
 
       const next = toDecimal(wrow.balance).plus(delta);
