@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from "vitest";
 import jwt from "jsonwebtoken";
 import Redis from "ioredis-mock";
+import { JWT_AUDIENCE } from "@gp/shared-types";
 import { gatewayEnvSchema } from "../src/env.js";
 import { buildGateway } from "../src/app.js";
 
@@ -51,7 +52,7 @@ describe("legacy Aviator REST compatibility", () => {
       });
       expect(anonymous.statusCode).toBe(401);
 
-      const token = jwt.sign({ sub: "user-42", role: "player" }, env.JWT_ACCESS_SECRET, { algorithm: "HS256" });
+      const token = jwt.sign({ sub: "user-42", role: "player" }, env.JWT_ACCESS_SECRET, { algorithm: "HS256", audience: JWT_AUDIENCE });
       const res = await app.inject({
         method: "POST",
         url: "/api/my-info",
