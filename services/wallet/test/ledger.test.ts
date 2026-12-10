@@ -17,7 +17,7 @@ import { DoubleEntryLedger, UnbalancedJournalError, InsufficientFundsError } fro
  */
 function fakePool() {
   const accounts: Array<{ id: string; userId: string | null; accountType: string; currency: string; balance: string }> = [];
-  const entries: Array<{ id: string; referenceType: string; referenceId: string }> = [];
+  const entries: Array<{ id: string; referenceType: string; referenceId: string; description?: string | null }> = [];
   const lines: Array<{ entryId: string; accountId: string; amount: string }> = [];
   let seq = 0;
   const state = {
@@ -45,18 +45,35 @@ function fakePool() {
       return { rows: [{ id }] };
     }
     if (/INSERT INTO journal_entries/i.test(sql)) {
-      const [referenceType, referenceId] = params as [string, string];
+      const [referenceType, referenceId, description] = params as [string, string, string | null];
       if (entries.some((e) => e.referenceType === referenceType && e.referenceId === referenceId)) {
         return { rows: [] };
       }
       const id = `entry-${++seq}`;
-      entries.push({ id, referenceType, referenceId });
+      entries.push({ id, referenceType, referenceId, description: description ?? null });
       return { rows: [{ id }] };
     }
     if (/INSERT INTO journal_lines/i.test(sql)) {
       const [entryId, accountId, amount] = params as [string, string, string];
       lines.push({ entryId, accountId, amount });
       return { rows: [] };
+    }
+    if (/SELECT id, description FROM journal_entries/i.test(sql)) {
+      const [referenceType, referenceId] = params as [string, string];
+      const entry = entries.find((e) => e.referenceType === referenceType && e.referenceId === referenceId);
+      return { rows: entry ? [{ id: entry.id, description: entry.description ?? null }] : [] };
+    }
+    if (/SELECT jl.account_id::text AS account_id/i.test(sql)) {
+      const [entryId] = params as [string];
+      return {
+        rows: lines
+          .filter((line) => line.entryId === entryId)
+          .map((line) => ({
+            account_id: line.accountId,
+            amount: line.amount,
+            currency: accounts.find((a) => a.id === line.accountId)?.currency ?? "COIN",
+          })),
+      };
     }
     if (/UPDATE ledger_accounts/i.test(sql)) {
       const [id, amount] = params as [string, string];
@@ -154,6 +171,69 @@ describe("double-entry journal", () => {
     // a redelivered event must not move the money twice
     expect(second.created).toBe(false);
     expect((await ledger.balancesForUser(UID)).USER_MAIN).toBe("100.00000000");
+  });
+
+  it("verifies canonical payload before replaying an existing reference", async () => {
+    const base = {
+      referenceType: "REWARD",
+      referenceId: "same",
+      description: "promotional reward",
+      lines: [
+        { accountType: "USER_BONUS" as const, userId: UID, amount: "25" },
+        { accountType: "PLATFORM_REVENUE" as const, amount: "-25" },
+      ],
+    };
+    const first = await ledger.postJournal(base);
+    expect(first.entryId).not.toBe("");
+
+    // Same operation + canonical amounts + order-insensitive lines is replay.
+    const replay = await ledger.postJournal({ ...base, lines: [...base.lines].reverse() });
+    expect(replay).toMatchObject({ created: false, entryId: first.entryId });
+
+    const changedPayloads = [
+      { ...base, description: "different reason" },
+      { ...base, lines: [
+        { accountType: "USER_BONUS" as const, userId: UID, amount: "26" },
+        { accountType: "PLATFORM_REVENUE" as const, amount: "-26" },
+      ] },
+      { ...base, lines: [
+        { accountType: "USER_MAIN" as const, userId: UID, amount: "25" },
+        { accountType: "PLATFORM_REVENUE" as const, amount: "-25" },
+      ] },
+    ];
+    for (const changed of changedPayloads) {
+      await expect(ledger.postJournal(changed)).rejects.toMatchObject({ code: "IDEMPOTENCY_CONFLICT" });
+    }
+    await expect(ledger.postJournal(base, "USD")).rejects.toMatchObject({ code: "IDEMPOTENCY_CONFLICT" });
+    expect((await ledger.balancesForUser(UID)).USER_BONUS).toBe("25.00000000");
+  });
+
+  it("checks replay before current balance; aggregates new per-account debits", async () => {
+    await ledger.postJournal({
+      referenceType: "DEPOSIT", referenceId: "seed", lines: [
+        { accountType: "USER_MAIN", userId: UID, amount: "100" },
+        { accountType: "PLATFORM_REVENUE", amount: "-100" },
+      ],
+    });
+    const spend = {
+      referenceType: "WITHDRAWAL", referenceId: "spend", requireSufficientFunds: true,
+      lines: [
+        { accountType: "USER_MAIN" as const, userId: UID, amount: "-50" },
+        { accountType: "PLATFORM_REVENUE" as const, amount: "50" },
+      ],
+    };
+    await ledger.postJournal(spend);
+    // Original -50 has consumed balance; retry must still replay.
+    await expect(ledger.postJournal(spend)).resolves.toMatchObject({ created: false });
+
+    await expect(ledger.postJournal({
+      referenceType: "WITHDRAWAL", referenceId: "too-much", requireSufficientFunds: true,
+      lines: [
+        { accountType: "USER_MAIN", userId: UID, amount: "-40" },
+        { accountType: "USER_MAIN", userId: UID, amount: "-30" },
+        { accountType: "PLATFORM_REVENUE", amount: "70" },
+      ],
+    })).rejects.toBeInstanceOf(InsufficientFundsError);
   });
 
   it("leaves no trace when the post fails", async () => {
