@@ -40,6 +40,9 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 22
+          # setup-node v5 auto-detects pnpm from the root packageManager field
+          # and fails when pnpm is not installed; these jobs build with npm.
+          package-manager-cache: false
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npm test
       - run: npm run lint
@@ -75,6 +78,9 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 22
+          # setup-node v5 auto-detects pnpm from the root packageManager field
+          # and fails when pnpm is not installed; these jobs build with npm.
+          package-manager-cache: false
       - run: npm ci --no-audit --no-fund
       - run: npm test
       # Build exactly as the production image does: an empty API origin means
