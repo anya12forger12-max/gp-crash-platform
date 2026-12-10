@@ -5,6 +5,7 @@ import { checkResponsibleGaming, classify } from "../src/responsible-gaming.js";
 import { buildGateway } from "../src/app.js";
 import { gatewayEnvSchema } from "../src/env.js";
 import jwt from "jsonwebtoken";
+import { JWT_AUDIENCE } from "@gp/shared-types";
 
 /**
  * The enforcement point itself.
@@ -17,7 +18,7 @@ import jwt from "jsonwebtoken";
 
 const SECRET = "gateway-access-secret-0123456789";
 const token = (sub: string) =>
-  jwt.sign({ sub, role: "player" }, SECRET, { algorithm: "HS256", expiresIn: 3600 });
+  jwt.sign({ sub, role: "player" }, SECRET, { algorithm: "HS256", expiresIn: 3600, audience: JWT_AUDIENCE });
 
 let seq = 0;
 /** a fresh redis and a fresh account per test: the decision cache is keyed by userId */

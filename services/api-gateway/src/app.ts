@@ -30,6 +30,8 @@ import {
   safeEqual,
   verifyAviatorSignature,
   isAdminRole,
+  JWT_AUDIENCE,
+  JWT_ISSUER,
   type AdminRole,
   type ApiErrorResponse,
   type ApiSuccessResponse,
@@ -270,14 +272,16 @@ type VerifiedJwt =
 
 function verifyJwt(token: string, secret: string, strictClaims = false): VerifiedJwt {
   try {
-    const decoded = jwt.verify(token, secret, { algorithms: ["HS256"] });
+    const decoded = jwt.verify(token, secret, { algorithms: ["HS256"], audience: JWT_AUDIENCE });
     if (typeof decoded === "string" || typeof decoded.sub !== "string") {
       return { ok: false };
     }
     // Production tokens always carry these; a token signed with the access
-    // secret but minted for another issuer or token type must not be accepted
-    // as a player credential. Loose mode exists only for hand-minted test JWTs.
-    if (strictClaims && (decoded.iss !== "gp-auth" || decoded.type !== "access")) {
+    // secret but minted for another issuer, audience or token type must not be
+    // accepted as a player credential. The issuer + audience checks ride on the
+    // cryptographic verification above (the `strictClaims` gate below keeps the
+    // same meaning for the hand-minted test tokens that carry a sid).
+    if (strictClaims && (decoded.iss !== JWT_ISSUER || decoded.type !== "access")) {
       return { ok: false };
     }
     // A production/staging access token is always bound to a revocable

@@ -1,4 +1,5 @@
 import jwt from "jsonwebtoken";
+import { JWT_AUDIENCE, JWT_ISSUER } from "@gp/shared-types";
 
 /**
  * Handshake token verification.
@@ -54,6 +55,8 @@ export function verifyHandshakeToken(
   try {
     const decoded = jwt.verify(raw, secret, {
       algorithms: ["HS256"],
+      issuer: JWT_ISSUER,
+      audience: JWT_AUDIENCE,
       // explicit clock tolerance so a slightly-skewed node is not locked out
       clockTolerance: 5,
     });
@@ -69,7 +72,7 @@ export function verifyHandshakeToken(
     // Signature alone is not enough: a refresh token signed with a different
     // secret is already isolated, but a token minted for another issuer/type
     // with the access secret must not become a socket credential either.
-    if (claims.iss !== "gp-auth" || claims.type !== "access") {
+    if (claims.iss !== JWT_ISSUER || claims.type !== "access") {
       return { ok: false, reason: "invalid" };
     }
 

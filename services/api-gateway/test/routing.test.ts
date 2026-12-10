@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import jwt from "jsonwebtoken";
 import Redis from "ioredis-mock";
+import { JWT_AUDIENCE } from "@gp/shared-types";
 import { gatewayEnvSchema } from "../src/env.js";
 import { buildGateway } from "../src/app.js";
 
@@ -52,7 +53,7 @@ const env = gatewayEnvSchema.parse({
 const playerToken = jwt.sign(
   { sub: "user-123", role: "player", deviceId: "dev-1" },
   env.JWT_ACCESS_SECRET,
-  { algorithm: "HS256" },
+  { algorithm: "HS256", audience: JWT_AUDIENCE },
 );
 
 type ProxyFn = (url: string, init: RequestInit) => Promise<{ status: number; headers: Headers; body: string }>;
