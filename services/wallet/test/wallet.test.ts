@@ -155,6 +155,7 @@ describe("wallet-service", () => {
     });
     expect(credit.statusCode).toBe(200);
     expect(credit.json().data.balance).toBe("100.5");
+    expect(credit.json().data).toMatchObject({ created: true, replayed: false });
 
     // replay credit — no double-count, same balance
     const creditReplay = await app.inject({
@@ -172,6 +173,7 @@ describe("wallet-service", () => {
     });
     expect(creditReplay.statusCode).toBe(200);
     expect(creditReplay.json().data.balance).toBe("100.5");
+    expect(creditReplay.json().data).toMatchObject({ created: false, replayed: true });
 
     // debit 30.25
     const debit = await app.inject({

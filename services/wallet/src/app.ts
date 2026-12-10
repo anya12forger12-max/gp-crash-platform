@@ -251,7 +251,15 @@ async function buildWalletService(opts: WalletBuildOptions): Promise<WalletServi
     }
     const current = await repo.findWalletByUser(body.userId);
     if (current) await publishWalletUpdate(current);
-    return reply.code(200).send(publicSend(req, { ok: true, balance: result.balance, entry: toLedgerEntry(result.entry) }));
+    return reply.code(200).send(
+      publicSend(req, {
+        ok: true,
+        balance: result.balance,
+        entry: toLedgerEntry(result.entry),
+        replayed: result.replayed === true,
+        created: result.replayed !== true,
+      }),
+    );
   });
 
   app.post("/internal/wallet/credit", async (req, reply) => {
@@ -281,7 +289,15 @@ async function buildWalletService(opts: WalletBuildOptions): Promise<WalletServi
     }
     const current = await repo.findWalletByUser(body.userId);
     if (current) await publishWalletUpdate(current);
-    return reply.code(200).send(publicSend(req, { ok: true, balance: result.balance, entry: toLedgerEntry(result.entry) }));
+    return reply.code(200).send(
+      publicSend(req, {
+        ok: true,
+        balance: result.balance,
+        entry: toLedgerEntry(result.entry),
+        replayed: result.replayed === true,
+        created: result.replayed !== true,
+      }),
+    );
   });
 
   // ---- promotional bonus credit: the rewards programme's only way to pay ----
