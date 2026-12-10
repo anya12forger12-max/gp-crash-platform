@@ -804,6 +804,98 @@ describe("game-service routes", () => {
     await app.close();
   });
 
+  it("an ambiguous Wallet failure does not release or recompute a paid claim", async () => {
+    const wallet = new FakeWalletClient({ [USER_ID]: "100" });
+    const { app } = await buildApp(wallet);
+    await seedRunningRound(redis, repo);
+    const betId = randomUUID();
+    await repo.insertBet({
+      id: betId,
+      userId: USER_ID,
+      roundId: "10101010-0000-4000-8000-000000000001",
+      gameId: 1,
+      amount: "10",
+      autoCashout: null,
+      clientSeed: "client",
+      nonce: "1",
+      idempotencyKey: `ambiguous-${betId}`,
+    });
+
+    const originalCredit = wallet.credit.bind(wallet);
+    let firstAttempt = true;
+    const calls: Array<{ amount: string; idempotencyKey: string }> = [];
+    wallet.credit = async (input) => {
+      calls.push({ amount: input.amount, idempotencyKey: input.idempotencyKey });
+      if (firstAttempt) {
+        firstAttempt = false;
+        await originalCredit(input); // Wallet committed, response failed
+        return { ok: false, balance: null, code: "WALLET_UNAVAILABLE", message: "response lost" };
+      }
+      return originalCredit(input);
+    };
+
+    const failedResponse = await app.inject({ method: "POST", url: `/internal/bets/${betId}/cashout`, headers: svc, payload: { userId: USER_ID } });
+    expect(failedResponse.statusCode).toBe(500);
+    const claimed = repo.bets.find((b) => b.id === betId)!;
+    expect(claimed.status).toBe("cashed_out");
+    expect(claimed.cashoutMultiplier).not.toBeNull();
+    expect(claimed.payout).not.toBe("0.00000000");
+    const original = { multiplier: claimed.cashoutMultiplier, payout: claimed.payout };
+
+    const retry = await app.inject({ method: "POST", url: `/internal/bets/${betId}/cashout`, headers: svc, payload: { userId: USER_ID } });
+    expect(retry.statusCode).toBe(200);
+    expect(retry.json().data).toMatchObject({ multiplier: original.multiplier, payout: original.payout });
+    expect(calls[0]?.amount).toBe(original.payout);
+    expect(calls[1]?.amount).toBe(original.payout);
+    expect(calls[0]?.idempotencyKey).toBe(`cashout:${betId}`);
+    expect(calls[1]?.idempotencyKey).toBe(`cashout:${betId}`);
+    expect(wallet.ledger.filter((e) => e.idempotencyKey === `cashout:${betId}`)).toHaveLength(1);
+    await app.close();
+  });
+
+  it("recovers an ambiguous paid cash-out with original multiplier/payout under the same key", async () => {
+    const wallet = new FakeWalletClient({ [USER_ID]: "100" });
+    const { app } = await buildApp(wallet);
+    const betId = randomUUID();
+    const roundId = randomUUID();
+    await repo.insertBet({
+      id: betId,
+      userId: USER_ID,
+      roundId,
+      gameId: 1,
+      amount: "10",
+      autoCashout: null,
+      clientSeed: "client",
+      nonce: "1",
+      idempotencyKey: `recovery-${betId}`,
+    });
+
+    // Simulate Wallet committing original payout but Game receiving `ok=false`.
+    // No `releaseBetCashout` is called; claim keeps the original server claim.
+    await wallet.credit({ userId: USER_ID, amount: "14.12", type: "payout", idempotencyKey: `cashout:${betId}` });
+    const claimed = repo.bets.find((b) => b.id === betId)!;
+    claimed.status = "cashed_out";
+    claimed.cashoutMultiplier = "1.412";
+    claimed.payout = "14.12";
+    const retryCalls: Array<{ amount: string; idempotencyKey: string }> = [];
+    const originalCredit = wallet.credit.bind(wallet);
+    wallet.credit = async (input) => {
+      retryCalls.push({ amount: input.amount, idempotencyKey: input.idempotencyKey });
+      return originalCredit(input);
+    };
+
+    const retry = await app.inject({ method: "POST", url: `/internal/bets/${betId}/cashout`, headers: svc, payload: { userId: USER_ID } });
+    expect(retry.statusCode).toBe(200);
+    expect(retry.json().data).toMatchObject({ multiplier: "1.412", payout: "14.12" });
+    expect(retryCalls).toEqual([{ amount: "14.12", idempotencyKey: `cashout:${betId}` }]);
+    expect(wallet.ledger.filter((e) => e.idempotencyKey === `cashout:${betId}`)).toHaveLength(1);
+    expect(published.filter((e) => e.type === "bet.settled" && e.payload.betId === betId)[0]?.payload).toMatchObject({
+      multiplier: "1.412",
+      payout: "14.12",
+    });
+    await app.close();
+  });
+
   it("cannot cash out a bet from an earlier round at the current round's multiplier", async () => {
     wallet = new FakeWalletClient({ [USER_ID]: "100" });
     const { app } = await buildApp(wallet);
