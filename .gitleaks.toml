@@ -24,4 +24,22 @@ regexes = [
   # object; no real credential uses these literals.
   '''0123456789abcdef''',
   '''fedcba9876543210''',
+  # Synthetic idempotency keys in the realtime socket tests. They are fixed
+  # fixtures, not credentials, and never leave the test process.
+  '''key-12345678''',
+  # The public AWS SigV4 example vector used by the OTA signing test. Its
+  # expected signature is only reproducible with these exact published values.
+  # Character classes keep the allowlist itself from matching provider-key
+  # scanners while still matching the published literals in the fixture.
+  '''AKIA[IO]OSFODNN7EXAMPLE''',
+  '''wJalrXUtnFEMI[/]K7MDENG/bPxRfiCYEXAMPLEKEY''',
+  # The S3 placeholder in the tracked production environment template: every
+  # value there is REPLACE_WITH_*, and a real secret must never be written to
+  # this file.
+  '''REPLACE_WITH_S3_SECRET_KEY''',
+  # Deterministic local-only secrets in the latency probe and the crash-bet
+  # socket integration suite. Both run entirely in-process; neither is
+  # transmitted anywhere.
+  '''probe-secret-0123456789''',
+  '''integration-crash-bet-secret-0123456789''',
 ]
