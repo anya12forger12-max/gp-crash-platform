@@ -1,4 +1,5 @@
 import { describe, it, expect } from "vitest";
+import { toDecimal } from "@gp/shared-types";
 
 import {
   evaluateEntry,
@@ -172,6 +173,50 @@ describe("settlement", () => {
     expect(r.payouts.map((p) => p.amount)).toEqual(["105.00000000", "43.75000000", "26.25000000"]);
     expect(r.distributed).toBe("175.00000000");
     expect(r.undistributed).toBe("0.00000000");
+  });
+
+  it("never rounds individual payouts up past the pool; residual dust is allocated once", () => {
+    const prizePool = "100.00000000";
+    const r = settle({
+      tournament: tournament({ status: "finished", prizePool, payoutLadder: ["1", "1", "1"] }),
+      standings,
+      env: { prizeToStakeMinimum: 0 },
+    });
+    if (r.action !== "settle") throw new Error("expected settle");
+    const paid = r.payouts.reduce((total, p) => total.plus(p.amount), toDecimal(0));
+    expect(paid.toFixed(8)).toBe(prizePool);
+    expect(paid.lte(toDecimal(prizePool))).toBe(true);
+    expect(toDecimal(r.distributed).plus(r.undistributed).toFixed(8)).toBe(prizePool);
+    expect(toDecimal(r.undistributed).lt(0)).toBe(false);
+  });
+
+  it("a one-minor-unit pool cannot pay one unit to each tied payee", () => {
+    const r = settle({
+      tournament: tournament({ status: "finished", prizePool: "0.00000001", payoutLadder: ["1", "1", "1"] }),
+      standings,
+      env: { prizeToStakeMinimum: 0 },
+    });
+    if (r.action !== "settle") throw new Error("expected settle");
+    const paid = r.payouts.reduce((total, p) => total.plus(p.amount), toDecimal(0));
+    expect(paid.toFixed(8)).toBe("0.00000001");
+    expect(paid.lte(toDecimal("0.00000001"))).toBe(true);
+    expect(r.payouts.filter((p) => toDecimal(p.amount).gt(0))).toHaveLength(1);
+  });
+
+  it("leaves unallocated shares undistributed when fewer players ranked than payout places", () => {
+    // One ranked player on a three-place ladder: only their 1/3 share (plus at
+    // most one dust unit) may be paid. The rest is unallocated, not dust —
+    // a per-unit dust loop over it would spin ~6.6e9 iterations.
+    const r = settle({
+      tournament: tournament({ status: "finished", prizePool: "100.00000000", payoutLadder: ["1", "1", "1"] }),
+      standings: standings.slice(0, 1),
+      env: { prizeToStakeMinimum: 0 },
+    });
+    if (r.action !== "settle") throw new Error("expected settle");
+    expect(r.payouts).toHaveLength(1);
+    expect(toDecimal(r.distributed).plus(r.undistributed).toFixed(8)).toBe("100.00000000");
+    expect(toDecimal(r.distributed).lte(toDecimal("33.33333334"))).toBe(true);
+    expect(toDecimal(r.undistributed).gte(toDecimal("66.66666666"))).toBe(true);
   });
 
   it("normalises a ladder that does not sum to 100% so the pool is still fully paid", () => {

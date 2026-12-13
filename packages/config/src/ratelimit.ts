@@ -25,6 +25,22 @@ export const RATELIMIT_PREFIX = "ratelimit:";
  *
  * @param label optional caller label for observability/metrics
  */
+/**
+ * Atomically claim one fixed-window hit, guarantee an expiry, and return the
+ * remaining window. `PEXPIRE` runs on first hit and self-heals a pre-existing
+ * no-TTL key; it is never called on an already-running window, so fixed-window
+ * TTLs do not slide. Returning `PTTL` avoids a second race with expiry.
+ */
+const RATE_LIMIT_SCRIPT = `
+local count = redis.call("INCR", KEYS[1])
+local ttl = redis.call("PTTL", KEYS[1])
+if count == 1 or ttl < 1 then
+  redis.call("PEXPIRE", KEYS[1], ARGV[1])
+  ttl = redis.call("PTTL", KEYS[1])
+end
+return { count, ttl }
+`;
+
 export async function checkRateLimit(
   redis: Redis,
   keyUser: string | null,
@@ -44,13 +60,10 @@ export async function checkRateLimit(
   const key = label ? `${RATELIMIT_PREFIX}${label}:${id}` : `${RATELIMIT_PREFIX}${id}`;
 
   try {
-    const count = await redis.incr(key);
-    if (count === 1) {
-      await redis.pexpire(key, windowMs);
-    }
-
+    const result = (await redis.eval(RATE_LIMIT_SCRIPT, 1, key, String(windowMs))) as [number, number];
+    const count = Number(result[0]);
     if (count > maxRequests) {
-      const ttl = await redis.pttl(key);
+      const ttl = Number(result[1]);
       return { allowed: false, retryAfterMs: ttl > 0 ? ttl : windowMs };
     }
     return { allowed: true, retryAfterMs: 0 };

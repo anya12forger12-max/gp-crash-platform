@@ -1,3 +1,5 @@
+import Decimal from "decimal.js";
+
 import { checkMoney, stableRef, toDecimal } from "@gp/shared-types";
 
 /**
@@ -223,13 +225,43 @@ export function settle(input: {
 
   const payouts: Payout[] = [];
   let distributed = toDecimal(0);
+  let exactDistributed = toDecimal(0);
   for (let place = 0; place < shares.length && place < ranked.length; place++) {
     const share = shares[place]!.div(totalShare);
-    // floor to 8dp, the column type's precision, so the running total cannot
-    // drift into a fraction the ledger cannot store
-    const amount = pool.times(share).toDecimalPlaces(8, 0).toFixed(8);
+    // Floor to 8dp, the column type's precision. Rounding a share up can make
+    // the sum exceed the pool; residual minor units are allocated explicitly
+    // below. The pool itself cannot create more money than it contains.
+    const exact = pool.times(share);
+    exactDistributed = exactDistributed.plus(exact);
+    const amount = exact.toDecimalPlaces(8, Decimal.ROUND_DOWN).toFixed(8);
     distributed = distributed.plus(amount);
     payouts.push({ userId: ranked[place]!.userId, rank: place + 1, amount });
+  }
+
+  // Only units stranded by flooring are dust: floor(exact) loses <1 unit per
+  // payout, so the flooring loss bounds the dust. Residual beyond that is
+  // unallocated share (fewer ranked players than payout places) and must stay
+  // undistributed — allocating per-unit over the whole remainder would spin
+  // for billions of iterations on a real pool, and allocating any of it when
+  // the shares were exact would overpay the ranked places. Dust units are
+  // assigned in deterministic ranked order and can never make
+  // distributed > pool: at most the whole units actually remaining.
+  const unit = toDecimal("0.00000001");
+  const remaining = pool.minus(distributed);
+  const flooringLossUnits = exactDistributed
+    .minus(distributed)
+    .div(unit)
+    .toDecimalPlaces(0, Decimal.ROUND_CEIL);
+  const remainingUnits = remaining.div(unit).toDecimalPlaces(0, Decimal.ROUND_FLOOR);
+  const dustUnits = Math.min(
+    flooringLossUnits.toNumber(),
+    remainingUnits.toNumber(),
+    payouts.length,
+  );
+  for (let dustIndex = 0; dustIndex < dustUnits; dustIndex++) {
+    const payout = payouts[dustIndex % payouts.length]!;
+    payout.amount = toDecimal(payout.amount).plus(unit).toFixed(8);
+    distributed = distributed.plus(unit);
   }
 
   const undistributed = pool.minus(distributed);

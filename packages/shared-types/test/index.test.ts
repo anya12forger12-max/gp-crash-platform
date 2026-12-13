@@ -21,6 +21,14 @@ describe("money", () => {
     expect(toMoney("1.123456789")).toBe("1.12345679");
   });
 
+  it("emits fixed-point notation even for minor-unit and very large values", () => {
+    expect(toMoney("0.00000001")).toBe("0.00000001");
+    expect(toMoney("1e-8")).toBe("0.00000001");
+    expect(toMoney("0.000000010")).toBe("0.00000001");
+    expect(toMoney("1.123456789")).not.toMatch(/[eE]/);
+    expect(toMoney("1e3")).toBe("1000");
+  });
+
   it("adds/subtracts decimals without float drift", () => {
     expect(moneyAdd("0.1", "0.2")).toBe("0.3");
     expect(moneySub("0.3", "0.1")).toBe("0.2");
