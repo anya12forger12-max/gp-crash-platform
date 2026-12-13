@@ -90,7 +90,7 @@ describe.skipIf(!enabled)("auth repo (integration)", () => {
     const username = `login_${tag}`;
     const email = `Casey_${tag}@Example.COM`;
     const phone = `+1 (415) 555-${Math.floor(Math.random() * 9000 + 1000)}`;
-    const canonicalPhone = `+1415555${phone.slice(-4)}`;
+    const canonicalPhone = `1415555${phone.slice(-4)}`;
     const first = await repo.createUser({
       id: newUuid(),
       username,

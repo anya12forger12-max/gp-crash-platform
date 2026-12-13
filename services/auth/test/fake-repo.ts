@@ -58,11 +58,8 @@ export class FakeAuthRepository implements AuthRepository {
     const username = canonicalUsername(input.username);
     const email = input.email === null ? null : canonicalEmail(input.email);
     const phone = input.phone === null ? null : canonicalPhone(input.phone);
-    if (this.users.some((u) =>
-      u.username === username ||
-      (u.email !== null && canonicalEmail(u.email) === email) ||
-      (u.phone !== null && canonicalPhone(u.phone) === phone),
-    )) return null;
+    const identifiers = [username, email, phone].filter((v): v is string => Boolean(v));
+    if (this.users.some((u) => identifiers.some((identifier) => userHasIdentifier(u, identifier)))) return null;
     return this.createUser(input);
   }
 

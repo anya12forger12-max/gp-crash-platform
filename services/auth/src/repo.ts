@@ -272,13 +272,22 @@ export class PgAuthRepository implements AuthRepository {
       for (const identifier of identifiers) {
         await client.query("SELECT pg_advisory_xact_lock(hashtext($1))", [identifier]);
       }
+      // Cross-identifier registration checks BOTH sides of every possible
+      // conflict. Checking `username=$1` plus `phone=$phone` only finds a
+      // phone colliding with a phone; it misses a username occupied by another
+      // account's phone (and the analogous email/username conflicts). The same
+      // advisory keys are held above, so check-then-insert remains atomic.
+      const matchClauses = identifiers.map((_, index) => {
+        const param = `$${index + 1}`;
+        return `(username = ${param}
+                 OR (email IS NOT NULL AND lower(email) = ${param})
+                 OR (phone IS NOT NULL AND ${normalizedPhoneSql("phone")} = ${normalizedPhoneSql(param)}))`;
+      });
+      // `identifiers` always contains at least `username`; `0` is a type-safe
+      // impossible branch, never a query without an explicit WHERE clause.
       const collision = await client.query(
-        `SELECT 1 FROM users
-          WHERE username = $1
-             OR (email IS NOT NULL AND lower(email) = $2)
-             OR (phone IS NOT NULL AND ${normalizedPhoneSql("phone")} = ${normalizedPhoneSql("$3")})
-          LIMIT 1`,
-        [username, email ?? "", phone ?? ""],
+        `SELECT 1 FROM users WHERE ${matchClauses.join(" OR ") || "0"} LIMIT 1`,
+        identifiers,
       );
       if (collision.rowCount) {
         await client.query("ROLLBACK");

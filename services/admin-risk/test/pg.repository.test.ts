@@ -28,11 +28,21 @@ describePg("admin-risk repository (real postgres)", () => {
   });
 
   afterAll(async () => {
-    for (const { adminId } of created) {
-      await pool.query("delete from audit_logs where admin_id = $1", [adminId]);
-      await pool.query("delete from admins where id = $1", [adminId]);
+    const client = await pool.connect();
+    try {
+      // Append-only protects production audit rows. Cleanup in a throwaway
+      // database uses the migration's explicitly documented maintenance mode;
+      // it does not weaken the trigger for application connections.
+      await client.query("SET gp.audit_maintenance = 'on'");
+      for (const { adminId } of created) {
+        await client.query("delete from audit_logs where admin_id = $1", [adminId]);
+        await client.query("delete from admins where id = $1", [adminId]);
+      }
+    } finally {
+      await client.query("RESET gp.audit_maintenance").catch(() => undefined);
+      client.release();
+      await pool.end();
     }
-    await pool.end();
   });
 
   async function newAdmin() {
