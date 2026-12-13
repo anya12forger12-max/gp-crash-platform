@@ -7,6 +7,7 @@ import { hashRefreshToken, mintAccessToken, refreshTokenMatches } from "../src/t
 import { authEnvSchema, type AuthEnv } from "../src/env.js";
 import { buildAuthService } from "../src/app.js";
 import { computeTOTP, TOTP_STEP_MS } from "../src/totp.js";
+import { JWT_AUDIENCE } from "@gp/shared-types";
 import { FakeAuthRepository } from "./fake-repo.js";
 
 const env: AuthEnv = authEnvSchema.parse({
@@ -116,13 +117,14 @@ describe("auth-service", () => {
     const verified = jwt.verify(accessToken, env.JWT_ACCESS_SECRET, {
       algorithms: ["HS256"],
       issuer: "gp-auth",
+      audience: JWT_AUDIENCE,
     }) as { type?: string; sub?: string };
     expect(verified.type).toBe("access");
 
     // each token belongs to its own secret, in both directions
     expect(() => jwt.verify(accessToken, env.JWT_REFRESH_SECRET, { algorithms: ["HS256"] })).toThrow();
     expect(() =>
-      jwt.verify(refreshToken, env.JWT_REFRESH_SECRET, { algorithms: ["HS256"], issuer: "gp-auth" }),
+      jwt.verify(refreshToken, env.JWT_REFRESH_SECRET, { algorithms: ["HS256"], issuer: "gp-auth", audience: JWT_AUDIENCE }),
     ).not.toThrow();
     await app.close();
   });
@@ -214,7 +216,7 @@ describe("auth-service", () => {
     expect(newRefresh).not.toBe(oldRefresh);
     // the rotated access token must satisfy the same verifier the gateway uses
     expect(() =>
-      jwt.verify(res.json().data.tokens.accessToken, env.JWT_ACCESS_SECRET, { algorithms: ["HS256"], issuer: "gp-auth" }),
+      jwt.verify(res.json().data.tokens.accessToken, env.JWT_ACCESS_SECRET, { algorithms: ["HS256"], issuer: "gp-auth", audience: JWT_AUDIENCE }),
     ).not.toThrow();
     expect(oldSession.refreshTokenHash).not.toBe(oldHash);
     // old token no longer usable
@@ -746,6 +748,7 @@ describe("a minted access token is acceptable to a standard verifier", () => {
     const decoded = jwt.verify(token, SECRET, {
       algorithms: ["HS256"],
       issuer: "gp-auth",
+      audience: JWT_AUDIENCE,
     }) as { sub?: string; nbf?: number };
     expect(decoded.sub).toBe("user-1");
     // and the claim that did the damage is gone: iat alone states validity
