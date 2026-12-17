@@ -574,12 +574,25 @@ export function RiskFlagsPage() {
   );
 }
 
+type AttestationView = {
+  ageStatus: string;
+  ageBand: string | null;
+  kycStatus: string;
+  kycReference: string | null;
+  updatedAt: string;
+};
+
 export function UsersPage() {
   const [q, setQ] = useState("");
   const [detail, setDetail] = useState<Record<string, unknown> | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [action, setAction] = useState<"suspend" | "activate" | "logout" | null>(null);
+  const [attestation, setAttestation] = useState<AttestationView | null>(null);
+  const [attestationAvailable, setAttestationAvailable] = useState(false);
+  const [ageAction, setAgeAction] = useState<"verified" | "rejected" | null>(null);
+  const [kycReference, setKycReference] = useState("");
   const decision = useAdminAction();
+  const ageDecision = useAdminAction();
   const search = async () => {
     if (!q.trim()) return;
     setError(null);
@@ -587,6 +600,16 @@ export function UsersPage() {
       const r = await adminApi<Record<string, unknown>>(`/v1/admin/users/${q.trim()}`);
       setDetail(r);
       setError(null);
+      // The attestation read is separate: a responsible-gaming outage must not
+      // hide the account itself, so a failure only disables the age panel.
+      try {
+        const att = await adminApi<{ attestation: AttestationView | null }>(`/v1/admin/users/${q.trim()}/attestation`);
+        setAttestation(att.attestation);
+        setAttestationAvailable(true);
+      } catch {
+        setAttestation(null);
+        setAttestationAvailable(false);
+      }
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not load user");
     }
@@ -639,6 +662,43 @@ export function UsersPage() {
             <Button size="sm" onClick={() => setAction("activate")}>Activate</Button>
             <Button size="sm" variant="ghost" onClick={() => setAction("logout")}><LogOut size={15} /> Force logout</Button>
           </div>
+          <div className="mt-4 border-t border-[var(--hairline)] pt-4">
+            <div className="mb-2 flex items-center gap-3">
+              <IconTile icon={Fingerprint} tint="var(--warning)" />
+              <div>
+                <h3 className="font-display text-[var(--text-sm)] font-bold">Age / KYC attestation</h3>
+                <p className="text-[var(--text-xs)] text-[var(--text-muted)]">
+                  Records the outcome of a check performed elsewhere. Play and money movement stay refused until the age status is verified.
+                </p>
+              </div>
+            </div>
+            {!attestationAvailable ? (
+              <p className="text-[var(--text-xs)] text-[var(--text-muted)]">Attestation service unavailable; the account itself is unaffected.</p>
+            ) : attestation ? (
+              <div className="grid gap-2 sm:grid-cols-3">
+                {([["Age status", attestation.ageStatus], ["KYC status", attestation.kycStatus], ["KYC reference", attestation.kycReference ?? "none"]] as const).map(([label, value]) => (
+                  <div key={label} className="rounded-[var(--radius-input)] border border-[var(--hairline)] bg-[var(--surface-2)] p-3">
+                    <p className="text-[10px] font-bold uppercase tracking-wider text-[var(--text-muted)]">{label}</p>
+                    <p className="mt-1 truncate font-mono text-[var(--text-sm)]">{value}</p>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="text-[var(--text-xs)] text-[var(--text-muted)]">No attestation recorded for this account.</p>
+            )}
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              <div className="min-w-[220px] flex-1">
+                <Input
+                  value={kycReference}
+                  onChange={(e) => setKycReference(e.target.value)}
+                  placeholder="KYC reference (optional, e.g. vendor case id)"
+                  aria-label="KYC reference"
+                />
+              </div>
+              <Button size="sm" onClick={() => setAgeAction("verified")}><ShieldCheck size={15} /> Mark verified</Button>
+              <Button size="sm" variant="danger" onClick={() => setAgeAction("rejected")}>Reject</Button>
+            </div>
+          </div>
         </Card>
       ) : (
         <EmptyState icon={<UserRound size={26} />} title="Search by user ID" message="Account details, devices, bets and payments appear here." />
@@ -660,6 +720,25 @@ export function UsersPage() {
             headers: { "x-totp": await stepUpTotp() },
           });
           setAction(null);
+          await search();
+        })}
+      />
+      <ConfirmDialog
+        open={!!ageAction}
+        onClose={() => { setAgeAction(null); ageDecision.reset(); }}
+        title={ageAction === "verified" ? "Mark age verified" : "Mark age check rejected"}
+        body="This controls whether the account can play or move money. It is step-up protected and written to the hash-chained audit log."
+        confirmLabel={ageAction === "verified" ? "Mark verified" : "Mark rejected"}
+        loading={ageDecision.busy}
+        error={ageDecision.error}
+        onConfirm={() => void ageDecision.run(async () => {
+          if (!ageAction || !q.trim()) return;
+          await adminApi(`/v1/admin/users/${q.trim()}/attestation`, {
+            method: "POST",
+            body: { ageStatus: ageAction, ...(kycReference.trim() ? { kycReference: kycReference.trim() } : {}) },
+            headers: { "x-totp": await stepUpTotp() },
+          });
+          setAgeAction(null);
           await search();
         })}
       />

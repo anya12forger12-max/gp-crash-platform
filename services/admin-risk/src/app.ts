@@ -88,6 +88,9 @@ export async function buildAdminService(opts: AdminAppBuildOptions): Promise<Fas
   const personalizationApi = env.PERSONALIZATION_URL
     ? new PersonalizationInternalClient(env.PERSONALIZATION_URL, env.SERVICE_TOKEN, opts.fetchImpl ?? fetch)
     : null;
+  const responsibleGamingApi = env.RESPONSIBLE_GAMING_URL
+    ? new ResponsibleGamingInternalClient(env.RESPONSIBLE_GAMING_URL, env.SERVICE_TOKEN, opts.fetchImpl ?? fetch)
+    : null;
 
   /**
    * Append to the hash-chained audit trail.
@@ -447,6 +450,62 @@ export async function buildAdminService(opts: AdminAppBuildOptions): Promise<Fas
     await audit(admin.id, admin.ip, admin.ua, { action: "USER_LOGOUT_ALL", required: true, targetResource: "user", targetId: id });
     return pub(reply, { id, ok: true });
   });
+
+  // ---------- Age / KYC attestation (operator path, vendor pending) ----------
+  //
+  // The player-side declaration (`POST /v1/player/age-verification`) only ever
+  // records a `pending` attestation: a self-typed date of birth is not identity
+  // evidence. Until an age-verification vendor is contracted (TODO_HUMAN B4),
+  // an operator records the OUTCOME of whatever check was performed, and the
+  // platform's existing AGE_UNVERIFIED gate starts or stops refusing play.
+  // Both routes are RBAC-scoped, step-up protected for the write, and audited.
+  const ATTESTATION_ROLES: AdminRole[] = ["risk", "superadmin"];
+
+  app.get("/v1/admin/users/:id/attestation", { preHandler: requireRole([...ATTESTATION_ROLES, "support"]) }, async (req, reply) => {
+    const admin = adminOf(req);
+    const { id } = req.params as { id: string };
+    if (!responsibleGamingApi) return deny(reply, 503, ERROR_CODES.SERVICE_UNAVAILABLE, "responsible gaming service not configured");
+    const result = await responsibleGamingApi.getAttestation(id);
+    if (result === null) return deny(reply, 502, ERROR_CODES.SERVICE_UNAVAILABLE, "responsible gaming service failed");
+    await audit(admin.id, admin.ip, admin.ua, { action: "AGE_ATTESTATION_VIEW", targetResource: "user", targetId: id });
+    return pub(reply, { attestation: result.attestation });
+  });
+
+  app.post<{ Params: { id: string }; Body: { ageStatus?: string; kycStatus?: string; kycReference?: string } }>(
+    "/v1/admin/users/:id/attestation",
+    { preHandler: requireRole(ATTESTATION_ROLES) },
+    async (req, reply) => {
+      const admin = adminOf(req);
+      const { id } = req.params as { id: string };
+      if (!(await requireStepUp(req, reply, admin.id))) return reply;
+      if (!responsibleGamingApi) return deny(reply, 503, ERROR_CODES.SERVICE_UNAVAILABLE, "responsible gaming service not configured");
+      const body = req.body ?? {};
+      if (body.ageStatus !== "verified" && body.ageStatus !== "rejected") {
+        return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "ageStatus must be verified or rejected");
+      }
+      if (body.kycStatus !== undefined && !["unverified", "pending", "verified", "rejected"].includes(body.kycStatus)) {
+        return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "kycStatus is invalid");
+      }
+      if (body.kycReference !== undefined && (body.kycReference.length < 1 || body.kycReference.length > 128)) {
+        return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "kycReference must be 1-128 characters");
+      }
+      const before = await responsibleGamingApi.getAttestation(id);
+      const attestation = await responsibleGamingApi.setAttestation(id, {
+        ageStatus: body.ageStatus,
+        ...(body.kycStatus !== undefined ? { kycStatus: body.kycStatus } : {}),
+        ...(body.kycReference !== undefined ? { kycReference: body.kycReference } : {}),
+      });
+      if (attestation === null) return deny(reply, 502, ERROR_CODES.SERVICE_UNAVAILABLE, "responsible gaming service failed to record the attestation");
+      await audit(admin.id, admin.ip, admin.ua, {
+        action: "AGE_ATTESTATION_SET", required: true,
+        targetResource: "user",
+        targetId: id,
+        beforeState: before?.attestation ? { ageStatus: before.attestation.ageStatus, kycStatus: before.attestation.kycStatus } : null,
+        afterState: { ageStatus: attestation.ageStatus, kycStatus: attestation.kycStatus, kycReference: attestation.kycReference },
+      });
+      return pub(reply, { attestation });
+    },
+  );
 
   // ---------- Support tickets (proxied to the support service) ----------
   //
@@ -941,6 +1000,36 @@ export class PersonalizationInternalClient {
       "GET", this.base, `/internal/analytics?days=${days}`, this.token, undefined, this.fetchImpl,
     ).then((d) => d?.analytics ?? null);
   }
+}
+
+/**
+ * Age/KYC attestation records. Called with the service token from an
+ * already RBAC- and step-up-checked admin route; responsible-gaming owns the
+ * row and the AGE_UNVERIFIED gate that reads it.
+ */
+export class ResponsibleGamingInternalClient {
+  constructor(private readonly base: string, private readonly token: string, private readonly fetchImpl: typeof fetch = fetch) {}
+
+  /** `null` means the hop failed; an object may still carry `attestation: null`. */
+  async getAttestation(userId: string): Promise<{ attestation: AttestationRecord | null } | null> {
+    return internalRequest<{ attestation: AttestationRecord | null }>(
+      "GET", this.base, `/v1/internal/attestation/${peerSegment(userId)}`, this.token, undefined, this.fetchImpl,
+    );
+  }
+
+  async setAttestation(userId: string, input: { ageStatus: string; kycStatus?: string; kycReference?: string }): Promise<AttestationRecord | null> {
+    return internalRequest<{ attestation: AttestationRecord }>(
+      "POST", this.base, "/v1/internal/attestation", this.token, { userId, ...input }, this.fetchImpl,
+    ).then((d) => d?.attestation ?? null);
+  }
+}
+
+export interface AttestationRecord {
+  ageStatus: string;
+  ageBand: string | null;
+  kycStatus: string;
+  kycReference: string | null;
+  updatedAt: string;
 }
 
 export function randomId(): string {

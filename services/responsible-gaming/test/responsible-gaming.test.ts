@@ -659,5 +659,23 @@ describe("http surface", () => {
     expect(Object.keys(a)).not.toContain("dateOfBirth");
     await app.close();
   });
+
+  it("serves an attestation read to the service only, for the operator console", async () => {
+    const { app } = await build();
+    const id = uuid();
+    await app.inject({
+      method: "POST", url: "/v1/internal/attestation", headers: service,
+      payload: { userId: id, ageStatus: "verified", kycReference: "vendor-ref-2" },
+    });
+    const res = await app.inject({ method: "GET", url: `/v1/internal/attestation/${id}`, headers: service });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().data.attestation).toMatchObject({ ageStatus: "verified", kycReference: "vendor-ref-2" });
+    // A player bearer header is not a service credential.
+    const denied = await app.inject({ method: "GET", url: `/v1/internal/attestation/${id}`, headers: { "x-user-id": id } });
+    expect(denied.statusCode).toBe(401);
+    const badId = await app.inject({ method: "GET", url: "/v1/internal/attestation/not-a-uuid", headers: service });
+    expect(badId.statusCode).toBe(400);
+    await app.close();
+  });
 });
 
