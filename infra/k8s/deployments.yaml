@@ -130,6 +130,11 @@ spec:
             configMapKeyRef:
               name: gp-config
               key: ADMIN_RISK_REDIS_URL
+        - name: RESPONSIBLE_GAMING_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: ADMIN_RISK_RESPONSIBLE_GAMING_URL
         - name: SEED_ADMIN_EMAIL
           valueFrom:
             secretKeyRef:

@@ -104,6 +104,7 @@ services:
       PAYMENT_URL: http://payment:3006
       PERSONALIZATION_URL: http://personalization:3023
       REDIS_URL: redis://redis:6379
+      RESPONSIBLE_GAMING_URL: http://responsible-gaming:3012
       SEED_ADMIN_EMAIL: ${SEED_ADMIN_EMAIL:?required}
       SEED_ADMIN_PASSWORD: ${SEED_ADMIN_PASSWORD:?required}
       SEED_ADMIN_TOTP_SECRET: ${SEED_ADMIN_TOTP_SECRET:?required}

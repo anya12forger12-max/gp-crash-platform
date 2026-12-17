@@ -1039,4 +1039,119 @@ describe("admin-risk-service", () => {
       expect(urls[0]).toBe(`http://auth:3001/internal/users/${id}/logout-all`);
     });
   });
+
+  describe("age/KYC attestation (operator path, proxied to responsible-gaming)", () => {
+    const USER_ID = "22222222-0000-4000-8000-00000000000a";
+    const okResponse = (data: unknown, status = 200): Response =>
+      ({ ok: status >= 200 && status < 300, status, json: async () => ({ success: true, data }) }) as unknown as Response;
+    const ATTESTATION = {
+      userId: USER_ID, ageStatus: "pending", ageBand: "adult", kycStatus: "unverified", kycReference: null,
+      updatedAt: "2026-12-17T00:00:00.000Z",
+    };
+    const buildAttestation = (fetchImpl?: typeof fetch) =>
+      buildAdminService({
+        env: { ...env, RESPONSIBLE_GAMING_URL: "http://responsible-gaming:3012" },
+        repo,
+        redis,
+        ...(fetchImpl ? { fetchImpl } : {}),
+        publish: async (type, payload) => {
+          published.push({ type, payload: payload as Record<string, unknown> });
+          return { streamKey: "", id: "" };
+        },
+      });
+
+    it("reads the current attestation and audits the view", async () => {
+      const calls: Array<{ url: string; init?: RequestInit }> = [];
+      const app = await buildAttestation((async (url: string | URL | Request, init?: RequestInit) => {
+        calls.push({ url: String(url), init });
+        return okResponse({ attestation: ATTESTATION });
+      }) as unknown as typeof fetch);
+      const seed = await seedAdmin(repo, { role: "support" });
+      const res = await app.inject({
+        method: "GET",
+        url: `/v1/admin/users/${USER_ID}/attestation`,
+        headers: { authorization: `Bearer ${tokenFor(seed.id, "support")}` },
+      });
+      expect(res.statusCode).toBe(200);
+      expect(res.json().data.attestation).toMatchObject({ ageStatus: "pending" });
+      expect(calls[0]?.url).toBe(`http://responsible-gaming:3012/v1/internal/attestation/${USER_ID}`);
+      const upstreamHeaders = calls[0]?.init?.headers as Record<string, string>;
+      expect(upstreamHeaders["x-service-token"]).toBe(env.SERVICE_TOKEN);
+      expect(upstreamHeaders.authorization).toBeUndefined();
+      expect(repo.auditLog.some((e) => e.action === "AGE_ATTESTATION_VIEW")).toBe(true);
+      await app.close();
+    });
+
+    it("records a verified outcome with step-up and audits before and after", async () => {
+      const calls: Array<{ url: string; init?: RequestInit }> = [];
+      const app = await buildAttestation((async (url: string | URL | Request, init?: RequestInit) => {
+        calls.push({ url: String(url), init });
+        if (init?.method === "GET") return okResponse({ attestation: ATTESTATION });
+        return okResponse({ attestation: { ...ATTESTATION, ageStatus: "verified", kycReference: "case-9" } });
+      }) as unknown as typeof fetch);
+      const seed = await seedAdmin(repo, { role: "risk" });
+      const res = await app.inject({
+        method: "POST",
+        url: `/v1/admin/users/${USER_ID}/attestation`,
+        headers: { authorization: `Bearer ${tokenFor(seed.id, "risk")}`, ...stepUp(seed) },
+        payload: { ageStatus: "verified", kycReference: "case-9" },
+      });
+      expect(res.statusCode).toBe(200);
+      expect(res.json().data.attestation.ageStatus).toBe("verified");
+      const write = calls.find((c) => c.init?.method === "POST");
+      expect(write?.url).toBe("http://responsible-gaming:3012/v1/internal/attestation");
+      expect(JSON.parse(String(write?.init?.body))).toMatchObject({ userId: USER_ID, ageStatus: "verified", kycReference: "case-9" });
+      const entry = repo.auditLog.find((e) => e.action === "AGE_ATTESTATION_SET");
+      expect(entry?.beforeState).toMatchObject({ ageStatus: "pending" });
+      expect(entry?.afterState).toMatchObject({ ageStatus: "verified", kycReference: "case-9" });
+      await app.close();
+    });
+
+    it("refuses the write without a step-up code", async () => {
+      const app = await buildAttestation();
+      const seed = await seedAdmin(repo, { role: "risk" });
+      const res = await app.inject({
+        method: "POST",
+        url: `/v1/admin/users/${USER_ID}/attestation`,
+        headers: { authorization: `Bearer ${tokenFor(seed.id, "risk")}` },
+        payload: { ageStatus: "verified" },
+      });
+      expect(res.statusCode).toBe(401);
+      expect(res.json().error.code).toBe("INVALID_OTP");
+      await app.close();
+    });
+
+    it("refuses a support role for the write and an invalid status", async () => {
+      const app = await buildAttestation();
+      const support = await seedAdmin(repo, { role: "support" });
+      const forbidden = await app.inject({
+        method: "POST",
+        url: `/v1/admin/users/${USER_ID}/attestation`,
+        headers: { authorization: `Bearer ${tokenFor(support.id, "support")}`, ...stepUp(support) },
+        payload: { ageStatus: "verified" },
+      });
+      expect(forbidden.statusCode).toBe(403);
+      const risk = await seedAdmin(repo, { role: "risk" });
+      const invalid = await app.inject({
+        method: "POST",
+        url: `/v1/admin/users/${USER_ID}/attestation`,
+        headers: { authorization: `Bearer ${tokenFor(risk.id, "risk")}`, ...stepUp(risk) },
+        payload: { ageStatus: "pending" },
+      });
+      expect(invalid.statusCode).toBe(400);
+      await app.close();
+    });
+
+    it("answers 503 when the responsible-gaming service is not configured", async () => {
+      const app = await build();
+      const seed = await seedAdmin(repo, { role: "superadmin" });
+      const res = await app.inject({
+        method: "GET",
+        url: `/v1/admin/users/${USER_ID}/attestation`,
+        headers: { authorization: `Bearer ${tokenFor(seed.id, "superadmin")}` },
+      });
+      expect(res.statusCode).toBe(503);
+      await app.close();
+    });
+  });
 });
