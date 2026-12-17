@@ -102,7 +102,17 @@ type RealtimeSocket = Socket<ServerToClient, ClientToServer>;
  * build-time value has to configure both REST and the socket.
  */
 const apiBase = (import.meta.env?.VITE_API_URL as string | undefined) ?? "";
-const defaultRealtimeUrl = apiBase || "http://localhost:8080";
+/**
+ * Without an explicit API origin, the socket must talk to the origin that
+ * served this bundle. Hardcoding `http://localhost:8080` is only right on the
+ * developer's machine: a WebView or a browser served from the platform edge
+ * dialled its own localhost instead of the gateway, so the live feed and bets
+ * silently never connected. The Vite dev server proxies /v1 and /ws to the
+ * gateway, so same-origin is correct there too; `VITE_API_URL` still wins for
+ * a Capacitor build that is not served by the gateway.
+ */
+const defaultRealtimeUrl =
+  apiBase || (typeof window !== "undefined" ? window.location.origin : "http://localhost:8080");
 
 /**
  * Where the realtime gateway lives.
