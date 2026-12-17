@@ -107,7 +107,10 @@ def schema_keys(svc):
         entries.append(current)
     # `APK_DOWNLOAD_URL: z` puts the dot on the next continuation line, so the
     # joined rule starts with `z .union(...)`, not `z.union(...)`.
-    return [(key, rule.rstrip(",")) for key, rule in entries if re.match(r"^z\s*\.", rule.lstrip())]
+    # `envBoolean(default)` is the local helper for boolean env flags: it is
+    # still a zod rule, so it must not be dropped from the generated stack.
+    return [(key, rule.rstrip(",")) for key, rule in entries
+            if re.match(r"^z\s*\.", rule.lstrip()) or rule.startswith("envBoolean(")]
 
 def numeric_default(expr):
     """Evaluate the plain integer arithmetic JS uses in schema defaults.
@@ -174,6 +177,11 @@ def value_for(key, rule):
         return "${" + key + ":-}"
     if key in LOCAL_REQUIRED_ENV:
         return "${" + key + ":?required}"
+    # `envBoolean(false)` carries its default as the argument; the generic
+    # `.default(...)` patterns below never see it.
+    em = re.match(r"envBoolean\(\s*(true|false)\s*\)", rule)
+    if em:
+        return em.group(1)
     if key.endswith("_URL"):
         # `OTA_URL` names the `ota` service; the constant is upper case and the
         # service name is not, so a plain lookup misses every one of them
