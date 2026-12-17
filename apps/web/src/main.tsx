@@ -4,6 +4,7 @@ import { AppProviders } from "./app/providers.js";
 import { AppRouter } from "./app/router.js";
 import { ErrorBoundary } from "./components/error-boundary.js";
 import { bindApi } from "./api/client.js";
+import { bootstrapApiBase, loadApiBase } from "./api/config.js";
 import { initReferralCapture } from "./features/referral/referral-capture.js";
 import { store, hydrateClientState } from "./app/store.js";
 // tokens first so component styles can reference the custom properties
@@ -29,12 +30,20 @@ void hydrateClientState();
 const el = document.getElementById("root");
 if (!el) throw new Error("#root missing from index.html");
 
-createRoot(el).render(
-  <StrictMode>
-    <ErrorBoundary>
-      <AppProviders>
-        <AppRouter />
-      </AppProviders>
-    </ErrorBoundary>
-  </StrictMode>,
-);
+void (async () => {
+  // The gateway origin must be final before the first request or socket
+  // connection: an APK applies its saved override, then refreshes the
+  // published tunnel pointer (a no-op for the same-origin web build).
+  await loadApiBase();
+  await bootstrapApiBase();
+
+  createRoot(el).render(
+    <StrictMode>
+      <ErrorBoundary>
+        <AppProviders>
+          <AppRouter />
+        </AppProviders>
+      </ErrorBoundary>
+    </StrictMode>,
+  );
+})();

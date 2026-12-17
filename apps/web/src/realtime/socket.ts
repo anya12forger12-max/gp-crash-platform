@@ -17,6 +17,7 @@
 
 import { io, type Socket } from "socket.io-client";
 import { uuidV4, type PokerTableSnapshot } from "../api/client.js";
+import { getApiBase } from "../api/config.js";
 import type { AppDispatch, RootState } from "../app/store.js";
 import {
   balanceUpdated,
@@ -101,7 +102,6 @@ type RealtimeSocket = Socket<ServerToClient, ClientToServer>;
  * and chat, the live feed and notifications never connected either. One
  * build-time value has to configure both REST and the socket.
  */
-const apiBase = (import.meta.env?.VITE_API_URL as string | undefined) ?? "";
 /**
  * Without an explicit API origin, the socket must talk to the origin that
  * served this bundle. Hardcoding `http://localhost:8080` is only right on the
@@ -110,9 +110,13 @@ const apiBase = (import.meta.env?.VITE_API_URL as string | undefined) ?? "";
  * silently never connected. The Vite dev server proxies /v1 and /ws to the
  * gateway, so same-origin is correct there too; `VITE_API_URL` still wins for
  * a Capacitor build that is not served by the gateway.
+ *
+ * Read lazily: the APK refreshes its gateway origin at boot (api/config.ts)
+ * after this module is evaluated, and the socket must follow that value.
  */
-const defaultRealtimeUrl =
-  apiBase || (typeof window !== "undefined" ? window.location.origin : "http://localhost:8080");
+function defaultRealtimeUrl(): string {
+  return getApiBase() || (typeof window !== "undefined" ? window.location.origin : "http://localhost:8080");
+}
 
 /**
  * Where the realtime gateway lives.
@@ -130,7 +134,9 @@ export const realtimeConfig = {
   // optional override into an empty socket URL/path, so OTA and APK builds
   // with no VITE_REALTIME_* config silently had no live feed. Treat empty as
   // unset too, matching the documented defaults.
-  url: (import.meta.env?.VITE_REALTIME_URL as string | undefined) || defaultRealtimeUrl,
+  get url(): string {
+    return (import.meta.env?.VITE_REALTIME_URL as string | undefined) || defaultRealtimeUrl();
+  },
   path: (import.meta.env?.VITE_REALTIME_PATH as string | undefined) || "/ws",
 } as const;
 

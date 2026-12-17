@@ -1,12 +1,16 @@
 import { sessionRevoked } from "../app/store.js";
 import type { RootState, AppDispatch } from "../app/store.js";
+import { getApiBase } from "./config.js";
 
 /**
  * Thin fetch wrapper against the api-gateway (02_API.md). The gateway verifies
  * the player JWT and injects X-User-Id / X-Device-Id / X-User-Role downstream, so
  * this client only has to present the bearer token.
+ *
+ * The base is read per request from the runtime config, not frozen at module
+ * load: an APK refreshes its gateway origin at boot and a saved override must
+ * apply to REST and the socket together.
  */
-const BASE = import.meta.env.VITE_API_URL ?? "";
 
 export class ApiError extends Error {
   constructor(
@@ -174,7 +178,7 @@ export async function api<T>(path: string, opts: RequestOptions = {}): Promise<T
     ? opts.body as Record<string, unknown>
     : undefined;
   const idempotencyKey = bodyRecord?.idempotencyKey;
-  const res = await fetch(`${BASE}${path}`, {
+  const res = await fetch(`${getApiBase()}${path}`, {
     method: opts.method ?? "GET",
     headers: {
       // Fastify rejects `content-type: application/json` with an empty body
@@ -240,7 +244,7 @@ export async function api<T>(path: string, opts: RequestOptions = {}): Promise<T
    * the emulator). Fail here, where the cause is knowable.
    */
   if (parsed.success !== true || !("data" in parsed)) {
-    const where = `${BASE || globalThis.location?.origin || "same-origin"}${path}`;
+    const where = `${getApiBase() || globalThis.location?.origin || "same-origin"}${path}`;
     throw new ApiError(
       res.status,
       "INVALID_RESPONSE",
