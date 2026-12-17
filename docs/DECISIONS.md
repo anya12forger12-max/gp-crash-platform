@@ -1359,3 +1359,21 @@ Three go/no-go decisions resolved:
 - **G6 and G7 are unmet, not merely documented.** Concrete attempts, backoff,
   reconciliation window, dead-letter owner, and the operator identifier scheme
   are still required before the spec or runtime can change.
+
+## APK gateway pointer and operator age attestation (2026-12-17)
+- **A native APK refreshes its gateway origin at boot from the published
+  pointer** (`gateway-url.txt` on the public `apk-release` branch), because a
+  Quick Tunnel origin changes on every restart and a baked URL strands every
+  installed app. The fetched value is never persisted, a value saved in
+  Settings always wins, local debug origins are never replaced, and a
+  same-origin web build (no `VITE_API_URL`) never consults the pointer at all --
+  remote content must not be able to redirect the API origin of a page the
+  platform itself serves. This ports the mechanism the published APK already
+  used to main.
+- **Operator attestation is a recorded outcome, not verification.** Until an
+  age-verification vendor is contracted (TODO_HUMAN B4), admin-risk exposes the
+  responsible-gaming internal attestation read/write to RBAC-checked operators
+  (support reads; risk/superadmin writes with step-up TOTP and the
+  hash-chained audit trail). The platform's `AGE_UNVERIFIED` gate stays the
+  enforcement point, and no route sets `verified` from a player-supplied date
+  of birth.

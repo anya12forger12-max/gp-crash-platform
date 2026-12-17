@@ -1,11 +1,12 @@
 import { useDispatch, useSelector } from "react-redux";
-import { Button, Card, SectionTitle, Badge } from "@gp/ui";
+import { Button, Card, Input, SectionTitle, Badge } from "@gp/ui";
 import { LogOut, Copy, Check } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import type { AppDispatch, RootState } from "../../app/store.js";
 import { logoutSession } from "../../lib/logout.js";
 import { endpoints } from "../../api/client.js";
+import { getApiBase, saveApiBase } from "../../api/config.js";
 import { ThemeSettings, MotionSettings, MultiplierLegend } from "./theme-settings.js";
 
 export function SettingsScreen() {
@@ -15,6 +16,28 @@ export function SettingsScreen() {
   const [confirmLogout, setConfirmLogout] = useState(false);
   const [copied, setCopied] = useState(false);
   const [referralCode, setReferralCode] = useState<string | null>(null);
+  const [gateway, setGateway] = useState(getApiBase());
+  const [gatewayMsg, setGatewayMsg] = useState<string | null>(null);
+  const [gatewayErr, setGatewayErr] = useState<string | null>(null);
+  const saveGateway = async () => {
+    setGatewayMsg(null);
+    setGatewayErr(null);
+    try {
+      // An empty field clears nothing: validateApiBase refuses it, and the
+      // same-origin/default origin stays in place.
+      const ok = await saveApiBase(gateway);
+      if (!ok) {
+        setGatewayErr("Enter an http(s) origin, for example https://gateway.example.com");
+        return;
+      }
+      setGatewayMsg("Saved. Reloading to reconnect…");
+      // REST reads the origin per request, but the open socket is bound to the
+      // old one; a reload reconnects both against the saved value.
+      setTimeout(() => window.location.reload(), 800);
+    } catch {
+      setGatewayErr("Could not save the gateway on this device.");
+    }
+  };
 
   // The code uses a dedicated alphabet and is issued by the referral service;
   // deriving it from the username used to show players a code that could never
@@ -83,6 +106,25 @@ export function SettingsScreen() {
         <SectionTitle>App</SectionTitle>
         <Row label="Version" value={import.meta.env.VITE_APP_VERSION ?? "1.0.0"} />
         <Row label="Theme" value={theme} />
+      </Card>
+
+      <Card className="flex flex-col gap-3 p-3">
+        <SectionTitle>Connection</SectionTitle>
+        <p className="text-[var(--text-sm)] leading-relaxed text-[var(--text-muted)]">
+          Address of the game server. The app checks the published address at startup; saving a custom
+          value here overrides it permanently. Use <code>https://</code> for an installed app.
+        </p>
+        <Input
+          label="Gateway URL"
+          value={gateway}
+          onChange={(e) => setGateway(e.target.value)}
+          placeholder="https://gateway.example.com"
+          error={gatewayErr ?? undefined}
+          success={gatewayMsg ?? undefined}
+        />
+        <div className="flex flex-wrap gap-2">
+          <Button size="sm" onClick={() => void saveGateway()}>Save gateway</Button>
+        </div>
       </Card>
 
       <Card className="flex flex-col gap-2 p-3">
