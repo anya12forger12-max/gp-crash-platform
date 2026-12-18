@@ -146,10 +146,26 @@ export async function bootstrapApiBase(
 
   if (typeof fetchImpl !== "function") return current;
 
+  /**
+   * `cache: "no-store"` bypasses the browser cache, not a CDN. The pointer host
+   * may cache the file for minutes, so a boot right after a tunnel rotation can
+   * read the previous (now dead) origin and stay stranded until the next boot.
+   * A timestamp makes each boot a distinct cache key; a host that ignores the
+   * query serves exactly the same file as before.
+   */
+  let requestUrl = indexUrl;
+  try {
+    const url = new URL(indexUrl);
+    url.searchParams.set("ts", String(Date.now()));
+    requestUrl = url.toString();
+  } catch {
+    // keep the pointer as given
+  }
+
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), GATEWAY_INDEX_TIMEOUT_MS);
   try {
-    const res = await fetchImpl(indexUrl, {
+    const res = await fetchImpl(requestUrl, {
       cache: "no-store",
       credentials: "omit",
       signal: controller.signal,

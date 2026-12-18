@@ -114,8 +114,12 @@ describe("published gateway bootstrap", () => {
     const fetchMock = vi.fn(async () => response("https://moved.example.test/\n"));
 
     expect(await bootstrapApiBase(fetchMock, pointerUrl)).toBe("https://moved.example.test");
+    // A timestamp defeats a CDN-cached pointer (a restart right after a tunnel
+    // rotation must not read yesterday's origin), while the path is unchanged.
+    const requested = String(fetchMock.mock.calls[0]?.[0] ?? "");
+    expect(requested).toMatch(/^https:\/\/gateway\.example\.test\/gateway-url\.txt\?ts=\d+$/);
     expect(fetchMock).toHaveBeenCalledWith(
-      pointerUrl,
+      requested,
       expect.objectContaining({ cache: "no-store", credentials: "omit" }),
     );
     expect(getApiBase()).toBe("https://moved.example.test");
