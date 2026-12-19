@@ -147,7 +147,19 @@ export async function buildHistoryService(deps: HistoryAppDeps): Promise<Fastify
   });
 
   // ---- GET /v1/history/bets/:id ----
+  /**
+   * The column is a uuid, so an arbitrary path segment reached Postgres and
+   * came back as a 500 (invalid input syntax for uuid) instead of "not found".
+   * A malformed id cannot name a bet; answering 404 keeps the route from
+   * confirming anything about ids that do exist. The shape is checked
+   * permissively (not zod's RFC-strict uuid) because the platform also mints
+   * sha-derived ids with arbitrary version/variant nibbles.
+   */
+  const BET_ID_SHAPE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
   app.get<{ Params: { id: string } }>("/v1/history/bets/:id", { preHandler: requireUser }, async (req, reply) => {
+    if (!BET_ID_SHAPE.test(req.params.id)) {
+      return deny(reply, 404, ERROR_CODES.NOT_FOUND, "bet not found");
+    }
     const row = await repo.findBet(req.params.id);
     // 404 for another user's bet rather than 403: do not confirm it exists
     if (!row || row.userId !== req.history!.userId) {
