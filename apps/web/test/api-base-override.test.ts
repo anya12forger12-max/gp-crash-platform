@@ -1,4 +1,4 @@
-// @vitest-environment jsdom
+// @vitest-environment node
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
 /**
@@ -103,21 +103,38 @@ describe("saving a gateway", () => {
   });
 });
 
+const signer = await (async () => {
+  const pair = await crypto.subtle.generateKey(
+    { name: "RSASSA-PKCS1-v1_5", modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: "SHA-256" },
+    true,
+    ["sign", "verify"],
+  );
+  const spki = new Uint8Array(await crypto.subtle.exportKey("spki", pair.publicKey));
+  const publicKeyB64 = Buffer.from(spki).toString("base64");
+  const sign = async (url: string): Promise<string> => {
+    const sig = new Uint8Array(
+      await crypto.subtle.sign({ name: "RSASSA-PKCS1-v1_5" }, pair.privateKey, new TextEncoder().encode(url)),
+    );
+    return JSON.stringify({ url, sig: Buffer.from(sig).toString("base64") });
+  };
+  return { publicKeyB64, sign };
+})();
+
 describe("published gateway bootstrap", () => {
-  const pointerUrl = "https://gateway.example.test/gateway-url.txt";
+  const pointerUrl = "https://gateway.example.test/gateway-url.json";
 
   function response(text: string, ok = true): Response {
     return { ok, text: async () => text } as Response;
   }
 
-  it("refreshes an un-overridden release build without persisting the pointer", async () => {
-    const fetchMock = vi.fn(async () => response("https://moved.example.test/\n"));
+  it("refreshes an un-overridden release build from a signed pointer, without persisting it", async () => {
+    const fetchMock = vi.fn(async () => response(await signer.sign("https://moved.example.test")));
 
-    expect(await bootstrapApiBase(fetchMock, pointerUrl)).toBe("https://moved.example.test");
+    expect(await bootstrapApiBase(fetchMock, pointerUrl, signer.publicKeyB64)).toBe("https://moved.example.test");
     // A timestamp defeats a CDN-cached pointer (a restart right after a tunnel
     // rotation must not read yesterday's origin), while the path is unchanged.
     const requested = String(fetchMock.mock.calls[0]?.[0] ?? "");
-    expect(requested).toMatch(/^https:\/\/gateway\.example\.test\/gateway-url\.txt\?ts=\d+$/);
+    expect(requested).toMatch(/^https:\/\/gateway\.example\.test\/gateway-url\.json\?ts=\d+$/);
     expect(fetchMock).toHaveBeenCalledWith(
       requested,
       expect.objectContaining({ cache: "no-store", credentials: "omit" }),
@@ -126,32 +143,55 @@ describe("published gateway bootstrap", () => {
     expect(bridge.storageSet).not.toHaveBeenCalled();
   });
 
+  it("refuses a well-formed pointer signed by another key", async () => {
+    // Without this, anyone able to write the pointer file could redirect the
+    // app's API origin -- and its bearer tokens -- to their own server.
+    const other = await crypto.subtle.generateKey(
+      { name: "RSASSA-PKCS1-v1_5", modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: "SHA-256" },
+      true,
+      ["sign"],
+    );
+    const url = "https://evil.example.test";
+    const sig = new Uint8Array(
+      await crypto.subtle.sign({ name: "RSASSA-PKCS1-v1_5" }, other.privateKey, new TextEncoder().encode(url)),
+    );
+    const fetchMock = vi.fn(async () => response(JSON.stringify({ url, sig: Buffer.from(sig).toString("base64") })));
+
+    expect(await bootstrapApiBase(fetchMock, pointerUrl, signer.publicKeyB64)).toBe(initial);
+    expect(getApiBase()).toBe(initial);
+  });
+
   it("never overrides a gateway the player saved in Settings", async () => {
     bridge.storageGet.mockResolvedValue("https://manual.example.test");
     // Boot order in main.tsx: apply the saved value, then refresh the pointer.
     expect(await loadApiBase()).toBe("https://manual.example.test");
-    const fetchMock = vi.fn(async () => response("https://moved.example.test"));
+    const fetchMock = vi.fn(async () => response(await signer.sign("https://moved.example.test")));
 
-    expect(await bootstrapApiBase(fetchMock, pointerUrl)).toBe("https://manual.example.test");
+    expect(await bootstrapApiBase(fetchMock, pointerUrl, signer.publicKeyB64)).toBe("https://manual.example.test");
     expect(fetchMock).not.toHaveBeenCalled();
     expect(getApiBase()).toBe("https://manual.example.test");
   });
 
   it("keeps the current gateway when the pointer fails or is malformed", async () => {
     const failed = vi.fn(async () => response("not found", false));
-    expect(await bootstrapApiBase(failed, pointerUrl)).toBe(initial);
+    expect(await bootstrapApiBase(failed, pointerUrl, signer.publicKeyB64)).toBe(initial);
     expect(getApiBase()).toBe(initial);
 
-    const malformed = vi.fn(async () => response("<html>error</html>\nhttps://moved.example.test"));
-    expect(await bootstrapApiBase(malformed, pointerUrl)).toBe(initial);
+    const malformed = vi.fn(async () => response("<html>error</html>"));
+    expect(await bootstrapApiBase(malformed, pointerUrl, signer.publicKeyB64)).toBe(initial);
+    expect(getApiBase()).toBe(initial);
+
+    // An unsigned plain URL (the old format) is no longer accepted.
+    const unsigned = vi.fn(async () => response("https://moved.example.test"));
+    expect(await bootstrapApiBase(unsigned, pointerUrl, signer.publicKeyB64)).toBe(initial);
     expect(getApiBase()).toBe(initial);
   });
 
   it("keeps a local debug gateway instead of switching to the public one", async () => {
     expect(setApiBase("http://10.0.2.2:8080")).toBe(true);
-    const fetchMock = vi.fn(async () => response("https://moved.example.test"));
+    const fetchMock = vi.fn(async () => response(await signer.sign("https://moved.example.test")));
 
-    expect(await bootstrapApiBase(fetchMock, pointerUrl)).toBe("http://10.0.2.2:8080");
+    expect(await bootstrapApiBase(fetchMock, pointerUrl, signer.publicKeyB64)).toBe("http://10.0.2.2:8080");
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
@@ -160,9 +200,9 @@ describe("published gateway bootstrap", () => {
     // remote content must not be able to redirect its API origin.
     vi.resetModules();
     const fresh = await import("../src/api/config.js");
-    const fetchMock = vi.fn(async () => response("https://moved.example.test"));
+    const fetchMock = vi.fn(async () => response(await signer.sign("https://moved.example.test")));
 
-    expect(await fresh.bootstrapApiBase(fetchMock, pointerUrl)).toBe("");
+    expect(await fresh.bootstrapApiBase(fetchMock, pointerUrl, signer.publicKeyB64)).toBe("");
     expect(fetchMock).not.toHaveBeenCalled();
   });
 });
