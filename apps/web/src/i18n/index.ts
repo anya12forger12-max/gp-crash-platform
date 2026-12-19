@@ -37,8 +37,12 @@ export function formatNumber(value: number, options?: Intl.NumberFormatOptions):
   return new Intl.NumberFormat(current === "hi" ? "hi-IN" : current === "te" ? "te-IN" : "en-IN", options).format(value);
 }
 
+/**
+ * Play-money amounts are credits, not a fiat currency: formatting them with
+ * `style: "currency"` and INR put a rupee sign on a simulated balance.
+ */
 export function formatCurrency(value: number): string {
-  return new Intl.NumberFormat(current === "hi" ? "hi-IN" : current === "te" ? "te-IN" : "en-IN", { style: "currency", currency: "INR" }).format(value);
+  return `${formatNumber(value, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} credits`;
 }
 
 export function formatDate(value: Date | string): string {

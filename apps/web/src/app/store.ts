@@ -167,7 +167,8 @@ const initialState: AuthState = {
   accessToken: storedTokens?.accessToken ?? null,
   refreshToken: storedTokens?.refreshToken ?? null,
   balance: "0",
-  currency: "₹",
+  // Play-money product: balances are credits, never a fiat currency.
+  currency: "credits",
   vipTier: "Bronze",
   online: typeof navigator === "undefined" ? true : navigator.onLine,
   theme: readStoredTheme(),
