@@ -7,6 +7,7 @@ import { buildRealtimeService } from "../../services/realtime/src/app.js";
 import { SERVER_EVENTS, CLIENT_EVENTS } from "../../services/realtime/src/realtime.js";
 import { EventBus } from "../../packages/event-bus/src/index.js";
 import { realtimeEnvSchema } from "../../services/realtime/src/env.js";
+import { JWT_AUDIENCE, JWT_ISSUER } from "@gp/shared-types";
 
 /**
  * The realtime service, driven by a real Socket.io client.
@@ -48,7 +49,7 @@ const JWT_SECRET = "integration-realtime-jwt-0123456789";
  */
 const accessToken = (sub: string, ttl = "15m"): string =>
   jwt.sign({ type: "access", role: "player", deviceId: "dev-1" }, JWT_SECRET, {
-    algorithm: "HS256", subject: sub, issuer: "gp-auth", expiresIn: ttl,
+    algorithm: "HS256", subject: sub, issuer: JWT_ISSUER, audience: JWT_AUDIENCE, expiresIn: ttl,
   });
 const PLAYER = "aaaaaaaa-1111-4111-8111-aaaaaaaa1111";
 const OTHER = "bbbbbbbb-2222-4222-8222-bbbbbbbb2222";
@@ -547,7 +548,12 @@ describe("a real Socket.io client against the realtime service", () => {
         8000,
       );
       const check = () => {
-        const hit = seen.find((e) => e.event === SERVER_EVENTS.roundTick);
+        // Match the round we published: the crash engine in this same process
+        // also emits ticks for its live round, and taking the first tick seen
+        // asserted on whichever round happened to arrive first.
+        const hit = seen.find(
+          (e) => e.event === SERVER_EVENTS.roundTick && (e.payload as { roundId?: string }).roundId === roundId,
+        );
         if (hit) {
           clearTimeout(timer);
           resolve(hit.payload as { roundId?: string; multiplier?: string });
