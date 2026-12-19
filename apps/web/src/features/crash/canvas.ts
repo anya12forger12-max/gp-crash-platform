@@ -312,7 +312,7 @@ export class CrashRenderer {
     }
   }
 
-  /** Floating "+₹payout @ 1.85x" that rises from the curve at the cash-out point. */
+  /** Floating "+<payout> @ 1.85x" that rises from the curve at the cash-out point. */
   cashout(payout: string, multiplier: number, atElapsed: number, maxElapsed: number): void {
     const app = this.app;
     if (!app) return;

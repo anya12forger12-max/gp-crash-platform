@@ -102,7 +102,7 @@ export function VipScreen() {
               <li key={t.id} className={["flex items-center justify-between gap-2 py-2", t.id === status.tier.id ? "font-bold text-[var(--warning)]" : ""].join(" ")}>
                 <span>{t.name}{t.id === status.tier.id ? " (current)" : ""}</span>
                 <span className="text-right text-[var(--text-xs)]">
-                  <Money value={t.minWager} size="sm" sign="none" /> · {t.rakebackPercent}% · {t.loyaltyCoinRate}/₹
+                  <Money value={t.minWager} size="sm" sign="none" /> · {t.rakebackPercent}% · {t.loyaltyCoinRate} credit
                 </span>
               </li>
             ))}

@@ -20,10 +20,6 @@ import { MotionPage } from "../motion/index.js";
 // chat panels from every other route's startup work.
 const CrashScreen = lazy(() => import("../features/crash/crash-screen.js").then(m => ({ default: m.CrashScreen })));
 const WalletScreen = lazy(() => import("../features/wallet/wallet-screen.js").then(m => ({ default: m.WalletScreen })));
-const CryptoDepositScreen = lazy(() => import("../features/wallet/payments-screens.js").then(m => ({ default: m.CryptoDepositScreen })));
-const FiatDepositScreen = lazy(() => import("../features/wallet/payments-screens.js").then(m => ({ default: m.FiatDepositScreen })));
-const WithdrawScreen = lazy(() => import("../features/wallet/payments-screens.js").then(m => ({ default: m.WithdrawScreen })));
-const PaymentStatusScreen = lazy(() => import("../features/wallet/payments-screens.js").then(m => ({ default: m.PaymentStatusScreen })));
 const HistoryScreen = lazy(() => import("../features/history/history-screen.js").then(m => ({ default: m.HistoryScreen })));
 const HistoryDetailScreen = lazy(() => import("../features/history/history-screen.js").then(m => ({ default: m.HistoryDetailScreen })));
 const ProfileScreen = lazy(() => import("../features/profile/profile-screen.js").then(m => ({ default: m.ProfileScreen })));
@@ -137,10 +133,6 @@ export function AppRouter() {
                     <Route path="/personalization" element={<PersonalizationCenter />} />
                     <Route path="/rewards" element={<RewardsScreen />} />
                     <Route path="/promotions" element={<PromotionsScreen />} />
-                    <Route path="/wallet/deposit/crypto" element={<CryptoDepositScreen />} />
-                    <Route path="/wallet/deposit/fiat" element={<FiatDepositScreen />} />
-                    <Route path="/wallet/withdraw" element={<WithdrawScreen />} />
-                    <Route path="/payments/:id" element={<PaymentStatusScreen />} />
                     <Route path="*" element={<Navigate to="/" replace />} />
                   </Routes>
                 </Suspense>

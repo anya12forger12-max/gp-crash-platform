@@ -386,7 +386,7 @@ function RewardsScene({ glow }: { glow: string }) {
       {[260, 460, 1140, 1340].map((x, i) => (
         <g key={x} className="cine-pulse" transform={`translate(${x} ${300 + i * 130})`}>
           <circle r="46" fill="color-mix(in srgb, var(--brand-gold) 18%, var(--brand-void))" stroke="var(--brand-gold)" strokeWidth="5" />
-          <text y="12" textAnchor="middle" fill="var(--brand-gold)" fontSize="34" fontFamily="Space Grotesk, sans-serif">₹</text>
+          <text y="12" textAnchor="middle" fill="var(--brand-gold)" fontSize="34" fontFamily="Space Grotesk, sans-serif">◆</text>
         </g>
       ))}
     </>

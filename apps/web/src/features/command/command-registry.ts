@@ -75,7 +75,7 @@ export const COMMANDS: readonly CommandDefinition[] = [
     description: "View demo credit balance, transactions and payments.",
     category: "Account",
     phrases: ["open wallet", "wallet", "my wallet", "balance", "demo credits"],
-    keywords: ["credits", "transactions", "deposit", "withdraw"],
+    keywords: ["credits", "transactions", "history", "balance"],
     route: "/wallet",
   },
   {
