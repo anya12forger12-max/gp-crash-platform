@@ -391,14 +391,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               <Money value={balance} currency={currency} size="sm" sign="none" />
             </button>
 
-            <button
-              type="button"
-              onClick={() => navigate("/wallet/deposit/crypto")}
-              className="hidden h-11 shrink-0 rounded-[var(--radius-chip)] bg-[var(--grad-gold)] px-4 font-display text-[var(--text-sm)] font-bold text-[#241a06] transition-transform duration-press hover:-translate-y-0.5 active:translate-y-0 xl:block"
-            >
-              Add credits
-            </button>
-
             <NotificationBell onOpen={() => setNotificationsOpen(true)} expanded={notificationsOpen} />
 
             <button
