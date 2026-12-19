@@ -32,7 +32,7 @@ process.on("SIGTERM", () => void shutdown());
 process.on("SIGINT", () => void shutdown());
 
 try {
-  await app.listen({ port: env.PORT, host: "0.0.0.0" });
+  await app.listen({ port: env.PORT, host: process.env.HOST ?? "0.0.0.0" });
   app.log.info({ port: env.PORT }, "personalization service listening");
 } catch (error) {
   app.log.error({ error }, "failed to start");

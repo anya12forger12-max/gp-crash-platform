@@ -26,7 +26,7 @@ const app = await buildAuthService({
 
 const start = async () => {
   try {
-    await app.listen({ port: PORT, host: "0.0.0.0" });
+    await app.listen({ port: PORT, host: process.env.HOST ?? "0.0.0.0" });
   } catch (e) {
     app.log.fatal(e, "auth service failed to start");
     await app.close();

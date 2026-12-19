@@ -38,7 +38,7 @@ process.on("SIGTERM", () => void shutdown("SIGTERM"));
 process.on("SIGINT", () => void shutdown("SIGINT"));
 
 try {
-  await app.listen({ port: PORT, host: "0.0.0.0" });
+  await app.listen({ port: PORT, host: process.env.HOST ?? "0.0.0.0" });
   app.log.info({ port: PORT, entryFeeCap: env.ENTRY_FEE_CAP }, "tournaments service listening");
 } catch (err) {
   app.log.error({ err }, "tournaments service failed to start");

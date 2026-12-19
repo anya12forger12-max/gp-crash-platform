@@ -74,7 +74,7 @@ const stopConsuming = await bus.subscribe(
 
 const start = async () => {
   try {
-    await app.listen({ port: PORT, host: "0.0.0.0" });
+    await app.listen({ port: PORT, host: process.env.HOST ?? "0.0.0.0" });
     await engine.start();
   } catch (e) {
     app.log.fatal(e, "game service failed to start");
