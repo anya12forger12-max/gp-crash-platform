@@ -29,7 +29,7 @@ process.on("SIGTERM", () => void shutdown());
 process.on("SIGINT", () => void shutdown());
 
 try {
-  await app.listen({ port: env.PORT, host: "0.0.0.0" });
+  await app.listen({ port: env.PORT, host: process.env.HOST ?? "0.0.0.0" });
   app.log.info({ port: env.PORT }, "responsible gaming service listening");
 } catch (err) {
   app.log.error({ err }, "failed to start");

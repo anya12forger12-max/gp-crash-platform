@@ -74,7 +74,7 @@ process.on("SIGTERM", () => void stop());
 process.on("SIGINT", () => void stop());
 
 try {
-  await app.listen({ port: env.PORT, host: "0.0.0.0" });
+  await app.listen({ port: env.PORT, host: process.env.HOST ?? "0.0.0.0" });
 } catch (err) {
   app.log.error({ err }, "promotions service failed to start");
   await pool.end().catch(() => undefined);

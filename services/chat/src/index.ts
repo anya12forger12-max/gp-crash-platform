@@ -9,7 +9,7 @@ const app = await buildChatService(env);
 
 const start = async () => {
   try {
-    await app.listen({ port: env.PORT, host: "0.0.0.0" });
+    await app.listen({ port: env.PORT, host: process.env.HOST ?? "0.0.0.0" });
     app.log.info(`chat service listening on port ${env.PORT}`);
   } catch (err) {
     app.log.error(err, "chat service failed to start");
