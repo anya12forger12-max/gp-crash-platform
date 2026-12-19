@@ -101,11 +101,69 @@ export async function loadApiBase(): Promise<string> {
  * A value the player saved in Settings is an explicit override and always wins.
  */
 export const GATEWAY_INDEX_URL =
-  (import.meta.env.VITE_GATEWAY_INDEX_URL as string | undefined) ??
-  "https://raw.githubusercontent.com/anya12forger12-max/aviator-crash/apk-release/gateway-url.txt";
+  (import.meta.env.VITE_GATEWAY_INDEX_URL as string | undefined) ||
+  "https://raw.githubusercontent.com/anya12forger12-max/aviator-crash/apk-release/gateway-url.json";
+
+/**
+ * The pointer is signed with an RSA key (RSASSA-PKCS1-v1_5, SHA-256); this is
+ * the public half.
+ *
+ * An unsigned pointer made the API origin depend on whoever controls the
+ * hosting repo or the CDN in front of it: a compromise there would silently
+ * redirect every installed app's bearer tokens to another origin. The app now
+ * applies a pointer only when its signature verifies against this key, so
+ * publishing a different URL is not enough -- the signing key, which lives
+ * outside the repositories, is required too.
+ */
+export const GATEWAY_POINTER_PUBLIC_KEY =
+  (import.meta.env.VITE_GATEWAY_POINTER_PUBLIC_KEY as string | undefined) ||
+  "MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAwmopJ/EhIG1OYtx0xkkKepghVd/HHL9FILrYKJtMfFnSUe6prngFmg8wnWhGmU2iNNOkyCB4mDz9zG+kGuWPL3JbVPgN4NXl8uSX8zWabQuIFa1tnALKRvKuRk/51T2TZafFme1AVVH7OgFWM8hIa9U5UQcfvzWQWFljGTA1hN3EU7TX3ndTydbLKhSccxvy2zVF5puIKc+e1eNCwzMAMl1KU8htDK0ZjBAc6DhZXgGUS2Nll8Nhjo/tLthiGqmkypChwUFXwIEf385MnjysDhEyLv2gqB6mQkJErOZDjZZfTp6oE6bVv63o/HViaXe2GbR7RCfitr/GLdoCKosSy1Jgd3zDRePkWB21iUXFsLxMgi+vRHR2mQzeKVZ/iywPnZsAj95FLKdjfVa89sWlCRHrEQMj+U3eO/APRmb34Wwv8VIVifeU+DryU2MZ8ZCWAuYRx+/vj6iP/KWkktCZh4bPHaSjLi/NSyXpeidKflh/oSV94TnujEpnKnJX7tSzAgMBAAE=";
 
 const GATEWAY_INDEX_TIMEOUT_MS = 3000;
 const GATEWAY_INDEX_MAX_BYTES = 4096;
+
+function base64Bytes(value: string): Uint8Array {
+  const binary = atob(value.trim());
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+  return bytes;
+}
+
+/**
+ * Verify a signed pointer and return its URL, or null.
+ *
+ * The signed message is the exact URL string, so extra whitespace or a second
+ * URL in the payload cannot ride along. Any parse, import or verify failure is
+ * a refusal: an unverifiable pointer leaves the current origin untouched.
+ */
+export async function verifyGatewayPointer(
+  text: string,
+  publicKeyB64: string = GATEWAY_POINTER_PUBLIC_KEY,
+  subtle: SubtleCrypto | undefined = globalThis.crypto?.subtle,
+): Promise<string | null> {
+  try {
+    const parsed = JSON.parse(text) as { url?: unknown; sig?: unknown };
+    if (typeof parsed.url !== "string" || typeof parsed.sig !== "string") return null;
+    if (!parsed.url || /\s/.test(parsed.url)) return null;
+    if (!subtle) return null;
+    const key = await subtle.importKey(
+      "spki",
+      base64Bytes(publicKeyB64),
+      { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" },
+      false,
+      ["verify"],
+    );
+    const ok = await subtle.verify(
+      { name: "RSASSA-PKCS1-v1_5" },
+      key,
+      base64Bytes(parsed.sig),
+      new TextEncoder().encode(parsed.url),
+    );
+    return ok ? parsed.url : null;
+  } catch {
+    return null;
+  }
+}
 
 type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
 
@@ -129,6 +187,7 @@ function isLocalDebugOrigin(value: string): boolean {
 export async function bootstrapApiBase(
   fetchImpl: FetchLike = globalThis.fetch,
   indexUrl: string = GATEWAY_INDEX_URL,
+  publicKeyB64: string = GATEWAY_POINTER_PUBLIC_KEY,
 ): Promise<string> {
   // A local emulator/debug APK must keep talking to its local gateway instead
   // of silently switching to the public one. A web build has no build-time
@@ -173,10 +232,11 @@ export async function bootstrapApiBase(
     if (!res.ok) return getApiBase();
     const text = await res.text();
     if (text.length > GATEWAY_INDEX_MAX_BYTES) return getApiBase();
-    const candidate = text.trim();
-    // One URL per line only: a HTML error page or concatenated values must not
-    // become a gateway origin, even if `new URL` would tolerate them.
-    if (!candidate || /\s/.test(candidate)) return getApiBase();
+    // Only a pointer signed by the platform key may move the API origin. An
+    // HTML error page, a concatenated value or a well-formed but unsigned URL
+    // all fail here and leave the current origin untouched.
+    const candidate = await verifyGatewayPointer(text, publicKeyB64);
+    if (!candidate) return getApiBase();
     setApiBase(candidate);
     return getApiBase();
   } catch {
