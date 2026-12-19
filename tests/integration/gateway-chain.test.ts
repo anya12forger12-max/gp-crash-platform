@@ -12,6 +12,7 @@ import { walletEnvSchema } from "../../services/wallet/src/env.js";
 import { buildResponsibleGamingService } from "../../services/responsible-gaming/src/app.js";
 import { PgResponsibleGamingRepository } from "../../services/responsible-gaming/src/repo.js";
 import { responsibleGamingEnvSchema } from "../../services/responsible-gaming/src/env.js";
+import { JWT_AUDIENCE, JWT_ISSUER } from "@gp/shared-types";
 
 /**
  * The whole chain, for real: a client, the gateway, the enforcement service, and
@@ -64,7 +65,7 @@ let wallet: Awaited<ReturnType<typeof buildWalletService>>;
 let rg: Awaited<ReturnType<typeof buildResponsibleGamingService>>;
 
 const token = (sub = PLAYER, deviceId = "dev-1") =>
-  jwt.sign({ sub, role: "player", deviceId }, JWT_SECRET, { algorithm: "HS256" });
+  jwt.sign({ sub, role: "player", deviceId }, JWT_SECRET, { algorithm: "HS256", issuer: JWT_ISSUER, audience: JWT_AUDIENCE });
 
 async function serve(app: { listen: (o: { port: number; host: string }) => Promise<string> }): Promise<string> {
   const address = await app.listen({ port: 0, host: "127.0.0.1" });

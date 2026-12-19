@@ -14,6 +14,7 @@ import { HttpWalletClient } from "../../services/game/src/wallet.js";
 import { buildRealtimeService } from "../../services/realtime/src/app.js";
 import { realtimeEnvSchema } from "../../services/realtime/src/env.js";
 import { toStreamKey } from "../../packages/event-bus/src/index.js";
+import { JWT_AUDIENCE, JWT_ISSUER } from "@gp/shared-types";
 
 /**
  * A bet placed over a real socket, with money that only exists in Postgres.
@@ -110,7 +111,7 @@ const ROUND_KEY = "round:current:crash";
 /** A JWT minted exactly as auth would mint it, with the secret realtime verifies. */
 const accessToken = (sub = USER) =>
   jwt.sign({ type: "access", role: "player", deviceId: "it-device" }, JWT_SECRET, {
-    algorithm: "HS256", subject: sub, issuer: "gp-auth", expiresIn: "15m",
+    algorithm: "HS256", subject: sub, issuer: JWT_ISSUER, audience: JWT_AUDIENCE, expiresIn: "15m",
   });
 
 /**

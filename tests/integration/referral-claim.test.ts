@@ -138,6 +138,10 @@ beforeEach(async () => {
   await pool.query("TRUNCATE wallets, wallet_transactions RESTART IDENTITY CASCADE");
   await pool.query("TRUNCATE journal_lines, journal_entries, ledger_accounts RESTART IDENTITY CASCADE");
   await refPool.query("DELETE FROM referral_commissions");
+  // Durable credit attempts carry a one-pending-per-referrer unique index; a
+  // leftover row from a previous test (or run) makes a retry scenario collide
+  // instead of exercising its own state.
+  await refPool.query("DELETE FROM referral_credit_attempts");
   await refPool.query("DELETE FROM referral_relations");
   await refPool.query("DELETE FROM referral_codes");
   await wallet.handleUserRegistered({ userId: REFERRER });
@@ -172,8 +176,12 @@ describe("the referral claim, against real money", () => {
     await accrue("7.25000000");
     const first = await claim();
     expect(first.status).toBe(200);
-    // force the rows back to uncredited, as a crash between credit and mark would
+    // The crash window this covers is: wallet credited, commission rows not yet
+    // marked, attempt not yet settled. Rewriting the rows alone would leave a
+    // *settled* attempt next to uncredited rows, which no crash can produce --
+    // the retry then derives the same key, the insert conflicts and it 502s.
     await refPool.query("UPDATE referral_commissions SET credited = false");
+    await refPool.query("UPDATE referral_credit_attempts SET status = 'pending', settled_at = NULL");
     const retry = await claim();
     expect(retry.status).toBe(200);
     expectMoney(await storedBalance(), "7.25000000", "balance after a retried claim");
