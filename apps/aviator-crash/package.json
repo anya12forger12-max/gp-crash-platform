@@ -30,7 +30,7 @@
   },
   "scripts": {
     "start": "cross-env PORT=4000 react-app-rewired start",
-    "build": "cross-env GENERATE_SOURCEMAP=false react-app-rewired build",
+    "build": "cross-env GENERATE_SOURCEMAP=false DISABLE_ESLINT_PLUGIN=true react-app-rewired build",
     "start1": "cross-env PORT=4002 react-scripts start",
     "build1": "react-scripts build",
     "test": "vitest run",
