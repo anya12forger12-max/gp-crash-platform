@@ -711,6 +711,19 @@ export async function buildGateway(opts: GatewayBuildOptions): Promise<FastifyIn
     reply.header("x-request-id", requestId);
   });
 
+  /**
+   * Nothing this gateway serves may be stored by a cache.
+   *
+   * Almost every response here is player-scoped (balances, bets, limits,
+   * tokens) and none of the services set a cache header, so a WebView or an
+   * intermediary was free to apply heuristic caching to private JSON. An
+   * upstream that deliberately sets its own policy (the OTA bundle registry)
+   * keeps it: this only fills the empty case.
+   */
+  app.addHook("onSend", async (_req, reply) => {
+    if (!reply.hasHeader("cache-control")) reply.header("cache-control", "no-store");
+  });
+
   app.addHook("preHandler", async (req, reply) => {
     const path = req.url.split("?")[0] ?? req.url;
     /**

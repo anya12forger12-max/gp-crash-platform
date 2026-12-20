@@ -73,6 +73,31 @@ describe("api-gateway", () => {
     await app.close();
   });
 
+  it("marks responses as non-cacheable unless the upstream set a policy", async () => {
+    const redis = new Redis();
+    await redis.set("session:sess-cache", "user-123");
+    const token = jwt.sign(
+      { sub: "user-123", role: "player", deviceId: "dev-1", sid: "sess-cache", type: "access" },
+      env.JWT_ACCESS_SECRET,
+      { algorithm: "HS256", issuer: "gp-auth", audience: JWT_AUDIENCE },
+    );
+    const auth = { authorization: `Bearer ${token}` };
+
+    const plain = await buildGateway({ responsibleGaming: async () => ({ allowed: true }), env, redis, proxy: fakeUpstream({}) });
+    const noPolicy = await plain.inject({ method: "GET", url: "/v1/wallet/balance", headers: auth });
+    expect(noPolicy.statusCode).toBe(200);
+    expect(noPolicy.headers["cache-control"]).toBe("no-store");
+    await plain.close();
+
+    const withPolicy = await buildGateway({
+      responsibleGaming: async () => ({ allowed: true }), env, redis,
+      proxy: fakeUpstream({ headers: { "cache-control": "public, max-age=15" } }),
+    });
+    const kept = await withPolicy.inject({ method: "GET", url: "/v1/wallet/balance", headers: auth });
+    expect(kept.headers["cache-control"]).toBe("public, max-age=15");
+    await withPolicy.close();
+  });
+
   it("serves the documented OpenAPI document anonymously at /docs", async () => {
     const app = await buildGateway({ responsibleGaming: async () => ({ allowed: true }), env, redis: new Redis() });
     const res = await app.inject({ method: "GET", url: "/docs" });
