@@ -51,6 +51,8 @@ export interface AuthBuildOptions {
   publish?: PublishEvent;
   /** OTP delivery adapter (console/mock for local per 05_SERVICE_LOGIC.md). */
   sendOtp?: OtpSender;
+  /** Outbound fetch for peer erasure calls; injectable so tests see the calls. */
+  fetchImpl?: typeof fetch;
 }
 
 function toUserPublic(row: AuthUserRow): UserPublic {
@@ -100,6 +102,43 @@ export async function buildAuthService(opts: AuthBuildOptions): Promise<FastifyI
    * the structured logger, and neither logs the destination (PII).
    */
   const otpSend: OtpSender = sendOtp ?? otpSenderFromDelivery(buildOtpDelivery(env));
+  const peerFetch = opts.fetchImpl ?? fetch;
+
+  /**
+   * Erase this user's personal data from the services that hold it.
+   *
+   * Account closure used to anonymise only the auth row: the wallet, the bet
+   * history and the responsible-gaming records stayed behind even though each
+   * of those services already exposed an internal DELETE for exactly this. The
+   * calls are best-effort and logged -- the identity is already gone, so a
+   * peer outage must neither resurrect the account nor fail the closure -- and
+   * a 404 means the peer simply had nothing.
+   */
+  const erasePeerData = async (
+    userId: string,
+    log: { warn: (obj: Record<string, unknown>, msg: string) => void },
+  ): Promise<void> => {
+    const peers: Array<[string, string | undefined]> = [
+      ["wallet", env.WALLET_URL],
+      ["history", env.HISTORY_URL],
+      ["responsible-gaming", env.RESPONSIBLE_GAMING_URL],
+    ];
+    await Promise.all(peers.map(async ([name, base]) => {
+      if (!base) return;
+      try {
+        const res = await peerFetch(`${base.replace(/\/$/, "")}/internal/users/${encodeURIComponent(userId)}`, {
+          method: "DELETE",
+          headers: { "x-service-token": env.SERVICE_TOKEN },
+          signal: AbortSignal.timeout(5000),
+        });
+        if (!res.ok && res.status !== 404) {
+          log.warn({ userId, peer: name, status: res.status }, "peer erasure failed");
+        }
+      } catch (err) {
+        log.warn({ userId, peer: name, err }, "peer erasure unreachable");
+      }
+    }));
+  };
   const sessionKey = (sid: string): string => `session:${sid}`;
   const mfaAttemptKey = (userId: string): string => `mfa:attempts:${userId}`;
   const MFA_MAX_ATTEMPTS = 5;
@@ -716,6 +755,7 @@ export async function buildAuthService(opts: AuthBuildOptions): Promise<FastifyI
     if (!user) return deny(reply, 404, ERROR_CODES.NOT_FOUND, "user not found");
     await revokeAllUserSessions(id);
     await repo.deleteUser(id);
+    await erasePeerData(id, req.log);
     await publish("session.revoked", { userId: id });
     return reply.code(200).send(publicSend(req, { ok: true }));
   });
@@ -729,6 +769,7 @@ export async function buildAuthService(opts: AuthBuildOptions): Promise<FastifyI
     const userId = authed.user.id;
     await revokeAllUserSessions(userId);
     await repo.deleteUser(userId);
+    await erasePeerData(userId, req.log);
     await publish("session.revoked", { userId });
     return reply.code(200).send({ success: true, message: "Account closed and data erased" });
   });
