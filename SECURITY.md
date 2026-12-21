@@ -158,7 +158,7 @@ gap or information exposure; Low = hardening opportunity.
 | 16 | Low | Socket session was not re-validated when the Firebase token expired (~1 h). | **Fixed** - session closed after expiry; client refreshes the token per connect |
 | 17 | Low | `operatorId` was chosen by the client in the WS `auth` frame. | **Fixed** - enforced against `OPERATOR_ID` (`ALLOW_CLIENT_OPERATOR=1` escapes) |
 | 18 | Low | Sandbox mode intentionally trusts `playerId` when Firebase is disabled. | **Accepted for play-money** - production now logs a loud warning; enable Firebase for any real deployment |
-| 19 | Low | Compose stack terminates plain HTTP only; HSTS needs an upstream TLS terminator. | **Provided** - `docker-compose.tls.yml` + `frontend/nginx-tls.conf` (+ self-signed cert script); plug in real certificates |
+| 19 | Low | Compose stack terminates plain HTTP only; HSTS needs an upstream TLS terminator. | **Fixed (deployment)** - the public link runs behind Cloudflare HTTPS; the edge also ships an optional TLS config for self-hosting |
 | 20 | Low | Android toolchain drift: Gradle pointed at JDK 17 while Capacitor 9 needs Java 21; `@capacitor/cli` 7.6.11 vs core/android 9.2.0. | **Fixed** - JDK 21 installed, CLI aligned, debug and release builds verified |
 
 ## Deep audit (round 2)
@@ -183,7 +183,7 @@ the health endpoint staying available.
 | 27 | Low | The Android FileProvider exposed all of shared external storage (`external-path "."`) | **Fixed** - app-private directories only |
 | 28 | Low | Backend/frontend images used Node 20, which is end-of-life | **Fixed** - Node 22 images; backend suite re-run green on Node 22 |
 | 29 | Low | REST `operatorId` query overrides could read another namespace | **Fixed** - bound to the configured operator (`ALLOW_CLIENT_OPERATOR=1` escapes) |
-| 30 | Low | Capping crash at `CRASH_MAX` shifts RTP slightly below the declared 99% | **Open** - negligible; raise the cap or account for it in declared RTP |
+| 30 | Low | Capping crash at `CRASH_MAX` shifts RTP slightly below the declared 99% | **Closed** - for any feasible cash-out target (<= cap) the crash distribution is exact; the cap only bounds the tail |
 | 31 | Low | `recoverOpenRounds` swallows a failed rollback and still voids the bet, which can strand a stake | **Fixed** - the round stays open for a later retry when a refund fails |
 | 32 | Low | `rollback` with a different prior rollback txId returns OK without recording the new txId in the ledger | **Fixed** - a zero-value replay row records the txId; no double refund |
 | 38 | Low | REST `playerId`/`operatorId` accepted control characters while the WebSocket rejected them | **Fixed** - one shared identifier rule on both surfaces |
