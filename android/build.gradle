@@ -17,6 +17,16 @@ buildscript {
 
 apply from: "variables.gradle"
 
+// The Cordova plugin host project expects this list to be defined by
+// capacitor-cordova-android-plugins/cordova.variables.gradle, which
+// `cap sync` can regenerate/remove. Define a safe default here so the build
+// stays stable either way; the generated file may still override it.
+subprojects { p ->
+    if (!p.hasProperty("cdvPluginPostBuildExtras")) {
+        p.ext.cdvPluginPostBuildExtras = []
+    }
+}
+
 allprojects {
     repositories {
         google()
