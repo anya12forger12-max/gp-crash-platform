@@ -122,6 +122,10 @@ export async function buildAuthService(opts: AuthBuildOptions): Promise<FastifyI
       ["wallet", env.WALLET_URL],
       ["history", env.HISTORY_URL],
       ["responsible-gaming", env.RESPONSIBLE_GAMING_URL],
+      ["chat", env.CHAT_URL],
+      ["personalization", env.PERSONALIZATION_URL],
+      ["leaderboard", env.LEADERBOARD_URL],
+      ["referral", env.REFERRAL_URL],
     ];
     await Promise.all(peers.map(async ([name, base]) => {
       if (!base) return;

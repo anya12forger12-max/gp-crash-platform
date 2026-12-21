@@ -91,6 +91,12 @@ export interface ReferralRepository {
   sumUncredited(referrerId: string): Promise<string>;
   listCommissions(referrerId: string, limit: number, offset: number): Promise<CommissionRow[]>;
   countCommissions(referrerId: string): Promise<number>;
+  /**
+   * Right to erasure: the player's referral code and relations. Commission and
+   * credit-attempt rows are financial records and are retained, like the
+   * wallet ledger.
+   */
+  deleteUserData(userId: string): Promise<void>;
 }
 
 const randomBytes = (n: number): Uint8Array => {
@@ -317,5 +323,13 @@ export class PgReferralRepository implements ReferralRepository {
       [referrerId],
     );
     return Number(res.rows[0]?.count ?? 0);
+  }
+
+  async deleteUserData(userId: string): Promise<void> {
+    await this.pool.query(`DELETE FROM referral_codes WHERE user_id = $1`, [userId]);
+    await this.pool.query(
+      `DELETE FROM referral_relations WHERE referrer_id = $1 OR referred_id = $1`,
+      [userId],
+    );
   }
 }

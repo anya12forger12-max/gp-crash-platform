@@ -1,11 +1,11 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import Fastify, { type FastifyInstance } from "fastify";
 import cors from "@fastify/cors";
 import jwt from "@fastify/jwt";
 
 import { type ChatEnv } from "./env.js";
-import { getPool, closePool, createMessage, listMessages, createRoom, listRooms } from "./db.js";
+import { getPool, closePool, createMessage, listMessages, createRoom, listRooms, deleteUserMessages } from "./db.js";
 
 /**
  * The request's route path.
@@ -30,6 +30,16 @@ const SendMessageSchema = z.object({
 const CreateRoomSchema = z.object({
   name: z.string().min(1).max(64),
 });
+
+/** Constant-time comparison for machine-to-machine calls (same as leaderboard). */
+export function serviceTokenOk(headers: Record<string, unknown>, expected: string | undefined): boolean {
+  if (typeof expected !== "string" || expected.length === 0) return false;
+  const raw = headers["x-service-token"];
+  if (typeof raw !== "string" || raw.length === 0) return false;
+  const supplied = createHash("sha256").update(raw).digest();
+  const wanted = createHash("sha256").update(expected).digest();
+  return timingSafeEqual(supplied, wanted);
+}
 
 type JWTPayload = {
   userId: string;
@@ -80,6 +90,9 @@ export async function buildChatService(env: ChatEnv): Promise<FastifyInstance> {
     // its replacement. The exemption is for the listing only: creating a room
     // needs a player, which the path-only check never meant to allow.
     if (req.method === "GET" && req.routeOptions.url === "/v1/chat/rooms") return;
+    // Machine-to-machine erasure from account closure: authenticated by the
+    // service token inside the route, not by a player bearer.
+    if (requestPath(req).startsWith("/internal/")) return;
     const authHeader = req.headers.authorization;
     if (!authHeader) {
       return reply.code(401).send({ error: "UNAUTHORIZED", message: "missing bearer token" });
@@ -152,6 +165,19 @@ export async function buildChatService(env: ChatEnv): Promise<FastifyInstance> {
     });
 
     return reply.code(201).send({ message });
+  });
+
+  // ---------- erasure cascade from account closure (service token only) ----------
+  app.delete("/internal/users/:userId", async (req, reply) => {
+    if (!serviceTokenOk(req.headers as Record<string, unknown>, env.SERVICE_TOKEN)) {
+      return reply.code(401).send({ error: "UNAUTHORIZED", message: "service token required" });
+    }
+    const { userId } = req.params as { userId: string };
+    if (!z.string().uuid().safeParse(userId).success) {
+      return reply.code(400).send({ error: "VALIDATION_ERROR", message: "userId must be a uuid" });
+    }
+    const deleted = await deleteUserMessages(getPool(env.DATABASE_URL), userId);
+    return reply.send({ success: true, data: { deleted } });
   });
 
   // ---- health and readiness ----

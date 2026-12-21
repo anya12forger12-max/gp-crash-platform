@@ -877,6 +877,10 @@ describe("account erasure cascade", () => {
         WALLET_URL: "http://wallet:3002",
         HISTORY_URL: "http://history:3005",
         RESPONSIBLE_GAMING_URL: "http://responsible-gaming:3012",
+        CHAT_URL: "http://chat:3016",
+        PERSONALIZATION_URL: "http://personalization:3023",
+        LEADERBOARD_URL: "http://leaderboard:3020",
+        REFERRAL_URL: "http://referral:3008",
       },
       repo: new FakeAuthRepository(),
       redis: makeRedis(),
@@ -904,7 +908,11 @@ describe("account erasure cascade", () => {
     });
     expect(closed.statusCode).toBe(200);
     expect(calls.map((c) => c.url).sort()).toEqual([
+      `http://chat:3016/internal/users/${user.id}`,
       `http://history:3005/internal/users/${user.id}`,
+      `http://leaderboard:3020/internal/users/${user.id}`,
+      `http://personalization:3023/internal/users/${user.id}`,
+      `http://referral:3008/internal/users/${user.id}`,
       `http://responsible-gaming:3012/internal/users/${user.id}`,
       `http://wallet:3002/internal/users/${user.id}`,
     ]);

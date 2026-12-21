@@ -2,7 +2,7 @@ import { registerErrorHandler } from "@gp/config";
 import Fastify, { type FastifyReply, type FastifyRequest } from "fastify";
 import cors from "@fastify/cors";
 import { ERROR_CODES, serviceTokenOk } from "@gp/shared-types";
-import type { z } from "zod";
+import { z } from "zod";
 
 import type { PersonalizationEnv } from "./env.js";
 import type { PersonalizationRepository } from "./repo.js";
@@ -156,6 +156,17 @@ export async function buildPersonalizationService(opts: BuildOptions) {
       return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "days must be an integer between 1 and 90");
     }
     return success(reply, { analytics: await repo.analytics(days) });
+  });
+
+  /** Erasure cascade from account closure (service token only). */
+  app.delete("/internal/users/:userId", async (req, reply) => {
+    if (!requireService(req, reply)) return reply;
+    const { userId } = req.params as { userId: string };
+    if (!z.string().uuid().safeParse(userId).success) {
+      return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "userId must be a uuid");
+    }
+    await repo.deleteUserData(userId);
+    return success(reply, { deleted: true });
   });
 
   /** Retention is enforced here, not left to a cron job someone forgot to add. */

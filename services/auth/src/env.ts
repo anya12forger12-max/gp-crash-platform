@@ -24,6 +24,11 @@ export const authEnvSchema = baseEnvSchema.extend({
    * attestation, exclusions and limits; unset skips that peer.
    */
   RESPONSIBLE_GAMING_URL: z.string().url().optional(),
+  /** Peers holding personal data that account closure must erase. */
+  CHAT_URL: z.string().url().optional(),
+  PERSONALIZATION_URL: z.string().url().optional(),
+  LEADERBOARD_URL: z.string().url().optional(),
+  REFERRAL_URL: z.string().url().optional(),
   /** Optional bearer token for the delivery hand-off; empty means unauthenticated. */
   OTP_DELIVERY_TOKEN: z.string().optional(),
 })

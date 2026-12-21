@@ -5,7 +5,7 @@ import { randomUUID } from "node:crypto";
 import { creditReferrerAttempt, type ReferrerCreditOutcome } from "./batch.js";
 import { CreditLockBusyError, defaultCreditLock, type CreditLock } from "./credit-lock.js";
 import Decimal from "decimal.js";
-import { ERROR_CODES, toDecimal, type ApiErrorResponse, type ApiSuccessResponse, type InternalEventType, serviceTokenOk } from "@gp/shared-types";
+import { ERROR_CODES, idSchema, toDecimal, type ApiErrorResponse, type ApiSuccessResponse, type InternalEventType, serviceTokenOk } from "@gp/shared-types";
 import type { ReferralEnv } from "./env.js";
 import type { ReferralRepository } from "./repo.js";
 import { buildChain, isValidCode, normaliseCode, parseTierPercents } from "./referral.js";
@@ -241,6 +241,19 @@ export async function buildReferralService(deps: ReferralAppDeps): Promise<Fasti
       return deny(reply, 502, ERROR_CODES.SERVICE_UNAVAILABLE, "wallet rejected the credit");
     }
     return reply.code(200).send(success({ claimed: outcome.total, count: outcome.count }, reqId(req)));
+  });
+
+  // ---- internal: erasure cascade from account closure (service token only) ----
+  app.delete<{ Params: { userId: string } }>("/internal/users/:userId", async (req, reply) => {
+    if (!serviceTokenOk(req.headers, env.SERVICE_TOKEN)) {
+      return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "invalid service token");
+    }
+    const { userId } = req.params;
+    if (!idSchema.safeParse(userId).success) {
+      return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "userId must be a uuid");
+    }
+    await repo.deleteUserData(userId);
+    return reply.code(200).send(success({ deleted: true }, reqId(req)));
   });
 
   // ---- internal: auth asks us to map relations on registration ----
