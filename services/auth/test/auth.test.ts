@@ -855,3 +855,77 @@ describe("a minted access token is acceptable to a standard verifier", () => {
     if (nbf !== undefined) expect(nbf).toBeLessThanOrEqual(nowSec + 60);
   });
 });
+
+/**
+ * Account closure must erase the player's data everywhere, not only the auth
+ * row: the wallet, history and responsible-gaming services each expose an
+ * internal DELETE for that, and before this cascade nothing ever called them.
+ */
+describe("account erasure cascade", () => {
+  const payload = {
+    username: "erase_me",
+    email: "erase@example.com",
+    password: "supersecret1",
+    deviceId: "device-erase",
+    appVersion: "1.0.0",
+    consent: { accepted: true as const, termsVersion: TERMS_VERSION, privacyPolicyVersion: PRIVACY_VERSION },
+  };
+  const buildWithPeers = async (fetchImpl: typeof fetch) =>
+    buildAuthService({
+      env: {
+        ...env,
+        WALLET_URL: "http://wallet:3002",
+        HISTORY_URL: "http://history:3005",
+        RESPONSIBLE_GAMING_URL: "http://responsible-gaming:3012",
+      },
+      repo: new FakeAuthRepository(),
+      redis: makeRedis(),
+      fetchImpl,
+      publish: async () => ({ streamKey: "", id: "" }),
+    });
+
+  it("asks every configured peer to erase the user on account closure", async () => {
+    const calls: Array<{ url: string; init?: RequestInit }> = [];
+    const fetchImpl = (async (url: string | URL | Request, init?: RequestInit) => {
+      calls.push({ url: String(url), init });
+      return new Response(JSON.stringify({ success: true, data: { ok: true } }), {
+        status: 200, headers: { "content-type": "application/json" },
+      });
+    }) as unknown as typeof fetch;
+    const app = await buildWithPeers(fetchImpl);
+
+    const registered = await app.inject({ method: "POST", url: "/v1/auth/register", payload });
+    const { user, tokens } = registered.json().data as { user: { id: string }; tokens: { accessToken: string } };
+    // The gateway injects x-user-id after verifying the JWT; this service
+    // (like every downstream one) trusts only that header.
+    const closed = await app.inject({
+      method: "DELETE", url: "/v1/auth/account",
+      headers: { "x-user-id": user.id },
+    });
+    expect(closed.statusCode).toBe(200);
+    expect(calls.map((c) => c.url).sort()).toEqual([
+      `http://history:3005/internal/users/${user.id}`,
+      `http://responsible-gaming:3012/internal/users/${user.id}`,
+      `http://wallet:3002/internal/users/${user.id}`,
+    ]);
+    for (const call of calls) {
+      expect(call.init?.method).toBe("DELETE");
+      expect((call.init?.headers as Record<string, string>)["x-service-token"]).toBe(env.SERVICE_TOKEN);
+    }
+    await app.close();
+  });
+
+  it("still closes the account when a peer is unreachable", async () => {
+    const fetchImpl = (async () => { throw new Error("connect ECONNREFUSED"); }) as unknown as typeof fetch;
+    const app = await buildWithPeers(fetchImpl);
+    const registered = await app.inject({ method: "POST", url: "/v1/auth/register", payload });
+    const user = registered.json().data.user as { id: string };
+    const closed = await app.inject({
+      method: "DELETE", url: "/v1/auth/account",
+      headers: { "x-user-id": user.id },
+    });
+    // The identity is already erased; a peer outage is logged, not fatal.
+    expect(closed.statusCode).toBe(200);
+    await app.close();
+  });
+});

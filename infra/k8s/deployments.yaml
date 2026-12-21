@@ -614,6 +614,11 @@ spec:
             configMapKeyRef:
               name: gp-config
               key: AUTH_REDIS_URL
+        - name: RESPONSIBLE_GAMING_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: AUTH_RESPONSIBLE_GAMING_URL
         - name: SERVICE_TOKEN
           valueFrom:
             secretKeyRef:
