@@ -28,6 +28,9 @@ export function GameCanvas() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const starsRef = useRef<Star[]>([]);
   const rafRef = useRef<number>(0);
+  // Cached layout size: reading getBoundingClientRect() every frame forces a
+  // synchronous layout and shows up as jank on slower machines.
+  const sizeRef = useRef<{ w: number; h: number }>({ w: 0, h: 0 });
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -39,10 +42,10 @@ export function GameCanvas() {
 
     // Background stars for a sense of motion.
     const initStars = () => {
-      const { width, height } = canvas.getBoundingClientRect();
+      const { w, h } = sizeRef.current;
       starsRef.current = Array.from({ length: reducedMotion ? 10 : 40 }, () => ({
-        x: Math.random() * width,
-        y: Math.random() * height,
+        x: Math.random() * w,
+        y: Math.random() * h,
         r: Math.random() * 1.6 + 0.3,
         speed: Math.random() * 12 + 4,
       }));
@@ -51,6 +54,7 @@ export function GameCanvas() {
     const resize = () => {
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       const rect = canvas.getBoundingClientRect();
+      sizeRef.current = { w: rect.width, h: rect.height };
       canvas.width = Math.max(1, Math.floor(rect.width * dpr));
       canvas.height = Math.max(1, Math.floor(rect.height * dpr));
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -67,9 +71,9 @@ export function GameCanvas() {
       last = now;
 
       const s = useGameStore.getState();
-      const rect = canvas.getBoundingClientRect();
-      const W = rect.width;
-      const H = rect.height;
+      const W = sizeRef.current.w;
+      const H = sizeRef.current.h;
+      if (W === 0 || H === 0) return;
 
       ctx.clearRect(0, 0, W, H);
 
@@ -161,14 +165,20 @@ export function GameCanvas() {
         ctx.fillStyle = grad;
         ctx.fill();
 
-        // Bright stroke on top.
+        // Bright stroke on top with a cheap two-pass glow (shadowBlur is very
+        // slow in software rendering and this runs every frame).
+        ctx.beginPath();
+        pts.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
+        ctx.strokeStyle = color + "33";
+        ctx.lineWidth = 10;
+        ctx.lineJoin = "round";
+        ctx.stroke();
+
         ctx.beginPath();
         pts.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
         ctx.strokeStyle = color;
         ctx.lineWidth = 3;
         ctx.lineJoin = "round";
-        ctx.shadowColor = color;
-        ctx.shadowBlur = 12;
         ctx.stroke();
         ctx.restore();
 
@@ -227,8 +237,6 @@ export function GameCanvas() {
 function drawPlane(ctx: CanvasRenderingContext2D, color: string, crashed: boolean): void {
   ctx.save();
   ctx.fillStyle = color;
-  ctx.shadowColor = color;
-  ctx.shadowBlur = 10;
 
   // Simple vector plane: fuselage, wing, tail.
   ctx.beginPath();
