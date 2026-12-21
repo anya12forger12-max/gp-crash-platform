@@ -84,7 +84,7 @@ describe("register screen against the auth contract", () => {
     const signUp = screen.getByRole("button", { name: /sign up/i }) as HTMLButtonElement;
     // an explicit declaration is required before the account can be created
     expect(signUp.disabled).toBe(true);
-    fireEvent.click(screen.getByTestId("age-confirm"));
+    fireEvent.click(screen.getByTestId("consent-confirm"));
     expect(signUp.disabled).toBe(false);
     fireEvent.click(signUp);
 
@@ -95,6 +95,12 @@ describe("register screen against the auth contract", () => {
     expect(typeof body.appVersion).toBe("string");
     expect((body.appVersion as string).length).toBeGreaterThan(0);
     expect(body.ageConfirmed).toBe(true);
+    // the server compares these against its current constants and records them
+    expect(body.consent).toMatchObject({
+      accepted: true,
+      termsVersion: expect.any(String),
+      privacyPolicyVersion: expect.any(String),
+    });
     expect(String(fetchMock.mock.calls[0]?.[0])).toContain("/v1/auth/register");
 
     await waitFor(() => expect(store.getState().session.status).toBe("authenticated"));

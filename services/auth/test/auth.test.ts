@@ -8,6 +8,7 @@ import { authEnvSchema, type AuthEnv } from "../src/env.js";
 import { buildAuthService } from "../src/app.js";
 import { computeTOTP, TOTP_STEP_MS } from "../src/totp.js";
 import { JWT_AUDIENCE } from "@gp/shared-types";
+import { PRIVACY_VERSION, TERMS_VERSION } from "@gp/shared-types";
 import { FakeAuthRepository } from "./fake-repo.js";
 
 const env: AuthEnv = authEnvSchema.parse({
@@ -58,12 +59,19 @@ describe("auth-service", () => {
       sendOtp,
     });
 
+  const consent = {
+    accepted: true as const,
+    termsVersion: TERMS_VERSION,
+    privacyPolicyVersion: PRIVACY_VERSION,
+  };
+
   const registerBody = {
     username: "alice",
     email: "alice@example.com",
     password: "supersecret1",
     deviceId: "device-1",
     appVersion: "1.0.0",
+    consent,
   };
 
   it("registers a user, returns tokens, publishes user.registered", async () => {
@@ -95,6 +103,90 @@ describe("auth-service", () => {
       type: "user.registered",
       payload: expect.objectContaining({ ageConfirmed: true }),
     }));
+    await app.close();
+  });
+
+  it("refuses a registration without a current consent and records the accepted versions", async () => {
+    const app = await buildApp();
+    const missing = await app.inject({
+      method: "POST", url: "/v1/auth/register",
+      payload: { ...registerBody, consent: undefined },
+    });
+    expect(missing.statusCode).toBe(400);
+    expect(missing.json().error.code).toBe("CONSENT_REQUIRED");
+
+    const stale = await app.inject({
+      method: "POST", url: "/v1/auth/register",
+      payload: { ...registerBody, consent: { ...consent, privacyPolicyVersion: "1999-01-01" } },
+    });
+    expect(stale.statusCode).toBe(400);
+    expect(stale.json().error.code).toBe("CONSENT_REQUIRED");
+
+    // An unchecked box must not be expressible as an accepted consent.
+    const declined = await app.inject({
+      method: "POST", url: "/v1/auth/register",
+      payload: { ...registerBody, consent: { ...consent, accepted: false } },
+    });
+    expect(declined.statusCode).toBe(400);
+
+    const ok = await app.inject({ method: "POST", url: "/v1/auth/register", payload: registerBody });
+    expect(ok.statusCode).toBe(201);
+    expect(repo.consents).toHaveLength(1);
+    expect(repo.consents[0]).toMatchObject({
+      userId: ok.json().data.user.id,
+      termsVersion: TERMS_VERSION,
+      privacyPolicyVersion: PRIVACY_VERSION,
+    });
+    await app.close();
+  });
+
+  it("reports whether the stored consent still covers the current documents", async () => {
+    const app = await buildApp();
+    const res = await app.inject({ method: "POST", url: "/v1/auth/register", payload: registerBody });
+    const userId = res.json().data.user.id as string;
+
+    const login = await app.inject({
+      method: "POST", url: "/v1/auth/login",
+      payload: { login: "alice", password: "supersecret1", deviceId: "device-1", appVersion: "1.0.0" },
+    });
+    expect(login.json().data.consent).toMatchObject({ termsVersion: TERMS_VERSION, required: false });
+
+    // A document bump makes the stored acceptance stale.
+    repo.consents.push({ userId, termsVersion: TERMS_VERSION, privacyPolicyVersion: "1999-01-01", acceptedAt: new Date().toISOString() });
+    const me = await app.inject({
+      method: "GET", url: "/v1/auth/me",
+      headers: { "x-user-id": userId },
+    });
+    expect(me.json().data.consent).toMatchObject({ privacyPolicyVersion: "1999-01-01", required: true });
+    await app.close();
+  });
+
+  it("records a re-acceptance only for the current documents", async () => {
+    const app = await buildApp();
+    const res = await app.inject({ method: "POST", url: "/v1/auth/register", payload: registerBody });
+    const userId = res.json().data.user.id as string;
+    const before = repo.consents.length;
+
+    const stale = await app.inject({
+      method: "POST", url: "/v1/auth/consent",
+      headers: { "x-user-id": userId },
+      payload: { ...consent, termsVersion: "1999-01-01" },
+    });
+    expect(stale.statusCode).toBe(400);
+    expect(repo.consents.length).toBe(before);
+
+    const ok = await app.inject({
+      method: "POST", url: "/v1/auth/consent",
+      headers: { "x-user-id": userId },
+      payload: consent,
+    });
+    expect(ok.statusCode).toBe(200);
+    expect(ok.json().data.consent.required).toBe(false);
+    // append-only: the earlier acceptance is not rewritten
+    expect(repo.consents.length).toBe(before + 1);
+
+    const anonymous = await app.inject({ method: "POST", url: "/v1/auth/consent", payload: consent });
+    expect(anonymous.statusCode).toBe(401);
     await app.close();
   });
 

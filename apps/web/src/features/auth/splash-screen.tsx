@@ -4,7 +4,7 @@ import { BrandLogo, Button, Card } from "@gp/ui";
 import { NeoLoader } from "../../components/loading/loader.js";
 import { ShieldCheck, Zap, RotateCcw } from "lucide-react";
 import type { AppDispatch, RootState } from "../../app/store.js";
-import { sessionCleared, sessionRestored, errorRaised, hydrateStoredTokens, tokensHydrated } from "../../app/store.js";
+import { sessionCleared, sessionRestored, errorRaised, hydrateStoredTokens, tokensHydrated, consentRequiredChanged } from "../../app/store.js";
 import { endpoints } from "../../api/client.js";
 import { UpdateBlocked, useVersionCheck, VersionGateContext } from "./update-gate.js";
 
@@ -51,6 +51,9 @@ export function SplashScreen() {
           // access token, the api client has already refreshed and rotated the
           // pair in the store, and re-dispatching the token from this closure
           // would put the expired one back.
+          // A document version change since the stored acceptance blocks the
+          // app on the consent screen until the player accepts again.
+          dispatch(consentRequiredChanged(me.consent?.required ?? false));
           dispatch(sessionRestored({ user: { ...me.user, email: me.user.email ?? undefined } }));
         } else {
           dispatch(sessionCleared());

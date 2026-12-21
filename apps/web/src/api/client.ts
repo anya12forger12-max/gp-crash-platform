@@ -710,6 +710,20 @@ export type PersonalizationActivityEvent =
 interface AuthSessionPayload {
   user: { id: string; username: string; email?: string | null; role: string };
   tokens: { accessToken: string; refreshToken: string };
+  /** Whether the stored legal consent still covers the current documents. */
+  consent?: ConsentStatus;
+}
+
+export interface ConsentStatus {
+  termsVersion: string | null;
+  privacyPolicyVersion: string | null;
+  required: boolean;
+}
+
+export interface ConsentBody {
+  accepted: true;
+  termsVersion: string;
+  privacyPolicyVersion: string;
 }
 
 export const endpoints = {
@@ -727,9 +741,13 @@ export const endpoints = {
     appVersion: string;
     referralCode?: string;
     ageConfirmed?: boolean;
+    consent: ConsentBody;
   }) => api<AuthSessionPayload>("/v1/auth/register", { method: "POST", body, anonymous: true }),
   // the service answers `{ user }` (app.ts:287), not a bare user object
-  me: () => api<{ user: { id: string; username: string; email?: string | null; role: string } }>("/v1/auth/me"),
+  me: () => api<{ user: { id: string; username: string; email?: string | null; role: string }; consent?: ConsentStatus }>("/v1/auth/me"),
+  /** Record a fresh acceptance after a document version change. */
+  acceptConsent: (consent: ConsentBody) =>
+    api<{ consent: ConsentStatus }>("/v1/auth/consent", { method: "POST", body: consent }),
   forgotPassword: (login: string) =>
     api<{ ok: boolean }>("/v1/auth/password/forgot", { method: "POST", body: { login }, anonymous: true }),
   resetPassword: (body: { login: string; otp: string; newPassword: string }) =>
