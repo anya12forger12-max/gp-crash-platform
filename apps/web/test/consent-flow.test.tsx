@@ -3,7 +3,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent, waitFor, cleanup } from "@testing-library/react";
 import { Provider } from "react-redux";
 import { MemoryRouter } from "react-router-dom";
-import { PRIVACY_VERSION, TERMS_VERSION } from "@gp/shared-types";
+import { PRIVACY_VERSION, TERMS_VERSION } from "@gp/shared-types/legal";
 
 import { RegisterScreen } from "../src/features/auth/auth-screens.js";
 import { ConsentGate } from "../src/features/auth/consent-gate.js";

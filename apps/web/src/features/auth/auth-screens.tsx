@@ -22,7 +22,7 @@ import { sessionEstablished, errorRaised, consentRequiredChanged } from "../../a
 import { SplashScreen } from "./splash-screen.js";
 import { consumeReferral, pendingReferral } from "../referral/referral-capture.js";
 import { ApiError, endpoints, secureRandomId } from "../../api/client.js";
-import { PRIVACY_VERSION, TERMS_VERSION } from "@gp/shared-types";
+import { PRIVACY_VERSION, TERMS_VERSION } from "@gp/shared-types/legal";
 import { ConsentCheckbox, ConsentGate } from "./consent-gate.js";
 import { ART, SceneBackdrop } from "../../components/visual-system.js";
 

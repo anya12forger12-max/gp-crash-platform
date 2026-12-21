@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useDispatch, useSelector } from "react-redux";
 import { Link } from "react-router-dom";
 import { Button } from "@gp/ui";
-import { PRIVACY_VERSION, TERMS_VERSION } from "@gp/shared-types";
+import { PRIVACY_VERSION, TERMS_VERSION } from "@gp/shared-types/legal";
 import { endpoints } from "../../api/client.js";
 import { consentRequiredChanged, type AppDispatch, type RootState } from "../../app/store.js";
 import { PRIVACY_URL, TERMS_URL } from "./consent-links.js";
