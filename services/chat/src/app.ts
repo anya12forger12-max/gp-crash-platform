@@ -41,6 +41,14 @@ export function serviceTokenOk(headers: Record<string, unknown>, expected: strin
   return timingSafeEqual(supplied, wanted);
 }
 
+/**
+ * Masked display name for a stored message, the same shape the realtime feed
+ * uses: the raw identity is never written into chat content.
+ */
+export function displayName(userId: string): string {
+  return `player_${createHash("sha256").update(userId).digest("hex").slice(0, 16)}`;
+}
+
 type JWTPayload = {
   userId: string;
   username: string;
@@ -147,20 +155,21 @@ export async function buildChatService(env: ChatEnv): Promise<FastifyInstance> {
       return reply.code(400).send({ error: "VALIDATION_ERROR", message: "room does not match the URL" });
     }
 
-    // Get user from JWT (already verified by onRequest hook)
-    const authHeader = req.headers.authorization;
-    if (!authHeader) {
-      return reply.code(401).send({ error: "UNAUTHORIZED", message: "missing bearer token" });
+    // Identity comes from the gateway, which verified the player JWT in the
+    // onRequest hook above and injects x-user-id. Reading `userId`/`username`
+    // claims from the token was wrong for every platform client: auth mints
+    // `sub` and no username, so the insert hit a NOT NULL violation (500).
+    const userId = typeof req.headers["x-user-id"] === "string" ? req.headers["x-user-id"] : "";
+    if (!userId) {
+      return reply.code(401).send({ error: "UNAUTHORIZED", message: "missing x-user-id" });
     }
-    const token = authHeader.replace("Bearer ", "");
-    const decoded = await app.jwt.verify<JWTPayload>(token);
 
     const pool = getPool(env.DATABASE_URL);
     const message = await createMessage(pool, {
       id: randomUUID(),
       room,
-      user_id: decoded.userId,
-      username: decoded.username,
+      user_id: userId,
+      username: displayName(userId),
       content,
     });
 
