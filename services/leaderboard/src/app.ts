@@ -10,6 +10,7 @@ import {
   closePool,
   recordGameResult,
   getLeaderboard,
+  deleteUserData,
   getUserBestScores,
   getUserStats,
   publishResultScore,
@@ -86,6 +87,19 @@ export async function buildLeaderboardService(env: LeaderboardEnv): Promise<Fast
     const pool = getPool(env.DATABASE_URL);
     const result = await recordGameResult(pool, parsed.data);
     return reply.send({ result });
+  });
+
+  // ---------- erasure cascade from account closure (service token only) ----------
+  app.delete("/internal/users/:userId", async (req, reply) => {
+    if (!serviceTokenOk(req.headers as Record<string, unknown>, env.SERVICE_TOKEN)) {
+      return reply.code(401).send({ error: "UNAUTHORIZED", message: "invalid service token" });
+    }
+    const { userId } = req.params as { userId: string };
+    if (!z.string().uuid().safeParse(userId).success) {
+      return reply.code(400).send({ error: "VALIDATION_ERROR", message: "userId must be a uuid" });
+    }
+    const deleted = await deleteUserData(getPool(env.DATABASE_URL), userId);
+    return reply.send({ success: true, data: deleted });
   });
 
   // ---------- publish a score from an authoritative result ----------

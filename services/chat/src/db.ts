@@ -76,6 +76,12 @@ export async function createRoom(pool: pg.Pool, id: string, name: string): Promi
   return result.rows[0] as ChatRoom;
 }
 
+/** Erase one player's messages (right to erasure). Rooms are shared and stay. */
+export async function deleteUserMessages(pool: pg.Pool, userId: string): Promise<number> {
+  const result = await pool.query(`DELETE FROM chat_messages WHERE user_id = $1`, [userId]);
+  return result.rowCount ?? 0;
+}
+
 export async function listRooms(pool: pg.Pool): Promise<ChatRoom[]> {
   const result = await pool.query(`SELECT id, name, created_at FROM chat_rooms ORDER BY created_at DESC`);
   return result.rows as ChatRoom[];
