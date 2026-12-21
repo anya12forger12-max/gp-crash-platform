@@ -2,15 +2,17 @@
 
 **Aviator Crash Game** is an exciting and dynamic multiplayer betting game where players test their luck and timing to win big! With a sleek, responsive interface and real-time gameplay powered by cutting-edge technologies, this game offers an engaging experience for users.
 
-## Platform integration
+## Compatibility fixture (not deployed)
 
-This app is kept as the contract reference for the original Aviator client. Its
-wire protocol (`enterRoom`, `playBet`, `cashOut`, `gameState`, `finishGame`) is
-served unchanged by the platform's realtime Aviator adapter. Set
-`REACT_APP_API_URL` to the **API gateway** origin (see `.env.example`); the
-gateway proxies `/socket.io/*` and the four legacy `/api/*` history routes to
-the realtime service and injects the service token. No platform source change
-is needed in this app, and no service token is ever shipped to the browser.
+The production player experience lives in `apps/web`: its Aviator crash screen
+shares the GP Platform sign-in, wallet, game, fairness and realtime services.
+This older standalone client stays in the repository only as a compatibility
+reference for the original wire protocol (`enterRoom`, `playBet`, `cashOut`,
+`gameState`, `finishGame`) and its adapter tests. It is not part of the platform
+Compose/Kubernetes runtime and is not deployed as a separate player app.
+
+The legacy `/socket.io/*` and `/api/*` gateway surfaces remain for compatibility;
+new player features belong in `apps/web` and the platform services.
 
 ## 📞 Contact
 

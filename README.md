@@ -61,22 +61,27 @@ production-ready.
 - `apps/web` — React 18 + Vite + PixiJS crash client, Redux, Tailwind
 - `apps/mobile` — Capacitor 6 Android shell (min SDK 26, cleartext disabled)
 - `apps/landing` — Python/Flask APK download page with resumable transfers
-- `apps/aviator-crash` — original Aviator client, kept as a protocol compatibility target
+- `apps/aviator-crash` — legacy protocol compatibility fixture; not a separate runtime or deployment
 - `apps/win2x` — optional Laravel extension, Dockerized with its own MySQL database
 
-### Imported extensions
+The Aviator crash game and GP Platform features are served together by
+`apps/web` as the single player SPA. `/aviator` and `/games/aviator` resolve to
+the canonical `/crash` screen, which uses platform authentication, wallet, REST
+and realtime services. The legacy client remains in-repo only for protocol
+compatibility tests; it is not built into the platform stack or deployed.
 
-Three standalone repositories are mirrored into branches and consumed here as
-extensions rather than as independent products:
+### Optional external extensions
+
+The bot and Win2x extension remain mirrored from standalone repositories:
 
 | Upstream repo | Platform location | Branch |
 |---|---|---|
-| `aviator-crash` | `apps/aviator-crash` | `gaming/aviator-crash` |
 | `Aviator-Automated-Betika-Bot` | `tools/aviator-bot` | `gaming/betika-bot` |
 | `Win2x` | `apps/win2x` | `gaming/win2x` |
 
-The `sync-gaming-branches` workflow refreshes those branches daily and replays
-platform-specific fixes. See each directory's README for how to run it.
+The `sync-gaming-branches` workflow refreshes those extension branches daily
+and replays platform-specific fixes. The Aviator compatibility source is no
+longer synchronized from a separate repository.
 
 ### Tooling
 
@@ -131,8 +136,8 @@ pnpm install
 
 ### Run the whole platform
 
-One stack brings up Postgres, Redis, all 21 core services **and the three
-imported gaming extensions** (Aviator client, bot, Win2x):
+One stack brings up Postgres, Redis, all 21 core services, the unified player
+and admin SPAs, and the optional Win2x extension:
 
 ```bash
 bash scripts/compose-generate.sh                       # regenerate if ports moved
@@ -149,10 +154,9 @@ docker compose -f infra/docker-compose.stack.yml ps    # wait for "healthy"
 | Component | URL | Notes |
 |---|---|---|
 | API gateway (only API entry point) | `http://localhost:8080` | Auth, wallet, game, realtime |
-| Web client | `http://localhost:5173` | `pnpm --filter @gp/web dev` |
-| Aviator client (imported) | `http://localhost:4000` | Static SPA; nginx proxies `/api/*` and `/socket.io/*` to the gateway |
+| Unified player app | `http://localhost:4173` | Aviator crash + platform SPA; `pnpm --filter @gp/web dev` uses `http://localhost:5173` |
 | Win2x (imported) | `http://localhost:8100` | Laravel + its own MySQL container; schema imported once on first boot |
-| aviator-bot (imported) | — | Headless companion; exits if `BOT_BASE_URL` is unreachable, never restart-loops |
+| aviator-bot (optional tool profile) | — | External-site tooling; start only with `--profile tools` |
 
 Core-service env is derived from each service's **own** env schema, so the file
 cannot drift from what a service requires. Extension env is overridable with

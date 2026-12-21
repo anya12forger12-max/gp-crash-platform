@@ -4040,10 +4040,10 @@ spec:
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: aviator-crash
+  name: web
   labels:
     app.kubernetes.io/name: gp
-    app.kubernetes.io/component: aviator-crash
+    app.kubernetes.io/component: web
 spec:
   replicas: 1
   revisionHistoryLimit: 5
@@ -4057,19 +4057,19 @@ spec:
   selector:
     matchLabels:
       app.kubernetes.io/name: gp
-      app.kubernetes.io/component: aviator-crash
+      app.kubernetes.io/component: web
   template:
     metadata:
       labels:
         app.kubernetes.io/name: gp
-        app.kubernetes.io/component: aviator-crash
+        app.kubernetes.io/component: web
     spec:
       terminationGracePeriodSeconds: 30
       imagePullSecrets:
       - name: ghcr-creds
       containers:
-      - name: aviator-crash
-        image: __REGISTRY__/aviator-crash:__IMAGE_TAG__
+      - name: web
+        image: __REGISTRY__/web:__IMAGE_TAG__
         imagePullPolicy: IfNotPresent
         ports:
         - name: http

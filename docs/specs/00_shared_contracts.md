@@ -96,7 +96,10 @@ and prose disagree, change the prose in the same commit as the code.
 
 ## Compatibility boundary
 
-The legacy Aviator client is deliberately untouched. `createAviatorAdapter`
-translates its dialect; the gateway maps only the four `/api/*` paths and the
-Socket.IO upgrade to realtime. New behaviour belongs in the adapter or the
-service, never in a fork of the original frontend.
+The legacy Aviator client is retained unchanged as an in-repo protocol
+compatibility fixture, not as a separate deployed player application.
+`apps/web` is the unified player SPA; its Aviator crash screen uses the
+platform's canonical authenticated REST and realtime contracts. The
+`createAviatorAdapter` and the gateway's fixed legacy `/api/*` and Socket.IO
+surfaces remain for compatibility. New behaviour belongs in `apps/web`, the
+adapter or its service, never in a fork of the old frontend.

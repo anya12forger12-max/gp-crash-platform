@@ -18,7 +18,6 @@ SOURCE_REF="refs/gp-sync/source"
 
 # name|source URL|source branch|target branch
 MAPPINGS=(
-  "aviator-crash|https://github.com/anya12forger12-max/aviator-crash.git|main|gaming/aviator-crash"
   "betika-bot|https://github.com/anya12forger12-max/Aviator-Automated-Betika-Bot.git|main|gaming/betika-bot"
   "win2x|https://github.com/anya12forger12-max/Win2x.git|main|gaming/win2x"
 )

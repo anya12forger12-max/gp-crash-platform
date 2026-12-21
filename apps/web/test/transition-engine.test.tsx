@@ -81,6 +81,8 @@ describe("route-specific page identity", () => {
     expect(pageLabel("/")).toBe("Home");
     expect(pageLabel("/vip")).toBe("VIP lounge");
     expect(pageLabel("/crash")).toBe("Crash");
+    expect(pageLabel("/aviator")).toBe("Aviator Crash");
+    expect(pageLabel("/games/aviator")).toBe("Aviator Crash");
     expect(pageLabel("/games/roulette")).toBe("Roulette");
     expect(pageLabel("/legal/terms")).toBe("Terms of service");
     expect(pageLabel("/history/abc123")).toBe("History");
