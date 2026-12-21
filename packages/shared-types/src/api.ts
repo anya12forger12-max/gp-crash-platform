@@ -1,4 +1,5 @@
 import { checkMoney, describeMoneyProblem } from "./money-validation.js";
+import { consentSchema } from "./legal.js";
 import { z } from "zod";
 import type { Money } from "./money.js";
 
@@ -54,6 +55,14 @@ export const registerBodySchema = z.object({
    * It is not identity evidence and never sets an attestation to `verified`.
    */
   ageConfirmed: z.literal(true).optional(),
+  /**
+   * Consent to the Terms and Privacy Policy. Optional in the transport shape
+   * only so the auth service can answer a missing, declined or stale consent
+   * with one clear CONSENT_REQUIRED code instead of a generic validation
+   * error; the route refuses the registration without a current consent and
+   * records the accepted versions.
+   */
+  consent: consentSchema.optional(),
 });
 export type RegisterBody = z.infer<typeof registerBodySchema>;
 

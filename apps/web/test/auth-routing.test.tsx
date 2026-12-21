@@ -160,7 +160,7 @@ describe("returning to the original destination", () => {
     renderAt(<RegisterScreen />, { pathname: "/register", state: { from: "/history" } });
     fireEvent.change(screen.getByLabelText(/username/i), { target: { value: "contractuser" } });
     fireEvent.change(screen.getByLabelText(/^password/i), { target: { value: "live-verify-pass1" } });
-    fireEvent.click(screen.getByTestId("age-confirm"));
+    fireEvent.click(screen.getByTestId("consent-confirm"));
     submitVia(screen.getByRole("button", { name: /sign up/i }));
 
     await waitFor(() => expect(route()).toBe("/history|REPLACE|"));

@@ -1,4 +1,5 @@
 import type { Pool } from "pg";
+import type { AcceptedDocuments } from "@gp/shared-types";
 import {
   canonicalEmail,
   canonicalPhone,
@@ -95,6 +96,10 @@ export interface AuthRepository {
   usernameExists(username: string): Promise<boolean>;
   emailExists(email: string): Promise<boolean>;
   phoneExists(phone: string): Promise<boolean>;
+
+  // consent to the legal documents (append-only; the latest row is current)
+  recordConsent(input: { userId: string; termsVersion: string; privacyVersion: string }): Promise<void>;
+  latestConsent(userId: string): Promise<AcceptedDocuments | null>;
 
   // devices
   upsertDevice(input: {
@@ -391,6 +396,24 @@ export class PgAuthRepository implements AuthRepository {
 
   async phoneExists(phone: string): Promise<boolean> {
     return this.identifierExists(canonicalPhone(phone));
+  }
+
+  /** Append an acceptance; it never rewrites an earlier one. */
+  async recordConsent(input: { userId: string; termsVersion: string; privacyVersion: string }): Promise<void> {
+    await this.pool.query(
+      `INSERT INTO user_consents (user_id, terms_version, privacy_version) VALUES ($1, $2, $3)`,
+      [input.userId, input.termsVersion, input.privacyVersion],
+    );
+  }
+
+  async latestConsent(userId: string): Promise<AcceptedDocuments | null> {
+    const res = await this.pool.query<AcceptedDocuments>(
+      `SELECT terms_version AS "termsVersion", privacy_version AS "privacyPolicyVersion"
+         FROM user_consents WHERE user_id = $1
+        ORDER BY accepted_at DESC, id DESC LIMIT 1`,
+      [userId],
+    );
+    return res.rows[0] ?? null;
   }
 
   async upsertDevice(input: { userId: string; deviceId: string; appVersion: string; ipAddress: string | null }): Promise<AuthDeviceRow> {

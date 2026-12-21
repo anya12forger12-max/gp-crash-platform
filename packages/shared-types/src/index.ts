@@ -2,6 +2,7 @@ import Decimal from "decimal.js";
 
 export * from "./money";
 export * from "./errors";
+export * from "./legal";
 export * from "./api";
 export * from "./ws";
 export * from "./events";

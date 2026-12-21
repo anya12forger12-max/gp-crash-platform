@@ -9,6 +9,9 @@ import {
   refreshBodySchema,
   registerBodySchema,
   resetPasswordBodySchema,
+  consentSchema,
+  consentIsCurrent,
+  consentStatus,
   type UserPublic,
   type TokenPair,
   type AuthSessionInfo,
@@ -232,6 +235,15 @@ export async function buildAuthService(opts: AuthBuildOptions): Promise<FastifyI
     }
     const body = parsed.data;
 
+    // Consent to the current legal documents is a precondition of an account,
+    // not a client-side courtesy: the versions are compared here against the
+    // shared constants, so an older client cannot register against a stale or
+    // missing acceptance.
+    const accepted = body.consent;
+    if (!accepted || !consentIsCurrent(accepted)) {
+      return deny(reply, 400, ERROR_CODES.CONSENT_REQUIRED, "the current Terms and Privacy Policy must be accepted");
+    }
+
     // One response for every collision: distinct messages let an attacker
     // enumerate which usernames, emails and phones already have accounts.
     if (
@@ -258,6 +270,13 @@ export async function buildAuthService(opts: AuthBuildOptions): Promise<FastifyI
     if (!user) {
       return deny(reply, 409, ERROR_CODES.DUPLICATE, "an account with those details already exists");
     }
+
+    // Append-only evidence: which documents this account accepted, and when.
+    await repo.recordConsent({
+      userId: user.id,
+      termsVersion: accepted.termsVersion,
+      privacyVersion: accepted.privacyPolicyVersion,
+    });
 
     const issued = await issueTokens(user, body.deviceId, req.ip, body.appVersion);
 
@@ -324,7 +343,14 @@ export async function buildAuthService(opts: AuthBuildOptions): Promise<FastifyI
     await publish("user.login", { userId: user.id, deviceId: body.deviceId, ip: req.ip });
 
     return reply.code(200).send(
-      publicSend(req, { user: toUserPublic(user), tokens: issued.tokens, sessionId: issued.sessionId }),
+      publicSend(req, {
+        user: toUserPublic(user),
+        tokens: issued.tokens,
+        sessionId: issued.sessionId,
+        // `required` is true when no acceptance exists or a document changed
+        // since it: the client shows the consent screen again before the app.
+        consent: consentStatus(await repo.latestConsent(user.id)),
+      }),
     );
   });
 
@@ -425,7 +451,32 @@ export async function buildAuthService(opts: AuthBuildOptions): Promise<FastifyI
   app.get("/v1/auth/me", async (req, reply) => {
     const auth = await authedUser(req);
     if (!auth) return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "missing or invalid x-user-id");
-    return reply.code(200).send(publicSend(req, { user: toUserPublic(auth.user) }));
+    return reply.code(200).send(publicSend(req, {
+      user: toUserPublic(auth.user),
+      consent: consentStatus(await repo.latestConsent(auth.user.id)),
+    }));
+  });
+
+  /**
+   * Re-accept the legal documents after a version change.
+   *
+   * The client only gets here from the `consent.required` flag on login/me; the
+   * versions are re-validated against the current constants so a stale client
+   * cannot record an acceptance of text it never showed.
+   */
+  app.post("/v1/auth/consent", async (req, reply) => {
+    const auth = await authedUser(req);
+    if (!auth) return deny(reply, 401, ERROR_CODES.UNAUTHORIZED, "missing or invalid x-user-id");
+    const parsed = consentSchema.safeParse(req.body);
+    if (!parsed.success || !consentIsCurrent(parsed.data)) {
+      return deny(reply, 400, ERROR_CODES.CONSENT_REQUIRED, "the current Terms and Privacy Policy must be accepted");
+    }
+    await repo.recordConsent({
+      userId: auth.user.id,
+      termsVersion: parsed.data.termsVersion,
+      privacyVersion: parsed.data.privacyPolicyVersion,
+    });
+    return reply.code(200).send(publicSend(req, { consent: consentStatus(parsed.data) }));
   });
 
   app.get("/v1/auth/sessions", async (req, reply) => {
