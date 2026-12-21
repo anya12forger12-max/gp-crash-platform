@@ -110,10 +110,10 @@ describe("route-specific page identity", () => {
       </MemoryRouter>,
     );
 
-    expect(document.title).toBe("Home | Aviator");
+    expect(document.title).toBe("Home | NeonVegas");
     fireEvent.click(screen.getByRole("button", { name: /open crash/i }));
     expect(await screen.findByText("Crash ready")).toBeTruthy();
-    expect(document.title).toBe("Crash | Aviator");
+    expect(document.title).toBe("Crash | NeonVegas");
   });
 
   it("keeps the VIP lounge announcement and tab title", () => {
@@ -125,7 +125,7 @@ describe("route-specific page identity", () => {
       </MemoryRouter>,
     );
 
-    expect(document.title).toBe("VIP lounge | Aviator");
+    expect(document.title).toBe("VIP lounge | NeonVegas");
   });
 });
 

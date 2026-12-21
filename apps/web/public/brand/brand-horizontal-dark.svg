@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 330 64" role="img" aria-label="NEON EMPIRE — Aviator">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 330 64" role="img" aria-label="NeonVegas — gaming platform">
   <defs>
     <linearGradient id="dark-prism" x1="8" y1="6" x2="56" y2="58" gradientUnits="userSpaceOnUse">
       <stop stop-color="#00E5FF"/><stop offset=".5" stop-color="#397BFF"/><stop offset="1" stop-color="#9B5CFF"/>
@@ -12,7 +12,7 @@
   <path d="M25 35h14" fill="none" stroke="#D8B56A" stroke-width="3" stroke-linecap="round"/>
   <path d="m32 8 3.3 3.3L32 14.6l-3.3-3.3Z" fill="#D8B56A"/>
   <text x="72" y="31" fill="#F3F6FC" font-family="Space Grotesk, Inter, sans-serif" font-size="27" font-weight="700" letter-spacing="1">NEON </text>
-  <text x="158" y="31" fill="url(#dark-word)" font-family="Space Grotesk, Inter, sans-serif" font-size="27" font-weight="700" letter-spacing="1">EMPIRE</text>
+  <text x="132" y="31" fill="url(#dark-word)" font-family="Space Grotesk, Inter, sans-serif" font-size="27" font-weight="700" letter-spacing="1">VEGAS</text>
   <path d="M73 41h255" stroke="#A5AFBF" stroke-opacity=".22"/>
-  <text x="73" y="55" fill="#A5AFBF" font-family="Inter, sans-serif" font-size="9" letter-spacing="3">AVIATOR · CASINO 2077</text>
+  <text x="73" y="55" fill="#A5AFBF" font-family="Inter, sans-serif" font-size="9" letter-spacing="3">GAMING PLATFORM · CASINO 2077</text>
 </svg>

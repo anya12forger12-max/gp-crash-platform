@@ -73,7 +73,7 @@ export function BrandStatus({
 
 /** Branded loading state; the animation is CSS-only and reduced-motion aware. */
 export function BrandLoader({
-  label = "Loading NEON EMPIRE",
+  label = "Loading NeonVegas",
   tone = "auto",
   height = 72,
 }: {

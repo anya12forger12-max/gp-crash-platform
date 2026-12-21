@@ -25,6 +25,10 @@ The PDF's suggested `web-client/` folder layout is not copied verbatim. The
 monorepo already owns that separation (`app/`, `realtime/`, `features/`,
 `packages/ui`, `i18n/`), and duplicating it would create two sources of truth.
 
+The public landing page and authenticated player shell are one NeonVegas SPA.
+They share `SiteBrand` and `SITE_NAVIGATION`; public links target landing
+sections while player links target their matching application routes.
+
 ## Screen layout (§3)
 
 `/crash` now uses one CSS grid:

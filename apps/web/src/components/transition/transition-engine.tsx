@@ -66,7 +66,7 @@ export function TransitionEngine({ children }: { children: ReactNode }) {
   // The browser tab always names the destination, not the environment "world".
   // This runs on first mount as well as on navigation.
   useEffect(() => {
-    document.title = `${label} | Aviator`;
+    document.title = `${label} | NeonVegas`;
   }, [label]);
 
   useEffect(() => {

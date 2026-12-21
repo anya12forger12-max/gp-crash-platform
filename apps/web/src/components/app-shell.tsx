@@ -5,7 +5,6 @@ import { AnimatePresence, motion } from "framer-motion";
 import { Money, OfflineBanner, Avatar, useEscape, useFocusTrap, useScrollLock } from "@gp/ui";
 import {
   Home,
-  Dice5,
   Plane,
   Wallet as WalletIcon,
   History,
@@ -41,10 +40,12 @@ import { DOUBLE_BACK_WINDOW_MS, resolveBackAction } from "../lib/back-button.js"
 import { logoutSession } from "../lib/logout.js";
 import { prefetchRoute } from "../app/route-prefetch.js";
 import { routeLabel } from "../app/environments.js";
+import { SITE_NAVIGATION } from "../app/site-navigation.js";
 import { MotionPage, drawerVariants, overlayVariants, useMotionVariants } from "../motion/index.js";
 import { useEnvironment } from "../lib/environment/use-environment.js";
 import { EnvironmentLayer } from "./environment-layer.js";
 import { ART, SceneBackdrop, type Artwork } from "./visual-system.js";
+import { SiteBrand } from "./site-brand.js";
 
 /**
  * Scene artwork is now owned by the pure environment map. This helper keeps
@@ -57,9 +58,9 @@ function routeArt(sceneId: string): Artwork {
 }
 
 const NAV = [
-  { to: "/", label: "Home", icon: Home },
+  { to: SITE_NAVIGATION[0].to, label: SITE_NAVIGATION[0].label, icon: Home },
   { to: "/crash", label: "Crash", icon: Plane },
-  { to: "/discover", label: "Discover", icon: Compass },
+  { to: SITE_NAVIGATION[1].to, label: SITE_NAVIGATION[1].label, icon: Compass },
   { to: "/wallet", label: "Wallet", icon: WalletIcon },
   { to: "/history", label: "History", icon: History },
 ] as const;
@@ -69,7 +70,7 @@ const DRAWER_GROUPS = [
     title: "Intelligence",
     links: [
       { to: "/command", label: "Command center", icon: Sparkles },
-      { to: "/discover", label: "Discover games", icon: Compass },
+      { to: SITE_NAVIGATION[1].to, label: SITE_NAVIGATION[1].label, icon: Compass },
       { to: "/favorites", label: "Favorites", icon: Heart },
       { to: "/personalization", label: "Personalization (local preview)", icon: Settings },
     ],
@@ -94,8 +95,8 @@ const DRAWER_GROUPS = [
       { to: "/history", label: "Bet history", icon: History },
       { to: "/rewards", label: "Rewards", icon: Gift },
       { to: "/promotions", label: "Promotions", icon: Trophy },
-      { to: "/vip", label: "VIP club", icon: Crown },
-      { to: "/referral", label: "Refer & earn", icon: Gift },
+      { to: SITE_NAVIGATION[2].to, label: SITE_NAVIGATION[2].label, icon: Crown },
+      { to: SITE_NAVIGATION[3].to, label: SITE_NAVIGATION[3].label, icon: Gift },
       { to: "/notifications", label: "Notifications", icon: Bell },
       { to: "/settings", label: "Settings", icon: Settings },
     ],
@@ -357,14 +358,29 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
             <button
               type="button"
+              aria-label="NeonVegas home"
               onClick={() => navigate("/")}
-              className="flex shrink-0 items-center gap-2 font-display text-[var(--text-base)] font-bold tracking-tight text-[var(--text)]"
+              className="flex shrink-0 items-center rounded-lg"
             >
-              <span aria-hidden className="grid h-9 w-9 place-items-center rounded-xl bg-[var(--grad-brand)] text-white shadow-glow">
-                <Dice5 size={18} strokeWidth={2.2} />
-              </span>
-              <span className="hidden sm:inline">Neon<span className="text-[var(--gold)]">Vegas</span></span>
+              <SiteBrand />
             </button>
+
+            <nav aria-label="Site sections" className="hidden items-center gap-1 xl:flex">
+              {SITE_NAVIGATION.map(({ to, label }) => (
+                <NavLink
+                  key={to}
+                  to={to}
+                  end={to === "/"}
+                  className={({ isActive }) =>
+                    `rounded-full px-2.5 py-2 text-xs font-bold transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--border-focus)] ${
+                      isActive ? "text-[var(--cyan)]" : "text-[var(--text-muted)] hover:text-[var(--text)]"
+                    }`
+                  }
+                >
+                  {label}
+                </NavLink>
+              ))}
+            </nav>
 
             <button
               type="button"

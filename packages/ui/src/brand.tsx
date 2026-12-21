@@ -78,7 +78,7 @@ export function BrandLogo({
   const stroke = mono ? "currentColor" : `url(#${prismId})`;
   const viewBox = variant === "horizontal" ? "0 0 330 64" : variant === "loading" ? "0 0 96 96" : "0 0 64 64";
   const width = variant === "horizontal" ? (height * 330) / 64 : height;
-  const accessibleLabel = label ?? (variant === "horizontal" ? "NEON EMPIRE — Aviator" : "NEON EMPIRE emblem");
+  const accessibleLabel = label ?? (variant === "horizontal" ? "NeonVegas — gaming platform" : "NeonVegas emblem");
 
   const aperture = (offsetX = 0, offsetY = 0, scale = 1) => (
     <g transform={`translate(${offsetX} ${offsetY}) scale(${scale})`}>
@@ -134,7 +134,7 @@ export function BrandLogo({
             NEON
           </text>
           <text
-            x="134"
+            x="132"
             y="31"
             fill={stroke}
             fontFamily="Space Grotesk, Inter, sans-serif"
@@ -142,7 +142,7 @@ export function BrandLogo({
             fontWeight="700"
             letterSpacing="1"
           >
-            EMPIRE
+            VEGAS
           </text>
           <path d="M73 41h255" stroke={mono ? "currentColor" : palette.muted} strokeOpacity="0.24" />
           <text
@@ -153,7 +153,7 @@ export function BrandLogo({
             fontSize="9"
             letterSpacing="3"
           >
-            AVIATOR · CASINO 2077
+            GAMING PLATFORM · CASINO 2077
           </text>
         </>
       ) : null}

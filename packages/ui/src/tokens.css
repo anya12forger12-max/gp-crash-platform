@@ -1,12 +1,12 @@
 /*
- * Design tokens — NEON EMPIRE brand system (Phase 53).
+ * Design tokens — NeonVegas brand system.
  *
  * Dark is the default. The brand primitives below are the single source of
  * truth for the cinematic identity; semantic tokens alias them so gameplay,
  * forms and admin surfaces inherit the same disciplined palette.
  *
- * Product name remains Aviator for legal/native compatibility. NEON EMPIRE is
- * the cinematic masterbrand layer used on public and player-facing surfaces.
+ * NeonVegas is the shared product identity across public, player and admin
+ * surfaces; the palette supports its cinematic presentation.
  */
 :root {
   color-scheme: dark;
@@ -328,7 +328,7 @@
 
 /*
  * Aviator theme — the original night-flight variant, now aligned to the
- * NEON EMPIRE primitives: void background, gold cockpit accent, blue telemetry.
+ * NeonVegas primitives: void background, gold cockpit accent, blue telemetry.
  * Type scale, spacing, radii, motion and fixed multiplier hues are inherited.
  */
 [data-theme="aviator"] {

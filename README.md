@@ -64,11 +64,12 @@ production-ready.
 - `apps/aviator-crash` — legacy protocol compatibility fixture; not a separate runtime or deployment
 - `apps/win2x` — optional Laravel extension, Dockerized with its own MySQL database
 
-The Aviator crash game and GP Platform features are served together by
-`apps/web` as the single player SPA. `/aviator` and `/games/aviator` resolve to
-the canonical `/crash` screen, which uses platform authentication, wallet, REST
-and realtime services. The legacy client remains in-repo only for protocol
-compatibility tests; it is not built into the platform stack or deployed.
+The public website, player platform and Aviator crash game are served together
+by `apps/web` as one NeonVegas SPA with shared branding and navigation.
+`/aviator` and `/games/aviator` resolve to the canonical `/crash` screen, which
+uses platform authentication, wallet, REST and realtime services. The legacy
+client remains in-repo only for protocol compatibility tests; it is not built
+into the platform stack or deployed.
 
 ### Optional external extensions
 
