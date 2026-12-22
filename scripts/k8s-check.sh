@@ -55,7 +55,7 @@ services = {d["metadata"]["name"]: d for d in docs("infra/k8s/services.yaml")}
 configmap = docs("infra/k8s/configmap.yaml")[0]
 ingresses = {d["metadata"]["name"]: d for d in docs("infra/k8s/ingress.yaml")}
 # These apps serve only static assets; core services expose dependency-aware /ready.
-STATIC_APPS = {"admin", "aviator-crash", "win2x"}
+STATIC_APPS = {"admin", "web", "win2x"}
 
 if sorted(deployments) != expected:
     problems.append(f"deployments {sorted(deployments)} do not cover app services {expected}")
@@ -128,6 +128,18 @@ if admin["metadata"]["annotations"].get("nginx.ingress.kubernetes.io/whitelist-s
 public = ingresses["gp-public"]
 if "whitelist-source-range" in public["metadata"]["annotations"]:
     problems.append("public Ingress would restrict the player API to the admin CIDRs")
+play_rule = next((r for r in public["spec"]["rules"] if r["host"] == "play.__DOMAIN__"), None)
+if play_rule:
+    play_paths = {
+        path["path"]: path["backend"]["service"]["name"]
+        for path in play_rule["http"]["paths"]
+    }
+    if play_paths.get("/") != "web":
+        problems.append(f"play host routes to {play_paths.get('/')}, not the unified web app")
+    if play_paths.get("/v1") != "api-gateway" or play_paths.get("/ws") != "api-gateway":
+        problems.append("play host REST and realtime paths do not route directly to api-gateway")
+else:
+    problems.append("play host is missing from the public Ingress")
 if admin["spec"]["rules"][0]["host"] != "admin.__DOMAIN__":
     problems.append("admin Ingress host drifted")
 admin_backend = admin["spec"]["rules"][0]["http"]["paths"][0]["backend"]["service"]

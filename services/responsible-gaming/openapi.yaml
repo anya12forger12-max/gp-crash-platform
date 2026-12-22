@@ -144,6 +144,39 @@ paths:
         "401":
           $ref: "#/components/responses/Unauthorized"
 
+  /v1/internal/attestation/{userId}:
+    get:
+      summary: Read an attestation outcome
+      description: |
+        The operator console's read of what is currently recorded for an
+        account, so a decision to change it is made from the current state.
+        Service-token only: a player reads their own record through
+        /v1/player/attestation.
+      operationId: getAttestation
+      tags: [internal, attestation]
+      security:
+        - serviceToken: []
+      parameters:
+        - { name: userId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: Current record (null when none exists)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      attestation:
+                        allOf: [{ $ref: "#/components/schemas/Attestation" }]
+                        nullable: true
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
   /v1/player/exclusions:
     post:
       summary: Exclude yourself

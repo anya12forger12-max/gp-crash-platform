@@ -7,6 +7,9 @@ import {
   Gamepad2, Sparkles, Shield, Trophy, Users,
 } from "lucide-react";
 
+type TabId = "appearance" | "content" | "notifications" | "privacy";
+type Preferences = ReturnType<typeof usePersonalization>["preferences"];
+
 export function PersonalizationCenter() {
   const {
     preferences,
@@ -17,7 +20,7 @@ export function PersonalizationCenter() {
     resetWidgets,
   } = usePersonalization();
 
-  const [activeTab, setActiveTab] = useState<"appearance" | "content" | "notifications" | "privacy">("appearance");
+  const [activeTab, setActiveTab] = useState<TabId>("appearance");
   const resetAction = useAsyncAction();
 
   const confirmReset = () => {
@@ -32,7 +35,7 @@ export function PersonalizationCenter() {
     }
   };
 
-  const accentColors = [
+  const accentColors: ReadonlyArray<{ id: Preferences["accentColor"]; label: string; color: string }> = [
     { id: "cyan", label: "Cyan", color: "var(--cyan)" },
     { id: "purple", label: "Purple", color: "var(--purple)" },
     { id: "pink", label: "Pink", color: "var(--pink)" },

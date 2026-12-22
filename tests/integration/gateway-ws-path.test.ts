@@ -20,6 +20,7 @@ import { realtimeEnvSchema } from "../../services/realtime/src/env.js";
 import { HttpGameClient } from "../../services/realtime/src/game-client.js";
 import { buildGateway } from "../../services/api-gateway/src/app.js";
 import { gatewayEnvSchema } from "../../services/api-gateway/src/env.js";
+import { JWT_AUDIENCE, JWT_ISSUER } from "@gp/shared-types";
 
 /**
  * The production socket path: a browser connects to the **gateway**, not to realtime.
@@ -59,7 +60,7 @@ const ROUND_KEY = "round:current:crash";
 
 const accessToken = (sub = USER) =>
   jwt.sign({ type: "access", role: "player", deviceId: "gw-it" }, JWT_SECRET, {
-    algorithm: "HS256", subject: sub, issuer: "gp-auth", expiresIn: "15m",
+    algorithm: "HS256", subject: sub, issuer: JWT_ISSUER, audience: JWT_AUDIENCE, expiresIn: "15m",
   });
 
 let pool: Pool;

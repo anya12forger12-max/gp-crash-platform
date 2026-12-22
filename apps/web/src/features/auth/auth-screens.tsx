@@ -18,10 +18,12 @@ import {
   ArrowLeft,
 } from "lucide-react";
 import type { AppDispatch, RootState } from "../../app/store.js";
-import { sessionEstablished, errorRaised } from "../../app/store.js";
+import { sessionEstablished, errorRaised, consentRequiredChanged } from "../../app/store.js";
 import { SplashScreen } from "./splash-screen.js";
 import { consumeReferral, pendingReferral } from "../referral/referral-capture.js";
 import { ApiError, endpoints, secureRandomId } from "../../api/client.js";
+import { PRIVACY_VERSION, TERMS_VERSION } from "@gp/shared-types/legal";
+import { ConsentCheckbox, ConsentGate } from "./consent-gate.js";
 import { ART, SceneBackdrop } from "../../components/visual-system.js";
 
 /** Stable per-install device id; the gateway forwards it as X-Device-Id. */
@@ -82,11 +84,15 @@ export function authReturnPath(state: unknown): string | null {
 
 export function RequireAuth({ children }: { children: ReactNode }) {
   const status = useSelector((s: RootState) => s.session.status);
+  const consentRequired = useSelector((s: RootState) => s.session.consentRequired);
   const location = useLocation();
   if (status === "idle") return <SplashScreen />;
   if (status === "anonymous") {
     return <Navigate to="/login" replace state={{ from: location.pathname }} />;
   }
+  // A document version change makes the stored acceptance stale: the app is
+  // blocked until the player accepts again (the server recorded it).
+  if (consentRequired) return <ConsentGate />;
   return <>{children}</>;
 }
 
@@ -225,6 +231,7 @@ export function LoginScreen() {
           refreshToken: res.tokens.refreshToken,
         }),
       );
+      dispatch(consentRequiredChanged(res.consent?.required ?? false));
       // replace keeps the auth screen out of the back/forward history
       navigate(from ?? "/", { replace: true });
     } catch (e) {
@@ -349,10 +356,9 @@ export function RegisterScreen() {
   const [username, setUsername] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  // A declaration is not KYC: the service records it as `pending` and never as
-  // a verified adult. It is still a deliberate act by the player, rather than
-  // the static "18+ only" badge that could be ignored.
-  const [ageConfirmed, setAgeConfirmed] = useState(false);
+  // One consent checkbox (18+, Terms, Privacy), unchecked by default. It is
+  // also the 18+ declaration the auth service records - not identity evidence.
+  const [consent, setConsent] = useState(false);
   // a code captured from the landing deep link prefills the field, and a code
   // arriving while the form is open updates it live
   const [referral, setReferral] = useState(() => pendingReferral() ?? "");
@@ -381,7 +387,7 @@ export function RegisterScreen() {
   }, []);
 
   const submit = async () => {
-    if (busy || !ageConfirmed) return;
+    if (busy || !consent) return;
     setBusy(true);
     setError(null);
     try {
@@ -392,6 +398,7 @@ export function RegisterScreen() {
         deviceId: deviceId(),
         appVersion: import.meta.env.VITE_APP_VERSION,
         ageConfirmed: true,
+        consent: { accepted: true, termsVersion: TERMS_VERSION, privacyPolicyVersion: PRIVACY_VERSION },
         // prefer whatever was captured natively over the typed field
         referralCode: pendingReferral() ?? (referral || undefined),
       });
@@ -404,6 +411,8 @@ export function RegisterScreen() {
           refreshToken: res.tokens.refreshToken,
         }),
       );
+      // Registration just recorded the current consent.
+      dispatch(consentRequiredChanged(false));
       // replace keeps the auth screen out of the back/forward history
       navigate(from ?? "/", { replace: true });
     } catch (e) {
@@ -471,26 +480,11 @@ export function RegisterScreen() {
         onChange={(e) => setReferral(e.target.value.toUpperCase())}
       />
 
-      <label className="flex cursor-pointer items-start gap-2 text-xs text-[var(--text-muted)]">
-        <input
-          type="checkbox"
-          data-testid="age-confirm"
-          className="h-11 w-11 shrink-0 accent-[var(--primary)]"
-          checked={ageConfirmed}
-          onChange={(e) => setAgeConfirmed(e.target.checked)}
-        />
-        <span>
-          I confirm I am at least 18 years old and agree to the{" "}
-          <Link to="/legal/age-verification" className="inline-flex min-h-[var(--tap-min)] items-center px-1 font-bold text-[var(--primary)] hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--border-focus)]">
-            age verification policy
-          </Link>
-          . A declaration is not proof of age; verification may be required before money actions.
-        </span>
-      </label>
+      <ConsentCheckbox checked={consent} onChange={setConsent} />
 
       {error ? <ErrorNotice message={error} /> : null}
 
-      <Button type="submit" size="lg" fullWidth loading={busy} disabled={!username || !password || !ageConfirmed}>
+      <Button type="submit" size="lg" fullWidth loading={busy} disabled={!username || !password || !consent}>
         <Gift size={17} /> Sign up <ArrowRight size={17} />
       </Button>
       <p className="flex items-center justify-center gap-1.5 text-[var(--text-xs)] text-[var(--text-muted)]">

@@ -459,6 +459,23 @@ export async function buildResponsibleGamingService(opts: BuildOptions) {
     return reply.code(200).send(success(reply, { attestation }));
   });
 
+  /**
+   * Operator-side attestation read, the counterpart of the write above.
+   *
+   * The admin console needs to show what is currently recorded before an
+   * operator decides to change it. Service-token only, like the write: the
+   * player-facing `/v1/player/attestation` stays the only route a bearer token
+   * can reach, and it is scoped to the caller's own id.
+   */
+  app.get("/v1/internal/attestation/:userId", async (req, reply) => {
+    if (!requireService(req, reply)) return reply;
+    const { userId } = req.params as { userId: string };
+    if (!z.string().uuid().safeParse(userId).success) {
+      return deny(reply, 400, ERROR_CODES.VALIDATION_ERROR, "userId must be a uuid");
+    }
+    return reply.code(200).send(success(reply, { attestation: await repo.getAttestation(userId) }));
+  });
+
   // GDPR right-to-erasure: internal cascade endpoint.
   app.delete("/internal/users/:id", async (req, reply) => {
     if (!requireService(req, reply)) return reply;

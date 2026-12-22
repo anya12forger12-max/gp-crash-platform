@@ -101,7 +101,7 @@ export async function buildVipService(deps: VipAppDeps): Promise<FastifyInstance
     const target = currentTier(tiers, progress.totalWagered);
     if (target.id === progress.tierId) return progress;
     try {
-      await repo.applyTierChange({ userId, toTierId: target.id, totalWagered: progress.totalWagered });
+      await repo.applyTierChange({ userId, toTierId: target.id });
     } catch (err) {
       // a history write must not break the read that triggered it
       app.log.error({ err, userId }, "vip tier sync failed");

@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { parseMessageLimit, resolveMessageRoom } from "../src/app.js";
+import { displayName, parseMessageLimit, resolveMessageRoom } from "../src/app.js";
 
 describe("chat room binding", () => {
   it("uses the URL room when the body omits it", () => {
@@ -25,5 +25,17 @@ describe("chat message limit", () => {
     for (const raw of ["-1", "0", "1.5", "abc", ""]) {
       expect(parseMessageLimit(raw)).toEqual({ ok: false });
     }
+  });
+});
+
+describe("chat display names", () => {
+  it("masks the identity instead of storing it", () => {
+    const userId = "11111111-1111-4111-8111-111111111111";
+    const name = displayName(userId);
+    expect(name).toMatch(/^player_[0-9a-f]{16}$/);
+    expect(name).not.toContain(userId);
+    // deterministic, so one player has one display name
+    expect(displayName(userId)).toBe(name);
+    expect(displayName("22222222-2222-4222-8222-222222222222")).not.toBe(name);
   });
 });

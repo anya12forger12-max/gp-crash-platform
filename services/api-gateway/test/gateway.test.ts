@@ -3,6 +3,7 @@ import jwt from "jsonwebtoken";
 import Redis from "ioredis-mock";
 import { gatewayEnvSchema } from "../src/env.js";
 import { buildGateway, captureRawSignedBody, socketUpgradeRateLimit } from "../src/app.js";
+import { JWT_AUDIENCE } from "@gp/shared-types";
 
 const ADMIN_JWT_SECRET = "fedcba9876543210";
 
@@ -33,7 +34,7 @@ const env = gatewayEnvSchema.parse({
 const playerToken = jwt.sign(
   { sub: "user-123", role: "player", deviceId: "dev-1" },
   env.JWT_ACCESS_SECRET,
-  { algorithm: "HS256" },
+  { algorithm: "HS256", audience: JWT_AUDIENCE },
 );
 
 /** An admin token as minted by the admin-risk service (ADMIN_JWT_SECRET + type/role/issuer). */
@@ -72,6 +73,31 @@ describe("api-gateway", () => {
     await app.close();
   });
 
+  it("marks responses as non-cacheable unless the upstream set a policy", async () => {
+    const redis = new Redis();
+    await redis.set("session:sess-cache", "user-123");
+    const token = jwt.sign(
+      { sub: "user-123", role: "player", deviceId: "dev-1", sid: "sess-cache", type: "access" },
+      env.JWT_ACCESS_SECRET,
+      { algorithm: "HS256", issuer: "gp-auth", audience: JWT_AUDIENCE },
+    );
+    const auth = { authorization: `Bearer ${token}` };
+
+    const plain = await buildGateway({ responsibleGaming: async () => ({ allowed: true }), env, redis, proxy: fakeUpstream({}) });
+    const noPolicy = await plain.inject({ method: "GET", url: "/v1/wallet/balance", headers: auth });
+    expect(noPolicy.statusCode).toBe(200);
+    expect(noPolicy.headers["cache-control"]).toBe("no-store");
+    await plain.close();
+
+    const withPolicy = await buildGateway({
+      responsibleGaming: async () => ({ allowed: true }), env, redis,
+      proxy: fakeUpstream({ headers: { "cache-control": "public, max-age=15" } }),
+    });
+    const kept = await withPolicy.inject({ method: "GET", url: "/v1/wallet/balance", headers: auth });
+    expect(kept.headers["cache-control"]).toBe("public, max-age=15");
+    await withPolicy.close();
+  });
+
   it("serves the documented OpenAPI document anonymously at /docs", async () => {
     const app = await buildGateway({ responsibleGaming: async () => ({ allowed: true }), env, redis: new Redis() });
     const res = await app.inject({ method: "GET", url: "/docs" });
@@ -100,7 +126,7 @@ describe("api-gateway", () => {
     const token = jwt.sign(
       { sub: "user-123", role: "player", deviceId: "dev-1", sid: "sess-live" },
       env.JWT_ACCESS_SECRET,
-      { algorithm: "HS256" },
+      { algorithm: "HS256", audience: JWT_AUDIENCE },
     );
     const app = await buildGateway({
       responsibleGaming: async () => ({ allowed: true }),
@@ -137,11 +163,11 @@ describe("api-gateway", () => {
     expect(wrongClaims.statusCode).toBe(401);
 
     // Correct claims still need the server-side session outside production too.
-    const noSession = await app.inject({ method: "GET", url: "/v1/auth/me", headers: { authorization: `Bearer ${jwt.sign({ sub: "user-124", type: "access", sid: "sess-stage" }, env.JWT_ACCESS_SECRET, { issuer: "gp-auth" })}` } });
+    const noSession = await app.inject({ method: "GET", url: "/v1/auth/me", headers: { authorization: `Bearer ${jwt.sign({ sub: "user-124", type: "access", sid: "sess-stage" }, env.JWT_ACCESS_SECRET, { issuer: "gp-auth", audience: JWT_AUDIENCE })}` } });
     expect(noSession.statusCode).toBe(401);
 
     await redis.set("session:sess-stage", "user-124");
-    const ok = await app.inject({ method: "GET", url: "/v1/auth/me", headers: { authorization: `Bearer ${jwt.sign({ sub: "user-124", type: "access", sid: "sess-stage" }, env.JWT_ACCESS_SECRET, { issuer: "gp-auth" })}` } });
+    const ok = await app.inject({ method: "GET", url: "/v1/auth/me", headers: { authorization: `Bearer ${jwt.sign({ sub: "user-124", type: "access", sid: "sess-stage" }, env.JWT_ACCESS_SECRET, { issuer: "gp-auth", audience: JWT_AUDIENCE })}` } });
     expect(ok.statusCode).toBe(200);
     await app.close();
   });
@@ -873,7 +899,7 @@ describe("api-gateway", () => {
     const withSid = jwt.sign(
       { sub: "user-123", role: "player", deviceId: "dev-1", sid: "session-9" },
       env.JWT_ACCESS_SECRET,
-      { algorithm: "HS256" },
+      { algorithm: "HS256", audience: JWT_AUDIENCE },
     );
     const app = await buildGateway({ responsibleGaming: async () => ({ allowed: true }), env, redis, proxy });
     const res = await app.inject({
@@ -896,7 +922,7 @@ describe("api-gateway", () => {
     const withSid = jwt.sign(
       { sub: "user-123", role: "player", deviceId: "dev-1", sid: "session-9" },
       env.JWT_ACCESS_SECRET,
-      { algorithm: "HS256" },
+      { algorithm: "HS256", audience: JWT_AUDIENCE },
     );
     const app = await buildGateway({ responsibleGaming: async () => ({ allowed: true }), env, redis, proxy });
     const res = await app.inject({
@@ -957,7 +983,7 @@ describe("api-gateway", () => {
     const token = jwt.sign(
       { sub: "user-123", role: "player", deviceId: "dev-1", sid },
       env.JWT_ACCESS_SECRET,
-      { algorithm: "HS256" },
+      { algorithm: "HS256", audience: JWT_AUDIENCE },
     );
     const seen: Array<{ sessionId?: string; amount?: string }> = [];
     const proxy = fakeUpstream({ body: JSON.stringify({ success: true, data: {} }) });

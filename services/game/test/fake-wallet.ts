@@ -19,7 +19,7 @@ export class FakeWalletClient implements WalletClient {
   constructor(
     initial: Record<string, string> = {},
     /** Mutable so a test can model a wallet that recovers before a payout retry. */
-    readonly opts: { failCredit?: boolean; failCreditTimes?: number } = {},
+    readonly opts: { failCredit?: boolean; failCreditTimes?: number; failCreditCode?: string } = {},
   ) {
     for (const [userId, balance] of Object.entries(initial)) {
       this.balances.set(userId, toMoney(balance));
@@ -37,14 +37,14 @@ export class FakeWalletClient implements WalletClient {
     idempotencyKey: string;
   }): Promise<WalletMoveResult> {
     if (this.opts.failCredit) {
-      return { ok: false, balance: null, code: "WALLET_UNAVAILABLE", message: "credit temporarily unavailable" };
+      return { ok: false, balance: null, code: this.opts.failCreditCode ?? "WALLET_UNAVAILABLE", message: "credit temporarily unavailable" };
     }
     // a wallet that is briefly unavailable and then recovers, which is the case a
     // single attempt turns into a ranked win that was never paid
     if (this.opts.failCreditTimes !== undefined) {
       this.creditAttempts = (this.creditAttempts ?? 0) + 1;
       if (this.creditAttempts <= this.opts.failCreditTimes) {
-        return { ok: false, balance: null, code: "WALLET_UNAVAILABLE", message: "credit temporarily unavailable" };
+        return { ok: false, balance: null, code: this.opts.failCreditCode ?? "WALLET_UNAVAILABLE", message: "credit temporarily unavailable" };
       }
     }
     return this.move(input.userId, input.amount, input.type, input.idempotencyKey, 1);

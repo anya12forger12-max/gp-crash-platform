@@ -4,7 +4,7 @@
 # @gp/ui, so the build context is the repository root and this Dockerfile is
 # referenced explicitly by compose-generate.sh and both deploy workflows.
 # API calls are same-origin (/v1/admin/*); nginx proxies them to the gateway.
-FROM node:20-alpine AS build
+FROM node:22-alpine AS build
 WORKDIR /app
 COPY pnpm-lock.yaml package.json pnpm-workspace.yaml tsconfig.base.json .npmrc ./
 COPY patches ./patches

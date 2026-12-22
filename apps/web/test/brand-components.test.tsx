@@ -15,16 +15,16 @@ afterEach(() => cleanup());
 describe("Prism Aperture brand logo", () => {
   it("renders the horizontal wordmark with an accessible label", () => {
     render(<BrandLogo variant="horizontal" height={40} />);
-    const logo = screen.getByRole("img", { name: "NEON EMPIRE — Aviator" });
+    const logo = screen.getByRole("img", { name: "NeonVegas — gaming platform" });
     expect(logo.getAttribute("data-brand-logo")).toBe("horizontal");
     expect(logo.textContent).toContain("NEON");
-    expect(logo.textContent).toContain("EMPIRE");
-    expect(logo.textContent).toContain("AVIATOR");
+    expect(logo.textContent).toContain("VEGAS");
+    expect(logo.textContent).toContain("GAMING PLATFORM");
   });
 
   it("uses a colour-independent monochrome emblem", () => {
     render(<BrandLogo variant="emblem" tone="mono" height={32} />);
-    const logo = screen.getByRole("img", { name: "NEON EMPIRE emblem" });
+    const logo = screen.getByRole("img", { name: "NeonVegas emblem" });
     expect(logo.getAttribute("data-brand-logo")).toBe("emblem");
     expect(logo.getAttribute("height")).toBe("32");
     expect(logo.querySelectorAll('[stroke="currentColor"]').length).toBeGreaterThan(0);
@@ -87,6 +87,6 @@ describe("reusable brand elements", () => {
     );
     expect(screen.getByText("Network")).toBeTruthy();
     expect(screen.getByText("Connected")).toBeTruthy();
-    expect(screen.getByRole("status").textContent).toContain("Loading NEON EMPIRE");
+    expect(screen.getByRole("status").textContent).toContain("Loading NeonVegas");
   });
 });

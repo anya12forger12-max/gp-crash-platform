@@ -104,6 +104,7 @@ services:
       PAYMENT_URL: http://payment:3006
       PERSONALIZATION_URL: http://personalization:3023
       REDIS_URL: redis://redis:6379
+      RESPONSIBLE_GAMING_URL: http://responsible-gaming:3012
       SEED_ADMIN_EMAIL: ${SEED_ADMIN_EMAIL:?required}
       SEED_ADMIN_PASSWORD: ${SEED_ADMIN_PASSWORD:?required}
       SEED_ADMIN_TOTP_SECRET: ${SEED_ADMIN_TOTP_SECRET:?required}
@@ -216,6 +217,7 @@ services:
       ADMIN_RISK_URL: http://admin-risk:3011
       AUTH_URL: http://auth:3001
       CDN_BASE_URL: ${CDN_BASE_URL:?required}
+      CHAT_URL: http://chat:3016
       CORS_ORIGIN: ${CORS_ORIGIN:?required}
       CRYPTO_PROVIDER_BASE_URL: ${CRYPTO_PROVIDER_BASE_URL:?required}
       DATABASE_URL: ${DATABASE_URL:?required}?options=-csearch_path%3Dauth
@@ -224,15 +226,19 @@ services:
       HISTORY_URL: http://history:3005
       JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:?required}
       JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:?required}
+      LEADERBOARD_URL: http://leaderboard:3020
       NODE_ENV: production
       OTP_DELIVERY_MODE: ${OTP_DELIVERY_MODE:?required}
       OTP_DELIVERY_TOKEN: ${OTP_DELIVERY_TOKEN:-}
       OTP_DELIVERY_URL: ${OTP_DELIVERY_URL:?required}
       OTP_HMAC_SECRET: ${OTP_HMAC_SECRET:?required}
       PAYMENT_URL: http://payment:3006
+      PERSONALIZATION_URL: http://personalization:3023
       RATELIMIT_MAX_REQUESTS: '120'
       RATELIMIT_WINDOW_MS: '60000'
       REDIS_URL: redis://redis:6379
+      REFERRAL_URL: http://referral:3008
+      RESPONSIBLE_GAMING_URL: http://responsible-gaming:3012
       SERVICE_TOKEN: ${SERVICE_TOKEN:?required}
       TRUSTED_PROXY_IPS: 127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,fc00::/7,fe80::/10
       WALLET_URL: http://wallet:3002
@@ -1238,8 +1244,8 @@ services:
       options:
         max-size: 10m
         max-file: '3'
-  aviator-crash:
-    image: ${REGISTRY:-ghcr.io/anya12forger12-max/gp-crash-platform}/aviator-crash:${IMAGE_TAG:?required}
+  web:
+    image: ${REGISTRY:-ghcr.io/anya12forger12-max/gp-crash-platform}/web:${IMAGE_TAG:?required}
     restart: unless-stopped
     networks:
     - gp
@@ -1255,7 +1261,7 @@ services:
       retries: 12
       start_period: 10s
     ports:
-    - 127.0.0.1:4000:80
+    - 127.0.0.1:4173:80
     deploy:
       resources:
         limits:
@@ -1273,15 +1279,12 @@ services:
     restart: 'no'
     networks:
     - gp
-    depends_on:
-      aviator-crash:
-        condition: service_started
+    profiles:
+    - tools
     environment:
       BOT_STRATEGY: ${BOT_STRATEGY:-moderate}
       BOT_HEADLESS: ${BOT_HEADLESS:-true}
       BOT_BASE_URL: ${BOT_BASE_URL:-https://spribe.co/welcome}
-    profiles:
-    - tools
     deploy:
       resources:
         limits:

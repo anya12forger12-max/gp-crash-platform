@@ -129,7 +129,7 @@ await seedSuperAdmin(repo, env, app.log);
 
 try {
   stopConsumers = await startRiskConsumers();
-  await app.listen({ port: env.PORT, host: "0.0.0.0" });
+  await app.listen({ port: env.PORT, host: process.env.HOST ?? "0.0.0.0" });
 } catch (e) {
   app.log.fatal(e, "admin-risk failed to start");
   await stopOperatorDispatcher();

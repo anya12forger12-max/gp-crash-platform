@@ -1,4 +1,5 @@
 import type { AuthRepository, AuthUserRow, AuthDeviceRow, AuthSessionRow, PasswordResetRow, UserStatus } from "../src/repo.js";
+import type { AcceptedDocuments } from "@gp/shared-types";
 import { canonicalEmail, canonicalPhone, canonicalUsername, loginCandidates, loginPriority, userHasIdentifier } from "../src/identity.js";
 import { newUuid } from "../src/crypto.js";
 
@@ -9,6 +10,7 @@ export class FakeAuthRepository implements AuthRepository {
   devices: AuthDeviceRow[] = [];
   sessions: AuthSessionRow[] = [];
   resets: PasswordResetRow[] = [];
+  consents: Array<AcceptedDocuments & { userId: string; acceptedAt: string }> = [];
 
   async findByLogin(login: string): Promise<AuthUserRow | null> {
     const candidates = loginCandidates(login);
@@ -122,6 +124,20 @@ export class FakeAuthRepository implements AuthRepository {
 
   async phoneExists(phone: string): Promise<boolean> {
     return this.identifierExists(canonicalPhone(phone));
+  }
+
+  async recordConsent(input: { userId: string; termsVersion: string; privacyVersion: string }): Promise<void> {
+    this.consents.push({
+      userId: input.userId,
+      termsVersion: input.termsVersion,
+      privacyPolicyVersion: input.privacyVersion,
+      acceptedAt: now(),
+    });
+  }
+
+  async latestConsent(userId: string): Promise<AcceptedDocuments | null> {
+    const row = this.consents.filter((c) => c.userId === userId).at(-1);
+    return row ? { termsVersion: row.termsVersion, privacyPolicyVersion: row.privacyPolicyVersion } : null;
   }
 
   async upsertDevice(input: { userId: string; deviceId: string; appVersion: string; ipAddress: string | null }): Promise<AuthDeviceRow> {

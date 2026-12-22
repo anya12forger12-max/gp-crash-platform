@@ -823,7 +823,19 @@ export class CrashRoundEngine {
     });
     if (!wm.ok) {
       this.log(`auto-cashout credit failed for bet ${bet.betId}: ${wm.code} ${wm.message ?? ""}`);
-      await this.repo.releaseBetCashout(bet.betId, claim.cashoutMultiplier, roundId);
+      // `ok=false` includes timeout, 5xx, unknown and replay conflicts. Only
+      // rejections proving no Wallet movement may restore `placed`; otherwise
+      // preserve original claim + payout for same-key recovery. Never recompute.
+      const noMovementCodes = new Set([
+        "VALIDATION_ERROR",
+        "UNAUTHORIZED",
+        "WALLET_CLOSED",
+        "NO_WALLET",
+        "INSUFFICIENT_FUNDS",
+      ]);
+      if (wm.code !== undefined && noMovementCodes.has(wm.code)) {
+        await this.repo.releaseBetCashout(bet.betId, claim.cashoutMultiplier, roundId);
+      }
       return;
     }
     await this.cashOutBet(roundId, bet, claim.payout, claim.cashoutMultiplier, true);

@@ -14,6 +14,7 @@ data:
   ADMIN_RISK_PAYMENT_URL: http://payment:3006
   ADMIN_RISK_PERSONALIZATION_URL: http://personalization:3023
   ADMIN_RISK_REDIS_URL: redis://redis:6379
+  ADMIN_RISK_RESPONSIBLE_GAMING_URL: http://responsible-gaming:3012
   ADMIN_RISK_TRUSTED_PROXY_IPS: 127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,fc00::/7,fe80::/10
   ADMIN_RISK_WALLET_URL: http://wallet:3002
   API_GATEWAY_ADMIN_RISK_URL: http://admin-risk:3011
@@ -48,13 +49,18 @@ data:
   API_GATEWAY_WALLET_URL: http://wallet:3002
   AUTH_ADMIN_RISK_URL: http://admin-risk:3011
   AUTH_AUTH_URL: http://auth:3001
+  AUTH_CHAT_URL: http://chat:3016
   AUTH_GAME_URL: http://game:3003
   AUTH_HISTORY_URL: http://history:3005
+  AUTH_LEADERBOARD_URL: http://leaderboard:3020
   AUTH_NODE_ENV: production
   AUTH_PAYMENT_URL: http://payment:3006
+  AUTH_PERSONALIZATION_URL: http://personalization:3023
   AUTH_RATELIMIT_MAX_REQUESTS: '120'
   AUTH_RATELIMIT_WINDOW_MS: '60000'
   AUTH_REDIS_URL: redis://redis:6379
+  AUTH_REFERRAL_URL: http://referral:3008
+  AUTH_RESPONSIBLE_GAMING_URL: http://responsible-gaming:3012
   AUTH_TRUSTED_PROXY_IPS: 127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,fc00::/7,fe80::/10
   AUTH_WALLET_URL: http://wallet:3002
   CHAT_ADMIN_RISK_URL: http://admin-risk:3011

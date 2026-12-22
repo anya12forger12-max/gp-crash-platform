@@ -310,6 +310,44 @@ paths:
         - { name: id, in: path, required: true, schema: { type: string } }
       responses:
         "200": { description: Sessions revoked }
+  /v1/admin/users/{id}/attestation:
+    get:
+      summary: "Read the age/KYC attestation (roles: support, risk, superadmin)"
+      operationId: adminGetAttestation
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200": { description: Current attestation or null }
+        "502": { description: responsible-gaming unreachable }
+        "503": { description: responsible-gaming not configured }
+    post:
+      summary: "Record an age/KYC attestation outcome (roles: risk, superadmin)"
+      description: |
+        Records the outcome of a check performed elsewhere; until an
+        age-verification vendor is contracted, an operator does this after a
+        manual review. Step-up protected and audited.
+      operationId: adminSetAttestation
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: x-totp, in: header, required: true, description: "Current 6-digit TOTP from the operator's authenticator", schema: { type: string, pattern: '^[0-9]{6}$' } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [ageStatus]
+              properties:
+                ageStatus: { type: string, enum: [verified, rejected] }
+                kycStatus: { type: string, enum: [unverified, pending, verified, rejected] }
+                kycReference: { type: string, maxLength: 128 }
+      responses:
+        "200": { description: Stored attestation }
+        "400": { description: VALIDATION_ERROR }
+        "401": { description: Step-up TOTP required }
+        "403": { description: FORBIDDEN }
+        "502": { description: responsible-gaming unreachable }
+        "503": { description: responsible-gaming not configured }
   /v1/admin/config:
     get:
       summary: "All platform config (roles: superadmin)"

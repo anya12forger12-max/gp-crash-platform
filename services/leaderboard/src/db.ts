@@ -11,6 +11,13 @@ export function getPool(connectionString: string): pg.Pool {
   return pool;
 }
 
+/** Erase a player's leaderboard rows (right to erasure). */
+export async function deleteUserData(pool: pg.Pool, userId: string): Promise<{ entries: number; results: number }> {
+  const results = await pool.query(`DELETE FROM leaderboard_results WHERE user_id = $1`, [userId]);
+  const entries = await pool.query(`DELETE FROM leaderboard_entries WHERE user_id = $1`, [userId]);
+  return { entries: entries.rowCount ?? 0, results: results.rowCount ?? 0 };
+}
+
 export async function closePool(): Promise<void> {
   if (pool) {
     await pool.end();

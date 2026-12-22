@@ -8,6 +8,24 @@ import { z } from "zod";
  * starting position for a real-money platform, so the limits below are ceilings
  * that must be lowered per-jurisdiction, not floors that can be left alone.
  */
+/**
+ * Environment variables arrive as strings. `z.coerce.boolean()` is unsafe for
+ * them because Boolean("false") is true; parse the common truthy/falsy
+ * spellings explicitly and reject anything else.
+ */
+const envBoolean = (defaultValue: boolean) =>
+  z
+    .preprocess((value) => {
+      if (typeof value === "boolean") return value;
+      if (typeof value === "string") {
+        const normalized = value.trim().toLowerCase();
+        if (["true", "1", "yes", "on"].includes(normalized)) return true;
+        if (["false", "0", "no", "off", ""].includes(normalized)) return false;
+      }
+      return value;
+    }, z.boolean())
+    .default(defaultValue);
+
 export const responsibleGamingEnvSchema = z.object({
   NODE_ENV: z.enum(["development", "test", "production", "staging"]).default("development"),
   PORT: z.coerce.number().int().positive().default(3012),
@@ -21,7 +39,7 @@ export const responsibleGamingEnvSchema = z.object({
    */
   AUTH_URL: z.string().url().default("http://localhost:3001"),
   /** refuse all play for accounts that have not completed age attestation */
-  REQUIRE_AGE_ATTESTATION: z.coerce.boolean().default(true),
+  REQUIRE_AGE_ATTESTATION: envBoolean(true),
   /** minimum age accepted from a date-of-birth declaration (never stored) */
   MIN_AGE: z.coerce.number().int().min(16).max(21).default(18),
   /**
@@ -39,7 +57,7 @@ export const responsibleGamingEnvSchema = z.object({
   /** how long a gateway enforcement decision is cached; keep short */
   DECISION_TTL_SECONDS: z.coerce.number().int().positive().max(300).default(15),
   /** allow an operator to lift a limit; players can only ever lower one */
-  ALLOW_OPERATOR_LIMIT_RAISE: z.coerce.boolean().default(false),
+  ALLOW_OPERATOR_LIMIT_RAISE: envBoolean(false),
   CORS_ORIGIN: z.string().default("http://localhost:5173"),
   LOG_LEVEL: z.enum(["fatal", "error", "warn", "info", "debug", "trace", "silent"]).default("info"),
 });

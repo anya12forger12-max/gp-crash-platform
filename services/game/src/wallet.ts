@@ -6,6 +6,10 @@ export interface WalletMoveResult {
   balance: Money | null;
   code?: string;
   message?: string;
+  /** Wallet says this response replays an already committed movement. */
+  replayed?: boolean;
+  /** Wallet says this call created a new movement. */
+  created?: boolean;
 }
 
 export interface WalletClient {
@@ -81,11 +85,16 @@ export class HttpWalletClient implements WalletClient {
     const { status, data } = await this.post("/internal/wallet/credit", parsed.data);
     const body = (data ?? {}) as {
       success?: boolean;
-      data?: { balance?: string };
+      data?: { balance?: string; replayed?: boolean; created?: boolean };
       error?: { code?: string; message?: string };
     };
     if (status === 200 && body.success && body.data) {
-      return { ok: true, balance: body.data.balance ?? null };
+      return {
+        ok: true,
+        balance: body.data.balance ?? null,
+        replayed: body.data.replayed === true,
+        created: body.data.created === true,
+      };
     }
     return { ok: false, balance: null, code: body.error?.code, message: body.error?.message };
   }

@@ -40,5 +40,6 @@
         }
       ]
     }
-  ]
+  ],
+  "installCommand": "npx -y pnpm@10.4.1 install --frozen-lockfile"
 }

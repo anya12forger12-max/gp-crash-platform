@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import jwt from "jsonwebtoken";
+import { JWT_AUDIENCE } from "@gp/shared-types";
 import { tokenFromGatewayHeader, tokenFromSubprotocol, verifyHandshakeToken } from "../src/auth.js";
 
 const SECRET = "realtime-access-secret-0123456789";
@@ -7,6 +8,7 @@ const SECRET = "realtime-access-secret-0123456789";
 const mint = (claims: Record<string, unknown>) => jwt.sign(claims, SECRET, {
   algorithm: "HS256",
   issuer: "gp-auth",
+  audience: JWT_AUDIENCE,
   subject: "player-1",
   expiresIn: "5m",
 });
@@ -27,7 +29,7 @@ describe("socket handshake authentication", () => {
 
   it("rejects a token minted for another issuer or token type", () => {
     const wrongIssuer = jwt.sign({ type: "access", role: "player" }, SECRET, {
-      algorithm: "HS256", subject: "player-1", issuer: "someone-else", expiresIn: "5m",
+      algorithm: "HS256", subject: "player-1", issuer: "someone-else", audience: JWT_AUDIENCE, expiresIn: "5m",
     });
     const wrongType = mint({ type: "refresh", role: "player" });
     expect(verifyHandshakeToken(wrongIssuer, SECRET)).toMatchObject({ ok: false, reason: "invalid" });

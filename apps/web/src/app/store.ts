@@ -53,6 +53,8 @@ interface AuthState {
   balance: string;
   currency: string;
   vipTier: string;
+  /** The stored legal consent no longer covers the current documents. */
+  consentRequired: boolean;
   online: boolean;
   theme: "dark" | "light" | "system" | "aviator";
   crash: CrashRound;
@@ -167,8 +169,10 @@ const initialState: AuthState = {
   accessToken: storedTokens?.accessToken ?? null,
   refreshToken: storedTokens?.refreshToken ?? null,
   balance: "0",
-  currency: "₹",
+  // Play-money product: balances are credits, never a fiat currency.
+  currency: "credits",
   vipTier: "Bronze",
+  consentRequired: false,
   online: typeof navigator === "undefined" ? true : navigator.onLine,
   theme: readStoredTheme(),
   crash: { roundId: "", status: "waiting", startedAt: null, multiplier: 1 },
@@ -225,9 +229,13 @@ const slice = createSlice({
       state.refreshToken = action.payload.refreshToken;
       persistTokens(action.payload);
     },
+    consentRequiredChanged(state, action: PayloadAction<boolean>) {
+      state.consentRequired = action.payload;
+    },
     sessionCleared(state) {
       state.status = "anonymous";
       state.user = null;
+      state.consentRequired = false;
       state.accessToken = null;
       state.refreshToken = null;
       state.revocationReason = null;
@@ -293,6 +301,7 @@ const slice = createSlice({
 export const {
   sessionLoading,
   sessionEstablished,
+  consentRequiredChanged,
   sessionRestored,
   tokensHydrated,
   tokensRefreshed,

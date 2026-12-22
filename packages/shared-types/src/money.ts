@@ -4,7 +4,7 @@ import Decimal from "decimal.js";
 export type Money = string;
 
 export function toMoney(value: Decimal.Value): Money {
-  return new Decimal(value).toDecimalPlaces(8).toString();
+  return new Decimal(value).toDecimalPlaces(8).toFixed();
 }
 
 export function toDecimal(value: Money | Decimal.Value): Decimal {

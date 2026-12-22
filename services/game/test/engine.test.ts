@@ -225,19 +225,43 @@ describe("crash engine round lifecycle", () => {
     expect(items.some((p) => p.status === "lost" && p.payout === "0")).toBe(true);
   });
 
-  it("does not record a cashout when the wallet credit fails (bet ends lost, no ledger entry)", async () => {
-    // The wallet service is unavailable during settlement, so the auto-cashout
-    // credit always fails: the bet can never be cashed_out regardless of the
-    // random crash point; it must end lost with nothing recorded in the ledger.
+  it("does not record a cashout when the wallet credit is rejected without movement (bet ends lost, no ledger entry)", async () => {
+    // The credit is rejected with a code that proves no wallet movement
+    // happened (WALLET_CLOSED), so the claim is released: the bet can never
+    // be cashed_out regardless of the random crash point; it must end lost
+    // with nothing recorded in the ledger.
     await h.reset();
     await h.runOnce({
-      wallet: new FakeWalletClient({ [USER_ID]: "1000" }, { failCredit: true }),
+      wallet: new FakeWalletClient({ [USER_ID]: "1000" }, { failCredit: true, failCreditCode: "WALLET_CLOSED" }),
       bets: [{ userId: USER_ID, amount: "10", autoCashout: "1.20" }],
     });
     const bet = h.repo.bets[0]!;
     expect(bet.status).toBe("lost");
     expect(bet.payout).toBe("0.00000000");
     expect(h.repo.rounds[0]!.status).toBe("settled");
+  });
+
+  it("preserves the original cashout claim when the wallet credit fails ambiguously", async () => {
+    // WALLET_UNAVAILABLE proves nothing about movement (the credit may have
+    // landed), so the engine must keep the original claim + payout verbatim
+    // for same-key recovery instead of releasing the bet to `lost`.
+    let found = false;
+    for (let i = 0; i < 60 && !found; i += 1) {
+      await h.reset();
+      const w = new FakeWalletClient({ [USER_ID]: "1000" }, { failCredit: true });
+      await h.runOnce({
+        wallet: w,
+        bets: [{ userId: USER_ID, amount: "10", autoCashout: "1.20" }],
+      });
+      const bet = h.repo.bets[0]!;
+      if (bet.status === "cashed_out") {
+        found = true;
+        expect(bet.cashoutMultiplier).toBe("1.20");
+        expect(bet.payout).toBe("12");
+        expect(w.balances.get(USER_ID)).toBe("1000");
+      }
+    }
+    expect(found).toBe(true);
   });
 
   it("auto-cashout above the crash point can never pay out (bet lost, nothing credited)", async () => {

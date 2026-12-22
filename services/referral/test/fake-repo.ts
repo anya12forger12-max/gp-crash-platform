@@ -169,4 +169,9 @@ export class FakeReferralRepository implements ReferralRepository {
   async countCommissions(referrerId: string): Promise<number> {
     return this.commissions.filter((c) => c.referrerId === referrerId).length;
   }
+
+  async deleteUserData(userId: string): Promise<void> {
+    this.relations = this.relations.filter((r) => r.referrerId !== userId && r.referredId !== userId);
+    this.codes = this.codes.filter((c) => c.userId !== userId);
+  }
 }

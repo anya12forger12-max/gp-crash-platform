@@ -7,6 +7,8 @@ import { hashRefreshToken, mintAccessToken, refreshTokenMatches } from "../src/t
 import { authEnvSchema, type AuthEnv } from "../src/env.js";
 import { buildAuthService } from "../src/app.js";
 import { computeTOTP, TOTP_STEP_MS } from "../src/totp.js";
+import { JWT_AUDIENCE } from "@gp/shared-types";
+import { PRIVACY_VERSION, TERMS_VERSION } from "@gp/shared-types";
 import { FakeAuthRepository } from "./fake-repo.js";
 
 const env: AuthEnv = authEnvSchema.parse({
@@ -57,12 +59,19 @@ describe("auth-service", () => {
       sendOtp,
     });
 
+  const consent = {
+    accepted: true as const,
+    termsVersion: TERMS_VERSION,
+    privacyPolicyVersion: PRIVACY_VERSION,
+  };
+
   const registerBody = {
     username: "alice",
     email: "alice@example.com",
     password: "supersecret1",
     deviceId: "device-1",
     appVersion: "1.0.0",
+    consent,
   };
 
   it("registers a user, returns tokens, publishes user.registered", async () => {
@@ -97,6 +106,90 @@ describe("auth-service", () => {
     await app.close();
   });
 
+  it("refuses a registration without a current consent and records the accepted versions", async () => {
+    const app = await buildApp();
+    const missing = await app.inject({
+      method: "POST", url: "/v1/auth/register",
+      payload: { ...registerBody, consent: undefined },
+    });
+    expect(missing.statusCode).toBe(400);
+    expect(missing.json().error.code).toBe("CONSENT_REQUIRED");
+
+    const stale = await app.inject({
+      method: "POST", url: "/v1/auth/register",
+      payload: { ...registerBody, consent: { ...consent, privacyPolicyVersion: "1999-01-01" } },
+    });
+    expect(stale.statusCode).toBe(400);
+    expect(stale.json().error.code).toBe("CONSENT_REQUIRED");
+
+    // An unchecked box must not be expressible as an accepted consent.
+    const declined = await app.inject({
+      method: "POST", url: "/v1/auth/register",
+      payload: { ...registerBody, consent: { ...consent, accepted: false } },
+    });
+    expect(declined.statusCode).toBe(400);
+
+    const ok = await app.inject({ method: "POST", url: "/v1/auth/register", payload: registerBody });
+    expect(ok.statusCode).toBe(201);
+    expect(repo.consents).toHaveLength(1);
+    expect(repo.consents[0]).toMatchObject({
+      userId: ok.json().data.user.id,
+      termsVersion: TERMS_VERSION,
+      privacyPolicyVersion: PRIVACY_VERSION,
+    });
+    await app.close();
+  });
+
+  it("reports whether the stored consent still covers the current documents", async () => {
+    const app = await buildApp();
+    const res = await app.inject({ method: "POST", url: "/v1/auth/register", payload: registerBody });
+    const userId = res.json().data.user.id as string;
+
+    const login = await app.inject({
+      method: "POST", url: "/v1/auth/login",
+      payload: { login: "alice", password: "supersecret1", deviceId: "device-1", appVersion: "1.0.0" },
+    });
+    expect(login.json().data.consent).toMatchObject({ termsVersion: TERMS_VERSION, required: false });
+
+    // A document bump makes the stored acceptance stale.
+    repo.consents.push({ userId, termsVersion: TERMS_VERSION, privacyPolicyVersion: "1999-01-01", acceptedAt: new Date().toISOString() });
+    const me = await app.inject({
+      method: "GET", url: "/v1/auth/me",
+      headers: { "x-user-id": userId },
+    });
+    expect(me.json().data.consent).toMatchObject({ privacyPolicyVersion: "1999-01-01", required: true });
+    await app.close();
+  });
+
+  it("records a re-acceptance only for the current documents", async () => {
+    const app = await buildApp();
+    const res = await app.inject({ method: "POST", url: "/v1/auth/register", payload: registerBody });
+    const userId = res.json().data.user.id as string;
+    const before = repo.consents.length;
+
+    const stale = await app.inject({
+      method: "POST", url: "/v1/auth/consent",
+      headers: { "x-user-id": userId },
+      payload: { ...consent, termsVersion: "1999-01-01" },
+    });
+    expect(stale.statusCode).toBe(400);
+    expect(repo.consents.length).toBe(before);
+
+    const ok = await app.inject({
+      method: "POST", url: "/v1/auth/consent",
+      headers: { "x-user-id": userId },
+      payload: consent,
+    });
+    expect(ok.statusCode).toBe(200);
+    expect(ok.json().data.consent.required).toBe(false);
+    // append-only: the earlier acceptance is not rewritten
+    expect(repo.consents.length).toBe(before + 1);
+
+    const anonymous = await app.inject({ method: "POST", url: "/v1/auth/consent", payload: consent });
+    expect(anonymous.statusCode).toBe(401);
+    await app.close();
+  });
+
   it("issues an access token the rest of the platform can verify with the access secret", async () => {
     /**
      * The gateway's request auth and realtime's handshake verify ACCESS tokens
@@ -116,13 +209,14 @@ describe("auth-service", () => {
     const verified = jwt.verify(accessToken, env.JWT_ACCESS_SECRET, {
       algorithms: ["HS256"],
       issuer: "gp-auth",
+      audience: JWT_AUDIENCE,
     }) as { type?: string; sub?: string };
     expect(verified.type).toBe("access");
 
     // each token belongs to its own secret, in both directions
     expect(() => jwt.verify(accessToken, env.JWT_REFRESH_SECRET, { algorithms: ["HS256"] })).toThrow();
     expect(() =>
-      jwt.verify(refreshToken, env.JWT_REFRESH_SECRET, { algorithms: ["HS256"], issuer: "gp-auth" }),
+      jwt.verify(refreshToken, env.JWT_REFRESH_SECRET, { algorithms: ["HS256"], issuer: "gp-auth", audience: JWT_AUDIENCE }),
     ).not.toThrow();
     await app.close();
   });
@@ -214,7 +308,7 @@ describe("auth-service", () => {
     expect(newRefresh).not.toBe(oldRefresh);
     // the rotated access token must satisfy the same verifier the gateway uses
     expect(() =>
-      jwt.verify(res.json().data.tokens.accessToken, env.JWT_ACCESS_SECRET, { algorithms: ["HS256"], issuer: "gp-auth" }),
+      jwt.verify(res.json().data.tokens.accessToken, env.JWT_ACCESS_SECRET, { algorithms: ["HS256"], issuer: "gp-auth", audience: JWT_AUDIENCE }),
     ).not.toThrow();
     expect(oldSession.refreshTokenHash).not.toBe(oldHash);
     // old token no longer usable
@@ -746,6 +840,7 @@ describe("a minted access token is acceptable to a standard verifier", () => {
     const decoded = jwt.verify(token, SECRET, {
       algorithms: ["HS256"],
       issuer: "gp-auth",
+      audience: JWT_AUDIENCE,
     }) as { sub?: string; nbf?: number };
     expect(decoded.sub).toBe("user-1");
     // and the claim that did the damage is gone: iat alone states validity
@@ -758,5 +853,87 @@ describe("a minted access token is acceptable to a standard verifier", () => {
     // 60s of slack is a clock-skew allowance; the bug put this ~1.79e12 out
     const nbf = (jwt.decode(token) as { nbf?: number } | null)?.nbf;
     if (nbf !== undefined) expect(nbf).toBeLessThanOrEqual(nowSec + 60);
+  });
+});
+
+/**
+ * Account closure must erase the player's data everywhere, not only the auth
+ * row: the wallet, history and responsible-gaming services each expose an
+ * internal DELETE for that, and before this cascade nothing ever called them.
+ */
+describe("account erasure cascade", () => {
+  const payload = {
+    username: "erase_me",
+    email: "erase@example.com",
+    password: "supersecret1",
+    deviceId: "device-erase",
+    appVersion: "1.0.0",
+    consent: { accepted: true as const, termsVersion: TERMS_VERSION, privacyPolicyVersion: PRIVACY_VERSION },
+  };
+  const buildWithPeers = async (fetchImpl: typeof fetch) =>
+    buildAuthService({
+      env: {
+        ...env,
+        WALLET_URL: "http://wallet:3002",
+        HISTORY_URL: "http://history:3005",
+        RESPONSIBLE_GAMING_URL: "http://responsible-gaming:3012",
+        CHAT_URL: "http://chat:3016",
+        PERSONALIZATION_URL: "http://personalization:3023",
+        LEADERBOARD_URL: "http://leaderboard:3020",
+        REFERRAL_URL: "http://referral:3008",
+      },
+      repo: new FakeAuthRepository(),
+      redis: makeRedis(),
+      fetchImpl,
+      publish: async () => ({ streamKey: "", id: "" }),
+    });
+
+  it("asks every configured peer to erase the user on account closure", async () => {
+    const calls: Array<{ url: string; init?: RequestInit }> = [];
+    const fetchImpl = (async (url: string | URL | Request, init?: RequestInit) => {
+      calls.push({ url: String(url), init });
+      return new Response(JSON.stringify({ success: true, data: { ok: true } }), {
+        status: 200, headers: { "content-type": "application/json" },
+      });
+    }) as unknown as typeof fetch;
+    const app = await buildWithPeers(fetchImpl);
+
+    const registered = await app.inject({ method: "POST", url: "/v1/auth/register", payload });
+    const { user, tokens } = registered.json().data as { user: { id: string }; tokens: { accessToken: string } };
+    // The gateway injects x-user-id after verifying the JWT; this service
+    // (like every downstream one) trusts only that header.
+    const closed = await app.inject({
+      method: "DELETE", url: "/v1/auth/account",
+      headers: { "x-user-id": user.id },
+    });
+    expect(closed.statusCode).toBe(200);
+    expect(calls.map((c) => c.url).sort()).toEqual([
+      `http://chat:3016/internal/users/${user.id}`,
+      `http://history:3005/internal/users/${user.id}`,
+      `http://leaderboard:3020/internal/users/${user.id}`,
+      `http://personalization:3023/internal/users/${user.id}`,
+      `http://referral:3008/internal/users/${user.id}`,
+      `http://responsible-gaming:3012/internal/users/${user.id}`,
+      `http://wallet:3002/internal/users/${user.id}`,
+    ]);
+    for (const call of calls) {
+      expect(call.init?.method).toBe("DELETE");
+      expect((call.init?.headers as Record<string, string>)["x-service-token"]).toBe(env.SERVICE_TOKEN);
+    }
+    await app.close();
+  });
+
+  it("still closes the account when a peer is unreachable", async () => {
+    const fetchImpl = (async () => { throw new Error("connect ECONNREFUSED"); }) as unknown as typeof fetch;
+    const app = await buildWithPeers(fetchImpl);
+    const registered = await app.inject({ method: "POST", url: "/v1/auth/register", payload });
+    const user = registered.json().data.user as { id: string };
+    const closed = await app.inject({
+      method: "DELETE", url: "/v1/auth/account",
+      headers: { "x-user-id": user.id },
+    });
+    // The identity is already erased; a peer outage is logged, not fatal.
+    expect(closed.statusCode).toBe(200);
+    await app.close();
   });
 });

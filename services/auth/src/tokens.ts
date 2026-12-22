@@ -1,5 +1,5 @@
 import jwt from "jsonwebtoken";
-import { safeEqualHex } from "@gp/shared-types";
+import { safeEqualHex, JWT_AUDIENCE, JWT_ISSUER } from "@gp/shared-types";
 import { createHash } from "node:crypto";
 import { newUuid } from "./crypto.js";
 
@@ -12,6 +12,7 @@ export interface AccessTokenClaims {
   role: string;
   deviceId: string | null;
   type: typeof ACCESS_TOKEN_TYPE;
+  aud: string;
   iat: number;
   exp: number;
 }
@@ -37,10 +38,12 @@ export function mintAccessToken(
   // refused each freshly minted token as "not yet valid" while this suite
   // stayed green, because it only ever decoded. iat already states when the
   // token starts being valid.
+  // The audience rides on the payload: jsonwebtoken rejects sign calls that
+  // set both, so the claim and the verify-time `audience` option are the split.
   return jwt.sign(
-    { type: ACCESS_TOKEN_TYPE, role, deviceId, ...(sessionId ? { [SESSION_ID_CLAIM]: sessionId } : {}) },
+    { type: ACCESS_TOKEN_TYPE, aud: JWT_AUDIENCE, role, deviceId, ...(sessionId ? { [SESSION_ID_CLAIM]: sessionId } : {}) },
     secret,
-    { algorithm: "HS256", subject: userId, issuer: "gp-auth", expiresIn: Math.floor(ttlMs / 1000) },
+    { algorithm: "HS256", subject: userId, issuer: JWT_ISSUER, expiresIn: Math.floor(ttlMs / 1000) },
   );
 }
 
@@ -73,9 +76,9 @@ export function mintRefreshTokenPair(
   // device produced a byte-identical token, so the "rotated" hash in the DB was
   // unchanged and a stolen refresh token stayed valid indefinitely.
   const refreshToken = jwt.sign(
-    { type: REFRESH_TOKEN_TYPE, [SESSION_ID_CLAIM]: sessionId, role, deviceId, jti: newUuid() },
+    { type: REFRESH_TOKEN_TYPE, aud: JWT_AUDIENCE, [SESSION_ID_CLAIM]: sessionId, role, deviceId, jti: newUuid() },
     refreshSecret,
-    { algorithm: "HS256", subject: userId, issuer: "gp-auth", expiresIn: Math.floor(ttlMs / 1000) },
+    { algorithm: "HS256", subject: userId, issuer: JWT_ISSUER, expiresIn: Math.floor(ttlMs / 1000) },
   );
   // The access token carries the same session id as the refresh token so the
   // gateway can forward it as X-Session-Id. Without it, `/v1/auth/logout` saw no
@@ -91,7 +94,7 @@ export type RefreshVerifyResult =
 /** Verify a refresh token; returns its claims when structurally valid (revocation checked by the DB layer). */
 export function verifyRefreshToken(secret: string, token: string): RefreshVerifyResult {
   try {
-    const decoded = jwt.verify(token, secret, { algorithms: ["HS256"], issuer: "gp-auth" });
+    const decoded = jwt.verify(token, secret, { algorithms: ["HS256"], issuer: JWT_ISSUER, audience: JWT_AUDIENCE });
     if (typeof decoded === "string" || decoded.type !== REFRESH_TOKEN_TYPE) return { ok: false };
     const { sub, sid } = decoded as { sub?: unknown; sid?: unknown; role?: unknown; deviceId?: unknown };
     if (typeof sub !== "string" || typeof sid !== "string") return { ok: false };

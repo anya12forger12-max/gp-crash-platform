@@ -8,6 +8,7 @@ import { SERVER_EVENTS, CLIENT_EVENTS } from "../../services/realtime/src/realti
 import { EventBus } from "../../packages/event-bus/src/index.js";
 import { realtimeEnvSchema } from "../../services/realtime/src/env.js";
 import type { PokerTableSnapshot } from "../../packages/shared-types/src/index.js";
+import { JWT_AUDIENCE, JWT_ISSUER } from "@gp/shared-types";
 
 /**
  * The poker table's rooms, proven over the wire against a real Redis.
@@ -43,7 +44,7 @@ const JWT_SECRET = "integration-poker-socket-jwt-0123456789";
 /** The same secret auth mints with and realtime verifies the handshake against. */
 const accessToken = (sub: string): string =>
   jwt.sign({ type: "access", role: "player", deviceId: "dev-1" }, JWT_SECRET, {
-    algorithm: "HS256", subject: sub, issuer: "gp-auth", expiresIn: "15m",
+    algorithm: "HS256", subject: sub, issuer: JWT_ISSUER, audience: JWT_AUDIENCE, expiresIn: "15m",
   });
 
 const SEAT_A = "aaaaaaaa-1111-4111-8111-aaaaaaaa1111";

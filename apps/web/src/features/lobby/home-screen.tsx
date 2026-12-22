@@ -141,17 +141,17 @@ export function HomeScreen() {
               <div className="mt-6 flex flex-wrap gap-2">
                 <button
                   type="button"
-                  onClick={() => navigate("/wallet/deposit/crypto")}
+                  onClick={() => navigate("/crash")}
                   className="inline-flex min-h-11 items-center gap-2 rounded-[var(--radius-chip)] bg-[var(--grad-gold)] px-5 font-display text-[var(--text-sm)] font-bold text-[#241a06] shadow-md transition-transform duration-press hover:-translate-y-0.5 active:translate-y-0"
                 >
-                  <Gift size={16} /> Add demo credits
+                  <Gift size={16} /> Play the crash game
                 </button>
                 <button
                   type="button"
-                  onClick={() => navigate("/wallet/withdraw")}
+                  onClick={() => navigate("/wallet")}
                   className="glass inline-flex min-h-11 items-center gap-2 rounded-[var(--radius-chip)] px-5 font-display text-[var(--text-sm)] font-bold text-[var(--text)] transition-colors hover:border-[var(--cyan)]"
                 >
-                  <Wallet size={16} /> Withdraw
+                  <Wallet size={16} /> Wallet
                 </button>
               </div>
             </div>

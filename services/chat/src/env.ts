@@ -8,6 +8,12 @@ export const ChatEnvSchema = z.object({
   JWT_ACCESS_SECRET: z.string().min(32, "JWT_ACCESS_SECRET must be at least 32 characters"),
   REALTIME_URL: z.string().url().default("http://localhost:3010"),
   CORS_ORIGIN: z.string().default("http://localhost:5173"),
+  /**
+   * Shared service credential for the machine-to-machine erasure route
+   * (account closure). Optional so a deployment without it still boots; the
+   * route refuses every request when it is unset.
+   */
+  SERVICE_TOKEN: z.string().min(16).optional(),
   LOG_LEVEL: z.string().default("info"),
 });
 
@@ -21,6 +27,7 @@ export function loadChatEnv(): ChatEnv {
     JWT_ACCESS_SECRET: process.env.JWT_ACCESS_SECRET,
     REALTIME_URL: process.env.REALTIME_URL,
     CORS_ORIGIN: process.env.CORS_ORIGIN,
+    SERVICE_TOKEN: process.env.SERVICE_TOKEN,
     LOG_LEVEL: process.env.LOG_LEVEL,
   });
 }

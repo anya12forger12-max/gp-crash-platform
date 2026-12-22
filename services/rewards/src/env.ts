@@ -15,6 +15,24 @@ import { z } from "zod";
  *   MAX_MONETARY_REWARD is a hard ceiling, not a default. A per-reward amount
  *   above it is refused, so a misconfigured catalogue cannot mint arbitrary value.
  */
+/**
+ * Environment variables arrive as strings. `z.coerce.boolean()` is unsafe for
+ * them because Boolean("false") is true; parse the common truthy/falsy
+ * spellings explicitly and reject anything else.
+ */
+const envBoolean = (defaultValue: boolean) =>
+  z
+    .preprocess((value) => {
+      if (typeof value === "boolean") return value;
+      if (typeof value === "string") {
+        const normalized = value.trim().toLowerCase();
+        if (["true", "1", "yes", "on"].includes(normalized)) return true;
+        if (["false", "0", "no", "off", ""].includes(normalized)) return false;
+      }
+      return value;
+    }, z.boolean())
+    .default(defaultValue);
+
 export const rewardsEnvSchema = z.object({
   NODE_ENV: z.enum(["development", "test", "production", "staging"]).default("development"),
   PORT: z.coerce.number().int().positive().default(3013),
@@ -23,7 +41,7 @@ export const rewardsEnvSchema = z.object({
   SERVICE_TOKEN: z.string().min(16),
   WALLET_URL: z.string().url().optional(),
   RESPONSIBLE_GAMING_URL: z.string().url().optional(),
-  MONETARY_REWARDS_ENABLED: z.coerce.boolean().default(false),
+  MONETARY_REWARDS_ENABLED: envBoolean(false),
   /** hard ceiling on any single monetary reward, whatever the catalogue says */
   MAX_MONETARY_REWARD: z.string().default("50"),
   /** a reward may never push a player past this share of their own loss limit */

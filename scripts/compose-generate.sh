@@ -107,7 +107,10 @@ def schema_keys(svc):
         entries.append(current)
     # `APK_DOWNLOAD_URL: z` puts the dot on the next continuation line, so the
     # joined rule starts with `z .union(...)`, not `z.union(...)`.
-    return [(key, rule.rstrip(",")) for key, rule in entries if re.match(r"^z\s*\.", rule.lstrip())]
+    # `envBoolean(default)` is the local helper for boolean env flags: it is
+    # still a zod rule, so it must not be dropped from the generated stack.
+    return [(key, rule.rstrip(",")) for key, rule in entries
+            if re.match(r"^z\s*\.", rule.lstrip()) or rule.startswith("envBoolean(")]
 
 def numeric_default(expr):
     """Evaluate the plain integer arithmetic JS uses in schema defaults.
@@ -174,6 +177,11 @@ def value_for(key, rule):
         return "${" + key + ":-}"
     if key in LOCAL_REQUIRED_ENV:
         return "${" + key + ":?required}"
+    # `envBoolean(false)` carries its default as the argument; the generic
+    # `.default(...)` patterns below never see it.
+    em = re.match(r"envBoolean\(\s*(true|false)\s*\)", rule)
+    if em:
+        return em.group(1)
     if key.endswith("_URL"):
         # `OTA_URL` names the `ota` service; the constant is upper case and the
         # service name is not, so a plain lookup misses every one of them
@@ -313,12 +321,11 @@ for svc in sorted(port_of):
     body.append(healthcheck("/v1/health" if svc == "api-gateway" else "/health", port))
     lines += ["\n".join(body), ""]
 
-# Imported gaming extensions are built from this tree rather than pulled as
-# images, so `docker compose up --build` keeps them in lockstep with main. They
-# share the `gp` network with the audited services; only their own ports and
-# their own MySQL instance are published/created.
+# Player and admin SPAs are built from this tree rather than pulled as images,
+# so `docker compose up --build` keeps them in lockstep with the platform.
+# Optional legacy/tool extensions stay outside the normal player runtime.
 EXTENSIONS = """
-  # --- Imported gaming extensions -------------------------------------------
+  # --- Platform frontends ---------------------------------------------------
   # Admin dashboard: static SPA on nginx. The documented admin.<domain> host
   # must reach the dashboard, not admin-risk's JSON API. /v1/admin/* calls are
   # proxied to the gateway by apps/admin/nginx.conf.
@@ -340,16 +347,17 @@ EXTENSIONS = """
       retries: 12
       start_period: 10s
 
-  # Aviator client: static SPA on nginx. Its nginx config proxies the legacy
-  # /api/* and /socket.io/* surfaces to the gateway, so the browser only ever
-  # talks to one origin and never sees a service token.
-  aviator-crash:
+  # Unified player app: the Aviator crash game and platform features share one
+  # React SPA and one gateway origin. Legacy /api and Socket.IO paths remain
+  # proxied for the compatibility adapter.
+  web:
     build:
-      context: ../apps/aviator-crash
-    image: gp/aviator-crash:local
+      context: ..
+      dockerfile: apps/web/Dockerfile
+    image: gp/web:local
     restart: unless-stopped
     networks: [gp]
-    ports: ["4000:80"]
+    ports: ["4173:80"]
     depends_on:
       api-gateway:
         condition: service_healthy
@@ -361,17 +369,15 @@ EXTENSIONS = """
       start_period: 10s
 
   # Database-adjacent companion. It drives the external Spribe client and has
-  # no listening API of its own; restart is disabled so an unreachable external
-  # game cannot turn into an endless restart loop during `up`.
+  # no listening API of its own. It is an optional tool, not part of the player
+  # app or the normal platform runtime.
   aviator-bot:
     build:
       context: ../tools/aviator-bot
     image: gp/aviator-bot:local
     restart: "no"
     networks: [gp]
-    depends_on:
-      aviator-crash:
-        condition: service_started
+    profiles: ["tools"]
     environment:
       BOT_STRATEGY: "${BOT_STRATEGY:-moderate}"
       BOT_HEADLESS: "${BOT_HEADLESS:-true}"
@@ -430,12 +436,11 @@ EXTENSIONS = """
       retries: 12
       start_period: 30s
 """
-lines[2] = ("# The whole platform as one stack: 21 core services, Postgres, Redis and "
-            "4 static/bot extensions.")
+lines[2] = "# The whole platform as one stack: 21 core services, player/admin SPAs, Postgres and Redis."
 lines += [EXTENSIONS]
 lines += ["volumes:", "  pgdata:", "  win2x-mysql:", ""]
 pathlib.Path("infra/docker-compose.stack.yml").write_text("\n".join(lines))
-print(f"wrote infra/docker-compose.stack.yml with {len(port_of)} core services + 4 static/bot extensions")
+print(f"wrote infra/docker-compose.stack.yml with {len(port_of)} core services + platform frontends/extensions")
 
 # A production companion, derived from the same generated graph. The local stack
 # deliberately bakes in development secrets and publishes every service port; a
@@ -466,7 +471,12 @@ REQUIRED_ENV = {
     # placeholder would make every auth pod crash-loop at startup.
     "OTP_DELIVERY_MODE", "OTP_DELIVERY_URL",
 }
-LOOPBACK_PORTS = {"api-gateway", "aviator-crash", "win2x"}
+LOOPBACK_PORTS = {"api-gateway", "web", "win2x"}
+PUBLISHED_PORTS = {
+    "api-gateway": "8080:8080",
+    "web": "4173:80",
+    "win2x": "8100:80",
+}
 LIMITS = {
     "postgres": ("2.0", "2G"), "mysql": ("1.0", "1G"), "redis": ("0.5", "512M"),
     "api-gateway": ("1.0", "1G"), "realtime": ("1.0", "1G"), "game": ("1.0", "1G"),
@@ -495,7 +505,7 @@ for name, service in prod["services"].items():
             service.pop("depends_on")
     service.pop("ports", None)
     if name in LOOPBACK_PORTS:
-        published = "8080:8080" if name == "api-gateway" else ("4000:80" if name == "aviator-crash" else "8100:80")
+        published = PUBLISHED_PORTS[name]
         service["ports"] = [f"127.0.0.1:{published}"]
     service["restart"] = "unless-stopped" if name != "aviator-bot" else "no"
     cpu, memory = LIMITS.get(name, ("0.5", "512M"))

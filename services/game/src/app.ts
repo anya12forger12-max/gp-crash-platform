@@ -2538,89 +2538,106 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
     const bet = await repo.getBet((req.params as { id: string }).id);
     if (!bet) return denom(reply, 404, ERROR_CODES.NOT_FOUND, "bet not found");
     if (bet.userId !== body.userId) return denom(reply, 403, ERROR_CODES.FORBIDDEN, "bet belongs to another user");
-    if (bet.status !== "placed") return denom(reply, 422, ERROR_CODES.BET_WINDOW_CLOSED, "bet not cashable");
 
-    const current = await engine.readCurrentRound();
-    if (!current || current.status !== "running") {
-      return denom(reply, 422, ERROR_CODES.BET_WINDOW_CLOSED, "round not RUNNING");
-    }
-    // A stake left `placed` from an earlier round must never be paid at this
-    // round's multiplier. The claim below repeats the binding in its UPDATE
-    // predicate so a round flip between this check and the write cannot slip it.
-    if (bet.roundId !== current.roundId) {
-      return denom(reply, 422, ERROR_CODES.BET_WINDOW_CLOSED, "bet belongs to a different round");
-    }
-    const startedAtMs = current.startedAt ? Date.parse(current.startedAt) : Date.now();
-    const multiplier = multiplierAtElapsedMs(Date.now() - startedAtMs);
-    if (toDecimal(multiplier).gte(toDecimal(current.crashPoint))) {
-      return denom(reply, 422, ERROR_CODES.ROUND_CRASHED, "round already crashed");
-    }
-    const config = await loadConfig();
-    const payout = moneyMul(bet.amount, multiplier);
-    if (toDecimal(payout).gt(toDecimal(config.maxPayout))) {
-      return denom(reply, 422, ERROR_CODES.BET_LIMIT, "payout exceeds max payout");
-    }
+    // A previous attempt can have committed Wallet but failed its response or
+    // fan-out. `cashed_out` therefore has two safe recoveries: prove replay, or
+    // pay the original claim. Never recompute multiplier/payout from now().
+    const recoveringClaim = bet.status === "cashed_out";
+    let claim: { cashoutMultiplier: string; payout: string };
+    let settlementRoundId = bet.roundId;
 
-    /**
-     * Claim the settlement, then pay it.
-     *
-     * The claim is a conditional `placed -> cashed_out` update, so exactly one of any
-     * number of concurrent cash-outs wins it. Previously both the status check and the
-     * write were unguarded: the second request read `placed`, the wallet deduped its
-     * credit (the key is derived from the bet id, so only one payout was ever paid), and
-     * then it *overwrote the recorded payout* with its own, higher, multiplier and
-     * emitted a second `bet.settled`. The bet row ended up reporting a bigger win than
-     * the player received, and history, leaderboards and tournament settlement all read
-     * that row.
-     *
-     * Claiming before paying keeps the two numbers identical, because only the winner
-     * both credits and publishes. A loser replays what was actually recorded instead of
-     * inventing a second answer.
-     *
-     * The lease fence belongs before that irreversible claim: a former leader that
-     * lost the round must not pay a win it can no longer legitimately settle. A
-     * process that never led stays unfenced.
-     */
-    await engine.assertRoundMutationAllowed();
-    const claim = await repo.claimBetCashout(bet.id, multiplier, payout, current.roundId);
-    if (!claim) {
-      // someone else settled this bet first: report what was really paid, and stay quiet
-      // on the event bus so the ledger, leaderboards and tournaments see it once
-      const settled = await repo.getBet(bet.id);
-      if (!settled) {
-        // the bet was claimed settled and then cannot be read: report an error rather
-        // than a payout nobody was paid, which is the same lie in a smaller window
-        return denom(reply, 500, ERROR_CODES.SERVICE_UNAVAILABLE, "settled bet could not be read");
+    if (recoveringClaim) {
+      if (!bet.cashoutMultiplier || !toDecimal(bet.payout).gt(0)) {
+        return pub(reply, {
+          betId: bet.id,
+          multiplier: bet.cashoutMultiplier ?? "1",
+          payout: bet.payout,
+          balance: null,
+          replay: true,
+        });
       }
-      return pub(reply, {
-        betId: bet.id,
-        multiplier: settled.cashoutMultiplier ?? multiplier,
-        payout: settled.payout,
-        balance: null,
-        replay: true,
-      });
+      claim = { cashoutMultiplier: bet.cashoutMultiplier, payout: bet.payout };
+    } else if (bet.status === "placed") {
+      const current = await engine.readCurrentRound();
+      if (!current || current.status !== "running") {
+        return denom(reply, 422, ERROR_CODES.BET_WINDOW_CLOSED, "round not RUNNING");
+      }
+      // A stake left `placed` from an earlier round must never be paid at this
+      // round's multiplier. The claim repeats round binding in its UPDATE.
+      if (bet.roundId !== current.roundId) {
+        return denom(reply, 422, ERROR_CODES.BET_WINDOW_CLOSED, "bet belongs to a different round");
+      }
+      const startedAtMs = current.startedAt ? Date.parse(current.startedAt) : Date.now();
+      const multiplier = multiplierAtElapsedMs(Date.now() - startedAtMs);
+      if (toDecimal(multiplier).gte(toDecimal(current.crashPoint))) {
+        return denom(reply, 422, ERROR_CODES.ROUND_CRASHED, "round already crashed");
+      }
+      const config = await loadConfig();
+      const payout = moneyMul(bet.amount, multiplier);
+      if (toDecimal(payout).gt(toDecimal(config.maxPayout))) {
+        return denom(reply, 422, ERROR_CODES.BET_LIMIT, "payout exceeds max payout");
+      }
+
+      /**
+       * Claim once `placed -> cashed_out`. Only the winner pays + publishes;
+       * losers read actual recorded results. The lease fence precedes this
+       * irreversible claim; recovery above never rewrites original payout.
+       */
+      await engine.assertRoundMutationAllowed();
+      const won = await repo.claimBetCashout(bet.id, multiplier, payout, current.roundId);
+      if (!won) {
+        const settled = await repo.getBet(bet.id);
+        if (!settled) {
+          return denom(reply, 500, ERROR_CODES.SERVICE_UNAVAILABLE, "settled bet could not be read");
+        }
+        return pub(reply, {
+          betId: bet.id,
+          multiplier: settled.cashoutMultiplier ?? multiplier,
+          payout: settled.payout,
+          balance: null,
+          replay: true,
+        });
+      }
+      claim = won;
+      settlementRoundId = current.roundId;
+    } else {
+      return denom(reply, 422, ERROR_CODES.BET_WINDOW_CLOSED, "bet not cashable");
     }
 
-    const wm = await wallet.credit({ userId: bet.userId, amount: claim.payout, type: "payout", idempotencyKey: `cashout:${bet.id}` });
+    const wm = await wallet.credit({
+      userId: bet.userId,
+      amount: claim.payout,
+      type: "payout",
+      idempotencyKey: `cashout:${bet.id}`,
+    });
     if (!wm.ok) {
-      // the claim is ours and the payout failed: hand the bet back so it can be cashed
-      // out again, rather than leaving a bet marked won that was never paid
-      await repo.releaseBetCashout(bet.id, claim.cashoutMultiplier, current.roundId);
+      // Release only rejections which prove no Wallet movement. Timeout, 5xx,
+      // unknown errors, replay conflicts and every failure after `cashed_out`
+      // recovery retain the original claim for same-key recovery/reconciliation.
+      const noMovementCodes = new Set([
+        "VALIDATION_ERROR",
+        "UNAUTHORIZED",
+        "WALLET_CLOSED",
+        "NO_WALLET",
+        "INSUFFICIENT_FUNDS",
+      ]);
+      if (!recoveringClaim && wm.code !== undefined && noMovementCodes.has(wm.code)) {
+        await repo.releaseBetCashout(bet.id, claim.cashoutMultiplier, settlementRoundId);
+      }
       return denom(reply, 500, wm.code ?? "WALLET_ERROR", wm.message ?? "wallet credit failed");
     }
 
     try {
-      await engine.cashOutBet(current.roundId, { betId: bet.id, userId: bet.userId, amount: bet.amount, autoCashout: bet.autoCashout, status: "placed" }, claim.payout, claim.cashoutMultiplier, true);
+      await engine.cashOutBet(
+        settlementRoundId,
+        { betId: bet.id, userId: bet.userId, amount: bet.amount, autoCashout: bet.autoCashout, status: "placed" },
+        claim.payout,
+        claim.cashoutMultiplier,
+        true,
+      );
     } catch (err) {
-      /**
-       * The settlement is already committed in the DB (claimBetCashout) and the
-       * player has been paid (wallet.credit). A failure updating the live Redis
-       * hash or publishing the event must not turn this into a 500: realtime read
-       * that as a rejected cash-out and told the player their money was lost,
-       * while a retry then hit `status !== placed` and could never succeed.
-       * The DB row is authoritative; the durable outbox below keeps the fan-out
-       * reconcilable instead of leaving only a log line behind.
-       */
+      // Paid + claimed are durable. Fan-out failure cannot reject/recompute;
+      // retry recovery or outbox replay uses original claim + stable event id.
       app.log.error({ err, betId: bet.id, userId: bet.userId }, "cash-out settled but live-state fan-out failed");
       const item: SettlementOutboxItem = {
         betId: bet.id,
@@ -2633,9 +2650,6 @@ export async function buildGameService(opts: GameBuildOptions): Promise<FastifyI
         game: game.code,
         timestamp: new Date().toISOString(),
       };
-      // Persist before the best-effort retry: a second bus failure still leaves
-      // a replayable record. The player is already paid, so neither failure may
-      // turn this into a rejection they would retry.
       await durableSettlementFanOut(redis, item, publish, (message) => app.log.error(message));
     }
     return pub(reply, { betId: bet.id, multiplier: claim.cashoutMultiplier, payout: claim.payout, balance: wm.balance });

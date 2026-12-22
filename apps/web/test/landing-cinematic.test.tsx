@@ -110,6 +110,11 @@ describe("cinematic public landing", () => {
       .map((anchor) => anchor.getAttribute("href")!.slice(1));
     expect(anchors.length).toBeGreaterThan(0);
     for (const anchor of anchors) expect(ids, anchor).toContain(anchor);
+    expect(screen.getByRole("link", { name: "NeonVegas home" })).toBeTruthy();
+    const navigation = container.querySelector('nav[aria-label="Homepage sections"]');
+    expect(navigation?.textContent).toContain("Home");
+    expect(navigation?.textContent).toContain("Games");
+    expect(navigation?.textContent).toContain("VIP");
   });
 
   // Ported from main's landing regression: the stable onDismiss callback keeps
@@ -239,7 +244,7 @@ describe("auth return destinations", () => {
     renderAuth(<RegisterScreen />, { from: "/crash" });
     fireEvent.change(screen.getByLabelText(/username/i), { target: { value: "returnuser" } });
     fireEvent.change(screen.getByLabelText(/^password/i), { target: { value: "a-secure-password" } });
-    fireEvent.click(screen.getByTestId("age-confirm"));
+    fireEvent.click(screen.getByTestId("consent-confirm"));
     fireEvent.click(screen.getByRole("button", { name: /sign up/i }));
 
     await waitFor(() => expect(where()).toBe("/crash|null"));

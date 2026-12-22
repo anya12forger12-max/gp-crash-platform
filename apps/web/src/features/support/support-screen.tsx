@@ -10,20 +10,20 @@ const FAQS = [
     a: "Every round's outcome is committed to a seed hash before it starts. After the crash, the seed is revealed and you can verify the result yourself under Provably Fair.",
   },
   {
-    q: "When will my deposit appear?",
-    a: "Crypto deposits credit after the required network confirmations. Fiat deposits depend on your provider. You can follow any payment live on its status page.",
+    q: "How do I get credits?",
+    a: "Credits are play money. You get them from gameplay, bonuses and tournaments; nothing can be bought, deposited, withdrawn or exchanged for real money.",
   },
   {
     q: "Why was my bet refused?",
-    a: "Bets can be refused by responsible-gaming limits (deposit, loss, session) or insufficient balance. The exact reason is shown at the moment of refusal.",
+    a: "Bets can be refused by responsible-gaming limits (loss, session) or insufficient balance. The exact reason is shown at the moment of refusal.",
   },
   {
-    q: "How do withdrawals work?",
-    a: "Withdrawals are reviewed by risk before release. You can track the status from your wallet at any time.",
+    q: "Can I withdraw my credits?",
+    a: "No. This is a free play-money game: credits have no cash value and there is no deposit or withdrawal.",
   },
   {
     q: "I think I have a problem with gambling.",
-    a: "You can set deposit, loss and session limits, take a cooling-off period, or self-exclude from Play Responsibly. Support can point you to independent help.",
+    a: "You can set loss and session limits, take a cooling-off period, or self-exclude from Play Responsibly. Support can point you to independent help.",
   },
 ];
 
@@ -31,7 +31,7 @@ export function SupportScreen() {
   const signedIn = useSelector((s: RootState) => s.session.status === "authenticated");
   const cards = [
     { id: "fairness", to: "/fairness", icon: ShieldCheck, title: "Provably fair", body: "Verify any round outcome", tint: "var(--success)" },
-    { id: "payments", to: "/wallet", icon: Wallet, title: "Wallet & payments", body: "Deposits, withdrawals, status", tint: "var(--warning)" },
+    { id: "payments", to: "/wallet", icon: Wallet, title: "Wallet", body: "Balance and history", tint: "var(--warning)" },
     { id: "responsible", to: "/responsible-gaming", icon: LifeBuoy, title: "Play responsibly", body: "Limits, cooling off, exclusion", tint: "var(--accent)" },
   ];
 

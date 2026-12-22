@@ -1336,3 +1336,61 @@ Three go/no-go decisions resolved:
   returns the tuple only after that reveal. Legal state transitions are
   append-only and audited; a failed wallet settlement leaves the round
   unfinished rather than allowing an illegal transition.
+
+## Operator bridge role and money model (2026-12-02)
+- **Answers recorded from the operator-bridge questionnaire, not an enablement
+  approval.** G1 = both provider and operator; G2 = real-money; G6 = retry
+  policy changes requested; G7 = custom settlement-identifier mapping
+  requested.
+- **The bridge remains disabled (`OPERATOR_INTEGRATION_ENABLED=false`) and
+  fail-closed.** The existing implementation assumes provider-only, free-play
+  settlement notifications with default retry and UUID-only mapping. None of
+  the four answers is implemented by that code, so enabling it now would
+  misrepresent the contract.
+- **Real-money is blocked on B1–B6.** No gaming licence, segregation/KYC/AML,
+  age verification, RNG certification, or tax/audit treatment is recorded in
+  `docs/TODO_HUMAN.md`. Real-money also triggers E1 distribution and E2 domain
+  decisions. The bridge cannot be enabled for real-money settlement until
+  those are closed.
+- **"Both" needs a defined counterparty and direction.** Provider and operator
+  roles have different trust boundaries; the repo does not yet describe which
+  external system this deployment faces, nor the inbound endpoints it would
+  serve as operator.
+- **G6 and G7 are unmet, not merely documented.** Concrete attempts, backoff,
+  reconciliation window, dead-letter owner, and the operator identifier scheme
+  are still required before the spec or runtime can change.
+
+## APK gateway pointer and operator age attestation (2026-12-17)
+- **A native APK refreshes its gateway origin at boot from the published
+  pointer** (`gateway-url.txt` on the public `apk-release` branch), because a
+  Quick Tunnel origin changes on every restart and a baked URL strands every
+  installed app. The fetched value is never persisted, a value saved in
+  Settings always wins, local debug origins are never replaced, and a
+  same-origin web build (no `VITE_API_URL`) never consults the pointer at all --
+  remote content must not be able to redirect the API origin of a page the
+  platform itself serves. This ports the mechanism the published APK already
+  used to main.
+- **Operator attestation is a recorded outcome, not verification.** Until an
+  age-verification vendor is contracted (TODO_HUMAN B4), admin-risk exposes the
+  responsible-gaming internal attestation read/write to RBAC-checked operators
+  (support reads; risk/superadmin writes with step-up TOTP and the
+  hash-chained audit trail). The platform's `AGE_UNVERIFIED` gate stays the
+  enforcement point, and no route sets `verified` from a player-supplied date
+  of birth.
+
+## Sign-up consent to the legal documents (2026-12-21)
+- **One checkbox, enforced on both sides.** The sign-up screen shows a single
+  unchecked box (18+, Terms, Privacy) and the auth service refuses a
+  registration whose consent is missing, declined or carries a stale version.
+  The accepted versions are appended to `auth.user_consents` with the user id
+  and timestamp; the table is append-only so a re-acceptance never rewrites the
+  earlier evidence.
+- **Versions live in `@gp/shared-types` (`TERMS_VERSION`, `PRIVACY_VERSION`).**
+  Bumping one makes every stored acceptance stale: login and `/v1/auth/me`
+  report `consent.required`, and the client blocks the app behind a re-consent
+  screen until `POST /v1/auth/consent` records the new acceptance.
+- **The existing in-app legal screens are the default document URLs**
+  (`/legal/terms`, `/legal/privacy`), overridable with `VITE_TERMS_URL` /
+  `VITE_PRIVACY_URL`; no placeholder link can 404.
+- **No social sign-up exists**, so the single register endpoint is the only
+  sign-up method; the server-side gate also covers any future client.

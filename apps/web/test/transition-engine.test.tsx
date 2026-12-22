@@ -81,6 +81,8 @@ describe("route-specific page identity", () => {
     expect(pageLabel("/")).toBe("Home");
     expect(pageLabel("/vip")).toBe("VIP lounge");
     expect(pageLabel("/crash")).toBe("Crash");
+    expect(pageLabel("/aviator")).toBe("Aviator Crash");
+    expect(pageLabel("/games/aviator")).toBe("Aviator Crash");
     expect(pageLabel("/games/roulette")).toBe("Roulette");
     expect(pageLabel("/legal/terms")).toBe("Terms of service");
     expect(pageLabel("/history/abc123")).toBe("History");
@@ -108,10 +110,10 @@ describe("route-specific page identity", () => {
       </MemoryRouter>,
     );
 
-    expect(document.title).toBe("Home | Aviator");
+    expect(document.title).toBe("Home | NeonVegas");
     fireEvent.click(screen.getByRole("button", { name: /open crash/i }));
     expect(await screen.findByText("Crash ready")).toBeTruthy();
-    expect(document.title).toBe("Crash | Aviator");
+    expect(document.title).toBe("Crash | NeonVegas");
   });
 
   it("keeps the VIP lounge announcement and tab title", () => {
@@ -123,7 +125,7 @@ describe("route-specific page identity", () => {
       </MemoryRouter>,
     );
 
-    expect(document.title).toBe("VIP lounge | Aviator");
+    expect(document.title).toBe("VIP lounge | NeonVegas");
   });
 });
 

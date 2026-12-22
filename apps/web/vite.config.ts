@@ -194,7 +194,6 @@ const LAZY_MODULE_SPECIFIERS = [
   "../features/slot/slot-screen.js",
   "../features/support/support-screen.js",
   "../features/vip/vip-screen.js",
-  "../features/wallet/payments-screens.js",
   "../features/wallet/wallet-screen.js",
 ];
 

@@ -122,24 +122,20 @@ export class FakeVipRepository implements VipRepository {
     return true;
   }
 
-  async applyTierChange(input: {
-    userId: string;
-    toTierId: number;
-    totalWagered: string;
-  }): Promise<TierChange | null> {
+  async applyTierChange(input: { userId: string; toTierId: number }): Promise<TierChange | null> {
     const current = this.progress.get(input.userId);
     if (current && current.tierId === input.toTierId) return null;
     const change: TierChange = {
       userId: input.userId,
       fromTierId: current?.tierId ?? null,
       toTierId: input.toTierId,
-      totalWagered: input.totalWagered,
+      totalWagered: current?.totalWagered ?? "0",
       changedAt: new Date(0).toISOString(),
     };
     this.history.push(change);
     const updated = current
-      ? { ...current, tierId: input.toTierId, totalWagered: input.totalWagered }
-      : { userId: input.userId, tierId: input.toTierId, totalWagered: input.totalWagered,
+      ? { ...current, tierId: input.toTierId }
+      : { userId: input.userId, tierId: input.toTierId, totalWagered: "0",
           rakebackAccrued: "0", loyaltyCoins: "0" };
     this.progress.set(input.userId, updated);
     return change;

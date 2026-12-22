@@ -1,12 +1,16 @@
 import { sessionRevoked } from "../app/store.js";
 import type { RootState, AppDispatch } from "../app/store.js";
+import { getApiBase } from "./config.js";
 
 /**
  * Thin fetch wrapper against the api-gateway (02_API.md). The gateway verifies
  * the player JWT and injects X-User-Id / X-Device-Id / X-User-Role downstream, so
  * this client only has to present the bearer token.
+ *
+ * The base is read per request from the runtime config, not frozen at module
+ * load: an APK refreshes its gateway origin at boot and a saved override must
+ * apply to REST and the socket together.
  */
-const BASE = import.meta.env.VITE_API_URL ?? "";
 
 export class ApiError extends Error {
   constructor(
@@ -174,7 +178,7 @@ export async function api<T>(path: string, opts: RequestOptions = {}): Promise<T
     ? opts.body as Record<string, unknown>
     : undefined;
   const idempotencyKey = bodyRecord?.idempotencyKey;
-  const res = await fetch(`${BASE}${path}`, {
+  const res = await fetch(`${getApiBase()}${path}`, {
     method: opts.method ?? "GET",
     headers: {
       // Fastify rejects `content-type: application/json` with an empty body
@@ -240,7 +244,7 @@ export async function api<T>(path: string, opts: RequestOptions = {}): Promise<T
    * the emulator). Fail here, where the cause is knowable.
    */
   if (parsed.success !== true || !("data" in parsed)) {
-    const where = `${BASE || globalThis.location?.origin || "same-origin"}${path}`;
+    const where = `${getApiBase() || globalThis.location?.origin || "same-origin"}${path}`;
     throw new ApiError(
       res.status,
       "INVALID_RESPONSE",
@@ -706,6 +710,20 @@ export type PersonalizationActivityEvent =
 interface AuthSessionPayload {
   user: { id: string; username: string; email?: string | null; role: string };
   tokens: { accessToken: string; refreshToken: string };
+  /** Whether the stored legal consent still covers the current documents. */
+  consent?: ConsentStatus;
+}
+
+export interface ConsentStatus {
+  termsVersion: string | null;
+  privacyPolicyVersion: string | null;
+  required: boolean;
+}
+
+export interface ConsentBody {
+  accepted: true;
+  termsVersion: string;
+  privacyPolicyVersion: string;
 }
 
 export const endpoints = {
@@ -723,9 +741,15 @@ export const endpoints = {
     appVersion: string;
     referralCode?: string;
     ageConfirmed?: boolean;
+    consent: ConsentBody;
   }) => api<AuthSessionPayload>("/v1/auth/register", { method: "POST", body, anonymous: true }),
   // the service answers `{ user }` (app.ts:287), not a bare user object
-  me: () => api<{ user: { id: string; username: string; email?: string | null; role: string } }>("/v1/auth/me"),
+  me: () => api<{ user: { id: string; username: string; email?: string | null; role: string }; consent?: ConsentStatus }>("/v1/auth/me"),
+  /** Close the account: identity erased, sessions revoked, peers notified. */
+  closeAccount: () => api<{ closed: boolean }>("/v1/auth/account", { method: "DELETE" }),
+  /** Record a fresh acceptance after a document version change. */
+  acceptConsent: (consent: ConsentBody) =>
+    api<{ consent: ConsentStatus }>("/v1/auth/consent", { method: "POST", body: consent }),
   forgotPassword: (login: string) =>
     api<{ ok: boolean }>("/v1/auth/password/forgot", { method: "POST", body: { login }, anonymous: true }),
   resetPassword: (body: { login: string; otp: string; newPassword: string }) =>

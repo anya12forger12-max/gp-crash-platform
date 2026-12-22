@@ -2,6 +2,9 @@
   "name": "my-app",
   "version": "0.1.0",
   "private": true,
+  "overrides": {
+    "css-what": ">=8.1.0"
+  },
   "dependencies": {
     "@testing-library/jest-dom": "^5.16.5",
     "@testing-library/react": "^13.4.0",
@@ -27,7 +30,7 @@
   },
   "scripts": {
     "start": "cross-env PORT=4000 react-app-rewired start",
-    "build": "cross-env GENERATE_SOURCEMAP=false react-app-rewired build",
+    "build": "cross-env GENERATE_SOURCEMAP=false DISABLE_ESLINT_PLUGIN=true react-app-rewired build",
     "start1": "cross-env PORT=4002 react-scripts start",
     "build1": "react-scripts build",
     "test": "vitest run",

@@ -37,6 +37,13 @@ export const adminRiskEnvSchema = z.object({
   SUPPORT_URL: z.string().url().optional(),
   /** Personalization service, for aggregate admin analytics only. */
   PERSONALIZATION_URL: z.string().url().optional(),
+  /**
+   * Responsible-gaming service. The admin console uses its internal
+   * attestation routes to show and record the outcome of an age/KYC check; the
+   * service token authenticates the hop, and admin-risk enforces the RBAC and
+   * step-up rules before calling it.
+   */
+  RESPONSIBLE_GAMING_URL: z.string().url().optional(),
   /** Peers allowed to set X-Forwarded-*; the gateway is one of them. */
   TRUSTED_PROXY_IPS: z.string().default(DEFAULT_TRUSTED_PROXIES),
   LOG_LEVEL: z.enum(["fatal", "error", "warn", "info", "debug", "trace", "silent"]).default("info"),

@@ -59,6 +59,14 @@ staging, run `pnpm migrate`, verify row counts and a smoke test, and record the
 result here. Redis holds only transient state and is never restored over
 Postgres.
 
+**Flush Redis when the database is replaced or restored.** Redis keeps
+cross-request state that points into Postgres: the crash engine's
+`round:current:crash` pointer, login sessions, and rate-limit counters. After a
+database swap the round pointer can name a round that no longer exists, and the
+engine then repeats `round error: round <id> not found` forever instead of
+starting a new round. `redis-cli FLUSHALL` (all state is rebuildable) and a
+restart of the round services is the recovery; players simply sign in again.
+
 ## Secret rotation
 
 Rotate JWT/session keys, the service token, provider keys and the OTA token on

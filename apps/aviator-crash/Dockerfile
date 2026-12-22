@@ -5,7 +5,10 @@
 # from REACT_APP_API_URL at BUILD time, so build with an empty origin and let
 # nginx proxy them to the gateway on the compose network. That keeps every
 # browser request same-origin and the service token server-side.
-FROM node:20-bookworm-slim AS build
+# Node 22 (matching CI): the css-what >=8.1.0 override is ESM-only, and the
+# CJS css-select 4.3 in the svgo chain loads it via require(esm), which needs
+# Node >=20.19 / >=22.12. Pinning 22 keeps the image build deterministic.
+FROM node:22-bookworm-slim AS build
 # Some hosts resolve the npm registry to AAAA records with no IPv6 route;
 # force IPv4 for corepack/npm during image builds.
 ENV NODE_OPTIONS=--dns-result-order=ipv4first

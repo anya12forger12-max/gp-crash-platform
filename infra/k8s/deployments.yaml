@@ -130,6 +130,11 @@ spec:
             configMapKeyRef:
               name: gp-config
               key: ADMIN_RISK_REDIS_URL
+        - name: RESPONSIBLE_GAMING_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: ADMIN_RISK_RESPONSIBLE_GAMING_URL
         - name: SEED_ADMIN_EMAIL
           valueFrom:
             secretKeyRef:
@@ -522,6 +527,11 @@ spec:
             secretKeyRef:
               name: gp-runtime
               key: CDN_BASE_URL
+        - name: CHAT_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: AUTH_CHAT_URL
         - name: CORS_ORIGIN
           valueFrom:
             secretKeyRef:
@@ -564,6 +574,11 @@ spec:
             secretKeyRef:
               name: gp-runtime
               key: JWT_REFRESH_SECRET
+        - name: LEADERBOARD_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: AUTH_LEADERBOARD_URL
         - name: NODE_ENV
           valueFrom:
             configMapKeyRef:
@@ -594,6 +609,11 @@ spec:
             configMapKeyRef:
               name: gp-config
               key: AUTH_PAYMENT_URL
+        - name: PERSONALIZATION_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: AUTH_PERSONALIZATION_URL
         - name: RATELIMIT_MAX_REQUESTS
           valueFrom:
             configMapKeyRef:
@@ -609,6 +629,16 @@ spec:
             configMapKeyRef:
               name: gp-config
               key: AUTH_REDIS_URL
+        - name: REFERRAL_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: AUTH_REFERRAL_URL
+        - name: RESPONSIBLE_GAMING_URL
+          valueFrom:
+            configMapKeyRef:
+              name: gp-config
+              key: AUTH_RESPONSIBLE_GAMING_URL
         - name: SERVICE_TOKEN
           valueFrom:
             secretKeyRef:
@@ -4010,10 +4040,10 @@ spec:
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: aviator-crash
+  name: web
   labels:
     app.kubernetes.io/name: gp
-    app.kubernetes.io/component: aviator-crash
+    app.kubernetes.io/component: web
 spec:
   replicas: 1
   revisionHistoryLimit: 5
@@ -4027,19 +4057,19 @@ spec:
   selector:
     matchLabels:
       app.kubernetes.io/name: gp
-      app.kubernetes.io/component: aviator-crash
+      app.kubernetes.io/component: web
   template:
     metadata:
       labels:
         app.kubernetes.io/name: gp
-        app.kubernetes.io/component: aviator-crash
+        app.kubernetes.io/component: web
     spec:
       terminationGracePeriodSeconds: 30
       imagePullSecrets:
       - name: ghcr-creds
       containers:
-      - name: aviator-crash
-        image: __REGISTRY__/aviator-crash:__IMAGE_TAG__
+      - name: web
+        image: __REGISTRY__/web:__IMAGE_TAG__
         imagePullPolicy: IfNotPresent
         ports:
         - name: http

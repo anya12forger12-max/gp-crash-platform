@@ -154,6 +154,16 @@ describe("history service HTTP", () => {
     await app.close();
   });
 
+  it("answers 404 for a malformed bet id instead of a database 500", async () => {
+    const app = await build();
+    // The path segment used to reach Postgres unvalidated: the uuid column
+    // rejected it with 22P02 and the client saw a 500 for a bet that cannot exist.
+    const res = await app.inject({ method: "GET", url: "/v1/history/bets/not-a-uuid", headers: user });
+    expect(res.statusCode).toBe(404);
+    expect(res.json().error.code).toBe("NOT_FOUND");
+    await app.close();
+  });
+
   it("filters by status and rejects an unknown status", async () => {
     const app = await build();
     await repo.seed({ userId: "user-1", amount: "10", payout: "0", status: "lost" });

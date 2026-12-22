@@ -171,9 +171,7 @@ const ROUTE_TITLES: Record<string, string> = {
   "/forgot": "Reset password",
   "/vip": "VIP lounge",
   "/wallet": "Wallet",
-  "/wallet/deposit/crypto": "Crypto deposit",
-  "/wallet/deposit/fiat": "Fiat deposit",
-  "/wallet/withdraw": "Withdraw",
+
   "/leaderboard": "Leaderboard",
   "/referral": "Referral",
   "/notifications": "Notifications",
@@ -182,6 +180,7 @@ const ROUTE_TITLES: Record<string, string> = {
   "/settings": "Settings",
   "/progression": "Progression",
   "/crash": "Crash",
+  "/aviator": "Aviator Crash",
   "/roulette": "Roulette",
   "/blackjack": "Blackjack",
   "/poker": "Poker",
@@ -198,6 +197,7 @@ const ROUTE_TITLES: Record<string, string> = {
 
 const GAME_TITLES: Record<string, string> = {
   crash: "Crash",
+  aviator: "Aviator Crash",
   roulette: "Roulette",
   blackjack: "Blackjack",
   poker: "Poker",
