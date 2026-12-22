@@ -1,0 +1,39 @@
+// Top-level build file where you can add configuration options common to all sub-projects/modules.
+
+buildscript {
+    
+    repositories {
+        google()
+        mavenCentral()
+    }
+    dependencies {
+        classpath 'com.android.tools.build:gradle:8.7.2'
+        classpath 'com.google.gms:google-services:4.4.0'
+
+        // NOTE: Do not place your application dependencies here; they belong
+        // in the individual module build.gradle files
+    }
+}
+
+apply from: "variables.gradle"
+
+// The Cordova plugin host project expects this list to be defined by
+// capacitor-cordova-android-plugins/cordova.variables.gradle, which
+// `cap sync` can regenerate/remove. Define a safe default here so the build
+// stays stable either way; the generated file may still override it.
+subprojects { p ->
+    if (!p.hasProperty("cdvPluginPostBuildExtras")) {
+        p.ext.cdvPluginPostBuildExtras = []
+    }
+}
+
+allprojects {
+    repositories {
+        google()
+        mavenCentral()
+    }
+}
+
+task clean(type: Delete) {
+    delete rootProject.buildDir
+}
