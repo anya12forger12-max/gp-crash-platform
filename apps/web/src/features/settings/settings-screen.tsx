@@ -3,7 +3,7 @@ import { Button, Card, Input, SectionTitle, Badge } from "@gp/ui";
 import { LogOut, Copy, Check } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import type { AppDispatch, RootState } from "../../app/store.js";
+import { sessionCleared, type AppDispatch, type RootState } from "../../app/store.js";
 import { logoutSession } from "../../lib/logout.js";
 import { endpoints } from "../../api/client.js";
 import { getApiBase, saveApiBase } from "../../api/config.js";
@@ -16,6 +16,9 @@ export function SettingsScreen() {
   const [confirmLogout, setConfirmLogout] = useState(false);
   const [copied, setCopied] = useState(false);
   const [referralCode, setReferralCode] = useState<string | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [deleteBusy, setDeleteBusy] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
   const [gateway, setGateway] = useState(getApiBase());
   const [gatewayMsg, setGatewayMsg] = useState<string | null>(null);
   const [gatewayErr, setGatewayErr] = useState<string | null>(null);
@@ -160,6 +163,47 @@ export function SettingsScreen() {
             Legal &amp; Compliance Phasing (PDF)
           </a>
         </div>
+      </Card>
+
+      <Card className="flex flex-col gap-3 border-[color-mix(in_srgb,var(--danger)_45%,var(--border))] p-3">
+        <SectionTitle>Danger zone</SectionTitle>
+        <p className="text-[var(--text-sm)] leading-relaxed text-[var(--text-muted)]">
+          Closing your account erases your identity data, revokes every session and notifies the
+          services that hold your data. Financial records required for audit are retained.
+        </p>
+        {confirmDelete ? (
+          <div className="flex flex-col gap-2">
+            <p className="text-[var(--text-sm)] font-semibold">Close your account permanently?</p>
+            {deleteError ? <p role="alert" className="text-[var(--text-sm)] font-bold text-[var(--danger)]">{deleteError}</p> : null}
+            <div className="flex gap-2">
+              <Button variant="ghost" className="flex-1" disabled={deleteBusy} onClick={() => { setConfirmDelete(false); setDeleteError(null); }}>
+                Cancel
+              </Button>
+              <Button
+                variant="danger"
+                className="flex-1"
+                loading={deleteBusy}
+                onClick={() => {
+                  setDeleteBusy(true);
+                  setDeleteError(null);
+                  void endpoints.closeAccount()
+                    .then(() => {
+                      dispatch(sessionCleared());
+                      navigate("/");
+                    })
+                    .catch((e) => setDeleteError(e instanceof Error ? e.message : "Could not close the account"))
+                    .finally(() => setDeleteBusy(false));
+                }}
+              >
+                Close account
+              </Button>
+            </div>
+          </div>
+        ) : (
+          <Button variant="danger" fullWidth onClick={() => setConfirmDelete(true)}>
+            Close account and erase data
+          </Button>
+        )}
       </Card>
 
       {confirmLogout ? (
