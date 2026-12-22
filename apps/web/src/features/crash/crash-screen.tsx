@@ -1480,7 +1480,7 @@ export function CrashScreen() {
         <HistoryStrip
           values={historyValues}
           seedHash={seedHash}
-          onVerify={() => navigate("/fairness")}
+          onVerify={(round) => navigate("/fairness", { state: { historyRound: round } })}
         />
         {seedHash ? (
           <div

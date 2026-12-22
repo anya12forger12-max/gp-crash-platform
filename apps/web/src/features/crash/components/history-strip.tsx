@@ -35,7 +35,7 @@ export function HistoryStrip({
 }: {
   values: HistoryValue[];
   seedHash?: string;
-  onVerify: () => void;
+  onVerify: (round: HistoryRound) => void;
 }) {
   const [selected, setSelected] = useState<number | null>(null);
   const reduced = prefersReducedMotion();
@@ -130,7 +130,7 @@ export function HistoryStrip({
               className="min-h-11 rounded-[var(--radius-input)] bg-brand px-3 font-bold text-white"
               onClick={() => {
                 setSelected(null);
-                onVerify();
+                onVerify(selectedRound);
               }}
             >
               {t("prompt4.verifyThisRound")}
