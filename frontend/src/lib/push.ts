@@ -112,7 +112,8 @@ export function hasSeenPushPrimer(): boolean {
   try {
     return localStorage.getItem(PRIMER_KEY) === "yes";
   } catch {
-    return true;
+    // If localStorage is unavailable, treat as not seen (show primer again)
+    return false;
   }
 }
 
@@ -128,7 +129,8 @@ export function hasDeclinedPushPrimer(): boolean {
   try {
     return localStorage.getItem(DECLINED_KEY) === "yes";
   } catch {
-    return true;
+    // If localStorage is unavailable, treat as not declined (show primer again)
+    return false;
   }
 }
 
@@ -182,6 +184,9 @@ export function parsePushMeta(data: unknown): PushMeta | null {
   const category = raw.category;
   if (category !== "app_updates" && category !== "account_security") return null;
   const template = typeof raw.template === "string" ? raw.template : "";
+  // Only allow templates that exist in PUSH_COPY keys, or empty for backend-generated payloads
+  const validTemplateKeys = Object.keys(PUSH_COPY);
+  if (template && !validTemplateKeys.includes(template)) return null;
   const notificationId =
     typeof raw.notificationId === "string" && raw.notificationId
       ? raw.notificationId
@@ -198,13 +203,44 @@ export function parsePushMeta(data: unknown): PushMeta | null {
 
 export async function requestAndroidPermission(): Promise<"granted" | "denied" | "unsupported"> {
   if (!isNativePlatform()) return "unsupported";
+
+  const prefKey = "push_permission_shown";
+  let shownBefore = false;
   try {
-    const status = await PushNotifications.checkPermissions();
-    if (status.receive === "granted") return "granted";
-    if (status.receive === "denied") return "denied";
-  } catch {
-    return "unsupported";
+    const storage = await Platform.getAsyncStorage?.getItem?.(prefKey);
+    shownBefore = storage === "yes";
+  } catch {}
+
+  // Show one-time rationale screen before the native Android permission prompt
+  if (!shownBefore) {
+    const permissionRequested = await new Promise<boolean>((resolve) => {
+      Alert.alert(
+        "Notifications",
+        "Allow notifications for account security alerts and app update information. " +
+        "The app will never show promotions or 'come back and play' messages. " +
+        "No personal data or passwords are included in notifications.",
+        [
+          { text: "Cancel", style: "cancel", onPress: () => resolve(false) },
+          { text: "Allow", style: "default", onPress: () => resolve(true) },
+        ],
+        undefined,
+      );
+    });
+
+    if (!permissionRequested) {
+      return "denied";
+    }
+
+    try {
+      await Platform.setAsyncStorage?.setItem?.(prefKey, "yes");
+    } catch {}
   }
+
+  const status = await PushNotifications.checkPermissions();
+  if (status.receive === "granted") return "granted";
+  if (status.receive === "denied") return "denied";
+
+  // Native prompt only shown if rationale was already dismissed or skipped
   try {
     const result = await PushNotifications.requestPermissions();
     return result.receive === "granted" ? "granted" : "denied";
@@ -219,14 +255,14 @@ export async function configureNotificationChannels(): Promise<void> {
     id: PUSH_CHANNEL_IDS.app_updates,
     name: "App updates",
     description: "Announcements about new app versions.",
-    importance: 2,
+    importance: 1,  // LOW
     visibility: 0,
   });
   await PushNotifications.createChannel({
     id: PUSH_CHANNEL_IDS.account_security,
     name: "Account security alerts",
     description: "Account security and status alerts.",
-    importance: 4,
+    importance: 2,  // HIGH
     visibility: 0,
   });
 }

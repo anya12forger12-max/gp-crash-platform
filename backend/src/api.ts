@@ -913,7 +913,7 @@ export function createRestApi(deps: ApiDeps) {
         const { playerId, token, platform, appUpdates, accountSecurity, appVersion } = parsed.data;
         if (!(await requirePlayerAuth(req, res, playerId))) return;
         const opId = resolveOperatorId(req);
-        db.upsertDeviceToken({
+        await db.upsertDeviceToken({
           id: randomUUID(),
           operatorId: opId as OperatorId,
           playerId: playerId as PlayerId,
@@ -923,14 +923,13 @@ export function createRestApi(deps: ApiDeps) {
           accountSecurity,
           appVersion,
         });
-        const stored = db.getDeviceToken(token);
         return res.json({
           request_id: req.headers["x-request-id"],
           success: true,
           data: {
             registered: true,
-            appUpdates: stored ? Boolean(stored.app_updates) : appUpdates ?? true,
-            accountSecurity: stored ? Boolean(stored.account_security) : accountSecurity ?? true,
+            appUpdates: appUpdates ?? true,
+            accountSecurity: accountSecurity ?? true,
           },
         });
       } catch (err: any) {

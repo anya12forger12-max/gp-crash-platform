@@ -1,6 +1,6 @@
 <?xml version='1.0' encoding='utf-8'?>
 <resources>
- <string name="admob_app_id">ca-app-pub-3940256099942544~3347511713</string>
+ <string name="admob_app_id">ca-app-pub-7692188087567714~5042237673</string>
     <string name="app_name">aviator-crash-platform</string>
     <string name="title_activity_main">aviator-crash-platform</string>
     <string name="package_name">com.aviator.crash</string>
