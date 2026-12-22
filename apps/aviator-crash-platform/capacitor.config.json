@@ -1,0 +1,12 @@
+{
+  "appId": "com.aviator.crash",
+  "appName": "aviator-crash-platform",
+  "webDir": "www",
+  "server": {
+    "androidScheme": "https"
+  },
+  "android": {
+    "allowMixedContent": false,
+    "webContentsDebuggingEnabled": false
+  }
+}

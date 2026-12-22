@@ -1,0 +1,13 @@
+# Optional TLS edge. Use together with the base file:
+#   docker compose -f docker-compose.yml -f docker-compose.tls.yml up -d --build
+#
+# Certificates are read from ./certs (fullchain.pem + privkey.pem). For local
+# testing generate a self-signed pair with ./scripts/gen-self-signed-cert.sh;
+# for production use a real certificate (e.g. Let's Encrypt).
+services:
+  frontend:
+    ports:
+      - "${APP_BIND:-0.0.0.0}:${TLS_PORT:-443}:443"
+    volumes:
+      - ./frontend/nginx-tls.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./certs:/etc/nginx/certs:ro

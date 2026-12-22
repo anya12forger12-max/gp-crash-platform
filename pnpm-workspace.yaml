@@ -4,6 +4,9 @@ packages:
   # outside the workspace prevents its legacy devDependencies from being
   # hoisted into the platform's Node dependency graph.
   - "!apps/win2x"
+  # The play-money Aviator Express app keeps its own npm lockfiles (backend,
+  # frontend, Android shell); it is built and tested from its own directory.
+  - "!apps/aviator-crash-platform"
   - "services/*"
   - "packages/*"
 
