@@ -1010,6 +1010,21 @@ describe("admin-risk-service", () => {
       return { urls, fetchImpl };
     };
 
+    it("does not claim a JSON body on the bodyless logout-all call", async () => {
+      // Fastify rejects an empty body that claims to be JSON (400), which made
+      // the admin force-logout fail against the real auth service.
+      const calls: Array<{ url: string; init?: RequestInit }> = [];
+      const fetchImpl = (async (url: string | URL | Request, init?: RequestInit) => {
+        calls.push({ url: String(url), init });
+        return new Response(JSON.stringify({ success: true, data: { ok: true } }), {
+          status: 200, headers: { "content-type": "application/json" },
+        });
+      }) as unknown as typeof fetch;
+      const api = new AuthInternalClient("http://auth:3001", "service-token", fetchImpl);
+      expect(await api.logoutAll("22222222-0000-4000-8000-000000000001")).toBe(true);
+      expect((calls[0]?.init?.headers as Record<string, string>)["content-type"]).toBeUndefined();
+    });
+
     it("cannot redirect logout-all to the auth dormancy endpoint", async () => {
       const { urls, fetchImpl } = captureUrls();
       const app = await build({ fetchImpl });

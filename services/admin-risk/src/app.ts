@@ -842,7 +842,9 @@ async function internalRequest<T>(method: "GET" | "POST" | "PATCH", baseUrl: str
     const res = await fetchImpl(url, {
       method,
       headers: {
-        "content-type": "application/json",
+        // Fastify rejects an empty body that claims to be JSON; bodyless
+        // calls (e.g. logout-all) must not set this header.
+        ...(body === undefined ? {} : { "content-type": "application/json" }),
         "x-service-token": token,
       },
       body: body === undefined ? undefined : JSON.stringify(body),

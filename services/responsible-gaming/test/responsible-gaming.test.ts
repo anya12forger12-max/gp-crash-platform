@@ -343,6 +343,29 @@ describe("http surface", () => {
     await app.close();
   });
 
+  it("asks Auth to revoke the session without claiming a JSON body", async () => {
+    // Fastify rejects `content-type: application/json` with an empty body (400),
+    // so sending that header made every live-session revocation fail.
+    const calls: Array<{ url: string; init?: RequestInit }> = [];
+    const fetchImpl = (async (url: string | URL | Request, init?: RequestInit) => {
+      calls.push({ url: String(url), init });
+      return new Response(JSON.stringify({ success: true, data: { ok: true } }), {
+        status: 200, headers: { "content-type": "application/json" },
+      });
+    }) as unknown as typeof fetch;
+    const { app } = await build(fetchImpl);
+    const id = uuid();
+    const res = await app.inject({
+      method: "POST", url: "/v1/player/exclusions", headers: { "x-user-id": id },
+      payload: { type: "cooling_off", days: 2 },
+    });
+    expect(res.statusCode).toBe(201);
+    const call = calls.find((c) => c.url.endsWith("/logout-all"));
+    expect(call).toBeTruthy();
+    expect((call?.init?.headers as Record<string, string>)["content-type"]).toBeUndefined();
+    await app.close();
+  });
+
   it("does not report success when Auth cannot revoke live sessions", async () => {
     // A 201 would tell an excluded player they are safe while their socket and
     // JWT stay live. The exclusion row is still saved, so retrying the same
