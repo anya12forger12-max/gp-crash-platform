@@ -1,6 +1,6 @@
 # Build the unified GP player SPA from the pnpm workspace, then serve it through
 # nginx with same-origin gateway routes for REST and realtime traffic.
-FROM node:20-alpine AS build
+FROM node:22-alpine AS build
 WORKDIR /app
 COPY pnpm-lock.yaml package.json pnpm-workspace.yaml tsconfig.base.json .npmrc ./
 COPY patches ./patches
