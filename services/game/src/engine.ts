@@ -7,6 +7,7 @@ import {
   type AviatorState,
   type InternalEventType,
 } from "@gp/shared-types";
+import { createGameMetrics, type GameMetrics } from "./metrics.js";
 import { computeCrashPoint, crashToMoney, multiplierAtElapsedMs } from "@gp/shared-types";
 import type { Redis } from "ioredis";
 import type { GameRepository, RoundRow, BetRow, BetRollbackRow, BetPanel } from "./repo.js";
@@ -14,6 +15,7 @@ import type { Money } from "@gp/shared-types";
 import type { WalletClient } from "./wallet.js";
 import type { SettlementOutboxItem } from "./settlement-outbox.js";
 import { durableSettlementFanOut, settlementEvent } from "./settlement-outbox.js";
+import { durableRevealFanOut, type RevealOutboxItem } from "./reveal-outbox.js";
 
 export type PublishEvent = (type: InternalEventType, payload: Record<string, unknown>) => Promise<unknown>;
 
@@ -73,6 +75,8 @@ export interface EngineDeps {
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
   log?: (msg: string) => void;
+  /** Shared metrics registry; tests may inject one and assert deltas. */
+  metrics?: GameMetrics;
 }
 
 const ROUND_CURRENT_KEY = "round:current:crash";
@@ -144,6 +148,7 @@ export class CrashRoundEngine {
   private readonly now: () => number;
   private readonly sleep: (ms: number) => Promise<void>;
   private readonly log: (msg: string) => void;
+  private readonly metrics: GameMetrics;
 
   private stopped = false;
   private leader = false;
@@ -174,6 +179,13 @@ export class CrashRoundEngine {
     this.now = deps.now ?? (() => Date.now());
     this.sleep = deps.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
     this.log = deps.log ?? ((msg) => console.log(`[game] ${msg}`));
+    this.metrics = deps.metrics ?? createGameMetrics();
+  }
+
+  /** Every durable status write passes here so the candidate alerts see the transition. */
+  private async transition(roundId: string, status: "waiting" | "running" | "crashed" | "settled", extra: Record<string, unknown>): Promise<void> {
+    await this.repo.setRoundStatus(roundId, status, extra);
+    this.metrics.round(status, this.config.gameCode);
   }
 
   /** Wire the internal bet-placement path used for auto bets. */
@@ -353,6 +365,7 @@ export class CrashRoundEngine {
    */
   private async fanOutSettlement(item: SettlementOutboxItem, updateLive?: () => Promise<void>): Promise<void> {
     try {
+      this.metrics.payout(item.payout, item.game || this.config.gameCode);
       if (updateLive) await updateLive();
       await this.publish("bet.settled", settlementEvent(item));
     } catch (err) {
@@ -410,6 +423,7 @@ export class CrashRoundEngine {
       nonce,
       crashPoint,
     });
+    this.metrics.round("waiting", game.code);
 
     const waiting: LiveRound = {
       roundId,
@@ -446,7 +460,7 @@ export class CrashRoundEngine {
     const startedAtMs = this.now();
     const startedAt = iso(startedAtMs);
     advance("FLYING", roundId);
-    await this.repo.setRoundStatus(roundId, "running", { startedAt, reason: "betting_window_closed" });
+    await this.transition(roundId, "running", { startedAt, reason: "betting_window_closed" });
     const running: LiveRound = { ...waiting, status: "running", startedAt, multiplier: "1" };
     this.current = running;
     await this.writeCurrentRound(running);
@@ -471,11 +485,13 @@ export class CrashRoundEngine {
       // stream. Realtime subscribes on the channel; a stream entry here would
       // never reach clients and would grow an unbounded events:round.tick
       // stream the realtime service never reads.
+      const tickStartedAt = Date.now();
       if (this.publishChannel) {
         await this.publishChannel("round.tick", { roundId, multiplier, elapsedMs });
       } else {
         await this.publish("round.tick", { roundId, multiplier, elapsedMs });
       }
+      this.metrics.tickLatencyMs(Date.now() - tickStartedAt, this.config.gameCode);
       const ticked: LiveRound = { ...round, multiplier };
       this.current = ticked;
       await this.writeCurrentRound(ticked);
@@ -485,7 +501,7 @@ export class CrashRoundEngine {
     // --- crashed, then settled ---
     await this.assertFencing();
     advance("CRASHED", roundId);
-    await this.repo.setRoundStatus(roundId, "crashed", { reason: "crash_point_reached" });
+    await this.transition(roundId, "crashed", { reason: "crash_point_reached" });
     const settled: LiveRound = { ...round, status: "crashed", multiplier: crashPoint };
     this.current = settled;
     await this.writeCurrentRound(settled);
@@ -502,7 +518,7 @@ export class CrashRoundEngine {
     // looked unfinished, and the placed bets were stranded with the stake held.
     await this.assertFencing();
     advance("SETTLING", roundId);
-    await this.repo.setRoundStatus(roundId, "settled", { reason: "crash_settled" });
+    await this.transition(roundId, "settled", { reason: "crash_settled" });
     // Plaintext is disclosed only now: crash happened AND all bets settled.
     await this.revealRoundSeed({
       roundId,
@@ -976,13 +992,25 @@ export class CrashRoundEngine {
     const reveal = { serverSeed: seed.seed, clientSeed: input.clientSeed, nonce: Number(input.nonce) };
     // The crash frame intentionally carries only the outcome. This second,
     // post-settlement event is the only place the deciding tuple is published,
-    // so a client cannot use it to predict a round that has not crashed.
-    await this.publish("round.revealed", {
+    // so a client cannot use it to predict a round that has not crashed. The
+    // DB reveal above is irreversible, so record it before publishing: a bus
+    // failure must not silently lose the only disclosure frame.
+    const outboxItem: RevealOutboxItem = {
       roundId: input.roundId,
-      crashPoint: input.crashPoint,
+      serverSeedId: seed.id,
       serverSeedHash: input.seedHash,
-      ...reveal,
-    });
+      serverSeed: seed.seed,
+      clientSeed: input.clientSeed,
+      nonce: input.nonce,
+      crashPoint: input.crashPoint,
+      timestamp: new Date().toISOString(),
+    };
+    await durableRevealFanOut(
+      this.redis,
+      outboxItem,
+      (_type, payload) => this.publish("round.revealed", payload),
+      (message) => this.log(message),
+    );
     return reveal;
   }
 

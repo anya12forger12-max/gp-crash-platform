@@ -7,6 +7,7 @@ import Redis from "ioredis";
 
 import { realtimeCorsOrigins, realtimeEnvSchema, type RealtimeEnv } from "./env.js";
 import { HttpGameClient } from "./game-client.js";
+import { createRealtimeMetrics, type RealtimeMetrics } from "./metrics.js";
 import { buildRealtime, attachRedisAdapter, type RealtimeHandle } from "./realtime.js";
 
 /**
@@ -31,6 +32,8 @@ export interface BuildRealtimeServiceOptions {
    * places a bet: without a control -- real or stubbed -- every bet is refused.
    */
   checkResponsibleGaming?: typeof checkResponsibleGaming;
+  /** Shared with the socket layer so /metrics reports the same registry. */
+  metrics?: RealtimeMetrics;
 }
 
 export async function buildRealtimeService(opts: BuildRealtimeServiceOptions): Promise<{
@@ -39,6 +42,7 @@ export async function buildRealtimeService(opts: BuildRealtimeServiceOptions): P
   close: () => Promise<void>;
 }> {
   const env = opts.env;
+  const metrics = opts.metrics ?? createRealtimeMetrics();
   const app = Fastify({ logger: env.LOG_LEVEL !== "silent" });
   registerErrorHandler(app as any);
   await app.register(cors as any, {
@@ -82,6 +86,7 @@ export async function buildRealtimeService(opts: BuildRealtimeServiceOptions): P
           }
         }
       : undefined,
+    metrics,
   });
 
   let adapter: { pub: ReturnType<typeof attachRedisAdapter>["pub"]; sub: ReturnType<typeof attachRedisAdapter>["sub"] } | null =
@@ -92,6 +97,10 @@ export async function buildRealtimeService(opts: BuildRealtimeServiceOptions): P
   }
 
   app.get("/health", async () => ({ status: "ok", service: "realtime" }));
+
+  app.get("/metrics", async (_req, reply) => {
+    return reply.type("text/plain; version=0.0.4; charset=utf-8").send(metrics.registry.render());
+  });
 
   app.get("/ready", async (_req, reply) => {
     // ready means: we can accept a socket *and* the event bus is wired. A service

@@ -7,6 +7,7 @@ import { PgGameRepository } from "./repo.js";
 import { CrashRoundEngine, type PublishEvent } from "./engine.js";
 import { HttpWalletClient } from "./wallet.js";
 import { buildGameService } from "./app.js";
+import { createGameMetrics } from "./metrics.js";
 import { createCrashAdapter, createSlotEngine, createRouletteEngine, GameRegistry } from "./engines/index.js";
 import { loadEngineConfig, syncEngineConfig } from "./config-sync.js";
 
@@ -31,6 +32,7 @@ const wallet = new HttpWalletClient(env.WALLET_URL, env.SERVICE_TOKEN);
 
 const config = await loadEngineConfig(repo);
 
+const metrics = createGameMetrics();
 const engine = new CrashRoundEngine({
   repo,
   redis,
@@ -38,6 +40,7 @@ const engine = new CrashRoundEngine({
   wallet,
   publish,
   publishChannel: (channel, payload) => bus.publishChannel(channel, payload),
+  metrics,
 });
 
 // The registry is what makes a second game reachable. Without it the slot exists
@@ -49,7 +52,7 @@ const registry = new GameRegistry()
   .register(createSlotEngine())
   .register(createRouletteEngine());
 
-const app = await buildGameService({ env, repo, redis, engine, wallet, publish, registry });
+const app = await buildGameService({ env, repo, redis, engine, wallet, publish, registry, metrics });
 
 // Follow `config.updated` (published by admin services) and reflect game-affecting
 // changes the next round by re-deriving engine config. Round lifecycle is owned by
