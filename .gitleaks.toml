@@ -27,6 +27,11 @@ regexes = [
   # Synthetic idempotency keys in the realtime socket tests. They are fixed
   # fixtures, not credentials, and never leave the test process.
   '''key-12345678''',
+  # Synthetic operator-webhook secrets in the Aviator app's tests and its
+  # end-to-end harness. Fixed, local-only fixtures - never real credentials.
+  '''test-operator-secret-0123456789''',
+  '''api-regression-operator-secret-0123456789''',
+  '''e2e-operator-secret-0123456789''',
   # The public AWS SigV4 example vector used by the OTA signing test. Its
   # expected signature is only reproducible with these exact published values.
   # Character classes keep the allowlist itself from matching provider-key
