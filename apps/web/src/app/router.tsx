@@ -103,6 +103,8 @@ export function AppRouter() {
                 <Suspense fallback={<NotReady />}>
                   <Routes>
                     <Route path="/crash" element={<CrashScreen />} />
+                    <Route path="/aviator" element={<Navigate to="/crash" replace />} />
+                    <Route path="/games/aviator" element={<Navigate to="/crash" replace />} />
                     <Route path="/roulette" element={<RouletteScreen />} />
                     {/* the lobby links every non-crash game to /games/<code>; roulette
                         used to land on the catch-all and bounce back home */}

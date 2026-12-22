@@ -80,6 +80,23 @@ describe("forced sign-outs", () => {
 describe("app chrome", () => {
   afterEach(() => cleanup());
 
+  it("uses the unified NeonVegas brand and shared site destinations", () => {
+    const store = makeStore();
+    render(
+      <Provider store={store}>
+        <MemoryRouter initialEntries={["/"]}>
+          <AppShell><p>Home content</p></AppShell>
+        </MemoryRouter>
+      </Provider>,
+    );
+
+    expect(screen.getByRole("button", { name: "NeonVegas home" })).toBeTruthy();
+    const siteNavigation = screen.getByRole("navigation", { name: "Site sections" });
+    expect(siteNavigation.querySelector('a[href="/"]')?.textContent).toBe("Home");
+    expect(siteNavigation.querySelector('a[href="/discover"]')?.textContent).toBe("Games");
+    expect(siteNavigation.querySelector('a[href="/vip"]')?.textContent).toBe("VIP");
+  });
+
   it("closes the command palette when the route changes without its own onClose", async () => {
     const store = makeStore();
 

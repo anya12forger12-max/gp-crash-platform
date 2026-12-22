@@ -1,8 +1,7 @@
 name: Imported extensions
 
-# These three directories are not pnpm services (one is a plain npm project,
-# one is a PHP app), so the main CI "test" job cannot see them. Gate the code we
-# imported instead of letting it rot outside every check.
+# The legacy compatibility client, tools, and Win2x are not pnpm services, so
+# the main CI "test" job cannot see them. The deployed player app is apps/web.
 on:
   push:
     branches: [main]
@@ -67,8 +66,8 @@ jobs:
           WIN2X_APP_KEY: base64:config-check-only
         run: docker compose -f apps/win2x/docker-compose.yml config --quiet
 
-  aviator-crash:
-    name: aviator-crash
+  aviator-compat:
+    name: legacy Aviator compatibility client
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -83,8 +82,8 @@ jobs:
           package-manager-cache: false
       - run: npm ci --no-audit --no-fund
       - run: npm test
-      # Build exactly as the production image does: an empty API origin means
-      # the browser calls the gateway through the nginx side-car proxy.
+      # Keep the legacy client buildable as a compatibility fixture; production
+      # serves the unified apps/web SPA instead.
       - run: npm run build
         env:
           REACT_APP_API_URL: ""
@@ -119,11 +118,14 @@ jobs:
           python3 - <<'PY'
           import pathlib, yaml
           stack = yaml.safe_load(open('infra/docker-compose.stack.yml'))
-          for name in ('aviator-crash', 'aviator-bot', 'win2x', 'mysql'):
+          for name in ('web', 'aviator-bot', 'win2x', 'mysql'):
               assert name in stack['services'], name
+          assert 'aviator-crash' not in stack['services'], 'legacy client must not be a separate runtime'
           # Compose resolves build contexts relative to the compose file (infra/).
-          for name in ('aviator-crash', 'aviator-bot', 'win2x'):
+          for name in ('aviator-bot', 'win2x'):
               ctx = pathlib.Path('infra') / stack['services'][name]['build']['context']
               assert (ctx / 'Dockerfile').is_file(), ctx
+          web = stack['services']['web']['build']
+          assert (pathlib.Path('infra') / web['context'] / web['dockerfile']).is_file()
           print('extension contexts OK')
           PY

@@ -24,13 +24,13 @@ for df in sorted(pathlib.Path("services").glob("*/Dockerfile")):
     m = re.search(r"ENV PORT=(\d+)", df.read_text())
     if m:
         port_of[df.parent.name] = int(m.group(1))
-# The admin SPA and the two imported frontends are served by nginx/apache on
+# The player/admin SPAs and imported Win2x frontend are served by nginx/apache on
 # port 80. They have no service env schema, so they are not in the loop above.
-for name in ("admin", "aviator-crash", "win2x"):
+for name in ("admin", "web", "win2x"):
     port_of[name] = 80
 
 # Static apps only serve their root document; core services expose /ready.
-STATIC_APPS = {"admin", "aviator-crash", "win2x"}
+STATIC_APPS = {"admin", "web", "win2x"}
 
 health_path_of = {}
 for name, svc in services.items():
@@ -223,7 +223,26 @@ ingresses = [
             "tls": [{"hosts": public_hosts, "secretName": "gp-public-tls"}],
             "rules": [
                 service_rule(f"api.{DOMAIN}", "api-gateway"),
-                service_rule(f"play.{DOMAIN}", "aviator-crash"),
+                {
+                    "host": f"play.{DOMAIN}",
+                    "http": {"paths": [
+                        {
+                            "path": "/v1",
+                            "pathType": "Prefix",
+                            "backend": {"service": {"name": "api-gateway", "port": {"number": port_of["api-gateway"]}}},
+                        },
+                        {
+                            "path": "/ws",
+                            "pathType": "Prefix",
+                            "backend": {"service": {"name": "api-gateway", "port": {"number": port_of["api-gateway"]}}},
+                        },
+                        {
+                            "path": "/",
+                            "pathType": "Prefix",
+                            "backend": {"service": {"name": "web", "port": {"number": port_of["web"]}}},
+                        },
+                    ]},
+                },
                 service_rule(f"win2x.{DOMAIN}", "win2x"),
             ],
         },

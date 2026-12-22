@@ -23,7 +23,7 @@ function pngSize(name: string): [number, number] {
   return [bytes.readUInt32BE(16), bytes.readUInt32BE(20)];
 }
 
-describe("NEON EMPIRE brand asset library", () => {
+describe("NeonVegas brand asset library", () => {
   it("ships every logo family file as a real SVG", () => {
     const files = [
       "favicon.svg",
@@ -71,10 +71,16 @@ describe("NEON EMPIRE brand asset library", () => {
 
   it("keeps PWA icon declarations valid and correctly sized", () => {
     const manifest = JSON.parse(asset("manifest.json")) as {
+      name: string;
+      short_name: string;
+      description: string;
       icons: Array<{ src: string; sizes: string; type: string }>;
       background_color: string;
       theme_color: string;
     };
+    expect(manifest.name).toBe("NeonVegas");
+    expect(manifest.short_name).toBe("NeonVegas");
+    expect(manifest.description).toContain("simulated credits");
     expect(manifest.background_color).toBe("#07090D");
     expect(manifest.theme_color).toBe("#07090D");
     expect(manifest.icons).toHaveLength(2);

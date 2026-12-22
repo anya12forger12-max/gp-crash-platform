@@ -1,6 +1,6 @@
 # The whole platform as one stack: 21 services, Postgres and Redis.
 #
-# The whole platform as one stack: 21 core services, Postgres, Redis and 4 static/bot extensions.
+# The whole platform as one stack: 21 core services, player/admin SPAs, Postgres and Redis.
 # adding a service or moving a port.
 #
 # Every value below is a LOCAL development value. Real deployments supply these
@@ -932,7 +932,7 @@ services:
       start_period: 20s
 
 
-  # --- Imported gaming extensions -------------------------------------------
+  # --- Platform frontends ---------------------------------------------------
   # Admin dashboard: static SPA on nginx. The documented admin.<domain> host
   # must reach the dashboard, not admin-risk's JSON API. /v1/admin/* calls are
   # proxied to the gateway by apps/admin/nginx.conf.
@@ -954,16 +954,17 @@ services:
       retries: 12
       start_period: 10s
 
-  # Aviator client: static SPA on nginx. Its nginx config proxies the legacy
-  # /api/* and /socket.io/* surfaces to the gateway, so the browser only ever
-  # talks to one origin and never sees a service token.
-  aviator-crash:
+  # Unified player app: the Aviator crash game and platform features share one
+  # React SPA and one gateway origin. Legacy /api and Socket.IO paths remain
+  # proxied for the compatibility adapter.
+  web:
     build:
-      context: ../apps/aviator-crash
-    image: gp/aviator-crash:local
+      context: ..
+      dockerfile: apps/web/Dockerfile
+    image: gp/web:local
     restart: unless-stopped
     networks: [gp]
-    ports: ["4000:80"]
+    ports: ["4173:80"]
     depends_on:
       api-gateway:
         condition: service_healthy
@@ -975,17 +976,15 @@ services:
       start_period: 10s
 
   # Database-adjacent companion. It drives the external Spribe client and has
-  # no listening API of its own; restart is disabled so an unreachable external
-  # game cannot turn into an endless restart loop during `up`.
+  # no listening API of its own. It is an optional tool, not part of the player
+  # app or the normal platform runtime.
   aviator-bot:
     build:
       context: ../tools/aviator-bot
     image: gp/aviator-bot:local
     restart: "no"
     networks: [gp]
-    depends_on:
-      aviator-crash:
-        condition: service_started
+    profiles: ["tools"]
     environment:
       BOT_STRATEGY: "${BOT_STRATEGY:-moderate}"
       BOT_HEADLESS: "${BOT_HEADLESS:-true}"

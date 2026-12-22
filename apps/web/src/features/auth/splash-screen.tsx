@@ -87,10 +87,10 @@ export function SplashScreen() {
         </div>
         <div className="text-center">
           <h1 className="font-display text-[var(--text-3xl)] font-extrabold tracking-[var(--tracking-display)]">
-            Aviator<span className="text-[var(--brand-gold)]">.</span>
+            NeonVegas<span className="text-[var(--brand-gold)]">.</span>
           </h1>
           <p className="mt-1 text-[10px] font-bold uppercase tracking-[var(--tracking-label)] text-[var(--brand-cyan)]">
-            NEON EMPIRE
+            PLAYER PLATFORM
           </p>
           <p className="mt-2 text-[var(--text-sm)] text-[var(--text-muted)]" aria-live="polite">
             {gate.error ?? (gate.checking ? "Checking for updates…" : "Ready")}

@@ -23,6 +23,8 @@ import {
 } from "lucide-react";
 import { ToastViewport, type NotificationData } from "@gp/ui";
 import { AppShell } from "../../components/app-shell.js";
+import { SITE_NAVIGATION } from "../../app/site-navigation.js";
+import { SiteBrand } from "../../components/site-brand.js";
 import { SplashScreen } from "../auth/splash-screen.js";
 import { ART, ArtImage, Reveal, Surface } from "../../components/visual-system.js";
 import { CinematicCity, CinematicEntrance } from "./cinematic-city.js";
@@ -44,7 +46,13 @@ const SECTIONS = [
   { id: "community", label: "Community", index: "07" },
 ] as const;
 
-const PRIMARY_NAV = ["experience", "games", "vip", "tournaments", "community"] as const;
+const PRIMARY_NAV = [
+  SITE_NAVIGATION[0].id,
+  SITE_NAVIGATION[1].id,
+  SITE_NAVIGATION[2].id,
+  "tournaments",
+  SITE_NAVIGATION[3].id,
+] as const;
 
 /** These are existing authenticated app routes, not placeholders. */
 const TOOLS = [
@@ -96,28 +104,6 @@ const SHOWCASE = [
     description: "A fast arcade corner with luminous reels and a standalone presentation.",
   },
 ] as const;
-
-function Brand({ compact = false }: { compact?: boolean }) {
-  return (
-    <span className="flex items-center gap-3">
-      <span className="brand-mark grid h-10 w-10 place-items-center rounded-xl text-white shadow-glow" aria-hidden>
-        <svg viewBox="0 0 40 40" className="h-6 w-6" focusable="false">
-          <path d="M20 2.5 36 11v18L20 37.5 4 29V11z" fill="none" stroke="currentColor" strokeWidth="1.6" opacity="0.85" />
-          <path d="M13 27V13l14 14V13" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinejoin="round" />
-          <path d="M13 13h14" stroke="currentColor" strokeWidth="1" opacity="0.6" />
-        </svg>
-      </span>
-      {compact ? null : (
-        <span className="leading-none">
-          <span className="block font-display text-[var(--text-lg)] font-bold tracking-[0.08em] text-[var(--text)]">
-            NEON<span className="text-[var(--gold)]">VEGAS</span>
-          </span>
-          <span className="mt-1 block text-[10px] font-bold uppercase tracking-[0.28em] text-[var(--cyan)]">Casino 2077</span>
-        </span>
-      )}
-    </span>
-  );
-}
 
 function SectionLabel({ index, children }: { index: string; children: ReactNode }) {
   return (
@@ -193,6 +179,10 @@ export function LandingScreen() {
   useEnvironment("/", false);
   const initialScene = SECTIONS.find((section) => section.id === location.hash.slice(1))?.id ?? "experience";
   const activeSection = useLandingScene(initialScene);
+  const sectionLabel = (id: string) =>
+    SITE_NAVIGATION.find((link) => link.id === id)?.label ??
+    SECTIONS.find((section) => section.id === id)?.label ??
+    id;
 
   // The pre-paint script opts anonymous direct loads into the static hero. If
   // the player navigates back to the public landing client-side, restore it;
@@ -257,7 +247,7 @@ export function LandingScreen() {
       <header className="landing-header glass-float fixed inset-x-0 top-0 z-50" data-scrolled={scrolled}>
         <div className="mx-auto flex h-[68px] max-w-7xl items-center justify-between gap-4 px-4 sm:px-6">
           <a href="#experience" aria-label="NeonVegas home" className="flex min-h-[var(--tap-min)] items-center rounded-lg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--cyan)]">
-            <Brand />
+            <SiteBrand />
           </a>
 
           <nav aria-label="Homepage sections" className="hidden items-center gap-1 lg:flex">
@@ -270,7 +260,7 @@ export function LandingScreen() {
                   aria-current={activeSection === id ? "location" : undefined}
                   className="landing-nav-link rounded-full px-4 py-2 text-[var(--text-xs)] font-bold uppercase tracking-[0.16em] text-[var(--text-muted)] transition-colors hover:bg-[color-mix(in_srgb,var(--text)_6%,transparent)] hover:text-[var(--text)]"
                 >
-                  {section.label}
+                  {sectionLabel(section.id)}
                 </a>
               );
             })}
@@ -312,7 +302,7 @@ export function LandingScreen() {
 
         {menuOpen ? (
           <nav aria-label="Mobile navigation" className="glass-float mx-4 mb-4 max-h-[70vh] overflow-y-auto rounded-[var(--radius-card)] p-3 lg:hidden">
-            <p className="cinematic-label mb-2 px-2" aria-live="polite">Now viewing · {activeLabel}</p>
+            <p className="cinematic-label mb-2 px-2" aria-live="polite">Now viewing · {sectionLabel(activeLabel)}</p>
             {SECTIONS.map((section) => (
               <a
                 key={section.id}
@@ -321,7 +311,7 @@ export function LandingScreen() {
                 aria-current={activeSection === section.id ? "location" : undefined}
                 className="min-h-11 rounded-[var(--radius-input)] px-3 py-2 text-[var(--text-sm)] font-bold text-[var(--text-muted)] hover:bg-[var(--surface-2)] hover:text-[var(--text)]"
               >
-                <span className="mr-3 text-[var(--cyan)]">{section.index}</span>{section.label}
+                <span className="mr-3 text-[var(--cyan)]">{section.index}</span>{sectionLabel(section.id)}
               </a>
             ))}
             <div className="mt-3 grid grid-cols-3 gap-2 border-t border-[var(--hairline)] pt-3">
@@ -687,7 +677,7 @@ export function LandingScreen() {
                     <SectionLabel index="08">Final destination</SectionLabel>
                     <h2 className="cinematic-title display-title mt-5 text-[var(--text)]">A premium demo, built with intent.</h2>
                     <p className="mt-5 max-w-2xl text-[var(--text-sm)] leading-relaxed text-[var(--text-muted)] sm:text-[var(--text-base)]">
-                      NeoVegas combines the glamour of Las Vegas with a cinematic cyberpunk skyline. It is a demonstration interface: all credits are simulated, all activity is clearly labelled, and no real-money transaction is implied.
+                      NeonVegas combines the glamour of Las Vegas with a cinematic cyberpunk skyline. It is a demonstration interface: all credits are simulated, all activity is clearly labelled, and no real-money transaction is implied.
                     </p>
                     <div className="mt-7 flex flex-wrap gap-3">
                       <NavButton onClick={() => navigate("/register")}>Create account <ArrowRight size={16} /></NavButton>
@@ -718,9 +708,9 @@ export function LandingScreen() {
       <footer className="border-t border-[var(--hairline)] px-4 py-8 sm:px-6">
         <div className="mx-auto flex max-w-7xl flex-col gap-5 sm:flex-row sm:items-center sm:justify-between">
           <div>
-            <Brand />
+            <SiteBrand />
             <p className="mt-3 max-w-xl text-[var(--text-xs)] leading-relaxed text-[var(--text-muted)]">
-              © 2077 NeoVegas Demo. Fictional experience — no real-money gambling, deposits, withdrawals or payment processing.
+              © 2077 NeonVegas Demo. Fictional experience — no real-money gambling, deposits, withdrawals or payment processing.
             </p>
           </div>
           <nav aria-label="Footer" className="flex flex-wrap gap-x-5 gap-y-2 text-[var(--text-xs)] font-semibold text-[var(--text-muted)] [&>a]:inline-flex [&>a]:min-h-11 [&>a]:items-center">
