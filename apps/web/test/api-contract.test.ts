@@ -334,3 +334,18 @@ describe("the idempotency contract on the wire", () => {
     );
   });
 });
+
+describe("account closure", () => {
+  it("calls DELETE /v1/auth/account, the route the service exposes", async () => {
+    fetchMock.mockResolvedValueOnce(
+      new Response(JSON.stringify({ request_id: "req-1", success: true, data: { closed: true } }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      }),
+    );
+    await endpoints.closeAccount();
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(String(url)).toContain("/v1/auth/account");
+    expect(init.method).toBe("DELETE");
+  });
+});

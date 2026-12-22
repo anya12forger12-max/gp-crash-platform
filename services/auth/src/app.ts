@@ -775,7 +775,7 @@ export async function buildAuthService(opts: AuthBuildOptions): Promise<FastifyI
     await repo.deleteUser(userId);
     await erasePeerData(userId, req.log);
     await publish("session.revoked", { userId });
-    return reply.code(200).send({ success: true, message: "Account closed and data erased" });
+    return reply.code(200).send(publicSend(req, { closed: true }));
   });
 
   // ---------- MFA / TOTP ----------

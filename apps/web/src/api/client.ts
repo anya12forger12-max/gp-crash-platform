@@ -745,6 +745,8 @@ export const endpoints = {
   }) => api<AuthSessionPayload>("/v1/auth/register", { method: "POST", body, anonymous: true }),
   // the service answers `{ user }` (app.ts:287), not a bare user object
   me: () => api<{ user: { id: string; username: string; email?: string | null; role: string }; consent?: ConsentStatus }>("/v1/auth/me"),
+  /** Close the account: identity erased, sessions revoked, peers notified. */
+  closeAccount: () => api<{ closed: boolean }>("/v1/auth/account", { method: "DELETE" }),
   /** Record a fresh acceptance after a document version change. */
   acceptConsent: (consent: ConsentBody) =>
     api<{ consent: ConsentStatus }>("/v1/auth/consent", { method: "POST", body: consent }),
