@@ -252,7 +252,10 @@ function deferEntryScript(): Plugin {
       const script = html.match(/<script type="module"[^>]*src="([^"]+)"[^>]*><\/script>/);
       const src = script?.[1];
       if (!script || !src) return;
-      const loader = `<script>(function(){var s=document.createElement("script");s.type="module";s.src="${src}";function load(){document.body.appendChild(s)}function afterPaint(){requestAnimationFrame(function(){requestAnimationFrame(function(){setTimeout(load,50)})})}var hero=false;try{hero=location.pathname==="/"&&!localStorage.getItem("gp.auth")}catch(e){}if(hero&&document.readyState!=="complete")window.addEventListener("load",afterPaint,{once:true});else if(hero)afterPaint();else if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",load,{once:true});else load()})()</script>`;
+      // The fallback timer matters: `load` never fires if any resource hangs,
+      // and the app would then never boot on the landing page. It also covers a
+      // hidden WebView, where requestAnimationFrame is paused until visible.
+      const loader = `<script>(function(){var s=document.createElement("script");s.type="module";s.src="${src}";var started=false;function load(){if(started)return;started=true;document.body.appendChild(s)}function afterPaint(){requestAnimationFrame(function(){requestAnimationFrame(function(){setTimeout(load,50)})})}var hero=false;try{hero=location.pathname==="/"&&!localStorage.getItem("gp.auth")}catch(e){}if(hero&&document.readyState!=="complete"){window.addEventListener("load",afterPaint,{once:true});setTimeout(load,3000)}else if(hero)afterPaint();else if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",load,{once:true});else load()})()</script>`;
       // Modulepreloads would fetch the deferred runtime before the hero image,
       // recreating the original discovery delay under simulated throttling.
       const withoutPreloads = html.replace(/<link rel="modulepreload"[^>]*>/g, "");
