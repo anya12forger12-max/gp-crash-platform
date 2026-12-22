@@ -1,0 +1,54 @@
+openapi: 3.0.3
+info:
+  title: Leaderboard Service
+  version: 0.1.0
+paths:
+  /v1/leaderboard/{gameType}:
+    get:
+      summary: Get leaderboard for a game type
+      operationId: getLeaderboard
+      parameters:
+        - name: gameType
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Leaderboard entries
+          content:
+            application/json:
+              schema:
+                type: object
+  /v1/leaderboard/me:
+    get:
+      summary: Get the caller leaderboard rank
+      operationId: getMyLeaderboardRank
+      responses:
+        "200":
+          description: Leaderboard rank
+          content:
+            application/json:
+              schema:
+                type: object
+  /internal/leaderboard/results:
+    post:
+      summary: Record an authoritative game result (service token only)
+      operationId: recordLeaderboardResult
+      responses:
+        "200":
+          description: Result recorded
+        "401":
+          description: Missing or invalid service token
+  /v1/leaderboard/scores:
+    post:
+      summary: Publish a score from a server-owned game result
+      description: Accepts `game_type` and `result_id` only. A client `score` is rejected; the value is derived from the stored result, bound to the caller and consumed once.
+      operationId: submitLeaderboardScore
+      responses:
+        "201":
+          description: Score submitted
+          content:
+            application/json:
+              schema:
+                type: object

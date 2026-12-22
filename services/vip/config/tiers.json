@@ -1,0 +1,50 @@
+{
+  "_comment": [
+    "Canonical VIP tier ladder. This file is the single source of truth: the",
+    "migration seeds from it, the service reads from it, and the tests load it.",
+    "Before this existed, the test fake hardcoded 4 tiers while the spec calls",
+    "for 5 and the database had none at all, so tests passed against a ladder",
+    "production could never have had.",
+    "",
+    "03_DATABASE.md: 'Bronze (0), Silver, Gold, Platinum, Diamond with",
+    "thresholds/rates from config'. Thresholds are lifetime wagered amounts.",
+    "loyalty_coin_rate is the multiplier on a claimed rakeback amount."
+  ],
+  "tiers": [
+    {
+      "name": "Bronze",
+      "level": 1,
+      "min_wager": "0",
+      "rakeback_percent": "1.00",
+      "loyalty_coin_rate": "0.10"
+    },
+    {
+      "name": "Silver",
+      "level": 2,
+      "min_wager": "1000",
+      "rakeback_percent": "2.00",
+      "loyalty_coin_rate": "0.20"
+    },
+    {
+      "name": "Gold",
+      "level": 3,
+      "min_wager": "10000",
+      "rakeback_percent": "3.00",
+      "loyalty_coin_rate": "0.30"
+    },
+    {
+      "name": "Platinum",
+      "level": 4,
+      "min_wager": "100000",
+      "rakeback_percent": "5.00",
+      "loyalty_coin_rate": "0.50"
+    },
+    {
+      "name": "Diamond",
+      "level": 5,
+      "min_wager": "1000000",
+      "rakeback_percent": "8.00",
+      "loyalty_coin_rate": "1.00"
+    }
+  ]
+}

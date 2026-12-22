@@ -1,0 +1,31 @@
+openapi: 3.0.3
+info:
+  title: Great Gatsby Auth Service
+  version: 1.0.0
+servers:
+  - url: http://localhost:3001
+paths:
+  /v1/auth/register:
+    post:
+      summary: Register a new user
+      responses:
+        "201":
+          description: User registered
+  /v1/auth/login:
+    post:
+      summary: Login
+      responses:
+        "200":
+          description: Token pair
+  /health:
+    get:
+      summary: Health check
+      responses:
+        "200":
+          description: OK
+  /ready:
+    get:
+      summary: Readiness check
+      responses:
+        "200":
+          description: Ready

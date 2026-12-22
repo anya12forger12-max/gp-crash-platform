@@ -1,0 +1,36 @@
+# Gitleaks configuration for gp-crash-platform.
+#
+# The default ruleset is used unchanged. The only addition is a narrowly scoped
+# global allowlist for non-secret fixture values in tests, which the
+# generic-api-key rule cannot distinguish from real credentials.
+#
+# Each entry matches one specific literal fixture value rather than a file path
+# or directory, so a real secret committed to the same file is still caught.
+# GitHub's own secret scanning is unavailable on this repo's plan, so this gate
+# is the backstop and must keep failing on genuine leaks.
+
+title = "gp-crash-platform gitleaks config"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Non-secret test fixtures (JWT secrets, service tokens and argon2id hash placeholders)"
+regexes = [
+  '''integration-jwt-secret-0123456789''',
+  '''argon2-placeholder''',
+  # Deterministic env fixtures in the Aviator compatibility tests. They are
+  # short, obviously synthetic local-only values repeated in every test env
+  # object; no real credential uses these literals.
+  '''0123456789abcdef''',
+  '''fedcba9876543210''',
+  # Synthetic idempotency keys in the realtime socket tests. They are fixed
+  # fixtures, not credentials, and never leave the test process.
+  '''key-12345678''',
+  # The public AWS SigV4 example vector used by the OTA signing test. Its
+  # expected signature is only reproducible with these exact published values.
+  # Character classes keep the allowlist itself from matching provider-key
+  # scanners while still matching the published literals in the fixture.
+  '''AKIA[IO]OSFODNN7EXAMPLE''',
+  '''wJalrXUtnFEMI[/]K7MDENG/bPxRfiCYEXAMPLEKEY''',
+]

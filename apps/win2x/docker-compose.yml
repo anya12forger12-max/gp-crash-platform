@@ -1,0 +1,83 @@
+# Standalone overlay for the Win2x extension.
+#
+# Run from this directory:
+#   docker compose up --build
+#
+# It is deliberately separate from infra/docker-compose.yml: the platform's
+# core stack runs TypeScript services against Postgres/Redis, while this
+# extension is a Laravel app with its own MySQL database.
+services:
+  mysql:
+    image: mysql:8.0
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${WIN2X_DB_ROOT_PASSWORD:-win2xroot}
+      MYSQL_DATABASE: ${WIN2X_DB_NAME:-win2x}
+      MYSQL_USER: ${WIN2X_DB_USER:-win2x}
+      MYSQL_PASSWORD: ${WIN2X_DB_PASSWORD:-win2x}
+    volumes:
+      - win2x-mysql:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-p${WIN2X_DB_ROOT_PASSWORD:-win2xroot}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    # The legacy bot connects to /var/run/redis/redis.sock on the host. Share
+    # that path so it and Laravel (via REDIS_HOST below) use the same Redis.
+    user: "0:0"
+    entrypoint: ["redis-server"]
+    command:
+      - --appendonly
+      - "yes"
+      - --unixsocket
+      - /var/run/redis/redis.sock
+      - --unixsocketperm
+      - "777"
+    volumes:
+      - win2x-redis:/data
+      - /var/run/redis:/var/run/redis
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  app:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    ports:
+      - "${WIN2X_PORT:-8100}:80"
+    environment:
+      APP_ENV: ${APP_ENV:-local}
+      APP_DEBUG: ${APP_DEBUG:-false}
+      APP_URL: ${APP_URL:-http://localhost:8100}
+      APP_KEY: ${WIN2X_APP_KEY:?Set WIN2X_APP_KEY to a generated base64 key}
+      DB_CONNECTION: mysql
+      DB_HOST: mysql
+      DB_PORT: 3306
+      DB_DATABASE: ${WIN2X_DB_NAME:-win2x}
+      DB_USERNAME: ${WIN2X_DB_USER:-win2x}
+      DB_PASSWORD: ${WIN2X_DB_PASSWORD:-win2x}
+      REDIS_HOST: ${REDIS_HOST:-redis}
+      REDIS_PORT: ${REDIS_PORT:-6379}
+      # Internal game-control endpoints (/api/*) require this shared token as
+      # X-Service-Token (constant-time comparison). An empty value fails closed:
+      # the middleware rejects every request; production must set it.
+      GAME_SERVICE_TOKEN: ${WIN2X_GAME_SERVICE_TOKEN:-}
+      # Production (HTTPS) should set SESSION_SECURE_COOKIE=true via the host
+      # environment; Lax blocks cross-site session use without breaking IPNs.
+      SESSION_SECURE_COOKIE: ${SESSION_SECURE_COOKIE:-false}
+      SESSION_SAME_SITE: ${SESSION_SAME_SITE:-lax}
+
+volumes:
+  win2x-mysql:
+  win2x-redis:

@@ -1,0 +1,349 @@
+name: CI
+
+# Every gate here is one that has already caught a real defect in this repo, or
+# that exists precisely because the equivalent check could not be trusted to
+# catch one. Notes on why each is strict live in the commit history; the short
+# version is that a gate that cannot fail, or that flakes, is worse than no gate.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # keep the working tree on the real code: packages are consumed as source, and
+  # a compiled artifact checked in is a supply-chain problem, not a convenience
+  CI: "true"
+
+jobs:
+  secrets:
+    name: secrets
+    runs-on: ubuntu-latest
+    # gitleaks-action calls GET /pulls/{n}/commits to pick the scan range on a
+    # pull_request event, and writes review comments when it finds a leak. With
+    # only the workflow-level `contents: read`, every other scope is `none` and
+    # those calls fail with 403 "Resource not accessible by integration" before
+    # the scan starts. Keep the write scope on this job alone; no other job
+    # needs it.
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 0
+
+      # GitHub's own secret scanning is not available on this repo's plan
+      # (private + free), so push protection cannot be relied on. The action
+      # scans the commits in this push/PR (not the full history); the tracked-file
+      # check below is the second, redacted backstop for what is present at HEAD.
+      - name: gitleaks (commits in this event)
+        uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # fail the build rather than only annotating: a leaked key must block
+          GITLEAKS_ENABLE_UPLOAD_ARTIFACT: "false"
+
+      - name: high-confidence secret patterns in tracked files
+        run: |
+          set -uo pipefail
+          fail=0
+          # a deliberately narrow, high-signal set: provider key formats plus the
+          # private-key headers, matched on tracked files only
+          # -l prints only file names: with -n the matched line (and therefore
+          # the discovered credential) would be written into the Actions log.
+          # The OTA test carries AWS's public SigV4 reference access key; the
+          # gitleaks step allowlists that literal, so skip only this fixture
+          # here instead of weakening the provider-key pattern.
+          if git grep -lIE \
+            '(AKIA[0-9A-Z]{16}|ghp_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{40,}|sk-[A-Za-z0-9]{32,}|xox[baprs]-[A-Za-z0-9-]{10,}|-----BEGIN (RSA |EC |OPENSSH |PGP )?PRIVATE KEY-----|eyJhbGciOi[A-Za-z0-9_.-]+)' \
+            -- ':!*.lock' ':!pnpm-lock.yaml' ':!docs/**' ':!tools/detection/**' ':!test/ota-publish.test.ts' ; then
+            echo "::error::a high-confidence secret pattern is present in a tracked file"
+            fail=1
+          fi
+          # ...and the signing material that must never be committed.
+          #
+          # .env.example / .env.sample / .env.template are deliberately EXCLUDED:
+          # the example file is the one environment file that must be tracked,
+          # and a naive `\.env(\..*)?$` flags it. That false positive failed the
+          # first CI run, which is the cheapest possible way to find out.
+          if git ls-files | grep -vE '(^|/)\.env\.(example|sample|template|defaults)$' \
+               | grep -qE '\.(jks|keystore|p12|pem|key)$|(^|/)(key\.properties|local\.properties|\.env(\..*)?)$'; then
+            echo "::error::a key, keystore, or environment file with real values is tracked"
+            git ls-files | grep -vE '(^|/)\.env\.(example|sample|template|defaults)$' \
+              | grep -E '\.(jks|keystore|p12|pem|key)$|(^|/)(key\.properties|local\.properties|\.env(\..*)?)$'
+            fail=1
+          fi
+          echo "tracked files: $(git ls-files | wc -l)"
+          exit $fail
+
+  static:
+    name: static
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      # version is intentionally omitted: package.json's `packageManager` field
+      # pins pnpm, and specifying a second version here is a hard error
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+
+      - name: lint
+        run: pnpm -r lint
+
+      - name: typecheck
+        run: pnpm -r typecheck
+
+      # `pnpm seed` and `pnpm ota:publish` were documented deployment commands
+      # whose files did not exist, and neither lint nor tests noticed. Keep the
+      # deploy surface executable and the OTA publish/checksum contract checked
+      # by the script's current Vitest suite.
+      - name: deployment commands resolve and produce a verified bundle
+        run: |
+          node scripts/deploy-readiness-check.mjs
+          node --test scripts/deploy-readiness-check.test.mjs
+          pnpm exec vitest run test/ota-publish.test.ts
+
+      # Re-run the Compose generator from the checked-out source so a hand-edited
+      # or stale Compose file cannot pass review. The generator reads service
+      # Dockerfiles, package.json files and env schemas, not just its own script.
+      - name: Compose files stay generated from service schemas
+        run: bash scripts/compose-drift-check.sh
+
+      # The Kubernetes manifests are generated from the production Compose file.
+      # Re-run the generator in CI so a hand-edited or stale manifest cannot pass
+      # review, then prove the whole set renders with placeholder values only.
+      - name: Kubernetes manifests stay generated and render cleanly
+        run: |
+          python3 -m pip install --quiet pyyaml
+          bash scripts/k8s-check.sh
+
+  dependencies:
+    name: dependencies
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4.4.0
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+
+      # The production dependency graph had 47 known advisories while every
+      # other gate was green. Overrides now clear them; this gate keeps a new
+      # vulnerable version from landing unnoticed.
+      - name: production dependency audit
+        run: pnpm audit --prod --audit-level=moderate
+
+  test:
+    name: test
+    runs-on: ubuntu-latest
+    services:
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      # version is intentionally omitted: package.json's `packageManager` field
+      # pins pnpm, and specifying a second version here is a hard error
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+
+      - name: typescript tests
+        # `pnpm test` runs the workspace suites plus the root-level release
+        # script/workflow tests; `pnpm -r test` would skip the latter.
+        run: pnpm test
+
+      - name: landing page tests
+        run: |
+          cd apps/landing
+          python3 -m venv .venv
+          .venv/bin/pip install -q --upgrade pip
+          .venv/bin/pip install -q -r requirements.txt
+          .venv/bin/python -m pytest test -q
+
+  detection:
+    name: detection
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c # v5
+        with:
+          python-version: "3.12"
+      - name: red-team harness tests
+        run: |
+          cd tools/detection
+          python -m venv .venv
+          .venv/bin/pip install -q --upgrade pip
+          .venv/bin/pip install -q -r requirements.txt
+          .venv/bin/python -m pytest test -q
+
+      # The harness exists to find weaknesses in our own detector, so its own
+      # finding is a build failure.
+      #
+      # The threshold is a REGRESSION GUARD pinned to where the detector actually
+      # stands today, not a target. It is set above the current worst case
+      # (identity_rotation, ~0.53 recall cost) on purpose: a gate set at a level
+      # the code has never met would be red from the first run, and a permanently
+      # red gate is one people learn to ignore.
+      #
+      # TODO: tighten as the graph features in tools/detection/README.md are
+      # implemented. The target is 0.15; each improvement should lower this.
+      - name: evasion detectability gate
+        run: |
+          cd tools/detection
+          .venv/bin/python -m godet.cli evasion --players 200 --max-recall-cost 0.60
+
+  migrations:
+    name: migrations
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      # version is intentionally omitted: package.json's `packageManager` field
+      # pins pnpm, and specifying a second version here is a hard error
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+
+      # Applies every service migration to a throwaway Postgres and asserts the
+      # resulting schema. This gate exists because 5 of 9 services could not
+      # migrate at all while lint, typecheck and the whole test suite were green:
+      # the mistakes produced valid JavaScript and only failed on execution.
+      - name: apply and verify migrations
+        run: bash scripts/migrate-check.sh
+
+      # `pnpm dev` runs `pnpm -r --parallel dev`, which silently skips any service
+      # without a `dev` script. All 14 shipped `start` only, so the documented way
+      # to run the platform brought up the web app and the databases and none of
+      # the backend -- while every test passed. Assert the scripts exist instead.
+      - name: every service is actually runnable
+        run: bash scripts/service-scripts-check.sh
+
+      # The claim "every service is exercised by the integration suite" is only
+      # worth something if it stays true. A changelog entry is not a check, and
+      # filename-based reasoning gets this wrong: wallet, responsible-gaming,
+      # rewards and tournaments are covered cross-service, not by a file named
+      # after them.
+      - name: every service is exercised by the integration suite
+        run: bash scripts/integration-coverage-check.sh
+
+      # Ports drift silently. `.env.example` once advertised REALTIME_URL as :3004
+      # (not any service's port) and ADMIN_RISK_URL as :3010 -- which is realtime's
+      # port, so an admin action was routed to a different service and appeared to
+      # succeed. Nothing tests, types or builds against a port number in a doc.
+      - name: advertised service URLs match real ports
+        run: bash scripts/service-url-check.sh
+
+      # The generated stack file must still describe a stack that can start:
+      # every service present, every one with a healthcheck, and every DATABASE_URL
+      # selecting the schema that service's own migrate script declares.
+      - name: the generated stack is internally consistent
+        run: bash scripts/stack-check.sh
+
+      # A money-moving route nobody executes cannot be found broken. Three were:
+      # the socket bet (envelope mismatch, so every bet read as refused after the
+      # debit), its double-tap (debited twice), and the slot bet (a round number into
+      # a uuid column, failing its insert after the debit).
+      - name: money-moving routes are exercised against real infrastructure
+        run: bash scripts/money-route-check.sh
+
+      # The client stops waiting for a bet answer after its own budget and then says
+      # "nothing was confirmed" -- for a bet that may well have gone through. That only
+      # stays impossible while the client outlasts the SUM of the server's timeouts:
+      # the responsible-gaming check, the game-service call, and the duplicate replay
+      # wait. Adding a control in front of an 8s call had pushed the composed worst case
+      # to 11s against an 8s client, and every per-hop limit was individually sensible.
+      - name: the client outlasts every path the server can take
+        run: bash scripts/latency-budget-check.sh
+
+  dockerfiles:
+    name: dockerfiles
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      # version is intentionally omitted: package.json's `packageManager` field
+      # pins pnpm, and specifying a second version here is a hard error
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+
+      # Static agreement only -- it never builds or runs anything, which is why its
+      # own success message says so. Running the images is what found the IPv6
+      # health-probe bug, the gateway probing a path it does not serve, an undeclared
+      # workspace dependency, and a CJS named-import that killed the responsible-gaming
+      # container at startup.
+      - name: verify each Dockerfile agrees with its package and health route
+        run: bash scripts/dockerfile-check.sh
+
+      # Builds one image, applies its migrations, starts the container, and asserts
+      # the container's own HEALTHCHECK reaches `healthy`. A successful build is not
+      # a working image: one of these produced a container that served perfectly and
+      # was marked unhealthy forever.
+      - name: build an image and prove the container reports healthy
+        run: bash scripts/image-smoke-check.sh ota
+
+  build:
+    name: build
+    runs-on: ubuntu-latest
+    needs: [static, test]
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      # version is intentionally omitted: package.json's `packageManager` field
+      # pins pnpm, and specifying a second version here is a hard error
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+
+      - name: build every package and service
+        run: pnpm -r build
+
+      # The shared packages are consumed as source, so a bare `tsc` once emitted
+      # .js and .js.map into src/ and test/ where eslint linted the build output
+      # and `git add -a` would have committed 34 artifacts. A build must not
+      # change the tree.
+      - name: a build must not create untracked source artifacts
+        run: |
+          set -uo pipefail
+          stray="$(git status --porcelain | grep -cE '\.(js|js\.map)$' || true)"
+          echo "stray compiled artifacts: $stray"
+          if [ "$stray" != "0" ]; then
+            git status --porcelain | grep -E '\.(js|js\.map)$'
+            echo "::error::the build emitted files next to sources"
+            exit 1
+          fi
+
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: web-bundle
+          path: apps/web/dist
+          retention-days: 7

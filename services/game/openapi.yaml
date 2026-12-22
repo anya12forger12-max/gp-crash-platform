@@ -1,0 +1,1113 @@
+openapi: 3.0.3
+info:
+  title: Game Service
+  description: Crash game engine (provably fair). Public endpoints served via the API gateway; internal bet routes are only called by the realtime gateway and other internal services.
+  version: 0.1.0
+servers:
+  - url: http://localhost:3003
+paths:
+  /health:
+    get:
+      summary: Liveness probe
+      operationId: gameHealth
+      responses:
+        "200":
+          description: Service is up
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: ok
+                  service:
+                    type: string
+                    example: game
+  /v1/games:
+    get:
+      summary: List available games
+      operationId: listGames
+      responses:
+        "200":
+          description: Games
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiSuccess"
+  /v1/games/crash/current:
+    get:
+      summary: Current crash round state
+      operationId: getCurrentRound
+      responses:
+        "200":
+          description: Round state
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiSuccess"
+        "404":
+          description: No active round
+  /v1/games/crash/rounds:
+    get:
+      summary: Recent settled crash rounds
+      description: Only crashed/settled rounds are listed; crashPoint is never returned for an active round.
+      operationId: listRecentRounds
+      parameters:
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 20
+            minimum: 1
+            maximum: 100
+      responses:
+        "200":
+          description: Recent rounds
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiSuccess"
+  /v1/games/fairness/seeds:
+    get:
+      summary: Current fairness seed pair for the authenticated user
+      security:
+        - GatewayUserHeader: []
+      operationId: getFairnessSeeds
+      responses:
+        "200":
+          description: Seeds
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiSuccess"
+        "401":
+          description: Missing x-user-id
+  /v1/games/fairness/client-seed:
+    post:
+      summary: Set a new client seed for the authenticated user
+      security:
+        - GatewayUserHeader: []
+      operationId: setClientSeed
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [clientSeed]
+              properties:
+                clientSeed:
+                  type: string
+                  minLength: 1
+                  maxLength: 64
+                  pattern: "^[a-zA-Z0-9]+$"
+      responses:
+        "200":
+          description: Updated seeds
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiSuccess"
+        "400":
+          description: VALIDATION_ERROR (invalid client seed)
+        "401":
+          description: Missing x-user-id
+  /v1/games/fairness/rotate:
+    post:
+      summary: Reveal the current server seed and generate a new one. Only when no round is active.
+      security:
+        - GatewayUserHeader: []
+      operationId: rotateServerSeed
+      responses:
+        "200":
+          description: Revealed old seed + new seed hash
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiSuccess"
+        "401":
+          description: Missing x-user-id
+        "422":
+          description: BET_WINDOW_CLOSED (round active)
+  /v1/games/fairness/verify/{roundId}:
+    get:
+      summary: Verify a round was provably fair
+      operationId: verifyRound
+      parameters:
+        - name: roundId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Verification result (serverSeed and crashPoint null until the seed is revealed)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiSuccess"
+        "404":
+          description: Round not found
+  /v1/games/instant:
+    get:
+      summary: List registered games with their mode (timed vs instant)
+      description: |
+        Lets a client hide the cash-out control for games that have no
+        cash-out window. `/v1/games` lists DB-enabled games; this lists
+        the engines the registry actually has, which is the set of games
+        that can resolve a bet.
+      operationId: listInstantGames
+      responses:
+        "200":
+          description: Games with mode + auto-cashout support
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiSuccess"
+  /v1/games/instant/{code}/bets:
+    post:
+      summary: Place a bet on an instant game; the bet is resolved immediately
+      description: |
+        Instant games (slot, roulette) have no round window, no ticker and no
+        cash-out: the outcome is derived from the fairness commitment
+        (HMAC of serverSeed + clientSeed:nonce) and settled in this
+        request. A timed game reached through this route is refused
+        (422) rather than half-handled. The stake is debited, a win is
+        credited with retry, and exactly one `bet.settled` is published.
+
+        Casino games take a wager in `bet`; it is validated before the
+        debit, so a malformed wager is a 400 and never takes the stake.
+      operationId: placeInstantBet
+      security:
+        - GatewayUserHeader: []
+      parameters:
+        - name: code
+          in: path
+          required: true
+          schema:
+            type: string
+            example: roulette
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [userId, amount, idempotencyKey]
+              properties:
+                userId:
+                  type: string
+                  format: uuid
+                amount:
+                  type: string
+                  description: 8dp money string
+                idempotencyKey:
+                  type: string
+                  minLength: 8
+                  maxLength: 128
+                bet:
+                  description: |
+                    The wager, for casino games. Required by roulette, ignored
+                    by slot. Roulette kinds: straight (number 0-36), dozen
+                    (number 1-3), column (number 1-3), red, black, odd, even,
+                    low, high.
+                  oneOf:
+                    - type: object
+                      required: [kind, number]
+                      properties:
+                        kind:
+                          type: string
+                          enum: [straight, dozen, column]
+                        number:
+                          type: integer
+                          minimum: 0
+                          maximum: 36
+                    - type: object
+                      required: [kind]
+                      properties:
+                        kind:
+                          type: string
+                          enum: [red, black, odd, even, low, high]
+                        color:
+                          type: string
+                          enum: [red, black]
+                          description: Optional for red/black; must agree with `kind` when present
+                        parity:
+                          type: string
+                          enum: [odd, even]
+                          description: Optional for odd/even; must agree with `kind` when present
+      responses:
+        "200":
+          description: Bet resolved (settled) or idempotently replayed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiSuccess"
+        "400":
+          description: VALIDATION_ERROR (missing userId, amount, idempotencyKey, or an invalid wager)
+        "404":
+          description: Unknown game code
+        "422":
+          description: BET_LIMIT (amount outside min/max) / INSUFFICIENT_FUNDS / VALIDATION_ERROR (timed game on the instant route)
+        "503":
+          description: No game registry configured, or the game is not enabled / no round exists yet
+  /v1/games/blackjack/hands:
+    post:
+      summary: Deal a hand and debit the stake
+      description: |
+        Blackjack is stateful, so unlike an instant game the deal is not the
+        round. The opening hands are dealt from a shoe derived from the same
+        per-bet HMAC commitment used by every other game, alternating player,
+        dealer, player, dealer. The dealer's second card is hidden until the
+        hand settles.
+
+        A natural (two-card 21) settles here and pays 3:2; otherwise the hand is
+        `player_turn` and the player acts through the hit/stand routes. The
+        stake is taken on the deal, so `idempotencyKey` is required: a retry
+        replays the existing hand instead of staking the player twice.
+      operationId: dealBlackjackHand
+      security:
+        - GatewayUserHeader: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [userId, amount, idempotencyKey]
+              properties:
+                userId:
+                  type: string
+                  format: uuid
+                  description: Must equal the injected `x-user-id`
+                amount:
+                  type: string
+                  description: 8dp money string
+                idempotencyKey:
+                  type: string
+                  minLength: 8
+                  maxLength: 128
+      responses:
+        "200":
+          description: Hand dealt (or replayed); includes `outcome` when a natural settled it
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiSuccess"
+        "400":
+          description: VALIDATION_ERROR (missing userId, amount or idempotencyKey)
+        "401":
+          description: Missing or invalid x-user-id
+        "403":
+          description: FORBIDDEN (userId does not match the authenticated caller)
+        "422":
+          description: BET_LIMIT (amount outside min/max) / INSUFFICIENT_FUNDS
+        "503":
+          description: Blackjack is not enabled, or no ledger round could be prepared
+  /v1/games/blackjack/hands/{id}:
+    get:
+      summary: Read a hand
+      description: |
+        Safe to poll and to re-read after a reconnect. The hole card is reported
+        as `{ "hidden": true }` and excluded from the dealer total until the hand
+        is settled, so a read cannot leak the card the player is acting against.
+      operationId: getBlackjackHand
+      security:
+        - GatewayUserHeader: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: The hand as the service sees it
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiSuccess"
+        "401":
+          description: Missing or invalid x-user-id
+        "403":
+          description: FORBIDDEN (hand belongs to another user)
+        "404":
+          description: Hand not found
+  /v1/games/blackjack/hands/{id}/hit:
+    post:
+      summary: Draw one card for the player
+      description: |
+        Draws the next card of the committed shoe. A total above 21 settles the
+        hand as a loss immediately; the dealer never acts on a busted hand.
+        Other totals return `player_turn`.
+      operationId: hitBlackjackHand
+      security:
+        - GatewayUserHeader: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Updated hand; a bust includes `outcome`
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiSuccess"
+        "401":
+          description: Missing or invalid x-user-id
+        "403":
+          description: FORBIDDEN (hand belongs to another user)
+        "404":
+          description: Hand not found
+        "422":
+          description: BET_WINDOW_CLOSED (hand already settled)
+        "500":
+          description: The shoe is exhausted
+  /v1/games/blackjack/hands/{id}/stand:
+    post:
+      summary: Stand; the dealer plays and the hand settles
+      description: |
+        The dealer draws until standing on 17 (including soft 17) or busting.
+        A win pays 1:1, a tie returns the stake, a loss keeps it. Settlement is
+        a conditional update, so two concurrent stands cannot both settle or
+        both publish `bet.settled`.
+
+        Standing again on a settled hand is a harmless replay and is also how a
+        payout whose wallet credit failed is retried: the payout key is derived
+        from the hand id, so it can never pay twice.
+      operationId: standBlackjackHand
+      security:
+        - GatewayUserHeader: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Settled hand and its outcome
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiSuccess"
+        "401":
+          description: Missing or invalid x-user-id
+        "403":
+          description: FORBIDDEN (hand belongs to another user)
+        "404":
+          description: Hand not found
+  /v1/games/poker/table:
+    get:
+      summary: Read the shared poker table
+      description: |
+        The singleton table for 2-6 seats, created on first read. The response
+        is the viewer's own perspective: their hole cards are included, every
+        other seat's are null, and at a showdown all hands are public. A fold
+        never reveals the mucked cards.
+
+        This route is also the settlement retry: a hand whose winner's credit
+        failed stays `settled: false`, and this read completes it. Safe to
+        poll and to re-read after a reconnect.
+      operationId: getPokerTable
+      security:
+        - GatewayUserHeader: []
+      responses:
+        "200":
+          description: The table as the caller may see it
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiSuccess"
+        "401":
+          description: Missing or invalid x-user-id
+  /v1/games/poker/table/join:
+    post:
+      summary: Take a seat at the table
+      description: |
+        Seats the caller at the first free seat. Refused while a hand is in
+        progress (`HAND_IN_PROGRESS`) and at six seats (`TABLE_FULL`). A
+        duplicate join replays as success rather than conflicting: the state
+        it asked for is already the state that holds.
+      operationId: joinPokerTable
+      security:
+        - GatewayUserHeader: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [userId]
+              properties:
+                userId:
+                  type: string
+                  format: uuid
+                  description: Must equal the injected `x-user-id`
+      responses:
+        "200":
+          description: "Seated (or already seated: `replay: true`)"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiSuccess"
+        "400":
+          description: VALIDATION_ERROR (missing userId)
+        "401":
+          description: Missing or invalid x-user-id
+        "403":
+          description: FORBIDDEN (userId does not match the authenticated caller)
+        "409":
+          description: TABLE_FULL / ALREADY_SEATED / HAND_IN_PROGRESS
+        "422":
+          description: VALIDATION_ERROR (fewer than two seats can play a hand)
+  /v1/games/poker/table/leave:
+    post:
+      summary: Stand up between hands
+      description: |
+        Only permitted between hands: a seat with money in a live pot cannot
+        simply leave (`HAND_IN_PROGRESS`). Not being seated is the state
+        leaving asks for, so it replays as success.
+      operationId: leavePokerTable
+      security:
+        - GatewayUserHeader: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [userId]
+              properties:
+                userId:
+                  type: string
+                  format: uuid
+                  description: Must equal the injected `x-user-id`
+      responses:
+        "200":
+          description: "Standing (or already standing: `replay: true`)"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiSuccess"
+        "400":
+          description: VALIDATION_ERROR (missing userId)
+        "401":
+          description: Missing or invalid x-user-id
+        "403":
+          description: FORBIDDEN (userId does not match the authenticated caller)
+        "404":
+          description: SEAT_NOT_FOUND (replayed as success in practice)
+        "409":
+          description: HAND_IN_PROGRESS
+  /v1/games/poker/table/hands:
+    post:
+      summary: Deal a hand
+      description: |
+        Any seated player may deal. The hand's fixed installment is captured
+        from `min_bet` config here, so a config change mid-hand cannot reprice
+        it, and the shoe is derived from the table's committed seed triple with
+        the hand number as nonce — every hand on the table deals a different
+        deck from the same commitment.
+
+        The previous hand must be settled first; if its payout is still owed
+        this returns 503 rather than clear the result settlement reads.
+      operationId: dealPokerHand
+      security:
+        - GatewayUserHeader: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        "200":
+          description: Hand dealt; the viewer sees only their own hole cards
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiSuccess"
+        "401":
+          description: Missing or invalid x-user-id
+        "404":
+          description: Caller has not joined the table
+        "409":
+          description: NEED_MORE_SEATS is reported as 422; HAND_IN_PROGRESS / DUPLICATE
+        "422":
+          description: NEED_MORE_SEATS (fewer than two live seats)
+        "503":
+          description: The previous hand has not finished settling, or the table seed is unavailable
+  /v1/games/poker/table/acts:
+    post:
+      summary: Fold or post, for the seat whose turn it is
+      description: |
+        One decision per round, in seat order. `post` debits the installment
+        under a deterministic key (table, hand, seat, round) before the state
+        commits, so a duplicate post collides with itself at the wallet and
+        can never take a second stake for one decision; a duplicate whose
+        action is already in the state replays as success.
+
+        The last live seat takes the pot; the river ends in a showdown where
+        the best five of seven takes it. Settlement runs here when the hand
+        ends, and a credit that fails leaves `settled: false` for the read
+        route to finish.
+      operationId: actPokerTable
+      security:
+        - GatewayUserHeader: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [userId, action]
+              properties:
+                userId:
+                  type: string
+                  format: uuid
+                  description: Must equal the injected `x-user-id`
+                action:
+                  type: string
+                  enum: [fold, post]
+      responses:
+        "200":
+          description: Updated table; a post includes the new `balance`
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiSuccess"
+        "400":
+          description: VALIDATION_ERROR (missing or unknown action)
+        "401":
+          description: Missing or invalid x-user-id
+        "403":
+          description: FORBIDDEN (userId does not match the authenticated caller)
+        "404":
+          description: SEAT_NOT_FOUND (caller is not seated)
+        "409":
+          description: NOT_YOUR_TURN / ALREADY_FOLDED / ALREADY_POSTED / HAND_NOT_PLAYING / DUPLICATE
+        "422":
+          description: BET_WINDOW_CLOSED / INSUFFICIENT_FUNDS
+        "500":
+          description: DECK_TOO_SHORT (shoe exhausted mid-hand)
+  /internal/bets/place:
+    post:
+      summary: Place a bet on the current waiting round (only internal services)
+      security:
+        - ServiceToken: []
+      operationId: placeBet
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PlaceBet"
+      responses:
+        "200":
+          description: Bet placed (or idempotently replayed)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiSuccess"
+        "401":
+          description: Bad service token
+        "404":
+          description: Round not found
+        "409":
+          description: IDEMPOTENCY_CONFLICT from wallet debit
+        "422":
+          description: BET_WINDOW_CLOSED / BET_LIMIT / INSUFFICIENT_FUNDS / VALIDATION_ERROR
+  /internal/bets/{id}/cashout:
+    post:
+      summary: Cash out a placed bet on the running round (only internal services)
+      security:
+        - ServiceToken: []
+      operationId: cashoutBet
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [userId]
+              properties:
+                userId:
+                  type: string
+                  format: uuid
+      responses:
+        "200":
+          description: Bet cashed out
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiSuccess"
+        "401":
+          description: Bad service token
+        "403":
+          description: FORBIDDEN (bet belongs to another user)
+        "404":
+          description: Bet not found
+        "422":
+          description: BET_WINDOW_CLOSED (not running / bet not cashable) / ROUND_CRASHED / BET_LIMIT
+  /internal/bets/{id}/cancel:
+    post:
+      summary: Cancel a placed bet while the round is still waiting (only internal services)
+      security:
+        - ServiceToken: []
+      operationId: cancelBet
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [userId]
+              properties:
+                userId:
+                  type: string
+                  format: uuid
+      responses:
+        "200":
+          description: Bet cancelled and refunded
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiSuccess"
+        "401":
+          description: Bad service token
+        "403":
+          description: FORBIDDEN (bet belongs to another user)
+        "404":
+          description: Bet not found
+        "422":
+          description: BET_WINDOW_CLOSED (not waiting / bet not cancellable)
+  /internal/stats/live:
+    get:
+      summary: Live engine stats for dashboards (only internal services)
+      security:
+        - ServiceToken: []
+      operationId: getLiveStats
+      responses:
+        "200":
+          description: Current round + exposure
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiSuccess"
+        "401":
+          description: Bad service token
+  # Prompt 1 player REST adapter. The public gateway exposes these under
+  # /v1/me, /v1/rounds, ... and rewrites them to this internal prefix.
+  /v1/aviator/me:
+    get:
+      tags: [aviator]
+      summary: Current player's balance, limits and settings
+      security: [{ GatewayUserHeader: [] }]
+      operationId: aviatorMe
+      responses:
+        "200":
+          description: Player snapshot
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiSuccess" }
+        "401":
+          description: Missing x-user-id
+  /v1/aviator/rounds:
+    get:
+      tags: [aviator]
+      summary: Cursor-paginated round history
+      security: [{ GatewayUserHeader: [] }]
+      operationId: aviatorListRounds
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 50 } }
+        - { name: cursor, in: query, schema: { type: string, maxLength: 256 } }
+        - name: from
+          in: query
+          description: Inclusive lower bound for the round's created-at instant.
+          schema: { type: string, format: date-time }
+        - name: to
+          in: query
+          description: Inclusive upper bound for the round's created-at instant.
+          schema: { type: string, format: date-time }
+      responses:
+        "200":
+          description: Rounds
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiSuccess" }
+        "422":
+          description: Cursor is malformed or from/to is not a valid ISO-8601 instant, or from > to
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AviatorError" }
+  /v1/aviator/rounds/{roundId}:
+    get:
+      tags: [aviator]
+      summary: One round; seeds and crash point only after settlement
+      security: [{ GatewayUserHeader: [] }]
+      operationId: aviatorGetRound
+      parameters:
+        - { name: roundId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: Round view
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiSuccess" }
+        "404":
+          description: Round not found
+  /v1/aviator/bets:
+    get:
+      tags: [aviator]
+      summary: Cursor-paginated bets belonging to the caller
+      security: [{ GatewayUserHeader: [] }]
+      operationId: aviatorListBets
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 50 } }
+        - { name: cursor, in: query, schema: { type: string, maxLength: 256 } }
+      responses:
+        "200":
+          description: Bets
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiSuccess" }
+  /v1/aviator/bets/{betId}:
+    get:
+      tags: [aviator]
+      summary: One bet owned by the caller
+      security: [{ GatewayUserHeader: [] }]
+      operationId: aviatorGetBet
+      parameters:
+        - { name: betId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: Bet view
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiSuccess" }
+        "404":
+          description: Bet not found or owned by another player
+  /v1/aviator/stats/top:
+    get:
+      tags: [aviator]
+      summary: Top settled wins, pseudonymous
+      security: [{ GatewayUserHeader: [] }]
+      operationId: aviatorTopWins
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 50 } }
+      responses:
+        "200":
+          description: Top wins
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiSuccess" }
+  /v1/aviator/fairness/verify:
+    post:
+      tags: [aviator]
+      summary: Recompute a settled crash point from the published seeds
+      security: [{ GatewayUserHeader: [] }]
+      operationId: aviatorVerifyFairness
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [serverSeed, clientSeed]
+              properties:
+                serverSeed: { type: string, minLength: 16, maxLength: 128 }
+                clientSeed: { type: string, minLength: 1, maxLength: 128 }
+                nonce: { type: integer, minimum: 0 }
+      responses:
+        "200":
+          description: Recomputed result
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiSuccess" }
+        "422":
+          description: Invalid seed pair
+  /v1/aviator/rules:
+    get:
+      tags: [aviator]
+      summary: Display-only game rules and limits
+      security: [{ GatewayUserHeader: [] }]
+      operationId: aviatorRules
+      responses:
+        "200":
+          description: Rules
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiSuccess" }
+  /v1/aviator/settings:
+    get:
+      tags: [aviator]
+      summary: Reference settings surface (sound, language, theme)
+      security: [{ GatewayUserHeader: [] }]
+      operationId: aviatorGetSettings
+      responses:
+        "200":
+          description: Current settings
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiSuccess" }
+    put:
+      tags: [aviator]
+      summary: Update the reference settings surface
+      security: [{ GatewayUserHeader: [] }]
+      operationId: aviatorPutSettings
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                sound: { type: boolean }
+                language: { type: string, minLength: 2, maxLength: 10 }
+                theme: { type: string, maxLength: 32 }
+      responses:
+        "200":
+          description: Updated settings
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiSuccess" }
+components:
+  securitySchemes:
+    ServiceToken:
+      type: apiKey
+      in: header
+      name: x-service-token
+    GatewayUserHeader:
+      type: apiKey
+      in: header
+      name: x-user-id
+  schemas:
+    RoundState:
+      type: object
+      required: [roundId, game, status, roundNumber]
+      properties:
+        roundId:
+          type: string
+          format: uuid
+        game:
+          type: string
+          example: crash
+        status:
+          type: string
+          enum: [waiting, running, crashed, settled]
+        roundNumber:
+          type: integer
+        serverSeedHash:
+          type: string
+        startsAt:
+          type: string
+          format: date-time
+        startedAt:
+          type: string
+          format: date-time
+        crashPoint:
+          type: string
+          description: 8dp money string; hidden until the round crashes
+    FairnessSeeds:
+      type: object
+      required: [serverSeedHash, clientSeed, nonce]
+      properties:
+        serverSeedHash:
+          type: string
+        clientSeed:
+          type: string
+        nonce:
+          type: integer
+    PlaceBet:
+      type: object
+      required: [userId, roundId, amount, idempotencyKey]
+      properties:
+        userId:
+          type: string
+          format: uuid
+        roundId:
+          type: string
+          format: uuid
+        amount:
+          type: string
+        autoCashout:
+          type: string
+          description: Optional multiplier above 1.00 at which to auto cash out
+        idempotencyKey:
+          type: string
+          minLength: 8
+          maxLength: 128
+    BlackjackCard:
+      description: A dealt card, or the dealer's hole card while it is still down
+      oneOf:
+        - type: object
+          required: [rank, suit, value]
+          properties:
+            rank:
+              type: string
+              example: "A"
+            suit:
+              type: string
+              enum: ["♠", "♥", "♦", "♣"]
+            value:
+              type: integer
+              minimum: 2
+              maximum: 11
+              description: Ace is 11 until the hand has to reduce it
+        - type: object
+          required: [hidden]
+          properties:
+            hidden:
+              type: boolean
+              example: true
+    BlackjackHand:
+      type: object
+      required:
+        - id
+        - betId
+        - amount
+        - status
+        - playerCards
+        - dealerCards
+        - playerTotal
+        - dealerTotal
+        - payout
+        - payoutDelivered
+      properties:
+        id:
+          type: string
+          format: uuid
+        betId:
+          type: string
+          format: uuid
+        amount:
+          type: string
+          description: 8dp money string
+        status:
+          type: string
+          enum: [player_turn, settled]
+        playerCards:
+          type: array
+          items:
+            $ref: "#/components/schemas/BlackjackCard"
+        dealerCards:
+          type: array
+          description: "The second card is `{ hidden: true }` until the hand settles"
+          items:
+            $ref: "#/components/schemas/BlackjackCard"
+        playerTotal:
+          type: integer
+        playerSoft:
+          type: boolean
+          description: An ace is still counted as 11
+        dealerTotal:
+          type: integer
+          description: Visible cards only while the hole card is down
+        dealerSoft:
+          type: boolean
+        result:
+          type: string
+          nullable: true
+          enum: [won, lost, push, null]
+        multiplier:
+          type: string
+          nullable: true
+          description: Total multiplier (2.5 natural, 2 win, 1 push, 0 loss)
+        payout:
+          type: string
+          description: 8dp money string; zero while an owed payout is undelivered
+        payoutDelivered:
+          type: boolean
+        serverSeedHash:
+          type: string
+        clientSeed:
+          type: string
+        nonce:
+          type: integer
+        settledAt:
+          type: string
+          format: date-time
+          nullable: true
+        createdAt:
+          type: string
+          format: date-time
+    BlackjackOutcome:
+      type: object
+      required: [status, multiplier, payout]
+      properties:
+        status:
+          type: string
+          nullable: true
+          enum: [won, lost, push, null]
+        multiplier:
+          type: string
+        payout:
+          type: string
+        detail:
+          type: object
+          properties:
+            playerTotal:
+              type: integer
+            dealerTotal:
+              type: integer
+            playerCards:
+              type: array
+              items:
+                $ref: "#/components/schemas/BlackjackCard"
+            dealerCards:
+              type: array
+              items:
+                $ref: "#/components/schemas/BlackjackCard"
+    ApiSuccess:
+      type: object
+      properties:
+        request_id:
+          type: string
+        success:
+          type: boolean
+          example: true
+        data:
+          type: object
+    AviatorError:
+      type: object
+      required: [request_id, error]
+      properties:
+        request_id:
+          type: string
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              type: string
+            message:
+              type: string
+            requestId:
+              type: string
+              description: Reference Aviator alias for the top-level request_id.
+            details:
+              type: object
+              additionalProperties: true

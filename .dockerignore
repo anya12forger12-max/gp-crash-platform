@@ -1,0 +1,22 @@
+# Keep the build context to source.
+#
+# Every image copies the workspace into itself, and without this the host's
+# installed `node_modules` went with it -- including the `.modules.yaml` that
+# records the install settings of the machine that ran it. pnpm then compares
+# those settings with the ones the image is configured with, finds they differ,
+# and refuses the frozen install with ERR_PNPM_LOCKFILE_CONFIG_MISMATCH: a
+# build that fails on the state of the machine that ran it, not on the
+# repository.
+node_modules
+**/node_modules
+dist
+**/dist
+build
+**/build
+.git
+.github
+.vercel
+*.log
+**/*.log
+**/*.tsbuildinfo
+.DS_Store

@@ -1,0 +1,170 @@
+openapi: 3.0.3
+info:
+  title: VIP Club & Loyalty Service
+  description: >-
+    Tier progression driven by lifetime wagering, with rakeback accruing on
+    cash-outs and loyalty coins awarded when the player claims. Rakeback is only
+    *accrued* by this service; the balance moves when the player claims, so a
+    wallet outage never silently pays out. Progress percentages are measured
+    within the current tier band rather than from zero.
+  version: 0.1.0
+servers:
+  - url: http://localhost:3007
+security:
+  - PlayerBearer: []
+paths:
+  /health:
+    get:
+      summary: Liveness probe
+      operationId: vipHealth
+      security: []
+      responses:
+        "200": { description: Service is up }
+  /ready:
+    get:
+      summary: Readiness probe
+      operationId: vipReady
+      security: []
+      responses:
+        "200": { description: Database reachable }
+        "503": { description: Database unreachable }
+  /v1/vip/tiers:
+    get:
+      summary: All tiers and their benefits
+      operationId: vipTiers
+      security: []
+      responses:
+        "200":
+          description: Tiers ordered by level
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiSuccess"
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          items:
+                            type: array
+                            items: { $ref: "#/components/schemas/Tier" }
+  /v1/vip/status:
+    get:
+      summary: The caller's tier, progress and accrued rakeback
+      operationId: vipStatus
+      responses:
+        "200":
+          description: VIP status
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiSuccess"
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          tier: { $ref: "#/components/schemas/Tier" }
+                          nextTier:
+                            nullable: true
+                            allOf: [{ $ref: "#/components/schemas/Tier" }]
+                          totalWagered: { $ref: "#/components/schemas/Money" }
+                          percentToNext: { type: number, minimum: 0, maximum: 100 }
+                          wageredToNext: { $ref: "#/components/schemas/Money" }
+                          rakebackAccrued: { $ref: "#/components/schemas/Money" }
+                          loyaltyCoins: { $ref: "#/components/schemas/Money" }
+        "401": { description: Missing user context }
+  /v1/vip/rakeback/claim:
+    post:
+      summary: Claim accrued rakeback into the wallet
+      description: >-
+        The wallet leg uses an idempotency key derived from the accrued balance,
+        and a claim row makes a retried request a no-op. Accrual is zeroed only
+        after the wallet credit succeeds.
+      operationId: claimRakeback
+      responses:
+        "200":
+          description: Claimed
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiSuccess"
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          claimed: { $ref: "#/components/schemas/Money" }
+                          loyaltyCoins: { $ref: "#/components/schemas/Money" }
+        "422": { description: No rakeback accrued }
+        "502": { description: Wallet rejected the credit }
+        "503": { description: Wallet service not configured; the accrual is preserved }
+  /internal/vip/activity:
+    post:
+      summary: Report settled wagering (called by the game service)
+      operationId: internalActivity
+      security:
+        - ServiceToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [userId, wageredAmount]
+              properties:
+                userId: { type: string, format: uuid }
+                wageredAmount: { $ref: "#/components/schemas/Money" }
+                rakebackAmount: { $ref: "#/components/schemas/Money" }
+      responses:
+        "200": { description: New total and tier }
+        "400": { description: Missing userId or wageredAmount }
+        "401": { description: Invalid service token }
+components:
+  schemas:
+    Money:
+      type: string
+      pattern: "^-?\\d+(\\.\\d{1,8})?$"
+      description: Canonical NUMERIC(20,8) decimal string, never a JSON number.
+      example: "1250.50000000"
+    Tier:
+      type: object
+      properties:
+        id: { type: integer }
+        name: { type: string, example: Silver }
+        level: { type: integer }
+        minWager: { $ref: "#/components/schemas/Money" }
+        rakebackPercent: { type: string, example: "2.00" }
+        loyaltyCoinRate: { type: string, example: "0.20" }
+    ApiSuccess:
+      type: object
+      required: [request_id, success, data]
+      properties:
+        request_id: { type: string }
+        success: { const: true }
+        data: {}
+    ApiError:
+      type: object
+      required: [request_id, error]
+      properties:
+        request_id: { type: string }
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: { type: string }
+            message: { type: string }
+  securitySchemes:
+    PlayerBearer:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Player access token. The gateway verifies it and injects X-User-Id.
+    ServiceToken:
+      type: apiKey
+      in: header
+      name: x-service-token
+      description: Shared internal secret.

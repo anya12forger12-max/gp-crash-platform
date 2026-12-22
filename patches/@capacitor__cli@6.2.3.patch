@@ -1,0 +1,13 @@
+diff --git a/dist/util/template.js b/dist/util/template.js
+index 5d41a32dac66b3988189c7067eee84c875c5cc21..a30eba7dc3d571ccf326b7dc9acd456e92ec1cbf 100644
+--- a/dist/util/template.js
++++ b/dist/util/template.js
+@@ -6,6 +6,7 @@ const utils_fs_1 = require("@ionic/utils-fs");
+ const tar_1 = tslib_1.__importDefault(require("tar"));
+ async function extractTemplate(src, dir) {
+     await (0, utils_fs_1.mkdirp)(dir);
+-    await tar_1.default.extract({ file: src, cwd: dir });
++    const tarModule = tar_1.default || require("tar");
++    await tarModule.extract({ file: src, cwd: dir });
+ }
+ exports.extractTemplate = extractTemplate;

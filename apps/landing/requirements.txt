@@ -1,0 +1,11 @@
+# Landing page (APK download + referral bridge) and its tests.
+#
+# This file did not exist, so the CI step that installed it failed on the first
+# run. The tests had been passing locally only because Flask happened to be
+# present in the system interpreter -- an unpinned environment is not a
+# reproducible one, and it is exactly the kind of gap that hides until CI.
+Flask>=3.0,<4
+pytest>=7.0
+
+# production server
+gunicorn>=21.2

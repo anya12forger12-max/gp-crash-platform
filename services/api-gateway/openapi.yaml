@@ -1,0 +1,558 @@
+openapi: 3.0.3
+info:
+  title: API Gateway
+  description: >
+    Single client-facing ingress for the platform. The gateway owns authentication,
+    CORS, request-id tracing and rate limiting, then reverse-proxies `/v1/<prefix>`
+    to the owning service. It holds no business logic and no database of its own
+    (rate-limit counters live in Redis).
+
+
+    **Scope of this document.** Only the endpoints the gateway itself implements are
+    described here (`/v1/health`). The proxied surface is *not* duplicated: each
+    upstream service publishes its own `openapi.yaml` (see `x-gateway-routing` below
+    and docs/specs/02_API.md for the authoritative route table), and the gateway
+    forwards the method, path, query and body verbatim. Proxied paths therefore
+    return the upstream's own status code and body, including upstream error codes.
+
+
+    **Authentication.** Player routes require the player access token
+    (`JWT_ACCESS_SECRET`); the gateway verifies it and injects `X-User-Id`,
+    `X-Device-Id` and `X-Role` downstream. `/v1/admin/*` is different: admin tokens
+    are signed by admin-risk with a *separate* secret (`ADMIN_JWT_SECRET`) and carry
+    `type: "admin_access"`, so a player token can never reach an admin route even if
+    it claims an admin role. The gateway only authenticates admin requests —
+    per-endpoint RBAC is enforced by admin-risk. The bearer token is forwarded
+    untouched, as are `X-Forwarded-For` and `User-Agent`, because admin-risk binds
+    admin sessions to the client address and records it in its audit trail.
+  version: 0.1.0
+servers:
+  - url: http://localhost:8080
+tags:
+  - name: gateway
+    description: Endpoints implemented by the gateway itself.
+  - name: proxied
+    description: Reverse-proxied to an upstream service; see that service's openapi.yaml.
+security:
+  - PlayerBearer: []
+paths:
+  /v1/health:
+    get:
+      tags: [gateway]
+      summary: Liveness + Redis connectivity of the gateway
+      description: >
+        Never rate limited and never requires a token. Reports Redis reachability,
+        which the rate limiter depends on.
+      operationId: gatewayHealth
+      security: []
+      responses:
+        "200":
+          description: Gateway is up (Redis state reported in the body)
+          headers:
+            x-request-id:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiSuccess"
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        required: [status, redis]
+                        properties:
+                          status: { type: string, example: ok }
+                          redis: { type: string, enum: [up, down], example: up }
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  # Prompt 1 player REST: gateway-owned paths rewritten to the Game adapter.
+  # The route map below identifies the upstream that implements each one.
+  /v1/me:
+    get:
+      tags: [aviator]
+      summary: Aviator player snapshot
+      operationId: aviatorPlayerMe
+      responses:
+        "200": { $ref: "#/components/responses/AviatorUpstream" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /v1/rounds:
+    get:
+      tags: [aviator]
+      summary: Aviator round history
+      operationId: aviatorPlayerRounds
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 50 } }
+        - { name: cursor, in: query, schema: { type: string, maxLength: 256 } }
+        - name: from
+          in: query
+          description: Inclusive lower bound, ISO-8601 instant with timezone.
+          schema: { type: string, format: date-time }
+        - name: to
+          in: query
+          description: Inclusive upper bound, ISO-8601 instant with timezone.
+          schema: { type: string, format: date-time }
+      responses:
+        "200": { $ref: "#/components/responses/AviatorUpstream" }
+  /v1/rounds/{roundId}:
+    get:
+      tags: [aviator]
+      summary: Aviator round detail
+      operationId: aviatorPlayerRound
+      parameters:
+        - { name: roundId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200": { $ref: "#/components/responses/AviatorUpstream" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /v1/bets:
+    get:
+      tags: [aviator]
+      summary: Caller's Aviator bet history
+      operationId: aviatorPlayerBets
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 50 } }
+        - { name: cursor, in: query, schema: { type: string, maxLength: 256 } }
+      responses:
+        "200": { $ref: "#/components/responses/AviatorUpstream" }
+  /v1/bets/{betId}:
+    get:
+      tags: [aviator]
+      summary: Caller's Aviator bet detail
+      operationId: aviatorPlayerBet
+      parameters:
+        - { name: betId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200": { $ref: "#/components/responses/AviatorUpstream" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /v1/stats/top:
+    get:
+      tags: [aviator]
+      summary: Top settled Aviator wins
+      operationId: aviatorPlayerTop
+      responses:
+        "200": { $ref: "#/components/responses/AviatorUpstream" }
+  /v1/fairness/verify:
+    post:
+      tags: [aviator]
+      summary: Recompute a published crash point
+      operationId: aviatorPlayerVerify
+      responses:
+        "200": { $ref: "#/components/responses/AviatorUpstream" }
+        "422": { $ref: "#/components/responses/NotFound" }
+  /v1/rules:
+    get:
+      tags: [aviator]
+      summary: Aviator rules and limits
+      operationId: aviatorPlayerRules
+      responses:
+        "200": { $ref: "#/components/responses/AviatorUpstream" }
+  /v1/settings:
+    get:
+      tags: [aviator]
+      summary: Read the reference settings surface
+      operationId: aviatorPlayerGetSettings
+      responses:
+        "200": { $ref: "#/components/responses/AviatorUpstream" }
+    put:
+      tags: [aviator]
+      summary: Update the reference settings surface
+      operationId: aviatorPlayerPutSettings
+      responses:
+        "200": { $ref: "#/components/responses/AviatorUpstream" }
+
+  # Signed machine-to-machine operator surface. No player bearer token is used;
+  # the X-Signature header covers the exact raw body bytes.
+  /v1/operator/launch:
+    post:
+      tags: [operator]
+      summary: Create an opaque, short-lived launch URL
+      operationId: operatorLaunch
+      security: [{ OperatorSigned: [] }]
+      responses:
+        "201": { $ref: "#/components/responses/AviatorUpstream" }
+  /v1/operator/rounds:
+    get:
+      tags: [operator]
+      summary: Operator round history
+      operationId: operatorRounds
+      security: [{ OperatorSigned: [] }]
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 50 } }
+        - { name: cursor, in: query, schema: { type: string, maxLength: 256 } }
+        - name: from
+          in: query
+          description: Inclusive lower bound, ISO-8601 instant with timezone.
+          schema: { type: string, format: date-time }
+        - name: to
+          in: query
+          description: Inclusive upper bound, ISO-8601 instant with timezone.
+          schema: { type: string, format: date-time }
+      responses:
+        "200": { $ref: "#/components/responses/AviatorUpstream" }
+  /v1/operator/players/{playerId}/bets:
+    get:
+      tags: [operator]
+      summary: Bets for one player
+      operationId: operatorPlayerBets
+      security: [{ OperatorSigned: [] }]
+      parameters:
+        - { name: playerId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 50 } }
+        - { name: cursor, in: query, schema: { type: string, maxLength: 256 } }
+      responses:
+        "200": { $ref: "#/components/responses/AviatorUpstream" }
+  /v1/operator/limits:
+    get:
+      tags: [operator]
+      summary: Read operator limits
+      operationId: operatorGetLimits
+      security: [{ OperatorSigned: [] }]
+      responses:
+        "200": { $ref: "#/components/responses/AviatorUpstream" }
+    put:
+      tags: [operator]
+      summary: Update operator limits
+      operationId: operatorPutLimits
+      security: [{ OperatorSigned: [] }]
+      responses:
+        "200": { $ref: "#/components/responses/AviatorUpstream" }
+  /v1/operator/players/{playerId}/block:
+    post:
+      tags: [operator]
+      summary: Block a player before any further money movement
+      operationId: operatorBlockPlayer
+      security: [{ OperatorSigned: [] }]
+      parameters:
+        - { name: playerId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "201": { $ref: "#/components/responses/AviatorUpstream" }
+  /v1/operator/config:
+    get:
+      tags: [operator]
+      summary: Read operator configuration
+      operationId: operatorGetConfig
+      security: [{ OperatorSigned: [] }]
+      responses:
+        "200": { $ref: "#/components/responses/AviatorUpstream" }
+    put:
+      tags: [operator]
+      summary: Update operator configuration
+      operationId: operatorPutConfig
+      security: [{ OperatorSigned: [] }]
+      responses:
+        "200": { $ref: "#/components/responses/AviatorUpstream" }
+  /v1/operator/freebets:
+    post:
+      tags: [operator]
+      summary: Credit a play-money bonus through the wallet's bonus-only route
+      operationId: operatorFreebet
+      security: [{ OperatorSigned: [] }]
+      responses:
+        "200": { $ref: "#/components/responses/AviatorUpstream" }
+
+# Routing table for the proxied surface. Vendor extension: OpenAPI has no
+# wildcard-path concept, and the proxied operations are specified by the owning
+# service, so they are described by reference instead of being duplicated here.
+x-gateway-routing:
+  - prefix: /v1/auth
+    upstreamEnv: AUTH_URL
+    service: "@gp/auth-service"
+    openapi: services/auth/openapi.yaml
+    auth: none
+    rateLimit: public
+  - prefix: /v1/wallet
+    upstreamEnv: WALLET_URL
+    service: "@gp/wallet-service"
+    openapi: services/wallet/openapi.yaml
+    auth: player
+    rateLimit: per-user
+  - prefix: /v1/games
+    upstreamEnv: GAME_URL
+    service: "@gp/game-service"
+    openapi: services/game/openapi.yaml
+    auth: player
+    rateLimit: per-user
+  - prefix: /v1/admin
+    upstreamEnv: ADMIN_RISK_URL
+    service: "@gp/admin-risk-service"
+    openapi: services/admin-risk/openapi.yaml
+    auth: admin
+    rateLimit: per-ip
+  - prefix: /v1/payments
+    upstreamEnv: PAYMENT_URL
+    service: "@gp/payment-service"
+    openapi: services/payment/openapi.yaml
+    status: not built
+    auth: none
+    rateLimit: per-ip
+  - prefix: /v1/realtime
+    upstreamEnv: REALTIME_URL
+    service: "@gp/realtime-service"
+    openapi: services/realtime/openapi.yaml
+    status: not built
+    auth: player
+    rateLimit: per-user
+  - prefix: /v1/history
+    upstreamEnv: HISTORY_URL
+    service: "@gp/history-service"
+    openapi: services/history/openapi.yaml
+    status: not built
+    auth: player
+    rateLimit: per-user
+  - prefix: /v1/vip
+    upstreamEnv: VIP_URL
+    service: "@gp/vip-service"
+    openapi: services/vip/openapi.yaml
+    status: not built
+    auth: player
+    rateLimit: per-user
+  - prefix: /v1/referral
+    upstreamEnv: REFERRAL_URL
+    service: "@gp/referral-service"
+    openapi: services/referral/openapi.yaml
+    status: not built
+    auth: player
+    rateLimit: per-user
+  - prefix: /v1/app
+    upstreamEnv: OTA_URL
+    service: "@gp/ota-service"
+    openapi: services/ota/openapi.yaml
+    status: not built
+    auth: none
+    rateLimit: per-user
+  - prefix: /v1/promotions
+    upstreamEnv: PROMOTIONS_URL
+    service: "@gp/promotions-service"
+    openapi: services/promotions/openapi.yaml
+    auth: player
+    rateLimit: per-user
+  # Game-scoped ranking endpoints go to the dedicated leaderboard service.
+  # History keeps the aggregate feeds at the same paths; the gateway splits
+  # them by exact path so the web client's response shapes stay unchanged.
+  - prefix: /v1/leaderboard
+    upstreamEnv: LEADERBOARD_URL
+    service: "@gg/leaderboard"
+    openapi: services/leaderboard/openapi.yaml
+    auth: player
+    rateLimit: per-user
+  - prefix: /v1/leaderboard/top-wins
+    upstreamEnv: HISTORY_URL
+    service: "@gp/history-service"
+    openapi: services/history/openapi.yaml
+    auth: player
+    rateLimit: per-user
+  - prefix: /v1/leaderboard/categorised
+    upstreamEnv: HISTORY_URL
+    service: "@gp/history-service"
+    openapi: services/history/openapi.yaml
+    auth: player
+    rateLimit: per-user
+  - prefix: /v1/chat
+    upstreamEnv: CHAT_URL
+    service: "@gg/chat"
+    openapi: services/chat/openapi.yaml
+    auth: player
+    rateLimit: per-user
+  - prefix: /v1/codenames
+    upstreamEnv: CODENAMES_URL
+    service: "@gg/codenames"
+    openapi: services/codenames/openapi.yaml
+    auth: player
+    rateLimit: per-user
+  - prefix: /v1/game-engine
+    upstreamEnv: GAME_ENGINE_URL
+    service: "@gg/game-engine"
+    openapi: services/game-engine/openapi.yaml
+    # Public prefix -> the service's own /v1/game/* mount point.
+    upstreamPathPrefix: /v1/game
+    auth: player
+    rateLimit: per-user
+  - prefix: /v1/gin-rummy
+    upstreamEnv: GIN_RUMMY_URL
+    service: "@gg/gin-rummy"
+    openapi: services/gin-rummy/openapi.yaml
+    auth: player
+    rateLimit: per-user
+  - prefix: /v1/pictionary
+    upstreamEnv: PICTIONARY_URL
+    service: "@gg/pictionary"
+    openapi: services/pictionary/openapi.yaml
+    auth: player
+    rateLimit: per-user
+  # Prompt 1 reference player paths are root-level, so each rewrite is named explicitly.
+  - prefix: /v1/me
+    upstreamEnv: GAME_URL
+    service: "@gp/game-service (aviator adapter)"
+    openapi: services/game/openapi.yaml
+    auth: player
+    rateLimit: per-user
+  - prefix: /v1/rounds
+    upstreamEnv: GAME_URL
+    service: "@gp/game-service (aviator adapter)"
+    openapi: services/game/openapi.yaml
+    auth: player
+    rateLimit: per-user
+  - prefix: /v1/bets
+    upstreamEnv: GAME_URL
+    service: "@gp/game-service (aviator adapter)"
+    openapi: services/game/openapi.yaml
+    auth: player
+    rateLimit: per-user
+  - prefix: /v1/stats/top
+    upstreamEnv: GAME_URL
+    service: "@gp/game-service (aviator adapter)"
+    openapi: services/game/openapi.yaml
+    auth: player
+    rateLimit: per-user
+  - prefix: /v1/fairness/verify
+    upstreamEnv: GAME_URL
+    service: "@gp/game-service (aviator adapter)"
+    openapi: services/game/openapi.yaml
+    auth: player
+    rateLimit: per-user
+  - prefix: /v1/rules
+    upstreamEnv: GAME_URL
+    service: "@gp/game-service (aviator adapter)"
+    openapi: services/game/openapi.yaml
+    auth: player
+    rateLimit: per-user
+  - prefix: /v1/settings
+    upstreamEnv: GAME_URL
+    service: "@gp/game-service (aviator adapter)"
+    openapi: services/game/openapi.yaml
+    auth: player
+    rateLimit: per-user
+  - prefix: /v1/operator/wallet
+    upstreamEnv: WALLET_URL
+    service: "@gp/wallet-service (signed sandbox adapter)"
+    openapi: services/wallet/openapi.yaml
+    auth: operator
+    rateLimit: per-operator
+  - prefix: /v1/operator
+    upstreamEnv: none
+    service: gateway-owned integration routes
+    openapi: services/api-gateway/openapi.yaml
+    auth: operator
+    rateLimit: per-operator
+
+# Public paths require no token. `rateLimit: public` means the tight per-IP
+# budget applies; paths marked `none` are deliberately exempt (see DECISIONS.md).
+x-public-paths:
+  - path: /v1/auth/register
+    rateLimited: true
+  - path: /v1/auth/login
+    rateLimited: true
+  - path: /v1/auth/refresh
+    rateLimited: true
+  - path: /v1/admin/auth/login
+    rateLimited: true
+  - path: /v1/app/version
+    rateLimited: false
+    reason: Unauthenticated, returns no secret, high fan-out behind carrier-grade NAT.
+  - path: /v1/payments/webhook/crypto
+    rateLimited: false
+    reason: Provider callbacks are bursty and signature-authenticated; a login-rate limiter would drop real payment callbacks.
+  - path: /v1/payments/webhook/fiat
+    rateLimited: false
+    reason: Provider callbacks are bursty and signature-authenticated; a login-rate limiter would drop real payment callbacks.
+
+x-rate-limits:
+  - scope: public credentials
+    key: ratelimit:{ip}
+    default: 10 requests / 60s
+  - scope: authenticated player
+    key: ratelimit:{userId}
+    default: 120 requests / 60s
+  - scope: admin
+    key: ratelimit:admin:ip:{ip}
+    default: 120 requests / 60s
+    note: Resolved from X-Forwarded-For, so the gateway must run with trustProxy enabled.
+
+
+components:
+  headers:
+    RequestId:
+      description: Correlation id, echoed on every request (generated when the client sends none).
+      schema: { type: string, format: uuid }
+
+  schemas:
+    ApiSuccess:
+      type: object
+      required: [request_id, success, data]
+      properties:
+        request_id: { type: string }
+        success: { const: true }
+        data: {}
+    ApiError:
+      type: object
+      required: [request_id, error]
+      properties:
+        request_id: { type: string }
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: { type: string }
+            message: { type: string }
+            requestId:
+              type: string
+              description: Reference Aviator alias for the top-level request_id.
+            retryAfter:
+              type: integer
+              description: Seconds to wait; present only on 429.
+
+  responses:
+    Unauthorized:
+      description: Missing, malformed or expired token
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ApiError" }
+          example: { request_id: "", error: { code: UNAUTHORIZED, message: missing bearer token } }
+    RateLimited:
+      description: Rate limit exceeded for this scope
+      headers:
+        retry-after:
+          description: Seconds until the current window resets
+          schema: { type: integer, minimum: 1 }
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ApiError" }
+    UpstreamUnreachable:
+      description: Routed prefix whose upstream could not be reached
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ApiError" }
+          example: { request_id: "", error: { code: SERVICE_UNAVAILABLE, message: upstream unreachable } }
+    NotFound:
+      description: No upstream is configured for this path prefix
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ApiError" }
+          example: { request_id: "", error: { code: NOT_FOUND, message: "no route for /v1/nope" } }
+    AviatorUpstream:
+      description: Forwarded from the owning service; platform envelope with an Aviator code in error.details.platformCode
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ApiSuccess" }
+
+  securitySchemes:
+    PlayerBearer:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Player access token (JWT_ACCESS_SECRET). Not valid on /v1/admin/*.
+    AdminBearer:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: >
+        Admin access token from admin-risk POST /v1/admin/auth/login, verified with
+        ADMIN_JWT_SECRET and required to carry `type: "admin_access"` and a known role.
+    OperatorSigned:
+      type: apiKey
+      in: header
+      name: x-api-key
+      description: >
+        Prompt 1 machine-to-machine authentication: X-API-Key plus X-Timestamp and
+        X-Signature (HMAC-SHA256 of `${timestamp}.${rawBody}`). No player bearer token.

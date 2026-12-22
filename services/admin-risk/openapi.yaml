@@ -1,0 +1,549 @@
+openapi: 3.0.3
+info:
+  title: Admin & Risk Service
+  description: >-
+    Operator back-office API. Every endpoint requires an admin JWT (Bearer) minted by
+    POST /v1/admin/auth/login (email + password + TOTP). Tokens expire after 15 minutes
+    and are bound to the client IP + User-Agent. Roles: superadmin, finance, risk,
+    support (see docs/OPENCODE_ADMIN_FINANCIAL_SECURITY_PROMPT.md). Only reachable from
+    the internal network/VPN.
+  version: 0.1.0
+servers:
+  - url: http://localhost:3010
+security:
+  - AdminBearer: []
+paths:
+  /health:
+    get:
+      summary: Liveness probe
+      operationId: adminHealth
+      security: []
+      responses:
+        "200":
+          description: Service is up
+          content:
+            application/json:
+              schema:
+                type: object
+                properties: { status: { type: string, example: ok }, service: { type: string, example: admin-risk } }
+  /ready:
+    get:
+      summary: Readiness probe
+      operationId: adminReady
+      security: []
+      responses:
+        "200": { description: DB reachable }
+        "503": { description: DB unreachable }
+  /v1/admin/auth/login:
+    post:
+      summary: Email + password + TOTP login, returns an admin JWT
+      operationId: adminLogin
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password, totp]
+              properties:
+                email: { type: string, format: email }
+                password: { type: string }
+                totp: { type: string, description: RFC 6238 6-digit code, example: "123456" }
+      responses:
+        "200":
+          description: Token pair
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiSuccess"
+        "401": { description: INVALID_CREDENTIALS / INVALID_OTP / inactive account }
+  /v1/admin/dashboard:
+    get:
+      summary: "Dashboard aggregates (roles: all)"
+      operationId: adminDashboard
+      responses:
+        "200":
+          description: Live aggregates
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiSuccess" }
+        "403": { description: FORBIDDEN — insufficient role }
+  /v1/admin/exposure:
+    get:
+      summary: "Current round liability (roles: risk, superadmin)"
+      operationId: adminExposure
+      responses:
+        "200":
+          description: Exposure snapshot
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiSuccess" }
+        "401": { description: UNAUTHORIZED }
+        "403": { description: FORBIDDEN }
+  /v1/admin/withdrawals:
+    get:
+      summary: "List withdrawal queues by status, default pending (roles: finance, superadmin)"
+      description: >-
+        `pending` expands to both dual-control gates. `needs_reconciliation` is a
+        terminal queue for withdrawals whose debit was reversed after approval
+        could not be committed; these rows are for finance reconciliation, not
+        another approval decision.
+      operationId: adminListWithdrawals
+      parameters:
+        - name: status
+          in: query
+          schema:
+            type: string
+            default: pending
+            enum: [pending, awaiting_approval, awaiting_second_approval, needs_reconciliation]
+      responses:
+        "200": { description: Withdrawals }
+        "503": { description: SERVICE_UNAVAILABLE — payment service not configured/unreachable }
+  /v1/admin/withdrawals/{id}/approve:
+    post:
+      summary: "Approve a withdrawal (roles: finance, superadmin)"
+      operationId: adminApproveWithdrawal
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: x-totp, in: header, required: true, description: "Current 6-digit TOTP from the operator's authenticator", schema: { type: string, pattern: '^[0-9]{6}$' } }
+      responses:
+        "200": { description: Approved; publishes withdrawal.reviewed }
+  /v1/admin/withdrawals/{id}/reject:
+    post:
+      summary: "Reject a withdrawal (roles: finance, superadmin)"
+      operationId: adminRejectWithdrawal
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: x-totp, in: header, required: true, description: "Current 6-digit TOTP from the operator's authenticator", schema: { type: string, pattern: '^[0-9]{6}$' } }
+      responses:
+        "200": { description: Rejected; publishes withdrawal.reviewed }
+  /v1/admin/risk/flags:
+    get:
+      summary: "List risk flags (roles: risk, superadmin)"
+      operationId: adminListRiskFlags
+      parameters:
+        - { name: status, in: query, schema: { type: string, enum: [open, reviewed, dismissed] } }
+        - { name: type, in: query, schema: { type: string, enum: [multi_account, shared_device, shared_ip, abnormal_win] } }
+        - { name: limit, in: query, schema: { type: integer, default: 50, maximum: 200 } }
+      responses:
+        "200":
+          description: Flags
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiSuccess" }
+  /v1/admin/risk/flags/{id}:
+    patch:
+      summary: "Mark a flag reviewed/dismissed (roles: risk, superadmin)"
+      operationId: adminUpdateRiskFlag
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status: { type: string, enum: [reviewed, dismissed] }
+      responses:
+        "200": { description: Updated flag }
+        "400": { description: VALIDATION_ERROR }
+        "404": { description: NOT_FOUND }
+  /v1/admin/support/tickets:
+    get:
+      summary: "List support tickets in the caller's scope (support agents see only unassigned or their own tickets)"
+      operationId: adminListSupportTickets
+      parameters:
+        - { name: status, in: query, schema: { type: string, enum: [open, pending, resolved, closed] } }
+        - { name: priority, in: query, schema: { type: string, enum: [low, normal, high, urgent] } }
+        - { name: limit, in: query, schema: { type: integer, default: 50, maximum: 200 } }
+      responses:
+        "200": { description: Tickets }
+        "503": { description: SERVICE_UNAVAILABLE — support service not configured/unreachable }
+  /v1/admin/support/tickets/{id}:
+    get:
+      summary: "Ticket detail with messages, scoped to the caller (roles: support, risk, superadmin)"
+      operationId: adminGetSupportTicket
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200": { description: Ticket + messages }
+        "403": { description: FORBIDDEN — ticket is assigned to another support agent; denial is audited }
+        "503": { description: SERVICE_UNAVAILABLE — support service not configured/unreachable }
+  /v1/admin/support/tickets/{id}/view:
+    post:
+      summary: "Record an agent view of a ticket, with justification (roles: support, risk, superadmin)"
+      operationId: adminViewSupportTicket
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [justification]
+              properties:
+                justification: { type: string, minLength: 8, maxLength: 500 }
+      responses:
+        "200": { description: Ticket + messages }
+        "400": { description: VALIDATION_ERROR — justification of at least 8 characters required }
+        "403": { description: FORBIDDEN — ticket is assigned to another support agent }
+        "503": { description: SERVICE_UNAVAILABLE }
+  /v1/admin/support/tickets/{id}/reply:
+    post:
+      summary: "Agent reply to a ticket (moves open -> pending; closed tickets refuse) (roles: support, risk, superadmin)"
+      operationId: adminReplySupportTicket
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: x-totp, in: header, required: true, description: "Current 6-digit TOTP from the operator's authenticator", schema: { type: string, pattern: '^[0-9]{6}$' } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [body]
+              properties:
+                body: { type: string, minLength: 1, maxLength: 4000 }
+      responses:
+        "200": { description: Agent message posted }
+        "403": { description: FORBIDDEN — ticket is assigned to another support agent }
+        "422": { description: VALIDATION_ERROR — ticket closed }
+        "503": { description: SERVICE_UNAVAILABLE }
+  /v1/admin/support/tickets/{id}/assign:
+    post:
+      summary: "Assign a ticket to an admin (roles: support, risk, superadmin)"
+      operationId: adminAssignSupportTicket
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: x-totp, in: header, required: true, description: "Current 6-digit TOTP from the operator's authenticator", schema: { type: string, pattern: '^[0-9]{6}$' } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [adminId]
+              properties:
+                adminId: { type: string, minLength: 1, maxLength: 128 }
+      responses:
+        "200": { description: Ticket updated }
+        "403": { description: FORBIDDEN — ticket is assigned to another support agent }
+        "503": { description: SERVICE_UNAVAILABLE }
+  /v1/admin/support/tickets/{id}/status:
+    patch:
+      summary: "Change ticket status; resolve requires a resolution note (roles: support, risk, superadmin)"
+      operationId: adminChangeSupportTicketStatus
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: x-totp, in: header, required: true, description: "Current 6-digit TOTP from the operator's authenticator", schema: { type: string, pattern: '^[0-9]{6}$' } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status: { type: string, enum: [open, pending, resolved, closed] }
+                resolutionNote: { type: string, minLength: 1, maxLength: 2000 }
+      responses:
+        "200": { description: Ticket updated }
+        "400": { description: VALIDATION_ERROR — resolutionNote required to resolve }
+        "403": { description: FORBIDDEN — ticket is assigned to another support agent }
+        "503": { description: SERVICE_UNAVAILABLE }
+  /v1/admin/support/tickets/{id}/escalate:
+    post:
+      summary: "Escalate a ticket one priority level (low -> normal -> high -> urgent; refuse past urgent) (roles: support, risk, superadmin)"
+      operationId: adminEscalateSupportTicket
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: x-totp, in: header, required: true, description: "Current 6-digit TOTP from the operator's authenticator", schema: { type: string, pattern: '^[0-9]{6}$' } }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                note: { type: string, maxLength: 1000 }
+      responses:
+        "200": { description: Ticket escalated }
+        "403": { description: FORBIDDEN — ticket is assigned to another support agent }
+        "422": { description: VALIDATION_ERROR — already urgent }
+        "503": { description: SERVICE_UNAVAILABLE }
+  /v1/admin/users/{id}:
+    get:
+      summary: "User detail — devices, wallet, bets, payments (roles: support+)"
+      operationId: adminGetUser
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200": { description: User detail }
+        "404": { description: NOT_FOUND }
+  /v1/admin/users/{id}/status:
+    patch:
+      summary: "Suspend/activate a user (roles: risk, superadmin)"
+      operationId: adminSetUserStatus
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status: { type: string, enum: [active, suspended] }
+      responses:
+        "200": { description: Updated status }
+        "404": { description: NOT_FOUND }
+  /v1/admin/users/{id}/logout-all:
+    post:
+      summary: "Force logout (revoke all sessions) — roles: risk, superadmin"
+      operationId: adminLogoutAll
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200": { description: Sessions revoked }
+  /v1/admin/users/{id}/attestation:
+    get:
+      summary: "Read the age/KYC attestation (roles: support, risk, superadmin)"
+      operationId: adminGetAttestation
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200": { description: Current attestation or null }
+        "502": { description: responsible-gaming unreachable }
+        "503": { description: responsible-gaming not configured }
+    post:
+      summary: "Record an age/KYC attestation outcome (roles: risk, superadmin)"
+      description: |
+        Records the outcome of a check performed elsewhere; until an
+        age-verification vendor is contracted, an operator does this after a
+        manual review. Step-up protected and audited.
+      operationId: adminSetAttestation
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: x-totp, in: header, required: true, description: "Current 6-digit TOTP from the operator's authenticator", schema: { type: string, pattern: '^[0-9]{6}$' } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [ageStatus]
+              properties:
+                ageStatus: { type: string, enum: [verified, rejected] }
+                kycStatus: { type: string, enum: [unverified, pending, verified, rejected] }
+                kycReference: { type: string, maxLength: 128 }
+      responses:
+        "200": { description: Stored attestation }
+        "400": { description: VALIDATION_ERROR }
+        "401": { description: Step-up TOTP required }
+        "403": { description: FORBIDDEN }
+        "502": { description: responsible-gaming unreachable }
+        "503": { description: responsible-gaming not configured }
+  /v1/admin/config:
+    get:
+      summary: "All platform config (roles: superadmin)"
+      operationId: adminListConfig
+      responses:
+        "200":
+          description: Config map
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiSuccess" }
+  /v1/admin/config/{key}:
+    patch:
+      summary: "Update a config value; publishes config.updated (roles: superadmin)"
+      operationId: adminUpdateConfig
+      parameters:
+        - { name: key, in: path, required: true, schema: { type: string } }
+        - { name: x-totp, in: header, required: true, description: "Current 6-digit TOTP from the operator's authenticator", schema: { type: string, pattern: '^[0-9]{6}$' } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [value]
+              properties:
+                value: {}
+      responses:
+        "200": { description: Updated; publishes config.updated }
+  /v1/admin/bundles:
+    get:
+      summary: "List OTA bundles (roles: superadmin)"
+      operationId: adminListBundles
+      responses:
+        "200": { description: Bundles }
+        "503": { description: ota service not configured }
+    post:
+      summary: "Register an OTA bundle (roles: superadmin)"
+      operationId: adminPublishBundle
+      parameters:
+        - { name: x-totp, in: header, required: true, description: "Current 6-digit TOTP from the operator's authenticator", schema: { type: string, pattern: '^[0-9]{6}$' } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [bundle]
+              properties:
+                bundle: {}
+      responses:
+        "200": { description: Registered }
+  /v1/admin/bundles/{id}:
+    patch:
+      summary: "Activate/deactivate an OTA bundle (roles: superadmin)"
+      operationId: adminSetBundleActive
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: x-totp, in: header, required: true, description: "Current 6-digit TOTP from the operator's authenticator", schema: { type: string, pattern: '^[0-9]{6}$' } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [active]
+              properties:
+                active: { type: boolean }
+      responses:
+        "200": { description: Updated }
+  /v1/admin/audit-log:
+    get:
+      summary: "Paginated hash-chained admin audit log (roles: superadmin)"
+      operationId: adminAuditLog
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, default: 50, maximum: 500 } }
+      responses:
+        "200":
+          description: Audit entries (newest first)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiSuccess" }
+  /v1/admin/personalization/analytics:
+    get:
+      summary: "Aggregate personalization counts (roles: superadmin)"
+      description: >
+        Live backend counts from real Postgres rows. No user-level records,
+        inferred traits or sample data. Each successful view is written to the
+        hash-chained audit log as PERSONALIZATION_ANALYTICS_VIEW. Missing or
+        unreachable personalization service returns 503/502, never sample data.
+      operationId: adminPersonalizationAnalytics
+      parameters:
+        - { name: days, in: query, schema: { type: integer, default: 30, minimum: 1, maximum: 90 } }
+      responses:
+        "200":
+          description: Aggregate counts and their provenance
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiSuccess"
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        required: [analytics, source, kind]
+                        properties:
+                          analytics:
+                            type: object
+                            required: [windowDays, profileCount, personalizationEnabled, recommendationsEnabled, eventsByType, favoriteCategoryCounts, dashboardWidgetCounts]
+                            properties:
+                              windowDays: { type: integer }
+                              profileCount: { type: integer }
+                              personalizationEnabled: { type: integer }
+                              recommendationsEnabled: { type: integer }
+                              eventsByType: { type: object, additionalProperties: { type: integer } }
+                              favoriteCategoryCounts: { type: object, additionalProperties: { type: integer } }
+                              dashboardWidgetCounts: { type: object, additionalProperties: { type: integer } }
+                          source: { const: live-backend }
+                          kind: { const: aggregated }
+        "400": { description: days must be an integer between 1 and 90 }
+        "403": { description: role is not superadmin }
+        "502": { description: personalization service unreachable }
+        "503": { description: personalization service not configured }
+  /v1/operator/launch:
+    post:
+      summary: "Opt-in signed player launch assertion (service token; 503 when disabled)"
+      operationId: operatorLaunch
+      security:
+        - ServiceToken: []
+      parameters:
+        - { name: x-service-token, in: header, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [userId]
+              properties:
+                userId: { type: string, format: uuid }
+                returnUrl: { type: string, format: uri, description: Must match OPERATOR_LAUNCH_RETURN_URL exactly }
+                sessionId: { type: string, format: uuid }
+      responses:
+        "200":
+          description: "launchToken, expiresAt and launchUrl with token in URL fragment"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiSuccess" }
+        "400": { description: VALIDATION_ERROR — invalid body or return URL }
+        "401": { description: UNAUTHORIZED — missing service token }
+        "503": { description: SERVICE_UNAVAILABLE — bridge disabled or launch unavailable }
+  /v1/admin/operator/outbox:
+    get:
+      summary: "Read-only settlement outbox (roles: finance, superadmin; 503 when disabled)"
+      operationId: operatorOutbox
+      parameters:
+        - { name: status, in: query, schema: { type: string, enum: [pending, delivered, dead] } }
+        - { name: cursor, in: query, schema: { type: string, format: uuid } }
+        - { name: limit, in: query, schema: { type: integer, default: 50, minimum: 1, maximum: 100 } }
+      responses:
+        "200":
+          description: "Paginated rows; amounts are canonical 8dp strings"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiSuccess" }
+        "400": { description: VALIDATION_ERROR }
+        "403": { description: FORBIDDEN — insufficient role }
+        "503": { description: SERVICE_UNAVAILABLE — bridge disabled }
+components:
+  schemas:
+    ApiSuccess:
+      type: object
+      required: [request_id, success, data]
+      properties:
+        request_id: { type: string }
+        success: { const: true }
+        data: {}
+    ApiError:
+      type: object
+      required: [request_id, error]
+      properties:
+        request_id: { type: string }
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: { type: string }
+            message: { type: string }
+  securitySchemes:
+    AdminBearer:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Admin JWT from /v1/admin/auth/login — 15-minute expiry, bound to client IP + User-Agent.
+    ServiceToken:
+      type: apiKey
+      in: header
+      name: x-service-token
+      description: Machine-to-machine token for the opt-in operator launch route only.

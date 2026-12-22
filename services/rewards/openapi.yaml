@@ -1,0 +1,191 @@
+openapi: 3.0.3
+info:
+  title: GP Rewards Service
+  version: 0.1.0
+  description: |
+    Milestone rewards: catalogue, per-player progress, and claims.
+
+    ## What a reward is here
+
+    A reward is something a player receives for having done something, and its cost
+    falls on the house. That makes every reward a liability, and makes an
+    unbounded one a way to create money. So the service is built around the
+    non-monetary form first:
+
+      * `achievement` and `streak` rewards cost nothing, have no withdrawal route,
+        and are the seeded default catalogue.
+      * `monetary` rewards credit the player's `USER_BONUS` liability, never their
+        main balance, so they cannot be converted at the withdrawal step.
+        `MONETARY_REWARDS_ENABLED` defaults to **false** and a claim against a
+        monetary reward on a deployment without it is **refused**, not silently
+        downgraded, so an operator learns a catalogue entry is unpaid rather than
+        discovering it in a reconciliation.
+
+    ## What a reward may not do
+
+    Every check is ordered so the most absolute one runs first, and the ordering
+    is itself the property: a self-excluded player is skipped before the milestone
+    is considered, so a reward can never become an incentive to keep playing for
+    someone who asked to stop.
+
+    A monetary reward is additionally refused when it exceeds the deployment
+    ceiling, when it exceeds a configured share of the player's own loss limit,
+    and when it exceeds the allowance remaining before that limit is reached.
+servers:
+  - url: http://localhost:3013
+tags:
+  - name: catalogue
+  - name: player
+paths:
+  /health:
+    get:
+      summary: Liveness
+      operationId: health
+      tags: [catalogue]
+      responses:
+        "200":
+          description: Process is up
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: ok }
+                  service: { type: string, example: rewards }
+                  monetaryRewardsEnabled: { type: boolean, example: false }
+  /v1/rewards:
+    get:
+      summary: The active reward catalogue
+      description: |
+        Non-monetary entries only when monetary rewards are disabled, so a client
+        cannot render a "claim" affordance for something that will be refused.
+      operationId: listRewards
+      tags: [catalogue]
+      responses:
+        "200":
+          description: Active rewards
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      monetaryEnabled: { type: boolean }
+                      items:
+                        type: array
+                        items: { $ref: "#/components/schemas/Reward" }
+  /v1/rewards/progress:
+    get:
+      summary: Your progress against every reward
+      operationId: progress
+      tags: [player]
+      responses:
+        "200":
+          description: Progress, with the reward reached where applicable
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      items:
+                        type: array
+                        items: { $ref: "#/components/schemas/Progress" }
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /v1/rewards/claim:
+    post:
+      summary: Claim a reached reward
+      description: |
+        Idempotent. The claim's journal reference is derived from the player,
+        the reward and the period, so a double tap or a retried event replays the
+        original claim instead of paying twice.
+      operationId: claim
+      tags: [player]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [rewardCode]
+              properties:
+                rewardCode: { type: string, example: century-bets }
+      responses:
+        "200":
+          description: Claimed
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      claimed: { $ref: "#/components/schemas/Reward" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          description: Already claimed
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422":
+          description: |
+            Refused by policy. Distinct codes so a client can explain why:
+            MONETARY_REWARDS_DISABLED, REWARD_EXCEEDS_CEILING,
+            REWARD_EXCEEDS_LOSS_LIMIT_SHARE, REWARD_EXCEEDS_REMAINING_LOSS_HEADROOM,
+            LOSS_LIMIT_REACHED.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+components:
+  responses:
+    BadRequest:
+      description: Invalid request
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Unauthorized:
+      description: Missing user context
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+  schemas:
+    Reward:
+      type: object
+      properties:
+        code: { type: string, example: century-bets }
+        name: { type: string, example: Century }
+        description: { type: string }
+        kind: { type: string, enum: [achievement, streak, monetary] }
+        metric: { type: string, example: bets_placed }
+        target: { type: string, example: "100.00000000" }
+        amount:
+          type: string
+          nullable: true
+          description: present only for monetary rewards
+        repeatable: { type: boolean }
+        active: { type: boolean }
+    Progress:
+      type: object
+      properties:
+        reward: { $ref: "#/components/schemas/Reward" }
+        current: { type: string, example: "37.00000000" }
+        target: { type: string, example: "100.00000000" }
+        reached: { type: boolean }
+        claimed: { type: boolean }
+    Error:
+      type: object
+      properties:
+        error:
+          type: object
+          properties:
+            code: { type: string }
+            message: { type: string }

@@ -1,0 +1,1048 @@
+# The whole platform as one stack: 21 services, Postgres and Redis.
+#
+# The whole platform as one stack: 21 core services, player/admin SPAs, Postgres and Redis.
+# adding a service or moving a port.
+#
+# Every value below is a LOCAL development value. Real deployments supply these
+# from the environment; `.env.example` documents the production shape and nothing
+# here is a secret.
+#
+# Per-service env is derived from each service's OWN env schema, so the file cannot
+# drift from what a service actually requires.
+
+networks:
+  gp:
+    driver: bridge
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: gp
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env (see .env.example)}
+      POSTGRES_DB: gp
+    ports: ["5432:5432"]
+    networks: [gp]
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U gp -d gp"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    # No published host port: stack services reach Redis as `redis:6379` on the
+    # compose network. Publishing 6379 here collides with the gp-redis container
+    # that host-side tooling runs on the same port (README, image smoke checks),
+    # which fails the whole stack at `up` with `address already in use`.
+    networks: [gp]
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli ping | grep -q PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  admin-risk:
+    image: gp/admin-risk:local
+    restart: unless-stopped
+    networks: [gp]
+    ports: ["3011:3011"]
+    environment:
+      ADMIN_JWT_SECRET: "${ADMIN_JWT_SECRET:?set ADMIN_JWT_SECRET in .env (see .env.example)}"
+      ADMIN_JWT_TTL_MS: "900000"
+      ADMIN_RISK_URL: "http://admin-risk:3011"
+      AUTH_URL: "http://auth:3001"
+      CDN_BASE_URL: "http://cdn.localhost:9000"
+      CORS_ORIGIN: "https://localhost,http://localhost,http://localhost:5173"
+      CRYPTO_PROVIDER_BASE_URL: "http://crypto-provider.localhost:4010"
+      DATABASE_URL: "postgres://gp:${POSTGRES_PASSWORD}@postgres:5432/gp?options=-csearch_path%3Dadmin"
+      FIAT_PROVIDER_BASE_URL: "http://fiat-provider.localhost:4011"
+      GAME_URL: "http://game:3003"
+      HISTORY_URL: "http://history:3005"
+      JWT_ACCESS_SECRET: "${JWT_ACCESS_SECRET:?set JWT_ACCESS_SECRET in .env (see .env.example)}"
+      JWT_REFRESH_SECRET: "${JWT_REFRESH_SECRET:?set JWT_REFRESH_SECRET in .env (see .env.example)}"
+      NODE_ENV: "production"
+      OTA_URL: "http://ota:3009"
+      PAYMENT_URL: "http://payment:3006"
+      PERSONALIZATION_URL: "http://personalization:3023"
+      REDIS_URL: "redis://redis:6379"
+      RESPONSIBLE_GAMING_URL: "http://responsible-gaming:3012"
+      SEED_ADMIN_EMAIL: "${SEED_ADMIN_EMAIL:?set SEED_ADMIN_EMAIL in .env (see .env.example)}"
+      SEED_ADMIN_PASSWORD: "${SEED_ADMIN_PASSWORD:?set SEED_ADMIN_PASSWORD in .env (see .env.example)}"
+      SEED_ADMIN_TOTP_SECRET: "${SEED_ADMIN_TOTP_SECRET:?set SEED_ADMIN_TOTP_SECRET in .env (see .env.example)}"
+      SERVICE_TOKEN: "${SERVICE_TOKEN:?set SERVICE_TOKEN in .env (see .env.example)}"
+      SUPPORT_URL: "http://support-url.localhost:9999"
+      TRUSTED_PROXY_IPS: "127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,fc00::/7,fe80::/10"
+      WALLET_URL: "http://wallet:3002"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3011/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+  api-gateway:
+    image: gp/api-gateway:local
+    restart: unless-stopped
+    networks: [gp]
+    ports: ["8080:8080"]
+    environment:
+      ADMIN_JWT_SECRET: "${ADMIN_JWT_SECRET:?set ADMIN_JWT_SECRET in .env (see .env.example)}"
+      ADMIN_RISK_URL: "http://admin-risk:3011"
+      AUTH_URL: "http://auth:3001"
+      CDN_BASE_URL: "http://cdn.localhost:9000"
+      CHAT_URL: "http://chat:3016"
+      CODENAMES_URL: "http://codenames:3017"
+      CORS_ORIGIN: "https://localhost,http://localhost,http://localhost:5173"
+      CRYPTO_PROVIDER_BASE_URL: "http://crypto-provider.localhost:4010"
+      FIAT_PROVIDER_BASE_URL: "http://fiat-provider.localhost:4011"
+      GAMEPLAY_RATE_LIMIT_MAX_REQUESTS: "60"
+      GAMEPLAY_RATE_LIMIT_WINDOW_MS: "60000"
+      GAME_ENGINE_URL: "http://game-engine:3018"
+      GAME_URL: "http://game:3003"
+      GIN_RUMMY_URL: "http://gin-rummy:3019"
+      HISTORY_URL: "http://history:3005"
+      JWT_ACCESS_SECRET: "${JWT_ACCESS_SECRET:?set JWT_ACCESS_SECRET in .env (see .env.example)}"
+      JWT_REFRESH_SECRET: "${JWT_REFRESH_SECRET:?set JWT_REFRESH_SECRET in .env (see .env.example)}"
+      LEADERBOARD_URL: "http://leaderboard:3020"
+      NODE_ENV: "production"
+      OPERATOR_API_KEY: "${OPERATOR_API_KEY:-}"
+      OPERATOR_IP_ALLOWLIST: ""
+      OPERATOR_LAUNCH_BASE_URL: "${OPERATOR_LAUNCH_BASE_URL:-}"
+      OPERATOR_RATE_LIMIT_MAX_REQUESTS: "120"
+      OPERATOR_RATE_LIMIT_WINDOW_MS: "60000"
+      OPERATOR_WEBHOOK_SECRET: "${OPERATOR_WEBHOOK_SECRET:-}"
+      OTA_URL: "http://ota:3009"
+      PAYMENT_URL: "http://payment:3006"
+      PERSONALIZATION_URL: "http://personalization:3023"
+      PICTIONARY_URL: "http://pictionary:3021"
+      PROMOTIONS_URL: "http://promotions:3022"
+      REALTIME_SOCKET_PATH: "/socket.io/"
+      REALTIME_URL: "http://realtime:3010"
+      REDIS_URL: "redis://redis:6379"
+      REFERRAL_URL: "http://referral:3008"
+      RESPONSIBLE_GAMING_URL: "http://responsible-gaming:3012"
+      REWARDS_URL: "http://rewards:3013"
+      SERVICE_TOKEN: "${SERVICE_TOKEN:?set SERVICE_TOKEN in .env (see .env.example)}"
+      TOURNAMENTS_URL: "http://tournaments:3014"
+      TRUSTED_PROXY_IPS: "127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,fc00::/7,fe80::/10"
+      VIP_URL: "http://vip:3007"
+      WALLET_URL: "http://wallet:3002"
+    depends_on:
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/v1/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+  auth:
+    image: gp/auth:local
+    restart: unless-stopped
+    networks: [gp]
+    ports: ["3001:3001"]
+    environment:
+      ADMIN_JWT_SECRET: "${ADMIN_JWT_SECRET:?set ADMIN_JWT_SECRET in .env (see .env.example)}"
+      ADMIN_RISK_URL: "http://admin-risk:3011"
+      AUTH_URL: "http://auth:3001"
+      CDN_BASE_URL: "http://cdn.localhost:9000"
+      CHAT_URL: "http://chat:3016"
+      CORS_ORIGIN: "https://localhost,http://localhost,http://localhost:5173"
+      CRYPTO_PROVIDER_BASE_URL: "http://crypto-provider.localhost:4010"
+      DATABASE_URL: "postgres://gp:${POSTGRES_PASSWORD}@postgres:5432/gp?options=-csearch_path%3Dauth"
+      FIAT_PROVIDER_BASE_URL: "http://fiat-provider.localhost:4011"
+      GAME_URL: "http://game:3003"
+      HISTORY_URL: "http://history:3005"
+      JWT_ACCESS_SECRET: "${JWT_ACCESS_SECRET:?set JWT_ACCESS_SECRET in .env (see .env.example)}"
+      JWT_REFRESH_SECRET: "${JWT_REFRESH_SECRET:?set JWT_REFRESH_SECRET in .env (see .env.example)}"
+      LEADERBOARD_URL: "http://leaderboard:3020"
+      NODE_ENV: "production"
+      OTP_DELIVERY_MODE: "${OTP_DELIVERY_MODE:?required}"
+      OTP_DELIVERY_TOKEN: "${OTP_DELIVERY_TOKEN:-}"
+      OTP_DELIVERY_URL: "${OTP_DELIVERY_URL:?required}"
+      OTP_HMAC_SECRET: "${OTP_HMAC_SECRET:?set OTP_HMAC_SECRET in .env (see .env.example)}"
+      PAYMENT_URL: "http://payment:3006"
+      PERSONALIZATION_URL: "http://personalization:3023"
+      RATELIMIT_MAX_REQUESTS: "120"
+      RATELIMIT_WINDOW_MS: "60000"
+      REDIS_URL: "redis://redis:6379"
+      REFERRAL_URL: "http://referral:3008"
+      RESPONSIBLE_GAMING_URL: "http://responsible-gaming:3012"
+      SERVICE_TOKEN: "${SERVICE_TOKEN:?set SERVICE_TOKEN in .env (see .env.example)}"
+      TRUSTED_PROXY_IPS: "127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,fc00::/7,fe80::/10"
+      WALLET_URL: "http://wallet:3002"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3001/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+  chat:
+    image: gp/chat:local
+    restart: unless-stopped
+    networks: [gp]
+    ports: ["3016:3016"]
+    environment:
+      ADMIN_JWT_SECRET: "${ADMIN_JWT_SECRET:?set ADMIN_JWT_SECRET in .env (see .env.example)}"
+      ADMIN_RISK_URL: "http://admin-risk:3011"
+      AUTH_URL: "http://auth:3001"
+      CDN_BASE_URL: "http://cdn.localhost:9000"
+      CORS_ORIGIN: "http://localhost:5173"
+      CRYPTO_PROVIDER_BASE_URL: "http://crypto-provider.localhost:4010"
+      DATABASE_URL: "postgres://gp:${POSTGRES_PASSWORD}@postgres:5432/gp?options=-csearch_path%3Dchat"
+      FIAT_PROVIDER_BASE_URL: "http://fiat-provider.localhost:4011"
+      GAME_URL: "http://game:3003"
+      HISTORY_URL: "http://history:3005"
+      JWT_ACCESS_SECRET: "${JWT_ACCESS_SECRET:?set JWT_ACCESS_SECRET in .env (see .env.example)}"
+      JWT_REFRESH_SECRET: "${JWT_REFRESH_SECRET:?set JWT_REFRESH_SECRET in .env (see .env.example)}"
+      NODE_ENV: "production"
+      PAYMENT_URL: "http://payment:3006"
+      REALTIME_URL: "http://realtime:3010"
+      REDIS_URL: "redis://redis:6379"
+      SERVICE_TOKEN: "${SERVICE_TOKEN:?set SERVICE_TOKEN in .env (see .env.example)}"
+      TRUSTED_PROXY_IPS: "127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,fc00::/7,fe80::/10"
+      WALLET_URL: "http://wallet:3002"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3016/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+  codenames:
+    image: gp/codenames:local
+    restart: unless-stopped
+    networks: [gp]
+    ports: ["3017:3017"]
+    environment:
+      ADMIN_JWT_SECRET: "${ADMIN_JWT_SECRET:?set ADMIN_JWT_SECRET in .env (see .env.example)}"
+      ADMIN_RISK_URL: "http://admin-risk:3011"
+      AUTH_URL: "http://auth:3001"
+      CDN_BASE_URL: "http://cdn.localhost:9000"
+      CORS_ORIGIN: "http://localhost:5173"
+      CRYPTO_PROVIDER_BASE_URL: "http://crypto-provider.localhost:4010"
+      DATABASE_URL: "postgres://gp:${POSTGRES_PASSWORD}@postgres:5432/gp?options=-csearch_path%3Dcodenames"
+      FIAT_PROVIDER_BASE_URL: "http://fiat-provider.localhost:4011"
+      GAME_URL: "http://game:3003"
+      HISTORY_URL: "http://history:3005"
+      JWT_ACCESS_SECRET: "${JWT_ACCESS_SECRET:?set JWT_ACCESS_SECRET in .env (see .env.example)}"
+      JWT_REFRESH_SECRET: "${JWT_REFRESH_SECRET:?set JWT_REFRESH_SECRET in .env (see .env.example)}"
+      NODE_ENV: "production"
+      PAYMENT_URL: "http://payment:3006"
+      REALTIME_URL: "http://realtime:3010"
+      REDIS_URL: "redis://redis:6379"
+      SERVICE_TOKEN: "${SERVICE_TOKEN:?set SERVICE_TOKEN in .env (see .env.example)}"
+      TRUSTED_PROXY_IPS: "127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,fc00::/7,fe80::/10"
+      WALLET_URL: "http://wallet:3002"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3017/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+  game:
+    image: gp/game:local
+    restart: unless-stopped
+    networks: [gp]
+    ports: ["3003:3003"]
+    environment:
+      ADMIN_JWT_SECRET: "${ADMIN_JWT_SECRET:?set ADMIN_JWT_SECRET in .env (see .env.example)}"
+      ADMIN_RISK_URL: "http://admin-risk:3011"
+      AUTH_URL: "http://auth:3001"
+      CDN_BASE_URL: "http://cdn.localhost:9000"
+      CORS_ORIGIN: "https://localhost,http://localhost,http://localhost:5173"
+      CRYPTO_PROVIDER_BASE_URL: "http://crypto-provider.localhost:4010"
+      DATABASE_URL: "postgres://gp:${POSTGRES_PASSWORD}@postgres:5432/gp?options=-csearch_path%3Dgame"
+      FIAT_PROVIDER_BASE_URL: "http://fiat-provider.localhost:4011"
+      GAME_URL: "http://game:3003"
+      HISTORY_URL: "http://history:3005"
+      JWT_ACCESS_SECRET: "${JWT_ACCESS_SECRET:?set JWT_ACCESS_SECRET in .env (see .env.example)}"
+      JWT_REFRESH_SECRET: "${JWT_REFRESH_SECRET:?set JWT_REFRESH_SECRET in .env (see .env.example)}"
+      NODE_ENV: "production"
+      PAYMENT_URL: "http://payment:3006"
+      RATELIMIT_MAX_REQUESTS: "120"
+      RATELIMIT_WINDOW_MS: "60000"
+      REDIS_URL: "redis://redis:6379"
+      SERVICE_TOKEN: "${SERVICE_TOKEN:?set SERVICE_TOKEN in .env (see .env.example)}"
+      TRUSTED_PROXY_IPS: "127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,fc00::/7,fe80::/10"
+      WALLET_URL: "http://wallet:3002"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3003/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+  game-engine:
+    image: gp/game-engine:local
+    restart: unless-stopped
+    networks: [gp]
+    ports: ["3018:3018"]
+    environment:
+      ADMIN_JWT_SECRET: "${ADMIN_JWT_SECRET:?set ADMIN_JWT_SECRET in .env (see .env.example)}"
+      ADMIN_RISK_URL: "http://admin-risk:3011"
+      AUTH_URL: "http://auth:3001"
+      CDN_BASE_URL: "http://cdn.localhost:9000"
+      CORS_ORIGIN: "http://localhost:5173"
+      CRYPTO_PROVIDER_BASE_URL: "http://crypto-provider.localhost:4010"
+      DATABASE_URL: "postgres://gp:${POSTGRES_PASSWORD}@postgres:5432/gp?options=-csearch_path%3Dgame_engine"
+      FIAT_PROVIDER_BASE_URL: "http://fiat-provider.localhost:4011"
+      GAME_URL: "http://game:3003"
+      HISTORY_URL: "http://history:3005"
+      JWT_ACCESS_SECRET: "${JWT_ACCESS_SECRET:?set JWT_ACCESS_SECRET in .env (see .env.example)}"
+      JWT_REFRESH_SECRET: "${JWT_REFRESH_SECRET:?set JWT_REFRESH_SECRET in .env (see .env.example)}"
+      NODE_ENV: "production"
+      PAYMENT_URL: "http://payment:3006"
+      REALTIME_URL: "http://realtime:3010"
+      REDIS_URL: "redis://redis:6379"
+      SERVICE_TOKEN: "${SERVICE_TOKEN:?set SERVICE_TOKEN in .env (see .env.example)}"
+      TRUSTED_PROXY_IPS: "127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,fc00::/7,fe80::/10"
+      WALLET_URL: "http://wallet:3002"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3018/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+  gin-rummy:
+    image: gp/gin-rummy:local
+    restart: unless-stopped
+    networks: [gp]
+    ports: ["3019:3019"]
+    environment:
+      ADMIN_JWT_SECRET: "${ADMIN_JWT_SECRET:?set ADMIN_JWT_SECRET in .env (see .env.example)}"
+      ADMIN_RISK_URL: "http://admin-risk:3011"
+      AUTH_URL: "http://auth:3001"
+      CDN_BASE_URL: "http://cdn.localhost:9000"
+      CORS_ORIGIN: "http://localhost:5173"
+      CRYPTO_PROVIDER_BASE_URL: "http://crypto-provider.localhost:4010"
+      DATABASE_URL: "postgres://gp:${POSTGRES_PASSWORD}@postgres:5432/gp?options=-csearch_path%3Dgin_rummy"
+      FIAT_PROVIDER_BASE_URL: "http://fiat-provider.localhost:4011"
+      GAME_URL: "http://game:3003"
+      HISTORY_URL: "http://history:3005"
+      JWT_ACCESS_SECRET: "${JWT_ACCESS_SECRET:?set JWT_ACCESS_SECRET in .env (see .env.example)}"
+      JWT_REFRESH_SECRET: "${JWT_REFRESH_SECRET:?set JWT_REFRESH_SECRET in .env (see .env.example)}"
+      NODE_ENV: "production"
+      PAYMENT_URL: "http://payment:3006"
+      REALTIME_URL: "http://realtime:3010"
+      REDIS_URL: "redis://redis:6379"
+      SERVICE_TOKEN: "${SERVICE_TOKEN:?set SERVICE_TOKEN in .env (see .env.example)}"
+      TRUSTED_PROXY_IPS: "127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,fc00::/7,fe80::/10"
+      WALLET_URL: "http://wallet:3002"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3019/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+  history:
+    image: gp/history:local
+    restart: unless-stopped
+    networks: [gp]
+    ports: ["3005:3005"]
+    environment:
+      ADMIN_JWT_SECRET: "${ADMIN_JWT_SECRET:?set ADMIN_JWT_SECRET in .env (see .env.example)}"
+      ADMIN_RISK_URL: "http://admin-risk:3011"
+      AUTH_URL: "http://auth:3001"
+      CDN_BASE_URL: "http://cdn.localhost:9000"
+      CORS_ORIGIN: "http://localhost:5173"
+      CRYPTO_PROVIDER_BASE_URL: "http://crypto-provider.localhost:4010"
+      DATABASE_URL: "postgres://gp:${POSTGRES_PASSWORD}@postgres:5432/gp?options=-csearch_path%3Dhistory"
+      FIAT_PROVIDER_BASE_URL: "http://fiat-provider.localhost:4011"
+      GAME_URL: "http://game:3003"
+      HISTORY_URL: "http://history:3005"
+      JWT_ACCESS_SECRET: "${JWT_ACCESS_SECRET:?set JWT_ACCESS_SECRET in .env (see .env.example)}"
+      JWT_REFRESH_SECRET: "${JWT_REFRESH_SECRET:?set JWT_REFRESH_SECRET in .env (see .env.example)}"
+      LEADERBOARD_MASK: "true"
+      NODE_ENV: "production"
+      PAYMENT_URL: "http://payment:3006"
+      REDIS_URL: "redis://redis:6379"
+      SERVICE_TOKEN: "${SERVICE_TOKEN:?set SERVICE_TOKEN in .env (see .env.example)}"
+      TRUSTED_PROXY_IPS: "127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,fc00::/7,fe80::/10"
+      WALLET_URL: "http://wallet:3002"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3005/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+  leaderboard:
+    image: gp/leaderboard:local
+    restart: unless-stopped
+    networks: [gp]
+    ports: ["3020:3020"]
+    environment:
+      ADMIN_JWT_SECRET: "${ADMIN_JWT_SECRET:?set ADMIN_JWT_SECRET in .env (see .env.example)}"
+      ADMIN_RISK_URL: "http://admin-risk:3011"
+      AUTH_URL: "http://auth:3001"
+      CDN_BASE_URL: "http://cdn.localhost:9000"
+      CORS_ORIGIN: "http://localhost:5173"
+      CRYPTO_PROVIDER_BASE_URL: "http://crypto-provider.localhost:4010"
+      DATABASE_URL: "postgres://gp:${POSTGRES_PASSWORD}@postgres:5432/gp?options=-csearch_path%3Dleaderboard"
+      FIAT_PROVIDER_BASE_URL: "http://fiat-provider.localhost:4011"
+      GAME_URL: "http://game:3003"
+      HISTORY_URL: "http://history:3005"
+      JWT_ACCESS_SECRET: "${JWT_ACCESS_SECRET:?set JWT_ACCESS_SECRET in .env (see .env.example)}"
+      JWT_REFRESH_SECRET: "${JWT_REFRESH_SECRET:?set JWT_REFRESH_SECRET in .env (see .env.example)}"
+      NODE_ENV: "production"
+      PAYMENT_URL: "http://payment:3006"
+      REDIS_URL: "redis://redis:6379"
+      SERVICE_TOKEN: "${SERVICE_TOKEN:?set SERVICE_TOKEN in .env (see .env.example)}"
+      TRUSTED_PROXY_IPS: "127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,fc00::/7,fe80::/10"
+      WALLET_URL: "http://wallet:3002"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3020/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+  ota:
+    image: gp/ota:local
+    restart: unless-stopped
+    networks: [gp]
+    ports: ["3009:3009"]
+    environment:
+      ADMIN_JWT_SECRET: "${ADMIN_JWT_SECRET:?set ADMIN_JWT_SECRET in .env (see .env.example)}"
+      ADMIN_RISK_URL: "http://admin-risk:3011"
+      APK_DOWNLOAD_URL: ""
+      AUTH_URL: "http://auth:3001"
+      CDN_BASE_URL: "http://cdn.localhost:9000"
+      CORS_ORIGIN: "http://localhost:5173"
+      CRYPTO_PROVIDER_BASE_URL: "http://crypto-provider.localhost:4010"
+      DATABASE_URL: "postgres://gp:${POSTGRES_PASSWORD}@postgres:5432/gp?options=-csearch_path%3Dota"
+      FIAT_PROVIDER_BASE_URL: "http://fiat-provider.localhost:4011"
+      GAME_URL: "http://game:3003"
+      HISTORY_URL: "http://history:3005"
+      JWT_ACCESS_SECRET: "${JWT_ACCESS_SECRET:?set JWT_ACCESS_SECRET in .env (see .env.example)}"
+      JWT_REFRESH_SECRET: "${JWT_REFRESH_SECRET:?set JWT_REFRESH_SECRET in .env (see .env.example)}"
+      NODE_ENV: "production"
+      PAYMENT_URL: "http://payment:3006"
+      RATELIMIT_MAX_REQUESTS: "120"
+      RATELIMIT_WINDOW_MS: "60000"
+      REDIS_URL: "redis://redis:6379"
+      REQUIRE_BUNDLE_CHECKSUM: "true"
+      SERVICE_TOKEN: "${SERVICE_TOKEN:?set SERVICE_TOKEN in .env (see .env.example)}"
+      TRUSTED_PROXY_IPS: "127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,fc00::/7,fe80::/10"
+      WALLET_URL: "http://wallet:3002"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3009/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+  payment:
+    image: gp/payment:local
+    restart: unless-stopped
+    networks: [gp]
+    ports: ["3006:3006"]
+    environment:
+      ADMIN_JWT_SECRET: "${ADMIN_JWT_SECRET:?set ADMIN_JWT_SECRET in .env (see .env.example)}"
+      ADMIN_RISK_URL: "http://admin-risk:3011"
+      AUTH_URL: "http://auth:3001"
+      CDN_BASE_URL: "http://cdn.localhost:9000"
+      CORS_ORIGIN: "http://localhost:5173"
+      CRYPTO_CONFIRMATIONS: "BTC:3,ETH:12,TRX:20,SOL:31"
+      CRYPTO_PROVIDER_BASE_URL: "http://crypto-provider.localhost:4010"
+      CRYPTO_WEBHOOK_SECRET: "${CRYPTO_WEBHOOK_SECRET:?set CRYPTO_WEBHOOK_SECRET in .env (see .env.example)}"
+      DATABASE_URL: "postgres://gp:${POSTGRES_PASSWORD}@postgres:5432/gp?options=-csearch_path%3Dpayment"
+      FIAT_PROVIDER_BASE_URL: "http://fiat-provider.localhost:4011"
+      FIAT_WEBHOOK_SECRET: "${FIAT_WEBHOOK_SECRET:?set FIAT_WEBHOOK_SECRET in .env (see .env.example)}"
+      GAME_URL: "http://game:3003"
+      HISTORY_URL: "http://history:3005"
+      JWT_ACCESS_SECRET: "${JWT_ACCESS_SECRET:?set JWT_ACCESS_SECRET in .env (see .env.example)}"
+      JWT_REFRESH_SECRET: "${JWT_REFRESH_SECRET:?set JWT_REFRESH_SECRET in .env (see .env.example)}"
+      NODE_ENV: "production"
+      PAYMENT_URL: "http://payment:3006"
+      RATELIMIT_MAX_REQUESTS: "120"
+      RATELIMIT_WINDOW_MS: "60000"
+      REDIS_URL: "redis://redis:6379"
+      SERVICE_TOKEN: "${SERVICE_TOKEN:?set SERVICE_TOKEN in .env (see .env.example)}"
+      TRUSTED_PROXY_IPS: "127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,fc00::/7,fe80::/10"
+      WALLET_URL: "http://wallet:3002"
+      WITHDRAW_REVIEW_THRESHOLD: "1000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3006/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+  personalization:
+    image: gp/personalization:local
+    restart: unless-stopped
+    networks: [gp]
+    ports: ["3023:3023"]
+    environment:
+      ADMIN_JWT_SECRET: "${ADMIN_JWT_SECRET:?set ADMIN_JWT_SECRET in .env (see .env.example)}"
+      ADMIN_RISK_URL: "http://admin-risk:3011"
+      AUTH_URL: "http://auth:3001"
+      CDN_BASE_URL: "http://cdn.localhost:9000"
+      CORS_ORIGIN: "http://localhost:5173"
+      CRYPTO_PROVIDER_BASE_URL: "http://crypto-provider.localhost:4010"
+      DATABASE_URL: "postgres://gp:${POSTGRES_PASSWORD}@postgres:5432/gp?options=-csearch_path%3Dpersonalization"
+      EVENT_MAX_RETENTION_DAYS: "180"
+      EVENT_RETENTION_DAYS: "90"
+      FIAT_PROVIDER_BASE_URL: "http://fiat-provider.localhost:4011"
+      GAME_URL: "http://game:3003"
+      HISTORY_URL: "http://history:3005"
+      JWT_ACCESS_SECRET: "${JWT_ACCESS_SECRET:?set JWT_ACCESS_SECRET in .env (see .env.example)}"
+      JWT_REFRESH_SECRET: "${JWT_REFRESH_SECRET:?set JWT_REFRESH_SECRET in .env (see .env.example)}"
+      MAX_EVENTS_PER_USER_HOUR: "120"
+      NODE_ENV: "production"
+      PAYMENT_URL: "http://payment:3006"
+      REDIS_URL: "redis://redis:6379"
+      SERVICE_TOKEN: "${SERVICE_TOKEN:?set SERVICE_TOKEN in .env (see .env.example)}"
+      TRUSTED_PROXY_IPS: "127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,fc00::/7,fe80::/10"
+      WALLET_URL: "http://wallet:3002"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3023/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+  pictionary:
+    image: gp/pictionary:local
+    restart: unless-stopped
+    networks: [gp]
+    ports: ["3021:3021"]
+    environment:
+      ADMIN_JWT_SECRET: "${ADMIN_JWT_SECRET:?set ADMIN_JWT_SECRET in .env (see .env.example)}"
+      ADMIN_RISK_URL: "http://admin-risk:3011"
+      AUTH_URL: "http://auth:3001"
+      CDN_BASE_URL: "http://cdn.localhost:9000"
+      CORS_ORIGIN: "http://localhost:5173"
+      CRYPTO_PROVIDER_BASE_URL: "http://crypto-provider.localhost:4010"
+      DATABASE_URL: "postgres://gp:${POSTGRES_PASSWORD}@postgres:5432/gp?options=-csearch_path%3Dpictionary"
+      FIAT_PROVIDER_BASE_URL: "http://fiat-provider.localhost:4011"
+      GAME_URL: "http://game:3003"
+      HISTORY_URL: "http://history:3005"
+      JWT_ACCESS_SECRET: "${JWT_ACCESS_SECRET:?set JWT_ACCESS_SECRET in .env (see .env.example)}"
+      JWT_REFRESH_SECRET: "${JWT_REFRESH_SECRET:?set JWT_REFRESH_SECRET in .env (see .env.example)}"
+      NODE_ENV: "production"
+      PAYMENT_URL: "http://payment:3006"
+      REALTIME_URL: "http://realtime:3010"
+      REDIS_URL: "redis://redis:6379"
+      SERVICE_TOKEN: "${SERVICE_TOKEN:?set SERVICE_TOKEN in .env (see .env.example)}"
+      TRUSTED_PROXY_IPS: "127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,fc00::/7,fe80::/10"
+      WALLET_URL: "http://wallet:3002"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3021/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+  promotions:
+    image: gp/promotions:local
+    restart: unless-stopped
+    networks: [gp]
+    ports: ["3022:3022"]
+    environment:
+      ADMIN_JWT_SECRET: "${ADMIN_JWT_SECRET:?set ADMIN_JWT_SECRET in .env (see .env.example)}"
+      ADMIN_RISK_URL: "http://admin-risk:3011"
+      AUTH_URL: "http://auth:3001"
+      CDN_BASE_URL: "http://cdn.localhost:9000"
+      CORS_ORIGIN: "http://localhost:5173"
+      CRYPTO_PROVIDER_BASE_URL: "http://crypto-provider.localhost:4010"
+      DATABASE_URL: "postgres://gp:${POSTGRES_PASSWORD}@postgres:5432/gp?options=-csearch_path%3Dpromotions"
+      FIAT_PROVIDER_BASE_URL: "http://fiat-provider.localhost:4011"
+      GAME_URL: "http://game:3003"
+      HISTORY_URL: "http://history:3005"
+      JWT_ACCESS_SECRET: "${JWT_ACCESS_SECRET:?set JWT_ACCESS_SECRET in .env (see .env.example)}"
+      JWT_REFRESH_SECRET: "${JWT_REFRESH_SECRET:?set JWT_REFRESH_SECRET in .env (see .env.example)}"
+      NODE_ENV: "production"
+      PAYMENT_URL: "http://payment:3006"
+      REDIS_URL: "redis://redis:6379"
+      RESPONSIBLE_GAMING_URL: "http://responsible-gaming:3012"
+      SERVICE_TOKEN: "${SERVICE_TOKEN:?set SERVICE_TOKEN in .env (see .env.example)}"
+      TRUSTED_PROXY_IPS: "127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,fc00::/7,fe80::/10"
+      WALLET_URL: "http://wallet:3002"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3022/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+  realtime:
+    image: gp/realtime:local
+    restart: unless-stopped
+    networks: [gp]
+    ports: ["3010:3010"]
+    environment:
+      ADMIN_JWT_SECRET: "${ADMIN_JWT_SECRET:?set ADMIN_JWT_SECRET in .env (see .env.example)}"
+      ADMIN_RISK_URL: "http://admin-risk:3011"
+      AUTH_URL: "http://auth:3001"
+      AVIATOR_CHAT_BLOCKED_WORDS: ""
+      AVIATOR_CHAT_MIN_INTERVAL_MS: "1500"
+      AVIATOR_CHAT_MUTED_USERS: ""
+      AVIATOR_CURRENCY: "INR"
+      AVIATOR_HISTORY_MAX: "100"
+      AVIATOR_MAX_BET: "1000"
+      AVIATOR_MIN_BET: "1"
+      AVIATOR_REALITY_CHECK_MS: "900000"
+      AVIATOR_V1_STALE_SOCKET_MS: "45000"
+      CDN_BASE_URL: "http://cdn.localhost:9000"
+      CORS_ORIGIN: "http://localhost:5173"
+      CRYPTO_PROVIDER_BASE_URL: "http://crypto-provider.localhost:4010"
+      FIAT_PROVIDER_BASE_URL: "http://fiat-provider.localhost:4011"
+      GAME_URL: "http://game:3003"
+      HISTORY_URL: "http://history:3005"
+      JWT_ACCESS_SECRET: "${JWT_ACCESS_SECRET:?set JWT_ACCESS_SECRET in .env (see .env.example)}"
+      JWT_REFRESH_SECRET: "${JWT_REFRESH_SECRET:?set JWT_REFRESH_SECRET in .env (see .env.example)}"
+      MAX_BET_AMOUNT: "1000000"
+      NODE_ENV: "production"
+      PAYMENT_URL: "http://payment:3006"
+      REDIS_URL: "redis://redis:6379"
+      RESPONSIBLE_GAMING_URL: "http://responsible-gaming:3012"
+      SERVICE_TOKEN: "${SERVICE_TOKEN:?set SERVICE_TOKEN in .env (see .env.example)}"
+      TRUSTED_PROXY_IPS: "127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,fc00::/7,fe80::/10"
+      WALLET_URL: "http://wallet:3002"
+    depends_on:
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3010/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+  referral:
+    image: gp/referral:local
+    restart: unless-stopped
+    networks: [gp]
+    ports: ["3008:3008"]
+    environment:
+      ADMIN_JWT_SECRET: "${ADMIN_JWT_SECRET:?set ADMIN_JWT_SECRET in .env (see .env.example)}"
+      ADMIN_RISK_URL: "http://admin-risk:3011"
+      AUTH_URL: "http://auth:3001"
+      CDN_BASE_URL: "http://cdn.localhost:9000"
+      CORS_ORIGIN: "http://localhost:5173"
+      CRYPTO_PROVIDER_BASE_URL: "http://crypto-provider.localhost:4010"
+      DATABASE_URL: "postgres://gp:${POSTGRES_PASSWORD}@postgres:5432/gp?options=-csearch_path%3Dreferral"
+      FIAT_PROVIDER_BASE_URL: "http://fiat-provider.localhost:4011"
+      GAME_URL: "http://game:3003"
+      HISTORY_URL: "http://history:3005"
+      JWT_ACCESS_SECRET: "${JWT_ACCESS_SECRET:?set JWT_ACCESS_SECRET in .env (see .env.example)}"
+      JWT_REFRESH_SECRET: "${JWT_REFRESH_SECRET:?set JWT_REFRESH_SECRET in .env (see .env.example)}"
+      NODE_ENV: "production"
+      PAYMENT_URL: "http://payment:3006"
+      REDIS_URL: "redis://redis:6379"
+      REFERRAL_MAX_TIERS: "3"
+      REFERRAL_TIER_PERCENTS: "5.00,2.00,0.50"
+      SERVICE_TOKEN: "${SERVICE_TOKEN:?set SERVICE_TOKEN in .env (see .env.example)}"
+      TRUSTED_PROXY_IPS: "127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,fc00::/7,fe80::/10"
+      WALLET_URL: "http://wallet:3002"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3008/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+  responsible-gaming:
+    image: gp/responsible-gaming:local
+    restart: unless-stopped
+    networks: [gp]
+    ports: ["3012:3012"]
+    environment:
+      ADMIN_JWT_SECRET: "${ADMIN_JWT_SECRET:?set ADMIN_JWT_SECRET in .env (see .env.example)}"
+      ADMIN_RISK_URL: "http://admin-risk:3011"
+      ALLOW_OPERATOR_LIMIT_RAISE: "false"
+      AUTH_URL: "http://auth:3001"
+      CDN_BASE_URL: "http://cdn.localhost:9000"
+      CORS_ORIGIN: "http://localhost:5173"
+      CRYPTO_PROVIDER_BASE_URL: "http://crypto-provider.localhost:4010"
+      DATABASE_URL: "postgres://gp:${POSTGRES_PASSWORD}@postgres:5432/gp?options=-csearch_path%3Dresponsible_gaming"
+      DECISION_TTL_SECONDS: "15"
+      DEFAULT_DEPOSIT_LIMIT: "1000"
+      DEFAULT_SESSION_LIMIT_MINUTES: "120"
+      DEFAULT_WEEKLY_LOSS_LIMIT: "2000"
+      DEPOSIT_LIMIT_WINDOW_HOURS: "168"
+      FIAT_PROVIDER_BASE_URL: "http://fiat-provider.localhost:4011"
+      GAME_URL: "http://game:3003"
+      HISTORY_URL: "http://history:3005"
+      JWT_ACCESS_SECRET: "${JWT_ACCESS_SECRET:?set JWT_ACCESS_SECRET in .env (see .env.example)}"
+      JWT_REFRESH_SECRET: "${JWT_REFRESH_SECRET:?set JWT_REFRESH_SECRET in .env (see .env.example)}"
+      MAX_DEPOSIT_AMOUNT: "10000"
+      NODE_ENV: "production"
+      PAYMENT_URL: "http://payment:3006"
+      REDIS_URL: "redis://redis:6379"
+      SERVICE_TOKEN: "${SERVICE_TOKEN:?set SERVICE_TOKEN in .env (see .env.example)}"
+      TRUSTED_PROXY_IPS: "127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,fc00::/7,fe80::/10"
+      WALLET_URL: "http://wallet:3002"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3012/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+  rewards:
+    image: gp/rewards:local
+    restart: unless-stopped
+    networks: [gp]
+    ports: ["3013:3013"]
+    environment:
+      ADMIN_JWT_SECRET: "${ADMIN_JWT_SECRET:?set ADMIN_JWT_SECRET in .env (see .env.example)}"
+      ADMIN_RISK_URL: "http://admin-risk:3011"
+      AUTH_URL: "http://auth:3001"
+      CDN_BASE_URL: "http://cdn.localhost:9000"
+      CORS_ORIGIN: "http://localhost:5173"
+      CRYPTO_PROVIDER_BASE_URL: "http://crypto-provider.localhost:4010"
+      DATABASE_URL: "postgres://gp:${POSTGRES_PASSWORD}@postgres:5432/gp?options=-csearch_path%3Drewards"
+      FIAT_PROVIDER_BASE_URL: "http://fiat-provider.localhost:4011"
+      GAME_URL: "http://game:3003"
+      HISTORY_URL: "http://history:3005"
+      JWT_ACCESS_SECRET: "${JWT_ACCESS_SECRET:?set JWT_ACCESS_SECRET in .env (see .env.example)}"
+      JWT_REFRESH_SECRET: "${JWT_REFRESH_SECRET:?set JWT_REFRESH_SECRET in .env (see .env.example)}"
+      MAX_MONETARY_REWARD: "50"
+      MAX_REWARD_VS_LOSS_LIMIT: "0.1"
+      MONETARY_REWARDS_ENABLED: "false"
+      NODE_ENV: "production"
+      PAYMENT_URL: "http://payment:3006"
+      REDIS_URL: "redis://redis:6379"
+      RESPONSIBLE_GAMING_URL: "http://responsible-gaming:3012"
+      SERVICE_TOKEN: "${SERVICE_TOKEN:?set SERVICE_TOKEN in .env (see .env.example)}"
+      TRUSTED_PROXY_IPS: "127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,fc00::/7,fe80::/10"
+      WALLET_URL: "http://wallet:3002"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3013/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+  tournaments:
+    image: gp/tournaments:local
+    restart: unless-stopped
+    networks: [gp]
+    ports: ["3014:3014"]
+    environment:
+      ADMIN_JWT_SECRET: "${ADMIN_JWT_SECRET:?set ADMIN_JWT_SECRET in .env (see .env.example)}"
+      ADMIN_RISK_URL: "http://admin-risk:3011"
+      AUTH_URL: "http://auth:3001"
+      CDN_BASE_URL: "http://cdn.localhost:9000"
+      CORS_ORIGIN: "http://localhost:5173"
+      CRYPTO_PROVIDER_BASE_URL: "http://crypto-provider.localhost:4010"
+      DATABASE_URL: "postgres://gp:${POSTGRES_PASSWORD}@postgres:5432/gp?options=-csearch_path%3Dtournaments"
+      ENTRY_FEE_CAP: "100"
+      FIAT_PROVIDER_BASE_URL: "http://fiat-provider.localhost:4011"
+      GAME_URL: "http://game:3003"
+      HISTORY_URL: "http://history:3005"
+      JWT_ACCESS_SECRET: "${JWT_ACCESS_SECRET:?set JWT_ACCESS_SECRET in .env (see .env.example)}"
+      JWT_REFRESH_SECRET: "${JWT_REFRESH_SECRET:?set JWT_REFRESH_SECRET in .env (see .env.example)}"
+      MAX_ENTRIES: "10000"
+      NODE_ENV: "production"
+      PAYMENT_URL: "http://payment:3006"
+      PRIZE_TO_STAKE_MINIMUM: "0.5"
+      RATELIMIT_MAX_REQUESTS: "120"
+      RATELIMIT_WINDOW_MS: "60000"
+      REDIS_URL: "redis://redis:6379"
+      RESPONSIBLE_GAMING_URL: "http://responsible-gaming:3012"
+      SERVICE_TOKEN: "${SERVICE_TOKEN:?set SERVICE_TOKEN in .env (see .env.example)}"
+      SETTLE_ATTEMPTS: "3"
+      TRUSTED_PROXY_IPS: "127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,fc00::/7,fe80::/10"
+      WALLET_URL: "http://wallet:3002"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3014/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+  vip:
+    image: gp/vip:local
+    restart: unless-stopped
+    networks: [gp]
+    ports: ["3007:3007"]
+    environment:
+      ADMIN_JWT_SECRET: "${ADMIN_JWT_SECRET:?set ADMIN_JWT_SECRET in .env (see .env.example)}"
+      ADMIN_RISK_URL: "http://admin-risk:3011"
+      AUTH_URL: "http://auth:3001"
+      CDN_BASE_URL: "http://cdn.localhost:9000"
+      CORS_ORIGIN: "http://localhost:5173"
+      CRYPTO_PROVIDER_BASE_URL: "http://crypto-provider.localhost:4010"
+      DATABASE_URL: "postgres://gp:${POSTGRES_PASSWORD}@postgres:5432/gp?options=-csearch_path%3Dvip"
+      FIAT_PROVIDER_BASE_URL: "http://fiat-provider.localhost:4011"
+      GAME_URL: "http://game:3003"
+      HISTORY_URL: "http://history:3005"
+      JWT_ACCESS_SECRET: "${JWT_ACCESS_SECRET:?set JWT_ACCESS_SECRET in .env (see .env.example)}"
+      JWT_REFRESH_SECRET: "${JWT_REFRESH_SECRET:?set JWT_REFRESH_SECRET in .env (see .env.example)}"
+      NODE_ENV: "production"
+      PAYMENT_URL: "http://payment:3006"
+      RATELIMIT_MAX_REQUESTS: "120"
+      RATELIMIT_WINDOW_MS: "60000"
+      REDIS_URL: "redis://redis:6379"
+      SERVICE_TOKEN: "${SERVICE_TOKEN:?set SERVICE_TOKEN in .env (see .env.example)}"
+      TRUSTED_PROXY_IPS: "127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,fc00::/7,fe80::/10"
+      WALLET_URL: "http://wallet:3002"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3007/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+  wallet:
+    image: gp/wallet:local
+    restart: unless-stopped
+    networks: [gp]
+    ports: ["3002:3002"]
+    environment:
+      ADMIN_JWT_SECRET: "${ADMIN_JWT_SECRET:?set ADMIN_JWT_SECRET in .env (see .env.example)}"
+      ADMIN_RISK_URL: "http://admin-risk:3011"
+      AUTH_URL: "http://auth:3001"
+      CDN_BASE_URL: "http://cdn.localhost:9000"
+      CORS_ORIGIN: "https://localhost,http://localhost,http://localhost:5173"
+      CRYPTO_PROVIDER_BASE_URL: "http://crypto-provider.localhost:4010"
+      DATABASE_URL: "postgres://gp:${POSTGRES_PASSWORD}@postgres:5432/gp?options=-csearch_path%3Dwallet"
+      FIAT_PROVIDER_BASE_URL: "http://fiat-provider.localhost:4011"
+      GAME_URL: "http://game:3003"
+      HISTORY_URL: "http://history:3005"
+      JWT_ACCESS_SECRET: "${JWT_ACCESS_SECRET:?set JWT_ACCESS_SECRET in .env (see .env.example)}"
+      JWT_REFRESH_SECRET: "${JWT_REFRESH_SECRET:?set JWT_REFRESH_SECRET in .env (see .env.example)}"
+      NODE_ENV: "production"
+      OPERATOR_WEBHOOK_SECRET: "${OPERATOR_WEBHOOK_SECRET:-}"
+      PAYMENT_URL: "http://payment:3006"
+      RATELIMIT_MAX_REQUESTS: "120"
+      RATELIMIT_WINDOW_MS: "60000"
+      REDIS_URL: "redis://redis:6379"
+      RESPONSIBLE_GAMING_URL: "http://responsible-gaming:3012"
+      SERVICE_TOKEN: "${SERVICE_TOKEN:?set SERVICE_TOKEN in .env (see .env.example)}"
+      TRUSTED_PROXY_IPS: "127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,fc00::/7,fe80::/10"
+      WALLET_URL: "http://wallet:3002"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3002/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+
+  # --- Platform frontends ---------------------------------------------------
+  # Admin dashboard: static SPA on nginx. The documented admin.<domain> host
+  # must reach the dashboard, not admin-risk's JSON API. /v1/admin/* calls are
+  # proxied to the gateway by apps/admin/nginx.conf.
+  admin:
+    build:
+      context: ..
+      dockerfile: apps/admin/Dockerfile
+    image: gp/admin:local
+    restart: unless-stopped
+    networks: [gp]
+    ports: ["5174:80"]
+    depends_on:
+      api-gateway:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1/ >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+
+  # Unified player app: the Aviator crash game and platform features share one
+  # React SPA and one gateway origin. Legacy /api and Socket.IO paths remain
+  # proxied for the compatibility adapter.
+  web:
+    build:
+      context: ..
+      dockerfile: apps/web/Dockerfile
+    image: gp/web:local
+    restart: unless-stopped
+    networks: [gp]
+    ports: ["4173:80"]
+    depends_on:
+      api-gateway:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1/ >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+
+  # Database-adjacent companion. It drives the external Spribe client and has
+  # no listening API of its own. It is an optional tool, not part of the player
+  # app or the normal platform runtime.
+  aviator-bot:
+    build:
+      context: ../tools/aviator-bot
+    image: gp/aviator-bot:local
+    restart: "no"
+    networks: [gp]
+    profiles: ["tools"]
+    environment:
+      BOT_STRATEGY: "${BOT_STRATEGY:-moderate}"
+      BOT_HEADLESS: "${BOT_HEADLESS:-true}"
+      BOT_BASE_URL: "${BOT_BASE_URL:-https://spribe.co/welcome}"
+
+  # Dedicated MySQL for Win2x. Kept separate from the platform's Postgres: the
+  # imported Laravel app speaks MySQL and owns a completely separate schema.
+  mysql:
+    image: mysql:8.0
+    restart: unless-stopped
+    networks: [gp]
+    volumes: [win2x-mysql:/var/lib/mysql]
+    environment:
+      MYSQL_ROOT_PASSWORD: "${WIN2X_DB_ROOT_PASSWORD:-win2xroot}"
+      MYSQL_DATABASE: "${WIN2X_DB_NAME:-win2x}"
+      MYSQL_USER: "${WIN2X_DB_USER:-win2x}"
+      MYSQL_PASSWORD: "${WIN2X_DB_PASSWORD:-win2x}"
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -p${WIN2X_DB_ROOT_PASSWORD:-win2xroot}"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  win2x:
+    build:
+      context: ../apps/win2x
+    image: gp/win2x:local
+    restart: unless-stopped
+    networks: [gp]
+    ports: ["8100:80"]
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      APP_ENV: "${APP_ENV:-local}"
+      APP_DEBUG: "${APP_DEBUG:-true}"
+      APP_URL: "${WIN2X_APP_URL:-http://localhost:8100}"
+      APP_KEY: "${WIN2X_APP_KEY:-}"
+      DB_CONNECTION: mysql
+      DB_HOST: mysql
+      DB_PORT: "3306"
+      DB_DATABASE: "${WIN2X_DB_NAME:-win2x}"
+      DB_USERNAME: "${WIN2X_DB_USER:-win2x}"
+      DB_PASSWORD: "${WIN2X_DB_PASSWORD:-win2x}"
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+      GAME_SERVICE_TOKEN: "${WIN2X_GAME_SERVICE_TOKEN:-}"
+      # Off by default: adminer.php exposes the full database and .env secrets.
+      WIN2X_ADMINER_ENABLED: "${WIN2X_ADMINER_ENABLED:-false}"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1/ >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+
+volumes:
+  pgdata:
+  win2x-mysql:

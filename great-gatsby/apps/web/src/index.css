@@ -1,0 +1,33 @@
+body {
+  margin: 0;
+  font-family: "Montserrat", sans-serif;
+  background-color: #0A0A0A;
+  color: #F5F5DC;
+}
+
+@layer utilities {
+  .text-gatsby-gold {
+    color: #D4AF37;
+  }
+  .bg-gatsby-gold {
+    background-color: #D4AF37;
+  }
+  .text-gatsby-black {
+    color: #0A0A0A;
+  }
+  .bg-gatsby-black {
+    background-color: #0A0A0A;
+  }
+  .text-gatsby-cream {
+    color: #F5F5DC;
+  }
+  .bg-gatsby-cream {
+    background-color: #F5F5DC;
+  }
+  .border-gatsby-gold {
+    border-color: #D4AF37;
+  }
+  .bg-gatsby-artdeco {
+    background-color: #8B0000;
+  }
+}

@@ -1,0 +1,28 @@
+{
+  "name": "@gp/event-bridge",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "src/index.ts",
+  "types": "src/index.ts",
+  "exports": {
+    ".": "./src/index.ts",
+    "./auth.bridge": "./src/auth.bridge.ts",
+    "./state.adapter": "./src/state.adapter.ts"
+  },
+  "scripts": {
+    "lint": "eslint .",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "build": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@gp/shared-types": "workspace:*",
+    "@gp/config": "workspace:*",
+    "socket.io": "4.8.1"
+  },
+  "devDependencies": {
+    "typescript": "5.6.3",
+    "vitest": "2.1.5"
+  }
+}

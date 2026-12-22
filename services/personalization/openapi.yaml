@@ -1,0 +1,187 @@
+openapi: 3.0.3
+info:
+  title: GP Personalization Service
+  version: 0.1.0
+  description: |
+    Player-owned preferences and a minimal, allowlisted activity-event stream.
+
+    ## What this is not
+
+    There is no AI or semantic inference here. Recommendations are deterministic
+    rules over choices the player made and the public game catalogue. No sensitive
+    attributes, credentials, payment data, bet outcomes or search text are stored.
+    Player routes take identity only from the gateway-injected `x-user-id` header;
+    a user id in the request body is rejected by the strict schemas.
+
+    Analytics is exposed only to authorized admins through the gateway's admin
+    proxy, which enforces RBAC and writes an audit entry.
+servers:
+  - url: http://localhost:3023
+tags:
+  - name: preferences
+    description: Player-owned settings
+  - name: events
+    description: Minimal activity events
+  - name: internal
+    description: Service-to-service operations
+paths:
+  /health:
+    get:
+      summary: Liveness
+      operationId: personalizationHealth
+      tags: [internal]
+      responses:
+        "200":
+          description: Process is up
+  /v1/personalization/preferences:
+    get:
+      summary: Read the caller's preferences
+      operationId: getPreferences
+      tags: [preferences]
+      security:
+        - playerBearer: []
+      responses:
+        "200":
+          description: Preferences (defaults for a player who never chose any)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PreferencesResponse"
+        "401":
+          description: Missing or invalid user context
+    patch:
+      summary: Update the caller's preferences
+      operationId: patchPreferences
+      tags: [preferences]
+      security:
+        - playerBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PreferencesPatch"
+      responses:
+        "200":
+          description: Updated preferences
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PreferencesResponse"
+        "400":
+          description: Unknown or invalid field
+  /v1/personalization/events:
+    post:
+      summary: Record a minimal activity event
+      operationId: recordActivityEvent
+      tags: [events]
+      security:
+        - playerBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ActivityEvent"
+      responses:
+        "200":
+          description: Event recorded
+        "400":
+          description: Event failed validation
+        "429":
+          description: Per-player event budget exhausted
+  /v1/personalization/data:
+    delete:
+      summary: Erase this service's data for the caller
+      operationId: deletePersonalizationData
+      tags: [preferences]
+      security:
+        - playerBearer: []
+      responses:
+        "200":
+          description: Data deleted
+components:
+  securitySchemes:
+    playerBearer:
+      type: http
+      scheme: bearer
+      description: Gateway-validated player token; identity is forwarded as x-user-id.
+  schemas:
+    PreferencesPatch:
+      type: object
+      additionalProperties: false
+      properties:
+        theme:
+          type: string
+          enum: [dark, light, system]
+        language:
+          type: string
+          enum: [en, hi, te]
+        region:
+          type: string
+          pattern: "^[A-Z]{2}(-[A-Z0-9]{2,4})?$"
+        themeIntensity:
+          type: string
+          enum: [subtle, standard, immersive]
+        animationIntensity:
+          type: string
+          enum: [system, reduced, full]
+        dashboardDensity:
+          type: string
+          enum: [compact, standard, spacious]
+        accent:
+          type: string
+          enum: [cyan, purple, pink, gold]
+        favoriteGames:
+          type: array
+          maxItems: 50
+          items:
+            type: string
+            pattern: "^[a-z0-9_-]{1,32}$"
+        favoriteCategories:
+          type: array
+          maxItems: 5
+          items:
+            type: string
+            enum: [Crash, Table, Slots, Classic, Other]
+        personalizationEnabled:
+          type: boolean
+        recommendationsEnabled:
+          type: boolean
+    ActivityEvent:
+      type: object
+      additionalProperties: false
+      required: [type]
+      properties:
+        type:
+          type: string
+          enum: [page_view, game_view, favorite_change, dashboard_change, search, preference_update, feature_engagement]
+        path:
+          type: string
+          pattern: "^/[a-zA-Z0-9/_:-]*$"
+        gameCode:
+          type: string
+          pattern: "^[a-z0-9_-]{1,32}$"
+        category:
+          type: string
+          enum: [Crash, Table, Slots, Classic, Other]
+        resultCount:
+          type: integer
+          minimum: 0
+        featureId:
+          type: string
+          pattern: "^[a-z0-9_-]{1,48}$"
+    PreferencesResponse:
+      type: object
+      required: [request_id, success, data]
+      properties:
+        request_id:
+          type: string
+        success:
+          type: boolean
+        data:
+          type: object
+          properties:
+            preferences:
+              type: object
+              description: Full validated preference record

@@ -1,0 +1,75 @@
+PROPRIETARY SOFTWARE LICENSE AGREEMENT
+
+Copyright (c) 2026 GP Platform. All rights reserved.
+
+NOTICE: This software is proprietary and confidential. It is not licensed for
+use, copying, modification, distribution, sublicensing, or publication except as
+expressly permitted in a separate written agreement with the copyright holder.
+
+1. OWNERSHIP AND SCOPE
+   All source code, build artefacts, configuration, documentation, schemas,
+   migrations, test fixtures, and detection tooling in this repository
+   (the "Software") are the exclusive property of the copyright holder. No
+   rights are granted except those expressly stated here.
+
+2. RESTRICTIONS
+   Except under a separate written agreement, you may not:
+   a. use the Software, in whole or in part, other than for the internal
+      evaluation or authorised operation of the Software's own services;
+   b. copy, reproduce, or republish the Software in any medium or form;
+   c. modify, adapt, translate, or create derivative works of the Software;
+   d. reverse engineer, decompile, or disassemble the Software except to the
+      extent that restriction is prohibited by applicable law;
+   e. sublicense, rent, lease, lend, sell, or otherwise transfer the Software;
+   f. remove, alter, or obscure any proprietary notice, or any audit log,
+      session-binding, or compliance control in the Software;
+   g. use the Software, or any derivative of it, in a manner that breaches
+      applicable law, including any gambling, gaming, payments, or financial
+      services regulation applicable to your jurisdiction or to the Software's
+      operation.
+
+3. AUDIT AND COMPLIANCE INTEGRITY
+   The Software contains integrity controls that are load-bearing for any
+   authorised operation, including tamper-evident audit logging, session
+   binding, and deterministic event sourcing. Specifically prohibited, and
+   independently actionable without limitation:
+   a. the introduction of synthetic, fabricated, or simulated activity into any
+      production ledger, audit trail, or compliance record;
+   b. the masking, alteration, or suppression of transaction, session, or audit
+      records in any production environment;
+   c. the circumvention of rate limits, access controls, or session bindings for
+      the purpose of concealing activity, evading monitoring, or misrepresenting
+      system state.
+   The detection and red-team tooling in this repository (tools/detection) is
+   provided solely to evaluate and strengthen these controls. It is not
+   authorised for use against the Software in production.
+
+4. CONFIDENTIALITY
+   The Software and this agreement are confidential. You may not disclose the
+   Software, in whole or in part, to any third party without prior written
+   consent from the copyright holder.
+
+5. TERMINATION
+   Any unauthorised use or distribution terminates this agreement immediately
+   and without notice, and obliges you to delete all copies and cease use.
+
+6. DISCLAIMER OF WARRANTY
+   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+   IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+   FITNESS FOR A PARTICULAR PURPOSE, AND NONINFRINGEMENT.
+
+7. LIMITATION OF LIABILITY
+   TO THE MAXIMUM EXTENT PERMITTED BY LAW, IN NO EVENT SHALL THE COPYRIGHT
+   HOLDER BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+   CONSEQUENTIAL DAMAGES, OR FOR ANY LOSS OF PROFITS, REVENUE, DATA, OR GOODWILL,
+   ARISING IN ANY WAY OUT OF THE USE OF THE SOFTWARE.
+
+8. GOVERNING LAW
+   This agreement is governed by the laws applicable at the copyright holder's
+   principal place of business, without regard to conflict-of-law provisions.
+
+9. AUTHORISED OPERATION
+   The Software is intended for operation only by, or under the written
+   authority of, entities holding the licences required to provide the services
+   the Software implements in their jurisdiction. Operating the Software without
+   the required licences is prohibited by clause 2(g).
