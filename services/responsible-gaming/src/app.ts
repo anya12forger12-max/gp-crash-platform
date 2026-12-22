@@ -169,9 +169,11 @@ export async function buildResponsibleGamingService(opts: BuildOptions) {
    */
   const revokeUserSessions = async (userId: string): Promise<void> => {
     const url = `${env.AUTH_URL.replace(/\/$/, "")}/internal/users/${encodeURIComponent(userId)}/logout-all`;
+    // No body: claiming `content-type: application/json` made Fastify reject
+    // the call with 400 (empty JSON body), so revocation never happened.
     const res = await (opts.fetchImpl ?? fetch)(url, {
       method: "POST",
-      headers: { "content-type": "application/json", "x-service-token": env.SERVICE_TOKEN },
+      headers: { "x-service-token": env.SERVICE_TOKEN },
       signal: AbortSignal.timeout(3000),
     });
     if (!res.ok) throw new Error(`Auth session revocation returned ${res.status}`);
