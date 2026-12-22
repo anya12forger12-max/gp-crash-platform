@@ -99,7 +99,9 @@ describe("chat service", () => {
     const sent = await app.inject({
       method: "POST",
       url: "/v1/chat/rooms/lobby/messages",
-      headers: { authorization: `Bearer ${token}` },
+      // The gateway verifies the bearer and injects x-user-id; the service takes
+      // the author from that header (it used to read claims auth never mints).
+      headers: { authorization: `Bearer ${token}`, "x-user-id": userId },
       // the room is named in the body as well as in the path
       payload: { room: "lobby", content: "hello from the integration suite" },
     });
@@ -114,7 +116,7 @@ describe("chat service", () => {
     const messages = listed.json().messages as Array<{ content: string; user_id: string }>;
     expect(messages.length).toBe(1);
     expect(messages[0]?.content).toBe("hello from the integration suite");
-    // the author comes from the token, never from the request body
+    // the author comes from the gateway identity header, never from the request body
     expect(messages[0]?.user_id).toBe(userId);
   });
 });
