@@ -18,12 +18,6 @@ import { useGameStore } from "./lib/store";
 import { ConsentModal, useAdConsent } from "./components/ad";
 import { AccountControls } from "./components/AccountControls";
 import {
-  requestPermission,
-  listenForNotifications,
-  configureNotificationChannels,
-  buildNotificationPayload,
-  getChannelIdForType,
-  PushType,
   isNativePlatform,
   isNativePushAvailable,
   hasSeenPushPrimer,
@@ -32,7 +26,9 @@ import {
   getPushCopy,
   type PushMeta,
   enableNativePush,
+  initializeNativePush,
   markPushPrimerSeen,
+  getPushPrefs,
 } from "./lib/push";
 
 /* ========================================================================

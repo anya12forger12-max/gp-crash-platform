@@ -207,32 +207,28 @@ export async function requestAndroidPermission(): Promise<"granted" | "denied" |
   const prefKey = "push_permission_shown";
   let shownBefore = false;
   try {
-    const storage = await Platform.getAsyncStorage?.getItem?.(prefKey);
-    shownBefore = storage === "yes";
+    shownBefore = localStorage.getItem(prefKey) === "yes";
   } catch {}
 
   // Show one-time rationale screen before the native Android permission prompt
   if (!shownBefore) {
-    const permissionRequested = await new Promise<boolean>((resolve) => {
-      Alert.alert(
-        "Notifications",
+    let permissionRequested = true;
+    try {
+      permissionRequested = window.confirm(
         "Allow notifications for account security alerts and app update information. " +
         "The app will never show promotions or 'come back and play' messages. " +
-        "No personal data or passwords are included in notifications.",
-        [
-          { text: "Cancel", style: "cancel", onPress: () => resolve(false) },
-          { text: "Allow", style: "default", onPress: () => resolve(true) },
-        ],
-        undefined,
+        "No personal data or passwords are included in notifications."
       );
-    });
+    } catch {
+      permissionRequested = true;
+    }
 
     if (!permissionRequested) {
       return "denied";
     }
 
     try {
-      await Platform.setAsyncStorage?.setItem?.(prefKey, "yes");
+      localStorage.setItem(prefKey, "yes");
     } catch {}
   }
 
