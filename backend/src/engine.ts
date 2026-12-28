@@ -1625,6 +1625,8 @@ export class GameEngine extends EventEmitter {
     return {
       t: "snapshot",
       serverTime: Date.now(),
+      playerId,
+      operatorId,
       round: {
         id: room.currentRound ?? "",
         state: room.state,

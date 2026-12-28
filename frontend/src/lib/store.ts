@@ -143,11 +143,19 @@ interface GameStoreSlice {
   hasAcceptedAge: boolean;
 }
 
-const DEFAULT_TERMS: GameStoreSlice = {
-  hasAcceptedTerms: false,
-  hasAcceptedPrivacy: false,
-  hasAcceptedAge: false,
-};
+function readTermsState(): GameStoreSlice {
+  try {
+    return {
+      hasAcceptedTerms: localStorage.getItem("aviator_terms") !== null,
+      hasAcceptedPrivacy: localStorage.getItem("aviator_privacy") !== null,
+      hasAcceptedAge: localStorage.getItem("aviator_age") !== null,
+    };
+  } catch {
+    return { hasAcceptedTerms: false, hasAcceptedPrivacy: false, hasAcceptedAge: false };
+  }
+}
+
+const DEFAULT_TERMS: GameStoreSlice = readTermsState();
 
 const pendingTimers = new Map<string, ReturnType<typeof setTimeout>>();
 let toastSeq = 0;
@@ -249,6 +257,8 @@ export const useGameStore = create<GameStore>((set, get) => ({
         };
         set({
           serverOffsetMs: offset,
+          playerId: frame.playerId ?? s.playerId,
+          operatorId: frame.operatorId ?? s.operatorId,
           roundId: frame.round.id,
           state: frame.round.state,
           seedHash: frame.round.seedHash,

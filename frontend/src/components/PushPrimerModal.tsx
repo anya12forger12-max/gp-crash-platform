@@ -1,3 +1,6 @@
+import { useState } from "react";
+import { getPushPrefs, setPushPrefs, type PushPreferences } from "../lib/push";
+
 export function PushPrimerModal({
   onAllow,
   onDecline,
@@ -5,6 +8,13 @@ export function PushPrimerModal({
   onAllow: () => void;
   onDecline: () => void;
 }) {
+  const [prefs, setPrefs] = useState<PushPreferences>(() => getPushPrefs());
+
+  const update = (next: PushPreferences) => {
+    setPushPrefs(next);
+    setPrefs(next);
+  };
+
   return (
     <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onDecline()}>
       <div className="modal" role="dialog" aria-modal="true" aria-label="Enable push notifications">
@@ -18,11 +28,21 @@ export function PushPrimerModal({
           There are no promotions or "come back and play" messages, and no passwords, codes or
           personal data are included.
         </p>
-        <label style={{ fontSize: 14, color: "var(--text)" }}>
-          <input type="checkbox" defaultChecked readOnly /> App updates
+        <label style={{ fontSize: 14, color: "var(--text)", width: "auto", margin: "8px 0" }}>
+          <input
+            type="checkbox"
+            checked={prefs.appUpdates}
+            onChange={(e) => update({ ...prefs, appUpdates: e.target.checked })}
+            style={{ width: "auto", marginRight: 8 }}
+          /> App updates
         </label>
-        <label style={{ fontSize: 14, color: "var(--text)" }}>
-          <input type="checkbox" defaultChecked readOnly /> Account security alerts
+        <label style={{ fontSize: 14, color: "var(--text)", width: "auto", margin: "8px 0" }}>
+          <input
+            type="checkbox"
+            checked={prefs.accountSecurity}
+            onChange={(e) => update({ ...prefs, accountSecurity: e.target.checked })}
+            style={{ width: "auto", marginRight: 8 }}
+          /> Account security alerts
         </label>
         <p style={{ fontSize: 12, color: "var(--text-muted)" }}>
           You can change both switches later in the notifications settings.
@@ -35,4 +55,3 @@ export function PushPrimerModal({
     </div>
   );
 }
-

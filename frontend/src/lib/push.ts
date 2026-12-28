@@ -274,6 +274,15 @@ let pushEventHandlers: PushEventHandlers = {};
 const seenReceive = new Set<string>();
 const seenTap = new Set<string>();
 let nativePushInitialized = false;
+let nativePushTokenRegistered = false;
+let activePushIdentity: { playerId: string; prefs: PushPreferences } | null = null;
+
+function setActivePushIdentity(playerId: string, prefs?: PushPreferences): void {
+  activePushIdentity = {
+    playerId,
+    prefs: prefs ?? activePushIdentity?.prefs ?? getPushPrefs(),
+  };
+}
 
 export function setPushHandlers(handlers: PushEventHandlers): void {
   pushEventHandlers = handlers;
@@ -296,6 +305,7 @@ async function registerPushToken(playerId: string, token: string, prefs: PushPre
       accountSecurity: prefs.accountSecurity,
     });
     setPushToken(token);
+    nativePushTokenRegistered = true;
   } catch (err) {
     // Registration is best-effort; retry on the next app start.
     console.warn("Failed to register push token with the server", err instanceof Error ? err.message : undefined);
@@ -303,6 +313,7 @@ async function registerPushToken(playerId: string, token: string, prefs: PushPre
 }
 
 async function ensureNativePush(options: NativeSetupOptions): Promise<void> {
+  setActivePushIdentity(options.playerId, options.prefs);
   if (nativePushInitialized) return;
   nativePushInitialized = true;
   await configureNotificationChannels();
@@ -329,7 +340,8 @@ async function ensureNativePush(options: NativeSetupOptions): Promise<void> {
     const perm = await requestAndroidPermission();
     if (perm !== "granted") return;
     void PushNotifications.addListener("registration", (token: { value: string }) => {
-      void registerPushToken(options.playerId, token.value, options.prefs ?? getPushPrefs());
+      const identity = activePushIdentity ?? { playerId: options.playerId, prefs: getPushPrefs() };
+      void registerPushToken(identity.playerId, token.value, identity.prefs);
     });
     await PushNotifications.register();
   } catch {
@@ -350,10 +362,54 @@ export async function initializeNativePush(options: NativeSetupOptions): Promise
 /** Enable native push for the current player (used by NotificationCenter). */
 export async function enableNativePush(playerId: string): Promise<PushResult> {
   if (!isNativePushAvailable()) return "unsupported";
+  setActivePushIdentity(playerId);
   const perm = await requestAndroidPermission();
   if (perm !== "granted") return "denied";
   await initializeNativePush({ playerId });
   return "enabled";
+}
+
+/**
+ * Re-bind an existing push registration (web subscription or FCM token) to
+ * the given player id after an identity change (sign-in / sign-out).
+ * Idempotent: safe to call on every identity transition.
+ */
+export async function syncPushIdentity(playerId: string): Promise<void> {
+  setActivePushIdentity(playerId);
+  if (isNativePushAvailable()) {
+    const token = getPushToken();
+    if (token) {
+      await registerPushToken(playerId, token, getPushPrefs());
+      return;
+    }
+    // A token was registered before but is now absent (e.g. logout): ask the
+    // plugin to (re)register under the new id, if it ever did.
+    if (nativePushTokenRegistered && nativePushInitialized) {
+      try {
+        await PushNotifications.register();
+      } catch {
+        /* permission denied or unavailable */
+      }
+    }
+    return;
+  }
+  // Web: re-subscribe the existing service-worker subscription to the new player.
+  if (webPushSupported()) {
+    try {
+      const reg = await navigator.serviceWorker.getRegistration("/sw.js");
+      const sub = await reg?.pushManager.getSubscription();
+      const json = sub?.toJSON();
+      if (json?.keys?.p256dh && json.keys?.auth) {
+        await postJson("/v1/push/subscribe", {
+          playerId,
+          endpoint: sub!.endpoint,
+          keys: { p256dh: json.keys.p256dh, auth: json.keys.auth },
+        });
+      }
+    } catch {
+      /* best-effort rebinding */
+    }
+  }
 }
 
 /** Update the two category switches for a registered device. */
@@ -371,9 +427,11 @@ export async function updatePushPreferences(playerId: string, prefs: PushPrefere
 /** Remove the stored device token (logout / account deletion). */
 export async function unregisterPushToken(playerId: string): Promise<void> {
   const token = getPushToken();
-  if (!token) return;
-  await postJson("/v1/push/device/unregister", { playerId, token }).catch(() => undefined);
+  if (token) {
+    await postJson("/v1/push/device/unregister", { playerId, token }).catch(() => undefined);
+  }
   setPushToken(null);
+  nativePushTokenRegistered = false;
 }
 
 /* ---------- web push ---------- */
@@ -400,10 +458,14 @@ async function enableWebPushImpl(playerId: string): Promise<PushResult> {
     userVisibleOnly: true,
     applicationServerKey: urlBase64ToUint8Array(config.data.vapidPublicKey) as unknown as BufferSource,
   });
+  const json = subscription.toJSON();
+  const p256dh = json.keys?.p256dh;
+  const auth = json.keys?.auth;
+  if (!p256dh || !auth) return "error";
   await postJson("/v1/push/subscribe", {
     playerId,
     endpoint: subscription.endpoint,
-    keys: { p256dh: subscription.getKey("p256dh")!, auth: subscription.getKey("auth")! },
+    keys: { p256dh, auth },
   });
   return "enabled";
 }

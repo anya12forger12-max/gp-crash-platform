@@ -7,6 +7,9 @@ export type BetPanel = 1 | 2;
 export interface SnapshotFrame {
   t: "snapshot";
   serverTime: number;
+  /** Server-derived identity (authoritative when an idToken was presented). */
+  playerId?: string;
+  operatorId?: string;
   round: {
     id: string;
     state: AviatorState;

@@ -119,62 +119,66 @@ export function TermsModal({ onClose }: { onClose: () => void }) {
     if (hasAcceptedAge) localStorage.setItem("aviator_age", version);
   }, [hasAcceptedTerms, hasAcceptedPrivacy, hasAcceptedAge, version]);
 
-  // If already accepted, close the modal after a brief delay so the user
-  // can read the content, then hide it programatically.
+  const allAccepted = hasAcceptedTerms && hasAcceptedPrivacy && hasAcceptedAge;
+
+  // Close automatically once all three are accepted.
   useEffect(() => {
-    if (hasAcceptedTerms && hasAcceptedPrivacy && hasAcceptedAge) {
-      const timer = setTimeout(onClose, 500);
+    if (allAccepted) {
+      const timer = setTimeout(onClose, 300);
       return () => clearTimeout(timer);
     }
-  }, [hasAcceptedTerms, hasAcceptedPrivacy, hasAcceptedAge, onClose]);
+  }, [allAccepted, onClose]);
 
   return (
-    <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="modal" tabIndex={-1} ref={ref} role="dialog" aria-label="Terms & conditions">
+    <div className="modal-backdrop" onMouseDown={(e) => { if (allAccepted && e.target === e.currentTarget) onClose(); }}>
+      <div className="modal" tabIndex={-1} ref={ref} role="dialog" aria-modal="true" aria-label="Terms & conditions">
         <div className="close-row">
           <h2>Terms & Conditions</h2>
-          <button className="modal-close" onClick={onClose} aria-label="Close">×</button>
+          {allAccepted && <button className="modal-close" onClick={onClose} aria-label="Close">×</button>}
         </div>
 
         <p style={{ fontSize: 13, lineHeight: 1.5, color: "var(--text-muted)", marginBottom: 12 }}>
-          By clicking "I Agree" you confirm that you:
+          By continuing, you confirm that:
         </p>
 
-        <ul style={{ fontSize: 13, lineHeight: 1.5, color: "var(--text-muted)", marginBottom: 12, marginTop: 4 }}>
-          <li style={{ marginBottom: 6 }}>
-            <strong>you are at least 18 years old</strong> (age limit acceptance);
+        <ul style={{ fontSize: 13, lineHeight: 1.5, color: "var(--text-muted)", marginBottom: 16, marginTop: 4, paddingLeft: 18 }}>
+          <li style={{ marginBottom: 8 }}>
+            <strong>You are at least 18 years old.</strong>
           </li>
-          <li style={{ marginBottom: 6 }}>
-            <strong>you have read and accept the Terms of Service</strong>;
+          <li style={{ marginBottom: 8 }}>
+            <strong>You accept the Terms of Service.</strong>
           </li>
-          <li style={{ marginBottom: 6 }}>
-            <strong>you have read and accept the Privacy Policy</strong>;
+          <li style={{ marginBottom: 8 }}>
+            <strong>You accept the Privacy Policy.</strong>
           </li>
         </ul>
-      </div>
 
-      <div style={{ marginTop: 20, display: "flex", justifyContent: "flex-end" }}>
-        <button
-          className="action-btn"
-          style={{ width: "120px" }}
-          onClick={handleAcceptTerms}
-        >
-          I Agree (Terms)
-        </button>
-        <button
-          className="action-btn"
-          style={{ width: "120px", marginLeft: 8 }}
-          onClick={handleAcceptPrivacy}
-        >
-          I Agree (Privacy)
-        </button>
-        <button
-          className="action-btn"
-          style={{ width: "120px", marginLeft: 8 }}
-          onClick={handleAcceptAge}
-        >
-          I Agree (Age)
-        </button>
+        <div style={{ display: "flex", gap: 8, justifyContent: "flex-end", flexWrap: "wrap" }}>
+          <button
+            className="action-btn"
+            onClick={handleAcceptAge}
+            aria-pressed={hasAcceptedAge}
+          >
+            {hasAcceptedAge ? "Age confirmed" : "I am 18+"}
+          </button>
+          <button
+            className="action-btn"
+            onClick={handleAcceptTerms}
+            aria-pressed={hasAcceptedTerms}
+          >
+            {hasAcceptedTerms ? "Terms accepted" : "Accept Terms"}
+          </button>
+          <button
+            className="action-btn"
+            onClick={handleAcceptPrivacy}
+            aria-pressed={hasAcceptedPrivacy}
+          >
+            {hasAcceptedPrivacy ? "Privacy accepted" : "Accept Privacy"}
+          </button>
+        </div>
+        <p style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 12 }}>
+          All three confirmations are required before using the app.
+        </p>
       </div>
     </div>
   );

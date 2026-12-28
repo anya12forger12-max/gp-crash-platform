@@ -12,7 +12,7 @@ import { NotificationCenter } from "./components/NotificationCenter";
 import { Toasts } from "./components/Toasts";
 import { PushPrimerModal } from "./components/PushPrimerModal";
 import { connect, disconnect } from "./lib/socket";
-import { getFirebaseIdToken, onFirebaseUser } from "./lib/firebase";
+import { getFirebaseIdToken, onFirebaseUser, firebaseEnabled } from "./lib/firebase";
 import { useT } from "./lib/use-t";
 import { useGameStore } from "./lib/store";
 import { ConsentModal, useAdConsent } from "./components/ad";
@@ -29,6 +29,7 @@ import {
   initializeNativePush,
   markPushPrimerSeen,
   getPushPrefs,
+  syncPushIdentity,
 } from "./lib/push";
 
 /* ========================================================================
@@ -66,6 +67,7 @@ function getPushPrefsSafe(): ReturnType<typeof getPushPrefs> {
 
 export default function App() {
   const connected = useGameStore((s) => s.connected);
+  const playerId = useGameStore((s) => s.playerId);
   const { t } = useT();
   const hasAcceptedAll = useGameStore(
     (s) => s.hasAcceptedTerms && s.hasAcceptedPrivacy && s.hasAcceptedAge,
@@ -75,31 +77,43 @@ export default function App() {
   const { consentGiven, giveConsent, withdrawConsent } = useAdConsent();
 
   // Connect once: Firebase token when configured, sandbox identity otherwise.
+  // Reconnect when a real (non-anonymous) user signs in/out so the WS session
+  // binds to the correct identity. Anonymous Firebase users keep the demo id.
   useEffect(() => {
     let cancelled = false;
-    getFirebaseIdToken()
-      .catch(() => null)
-      .then((idToken) => {
-        if (cancelled) return;
-        connect({ ...PLAYER, idToken: idToken ?? undefined });
-      });
+    let lastKey: string | null = null;
+
+    const connectAs = async (user: { uid: string; isAnonymous: boolean } | null) => {
+      const idToken = await getFirebaseIdToken().catch(() => null);
+      if (cancelled) return;
+      const real = Boolean(user && !user.isAnonymous);
+      const playerId = real && user ? user.uid : PLAYER.playerId;
+      useGameStore.getState().setIdentity({ playerId, operatorId: PLAYER.operatorId });
+      disconnect();
+      connect({ ...PLAYER, playerId, idToken: idToken ?? undefined });
+    };
+
+    if (!firebaseEnabled) {
+      connect({ ...PLAYER });
+      return () => {
+        cancelled = true;
+        disconnect();
+      };
+    }
+
+    const unsub = onFirebaseUser((user) => {
+      if (cancelled) return;
+      const real = Boolean(user && !user.isAnonymous);
+      const key = real && user ? `real:${user.uid}` : "demo";
+      if (lastKey === key) return;
+      lastKey = key;
+      void connectAs(user ? { uid: user.uid, isAnonymous: user.isAnonymous } : null);
+    });
     return () => {
       cancelled = true;
+      unsub();
       disconnect();
     };
-  }, []);
-
-  // Real (email/password) sign-in: set the identity used by push registration
-  // and the notification center. Anonymous/demo users keep the sandbox id.
-  useEffect(() => {
-    const unsub = onFirebaseUser((user) => {
-      if (!user) return;
-      useGameStore.getState().setIdentity({
-        playerId: user.uid,
-        operatorId: import.meta.env.VITE_OPERATOR_ID ?? "op_default",
-      });
-    });
-    return unsub;
   }, []);
 
   // Push priming: show a short explanation before the Android permission
@@ -141,6 +155,13 @@ export default function App() {
     void initializeNativePush({ playerId, prefs: getPushPrefsSafe() });
   }, []);
 
+  // Keep push registration bound to the active identity (demo -> real sign-in,
+  // real -> sign-out, or server-derived snapshot identity).
+  useEffect(() => {
+    if (!playerId) return;
+    void syncPushIdentity(playerId);
+  }, [playerId]);
+
   // When the primer allows, request permission and register the token.
   const handlePushPrimerAllow = async () => {
     markPushPrimerSeen();
@@ -153,6 +174,7 @@ export default function App() {
   };
 
   const handlePushPrimerDecline = () => {
+    markPushPrimerSeen();
     try {
       localStorage.setItem("aviator_push_primer_declined", "yes");
     } catch {
@@ -163,34 +185,40 @@ export default function App() {
 
   return (
     <div className="app">
-      <Header
-        onOpenRules={() => setModal("rules")}
-        onOpenFairness={() => setModal("fairness")}
-        onOpenAdmin={() => setModal("admin")}
-        onOpenNotifications={() => setModal("notifications")}
-      />
+      <div className="app-top">
+        <Header
+          onOpenRules={() => setModal("rules")}
+          onOpenFairness={() => setModal("fairness")}
+          onOpenAdmin={() => setModal("admin")}
+          onOpenNotifications={() => setModal("notifications")}
+        />
 
-      {hasAcceptedAll && <AccountControls />}
+        {hasAcceptedAll && (
+          <div className="account-bar">
+            <AccountControls />
+          </div>
+        )}
+      </div>
 
       <div className="layout">
-        {!connected && <div className="offline-banner">{t("app.reconnecting")}</div>}
-        <HistoryStrip />
+        <div className="col-main">
+          {!connected && <div className="offline-banner">{t("app.reconnecting")}</div>}
+          <HistoryStrip />
 
-        <div className="game-stage">
-          <GameCanvas />
-          <RoundStatus />
-        </div>
-
-        <div className="bet-panels">
-          <BetPanel panel={1} />
-          <BetPanel panel={2} />
-        </div>
-
-        <div className="mobile-only" style={{ display: "contents" }}>
-          <div className="layout-mobile">
-            <BetsFeed />
-            <Chat />
+          <div className="game-stage">
+            <GameCanvas />
+            <RoundStatus />
           </div>
+
+          <div className="bet-panels">
+            <BetPanel panel={1} />
+            <BetPanel panel={2} />
+          </div>
+        </div>
+
+        <div className="col-left">
+          <BetsFeed />
+          <Chat />
         </div>
       </div>
 

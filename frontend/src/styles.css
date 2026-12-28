@@ -47,8 +47,21 @@ input { font-family: inherit; }
    ================================================================ */
 .app {
   display: grid;
-  grid-template-rows: 56px 1fr;
+  grid-template-rows: auto 1fr;
   height: 100%;
+}
+
+.app-top {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.account-bar {
+  background: var(--bg-panel);
+  border-bottom: 1px solid var(--border);
+  padding: 6px 16px;
+  overflow-x: auto;
 }
 
 /* ---------- Header ---------- */
@@ -116,20 +129,34 @@ input { font-family: inherit; }
 }
 
 /* ---------- Main grid ---------- */
+/* Desktop: 320px left feed/chat column beside the main game column. */
 .layout {
   display: grid;
   grid-template-columns: 320px 1fr;
+  grid-template-rows: 1fr;
   gap: 12px;
   padding: 12px;
   min-height: 0;
   overflow: hidden;
 }
 
-.col-left, .col-main { display: flex; flex-direction: column; gap: 12px; min-height: 0; overflow: hidden; }
+.col-left, .col-main {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
 
+.col-left { grid-column: 1; grid-row: 1; }
+.col-main { grid-column: 2; grid-row: 1; }
+
+/* Below 1024px: history -> canvas -> bet panels -> feed/chat, scrolling as one column. */
 @media (max-width: 1024px) {
-  .layout { grid-template-columns: 1fr; grid-template-rows: auto auto; overflow-y: auto; }
-  .col-left { display: none; }
+  .layout { display: flex; flex-direction: column; overflow-y: auto; }
+  .col-main { order: 1; overflow: visible; flex-shrink: 0; }
+  .col-left { order: 2; overflow: visible; min-height: 360px; flex-shrink: 0; }
 }
 
 /* ---------- Panels ---------- */
