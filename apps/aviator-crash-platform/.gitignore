@@ -1,0 +1,16 @@
+.env
+.env.local
+node_modules/
+**/node_modules/
+**/dist/
+backend/data/
+frontend/tsconfig.tsbuildinfo
+certs/
+*.log
+.DS_Store
+
+# Firebase service credentials (never commit)
+android/app/google-services.json
+
+# Generated Capacitor web assets (copy of frontend/dist)
+www/

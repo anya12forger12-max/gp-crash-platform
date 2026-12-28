@@ -1,0 +1,14 @@
+node_modules
+dist
+data
+coverage
+test
+smoke.mjs
+.env
+.env.*
+!.env.example
+.git
+.gitignore
+*.log
+Dockerfile
+.dockerignore

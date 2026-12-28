@@ -4,35 +4,24 @@ import { Fragment, useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { Money, OfflineBanner, Avatar, useEscape, useFocusTrap, useScrollLock } from "@gp/ui";
 import {
-  Home,
-  Plane,
-  Wallet as WalletIcon,
-  History,
-  Menu as MenuIcon,
-  LogOut,
-  User as UserIcon,
-  LifeBuoy,
-  Disc,
-  Bell,
-  ShieldCheck,
-  Gift,
-  Trophy,
-  Settings,
-  Crown,
-  Heart,
-  Moon,
-  Sun,
-  Compass,
-  Coins,
   ChevronRight,
+  Coins,
+  Compass,
+  History,
+  Home,
+  LogOut,
+  Menu as MenuIcon,
+  Moon,
+  Plane,
   Search,
-  Sparkles,
+  Sun,
+  Wallet as WalletIcon,
   X,
-  BadgeCheck,
 } from "lucide-react";
 import type { RootState, AppDispatch } from "../app/store.js";
 import { connectivityChanged, themeChanged } from "../app/store.js";
 import { NotificationBell } from "./notification-bell.js";
+import { OnboardingGate } from "../features/onboarding/onboarding-screen.js";
 import { NotificationPanel } from "./notification-panel.js";
 import { CommandPalette } from "./command-palette.js";
 import { exitApp, onBackButton, setStatusBarStyle } from "../lib/native-bridge.js";
@@ -41,6 +30,7 @@ import { logoutSession } from "../lib/logout.js";
 import { prefetchRoute } from "../app/route-prefetch.js";
 import { routeLabel } from "../app/environments.js";
 import { SITE_NAVIGATION } from "../app/site-navigation.js";
+import { SIDEBAR_GROUPS } from "../app/feature-registry.js";
 import { MotionPage, drawerVariants, overlayVariants, useMotionVariants } from "../motion/index.js";
 import { useEnvironment } from "../lib/environment/use-environment.js";
 import { EnvironmentLayer } from "./environment-layer.js";
@@ -63,52 +53,6 @@ const NAV = [
   { to: SITE_NAVIGATION[1].to, label: SITE_NAVIGATION[1].label, icon: Compass },
   { to: "/wallet", label: "Wallet", icon: WalletIcon },
   { to: "/history", label: "History", icon: History },
-] as const;
-
-const DRAWER_GROUPS = [
-  {
-    title: "Intelligence",
-    links: [
-      { to: "/command", label: "Command center", icon: Sparkles },
-      { to: SITE_NAVIGATION[1].to, label: SITE_NAVIGATION[1].label, icon: Compass },
-      { to: "/favorites", label: "Favorites", icon: Heart },
-      { to: "/personalization", label: "Personalization (local preview)", icon: Settings },
-    ],
-  },
-  {
-    title: "Play",
-    links: [
-      { to: "/crash", label: "Crash", icon: Plane },
-      { to: "/roulette", label: "Roulette", icon: Disc },
-      { to: "/blackjack", label: "Blackjack", icon: BadgeCheck },
-      { to: "/poker", label: "Poker", icon: Crown },
-      { to: "/slot", label: "Slot", icon: Coins },
-      { to: "/leaderboard", label: "Leaderboard", icon: Trophy },
-      { to: "/progression", label: "Progression", icon: Trophy },
-    ],
-  },
-  {
-    title: "Account",
-    links: [
-      { to: "/profile", label: "Profile", icon: UserIcon },
-      { to: "/wallet", label: "Wallet & transactions", icon: WalletIcon },
-      { to: "/history", label: "Bet history", icon: History },
-      { to: "/rewards", label: "Rewards", icon: Gift },
-      { to: "/promotions", label: "Promotions", icon: Trophy },
-      { to: SITE_NAVIGATION[2].to, label: SITE_NAVIGATION[2].label, icon: Crown },
-      { to: SITE_NAVIGATION[3].to, label: SITE_NAVIGATION[3].label, icon: Gift },
-      { to: "/notifications", label: "Notifications", icon: Bell },
-      { to: "/settings", label: "Settings", icon: Settings },
-    ],
-  },
-  {
-    title: "Trust",
-    links: [
-      { to: "/fairness", label: "Provably fair", icon: ShieldCheck },
-      { to: "/responsible-gaming", label: "Play responsibly", icon: Heart },
-      { to: "/support", label: "Help & support", icon: LifeBuoy },
-    ],
-  },
 ] as const;
 
 const THEME_CYCLE = {
@@ -518,14 +462,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </div>
 
             <nav aria-label="More" className="flex-1 overflow-y-auto px-3 py-4">
-              {DRAWER_GROUPS.map((group) => (
+              {SIDEBAR_GROUPS.map((group) => (
                 <div key={group.title} className="mb-5">
                   <p className="eyebrow mb-2 px-3">{group.title}</p>
                   <div className="space-y-0.5">
-                    {group.links.map(({ to, label, icon: Icon }) => (
+                    {group.features.map(({ route, label, icon: Icon }) => (
                       <NavLink
-                        key={to}
-                        to={to}
+                        key={route}
+                        to={route}
                         onClick={() => setDrawerOpen(false)}
                         className={({ isActive }) =>
                           `flex min-h-[var(--tap-min)] items-center gap-3 rounded-[var(--radius-input)] px-3 text-[var(--text-sm)] font-semibold transition-colors ${
@@ -570,6 +514,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       </AnimatePresence>
 
       <NotificationPanel open={notificationsOpen} onClose={() => setNotificationsOpen(false)} />
+      <OnboardingGate />
       <CommandPalette open={commandOpen} onClose={() => setCommandOpen(false)} />
 
       {exitPrompt ? (

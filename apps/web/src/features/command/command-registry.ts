@@ -7,6 +7,8 @@
  * phrase below maps to a route that exists in apps/web/src/app/router.tsx.
  */
 
+import { FEATURE_REGISTRY } from "../../app/feature-registry.js";
+
 export const COMMAND_CATEGORIES = ["Navigate", "Discover", "Account", "Play"] as const;
 export type CommandCategory = (typeof COMMAND_CATEGORIES)[number];
 
@@ -23,7 +25,7 @@ export interface CommandDefinition {
   route: string;
 }
 
-export const COMMANDS: readonly CommandDefinition[] = [
+const BASE_COMMANDS: readonly CommandDefinition[] = [
   {
     id: "open-lobby",
     label: "Open game lobby",
@@ -205,6 +207,32 @@ export const COMMANDS: readonly CommandDefinition[] = [
     route: "/responsible-gaming",
   },
 ];
+
+// Features from the feature registry that do not yet have a command.
+// This keeps the command palette (global search) able to find every
+// navigable feature without duplicating phrases by hand.
+const CATEGORY_BY_GROUP: Record<string, CommandCategory> = {
+  Overview: "Navigate",
+  Games: "Play",
+  Account: "Account",
+  Trust: "Account",
+  Info: "Discover",
+  Auth: "Account",
+};
+
+const registryCommands: CommandDefinition[] = FEATURE_REGISTRY
+  .filter((f) => !BASE_COMMANDS.some((c) => c.route === f.route))
+  .map((f) => ({
+    id: f.id,
+    label: f.label,
+    description: f.description,
+    category: CATEGORY_BY_GROUP[f.category] ?? "Account",
+    phrases: [f.label.toLowerCase(), ...f.keywords.slice(0, 4)],
+    keywords: f.keywords,
+    route: f.route,
+  }));
+
+export const COMMANDS: readonly CommandDefinition[] = [...BASE_COMMANDS, ...registryCommands];
 
 const MAX_INPUT_LENGTH = 120;
 

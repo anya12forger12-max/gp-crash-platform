@@ -23,6 +23,10 @@ export function findMissingScripts(root = ROOT) {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
       if (entry.name === "node_modules" || entry.name === ".git" || entry.name === "dist") continue;
       const full = path.join(dir, entry.name);
+      // apps/aviator-crash-platform is a self-contained npm project with its
+      // own deployment (scripts/serve-local.sh builds dist before starting);
+      // its scripts are not platform deployment commands.
+      if (full === path.join(root, "apps", "aviator-crash-platform")) continue;
       if (entry.isDirectory()) walk(full);
       else if (entry.name === "package.json") packages.push(full);
     }
