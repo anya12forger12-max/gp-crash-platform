@@ -169,6 +169,7 @@ const LAZY_MODULE_SPECIFIERS = [
   "../features/crash/crash-screen.js",
   "../lobby/home-screen.js",
   "../features/command/command-center-screen.js",
+  "../features/dashboard/dashboard-screen.js",
   "../features/discover/discover-screen.js",
   "../features/rewards/rewards-screen.js",
   "../features/promotions/promotions-screen.js",

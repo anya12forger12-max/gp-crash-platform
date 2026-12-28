@@ -36,6 +36,7 @@ const RouletteScreen = lazy(() => import("../features/roulette/roulette-screen.j
 const BlackjackScreen = lazy(() => import("../features/blackjack/blackjack-screen.js").then(m => ({ default: m.BlackjackScreen })));
 const PokerScreen = lazy(() => import("../features/poker/poker-screen.js").then(m => ({ default: m.PokerScreen })));
 const NotificationsScreen = lazy(() => import("../features/notifications/notifications-screen.js").then(m => ({ default: m.NotificationsScreen })));
+const DashboardScreen = lazy(() => import("../features/dashboard/dashboard-screen.js").then(m => ({ default: m.DashboardScreen })));
 const SlotScreen = lazy(() => import("../features/slot/slot-screen.js").then(m => ({ default: m.SlotScreen })));
 const TermsOfServiceScreen = lazy(() => import("../features/legal/terms-of-service-screen.js").then(m => ({ default: m.TermsOfServiceScreen })));
 const PrivacyPolicyScreen = lazy(() => import("../features/legal/privacy-policy-screen.js").then(m => ({ default: m.PrivacyPolicyScreen })));
@@ -102,6 +103,7 @@ export function AppRouter() {
               <AppShell>
                 <Suspense fallback={<NotReady />}>
                   <Routes>
+                    <Route path="/dashboard" element={<DashboardScreen />} />
                     <Route path="/crash" element={<CrashScreen />} />
                     <Route path="/aviator" element={<Navigate to="/crash" replace />} />
                     <Route path="/games/aviator" element={<Navigate to="/crash" replace />} />
