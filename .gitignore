@@ -74,3 +74,4 @@ env
 
 # Local runtime database
 data/
+.vercel
