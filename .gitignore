@@ -71,3 +71,6 @@ env
 # Never commit credentials
 .gh_token
 .token
+
+# Local runtime database
+data/
