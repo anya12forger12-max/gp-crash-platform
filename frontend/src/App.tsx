@@ -7,7 +7,7 @@ import { BetPanel } from "./components/BetPanel";
 import { BetsFeed } from "./components/BetsFeed";
 import { Chat } from "./components/Chat";
 import { RulesModal, FairnessModal, TermsModal } from "./components/Modals";
-import { AdminConsole } from "./components/AdminConsole";
+
 import { NotificationCenter } from "./components/NotificationCenter";
 import { Toasts } from "./components/Toasts";
 import { PushPrimerModal } from "./components/PushPrimerModal";
@@ -236,7 +236,7 @@ export default function App() {
 
       {hasAcceptedAll && modal === "rules" && <RulesModal onClose={() => setModal(null)} />}
       {hasAcceptedAll && modal === "fairness" && <FairnessModal onClose={() => setModal(null)} />}
-      {hasAcceptedAll && modal === "admin" && <AdminConsole onClose={() => setModal(null)} />}
+      
       {hasAcceptedAll && modal === "notifications" && (
         <NotificationCenter onClose={() => setModal(null)} />
       )}
