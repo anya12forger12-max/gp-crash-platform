@@ -16,13 +16,13 @@ import { useT } from "./lib/use-t";
 import { useGameStore } from "./lib/store";
 import { ConsentModal, useAdConsent } from "./components/ad";
 import { AccountControls } from "./components/AccountControls";
-import { isNativePlatform, isNativePushAvailable, hasSeenPushPrimer, hasDeclinedPushPrimer, setPushHandlers, getPushCopy, getPushPrefs, markPushPrimerSeen, initializeNativePush, enableNativePush } from "./lib/push";
 import { useGameApi } from "./lib/gameApi";
+import { isNativePlatform, isNativePushAvailable, hasSeenPushPrimer, hasDeclinedPushPrimer, setPushHandlers, getPushCopy, getPushPrefs, markPushPrimerSeen, initializeNativePush, enableNativePush } from "./lib/push";
 
 /* ========================================================================
    App (Frontend Design Specification §3).
    Games now connect to backend game-engine service via REST API.
-   12 games from Aviator PDF fully integrated.
+   12 games from Aviator PDF fully integrated with correct gameType mapping.
    ======================================================================== */
 
 const PLAYER = {
@@ -100,11 +100,12 @@ const GameCard = ({
   key: _key,
   title,
   desc,
-}: { key: string; title: string; desc: string }) => {
+  gameType,
+}: { key: string; title: string; desc: string; gameType: string }) => {
   const handleStart = async () => {
-    const result = await gameApi.createSession("aviatir", "100");
+    const result = await gameApi.createSession(gameType, "100");
     if (result.session_id) {
-      alert(`Started Aviator session: ${result.session_id}`);
+      alert(`Started ${gameType} session: ${result.session_id}`);
     } else {
       alert("Failed: " + (result.error || "unknown"));
     }
@@ -271,7 +272,12 @@ export default function App() {
             <h2>Play Games</h2>
             <div className="games-grid">
               {GAME_TYPES.map((g) => (
-                <GameCard key={g.key} title={g.title} desc={g.desc} />
+                <GameCard
+                  key={g.key}
+                  title={g.title}
+                  desc={g.desc}
+                  gameType={g.key}
+                />
               ))}
             </div>
           </div>
