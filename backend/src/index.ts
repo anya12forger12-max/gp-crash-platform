@@ -74,10 +74,22 @@ function validateIdentityConfig(): void {
   // Sandbox identity trusts whatever playerId the client sends: fine for a
   // local play-money demo, never for a public deployment.
   if (process.env.NODE_ENV === "production" && !process.env.FIREBASE_PROJECT_ID) {
-    console.warn(
-      "WARNING: Firebase identity is not configured - any client can claim any playerId. " +
-        "Set FIREBASE_PROJECT_ID and FIREBASE_REQUIRED=1 for a real deployment.",
-    );
+    if (process.env.ALLOW_INSECURE_DEMO === "1") {
+      console.warn(
+        "WARNING: ALLOW_INSECURE_DEMO=1 in production - any client can claim any playerId. " +
+          "Unset this and configure Firebase for a real deployment.",
+      );
+    } else {
+      throw new Error(
+        "FIREBASE_PROJECT_ID must be configured in production (or set ALLOW_INSECURE_DEMO=1 for an explicit sandbox).",
+      );
+    }
+  }
+  if (process.env.NODE_ENV === "production" && process.env.FIREBASE_PROJECT_ID && process.env.FIREBASE_REQUIRED !== "1") {
+    console.warn("WARNING: FIREBASE_REQUIRED is not 1 - set FIREBASE_REQUIRED=1 to reject anonymous socket/API access.");
+  }
+  if (process.env.NODE_ENV === "production" && !process.env.ALLOWED_ORIGINS) {
+    console.warn("WARNING: ALLOWED_ORIGINS is not set - browser cross-origin requests will be rejected unless same-origin.");
   }
 }
 

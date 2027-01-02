@@ -504,12 +504,14 @@ export function createRestApi(deps: ApiDeps) {
     const authz = req.header("authorization") || "";
     const token = authz.startsWith("Bearer ") ? authz.slice("Bearer ".length).trim() : "";
     if (!token) {
-      if (firebaseRequired()) {
+      // Match WS auth: once Firebase is configured, anonymous access is refused
+      // unless FIREBASE_ALLOW_ANONYMOUS=1 explicitly re-opens sandbox mode.
+      if (firebaseRequired() || (firebaseConfigured() && process.env.FIREBASE_ALLOW_ANONYMOUS !== "1")) {
         fail(res, req, 401, "UNAUTHORIZED", "Firebase sign-in required");
         return false;
       }
-      // Sandbox/demo mode: allowed when Firebase auth is not required.
-      // (Matches WS behavior; when FIREBASE_REQUIRED=1 a token is mandatory.)
+      // Sandbox/demo mode: allowed only when Firebase is not configured (or
+      // explicitly opted into anonymous sandbox mode).
       return true;
     }
     if (!firebaseConfigured()) {
@@ -692,9 +694,11 @@ export function createRestApi(deps: ApiDeps) {
         return fail(res, req, 404, "NOT_FOUND", "Bet not found");
       }
       // Admin may read any bet; players may only read their own.
+      // Use the same lockout-aware admin check to avoid unaudited bypass.
       const given = req.header("x-admin-key") ?? "";
-      const adminOk = given.length > 0 && adminKeyMatches(given);
-      if (!adminOk) {
+      if (given) {
+        if (!requireAdmin(req, res)) return;
+      } else {
         if (!(await requirePlayerAuth(req, res, b.player_id))) return;
       }
       res.json({
