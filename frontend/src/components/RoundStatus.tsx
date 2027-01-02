@@ -36,15 +36,21 @@ export function RoundStatus() {
         {label}
       </div>
       {state === "BETTING" && (
-        <div
-          className={`countdown-bar ${urgent ? "urgent" : ""}`}
-          role="progressbar"
-          aria-label={t("status.BETTING")}
-          aria-valuemin={0}
-          aria-valuemax={100}
-          aria-valuenow={Math.round(progress * 100)}
-        >
-          <div style={{ width: `${progress * 100}%` }} />
+        <div style={{ position: "absolute", left: 12, right: 12, bottom: 10, display: "flex", alignItems: "center", gap: 10, zIndex: 3 }}>
+          <div
+            className={`countdown-bar ${urgent ? "urgent" : ""}`}
+            role="progressbar"
+            aria-label={t("status.BETTING")}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={Math.round(progress * 100)}
+            style={{ position: "static", flex: 1 }}
+          >
+            <div style={{ width: `${progress * 100}%` }} />
+          </div>
+          <span style={{ fontSize: 12, fontWeight: 700, color: urgent ? "var(--crash)" : "var(--text-muted)", minWidth: 42, textAlign: "right", fontVariantNumeric: "tabular-nums" }}>
+            {(remaining / 1000).toFixed(1)}s
+          </span>
         </div>
       )}
     </>

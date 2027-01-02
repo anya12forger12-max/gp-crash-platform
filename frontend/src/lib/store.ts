@@ -278,7 +278,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
             cashedMult: b.cashedMult ?? null,
             payout: b.payout,
           })),
-          history: frame.history ?? [],
+          history: (frame.history ?? []).slice(0, 20),
           limits,
           crashMult: frame.round.crashMult ?? null,
           lastTick: null,
@@ -335,7 +335,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
           history:
             st.history[0] === frame.mult
               ? st.history
-              : [frame.mult, ...st.history].slice(0, 30),
+              : [frame.mult, ...st.history].slice(0, 20),
         }));
         setTimeout(() => {
           const st = get();

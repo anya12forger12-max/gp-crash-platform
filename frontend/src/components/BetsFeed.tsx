@@ -1,7 +1,10 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useGameStore } from "../lib/store";
 import { useT } from "../lib/use-t";
 import { formatMoney } from "../lib/multiplier";
+import { apiUrl } from "../lib/api";
+
+type TopWin = { betId: string; username: string; multiplier: string; amount: string; payout: string; createdAt: string };
 
 /* BetsFeed (Frontend Design Specification §9): All bets / My bets / Top. */
 export function BetsFeed() {
@@ -12,11 +15,17 @@ export function BetsFeed() {
   const totalStaked = useGameStore((s) => s.totalStaked);
   const { t, locale } = useT();
   const currency = useGameStore((s) => s.currency);
+  const [top, setTop] = useState<TopWin[]>([]);
 
-  const top = [...feed]
-    .filter((f) => f.type === "cashout")
-    .sort((a, b) => Number(b.multiplier ?? 0) - Number(a.multiplier ?? 0))
-    .slice(0, 20);
+  useEffect(() => {
+    if (tab !== "top") return;
+    let cancelled = false;
+    fetch(apiUrl("/v1/stats/top?limit=20&period=day"))
+      .then((r) => r.json())
+      .then((body) => { if (!cancelled && body?.success) setTop(body.data.items ?? []); })
+      .catch(() => { /* keep last known top list */ });
+    return () => { cancelled = true; };
+  }, [tab]);
 
   return (
     <div className="panel" style={{ flex: 1 }}>
@@ -68,8 +77,8 @@ export function BetsFeed() {
           (top.length === 0 ? (
             <Empty text={t("feed.emptyTop")} />
           ) : (
-            top.map((f, i) => (
-              <div className="feed-row" key={i}>
+            top.map((f) => (
+              <div className="feed-row" key={f.betId}>
                 <span className="feed-user">{mask(f.username)}</span>
                 <span className="feed-amount">{formatMoney(f.payout ?? "0", currency, locale)}</span>
                 <span className="feed-mult win">{Number(f.multiplier).toFixed(2)}x</span>

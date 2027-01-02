@@ -3,6 +3,8 @@ import { useGameStore } from "../lib/store";
 import { useT } from "../lib/use-t";
 import { send, nextReqId } from "../lib/socket";
 
+const QUICK_EMOJI = ["😀", "😂", "🔥", "🚀", "💰", "👏", "😮", "🙏"];
+
 export function Chat() {
   const chat = useGameStore((s) => s.chat);
   const { t } = useT();
@@ -16,12 +18,12 @@ export function Chat() {
     }
   }, [chat, stick]);
 
-  const submit = () => {
-    const body = text.trim();
+  const submit = (override?: string) => {
+    const body = (override ?? text).trim();
     if (!body) return;
     if (body.length > 280) return;
     const sent = send({ t: "chat", reqId: nextReqId("chat"), text: body });
-    if (sent) setText("");
+    if (sent && override === undefined) setText("");
   };
 
   return (
@@ -50,6 +52,20 @@ export function Chat() {
             </div>
           ))}
         </div>
+        <div style={{ display: "flex", gap: 4, padding: "6px 8px 0", flexWrap: "wrap" }}>
+          {QUICK_EMOJI.map((e) => (
+            <button
+              key={e}
+              type="button"
+              className="icon-btn"
+              style={{ padding: "2px 6px", fontSize: 14, lineHeight: 1 }}
+              aria-label={`Send ${e}`}
+              onClick={() => submit(e)}
+            >
+              {e}
+            </button>
+          ))}
+        </div>
         <div className="chat-input-row">
           <input
             className="chat-input"
@@ -59,7 +75,7 @@ export function Chat() {
             onChange={(e) => setText(e.target.value)}
             onKeyDown={(e) => e.key === "Enter" && submit()}
           />
-          <button className="chat-send" onClick={submit}>
+          <button className="chat-send" onClick={() => submit()}>
             {t("chat.send")}
           </button>
         </div>

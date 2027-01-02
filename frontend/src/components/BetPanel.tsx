@@ -213,12 +213,10 @@ export function BetPanel({ panel }: { panel: 1 | 2 }) {
   let button;
   if (!connected) {
     button = <button className="action-btn bet" disabled>{t("bet.disconnected")}</button>;
-  } else if (state === "CRASHED" || (state === "FLYING" && !myBet)) {
-    button = (
-      <button className="action-btn queued" disabled>
-        {state === "CRASHED" ? t("bet.waiting") : t("bet.nextRound")}
-      </button>
-    );
+  } else if (state === "CRASHED") {
+    button = <button className="action-btn queued" disabled>{t("bet.waiting")}</button>;
+  } else if (state === "FLYING" && !myBet) {
+    button = <button className="action-btn queued" disabled>{t("bet.nextRound")}</button>;
   } else if (state === "BETTING" && myBet) {
     button = (
       <button className="action-btn cancel" onClick={cancelBet} disabled={betBusy}>
@@ -391,6 +389,12 @@ export function BetPanel({ panel }: { panel: 1 | 2 }) {
               </div>
             )
           )}
+        </div>
+      )}
+
+      {state === "FLYING" && !myBet && (
+        <div style={{ fontSize: 12, color: "var(--text-muted)", textAlign: "center" }}>
+          Wait for the next round to place a bet.
         </div>
       )}
 
