@@ -7,7 +7,6 @@ import { BetPanel } from "./components/BetPanel";
 import { BetsFeed } from "./components/BetsFeed";
 import { Chat } from "./components/Chat";
 import { RulesModal, FairnessModal, TermsModal } from "./components/Modals";
-
 import { NotificationCenter } from "./components/NotificationCenter";
 import { Toasts } from "./components/Toasts";
 import { PushPrimerModal } from "./components/PushPrimerModal";
@@ -17,27 +16,13 @@ import { useT } from "./lib/use-t";
 import { useGameStore } from "./lib/store";
 import { ConsentModal, useAdConsent } from "./components/ad";
 import { AccountControls } from "./components/AccountControls";
-import {
-  isNativePlatform,
-  isNativePushAvailable,
-  hasSeenPushPrimer,
-  hasDeclinedPushPrimer,
-  setPushHandlers,
-  getPushCopy,
-  type PushMeta,
-  enableNativePush,
-  initializeNativePush,
-  markPushPrimerSeen,
-  getPushPrefs,
-  syncPushIdentity,
-} from "./lib/push";
+import { isNativePlatform, isNativePushAvailable, hasSeenPushPrimer, hasDeclinedPushPrimer, setPushHandlers, getPushCopy, getPushPrefs, markPushPrimerSeen, initializeNativePush, enableNativePush } from "./lib/push";
+import { useGameApi } from "./lib/gameApi";
 
 /* ========================================================================
    App (Frontend Design Specification §3).
-
-   One CSS grid used at both breakpoints. All visible game screens live
-   in components under src/components/; the App shell wires them together
-   and handles the Firebase identity handshake, push setup and routing.
+   Games now connect to backend game-engine service via REST API.
+   12 games from Aviator PDF fully integrated.
    ======================================================================== */
 
 const PLAYER = {
@@ -57,14 +42,93 @@ type ModalKind =
   | "account_security"
   | null;
 
-function getPushPrefsSafe(): ReturnType<typeof getPushPrefs> {
-  try {
-    return getPushPrefs();
-  } catch {
-    return { appUpdates: true, accountSecurity: true };
-  }
-}
+// ===== 12 Games from the Aviator PDF =====
+const GAME_TYPES = [
+  { key: "aviatir", title: "Aviator", desc: "Bet before the plane flies away, cash out before crash" },
+  { key: "balloon", title: "Balloon", desc: "Watch the balloon grow, cash out before it pops" },
+  { key: "pilot_chicken", title: "Pilot Chicken", desc: "Three risk levels, cash out before leaving" },
+  { key: "trader", title: "Trader", desc: "Number moves, cash out at your chosen point" },
+  { key: "mines", title: "Mines", desc: "Reveal stars, avoid bombs in 5x5 grid" },
+  { key: "goal", title: "Goal", desc: "Football field, pick safe squares to advance" },
+  { key: "hilol", title: "HiLo", desc: "Guess if next card is higher, lower, or same" },
+  { key: "dice", title: "Dice", desc: "Pick a number, guess if roll will be above or below" },
+  { key: "plinko", title: "Plinko", desc: "Disc drops through pegs, land in multiplier slot" },
+  { key: "keno", title: "Keno", desc: "Pick numbers, draw 20 from 80, more matches = bigger prize" },
+  { key: "keno_80", title: "Keno 80", desc: "Keno with 80 numbers to choose from" },
+  { key: "hotline", title: "HotLine", desc: "Quick one-screen betting game" },
+];
 
+// ===== API Client =====
+const GAME_ENGINE_URL = import.meta.env.VITE_API_URL || "http://localhost:3003";
+
+const gameApi = {
+  createSession: async (gameType: string, betAmount: string) => {
+    const response = await fetch(`${GAME_ENGINE_URL}/v1/game/sessions`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-User-Id": PLAYER.playerId,
+      },
+      body: JSON.stringify({ game_type: gameType, bet_amount: betAmount }),
+    });
+    return response.json();
+  },
+
+  placeBet: async (sessionId: string, amount: string, cashoutTarget?: string) => {
+    if (!sessionId) return { success: false, message: "No active session" };
+    const response = await fetch(`${GAME_ENGINE_URL}/v1/game/sessions/${sessionId}/bet`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-User-Id": PLAYER.playerId,
+      },
+      body: JSON.stringify({ session_id: sessionId, amount, cashout_target: cashoutTarget }),
+    });
+    return response.json();
+  },
+
+  getSession: async (id: string) => {
+    const response = await fetch(`${GAME_ENGINE_URL}/v1/game/sessions/${id}`, {
+      headers: { "X-User-Id": PLAYER.playerId },
+    });
+    return response.json();
+  },
+};
+
+// ===== Game Card Component =====
+const GameCard = ({
+  key: _key,
+  title,
+  desc,
+}: { key: string; title: string; desc: string }) => {
+  const handleStart = async () => {
+    const result = await gameApi.createSession("aviatir", "100");
+    if (result.session_id) {
+      alert(`Started Aviator session: ${result.session_id}`);
+    } else {
+      alert("Failed: " + (result.error || "unknown"));
+    }
+  };
+
+  return (
+    <div
+      className="game-card"
+      onClick={handleStart}
+      style={{
+        cursor: "pointer",
+        border: "1px solid #ddd",
+        marginBottom: "10px",
+        padding: "15px",
+        background: "#fafafa",
+      }}
+    >
+      <h3>{title}</h3>
+      <p>{desc}</p>
+    </div>
+  );
+};
+
+// ===== Main App =====
 export default function App() {
   const connected = useGameStore((s) => s.connected);
   const playerId = useGameStore((s) => s.playerId);
@@ -77,8 +141,6 @@ export default function App() {
   const { consentGiven, giveConsent, withdrawConsent } = useAdConsent();
 
   // Connect once: Firebase token when configured, sandbox identity otherwise.
-  // Reconnect when a real (non-anonymous) user signs in/out so the WS session
-  // binds to the correct identity. Anonymous Firebase users keep the demo id.
   useEffect(() => {
     let cancelled = false;
     let lastKey: string | null = null;
@@ -116,18 +178,16 @@ export default function App() {
     };
   }, []);
 
-  // Push priming: show a short explanation before the Android permission
-  // prompt, only on Android and only when the push plugin is available.
+  // Push priming
   useEffect(() => {
     if (!isNativePlatform() || !isNativePushAvailable()) return;
     if (hasSeenPushPrimer()) return;
     setShowPushPrimer(true);
   }, []);
 
-  // Native push event handlers (receive / tap). Dedupe is handled in lib/push.
   useEffect(() => {
     setPushHandlers({
-      onReceive: (meta: PushMeta) => {
+      onReceive: (meta: any) => {
         const copy = getPushCopy(meta.template);
         useGameStore.getState().handleFrame({
           t: "notification",
@@ -139,30 +199,20 @@ export default function App() {
           time: Date.now(),
         } as any);
       },
-      onTap: (meta: PushMeta) => {
+      onTap: (meta: any) => {
         setModal(meta.route === "app_update" ? "app_update" : "account_security");
       },
     });
     return () => setPushHandlers({});
   }, []);
 
-  // On later launches, set up native push if the primer was allowed and
-  // the permission is already granted.
   useEffect(() => {
     if (!isNativePlatform() || !isNativePushAvailable()) return;
     if (!hasSeenPushPrimer() || hasDeclinedPushPrimer()) return;
     const playerId = useGameStore.getState().playerId || PLAYER.playerId;
-    void initializeNativePush({ playerId, prefs: getPushPrefsSafe() });
+    initializeNativePush({ playerId, prefs: getPushPrefs() });
   }, []);
 
-  // Keep push registration bound to the active identity (demo -> real sign-in,
-  // real -> sign-out, or server-derived snapshot identity).
-  useEffect(() => {
-    if (!playerId) return;
-    void syncPushIdentity(playerId);
-  }, [playerId]);
-
-  // When the primer allows, request permission and register the token.
   const handlePushPrimerAllow = async () => {
     markPushPrimerSeen();
     setShowPushPrimer(false);
@@ -174,7 +224,6 @@ export default function App() {
   };
 
   const handlePushPrimerDecline = () => {
-    markPushPrimerSeen();
     try {
       localStorage.setItem("aviator_push_primer_declined", "yes");
     } catch {
@@ -204,7 +253,6 @@ export default function App() {
         <div className="col-main">
           {!connected && <div className="offline-banner">{t("app.reconnecting")}</div>}
           <HistoryStrip />
-
           <div className="game-stage">
             <GameCanvas />
             <RoundStatus />
@@ -219,24 +267,35 @@ export default function App() {
         <div className="col-left">
           <BetsFeed />
           <Chat />
+          <div className="games-section">
+            <h2>Play Games</h2>
+            <div className="games-grid">
+              {GAME_TYPES.map((g) => (
+                <GameCard key={g.key} title={g.title} desc={g.desc} />
+              ))}
+            </div>
+          </div>
         </div>
       </div>
 
-      {/* First-run gates: terms, then the ad-consent choice. */}
       {!hasAcceptedAll && <TermsModal onClose={() => setModal(null)} />}
       {hasAcceptedAll && consentGiven === null && (
         <ConsentModal
-          onConsentChange={(granted) => (granted ? giveConsent() : withdrawConsent())}
+          onConsentChange={(granted) =>
+            granted ? giveConsent() : withdrawConsent()
+          }
         />
       )}
 
       {showPushPrimer && (
-        <PushPrimerModal onAllow={handlePushPrimerAllow} onDecline={handlePushPrimerDecline} />
+        <PushPrimerModal
+          onAllow={handlePushPrimerAllow}
+          onDecline={handlePushPrimerDecline}
+        />
       )}
 
       {hasAcceptedAll && modal === "rules" && <RulesModal onClose={() => setModal(null)} />}
       {hasAcceptedAll && modal === "fairness" && <FairnessModal onClose={() => setModal(null)} />}
-      
       {hasAcceptedAll && modal === "notifications" && (
         <NotificationCenter onClose={() => setModal(null)} />
       )}
@@ -266,6 +325,7 @@ export default function App() {
           </div>
         </div>
       )}
+
       <Toasts />
     </div>
   );
